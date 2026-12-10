@@ -8,7 +8,7 @@
 # tags (native_functions.yaml tags: core, pointwise, reduction, ...).
 # Computed columns (ml_ops.py generate): status, iron (the Iron name),
 # reason, evidence (parity cases in parity_cases.txt).
-# Totals: verified 1485, generated 755, handwritten 4, deferred 0, adapter 17, skipped 849, total 3110
+# Totals: verified 1495, generated 755, handwritten 4, deferred 0, adapter 0, skipped 856, total 3110
 id	schema	variants	module	origin	grad	tags	status	iron	reason	evidence
 __and__.Scalar	__and__.Scalar(Tensor self, Scalar other) -> Tensor	method,function		native	composite		skipped		Python operator alias (dunder); the same kernels have public names	
 __and__.Tensor	__and__.Tensor(Tensor self, Tensor other) -> Tensor	method,function		native	composite		skipped		Python operator alias (dunder); the same kernels have public names	
@@ -1426,7 +1426,7 @@ fbgemm_linear_fp16_weight_fp32_activation	fbgemm_linear_fp16_weight_fp32_activat
 fbgemm_linear_fp16_weight_fp32_activation.out	fbgemm_linear_fp16_weight_fp32_activation.out(Tensor input, Tensor packed_weight, Tensor? bias, Tensor(a!) output) -> Tensor	function		native	composite		generated	Ml.fbgemm_linear_fp16_weight_fp32_activation_out		
 fbgemm_linear_int8_weight	fbgemm_linear_int8_weight(Tensor input, Tensor weight, Tensor packed, Tensor col_offsets, Scalar weight_scale, Scalar weight_zero_point, Tensor bias) -> Tensor	function		native	composite		verified	Ml.fbgemm_linear_int8_weight		auto_fbgemm_linear_int8_weight
 fbgemm_linear_int8_weight_fp32_activation	fbgemm_linear_int8_weight_fp32_activation(Tensor input, Tensor weight, Tensor packed, Tensor col_offsets, Scalar weight_scale, Scalar weight_zero_point, Tensor bias) -> Tensor	function		native	composite		verified	Ml.fbgemm_linear_int8_weight_fp32_activation		auto_fbgemm_linear_int8_weight_fp32_activation
-fbgemm_linear_quantize_weight	fbgemm_linear_quantize_weight(Tensor input) -> (Tensor, Tensor, float, int)	function		native	composite		adapter		result type (Tensor, Tensor, float, int)	
+fbgemm_linear_quantize_weight	fbgemm_linear_quantize_weight(Tensor input) -> (Tensor, Tensor, float, int)	function		native	composite		verified	Ml.fbgemm_linear_quantize_weight		auto_fbgemm_linear_quantize_weight
 fbgemm_pack_gemm_matrix_fp16	fbgemm_pack_gemm_matrix_fp16(Tensor input) -> Tensor	function		native	composite		verified	Ml.fbgemm_pack_gemm_matrix_fp16		auto_fbgemm_pack_gemm_matrix_fp16
 fbgemm_pack_quantized_matrix	fbgemm_pack_quantized_matrix(Tensor input) -> Tensor	function		native	composite		verified	Ml.fbgemm_pack_quantized_matrix		auto_fbgemm_pack_quantized_matrix
 fbgemm_pack_quantized_matrix.KN	fbgemm_pack_quantized_matrix.KN(Tensor input, int K, int N) -> Tensor	function		native	composite		generated	Ml.fbgemm_pack_quantized_matrix_kn		
@@ -1577,8 +1577,8 @@ glu_jvp.out	glu_jvp.out(Tensor glu, Tensor x, Tensor dx, int dim, *, Tensor(a!) 
 gradient.array	gradient.array(Tensor self, *, int[] dim, int edge_order=1) -> Tensor[]	function		native	composite		generated	Ml.gradient_array		
 gradient.scalararray	gradient.scalararray(Tensor self, *, Scalar spacing, int[] dim, int edge_order=1) -> Tensor[]	function		native	composite		generated	Ml.gradient_scalararray		
 gradient.scalarint	gradient.scalarint(Tensor self, *, Scalar? spacing=None, int? dim=None, int edge_order=1) -> Tensor[]	function		native	composite		verified	Ml.gradient_scalarint		auto_gradient_scalarint
-gradient.scalarrayarray	gradient.scalarrayarray(Tensor self, *, Scalar[] spacing, int[] dim, int edge_order=1) -> Tensor[]	function		native	composite		adapter		argument type Scalar[]	
-gradient.scalarrayint	gradient.scalarrayint(Tensor self, *, Scalar[] spacing, int? dim=None, int edge_order=1) -> Tensor[]	function		native	composite		adapter		argument type Scalar[]	
+gradient.scalarrayarray	gradient.scalarrayarray(Tensor self, *, Scalar[] spacing, int[] dim, int edge_order=1) -> Tensor[]	function		native	composite		verified	Ml.gradient_scalarrayarray		gradient_scalars,gradient_scalars_error
+gradient.scalarrayint	gradient.scalarrayint(Tensor self, *, Scalar[] spacing, int? dim=None, int edge_order=1) -> Tensor[]	function		native	composite		verified	Ml.gradient_scalarrayint		gradient_scalars_edge
 gradient.tensorarray	gradient.tensorarray(Tensor self, *, Tensor[] spacing, int[] dim, int edge_order=1) -> Tensor[]	function		native	composite		generated	Ml.gradient_tensorarray		
 gradient.tensorarrayint	gradient.tensorarrayint(Tensor self, *, Tensor[] spacing, int? dim=None, int edge_order=1) -> Tensor[]	function		native	composite		verified	Ml.gradient_tensorarrayint		auto_gradient_tensorarrayint
 greater.Scalar	greater.Scalar(Tensor self, Scalar other) -> Tensor	method,function		native	composite		verified	Tensor.greater_scalar		auto_greater_Scalar
@@ -1655,9 +1655,9 @@ histogram.bin_ct	histogram.bin_ct(Tensor self, int bins=100, *, float[]? range=N
 histogram.bin_ct_out	histogram.bin_ct_out(Tensor self, int bins=100, *, float[]? range=None, Tensor? weight=None, bool density=False, Tensor(a!) hist, Tensor(b!) bin_edges) -> (Tensor(a!) hist, Tensor(b!) bin_edges)	function		native	none:out		verified	Ml.histogram_bin_ct_out		auto_histogram_bin_ct_out
 histogram.bins_tensor	histogram.bins_tensor(Tensor self, Tensor bins, *, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor bin_edges)	method,function		native	none		verified	Tensor.histogram_bins_tensor		auto_histogram_bins_tensor
 histogram.bins_tensor_out	histogram.bins_tensor_out(Tensor self, Tensor bins, *, Tensor? weight=None, bool density=False, Tensor(a!) hist, Tensor(b!) bin_edges) -> (Tensor(a!) hist, Tensor(b!) bin_edges)	function		native	none:out		verified	Ml.histogram_bins_tensor_out		auto_histogram_bins_tensor_out
-histogramdd	histogramdd(Tensor self, int[] bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges)	function		native	composite		adapter		result type (Tensor, Tensor[])	
-histogramdd.TensorList_bins	histogramdd.TensorList_bins(Tensor self, Tensor[] bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges)	function		native	composite		adapter		result type (Tensor, Tensor[])	
-histogramdd.int_bins	histogramdd.int_bins(Tensor self, int bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges)	function		native	composite		adapter		result type (Tensor, Tensor[])	
+histogramdd	histogramdd(Tensor self, int[] bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges)	function		native	composite		verified	Ml.histogramdd		histogramdd_bins_range,histogramdd_weight
+histogramdd.TensorList_bins	histogramdd.TensorList_bins(Tensor self, Tensor[] bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges)	function		native	composite		verified	Ml.histogramdd_tensorlist_bins		histogramdd_tensor_bins_error
+histogramdd.int_bins	histogramdd.int_bins(Tensor self, int bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges)	function		native	composite		verified	Ml.histogramdd_int_bins		histogramdd_int_bins
 hsplit.array	hsplit.array(Tensor(a -> *) self, int[] indices) -> Tensor(a)[]	function,method		native	composite		generated	Tensor.hsplit_array		
 hsplit.int	hsplit.int(Tensor(a -> *) self, int sections) -> Tensor(a)[]	function,method		native	composite		generated	Tensor.hsplit_int		
 hspmm	hspmm(Tensor mat1, Tensor mat2) -> Tensor	function		native	none		verified	Ml.hspmm		auto_hspmm
@@ -1983,7 +1983,7 @@ logsumexp.out	logsumexp.out(Tensor self, int[1] dim, bool keepdim=False, *, Tens
 lstm.data	lstm.data(Tensor data, Tensor batch_sizes, Tensor[] hx, Tensor[] params, bool has_biases, int num_layers, float dropout, bool train, bool bidirectional) -> (Tensor, Tensor, Tensor)	function		native	composite	nondeterministic_seeded	generated	Ml.lstm_data		
 lstm.input	lstm.input(Tensor input, Tensor[] hx, Tensor[] params, bool has_biases, int num_layers, float dropout, bool train, bool bidirectional, bool batch_first) -> (Tensor, Tensor, Tensor)	function		native	composite	nondeterministic_seeded	generated	Ml.lstm_input		
 lstm_cell	lstm_cell(Tensor input, Tensor[] hx, Tensor w_ih, Tensor w_hh, Tensor? b_ih=None, Tensor? b_hh=None) -> (Tensor, Tensor)	function		native	composite		verified	Ml.lstm_cell		auto_lstm_cell
-lstm_mps_backward	lstm_mps_backward(Tensor? grad_y, Tensor? grad_hy, Tensor? grad_cy, Tensor z_state, Tensor cell_state_fwd, Tensor input, Tensor layersOutputs, Tensor[] hx, Tensor[] params, bool has_biases, int num_layers, float dropout, bool train, bool bidirectional, bool batch_first) -> (Tensor, Tensor[], Tensor[])	function		native	formula		adapter		result type (Tensor, Tensor[], Tensor[])	
+lstm_mps_backward	lstm_mps_backward(Tensor? grad_y, Tensor? grad_hy, Tensor? grad_cy, Tensor z_state, Tensor cell_state_fwd, Tensor input, Tensor layersOutputs, Tensor[] hx, Tensor[] params, bool has_biases, int num_layers, float dropout, bool train, bool bidirectional, bool batch_first) -> (Tensor, Tensor[], Tensor[])	function		native	formula		verified	Ml.lstm_mps_backward		lstm_mps_backward_error
 lstm_mps_backward.out	lstm_mps_backward.out(Tensor? grad_y, Tensor? grad_hy, Tensor? grad_cy, Tensor z_state, Tensor cell_state_fwd, Tensor input, Tensor layersOutputs, Tensor[] hx, Tensor[] params, bool has_biases, int num_layers, float dropout, bool train, bool bidirectional, bool batch_first, *, Tensor(a!) out0, Tensor(b!)[] out1, Tensor(c!)[] out2) -> ()	function		autogen:lstm_mps_backward	none:out		generated	Ml.lstm_mps_backward_out		
 lt.Scalar	lt.Scalar(Tensor self, Scalar other) -> Tensor	method,function		native	formula	core,pointwise	verified	Tensor.lt_scalar		auto_lt_Scalar
 lt.Scalar_out	lt.Scalar_out(Tensor self, Scalar other, *, Tensor(a!) out) -> Tensor(a!)	function		native	none:out	pointwise	verified	Ml.lt_scalar_out		auto_lt_Scalar_out
@@ -2081,7 +2081,7 @@ miopen_depthwise_convolution	miopen_depthwise_convolution(Tensor self, Tensor we
 miopen_depthwise_convolution.out	miopen_depthwise_convolution.out(Tensor self, Tensor weight, Tensor? bias, SymInt[] padding, SymInt[] stride, SymInt[] dilation, SymInt groups, bool benchmark, bool deterministic, *, Tensor(a!) out) -> Tensor(a!)	function		autogen:miopen_depthwise_convolution	none:out		generated	Ml.miopen_depthwise_convolution_out		
 miopen_rnn	miopen_rnn(Tensor input, Tensor[] weight, int weight_stride0, Tensor hx, Tensor? cx, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state) -> (Tensor, Tensor, Tensor, Tensor, Tensor)	function		native	formula	nondeterministic_seeded	generated	Ml.miopen_rnn		
 miopen_rnn.out	miopen_rnn.out(Tensor input, Tensor[] weight, int weight_stride0, Tensor hx, Tensor? cx, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state, *, Tensor(a!) out0, Tensor(b!) out1, Tensor(c!) out2, Tensor(d!) out3, Tensor(e!) out4) -> (Tensor(a!), Tensor(b!), Tensor(c!), Tensor(d!), Tensor(e!))	function		autogen:miopen_rnn	none:out		generated	Ml.miopen_rnn_out		
-miopen_rnn_backward	miopen_rnn_backward(Tensor input, Tensor[] weight, int weight_stride0, Tensor weight_buf, Tensor hx, Tensor? cx, Tensor output, Tensor? grad_output, Tensor? grad_hy, Tensor? grad_cy, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state, Tensor reserve, bool[4] output_mask) -> (Tensor, Tensor, Tensor, Tensor[])	function		native	formula		adapter		result type (Tensor, Tensor, Tensor, Tensor[])	
+miopen_rnn_backward	miopen_rnn_backward(Tensor input, Tensor[] weight, int weight_stride0, Tensor weight_buf, Tensor hx, Tensor? cx, Tensor output, Tensor? grad_output, Tensor? grad_hy, Tensor? grad_cy, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state, Tensor reserve, bool[4] output_mask) -> (Tensor, Tensor, Tensor, Tensor[])	function		native	formula		verified	Ml.miopen_rnn_backward		miopen_rnn_backward_error
 miopen_rnn_backward.out	miopen_rnn_backward.out(Tensor input, Tensor[] weight, int weight_stride0, Tensor weight_buf, Tensor hx, Tensor? cx, Tensor output, Tensor? grad_output, Tensor? grad_hy, Tensor? grad_cy, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state, Tensor reserve, bool[4] output_mask, *, Tensor(a!) out0, Tensor(b!) out1, Tensor(c!) out2, Tensor(d!)[] out3) -> ()	function		autogen:miopen_rnn_backward	none:out		generated	Ml.miopen_rnn_backward_out		
 mish	mish(Tensor self) -> Tensor	function	nn	native	formula	pointwise	verified	Ml.mish		auto_mish
 mish.out	mish.out(Tensor self, *, Tensor(a!) out) -> Tensor(a!)	function	nn	native	none:out		verified	Ml.mish_out		auto_mish_out
@@ -2339,7 +2339,7 @@ q_per_channel_zero_points	q_per_channel_zero_points(Tensor self) -> Tensor	funct
 q_per_channel_zero_points.out	q_per_channel_zero_points.out(Tensor self, *, Tensor(a!) out) -> Tensor(a!)	function		autogen:q_per_channel_zero_points	none:out		verified	Ml.q_per_channel_zero_points_out		auto_q_per_channel_zero_points_out
 q_scale	q_scale(Tensor self) -> float	function,method		native	none		verified	Tensor.q_scale		auto_q_scale
 q_zero_point	q_zero_point(Tensor self) -> int	function,method		native	none		verified	Tensor.q_zero_point		auto_q_zero_point
-qscheme	qscheme(Tensor self) -> QScheme	method		native	none		adapter		result type QScheme	
+qscheme	qscheme(Tensor self) -> QScheme	method		native	none		verified	Tensor.qscheme		auto_qscheme
 quantile	quantile(Tensor self, Tensor q, int? dim=None, bool keepdim=False, *, str interpolation='linear') -> Tensor	method,function		native	composite		verified	Tensor.quantile		auto_quantile
 quantile.out	quantile.out(Tensor self, Tensor q, int? dim=None, bool keepdim=False, *, str interpolation='linear', Tensor(a!) out) -> Tensor(a!)	function		native	none:out		verified	Ml.quantile_out		auto_quantile_out
 quantile.scalar	quantile.scalar(Tensor self, float q, int? dim=None, bool keepdim=False, *, str interpolation='linear') -> Tensor	method,function		native	composite		generated	Tensor.quantile_scalar		
@@ -2427,7 +2427,7 @@ real	real(Tensor(a) self) -> Tensor(a)	function		native	composite		verified	Ml.r
 reciprocal	reciprocal(Tensor self) -> Tensor	function,method		native	formula	core,pointwise	verified	Tensor.reciprocal		auto_reciprocal
 reciprocal.out	reciprocal.out(Tensor self, *, Tensor(a!) out) -> Tensor(a!)	function		native	none:out	pointwise	verified	Ml.reciprocal_out		auto_reciprocal_out
 reciprocal_	reciprocal_(Tensor(a!) self) -> Tensor(a!)	function,method		native	formula:reciprocal	pointwise	verified	Tensor.reciprocal_		auto_reciprocal_
-record_stream	record_stream(Tensor(a!) self, Stream s) -> ()	method		native	none		adapter		argument type Stream	
+record_stream	record_stream(Tensor(a!) self, Stream s) -> ()	method		native	none		skipped		no Stream type in Iron: the ml module uses each device's current stream only	
 reflection_pad1d	reflection_pad1d(Tensor self, SymInt[2] padding) -> Tensor	function	nn	native	formula	core	generated	Ml.reflection_pad1d		
 reflection_pad1d.out	reflection_pad1d.out(Tensor self, SymInt[2] padding, *, Tensor(a!) out) -> Tensor(a!)	function	nn	native	none:out		generated	Ml.reflection_pad1d_out		
 reflection_pad1d_backward	reflection_pad1d_backward(Tensor grad_output, Tensor self, SymInt[2] padding) -> Tensor	function	nn	native	formula		generated	Ml.reflection_pad1d_backward		
@@ -2569,15 +2569,15 @@ selu	selu(Tensor self) -> Tensor	function		native	composite	pointwise	verified	M
 selu_	selu_(Tensor(a!) self) -> Tensor(a!)	function		native	composite	pointwise	verified	Ml.selu_		auto_selu_
 set	set(Tensor self) -> Tensor	function		autogen:set_	none		verified	Ml.set		auto_set
 set.out	set.out(Tensor self, *, Tensor(a!) out) -> Tensor(a!)	function		autogen:set_	none:out		verified	Ml.set_out		auto_set_out
-set.source_Storage	set.source_Storage(Tensor self, Storage source) -> Tensor	function		autogen:set_.source_Storage	none		adapter		argument type Storage	
-set.source_Storage_out	set.source_Storage_out(Tensor self, Storage source, *, Tensor(a!) out) -> Tensor(a!)	function		autogen:set_.source_Storage	none:out		adapter		argument type Storage	
-set.source_Storage_storage_offset	set.source_Storage_storage_offset(Tensor self, Storage source, SymInt storage_offset, SymInt[] size, SymInt[] stride=[]) -> Tensor	function		autogen:set_.source_Storage_storage_offset	none		adapter		argument type Storage	
-set.source_Storage_storage_offset_out	set.source_Storage_storage_offset_out(Tensor self, Storage source, SymInt storage_offset, SymInt[] size, SymInt[] stride=[], *, Tensor(a!) out) -> Tensor(a!)	function		autogen:set_.source_Storage_storage_offset	none:out		adapter		argument type Storage	
+set.source_Storage	set.source_Storage(Tensor self, Storage source) -> Tensor	function		autogen:set_.source_Storage	none		skipped		no Storage type in Iron; set.source_Tensor shares another tensor's storage	
+set.source_Storage_out	set.source_Storage_out(Tensor self, Storage source, *, Tensor(a!) out) -> Tensor(a!)	function		autogen:set_.source_Storage	none:out		skipped		no Storage type in Iron; set.source_Tensor_out shares another tensor's storage	
+set.source_Storage_storage_offset	set.source_Storage_storage_offset(Tensor self, Storage source, SymInt storage_offset, SymInt[] size, SymInt[] stride=[]) -> Tensor	function		autogen:set_.source_Storage_storage_offset	none		skipped		no Storage type in Iron; set_.source_Tensor_storage_offset takes the same view arguments	
+set.source_Storage_storage_offset_out	set.source_Storage_storage_offset_out(Tensor self, Storage source, SymInt storage_offset, SymInt[] size, SymInt[] stride=[], *, Tensor(a!) out) -> Tensor(a!)	function		autogen:set_.source_Storage_storage_offset	none:out		skipped		no Storage type in Iron; set_.source_Tensor_storage_offset takes the same view arguments	
 set.source_Tensor	set.source_Tensor(Tensor self, Tensor source) -> Tensor	function		autogen:set_.source_Tensor	none		verified	Ml.set_source_tensor		auto_set_source_Tensor
 set.source_Tensor_out	set.source_Tensor_out(Tensor self, Tensor source, *, Tensor(a!) out) -> Tensor(a!)	function		autogen:set_.source_Tensor	none:out		verified	Ml.set_source_tensor_out		auto_set_source_Tensor_out
 set_	set_(Tensor(a!) self) -> Tensor(a!)	method		native	none	inplace_view	verified	Tensor.set_		auto_set_
-set_.source_Storage	set_.source_Storage(Tensor(a!) self, Storage source) -> Tensor(a!)	method		native	none	inplace_view	adapter		argument type Storage	
-set_.source_Storage_storage_offset	set_.source_Storage_storage_offset(Tensor(a!) self, Storage source, SymInt storage_offset, SymInt[] size, SymInt[] stride=[]) -> Tensor(a!)	method		native	none	inplace_view	adapter		argument type Storage	
+set_.source_Storage	set_.source_Storage(Tensor(a!) self, Storage source) -> Tensor(a!)	method		native	none	inplace_view	skipped		no Storage type in Iron; set_.source_Tensor shares another tensor's storage	
+set_.source_Storage_storage_offset	set_.source_Storage_storage_offset(Tensor(a!) self, Storage source, SymInt storage_offset, SymInt[] size, SymInt[] stride=[]) -> Tensor(a!)	method		native	none	inplace_view	skipped		no Storage type in Iron; set_.source_Tensor_storage_offset takes the same view arguments	
 set_.source_Tensor	set_.source_Tensor(Tensor(a!) self, Tensor source) -> Tensor(a!)	method		native	none	inplace_view	verified	Tensor.set_source_tensor_		auto_set__source_Tensor
 set_.source_Tensor_storage_offset	set_.source_Tensor_storage_offset(Tensor(a!) self, Tensor source, SymInt storage_offset, SymInt[] size, SymInt[] stride=[]) -> Tensor(a!)	method		native	composite	inplace_view	generated	Tensor.set_source_tensor_storage_offset_		
 set_data	set_data(Tensor(a!) self, Tensor new_data) -> ()	method		manual	composite		verified	Tensor.set_data		auto_set_data
@@ -2915,7 +2915,7 @@ swapdims	swapdims(Tensor(a) self, int dim0, int dim1) -> Tensor(a)	function,meth
 swapdims_	swapdims_(Tensor(a!) self, int dim0, int dim1) -> Tensor(a!)	method		native	composite	inplace_view	generated	Tensor.swapdims_		
 sym_constrain_range	sym_constrain_range(Scalar size, *, int? min=None, int? max=None) -> ()	function		native	none		verified	Ml.sym_constrain_range		auto_sym_constrain_range
 sym_constrain_range_for_size	sym_constrain_range_for_size(Scalar size, *, int? min=None, int? max=None) -> ()	function		native	none		verified	Ml.sym_constrain_range_for_size		auto_sym_constrain_range_for_size
-sym_is_contiguous	sym_is_contiguous(Tensor self, MemoryFormat memory_format=contiguous_format) -> SymBool	function		manual	composite	core	adapter		result type SymBool	
+sym_is_contiguous	sym_is_contiguous(Tensor self, MemoryFormat memory_format=contiguous_format) -> SymBool	function		manual	composite	core	verified	Ml.sym_is_contiguous		sym_is_contiguous,sym_is_contiguous_strided,sym_is_contiguous_channels_last
 sym_numel	sym_numel(Tensor self) -> SymInt	function		manual	composite	core	verified	Ml.sym_numel		auto_sym_numel
 sym_size.int	sym_size.int(Tensor self, int dim) -> SymInt	function		manual	composite	core	generated	Ml.sym_size_int		
 sym_storage_offset	sym_storage_offset(Tensor self) -> SymInt	function		manual	composite	core	verified	Ml.sym_storage_offset		auto_sym_storage_offset

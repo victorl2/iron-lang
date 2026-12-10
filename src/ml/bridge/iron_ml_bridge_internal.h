@@ -28,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -364,6 +365,18 @@ inline std::optional<at::Scalar> opt_scalar(int64_t kind, int64_t i, double f) {
     return scalar_arg(kind, i, f);
 }
 
+// A Scalar[] argument: parallel kinds, integer and float parts.
+inline std::vector<at::Scalar> scalar_list(const int64_t *kinds, const int64_t *ints,
+                                           const double *floats, int64_t n) {
+    check_buffer(kinds, n);
+    check_buffer(ints, n);
+    check_buffer(floats, n);
+    std::vector<at::Scalar> out;
+    out.reserve(static_cast<size_t>(n));
+    for (int64_t k = 0; k < n; k++) out.push_back(scalar_arg(kinds[k], ints[k], floats[k]));
+    return out;
+}
+
 inline std::optional<at::Generator> opt_generator(const IronMlGenerator *g) {
     if (!g) return std::nullopt;
     return g->generator;
@@ -433,6 +446,61 @@ IronMlStatus produce_value(T *out, char **message, F &&make) {
 
 inline int64_t int_value(int64_t v) { return v; }
 inline int64_t int_value(const c10::SymInt &v) { return v.expect_int(); }
+inline bool bool_value(bool v) { return v; }
+// Sizes are concrete here, so a symbolic Bool always has a value.
+inline bool bool_value(const c10::SymBool &v) { return v.guard_bool(__FILE__, __LINE__); }
+
+// c10::QScheme as the ml module's MlQScheme code (the enum's own values).
+inline int32_t qscheme_code(c10::QScheme q) { return static_cast<int32_t>(q); }
+
+// A tuple result that mixes tensors, tensor lists, floats and integers:
+// every tensor in element order in an allocated array (like produce_list),
+// sizes[k] the tensors element k holds (1 or the list's length; 0 for a
+// number), floats[k] / ints[k] the value of a number element.
+template <typename F>
+IronMlStatus produce_mixed(IronMlTensor ***out, int64_t *count, int64_t *sizes, double *floats,
+                           int64_t *ints, char **message, F &&make) {
+    if (out) *out = nullptr;
+    if (count) *count = 0;
+    std::vector<OwnedHandle> made;
+    std::vector<int64_t> sz;
+    std::vector<double> fs;
+    std::vector<int64_t> is;
+    IronMlStatus st = checked(message, [&] {
+        if (!out || !count || !sizes || !floats || !ints) throw ArgumentError{"no output slot"};
+        auto result = make();
+        std::apply([&](auto &&...e) {
+            auto one = [&](auto &&v) {
+                using V = std::decay_t<decltype(v)>;
+                if constexpr (std::is_same_v<V, at::Tensor>) {
+                    made.emplace_back(new_handle(v));
+                    sz.push_back(1); fs.push_back(0.0); is.push_back(0);
+                } else if constexpr (std::is_same_v<V, std::vector<at::Tensor>>) {
+                    for (auto &t : v) made.emplace_back(new_handle(t));
+                    sz.push_back(static_cast<int64_t>(v.size())); fs.push_back(0.0); is.push_back(0);
+                } else if constexpr (std::is_floating_point_v<V>) {
+                    sz.push_back(0); fs.push_back(static_cast<double>(v)); is.push_back(0);
+                } else {
+                    sz.push_back(0); fs.push_back(0.0); is.push_back(int_value(v));
+                }
+            };
+            (one(e), ...);
+        }, result);
+    });
+    if (st != IRON_ML_OK) return st;
+    IronMlTensor **items =
+        static_cast<IronMlTensor **>(std::malloc(sizeof(IronMlTensor *) * (made.size() + 1)));
+    if (!items) return fail(message, IRON_ML_ERR_OUT_OF_MEMORY, "out of memory");
+    for (size_t i = 0; i < made.size(); i++) items[i] = made[i].release();
+    for (size_t k = 0; k < sz.size(); k++) {
+        sizes[k] = sz[k];
+        floats[k] = fs[k];
+        ints[k] = is[k];
+    }
+    *out = items;
+    *count = static_cast<int64_t>(made.size());
+    return st;
+}
 
 inline IronMlScalar scalar_value(const at::Scalar &s) {
     IronMlScalar r{IRON_ML_SCALAR_FLOAT, 0, 0.0};

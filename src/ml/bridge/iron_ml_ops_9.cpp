@@ -15,6 +15,42 @@ using namespace iron_ml;
 
 extern "C" {
 
+IronMlStatus iron_ml_op_sparse_mask(const IronMlTensor *self_, const IronMlTensor *mask, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_mask::call(tensor_ref(self_, "self"), tensor_ref(mask, "mask"))); });
+}
+
+IronMlStatus iron_ml_op_sparse_mask_out(const IronMlTensor *self_, const IronMlTensor *mask, const IronMlTensor *out_, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_mask_out::call(tensor_ref(self_, "self"), tensor_ref(mask, "mask"), tensor_ref(out_, "out"))); });
+}
+
+IronMlStatus iron_ml_op_sparse_resize(const IronMlTensor *self_, const int64_t *size, int64_t size_len, int64_t sparse_dim, int64_t dense_dim, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_resize::call(tensor_ref(self_, "self"), int_list(size, size_len), sparse_dim, dense_dim)); });
+}
+
+IronMlStatus iron_ml_op_sparse_resize_out(const IronMlTensor *self_, const int64_t *size, int64_t size_len, int64_t sparse_dim, int64_t dense_dim, const IronMlTensor *out_, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_resize_out::call(tensor_ref(self_, "self"), int_list(size, size_len), sparse_dim, dense_dim, tensor_ref(out_, "out"))); });
+}
+
+IronMlStatus iron_ml_op_sparse_resize_(const IronMlTensor *self_, const int64_t *size, int64_t size_len, int64_t sparse_dim, int64_t dense_dim, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_resize_::call(tensor_ref(self_, "self"), int_list(size, size_len), sparse_dim, dense_dim)); });
+}
+
+IronMlStatus iron_ml_op_sparse_resize_and_clear(const IronMlTensor *self_, const int64_t *size, int64_t size_len, int64_t sparse_dim, int64_t dense_dim, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_resize_and_clear::call(tensor_ref(self_, "self"), int_list(size, size_len), sparse_dim, dense_dim)); });
+}
+
+IronMlStatus iron_ml_op_sparse_resize_and_clear_out(const IronMlTensor *self_, const int64_t *size, int64_t size_len, int64_t sparse_dim, int64_t dense_dim, const IronMlTensor *out_, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_resize_and_clear_out::call(tensor_ref(self_, "self"), int_list(size, size_len), sparse_dim, dense_dim, tensor_ref(out_, "out"))); });
+}
+
+IronMlStatus iron_ml_op_sparse_resize_and_clear_(const IronMlTensor *self_, const int64_t *size, int64_t size_len, int64_t sparse_dim, int64_t dense_dim, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_resize_and_clear_::call(tensor_ref(self_, "self"), int_list(size, size_len), sparse_dim, dense_dim)); });
+}
+
+IronMlStatus iron_ml_op_sparse_sampled_addmm(const IronMlTensor *self_, const IronMlTensor *mat1, const IronMlTensor *mat2, int32_t beta_kind, int64_t beta_i, double beta_f, int32_t alpha_kind, int64_t alpha_i, double alpha_f, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_sampled_addmm::call(tensor_ref(self_, "self"), tensor_ref(mat1, "mat1"), tensor_ref(mat2, "mat2"), scalar_arg(beta_kind, beta_i, beta_f), scalar_arg(alpha_kind, alpha_i, alpha_f))); });
+}
+
 IronMlStatus iron_ml_op_sparse_sampled_addmm_out(const IronMlTensor *self_, const IronMlTensor *mat1, const IronMlTensor *mat2, int32_t beta_kind, int64_t beta_i, double beta_f, int32_t alpha_kind, int64_t alpha_i, double alpha_f, const IronMlTensor *out_, IronMlTensor **out, char **message) {
     return produce(out, message, [&] { return at::Tensor(at::_ops::sparse_sampled_addmm_out::call(tensor_ref(self_, "self"), tensor_ref(mat1, "mat1"), tensor_ref(mat2, "mat2"), scalar_arg(beta_kind, beta_i, beta_f), scalar_arg(alpha_kind, alpha_i, alpha_f), tensor_ref(out_, "out"))); });
 }
@@ -777,42 +813,6 @@ IronMlStatus iron_ml_op_squeeze_dims_(const IronMlTensor *self_, const int64_t *
 
 IronMlStatus iron_ml_op_squeeze_copy(const IronMlTensor *self_, IronMlTensor **out, char **message) {
     return produce(out, message, [&] { return at::Tensor(at::_ops::squeeze_copy::call(tensor_ref(self_, "self"))); });
-}
-
-IronMlStatus iron_ml_op_squeeze_copy_dim(const IronMlTensor *self_, int64_t dim, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::squeeze_copy_dim::call(tensor_ref(self_, "self"), dim)); });
-}
-
-IronMlStatus iron_ml_op_squeeze_copy_dim_out(const IronMlTensor *self_, int64_t dim, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::squeeze_copy_dim_out::call(tensor_ref(self_, "self"), dim, tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_squeeze_copy_dims(const IronMlTensor *self_, const int64_t *dim, int64_t dim_len, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::squeeze_copy_dims::call(tensor_ref(self_, "self"), int_list(dim, dim_len))); });
-}
-
-IronMlStatus iron_ml_op_squeeze_copy_dims_out(const IronMlTensor *self_, const int64_t *dim, int64_t dim_len, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::squeeze_copy_dims_out::call(tensor_ref(self_, "self"), int_list(dim, dim_len), tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_squeeze_copy_out(const IronMlTensor *self_, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::squeeze_copy_out::call(tensor_ref(self_, "self"), tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_sspaddmm(const IronMlTensor *self_, const IronMlTensor *mat1, const IronMlTensor *mat2, int32_t beta_kind, int64_t beta_i, double beta_f, int32_t alpha_kind, int64_t alpha_i, double alpha_f, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::sspaddmm::call(tensor_ref(self_, "self"), tensor_ref(mat1, "mat1"), tensor_ref(mat2, "mat2"), scalar_arg(beta_kind, beta_i, beta_f), scalar_arg(alpha_kind, alpha_i, alpha_f))); });
-}
-
-IronMlStatus iron_ml_op_sspaddmm_out(const IronMlTensor *self_, const IronMlTensor *mat1, const IronMlTensor *mat2, int32_t beta_kind, int64_t beta_i, double beta_f, int32_t alpha_kind, int64_t alpha_i, double alpha_f, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::sspaddmm_out::call(tensor_ref(self_, "self"), tensor_ref(mat1, "mat1"), tensor_ref(mat2, "mat2"), scalar_arg(beta_kind, beta_i, beta_f), scalar_arg(alpha_kind, alpha_i, alpha_f), tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_stack(IronMlTensor *const *tensors, int64_t tensors_len, int64_t dim, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::stack::call(tensor_list(tensors, tensors_len), dim)); });
-}
-
-IronMlStatus iron_ml_op_stack_out(IronMlTensor *const *tensors, int64_t tensors_len, int64_t dim, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::stack_out::call(tensor_list(tensors, tensors_len), dim, tensor_ref(out_, "out"))); });
 }
 
 }  // extern "C"

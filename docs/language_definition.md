@@ -5947,10 +5947,13 @@ are generated from LibTorch's schemas with one name per overload
 (`add_tensor`, `add_scalar`, `mul_tensor`, `pow_tensor_scalar`, `matmul`,
 `sum`, `transpose_int` and so on); an overload's defaulted arguments live in
 an options object taken by its `_with` form (`sum_dim_intlist_with(dims,
-MlSumDimIntlistOptions)`), and number arguments are `MlScalar`. Every
-overload whose argument and result types map is declared (2240 of
-LibTorch's 3110 registered overloads; most of the rest are private `_`
-operators); a program compiles only the ones it calls. Every operation that
+MlSumDimIntlistOptions)`), and number arguments are `MlScalar` (a list of
+them `[MlScalar]`). Every overload whose argument and result types map is
+declared (2250 of LibTorch's 3110 registered overloads; the rest are
+private `_` operators and seven that take a `Storage` or `Stream`, which
+Iron does not have); a program compiles only the ones it calls. A result
+tuple that holds a tensor list is a generated object with a field per
+element (`MlHistogramddResult` with `hist` and `bin_edges`). Every operation that
 LibTorch can reject returns `MlResult[T]` (`Ok(T)` or `Err(MlError)`), or
 `MlError?` when it has no value; an `MlError` has a `kind` (`MlErrorKind`),
 the operation and LibTorch's message, and nothing panics. `MlDevice.cpu()`

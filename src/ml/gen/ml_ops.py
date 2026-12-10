@@ -542,7 +542,16 @@ def lower_arg(arg: Arg, schema: Schema) -> Lowered:
 
     if b == "Scalar":
         if t.is_list:
-            raise Unsupported("argument type " + t.text)
+            if t.optional or t.elem_optional or d is not None:
+                raise Unsupported("argument type " + t.text)
+            # Three parallel lists: the kinds, the integer and the float parts.
+            return L("[MlScalar]", ["MlSupport.scalar_kinds({e})", "MlSupport.scalar_ints({e})",
+                                    "MlSupport.scalar_floats({e})"],
+                     [("_kind", "[Int]"), ("_i", "[Int]"), ("_f", "[Float]")],
+                     [("const int64_t *", "_kind"), ("const int64_t *", "_i"),
+                      ("const double *", "_f"), ("int64_t", "_len")],
+                     ["{n}_kind.items", "{n}_i.items", "{n}_f.items", "{n}_kind.count"],
+                     "scalar_list({n}_kind, {n}_i, {n}_f, {n}_len)")
         if t.optional:
             lo = L("MlScalar?", ["MlSupport.scalar_kind({e})", "MlSupport.scalar_int({e})", "MlSupport.scalar_float({e})"],
                    [("_kind", "Int"), ("_i", "Int"), ("_f", "Float")],
@@ -639,8 +648,22 @@ def iron_scalar(d: str) -> str:
 
 @dataclass
 class Result:
-    kind: str     # tensor, tensors, tensor_list, void, bool, int, float, scalar, dtype
+    kind: str     # tensor, tensors, tensor_list, void, bool, int, float, scalar, dtype,
+                  # qscheme, mixed
     count: int = 1
+    # mixed: one letter per tuple element: T tensor, L tensor list, F float, I int.
+    shape: str = ""
+    # mixed with a tensor list: the elements are the fields of a generated
+    # object (Iron cannot take apart a tuple holding a list where it is not
+    # made, such as in a match arm), named after the schema's results.
+    names: List[str] = field(default_factory=list)
+    object_name: str = ""
+
+    @property
+    def mixed_type(self) -> str:
+        if self.object_name:
+            return self.object_name
+        return "(" + ", ".join(MIXED_IRON[c] for c in self.shape) + ")"
 
     @property
     def iron_type(self) -> str:
@@ -654,6 +677,8 @@ class Result:
             "float": "MlResult[Float]",
             "scalar": "MlResult[MlScalar]",
             "dtype": "MlResult[MlDtype]",
+            "qscheme": "MlResult[MlQScheme]",
+            "mixed": "MlResult[" + self.mixed_type + "]",
         }[self.kind]
 
     @property
@@ -663,7 +688,8 @@ class Result:
             "tensor_list": "([Int], Int, String)", "void": "(Int, String)",
             "bool": "(Bool, Int, String)", "int": "(Int, Int, String)",
             "float": "(Float, Int, String)", "scalar": "(Int, Int, Float, Int, String)",
-            "dtype": "(Int, Int, String)",
+            "dtype": "(Int, Int, String)", "qscheme": "(Int, Int, String)",
+            "mixed": "([Int], [Int], [Float], [Int], Int, String)",
         }[self.kind]
 
     @property
@@ -673,7 +699,8 @@ class Result:
             "tensor_list": "Iron_MlHandlesResult", "void": "Iron_MlStatusResult",
             "bool": "Iron_MlBoolResult", "int": "Iron_MlHandleResult",
             "float": "Iron_MlFloatResult", "scalar": "Iron_MlScalarResult",
-            "dtype": "Iron_MlHandleResult",
+            "dtype": "Iron_MlHandleResult", "qscheme": "Iron_MlHandleResult",
+            "mixed": "Iron_MlMixedResult",
         }[self.kind]
 
     @property
@@ -688,7 +715,16 @@ class Result:
             "float": ["double *out"],
             "scalar": ["IronMlScalar *out"],
             "dtype": ["int32_t *out"],
+            "qscheme": ["int32_t *out"],
+            # Tensors of every element in order (*out, *out_count, freed with
+            # iron_ml_handles_free), how many each element holds, and the
+            # value of each Float and Int element (one slot per element).
+            "mixed": ["IronMlTensor ***out", "int64_t *out_count", "int64_t *out_sizes",
+                      "double *out_floats", "int64_t *out_ints"],
         }[self.kind]
+
+
+MIXED_IRON = {"T": "Tensor", "L": "[Tensor]", "F": "Float", "I": "Int"}
 
 
 def lower_result(s: Schema) -> Result:
@@ -703,15 +739,27 @@ def lower_result(s: Schema) -> Result:
             return Result("tensor")
         if t.is_list or t.optional:
             raise Unsupported("result type " + t.text)
-        simple = {"bool": "bool", "int": "int", "SymInt": "int", "float": "float",
-                  "Scalar": "scalar", "ScalarType": "dtype"}
+        simple = {"bool": "bool", "SymBool": "bool", "int": "int", "SymInt": "int", "float": "float",
+                  "Scalar": "scalar", "ScalarType": "dtype", "QScheme": "qscheme"}
         if t.base in simple:
             return Result(simple[t.base])
         raise Unsupported("result type " + t.text)
+    if all(r.type.base == "Tensor" and not r.type.is_list and not r.type.optional for r in rets):
+        return Result("tensors", len(rets))
+    shape = ""
     for r in rets:
-        if r.type.base != "Tensor" or r.type.is_list or r.type.optional:
+        t = r.type
+        if t.optional or (t.is_list and t.base != "Tensor"):
             raise Unsupported("result type (" + ", ".join(x.type.text for x in rets) + ")")
-    return Result("tensors", len(rets))
+        letter = {"Tensor": "L" if t.is_list else "T", "float": "F", "int": "I", "SymInt": "I"}.get(t.base)
+        if letter is None:
+            raise Unsupported("result type (" + ", ".join(x.type.text for x in rets) + ")")
+        shape += letter
+    r = Result("mixed", len(rets), shape)
+    if "L" in shape:
+        r.names = [iron_param_name(x.name) if x.name else "r%d" % k for k, x in enumerate(rets)]
+        r.object_name = "Ml" + "".join(w.capitalize() for w in s.name.split("_") if w) + "Result"
+    return r
 
 
 # ── Classification and naming ────────────────────────────────────────────────
@@ -1084,6 +1132,10 @@ def emit_iron(ops: List[Op]) -> str:
         elif r.kind == "scalar":
             lines.append("val (kind, i, f, code, message) = " + call)
             lines.append('return MlSupport.scalar_result(kind, i, f, code, message, "%s")' % q)
+        elif r.kind == "mixed":
+            lines.append("val (hs, sizes, fs, ns, code, message) = " + call)
+            conv = ("%s.from_native" % r.object_name) if r.object_name else ("MlSupport.mixed_%s" % r.shape.lower())
+            lines.append('return %s(hs, sizes, fs, ns, code, message, "%s")' % (conv, q))
         else:
             lines.append("val (v, code, message) = " + call)
             lines.append('return MlSupport.%s_result(v, code, message, "%s")' % (r.kind, q))
@@ -1121,6 +1173,80 @@ def emit_iron(ops: List[Op]) -> str:
             out.append("        }")
             out.append("        val ok: MlResult[%s] = MlResult.Ok((%s))" % (tup, ", ".join("MlSupport.adopt(hs[%d])" % i for i in range(n))))
             out.append("        return ok")
+            out.append("    }")
+            out.append("")
+        out.pop()
+        out.append("}")
+        out.append("")
+    def mixed_body(r, tup):
+        body = ["        if code != 0 {",
+                "            val err: MlResult[%s] = MlResult.Err(MlSupport.error(code, op, message))" % tup,
+                "            return err",
+                "        }",
+                "        var at = 0"]
+        elems = []
+        for k, c in enumerate(r.shape):
+            if c == "T":
+                body.append("        val e%d = MlSupport.adopt(hs[at])" % k)
+                body.append("        at += 1")
+            elif c == "L":
+                body.append("        var e%d: [Tensor] = []" % k)
+                body.append("        var i%d = 0" % k)
+                body.append("        while i%d < sizes[%d] {" % (k, k))
+                body.append("            e%d.push(MlSupport.adopt(hs[at]))" % k)
+                body.append("            at += 1")
+                body.append("            i%d += 1" % k)
+                body.append("        }")
+            elif c == "F":
+                body.append("        val e%d = fs[%d]" % (k, k))
+            else:
+                body.append("        val e%d = ns[%d]" % (k, k))
+            elems.append("e%d" % k)
+        if r.object_name:
+            made = "%s(%s)" % (r.object_name, ", ".join(elems))
+        else:
+            made = "(%s)" % ", ".join(elems)
+        body.append("        val ok: MlResult[%s] = MlResult.Ok(%s)" % (tup, made))
+        body.append("        return ok")
+        return body
+
+    native_params = "hs: [Int], sizes: [Int], fs: [Float], ns: [Int], code: Int, message: String, op: String"
+    objects = {}
+    for op in ops:
+        r = op.result
+        if r.kind == "mixed" and r.object_name:
+            prev = objects.get(r.object_name)
+            if prev is not None and (prev.result.shape, prev.result.names) != (r.shape, r.names):
+                raise GenError("result object %s of %s and %s differ" % (r.object_name, prev.row["id"], op.row["id"]))
+            objects.setdefault(r.object_name, op)
+    for name in sorted(objects):
+        op = objects[name]
+        r = op.result
+        out.append("// The results of %s (aten::%s)." % (op.qualified, op.schema.id))
+        out.append("object %s {" % name)
+        for fname, c in zip(r.names, r.shape):
+            out.append("    val %s: %s" % (fname, MIXED_IRON[c]))
+        out.append("")
+        out.append("    init(%s) {" % ", ".join("%s: %s" % (f, MIXED_IRON[c]) for f, c in zip(r.names, r.shape)))
+        for fname, c in zip(r.names, r.shape):
+            out.append("        self.%s = %s%s" % (fname, fname, ".copy()" if c == "L" else ""))
+        out.append("    }")
+        out.append("")
+        out.append("    static func from_native(%s) -> MlResult[%s] {" % (native_params, name))
+        out.extend(mixed_body(r, name))
+        out.append("    }")
+        out.append("}")
+        out.append("")
+    shapes = sorted({op.result.shape for op in ops if op.result.kind == "mixed" and not op.result.object_name})
+    if shapes:
+        out.append("// The results of operators whose tuple mixes tensors and numbers: the")
+        out.append("// tensors in order and the value of each number element.")
+        out.append("patch object MlSupport {")
+        for shape in shapes:
+            r = Result("mixed", len(shape), shape)
+            tup = r.mixed_type
+            out.append("    static func mixed_%s(%s) -> MlResult[%s] {" % (shape.lower(), native_params, tup))
+            out.extend(mixed_body(r, tup))
             out.append("    }")
             out.append("")
         out.pop()
@@ -1183,11 +1309,15 @@ def emit_abi(ops: List[Op]) -> str:
            " * its typed C++ operator. Arguments follow the schema order. A tensor is",
            " * a handle (NULL for an absent optional one); a list is a pointer and a",
            " * length; an optional scalar is preceded by a has flag (0 = absent); a",
-           " * Scalar is (kind, i, f) with kind IRON_ML_SCALAR_* or -1 for absent; a",
-           " * device is (type, index). A tensor result is a new handle in *out; a",
-           " * fixed tuple of n tensors fills out[0 .. n); a tensor list is an array",
-           " * the bridge allocates (*out, *out_count), freed with",
-           " * iron_ml_handles_free after its handles are taken. */", "",
+           " * Scalar is (kind, i, f) with kind IRON_ML_SCALAR_* or -1 for absent, and",
+           " * a Scalar list three parallel arrays of those and a length; a device is",
+           " * (type, index). A tensor result is a new handle in *out; a fixed tuple of",
+           " * n tensors fills out[0 .. n); a tensor list is an array the bridge",
+           " * allocates (*out, *out_count), freed with iron_ml_handles_free after its",
+           " * handles are taken. A tuple that mixes tensors, tensor lists and numbers",
+           " * returns all its tensors in such an array, element by element, and for",
+           " * each element k out_sizes[k] (the tensors it holds), out_floats[k] and",
+           " * out_ints[k] (its value when it is a number). A QScheme is its c10 code. */", "",
            "#define IRON_ML_OPS_COUNT %d" % len(ops),
            '#define IRON_ML_OPS_DIGEST "%s"' % digest(ops), ""]
     for op in ops:
@@ -1254,6 +1384,19 @@ def emit_glue(ops: List[Op]) -> str:
             out.append("    IronMlScalar v = {0, 0, 0.0};")
             out.append("    IronMlStatus st = %s&v, &message);" % call)
             out.append("    return scalar_result(st, v, message);")
+        elif r.kind == "qscheme":
+            out.append("    int32_t v = 0;")
+            out.append("    IronMlStatus st = %s&v, &message);" % call)
+            out.append("    return int_result(st, v, message);")
+        elif r.kind == "mixed":
+            k = len(r.shape)
+            out.append("    IronMlTensor **t = NULL;")
+            out.append("    int64_t n = 0, sizes[%d] = {0}, ints[%d] = {0};" % (k, k))
+            out.append("    double floats[%d] = {0};" % k)
+            out.append("    IronMlStatus st = %s&t, &n, sizes, floats, ints, &message);" % call)
+            out.append("    Iron_MlMixedResult r = mixed_result(st, t, n, sizes, floats, ints, %d, message);" % k)
+            out.append("    iron_ml_handles_free(t);")
+            out.append("    return r;")
         out.append("}")
         out.append("")
     return "\n".join(out)
@@ -1295,7 +1438,7 @@ def emit_bridge(ops: List[Op], part: int, parts: int) -> str:
         elif r.kind == "void":
             out.append("    return checked(message, [&] { %s; });" % call)
         elif r.kind == "bool":
-            out.append("    return produce_value(out, message, [&] { return int32_t(%s ? 1 : 0); });" % call)
+            out.append("    return produce_value(out, message, [&] { return int32_t(bool_value(%s) ? 1 : 0); });" % call)
         elif r.kind == "int":
             out.append("    return produce_value(out, message, [&] { return int_value(%s); });" % call)
         elif r.kind == "float":
@@ -1304,6 +1447,11 @@ def emit_bridge(ops: List[Op], part: int, parts: int) -> str:
             out.append("    return produce_value(out, message, [&] { return scalar_value(%s); });" % call)
         elif r.kind == "dtype":
             out.append("    return produce_value(out, message, [&] { return dtype_code(%s); });" % call)
+        elif r.kind == "qscheme":
+            out.append("    return produce_value(out, message, [&] { return qscheme_code(%s); });" % call)
+        elif r.kind == "mixed":
+            out.append("    return produce_mixed(out, out_count, out_sizes, out_floats, out_ints, message,")
+            out.append("                         [&] { return %s; });" % call)
         out.append("}")
         out.append("")
     out.append('}  // extern "C"')

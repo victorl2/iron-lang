@@ -131,6 +131,16 @@ enum MlLayout {
     Jagged,
 }
 
+// Quantization schemes of a quantized tensor (upstream c10::QScheme, in
+// its order), the result of Tensor.qscheme.
+enum MlQScheme {
+    PerTensorAffine,
+    PerChannelAffine,
+    PerTensorSymmetric,
+    PerChannelSymmetric,
+    PerChannelAffineFloatQParams,
+}
+
 // Memory formats (upstream c10::MemoryFormat).
 enum MlMemoryFormat {
     Contiguous,
@@ -600,6 +610,31 @@ object MlSupport {
         return 0.0
     }
 
+    // A [MlScalar] argument crosses as three parallel lists.
+    static func scalar_kinds(vs: [MlScalar]) -> [Int] {
+        var out: [Int] = []
+        for v in vs {
+            out.push(v.kind)
+        }
+        return out
+    }
+
+    static func scalar_ints(vs: [MlScalar]) -> [Int] {
+        var out: [Int] = []
+        for v in vs {
+            out.push(v.i)
+        }
+        return out
+    }
+
+    static func scalar_floats(vs: [MlScalar]) -> [Float] {
+        var out: [Float] = []
+        for v in vs {
+            out.push(v.f)
+        }
+        return out
+    }
+
     static func has_dtype(v: MlDtype?) -> Bool {
         return v != null
     }
@@ -718,6 +753,25 @@ object MlSupport {
             return err
         }
         val ok: MlResult[MlScalar] = MlResult.Ok(MlScalar(kind, i, f))
+        return ok
+    }
+
+    static func qscheme_result(v: Int, code: Int, message: String, op: String) -> MlResult[MlQScheme] {
+        if code != 0 {
+            val err: MlResult[MlQScheme] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        var q = MlQScheme.PerTensorAffine
+        if v == 1 {
+            q = MlQScheme.PerChannelAffine
+        } elif v == 2 {
+            q = MlQScheme.PerTensorSymmetric
+        } elif v == 3 {
+            q = MlQScheme.PerChannelSymmetric
+        } elif v == 4 {
+            q = MlQScheme.PerChannelAffineFloatQParams
+        }
+        val ok: MlResult[MlQScheme] = MlResult.Ok(q)
         return ok
     }
 

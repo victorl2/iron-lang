@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 2
+#define IRON_ML_ABI_VERSION 3
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)

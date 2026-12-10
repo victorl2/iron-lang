@@ -3775,6 +3775,34 @@ object MlGradientScalarintOptions {
     }
 }
 
+// Defaults of Ml.gradient_scalarrayarray (aten::gradient.scalarrayarray).
+object MlGradientScalarrayarrayOptions {
+    var edge_order: Int
+
+    init(edge_order: Int) {
+        self.edge_order = edge_order
+    }
+
+    static func defaults() -> MlGradientScalarrayarrayOptions {
+        return MlGradientScalarrayarrayOptions(1)
+    }
+}
+
+// Defaults of Ml.gradient_scalarrayint (aten::gradient.scalarrayint).
+object MlGradientScalarrayintOptions {
+    var dim: Int?
+    var edge_order: Int
+
+    init(dim: Int?, edge_order: Int) {
+        self.dim = dim
+        self.edge_order = edge_order
+    }
+
+    static func defaults() -> MlGradientScalarrayintOptions {
+        return MlGradientScalarrayintOptions(null, 1)
+    }
+}
+
 // Defaults of Ml.gradient_tensorarray (aten::gradient.tensorarray).
 object MlGradientTensorarrayOptions {
     var edge_order: Int
@@ -4049,6 +4077,69 @@ object MlHistogramBinsTensorOutOptions {
 
     static func defaults() -> MlHistogramBinsTensorOutOptions {
         return MlHistogramBinsTensorOutOptions(null, false)
+    }
+}
+
+// Defaults of Ml.histogramdd (aten::histogramdd).
+object MlHistogramddOptions {
+    var range: [Float]?
+    var weight: Tensor?
+    var density: Bool
+
+    init(range: [Float]?, weight: Tensor?, density: Bool) {
+        if range != null {
+            self.range = range.copy()
+        } else {
+            self.range = null
+        }
+        self.weight = weight
+        self.density = density
+    }
+
+    static func defaults() -> MlHistogramddOptions {
+        return MlHistogramddOptions(null, null, false)
+    }
+}
+
+// Defaults of Ml.histogramdd_tensorlist_bins (aten::histogramdd.TensorList_bins).
+object MlHistogramddTensorlistBinsOptions {
+    var range: [Float]?
+    var weight: Tensor?
+    var density: Bool
+
+    init(range: [Float]?, weight: Tensor?, density: Bool) {
+        if range != null {
+            self.range = range.copy()
+        } else {
+            self.range = null
+        }
+        self.weight = weight
+        self.density = density
+    }
+
+    static func defaults() -> MlHistogramddTensorlistBinsOptions {
+        return MlHistogramddTensorlistBinsOptions(null, null, false)
+    }
+}
+
+// Defaults of Ml.histogramdd_int_bins (aten::histogramdd.int_bins).
+object MlHistogramddIntBinsOptions {
+    var range: [Float]?
+    var weight: Tensor?
+    var density: Bool
+
+    init(range: [Float]?, weight: Tensor?, density: Bool) {
+        if range != null {
+            self.range = range.copy()
+        } else {
+            self.range = null
+        }
+        self.weight = weight
+        self.density = density
+    }
+
+    static func defaults() -> MlHistogramddIntBinsOptions {
+        return MlHistogramddIntBinsOptions(null, null, false)
     }
 }
 
@@ -10260,6 +10351,19 @@ object MlSymConstrainRangeForSizeOptions {
     }
 }
 
+// Defaults of Ml.sym_is_contiguous (aten::sym_is_contiguous).
+object MlSymIsContiguousOptions {
+    var memory_format: MlMemoryFormat
+
+    init(memory_format: MlMemoryFormat) {
+        self.memory_format = memory_format
+    }
+
+    static func defaults() -> MlSymIsContiguousOptions {
+        return MlSymIsContiguousOptions(MlMemoryFormat.Contiguous)
+    }
+}
+
 // Defaults of Tensor.take_along_dim (aten::take_along_dim).
 object MlTakeAlongDimOptions {
     var dim: Int?
@@ -11753,6 +11857,133 @@ patch object MlSupport {
             return err
         }
         val ok: MlResult[(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)] = MlResult.Ok((MlSupport.adopt(hs[0]), MlSupport.adopt(hs[1]), MlSupport.adopt(hs[2]), MlSupport.adopt(hs[3]), MlSupport.adopt(hs[4]), MlSupport.adopt(hs[5]), MlSupport.adopt(hs[6])))
+        return ok
+    }
+}
+
+// The results of Ml.histogramdd (aten::histogramdd).
+object MlHistogramddResult {
+    val hist: Tensor
+    val bin_edges: [Tensor]
+
+    init(hist: Tensor, bin_edges: [Tensor]) {
+        self.hist = hist
+        self.bin_edges = bin_edges.copy()
+    }
+
+    static func from_native(hs: [Int], sizes: [Int], fs: [Float], ns: [Int], code: Int, message: String, op: String) -> MlResult[MlHistogramddResult] {
+        if code != 0 {
+            val err: MlResult[MlHistogramddResult] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        var at = 0
+        val e0 = MlSupport.adopt(hs[at])
+        at += 1
+        var e1: [Tensor] = []
+        var i1 = 0
+        while i1 < sizes[1] {
+            e1.push(MlSupport.adopt(hs[at]))
+            at += 1
+            i1 += 1
+        }
+        val ok: MlResult[MlHistogramddResult] = MlResult.Ok(MlHistogramddResult(e0, e1))
+        return ok
+    }
+}
+
+// The results of Ml.lstm_mps_backward (aten::lstm_mps_backward).
+object MlLstmMpsBackwardResult {
+    val r0: Tensor
+    val r1: [Tensor]
+    val r2: [Tensor]
+
+    init(r0: Tensor, r1: [Tensor], r2: [Tensor]) {
+        self.r0 = r0
+        self.r1 = r1.copy()
+        self.r2 = r2.copy()
+    }
+
+    static func from_native(hs: [Int], sizes: [Int], fs: [Float], ns: [Int], code: Int, message: String, op: String) -> MlResult[MlLstmMpsBackwardResult] {
+        if code != 0 {
+            val err: MlResult[MlLstmMpsBackwardResult] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        var at = 0
+        val e0 = MlSupport.adopt(hs[at])
+        at += 1
+        var e1: [Tensor] = []
+        var i1 = 0
+        while i1 < sizes[1] {
+            e1.push(MlSupport.adopt(hs[at]))
+            at += 1
+            i1 += 1
+        }
+        var e2: [Tensor] = []
+        var i2 = 0
+        while i2 < sizes[2] {
+            e2.push(MlSupport.adopt(hs[at]))
+            at += 1
+            i2 += 1
+        }
+        val ok: MlResult[MlLstmMpsBackwardResult] = MlResult.Ok(MlLstmMpsBackwardResult(e0, e1, e2))
+        return ok
+    }
+}
+
+// The results of Ml.miopen_rnn_backward (aten::miopen_rnn_backward).
+object MlMiopenRnnBackwardResult {
+    val r0: Tensor
+    val r1: Tensor
+    val r2: Tensor
+    val r3: [Tensor]
+
+    init(r0: Tensor, r1: Tensor, r2: Tensor, r3: [Tensor]) {
+        self.r0 = r0
+        self.r1 = r1
+        self.r2 = r2
+        self.r3 = r3.copy()
+    }
+
+    static func from_native(hs: [Int], sizes: [Int], fs: [Float], ns: [Int], code: Int, message: String, op: String) -> MlResult[MlMiopenRnnBackwardResult] {
+        if code != 0 {
+            val err: MlResult[MlMiopenRnnBackwardResult] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        var at = 0
+        val e0 = MlSupport.adopt(hs[at])
+        at += 1
+        val e1 = MlSupport.adopt(hs[at])
+        at += 1
+        val e2 = MlSupport.adopt(hs[at])
+        at += 1
+        var e3: [Tensor] = []
+        var i3 = 0
+        while i3 < sizes[3] {
+            e3.push(MlSupport.adopt(hs[at]))
+            at += 1
+            i3 += 1
+        }
+        val ok: MlResult[MlMiopenRnnBackwardResult] = MlResult.Ok(MlMiopenRnnBackwardResult(e0, e1, e2, e3))
+        return ok
+    }
+}
+
+// The results of operators whose tuple mixes tensors and numbers: the
+// tensors in order and the value of each number element.
+patch object MlSupport {
+    static func mixed_ttfi(hs: [Int], sizes: [Int], fs: [Float], ns: [Int], code: Int, message: String, op: String) -> MlResult[(Tensor, Tensor, Float, Int)] {
+        if code != 0 {
+            val err: MlResult[(Tensor, Tensor, Float, Int)] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        var at = 0
+        val e0 = MlSupport.adopt(hs[at])
+        at += 1
+        val e1 = MlSupport.adopt(hs[at])
+        at += 1
+        val e2 = fs[2]
+        val e3 = ns[3]
+        val ok: MlResult[(Tensor, Tensor, Float, Int)] = MlResult.Ok((e0, e1, e2, e3))
         return ok
     }
 }
@@ -15126,6 +15357,12 @@ patch object Tensor {
     readonly func q_zero_point() -> MlResult[Int] {
         val (v, code, message) = MlNative.op_q_zero_point(self.owner.raw)
         return MlSupport.int_result(v, code, message, "Tensor.q_zero_point")
+    }
+
+    // aten::qscheme(Tensor self) -> QScheme
+    readonly func qscheme() -> MlResult[MlQScheme] {
+        val (v, code, message) = MlNative.op_qscheme(self.owner.raw)
+        return MlSupport.qscheme_result(v, code, message, "Tensor.qscheme")
     }
 
     // aten::quantile(Tensor self, Tensor q, int? dim=None, bool keepdim=False, *, str interpolation='linear') -> Tensor
@@ -19212,6 +19449,12 @@ patch object Ml {
         return MlSupport.tensor(h, code, message, "Ml.fbgemm_linear_int8_weight_fp32_activation")
     }
 
+    // aten::fbgemm_linear_quantize_weight(Tensor input) -> (Tensor, Tensor, float, int)
+    static func fbgemm_linear_quantize_weight(input: Tensor) -> MlResult[(Tensor, Tensor, Float, Int)] {
+        val (hs, sizes, fs, ns, code, message) = MlNative.op_fbgemm_linear_quantize_weight(input.owner.raw)
+        return MlSupport.mixed_ttfi(hs, sizes, fs, ns, code, message, "Ml.fbgemm_linear_quantize_weight")
+    }
+
     // aten::fbgemm_pack_gemm_matrix_fp16(Tensor input) -> Tensor
     static func fbgemm_pack_gemm_matrix_fp16(input: Tensor) -> MlResult[Tensor] {
         val (h, code, message) = MlNative.op_fbgemm_pack_gemm_matrix_fp16(input.owner.raw)
@@ -20130,6 +20373,26 @@ patch object Ml {
         return MlSupport.tensor_list(hs, code, message, "Ml.gradient_scalarint")
     }
 
+    // aten::gradient.scalarrayarray(Tensor self, *, Scalar[] spacing, int[] dim, int edge_order=1) -> Tensor[]
+    static func gradient_scalarrayarray(self_arg: Tensor, spacing: [MlScalar], dim: [Int]) -> MlResult[[Tensor]] {
+        return Ml.gradient_scalarrayarray_with(self_arg, spacing, dim, MlGradientScalarrayarrayOptions.defaults())
+    }
+
+    static func gradient_scalarrayarray_with(self_arg: Tensor, spacing: [MlScalar], dim: [Int], options: MlGradientScalarrayarrayOptions) -> MlResult[[Tensor]] {
+        val (hs, code, message) = MlNative.op_gradient_scalarrayarray(self_arg.owner.raw, MlSupport.scalar_kinds(spacing), MlSupport.scalar_ints(spacing), MlSupport.scalar_floats(spacing), dim, options.edge_order)
+        return MlSupport.tensor_list(hs, code, message, "Ml.gradient_scalarrayarray")
+    }
+
+    // aten::gradient.scalarrayint(Tensor self, *, Scalar[] spacing, int? dim=None, int edge_order=1) -> Tensor[]
+    static func gradient_scalarrayint(self_arg: Tensor, spacing: [MlScalar]) -> MlResult[[Tensor]] {
+        return Ml.gradient_scalarrayint_with(self_arg, spacing, MlGradientScalarrayintOptions.defaults())
+    }
+
+    static func gradient_scalarrayint_with(self_arg: Tensor, spacing: [MlScalar], options: MlGradientScalarrayintOptions) -> MlResult[[Tensor]] {
+        val (hs, code, message) = MlNative.op_gradient_scalarrayint(self_arg.owner.raw, MlSupport.scalar_kinds(spacing), MlSupport.scalar_ints(spacing), MlSupport.scalar_floats(spacing), MlSupport.has_int(options.dim), MlSupport.int_value(options.dim), options.edge_order)
+        return MlSupport.tensor_list(hs, code, message, "Ml.gradient_scalarrayint")
+    }
+
     // aten::gradient.tensorarray(Tensor self, *, Tensor[] spacing, int[] dim, int edge_order=1) -> Tensor[]
     static func gradient_tensorarray(self_arg: Tensor, spacing: [Tensor], dim: [Int]) -> MlResult[[Tensor]] {
         return Ml.gradient_tensorarray_with(self_arg, spacing, dim, MlGradientTensorarrayOptions.defaults())
@@ -20540,6 +20803,36 @@ patch object Ml {
     static func histogram_bins_tensor_out_with(self_arg: Tensor, bins: Tensor, hist: Tensor, bin_edges: Tensor, options: MlHistogramBinsTensorOutOptions) -> MlResult[(Tensor, Tensor)] {
         val (hs, code, message) = MlNative.op_histogram_bins_tensor_out(self_arg.owner.raw, bins.owner.raw, MlSupport.opt_handle(options.weight), options.density, hist.owner.raw, bin_edges.owner.raw)
         return MlSupport.tensors2(hs, code, message, "Ml.histogram_bins_tensor_out")
+    }
+
+    // aten::histogramdd(Tensor self, int[] bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges)
+    static func histogramdd(self_arg: Tensor, bins: [Int]) -> MlResult[MlHistogramddResult] {
+        return Ml.histogramdd_with(self_arg, bins, MlHistogramddOptions.defaults())
+    }
+
+    static func histogramdd_with(self_arg: Tensor, bins: [Int], options: MlHistogramddOptions) -> MlResult[MlHistogramddResult] {
+        val (hs, sizes, fs, ns, code, message) = MlNative.op_histogramdd(self_arg.owner.raw, bins, MlSupport.has_floats(options.range), MlSupport.floats_value(options.range), MlSupport.opt_handle(options.weight), options.density)
+        return MlHistogramddResult.from_native(hs, sizes, fs, ns, code, message, "Ml.histogramdd")
+    }
+
+    // aten::histogramdd.TensorList_bins(Tensor self, Tensor[] bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges)
+    static func histogramdd_tensorlist_bins(self_arg: Tensor, bins: [Tensor]) -> MlResult[MlHistogramddResult] {
+        return Ml.histogramdd_tensorlist_bins_with(self_arg, bins, MlHistogramddTensorlistBinsOptions.defaults())
+    }
+
+    static func histogramdd_tensorlist_bins_with(self_arg: Tensor, bins: [Tensor], options: MlHistogramddTensorlistBinsOptions) -> MlResult[MlHistogramddResult] {
+        val (hs, sizes, fs, ns, code, message) = MlNative.op_histogramdd_tensorlist_bins(self_arg.owner.raw, MlSupport.handles(bins), MlSupport.has_floats(options.range), MlSupport.floats_value(options.range), MlSupport.opt_handle(options.weight), options.density)
+        return MlHistogramddResult.from_native(hs, sizes, fs, ns, code, message, "Ml.histogramdd_tensorlist_bins")
+    }
+
+    // aten::histogramdd.int_bins(Tensor self, int bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges)
+    static func histogramdd_int_bins(self_arg: Tensor, bins: Int) -> MlResult[MlHistogramddResult] {
+        return Ml.histogramdd_int_bins_with(self_arg, bins, MlHistogramddIntBinsOptions.defaults())
+    }
+
+    static func histogramdd_int_bins_with(self_arg: Tensor, bins: Int, options: MlHistogramddIntBinsOptions) -> MlResult[MlHistogramddResult] {
+        val (hs, sizes, fs, ns, code, message) = MlNative.op_histogramdd_int_bins(self_arg.owner.raw, bins, MlSupport.has_floats(options.range), MlSupport.floats_value(options.range), MlSupport.opt_handle(options.weight), options.density)
+        return MlHistogramddResult.from_native(hs, sizes, fs, ns, code, message, "Ml.histogramdd_int_bins")
     }
 
     // aten::hspmm(Tensor mat1, Tensor mat2) -> Tensor
@@ -22366,6 +22659,12 @@ patch object Ml {
         return MlSupport.tensors2(hs, code, message, "Ml.lstm_cell")
     }
 
+    // aten::lstm_mps_backward(Tensor? grad_y, Tensor? grad_hy, Tensor? grad_cy, Tensor z_state, Tensor cell_state_fwd, Tensor input, Tensor layersOutputs, Tensor[] hx, Tensor[] params, bool has_biases, int num_layers, float dropout, bool train, bool bidirectional, bool batch_first) -> (Tensor, Tensor[], Tensor[])
+    static func lstm_mps_backward(grad_y: Tensor?, grad_hy: Tensor?, grad_cy: Tensor?, z_state: Tensor, cell_state_fwd: Tensor, input: Tensor, layersOutputs: Tensor, hx: [Tensor], params: [Tensor], has_biases: Bool, num_layers: Int, dropout: Float, train: Bool, bidirectional: Bool, batch_first: Bool) -> MlResult[MlLstmMpsBackwardResult] {
+        val (hs, sizes, fs, ns, code, message) = MlNative.op_lstm_mps_backward(MlSupport.opt_handle(grad_y), MlSupport.opt_handle(grad_hy), MlSupport.opt_handle(grad_cy), z_state.owner.raw, cell_state_fwd.owner.raw, input.owner.raw, layersOutputs.owner.raw, MlSupport.handles(hx), MlSupport.handles(params), has_biases, num_layers, dropout, train, bidirectional, batch_first)
+        return MlLstmMpsBackwardResult.from_native(hs, sizes, fs, ns, code, message, "Ml.lstm_mps_backward")
+    }
+
     // aten::lstm_mps_backward.out(Tensor? grad_y, Tensor? grad_hy, Tensor? grad_cy, Tensor z_state, Tensor cell_state_fwd, Tensor input, Tensor layersOutputs, Tensor[] hx, Tensor[] params, bool has_biases, int num_layers, float dropout, bool train, bool bidirectional, bool batch_first, *, Tensor(a!) out0, Tensor(b!)[] out1, Tensor(c!)[] out2) -> ()
     static func lstm_mps_backward_out(grad_y: Tensor?, grad_hy: Tensor?, grad_cy: Tensor?, z_state: Tensor, cell_state_fwd: Tensor, input: Tensor, layersOutputs: Tensor, hx: [Tensor], params: [Tensor], has_biases: Bool, num_layers: Int, dropout: Float, train: Bool, bidirectional: Bool, batch_first: Bool, out0: Tensor, out1: [Tensor], out2: [Tensor]) -> MlError? {
         val (code, message) = MlNative.op_lstm_mps_backward_out(MlSupport.opt_handle(grad_y), MlSupport.opt_handle(grad_hy), MlSupport.opt_handle(grad_cy), z_state.owner.raw, cell_state_fwd.owner.raw, input.owner.raw, layersOutputs.owner.raw, MlSupport.handles(hx), MlSupport.handles(params), has_biases, num_layers, dropout, train, bidirectional, batch_first, out0.owner.raw, MlSupport.handles(out1), MlSupport.handles(out2))
@@ -22838,6 +23137,12 @@ patch object Ml {
     static func miopen_rnn_out(input: Tensor, weight: [Tensor], weight_stride0: Int, hx: Tensor, cx: Tensor?, mode: Int, hidden_size: Int, num_layers: Int, batch_first: Bool, dropout: Float, train: Bool, bidirectional: Bool, batch_sizes: [Int], dropout_state: Tensor?, out0: Tensor, out1: Tensor, out2: Tensor, out3: Tensor, out4: Tensor) -> MlResult[(Tensor, Tensor, Tensor, Tensor, Tensor)] {
         val (hs, code, message) = MlNative.op_miopen_rnn_out(input.owner.raw, MlSupport.handles(weight), weight_stride0, hx.owner.raw, MlSupport.opt_handle(cx), mode, hidden_size, num_layers, batch_first, dropout, train, bidirectional, batch_sizes, MlSupport.opt_handle(dropout_state), out0.owner.raw, out1.owner.raw, out2.owner.raw, out3.owner.raw, out4.owner.raw)
         return MlSupport.tensors5(hs, code, message, "Ml.miopen_rnn_out")
+    }
+
+    // aten::miopen_rnn_backward(Tensor input, Tensor[] weight, int weight_stride0, Tensor weight_buf, Tensor hx, Tensor? cx, Tensor output, Tensor? grad_output, Tensor? grad_hy, Tensor? grad_cy, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state, Tensor reserve, bool[4] output_mask) -> (Tensor, Tensor, Tensor, Tensor[])
+    static func miopen_rnn_backward(input: Tensor, weight: [Tensor], weight_stride0: Int, weight_buf: Tensor, hx: Tensor, cx: Tensor?, output: Tensor, grad_output: Tensor?, grad_hy: Tensor?, grad_cy: Tensor?, mode: Int, hidden_size: Int, num_layers: Int, batch_first: Bool, dropout: Float, train: Bool, bidirectional: Bool, batch_sizes: [Int], dropout_state: Tensor?, reserve: Tensor, output_mask: [Bool]) -> MlResult[MlMiopenRnnBackwardResult] {
+        val (hs, sizes, fs, ns, code, message) = MlNative.op_miopen_rnn_backward(input.owner.raw, MlSupport.handles(weight), weight_stride0, weight_buf.owner.raw, hx.owner.raw, MlSupport.opt_handle(cx), output.owner.raw, MlSupport.opt_handle(grad_output), MlSupport.opt_handle(grad_hy), MlSupport.opt_handle(grad_cy), mode, hidden_size, num_layers, batch_first, dropout, train, bidirectional, batch_sizes, MlSupport.opt_handle(dropout_state), reserve.owner.raw, output_mask)
+        return MlMiopenRnnBackwardResult.from_native(hs, sizes, fs, ns, code, message, "Ml.miopen_rnn_backward")
     }
 
     // aten::miopen_rnn_backward.out(Tensor input, Tensor[] weight, int weight_stride0, Tensor weight_buf, Tensor hx, Tensor? cx, Tensor output, Tensor? grad_output, Tensor? grad_hy, Tensor? grad_cy, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state, Tensor reserve, bool[4] output_mask, *, Tensor(a!) out0, Tensor(b!) out1, Tensor(c!) out2, Tensor(d!)[] out3) -> ()
@@ -27438,6 +27743,16 @@ patch object Ml {
         return MlSupport.status(code, message, "Ml.sym_constrain_range_for_size")
     }
 
+    // aten::sym_is_contiguous(Tensor self, MemoryFormat memory_format=contiguous_format) -> SymBool
+    static func sym_is_contiguous(self_arg: Tensor) -> MlResult[Bool] {
+        return Ml.sym_is_contiguous_with(self_arg, MlSymIsContiguousOptions.defaults())
+    }
+
+    static func sym_is_contiguous_with(self_arg: Tensor, options: MlSymIsContiguousOptions) -> MlResult[Bool] {
+        val (v, code, message) = MlNative.op_sym_is_contiguous(self_arg.owner.raw, MlSupport.memory_format_code(options.memory_format))
+        return MlSupport.bool_result(v, code, message, "Ml.sym_is_contiguous")
+    }
+
     // aten::sym_numel(Tensor self) -> SymInt
     static func sym_numel(self_arg: Tensor) -> MlResult[Int] {
         val (v, code, message) = MlNative.op_sym_numel(self_arg.owner.raw)
@@ -29105,6 +29420,7 @@ patch object MlNative {
     static func op_fbgemm_linear_fp16_weight_fp32_activation_out(input: Int, packed_weight: Int, bias: Int, output: Int) -> (Int, Int, String) {}
     static func op_fbgemm_linear_int8_weight(input: Int, weight: Int, packed: Int, col_offsets: Int, weight_scale_kind: Int, weight_scale_i: Int, weight_scale_f: Float, weight_zero_point_kind: Int, weight_zero_point_i: Int, weight_zero_point_f: Float, bias: Int) -> (Int, Int, String) {}
     static func op_fbgemm_linear_int8_weight_fp32_activation(input: Int, weight: Int, packed: Int, col_offsets: Int, weight_scale_kind: Int, weight_scale_i: Int, weight_scale_f: Float, weight_zero_point_kind: Int, weight_zero_point_i: Int, weight_zero_point_f: Float, bias: Int) -> (Int, Int, String) {}
+    static func op_fbgemm_linear_quantize_weight(input: Int) -> ([Int], [Int], [Float], [Int], Int, String) {}
     static func op_fbgemm_pack_gemm_matrix_fp16(input: Int) -> (Int, Int, String) {}
     static func op_fbgemm_pack_quantized_matrix(input: Int) -> (Int, Int, String) {}
     static func op_fbgemm_pack_quantized_matrix_kn(input: Int, K: Int, N: Int) -> (Int, Int, String) {}
@@ -29255,6 +29571,8 @@ patch object MlNative {
     static func op_gradient_array(self_: Int, dim: [Int], edge_order: Int) -> ([Int], Int, String) {}
     static func op_gradient_scalararray(self_: Int, spacing_kind: Int, spacing_i: Int, spacing_f: Float, dim: [Int], edge_order: Int) -> ([Int], Int, String) {}
     static func op_gradient_scalarint(self_: Int, spacing_kind: Int, spacing_i: Int, spacing_f: Float, dim_has: Bool, dim: Int, edge_order: Int) -> ([Int], Int, String) {}
+    static func op_gradient_scalarrayarray(self_: Int, spacing_kind: [Int], spacing_i: [Int], spacing_f: [Float], dim: [Int], edge_order: Int) -> ([Int], Int, String) {}
+    static func op_gradient_scalarrayint(self_: Int, spacing_kind: [Int], spacing_i: [Int], spacing_f: [Float], dim_has: Bool, dim: Int, edge_order: Int) -> ([Int], Int, String) {}
     static func op_gradient_tensorarray(self_: Int, spacing: [Int], dim: [Int], edge_order: Int) -> ([Int], Int, String) {}
     static func op_gradient_tensorarrayint(self_: Int, spacing: [Int], dim_has: Bool, dim: Int, edge_order: Int) -> ([Int], Int, String) {}
     static func op_greater_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
@@ -29331,6 +29649,9 @@ patch object MlNative {
     static func op_histogram_bin_ct_out(self_: Int, bins: Int, range_has: Bool, range: [Float], weight: Int, density: Bool, hist: Int, bin_edges: Int) -> ([Int], Int, String) {}
     static func op_histogram_bins_tensor(self_: Int, bins: Int, weight: Int, density: Bool) -> ([Int], Int, String) {}
     static func op_histogram_bins_tensor_out(self_: Int, bins: Int, weight: Int, density: Bool, hist: Int, bin_edges: Int) -> ([Int], Int, String) {}
+    static func op_histogramdd(self_: Int, bins: [Int], range_has: Bool, range: [Float], weight: Int, density: Bool) -> ([Int], [Int], [Float], [Int], Int, String) {}
+    static func op_histogramdd_tensorlist_bins(self_: Int, bins: [Int], range_has: Bool, range: [Float], weight: Int, density: Bool) -> ([Int], [Int], [Float], [Int], Int, String) {}
+    static func op_histogramdd_int_bins(self_: Int, bins: Int, range_has: Bool, range: [Float], weight: Int, density: Bool) -> ([Int], [Int], [Float], [Int], Int, String) {}
     static func op_hsplit_array(self_: Int, indices: [Int]) -> ([Int], Int, String) {}
     static func op_hsplit_int(self_: Int, sections: Int) -> ([Int], Int, String) {}
     static func op_hspmm(mat1: Int, mat2: Int) -> (Int, Int, String) {}
@@ -29655,6 +29976,7 @@ patch object MlNative {
     static func op_lstm_data(data: Int, batch_sizes: Int, hx: [Int], params: [Int], has_biases: Bool, num_layers: Int, dropout: Float, train: Bool, bidirectional: Bool) -> ([Int], Int, String) {}
     static func op_lstm_input(input: Int, hx: [Int], params: [Int], has_biases: Bool, num_layers: Int, dropout: Float, train: Bool, bidirectional: Bool, batch_first: Bool) -> ([Int], Int, String) {}
     static func op_lstm_cell(input: Int, hx: [Int], w_ih: Int, w_hh: Int, b_ih: Int, b_hh: Int) -> ([Int], Int, String) {}
+    static func op_lstm_mps_backward(grad_y: Int, grad_hy: Int, grad_cy: Int, z_state: Int, cell_state_fwd: Int, input: Int, layersOutputs: Int, hx: [Int], params: [Int], has_biases: Bool, num_layers: Int, dropout: Float, train: Bool, bidirectional: Bool, batch_first: Bool) -> ([Int], [Int], [Float], [Int], Int, String) {}
     static func op_lstm_mps_backward_out(grad_y: Int, grad_hy: Int, grad_cy: Int, z_state: Int, cell_state_fwd: Int, input: Int, layersOutputs: Int, hx: [Int], params: [Int], has_biases: Bool, num_layers: Int, dropout: Float, train: Bool, bidirectional: Bool, batch_first: Bool, out0: Int, out1: [Int], out2: [Int]) -> (Int, String) {}
     static func op_lt_scalar(self_: Int, other_kind: Int, other_i: Int, other_f: Float) -> (Int, Int, String) {}
     static func op_lt_scalar_out(self_: Int, other_kind: Int, other_i: Int, other_f: Float, out: Int) -> (Int, Int, String) {}
@@ -29752,6 +30074,7 @@ patch object MlNative {
     static func op_miopen_depthwise_convolution_out(self_: Int, weight: Int, bias: Int, padding: [Int], stride: [Int], dilation: [Int], groups: Int, benchmark: Bool, deterministic: Bool, out: Int) -> (Int, Int, String) {}
     static func op_miopen_rnn(input: Int, weight: [Int], weight_stride0: Int, hx: Int, cx: Int, mode: Int, hidden_size: Int, num_layers: Int, batch_first: Bool, dropout: Float, train: Bool, bidirectional: Bool, batch_sizes: [Int], dropout_state: Int) -> ([Int], Int, String) {}
     static func op_miopen_rnn_out(input: Int, weight: [Int], weight_stride0: Int, hx: Int, cx: Int, mode: Int, hidden_size: Int, num_layers: Int, batch_first: Bool, dropout: Float, train: Bool, bidirectional: Bool, batch_sizes: [Int], dropout_state: Int, out0: Int, out1: Int, out2: Int, out3: Int, out4: Int) -> ([Int], Int, String) {}
+    static func op_miopen_rnn_backward(input: Int, weight: [Int], weight_stride0: Int, weight_buf: Int, hx: Int, cx: Int, output: Int, grad_output: Int, grad_hy: Int, grad_cy: Int, mode: Int, hidden_size: Int, num_layers: Int, batch_first: Bool, dropout: Float, train: Bool, bidirectional: Bool, batch_sizes: [Int], dropout_state: Int, reserve: Int, output_mask: [Bool]) -> ([Int], [Int], [Float], [Int], Int, String) {}
     static func op_miopen_rnn_backward_out(input: Int, weight: [Int], weight_stride0: Int, weight_buf: Int, hx: Int, cx: Int, output: Int, grad_output: Int, grad_hy: Int, grad_cy: Int, mode: Int, hidden_size: Int, num_layers: Int, batch_first: Bool, dropout: Float, train: Bool, bidirectional: Bool, batch_sizes: [Int], dropout_state: Int, reserve: Int, output_mask: [Bool], out0: Int, out1: Int, out2: Int, out3: [Int]) -> (Int, String) {}
     static func op_mish(self_: Int) -> (Int, Int, String) {}
     static func op_mish_out(self_: Int, out: Int) -> (Int, Int, String) {}
@@ -30008,6 +30331,7 @@ patch object MlNative {
     static func op_q_per_channel_zero_points_out(self_: Int, out: Int) -> (Int, Int, String) {}
     static func op_q_scale(self_: Int) -> (Float, Int, String) {}
     static func op_q_zero_point(self_: Int) -> (Int, Int, String) {}
+    static func op_qscheme(self_: Int) -> (Int, Int, String) {}
     static func op_quantile(self_: Int, q: Int, dim_has: Bool, dim: Int, keepdim: Bool, interpolation: String) -> (Int, Int, String) {}
     static func op_quantile_out(self_: Int, q: Int, dim_has: Bool, dim: Int, keepdim: Bool, interpolation: String, out: Int) -> (Int, Int, String) {}
     static func op_quantile_scalar(self_: Int, q: Float, dim_has: Bool, dim: Int, keepdim: Bool, interpolation: String) -> (Int, Int, String) {}
@@ -30575,6 +30899,7 @@ patch object MlNative {
     static func op_swapdims_(self_: Int, dim0: Int, dim1: Int) -> (Int, Int, String) {}
     static func op_sym_constrain_range(size_kind: Int, size_i: Int, size_f: Float, min_has: Bool, min: Int, max_has: Bool, max: Int) -> (Int, String) {}
     static func op_sym_constrain_range_for_size(size_kind: Int, size_i: Int, size_f: Float, min_has: Bool, min: Int, max_has: Bool, max: Int) -> (Int, String) {}
+    static func op_sym_is_contiguous(self_: Int, memory_format: Int) -> (Bool, Int, String) {}
     static func op_sym_numel(self_: Int) -> (Int, Int, String) {}
     static func op_sym_size_int(self_: Int, dim: Int) -> (Int, Int, String) {}
     static func op_sym_storage_offset(self_: Int) -> (Int, Int, String) {}

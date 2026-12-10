@@ -248,7 +248,7 @@ IronMlStatus iron_ml_op_bucketize_tensor_out(const IronMlTensor *self_, const Ir
 }
 
 IronMlStatus iron_ml_op_can_cast(int32_t from_, int32_t to, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::can_cast::call(dtype_of(from_), dtype_of(to)) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::can_cast::call(dtype_of(from_), dtype_of(to))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_cartesian_prod(IronMlTensor *const *tensors, int64_t tensors_len, IronMlTensor **out, char **message) {

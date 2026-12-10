@@ -307,6 +307,20 @@ class Emitter:
             self.cpp.append('    std::string %s = "%s";' % (var, s))
             c = "c10::string_view(%s)" % var
             return '"%s"' % s, ("std::optional<c10::string_view>(%s)" % c) if t.optional else c
+        if base == "Scalar" and t.is_list:
+            ivs, cvs = [], []
+            for item in list_items(v):
+                kind, _, x = item.partition(":")
+                if kind == "int":
+                    ivs.append("MlScalar.int(%d)" % int(x))
+                    cvs.append("at::Scalar(int64_t(%d))" % int(x))
+                elif kind == "float":
+                    ivs.append("MlScalar.float(%s)" % fmt_float(x))
+                    cvs.append("at::Scalar(double(%s))" % fmt_float(x))
+                else:
+                    raise CaseError("case %s: Scalar value %s" % (self.case.name, item))
+            self.cpp.append("    std::vector<at::Scalar> %s = {%s};" % (var, ", ".join(cvs)))
+            return "[" + ", ".join(ivs) + "]", "at::ArrayRef<at::Scalar>(%s)" % var
         if base == "Scalar":
             kind, _, x = v.partition(":")
             if kind == "int":
@@ -471,7 +485,34 @@ def emit_case(c: Case):
             body_c.append('std::printf("  dtype %%s\\n", c10::toString(%s));' % cpp_call)
         elif k == "bool":
             body_i.append('println("  bool {v}")')
-            body_c.append('std::printf("  bool %%s\\n", (%s) ? "true" : "false");' % cpp_call)
+            body_c.append('std::printf("  bool %%s\\n", bool_value(%s) ? "true" : "false");' % cpp_call)
+        elif k == "qscheme":
+            body_i.append('println("  qscheme {P.qscheme(v)}")')
+            body_c.append('std::printf("  qscheme %%d\\n", (int)%s);' % cpp_call)
+        elif k == "mixed":
+            if r.object_name:
+                # Fields of the result object (a tuple holding a list cannot
+                # be taken apart in a match arm).
+                el = ["v.%s" % n for n in r.names]
+            else:
+                body_i.append("val (%s) = v" % ", ".join("r%d" % j for j in range(r.count)))
+                el = ["r%d" % j for j in range(r.count)]
+            body_c.append("auto rt = %s;" % cpp_call)
+            for j, ch in enumerate(r.shape):
+                if ch == "T":
+                    body_i.append('P.tensor("r%d", %s, ins, names)' % (j, el[j]))
+                    body_c.append("at::Tensor r%d = std::get<%d>(rt);" % (j, j))
+                    body_c.append('show_tensor("r%d", r%d, ins, names);' % (j, j))
+                elif ch == "L":
+                    body_i.append("P.tensors(%s, ins, names)" % el[j])
+                    body_c.append("std::vector<at::Tensor> r%d = std::get<%d>(rt);" % (j, j))
+                    body_c.append("show_tensors(r%d, ins, names);" % j)
+                elif ch == "F":
+                    body_i.append('println("  float {%s.to_bits()}")' % el[j])
+                    body_c.append('std::printf("  float %%llu\\n", (unsigned long long)bits(std::get<%d>(rt)));' % j)
+                else:
+                    body_i.append('println("  int {%s}")' % el[j])
+                    body_c.append('std::printf("  int %%lld\\n", (long long)int_value(std::get<%d>(rt)));' % j)
         elif k == "int":
             body_i.append('println("  int {v}")')
             body_c.append('std::printf("  int %%lld\\n", (long long)int_value(%s));' % cpp_call)
@@ -685,6 +726,16 @@ object P {
         }
     }
 
+    static func qscheme(q: MlQScheme) -> Int {
+        match q {
+            MlQScheme.PerTensorAffine -> return 0
+            MlQScheme.PerChannelAffine -> return 1
+            MlQScheme.PerTensorSymmetric -> return 2
+            MlQScheme.PerChannelSymmetric -> return 3
+            MlQScheme.PerChannelAffineFloatQParams -> return 4
+        }
+    }
+
     static func scalar(s: MlScalar) {
         println("  scalar kind={s.kind} i={s.i} f={s.f.to_bits()}")
     }
@@ -859,6 +910,8 @@ static uint64_t bits(double v) {
 
 static int64_t int_value(int64_t v) { return v; }
 static int64_t int_value(const c10::SymInt &v) { return v.expect_int(); }
+static bool bool_value(bool v) { return v; }
+static bool bool_value(const c10::SymBool &v) { return v.guard_bool(__FILE__, __LINE__); }
 
 // As the bridge: inspection of a sparse or nested tensor reports no
 // strides, offset 0; an alias check that throws is no alias.

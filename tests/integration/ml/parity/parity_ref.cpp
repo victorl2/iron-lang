@@ -109,6 +109,8 @@ static uint64_t bits(double v) {
 
 static int64_t int_value(int64_t v) { return v; }
 static int64_t int_value(const c10::SymInt &v) { return v.expect_int(); }
+static bool bool_value(bool v) { return v; }
+static bool bool_value(const c10::SymBool &v) { return v.guard_bool(__FILE__, __LINE__); }
 
 // As the bridge: inspection of a sparse or nested tensor reports no
 // strides, offset 0; an alias check that throws is no alias.
@@ -758,7 +760,7 @@ static void case_37(const at::Device &dev) {
     std::vector<at::Tensor> ins = {a_self, a_other};
     std::vector<std::string> names = {"self", "other"};
     try {
-        std::printf("  bool %s\n", (at::_ops::allclose::call(a_self, a_other, 0.00001, 0.00000001, false)) ? "true" : "false");
+        std::printf("  bool %s\n", bool_value(at::_ops::allclose::call(a_self, a_other, 0.00001, 0.00000001, false)) ? "true" : "false");
     } catch (...) {
         show_error();
     }
@@ -771,7 +773,7 @@ static void case_38(const at::Device &dev) {
     std::vector<at::Tensor> ins = {a_self, a_other};
     std::vector<std::string> names = {"self", "other"};
     try {
-        std::printf("  bool %s\n", (at::_ops::allclose::call(a_self, a_other, 0.5, 2.0, true)) ? "true" : "false");
+        std::printf("  bool %s\n", bool_value(at::_ops::allclose::call(a_self, a_other, 0.5, 2.0, true)) ? "true" : "false");
     } catch (...) {
         show_error();
     }
@@ -784,7 +786,7 @@ static void case_39(const at::Device &dev) {
     std::vector<at::Tensor> ins = {a_self, a_other};
     std::vector<std::string> names = {"self", "other"};
     try {
-        std::printf("  bool %s\n", (at::_ops::equal::call(a_self, a_other)) ? "true" : "false");
+        std::printf("  bool %s\n", bool_value(at::_ops::equal::call(a_self, a_other)) ? "true" : "false");
     } catch (...) {
         show_error();
     }
@@ -1907,7 +1909,211 @@ static void case_119(const at::Device &dev) {
 }
 
 static void case_120(const at::Device &dev) {
-    begin(120, "auto_abs_out", "abs.out");
+    begin(120, "gradient_scalars", "gradient.scalarrayarray");
+    at::Tensor a_self = mk("f64", {4, 5}, 1, false, false, dev);
+    std::vector<at::Scalar> a_spacing = {at::Scalar(double(0.5)), at::Scalar(int64_t(2))};
+    std::vector<int64_t> a_dim = {0, 1};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::gradient_scalarrayarray::call(a_self, at::ArrayRef<at::Scalar>(a_spacing), at::IntArrayRef(a_dim), int64_t(1));
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_121(const at::Device &dev) {
+    begin(121, "gradient_scalars_edge", "gradient.scalarrayint");
+    at::Tensor a_self = mk("f64", {6}, 1, false, false, dev);
+    std::vector<at::Scalar> a_spacing = {at::Scalar(double(0.25))};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::gradient_scalarrayint::call(a_self, at::ArrayRef<at::Scalar>(a_spacing), std::nullopt, int64_t(2));
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_122(const at::Device &dev) {
+    begin(122, "gradient_scalars_error", "gradient.scalarrayarray");
+    at::Tensor a_self = mk("f64", {4, 5}, 1, false, false, dev);
+    std::vector<at::Scalar> a_spacing = {at::Scalar(double(0.5))};
+    std::vector<int64_t> a_dim = {0, 1};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::vector<at::Tensor> rl = at::_ops::gradient_scalarrayarray::call(a_self, at::ArrayRef<at::Scalar>(a_spacing), at::IntArrayRef(a_dim), int64_t(1));
+        show_tensors(rl, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_123(const at::Device &dev) {
+    begin(123, "histogramdd_int_bins", "histogramdd.int_bins");
+    at::Tensor a_self = mk("u64", {10, 2}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::histogramdd_int_bins::call(a_self, int64_t(3), std::nullopt, std::nullopt, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        std::vector<at::Tensor> r1 = std::get<1>(rt);
+        show_tensors(r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_124(const at::Device &dev) {
+    begin(124, "histogramdd_bins_range", "histogramdd");
+    at::Tensor a_self = mk("u64", {10, 2}, 1, false, false, dev);
+    std::vector<int64_t> a_bins = {2, 3};
+    std::vector<double> a_range = {0.0, 1.0, 0.0, 1.0};
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        auto rt = at::_ops::histogramdd::call(a_self, at::IntArrayRef(a_bins), std::optional<at::ArrayRef<double>>(a_range), std::nullopt, true);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        std::vector<at::Tensor> r1 = std::get<1>(rt);
+        show_tensors(r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_125(const at::Device &dev) {
+    begin(125, "histogramdd_weight", "histogramdd");
+    at::Tensor a_self = mk("u64", {8, 3}, 1, false, false, dev);
+    std::vector<int64_t> a_bins = {2, 2, 2};
+    at::Tensor a_weight = mk("p64", {8}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_weight};
+    std::vector<std::string> names = {"self", "weight"};
+    try {
+        auto rt = at::_ops::histogramdd::call(a_self, at::IntArrayRef(a_bins), std::nullopt, std::optional<at::Tensor>(a_weight), false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        std::vector<at::Tensor> r1 = std::get<1>(rt);
+        show_tensors(r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_126(const at::Device &dev) {
+    begin(126, "histogramdd_tensor_bins_error", "histogramdd.TensorList_bins");
+    at::Tensor a_self = mk("f64", {10, 2}, 1, false, false, dev);
+    at::Tensor a_bins_0 = mk("x64", {3}, 2, false, false, dev);
+    at::Tensor a_bins_1 = mk("x64", {4}, 3, false, false, dev);
+    std::vector<at::Tensor> a_bins = {a_bins_0, a_bins_1};
+    std::vector<at::Tensor> ins = {a_self, a_bins_0, a_bins_1};
+    std::vector<std::string> names = {"self", "bins.0", "bins.1"};
+    try {
+        auto rt = at::_ops::histogramdd_TensorList_bins::call(a_self, a_bins, std::nullopt, std::nullopt, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        std::vector<at::Tensor> r1 = std::get<1>(rt);
+        show_tensors(r1, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_127(const at::Device &dev) {
+    begin(127, "sym_is_contiguous", "sym_is_contiguous");
+    at::Tensor a_self = mk("f64", {2, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::sym_is_contiguous::call(a_self, c10::MemoryFormat::Contiguous)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_128(const at::Device &dev) {
+    begin(128, "sym_is_contiguous_strided", "sym_is_contiguous");
+    at::Tensor a_self = mk("f64", {3, 2}, 1, true, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::sym_is_contiguous::call(a_self, c10::MemoryFormat::Contiguous)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_129(const at::Device &dev) {
+    begin(129, "sym_is_contiguous_channels_last", "sym_is_contiguous");
+    at::Tensor a_self = mk("f64", {2, 3, 4, 5}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::sym_is_contiguous::call(a_self, c10::MemoryFormat::ChannelsLast)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_130(const at::Device &dev) {
+    begin(130, "lstm_mps_backward_error", "lstm_mps_backward");
+    at::Tensor a_z_state = mk("f64", {2}, 1, false, false, dev);
+    at::Tensor a_cell_state_fwd = mk("f64", {2}, 2, false, false, dev);
+    at::Tensor a_input = mk("f64", {2}, 3, false, false, dev);
+    at::Tensor a_layersOutputs = mk("f64", {2}, 4, false, false, dev);
+    at::Tensor a_hx_0 = mk("f64", {2}, 5, false, false, dev);
+    std::vector<at::Tensor> a_hx = {a_hx_0};
+    at::Tensor a_params_0 = mk("f64", {2}, 6, false, false, dev);
+    std::vector<at::Tensor> a_params = {a_params_0};
+    std::vector<at::Tensor> ins = {a_z_state, a_cell_state_fwd, a_input, a_layersOutputs, a_hx_0, a_params_0};
+    std::vector<std::string> names = {"z_state", "cell_state_fwd", "input", "layersOutputs", "hx.0", "params.0"};
+    try {
+        auto rt = at::_ops::lstm_mps_backward::call(std::nullopt, std::nullopt, std::nullopt, a_z_state, a_cell_state_fwd, a_input, a_layersOutputs, a_hx, a_params, false, int64_t(1), 0.0, false, false, false);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        std::vector<at::Tensor> r1 = std::get<1>(rt);
+        show_tensors(r1, ins, names);
+        std::vector<at::Tensor> r2 = std::get<2>(rt);
+        show_tensors(r2, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_131(const at::Device &dev) {
+    begin(131, "miopen_rnn_backward_error", "miopen_rnn_backward");
+    at::Tensor a_input = mk("f64", {2}, 1, false, false, dev);
+    at::Tensor a_weight_0 = mk("f64", {2}, 2, false, false, dev);
+    std::vector<at::Tensor> a_weight = {a_weight_0};
+    at::Tensor a_weight_buf = mk("f64", {2}, 3, false, false, dev);
+    at::Tensor a_hx = mk("f64", {2}, 4, false, false, dev);
+    at::Tensor a_output = mk("f64", {2}, 5, false, false, dev);
+    std::vector<int64_t> a_batch_sizes = {1};
+    at::Tensor a_reserve = mk("f64", {2}, 6, false, false, dev);
+    std::array<bool, 4> a_output_mask = {true, true, true, true};
+    std::vector<at::Tensor> ins = {a_input, a_weight_0, a_weight_buf, a_hx, a_output, a_reserve};
+    std::vector<std::string> names = {"input", "weight.0", "weight_buf", "hx", "output", "reserve"};
+    try {
+        auto rt = at::_ops::miopen_rnn_backward::call(a_input, a_weight, int64_t(1), a_weight_buf, a_hx, std::nullopt, a_output, std::nullopt, std::nullopt, std::nullopt, int64_t(1), int64_t(2), int64_t(1), false, 0.0, false, false, at::IntArrayRef(a_batch_sizes), std::nullopt, a_reserve, a_output_mask);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        at::Tensor r2 = std::get<2>(rt);
+        show_tensor("r2", r2, ins, names);
+        std::vector<at::Tensor> r3 = std::get<3>(rt);
+        show_tensors(r3, ins, names);
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_132(const at::Device &dev) {
+    begin(132, "auto_abs_out", "abs.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -1921,8 +2127,8 @@ static void case_120(const at::Device &dev) {
     }
 }
 
-static void case_121(const at::Device &dev) {
-    begin(121, "auto_abs_", "abs_");
+static void case_133(const at::Device &dev) {
+    begin(133, "auto_abs_", "abs_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -1935,8 +2141,8 @@ static void case_121(const at::Device &dev) {
     }
 }
 
-static void case_122(const at::Device &dev) {
-    begin(122, "auto_absolute", "absolute");
+static void case_134(const at::Device &dev) {
+    begin(134, "auto_absolute", "absolute");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -1948,8 +2154,8 @@ static void case_122(const at::Device &dev) {
     }
 }
 
-static void case_123(const at::Device &dev) {
-    begin(123, "auto_absolute_out", "absolute.out");
+static void case_135(const at::Device &dev) {
+    begin(135, "auto_absolute_out", "absolute.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -1963,8 +2169,8 @@ static void case_123(const at::Device &dev) {
     }
 }
 
-static void case_124(const at::Device &dev) {
-    begin(124, "auto_absolute_", "absolute_");
+static void case_136(const at::Device &dev) {
+    begin(136, "auto_absolute_", "absolute_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -1977,8 +2183,8 @@ static void case_124(const at::Device &dev) {
     }
 }
 
-static void case_125(const at::Device &dev) {
-    begin(125, "auto_acos", "acos");
+static void case_137(const at::Device &dev) {
+    begin(137, "auto_acos", "acos");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -1990,8 +2196,8 @@ static void case_125(const at::Device &dev) {
     }
 }
 
-static void case_126(const at::Device &dev) {
-    begin(126, "auto_acos_out", "acos.out");
+static void case_138(const at::Device &dev) {
+    begin(138, "auto_acos_out", "acos.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2005,8 +2211,8 @@ static void case_126(const at::Device &dev) {
     }
 }
 
-static void case_127(const at::Device &dev) {
-    begin(127, "auto_acos_", "acos_");
+static void case_139(const at::Device &dev) {
+    begin(139, "auto_acos_", "acos_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2019,8 +2225,8 @@ static void case_127(const at::Device &dev) {
     }
 }
 
-static void case_128(const at::Device &dev) {
-    begin(128, "auto_acosh", "acosh");
+static void case_140(const at::Device &dev) {
+    begin(140, "auto_acosh", "acosh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2032,8 +2238,8 @@ static void case_128(const at::Device &dev) {
     }
 }
 
-static void case_129(const at::Device &dev) {
-    begin(129, "auto_acosh_out", "acosh.out");
+static void case_141(const at::Device &dev) {
+    begin(141, "auto_acosh_out", "acosh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2047,8 +2253,8 @@ static void case_129(const at::Device &dev) {
     }
 }
 
-static void case_130(const at::Device &dev) {
-    begin(130, "auto_acosh_", "acosh_");
+static void case_142(const at::Device &dev) {
+    begin(142, "auto_acosh_", "acosh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2061,8 +2267,8 @@ static void case_130(const at::Device &dev) {
     }
 }
 
-static void case_131(const at::Device &dev) {
-    begin(131, "auto_adaptive_avg_pool3d_backward_grad_input", "adaptive_avg_pool3d_backward.grad_input");
+static void case_143(const at::Device &dev) {
+    begin(143, "auto_adaptive_avg_pool3d_backward_grad_input", "adaptive_avg_pool3d_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -2077,8 +2283,8 @@ static void case_131(const at::Device &dev) {
     }
 }
 
-static void case_132(const at::Device &dev) {
-    begin(132, "auto_adaptive_max_pool2d_backward", "adaptive_max_pool2d_backward");
+static void case_144(const at::Device &dev) {
+    begin(144, "auto_adaptive_max_pool2d_backward", "adaptive_max_pool2d_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_indices = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2092,8 +2298,8 @@ static void case_132(const at::Device &dev) {
     }
 }
 
-static void case_133(const at::Device &dev) {
-    begin(133, "auto_adaptive_max_pool2d_backward_grad_input", "adaptive_max_pool2d_backward.grad_input");
+static void case_145(const at::Device &dev) {
+    begin(145, "auto_adaptive_max_pool2d_backward_grad_input", "adaptive_max_pool2d_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_indices = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2109,8 +2315,8 @@ static void case_133(const at::Device &dev) {
     }
 }
 
-static void case_134(const at::Device &dev) {
-    begin(134, "auto_adaptive_max_pool3d_backward", "adaptive_max_pool3d_backward");
+static void case_146(const at::Device &dev) {
+    begin(146, "auto_adaptive_max_pool3d_backward", "adaptive_max_pool3d_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_indices = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2124,8 +2330,8 @@ static void case_134(const at::Device &dev) {
     }
 }
 
-static void case_135(const at::Device &dev) {
-    begin(135, "auto_adaptive_max_pool3d_backward_grad_input", "adaptive_max_pool3d_backward.grad_input");
+static void case_147(const at::Device &dev) {
+    begin(147, "auto_adaptive_max_pool3d_backward_grad_input", "adaptive_max_pool3d_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_indices = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2141,8 +2347,8 @@ static void case_135(const at::Device &dev) {
     }
 }
 
-static void case_136(const at::Device &dev) {
-    begin(136, "auto_add_Scalar_out", "add.Scalar_out");
+static void case_148(const at::Device &dev) {
+    begin(148, "auto_add_Scalar_out", "add.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2156,8 +2362,8 @@ static void case_136(const at::Device &dev) {
     }
 }
 
-static void case_137(const at::Device &dev) {
-    begin(137, "auto_add__Scalar", "add_.Scalar");
+static void case_149(const at::Device &dev) {
+    begin(149, "auto_add__Scalar", "add_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2170,8 +2376,8 @@ static void case_137(const at::Device &dev) {
     }
 }
 
-static void case_138(const at::Device &dev) {
-    begin(138, "auto_addbmm", "addbmm");
+static void case_150(const at::Device &dev) {
+    begin(150, "auto_addbmm", "addbmm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2185,8 +2391,8 @@ static void case_138(const at::Device &dev) {
     }
 }
 
-static void case_139(const at::Device &dev) {
-    begin(139, "auto_addbmm_out", "addbmm.out");
+static void case_151(const at::Device &dev) {
+    begin(151, "auto_addbmm_out", "addbmm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2202,8 +2408,8 @@ static void case_139(const at::Device &dev) {
     }
 }
 
-static void case_140(const at::Device &dev) {
-    begin(140, "auto_addbmm_", "addbmm_");
+static void case_152(const at::Device &dev) {
+    begin(152, "auto_addbmm_", "addbmm_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2218,8 +2424,8 @@ static void case_140(const at::Device &dev) {
     }
 }
 
-static void case_141(const at::Device &dev) {
-    begin(141, "auto_addcdiv", "addcdiv");
+static void case_153(const at::Device &dev) {
+    begin(153, "auto_addcdiv", "addcdiv");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2233,8 +2439,8 @@ static void case_141(const at::Device &dev) {
     }
 }
 
-static void case_142(const at::Device &dev) {
-    begin(142, "auto_addcdiv_out", "addcdiv.out");
+static void case_154(const at::Device &dev) {
+    begin(154, "auto_addcdiv_out", "addcdiv.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2250,8 +2456,8 @@ static void case_142(const at::Device &dev) {
     }
 }
 
-static void case_143(const at::Device &dev) {
-    begin(143, "auto_addcdiv_", "addcdiv_");
+static void case_155(const at::Device &dev) {
+    begin(155, "auto_addcdiv_", "addcdiv_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2266,8 +2472,8 @@ static void case_143(const at::Device &dev) {
     }
 }
 
-static void case_144(const at::Device &dev) {
-    begin(144, "auto_addcmul", "addcmul");
+static void case_156(const at::Device &dev) {
+    begin(156, "auto_addcmul", "addcmul");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2281,8 +2487,8 @@ static void case_144(const at::Device &dev) {
     }
 }
 
-static void case_145(const at::Device &dev) {
-    begin(145, "auto_addcmul_out", "addcmul.out");
+static void case_157(const at::Device &dev) {
+    begin(157, "auto_addcmul_out", "addcmul.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2298,8 +2504,8 @@ static void case_145(const at::Device &dev) {
     }
 }
 
-static void case_146(const at::Device &dev) {
-    begin(146, "auto_addcmul_", "addcmul_");
+static void case_158(const at::Device &dev) {
+    begin(158, "auto_addcmul_", "addcmul_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensor1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_tensor2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2314,8 +2520,8 @@ static void case_146(const at::Device &dev) {
     }
 }
 
-static void case_147(const at::Device &dev) {
-    begin(147, "auto_addmm", "addmm");
+static void case_159(const at::Device &dev) {
+    begin(159, "auto_addmm", "addmm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2329,8 +2535,8 @@ static void case_147(const at::Device &dev) {
     }
 }
 
-static void case_148(const at::Device &dev) {
-    begin(148, "auto_addmm_out", "addmm.out");
+static void case_160(const at::Device &dev) {
+    begin(160, "auto_addmm_out", "addmm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2346,8 +2552,8 @@ static void case_148(const at::Device &dev) {
     }
 }
 
-static void case_149(const at::Device &dev) {
-    begin(149, "auto_addmm_", "addmm_");
+static void case_161(const at::Device &dev) {
+    begin(161, "auto_addmm_", "addmm_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2362,8 +2568,8 @@ static void case_149(const at::Device &dev) {
     }
 }
 
-static void case_150(const at::Device &dev) {
-    begin(150, "auto_addmv", "addmv");
+static void case_162(const at::Device &dev) {
+    begin(162, "auto_addmv", "addmv");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_vec = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2377,8 +2583,8 @@ static void case_150(const at::Device &dev) {
     }
 }
 
-static void case_151(const at::Device &dev) {
-    begin(151, "auto_addmv_out", "addmv.out");
+static void case_163(const at::Device &dev) {
+    begin(163, "auto_addmv_out", "addmv.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_vec = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2394,8 +2600,8 @@ static void case_151(const at::Device &dev) {
     }
 }
 
-static void case_152(const at::Device &dev) {
-    begin(152, "auto_addmv_", "addmv_");
+static void case_164(const at::Device &dev) {
+    begin(164, "auto_addmv_", "addmv_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_vec = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2410,8 +2616,8 @@ static void case_152(const at::Device &dev) {
     }
 }
 
-static void case_153(const at::Device &dev) {
-    begin(153, "auto_addr", "addr");
+static void case_165(const at::Device &dev) {
+    begin(165, "auto_addr", "addr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_vec2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2425,8 +2631,8 @@ static void case_153(const at::Device &dev) {
     }
 }
 
-static void case_154(const at::Device &dev) {
-    begin(154, "auto_addr_out", "addr.out");
+static void case_166(const at::Device &dev) {
+    begin(166, "auto_addr_out", "addr.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_vec2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2442,8 +2648,8 @@ static void case_154(const at::Device &dev) {
     }
 }
 
-static void case_155(const at::Device &dev) {
-    begin(155, "auto_addr_", "addr_");
+static void case_167(const at::Device &dev) {
+    begin(167, "auto_addr_", "addr_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_vec2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -2458,8 +2664,8 @@ static void case_155(const at::Device &dev) {
     }
 }
 
-static void case_156(const at::Device &dev) {
-    begin(156, "auto_adjoint", "adjoint");
+static void case_168(const at::Device &dev) {
+    begin(168, "auto_adjoint", "adjoint");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2471,8 +2677,8 @@ static void case_156(const at::Device &dev) {
     }
 }
 
-static void case_157(const at::Device &dev) {
-    begin(157, "auto_alias", "alias");
+static void case_169(const at::Device &dev) {
+    begin(169, "auto_alias", "alias");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2484,8 +2690,8 @@ static void case_157(const at::Device &dev) {
     }
 }
 
-static void case_158(const at::Device &dev) {
-    begin(158, "auto_alias_copy", "alias_copy");
+static void case_170(const at::Device &dev) {
+    begin(170, "auto_alias_copy", "alias_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2497,8 +2703,8 @@ static void case_158(const at::Device &dev) {
     }
 }
 
-static void case_159(const at::Device &dev) {
-    begin(159, "auto_alias_copy_out", "alias_copy.out");
+static void case_171(const at::Device &dev) {
+    begin(171, "auto_alias_copy_out", "alias_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2512,8 +2718,8 @@ static void case_159(const at::Device &dev) {
     }
 }
 
-static void case_160(const at::Device &dev) {
-    begin(160, "auto_all", "all");
+static void case_172(const at::Device &dev) {
+    begin(172, "auto_all", "all");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2525,8 +2731,8 @@ static void case_160(const at::Device &dev) {
     }
 }
 
-static void case_161(const at::Device &dev) {
-    begin(161, "auto_all_all_out", "all.all_out");
+static void case_173(const at::Device &dev) {
+    begin(173, "auto_all_all_out", "all.all_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2540,8 +2746,8 @@ static void case_161(const at::Device &dev) {
     }
 }
 
-static void case_162(const at::Device &dev) {
-    begin(162, "auto_all_dims", "all.dims");
+static void case_174(const at::Device &dev) {
+    begin(174, "auto_all_dims", "all.dims");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2553,8 +2759,8 @@ static void case_162(const at::Device &dev) {
     }
 }
 
-static void case_163(const at::Device &dev) {
-    begin(163, "auto_all_dims_out", "all.dims_out");
+static void case_175(const at::Device &dev) {
+    begin(175, "auto_all_dims_out", "all.dims_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2568,8 +2774,8 @@ static void case_163(const at::Device &dev) {
     }
 }
 
-static void case_164(const at::Device &dev) {
-    begin(164, "auto_amax", "amax");
+static void case_176(const at::Device &dev) {
+    begin(176, "auto_amax", "amax");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     std::vector<at::Tensor> ins = {a_self};
@@ -2582,8 +2788,8 @@ static void case_164(const at::Device &dev) {
     }
 }
 
-static void case_165(const at::Device &dev) {
-    begin(165, "auto_amax_out", "amax.out");
+static void case_177(const at::Device &dev) {
+    begin(177, "auto_amax_out", "amax.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -2598,8 +2804,8 @@ static void case_165(const at::Device &dev) {
     }
 }
 
-static void case_166(const at::Device &dev) {
-    begin(166, "auto_amin", "amin");
+static void case_178(const at::Device &dev) {
+    begin(178, "auto_amin", "amin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     std::vector<at::Tensor> ins = {a_self};
@@ -2612,8 +2818,8 @@ static void case_166(const at::Device &dev) {
     }
 }
 
-static void case_167(const at::Device &dev) {
-    begin(167, "auto_amin_out", "amin.out");
+static void case_179(const at::Device &dev) {
+    begin(179, "auto_amin_out", "amin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -2628,8 +2834,8 @@ static void case_167(const at::Device &dev) {
     }
 }
 
-static void case_168(const at::Device &dev) {
-    begin(168, "auto_aminmax", "aminmax");
+static void case_180(const at::Device &dev) {
+    begin(180, "auto_aminmax", "aminmax");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2644,8 +2850,8 @@ static void case_168(const at::Device &dev) {
     }
 }
 
-static void case_169(const at::Device &dev) {
-    begin(169, "auto_aminmax_out", "aminmax.out");
+static void case_181(const at::Device &dev) {
+    begin(181, "auto_aminmax_out", "aminmax.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_min = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_max = mk("f64", {3, 3}, 3, false, false, dev);
@@ -2664,8 +2870,8 @@ static void case_169(const at::Device &dev) {
     }
 }
 
-static void case_170(const at::Device &dev) {
-    begin(170, "auto_angle", "angle");
+static void case_182(const at::Device &dev) {
+    begin(182, "auto_angle", "angle");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2677,8 +2883,8 @@ static void case_170(const at::Device &dev) {
     }
 }
 
-static void case_171(const at::Device &dev) {
-    begin(171, "auto_angle_out", "angle.out");
+static void case_183(const at::Device &dev) {
+    begin(183, "auto_angle_out", "angle.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2692,8 +2898,8 @@ static void case_171(const at::Device &dev) {
     }
 }
 
-static void case_172(const at::Device &dev) {
-    begin(172, "auto_any", "any");
+static void case_184(const at::Device &dev) {
+    begin(184, "auto_any", "any");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2705,8 +2911,8 @@ static void case_172(const at::Device &dev) {
     }
 }
 
-static void case_173(const at::Device &dev) {
-    begin(173, "auto_any_all_out", "any.all_out");
+static void case_185(const at::Device &dev) {
+    begin(185, "auto_any_all_out", "any.all_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2720,8 +2926,8 @@ static void case_173(const at::Device &dev) {
     }
 }
 
-static void case_174(const at::Device &dev) {
-    begin(174, "auto_any_dims", "any.dims");
+static void case_186(const at::Device &dev) {
+    begin(186, "auto_any_dims", "any.dims");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2733,8 +2939,8 @@ static void case_174(const at::Device &dev) {
     }
 }
 
-static void case_175(const at::Device &dev) {
-    begin(175, "auto_any_dims_out", "any.dims_out");
+static void case_187(const at::Device &dev) {
+    begin(187, "auto_any_dims_out", "any.dims_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2748,8 +2954,8 @@ static void case_175(const at::Device &dev) {
     }
 }
 
-static void case_176(const at::Device &dev) {
-    begin(176, "auto_arange", "arange");
+static void case_188(const at::Device &dev) {
+    begin(188, "auto_arange", "arange");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -2760,8 +2966,8 @@ static void case_176(const at::Device &dev) {
     }
 }
 
-static void case_177(const at::Device &dev) {
-    begin(177, "auto_arange_out", "arange.out");
+static void case_189(const at::Device &dev) {
+    begin(189, "auto_arange_out", "arange.out");
     at::Tensor a_out = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_out};
     std::vector<std::string> names = {"out"};
@@ -2774,8 +2980,8 @@ static void case_177(const at::Device &dev) {
     }
 }
 
-static void case_178(const at::Device &dev) {
-    begin(178, "auto_arange_start", "arange.start");
+static void case_190(const at::Device &dev) {
+    begin(190, "auto_arange_start", "arange.start");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -2786,8 +2992,8 @@ static void case_178(const at::Device &dev) {
     }
 }
 
-static void case_179(const at::Device &dev) {
-    begin(179, "auto_arange_start_out", "arange.start_out");
+static void case_191(const at::Device &dev) {
+    begin(191, "auto_arange_start_out", "arange.start_out");
     at::Tensor a_out = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_out};
     std::vector<std::string> names = {"out"};
@@ -2800,8 +3006,8 @@ static void case_179(const at::Device &dev) {
     }
 }
 
-static void case_180(const at::Device &dev) {
-    begin(180, "auto_arccos", "arccos");
+static void case_192(const at::Device &dev) {
+    begin(192, "auto_arccos", "arccos");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2813,8 +3019,8 @@ static void case_180(const at::Device &dev) {
     }
 }
 
-static void case_181(const at::Device &dev) {
-    begin(181, "auto_arccos_out", "arccos.out");
+static void case_193(const at::Device &dev) {
+    begin(193, "auto_arccos_out", "arccos.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2828,8 +3034,8 @@ static void case_181(const at::Device &dev) {
     }
 }
 
-static void case_182(const at::Device &dev) {
-    begin(182, "auto_arccos_", "arccos_");
+static void case_194(const at::Device &dev) {
+    begin(194, "auto_arccos_", "arccos_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2842,8 +3048,8 @@ static void case_182(const at::Device &dev) {
     }
 }
 
-static void case_183(const at::Device &dev) {
-    begin(183, "auto_arccosh", "arccosh");
+static void case_195(const at::Device &dev) {
+    begin(195, "auto_arccosh", "arccosh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2855,8 +3061,8 @@ static void case_183(const at::Device &dev) {
     }
 }
 
-static void case_184(const at::Device &dev) {
-    begin(184, "auto_arccosh_out", "arccosh.out");
+static void case_196(const at::Device &dev) {
+    begin(196, "auto_arccosh_out", "arccosh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2870,8 +3076,8 @@ static void case_184(const at::Device &dev) {
     }
 }
 
-static void case_185(const at::Device &dev) {
-    begin(185, "auto_arccosh_", "arccosh_");
+static void case_197(const at::Device &dev) {
+    begin(197, "auto_arccosh_", "arccosh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2884,8 +3090,8 @@ static void case_185(const at::Device &dev) {
     }
 }
 
-static void case_186(const at::Device &dev) {
-    begin(186, "auto_arcsin", "arcsin");
+static void case_198(const at::Device &dev) {
+    begin(198, "auto_arcsin", "arcsin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2897,8 +3103,8 @@ static void case_186(const at::Device &dev) {
     }
 }
 
-static void case_187(const at::Device &dev) {
-    begin(187, "auto_arcsin_out", "arcsin.out");
+static void case_199(const at::Device &dev) {
+    begin(199, "auto_arcsin_out", "arcsin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2912,8 +3118,8 @@ static void case_187(const at::Device &dev) {
     }
 }
 
-static void case_188(const at::Device &dev) {
-    begin(188, "auto_arcsin_", "arcsin_");
+static void case_200(const at::Device &dev) {
+    begin(200, "auto_arcsin_", "arcsin_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2926,8 +3132,8 @@ static void case_188(const at::Device &dev) {
     }
 }
 
-static void case_189(const at::Device &dev) {
-    begin(189, "auto_arcsinh", "arcsinh");
+static void case_201(const at::Device &dev) {
+    begin(201, "auto_arcsinh", "arcsinh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2939,8 +3145,8 @@ static void case_189(const at::Device &dev) {
     }
 }
 
-static void case_190(const at::Device &dev) {
-    begin(190, "auto_arcsinh_out", "arcsinh.out");
+static void case_202(const at::Device &dev) {
+    begin(202, "auto_arcsinh_out", "arcsinh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2954,8 +3160,8 @@ static void case_190(const at::Device &dev) {
     }
 }
 
-static void case_191(const at::Device &dev) {
-    begin(191, "auto_arcsinh_", "arcsinh_");
+static void case_203(const at::Device &dev) {
+    begin(203, "auto_arcsinh_", "arcsinh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2968,8 +3174,8 @@ static void case_191(const at::Device &dev) {
     }
 }
 
-static void case_192(const at::Device &dev) {
-    begin(192, "auto_arctan", "arctan");
+static void case_204(const at::Device &dev) {
+    begin(204, "auto_arctan", "arctan");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -2981,8 +3187,8 @@ static void case_192(const at::Device &dev) {
     }
 }
 
-static void case_193(const at::Device &dev) {
-    begin(193, "auto_arctan_out", "arctan.out");
+static void case_205(const at::Device &dev) {
+    begin(205, "auto_arctan_out", "arctan.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -2996,8 +3202,8 @@ static void case_193(const at::Device &dev) {
     }
 }
 
-static void case_194(const at::Device &dev) {
-    begin(194, "auto_arctan2", "arctan2");
+static void case_206(const at::Device &dev) {
+    begin(206, "auto_arctan2", "arctan2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3010,8 +3216,8 @@ static void case_194(const at::Device &dev) {
     }
 }
 
-static void case_195(const at::Device &dev) {
-    begin(195, "auto_arctan2_out", "arctan2.out");
+static void case_207(const at::Device &dev) {
+    begin(207, "auto_arctan2_out", "arctan2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3026,8 +3232,8 @@ static void case_195(const at::Device &dev) {
     }
 }
 
-static void case_196(const at::Device &dev) {
-    begin(196, "auto_arctan2_", "arctan2_");
+static void case_208(const at::Device &dev) {
+    begin(208, "auto_arctan2_", "arctan2_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3041,8 +3247,8 @@ static void case_196(const at::Device &dev) {
     }
 }
 
-static void case_197(const at::Device &dev) {
-    begin(197, "auto_arctan_", "arctan_");
+static void case_209(const at::Device &dev) {
+    begin(209, "auto_arctan_", "arctan_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3055,8 +3261,8 @@ static void case_197(const at::Device &dev) {
     }
 }
 
-static void case_198(const at::Device &dev) {
-    begin(198, "auto_arctanh", "arctanh");
+static void case_210(const at::Device &dev) {
+    begin(210, "auto_arctanh", "arctanh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3068,8 +3274,8 @@ static void case_198(const at::Device &dev) {
     }
 }
 
-static void case_199(const at::Device &dev) {
-    begin(199, "auto_arctanh_out", "arctanh.out");
+static void case_211(const at::Device &dev) {
+    begin(211, "auto_arctanh_out", "arctanh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3083,8 +3289,8 @@ static void case_199(const at::Device &dev) {
     }
 }
 
-static void case_200(const at::Device &dev) {
-    begin(200, "auto_arctanh_", "arctanh_");
+static void case_212(const at::Device &dev) {
+    begin(212, "auto_arctanh_", "arctanh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3097,8 +3303,8 @@ static void case_200(const at::Device &dev) {
     }
 }
 
-static void case_201(const at::Device &dev) {
-    begin(201, "auto_argmax_out", "argmax.out");
+static void case_213(const at::Device &dev) {
+    begin(213, "auto_argmax_out", "argmax.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3112,8 +3318,8 @@ static void case_201(const at::Device &dev) {
     }
 }
 
-static void case_202(const at::Device &dev) {
-    begin(202, "auto_argmin", "argmin");
+static void case_214(const at::Device &dev) {
+    begin(214, "auto_argmin", "argmin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3125,8 +3331,8 @@ static void case_202(const at::Device &dev) {
     }
 }
 
-static void case_203(const at::Device &dev) {
-    begin(203, "auto_argmin_out", "argmin.out");
+static void case_215(const at::Device &dev) {
+    begin(215, "auto_argmin_out", "argmin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3140,8 +3346,8 @@ static void case_203(const at::Device &dev) {
     }
 }
 
-static void case_204(const at::Device &dev) {
-    begin(204, "auto_argsort", "argsort");
+static void case_216(const at::Device &dev) {
+    begin(216, "auto_argsort", "argsort");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3153,8 +3359,8 @@ static void case_204(const at::Device &dev) {
     }
 }
 
-static void case_205(const at::Device &dev) {
-    begin(205, "auto_argwhere", "argwhere");
+static void case_217(const at::Device &dev) {
+    begin(217, "auto_argwhere", "argwhere");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3166,8 +3372,8 @@ static void case_205(const at::Device &dev) {
     }
 }
 
-static void case_206(const at::Device &dev) {
-    begin(206, "auto_asin", "asin");
+static void case_218(const at::Device &dev) {
+    begin(218, "auto_asin", "asin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3179,8 +3385,8 @@ static void case_206(const at::Device &dev) {
     }
 }
 
-static void case_207(const at::Device &dev) {
-    begin(207, "auto_asin_out", "asin.out");
+static void case_219(const at::Device &dev) {
+    begin(219, "auto_asin_out", "asin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3194,8 +3400,8 @@ static void case_207(const at::Device &dev) {
     }
 }
 
-static void case_208(const at::Device &dev) {
-    begin(208, "auto_asin_", "asin_");
+static void case_220(const at::Device &dev) {
+    begin(220, "auto_asin_", "asin_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3208,8 +3414,8 @@ static void case_208(const at::Device &dev) {
     }
 }
 
-static void case_209(const at::Device &dev) {
-    begin(209, "auto_asinh", "asinh");
+static void case_221(const at::Device &dev) {
+    begin(221, "auto_asinh", "asinh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3221,8 +3427,8 @@ static void case_209(const at::Device &dev) {
     }
 }
 
-static void case_210(const at::Device &dev) {
-    begin(210, "auto_asinh_out", "asinh.out");
+static void case_222(const at::Device &dev) {
+    begin(222, "auto_asinh_out", "asinh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3236,8 +3442,8 @@ static void case_210(const at::Device &dev) {
     }
 }
 
-static void case_211(const at::Device &dev) {
-    begin(211, "auto_asinh_", "asinh_");
+static void case_223(const at::Device &dev) {
+    begin(223, "auto_asinh_", "asinh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3250,8 +3456,8 @@ static void case_211(const at::Device &dev) {
     }
 }
 
-static void case_212(const at::Device &dev) {
-    begin(212, "auto_atan", "atan");
+static void case_224(const at::Device &dev) {
+    begin(224, "auto_atan", "atan");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3263,8 +3469,8 @@ static void case_212(const at::Device &dev) {
     }
 }
 
-static void case_213(const at::Device &dev) {
-    begin(213, "auto_atan_out", "atan.out");
+static void case_225(const at::Device &dev) {
+    begin(225, "auto_atan_out", "atan.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3278,8 +3484,8 @@ static void case_213(const at::Device &dev) {
     }
 }
 
-static void case_214(const at::Device &dev) {
-    begin(214, "auto_atan2", "atan2");
+static void case_226(const at::Device &dev) {
+    begin(226, "auto_atan2", "atan2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3292,8 +3498,8 @@ static void case_214(const at::Device &dev) {
     }
 }
 
-static void case_215(const at::Device &dev) {
-    begin(215, "auto_atan2_out", "atan2.out");
+static void case_227(const at::Device &dev) {
+    begin(227, "auto_atan2_out", "atan2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3308,8 +3514,8 @@ static void case_215(const at::Device &dev) {
     }
 }
 
-static void case_216(const at::Device &dev) {
-    begin(216, "auto_atan2_", "atan2_");
+static void case_228(const at::Device &dev) {
+    begin(228, "auto_atan2_", "atan2_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3323,8 +3529,8 @@ static void case_216(const at::Device &dev) {
     }
 }
 
-static void case_217(const at::Device &dev) {
-    begin(217, "auto_atan_", "atan_");
+static void case_229(const at::Device &dev) {
+    begin(229, "auto_atan_", "atan_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3337,8 +3543,8 @@ static void case_217(const at::Device &dev) {
     }
 }
 
-static void case_218(const at::Device &dev) {
-    begin(218, "auto_atanh", "atanh");
+static void case_230(const at::Device &dev) {
+    begin(230, "auto_atanh", "atanh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3350,8 +3556,8 @@ static void case_218(const at::Device &dev) {
     }
 }
 
-static void case_219(const at::Device &dev) {
-    begin(219, "auto_atanh_out", "atanh.out");
+static void case_231(const at::Device &dev) {
+    begin(231, "auto_atanh_out", "atanh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3365,8 +3571,8 @@ static void case_219(const at::Device &dev) {
     }
 }
 
-static void case_220(const at::Device &dev) {
-    begin(220, "auto_atanh_", "atanh_");
+static void case_232(const at::Device &dev) {
+    begin(232, "auto_atanh_", "atanh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3379,8 +3585,8 @@ static void case_220(const at::Device &dev) {
     }
 }
 
-static void case_221(const at::Device &dev) {
-    begin(221, "auto_atleast_1d", "atleast_1d");
+static void case_233(const at::Device &dev) {
+    begin(233, "auto_atleast_1d", "atleast_1d");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3392,8 +3598,8 @@ static void case_221(const at::Device &dev) {
     }
 }
 
-static void case_222(const at::Device &dev) {
-    begin(222, "auto_atleast_1d_Sequence", "atleast_1d.Sequence");
+static void case_234(const at::Device &dev) {
+    begin(234, "auto_atleast_1d_Sequence", "atleast_1d.Sequence");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -3407,8 +3613,8 @@ static void case_222(const at::Device &dev) {
     }
 }
 
-static void case_223(const at::Device &dev) {
-    begin(223, "auto_atleast_2d", "atleast_2d");
+static void case_235(const at::Device &dev) {
+    begin(235, "auto_atleast_2d", "atleast_2d");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3420,8 +3626,8 @@ static void case_223(const at::Device &dev) {
     }
 }
 
-static void case_224(const at::Device &dev) {
-    begin(224, "auto_atleast_2d_Sequence", "atleast_2d.Sequence");
+static void case_236(const at::Device &dev) {
+    begin(236, "auto_atleast_2d_Sequence", "atleast_2d.Sequence");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -3435,8 +3641,8 @@ static void case_224(const at::Device &dev) {
     }
 }
 
-static void case_225(const at::Device &dev) {
-    begin(225, "auto_atleast_3d", "atleast_3d");
+static void case_237(const at::Device &dev) {
+    begin(237, "auto_atleast_3d", "atleast_3d");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3448,8 +3654,8 @@ static void case_225(const at::Device &dev) {
     }
 }
 
-static void case_226(const at::Device &dev) {
-    begin(226, "auto_atleast_3d_Sequence", "atleast_3d.Sequence");
+static void case_238(const at::Device &dev) {
+    begin(238, "auto_atleast_3d_Sequence", "atleast_3d.Sequence");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -3463,8 +3669,8 @@ static void case_226(const at::Device &dev) {
     }
 }
 
-static void case_227(const at::Device &dev) {
-    begin(227, "auto_baddbmm", "baddbmm");
+static void case_239(const at::Device &dev) {
+    begin(239, "auto_baddbmm", "baddbmm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -3478,8 +3684,8 @@ static void case_227(const at::Device &dev) {
     }
 }
 
-static void case_228(const at::Device &dev) {
-    begin(228, "auto_baddbmm_out", "baddbmm.out");
+static void case_240(const at::Device &dev) {
+    begin(240, "auto_baddbmm_out", "baddbmm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -3495,8 +3701,8 @@ static void case_228(const at::Device &dev) {
     }
 }
 
-static void case_229(const at::Device &dev) {
-    begin(229, "auto_baddbmm_", "baddbmm_");
+static void case_241(const at::Device &dev) {
+    begin(241, "auto_baddbmm_", "baddbmm_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_batch1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_batch2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -3511,8 +3717,8 @@ static void case_229(const at::Device &dev) {
     }
 }
 
-static void case_230(const at::Device &dev) {
-    begin(230, "auto_bernoulli", "bernoulli");
+static void case_242(const at::Device &dev) {
+    begin(242, "auto_bernoulli", "bernoulli");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3524,8 +3730,8 @@ static void case_230(const at::Device &dev) {
     }
 }
 
-static void case_231(const at::Device &dev) {
-    begin(231, "auto_bernoulli_Tensor", "bernoulli.Tensor");
+static void case_243(const at::Device &dev) {
+    begin(243, "auto_bernoulli_Tensor", "bernoulli.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_p = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_p};
@@ -3538,8 +3744,8 @@ static void case_231(const at::Device &dev) {
     }
 }
 
-static void case_232(const at::Device &dev) {
-    begin(232, "auto_bernoulli_Tensor_out", "bernoulli.Tensor_out");
+static void case_244(const at::Device &dev) {
+    begin(244, "auto_bernoulli_Tensor_out", "bernoulli.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_p = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3554,8 +3760,8 @@ static void case_232(const at::Device &dev) {
     }
 }
 
-static void case_233(const at::Device &dev) {
-    begin(233, "auto_bernoulli_float_out", "bernoulli.float_out");
+static void case_245(const at::Device &dev) {
+    begin(245, "auto_bernoulli_float_out", "bernoulli.float_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3569,8 +3775,8 @@ static void case_233(const at::Device &dev) {
     }
 }
 
-static void case_234(const at::Device &dev) {
-    begin(234, "auto_bernoulli_out", "bernoulli.out");
+static void case_246(const at::Device &dev) {
+    begin(246, "auto_bernoulli_out", "bernoulli.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3584,8 +3790,8 @@ static void case_234(const at::Device &dev) {
     }
 }
 
-static void case_235(const at::Device &dev) {
-    begin(235, "auto_bernoulli__Tensor", "bernoulli_.Tensor");
+static void case_247(const at::Device &dev) {
+    begin(247, "auto_bernoulli__Tensor", "bernoulli_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_p = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_p};
@@ -3599,8 +3805,8 @@ static void case_235(const at::Device &dev) {
     }
 }
 
-static void case_236(const at::Device &dev) {
-    begin(236, "auto_bernoulli__float", "bernoulli_.float");
+static void case_248(const at::Device &dev) {
+    begin(248, "auto_bernoulli__float", "bernoulli_.float");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3613,8 +3819,8 @@ static void case_236(const at::Device &dev) {
     }
 }
 
-static void case_237(const at::Device &dev) {
-    begin(237, "auto_bilinear", "bilinear");
+static void case_249(const at::Device &dev) {
+    begin(249, "auto_bilinear", "bilinear");
     at::Tensor a_input1 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 3, false, false, dev);
@@ -3628,8 +3834,8 @@ static void case_237(const at::Device &dev) {
     }
 }
 
-static void case_238(const at::Device &dev) {
-    begin(238, "auto_binary_cross_entropy", "binary_cross_entropy");
+static void case_250(const at::Device &dev) {
+    begin(250, "auto_binary_cross_entropy", "binary_cross_entropy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -3642,8 +3848,8 @@ static void case_238(const at::Device &dev) {
     }
 }
 
-static void case_239(const at::Device &dev) {
-    begin(239, "auto_binary_cross_entropy_out", "binary_cross_entropy.out");
+static void case_251(const at::Device &dev) {
+    begin(251, "auto_binary_cross_entropy_out", "binary_cross_entropy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3658,8 +3864,8 @@ static void case_239(const at::Device &dev) {
     }
 }
 
-static void case_240(const at::Device &dev) {
-    begin(240, "auto_binary_cross_entropy_backward", "binary_cross_entropy_backward");
+static void case_252(const at::Device &dev) {
+    begin(252, "auto_binary_cross_entropy_backward", "binary_cross_entropy_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
@@ -3673,8 +3879,8 @@ static void case_240(const at::Device &dev) {
     }
 }
 
-static void case_241(const at::Device &dev) {
-    begin(241, "auto_binary_cross_entropy_backward_grad_input", "binary_cross_entropy_backward.grad_input");
+static void case_253(const at::Device &dev) {
+    begin(253, "auto_binary_cross_entropy_backward_grad_input", "binary_cross_entropy_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
@@ -3690,8 +3896,8 @@ static void case_241(const at::Device &dev) {
     }
 }
 
-static void case_242(const at::Device &dev) {
-    begin(242, "auto_binary_cross_entropy_with_logits_out", "binary_cross_entropy_with_logits.out");
+static void case_254(const at::Device &dev) {
+    begin(254, "auto_binary_cross_entropy_with_logits_out", "binary_cross_entropy_with_logits.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3706,8 +3912,8 @@ static void case_242(const at::Device &dev) {
     }
 }
 
-static void case_243(const at::Device &dev) {
-    begin(243, "auto_bincount", "bincount");
+static void case_255(const at::Device &dev) {
+    begin(255, "auto_bincount", "bincount");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3719,8 +3925,8 @@ static void case_243(const at::Device &dev) {
     }
 }
 
-static void case_244(const at::Device &dev) {
-    begin(244, "auto_bincount_out", "bincount.out");
+static void case_256(const at::Device &dev) {
+    begin(256, "auto_bincount_out", "bincount.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3734,8 +3940,8 @@ static void case_244(const at::Device &dev) {
     }
 }
 
-static void case_245(const at::Device &dev) {
-    begin(245, "auto_binomial", "binomial");
+static void case_257(const at::Device &dev) {
+    begin(257, "auto_binomial", "binomial");
     at::Tensor a_count = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_prob = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_count, a_prob};
@@ -3748,8 +3954,8 @@ static void case_245(const at::Device &dev) {
     }
 }
 
-static void case_246(const at::Device &dev) {
-    begin(246, "auto_binomial_out", "binomial.out");
+static void case_258(const at::Device &dev) {
+    begin(258, "auto_binomial_out", "binomial.out");
     at::Tensor a_count = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_prob = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3764,8 +3970,8 @@ static void case_246(const at::Device &dev) {
     }
 }
 
-static void case_247(const at::Device &dev) {
-    begin(247, "auto_bitwise_and_Scalar", "bitwise_and.Scalar");
+static void case_259(const at::Device &dev) {
+    begin(259, "auto_bitwise_and_Scalar", "bitwise_and.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3777,8 +3983,8 @@ static void case_247(const at::Device &dev) {
     }
 }
 
-static void case_248(const at::Device &dev) {
-    begin(248, "auto_bitwise_and_Scalar_Tensor", "bitwise_and.Scalar_Tensor");
+static void case_260(const at::Device &dev) {
+    begin(260, "auto_bitwise_and_Scalar_Tensor", "bitwise_and.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -3790,8 +3996,8 @@ static void case_248(const at::Device &dev) {
     }
 }
 
-static void case_249(const at::Device &dev) {
-    begin(249, "auto_bitwise_and_Scalar_Tensor_out", "bitwise_and.Scalar_Tensor_out");
+static void case_261(const at::Device &dev) {
+    begin(261, "auto_bitwise_and_Scalar_Tensor_out", "bitwise_and.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -3805,8 +4011,8 @@ static void case_249(const at::Device &dev) {
     }
 }
 
-static void case_250(const at::Device &dev) {
-    begin(250, "auto_bitwise_and_Scalar_out", "bitwise_and.Scalar_out");
+static void case_262(const at::Device &dev) {
+    begin(262, "auto_bitwise_and_Scalar_out", "bitwise_and.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3820,8 +4026,8 @@ static void case_250(const at::Device &dev) {
     }
 }
 
-static void case_251(const at::Device &dev) {
-    begin(251, "auto_bitwise_and_Tensor", "bitwise_and.Tensor");
+static void case_263(const at::Device &dev) {
+    begin(263, "auto_bitwise_and_Tensor", "bitwise_and.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3834,8 +4040,8 @@ static void case_251(const at::Device &dev) {
     }
 }
 
-static void case_252(const at::Device &dev) {
-    begin(252, "auto_bitwise_and_Tensor_out", "bitwise_and.Tensor_out");
+static void case_264(const at::Device &dev) {
+    begin(264, "auto_bitwise_and_Tensor_out", "bitwise_and.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3850,8 +4056,8 @@ static void case_252(const at::Device &dev) {
     }
 }
 
-static void case_253(const at::Device &dev) {
-    begin(253, "auto_bitwise_and__Scalar", "bitwise_and_.Scalar");
+static void case_265(const at::Device &dev) {
+    begin(265, "auto_bitwise_and__Scalar", "bitwise_and_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3864,8 +4070,8 @@ static void case_253(const at::Device &dev) {
     }
 }
 
-static void case_254(const at::Device &dev) {
-    begin(254, "auto_bitwise_and__Tensor", "bitwise_and_.Tensor");
+static void case_266(const at::Device &dev) {
+    begin(266, "auto_bitwise_and__Tensor", "bitwise_and_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3879,8 +4085,8 @@ static void case_254(const at::Device &dev) {
     }
 }
 
-static void case_255(const at::Device &dev) {
-    begin(255, "auto_bitwise_left_shift_Scalar_Tensor", "bitwise_left_shift.Scalar_Tensor");
+static void case_267(const at::Device &dev) {
+    begin(267, "auto_bitwise_left_shift_Scalar_Tensor", "bitwise_left_shift.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -3892,8 +4098,8 @@ static void case_255(const at::Device &dev) {
     }
 }
 
-static void case_256(const at::Device &dev) {
-    begin(256, "auto_bitwise_left_shift_Scalar_Tensor_out", "bitwise_left_shift.Scalar_Tensor_out");
+static void case_268(const at::Device &dev) {
+    begin(268, "auto_bitwise_left_shift_Scalar_Tensor_out", "bitwise_left_shift.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -3907,8 +4113,8 @@ static void case_256(const at::Device &dev) {
     }
 }
 
-static void case_257(const at::Device &dev) {
-    begin(257, "auto_bitwise_left_shift_Tensor", "bitwise_left_shift.Tensor");
+static void case_269(const at::Device &dev) {
+    begin(269, "auto_bitwise_left_shift_Tensor", "bitwise_left_shift.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3921,8 +4127,8 @@ static void case_257(const at::Device &dev) {
     }
 }
 
-static void case_258(const at::Device &dev) {
-    begin(258, "auto_bitwise_left_shift_Tensor_Scalar", "bitwise_left_shift.Tensor_Scalar");
+static void case_270(const at::Device &dev) {
+    begin(270, "auto_bitwise_left_shift_Tensor_Scalar", "bitwise_left_shift.Tensor_Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3934,8 +4140,8 @@ static void case_258(const at::Device &dev) {
     }
 }
 
-static void case_259(const at::Device &dev) {
-    begin(259, "auto_bitwise_left_shift_Tensor_Scalar_out", "bitwise_left_shift.Tensor_Scalar_out");
+static void case_271(const at::Device &dev) {
+    begin(271, "auto_bitwise_left_shift_Tensor_Scalar_out", "bitwise_left_shift.Tensor_Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -3949,8 +4155,8 @@ static void case_259(const at::Device &dev) {
     }
 }
 
-static void case_260(const at::Device &dev) {
-    begin(260, "auto_bitwise_left_shift_Tensor_out", "bitwise_left_shift.Tensor_out");
+static void case_272(const at::Device &dev) {
+    begin(272, "auto_bitwise_left_shift_Tensor_out", "bitwise_left_shift.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -3965,8 +4171,8 @@ static void case_260(const at::Device &dev) {
     }
 }
 
-static void case_261(const at::Device &dev) {
-    begin(261, "auto_bitwise_left_shift__Tensor", "bitwise_left_shift_.Tensor");
+static void case_273(const at::Device &dev) {
+    begin(273, "auto_bitwise_left_shift__Tensor", "bitwise_left_shift_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -3980,8 +4186,8 @@ static void case_261(const at::Device &dev) {
     }
 }
 
-static void case_262(const at::Device &dev) {
-    begin(262, "auto_bitwise_left_shift__Tensor_Scalar", "bitwise_left_shift_.Tensor_Scalar");
+static void case_274(const at::Device &dev) {
+    begin(274, "auto_bitwise_left_shift__Tensor_Scalar", "bitwise_left_shift_.Tensor_Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -3994,8 +4200,8 @@ static void case_262(const at::Device &dev) {
     }
 }
 
-static void case_263(const at::Device &dev) {
-    begin(263, "auto_bitwise_not", "bitwise_not");
+static void case_275(const at::Device &dev) {
+    begin(275, "auto_bitwise_not", "bitwise_not");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4007,8 +4213,8 @@ static void case_263(const at::Device &dev) {
     }
 }
 
-static void case_264(const at::Device &dev) {
-    begin(264, "auto_bitwise_not_out", "bitwise_not.out");
+static void case_276(const at::Device &dev) {
+    begin(276, "auto_bitwise_not_out", "bitwise_not.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4022,8 +4228,8 @@ static void case_264(const at::Device &dev) {
     }
 }
 
-static void case_265(const at::Device &dev) {
-    begin(265, "auto_bitwise_not_", "bitwise_not_");
+static void case_277(const at::Device &dev) {
+    begin(277, "auto_bitwise_not_", "bitwise_not_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4036,8 +4242,8 @@ static void case_265(const at::Device &dev) {
     }
 }
 
-static void case_266(const at::Device &dev) {
-    begin(266, "auto_bitwise_or_Scalar", "bitwise_or.Scalar");
+static void case_278(const at::Device &dev) {
+    begin(278, "auto_bitwise_or_Scalar", "bitwise_or.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4049,8 +4255,8 @@ static void case_266(const at::Device &dev) {
     }
 }
 
-static void case_267(const at::Device &dev) {
-    begin(267, "auto_bitwise_or_Scalar_Tensor", "bitwise_or.Scalar_Tensor");
+static void case_279(const at::Device &dev) {
+    begin(279, "auto_bitwise_or_Scalar_Tensor", "bitwise_or.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -4062,8 +4268,8 @@ static void case_267(const at::Device &dev) {
     }
 }
 
-static void case_268(const at::Device &dev) {
-    begin(268, "auto_bitwise_or_Scalar_Tensor_out", "bitwise_or.Scalar_Tensor_out");
+static void case_280(const at::Device &dev) {
+    begin(280, "auto_bitwise_or_Scalar_Tensor_out", "bitwise_or.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -4077,8 +4283,8 @@ static void case_268(const at::Device &dev) {
     }
 }
 
-static void case_269(const at::Device &dev) {
-    begin(269, "auto_bitwise_or_Scalar_out", "bitwise_or.Scalar_out");
+static void case_281(const at::Device &dev) {
+    begin(281, "auto_bitwise_or_Scalar_out", "bitwise_or.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4092,8 +4298,8 @@ static void case_269(const at::Device &dev) {
     }
 }
 
-static void case_270(const at::Device &dev) {
-    begin(270, "auto_bitwise_or_Tensor", "bitwise_or.Tensor");
+static void case_282(const at::Device &dev) {
+    begin(282, "auto_bitwise_or_Tensor", "bitwise_or.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4106,8 +4312,8 @@ static void case_270(const at::Device &dev) {
     }
 }
 
-static void case_271(const at::Device &dev) {
-    begin(271, "auto_bitwise_or_Tensor_out", "bitwise_or.Tensor_out");
+static void case_283(const at::Device &dev) {
+    begin(283, "auto_bitwise_or_Tensor_out", "bitwise_or.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4122,8 +4328,8 @@ static void case_271(const at::Device &dev) {
     }
 }
 
-static void case_272(const at::Device &dev) {
-    begin(272, "auto_bitwise_or__Scalar", "bitwise_or_.Scalar");
+static void case_284(const at::Device &dev) {
+    begin(284, "auto_bitwise_or__Scalar", "bitwise_or_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4136,8 +4342,8 @@ static void case_272(const at::Device &dev) {
     }
 }
 
-static void case_273(const at::Device &dev) {
-    begin(273, "auto_bitwise_or__Tensor", "bitwise_or_.Tensor");
+static void case_285(const at::Device &dev) {
+    begin(285, "auto_bitwise_or__Tensor", "bitwise_or_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4151,8 +4357,8 @@ static void case_273(const at::Device &dev) {
     }
 }
 
-static void case_274(const at::Device &dev) {
-    begin(274, "auto_bitwise_right_shift_Scalar_Tensor", "bitwise_right_shift.Scalar_Tensor");
+static void case_286(const at::Device &dev) {
+    begin(286, "auto_bitwise_right_shift_Scalar_Tensor", "bitwise_right_shift.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -4164,8 +4370,8 @@ static void case_274(const at::Device &dev) {
     }
 }
 
-static void case_275(const at::Device &dev) {
-    begin(275, "auto_bitwise_right_shift_Scalar_Tensor_out", "bitwise_right_shift.Scalar_Tensor_out");
+static void case_287(const at::Device &dev) {
+    begin(287, "auto_bitwise_right_shift_Scalar_Tensor_out", "bitwise_right_shift.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -4179,8 +4385,8 @@ static void case_275(const at::Device &dev) {
     }
 }
 
-static void case_276(const at::Device &dev) {
-    begin(276, "auto_bitwise_right_shift_Tensor", "bitwise_right_shift.Tensor");
+static void case_288(const at::Device &dev) {
+    begin(288, "auto_bitwise_right_shift_Tensor", "bitwise_right_shift.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4193,8 +4399,8 @@ static void case_276(const at::Device &dev) {
     }
 }
 
-static void case_277(const at::Device &dev) {
-    begin(277, "auto_bitwise_right_shift_Tensor_Scalar", "bitwise_right_shift.Tensor_Scalar");
+static void case_289(const at::Device &dev) {
+    begin(289, "auto_bitwise_right_shift_Tensor_Scalar", "bitwise_right_shift.Tensor_Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4206,8 +4412,8 @@ static void case_277(const at::Device &dev) {
     }
 }
 
-static void case_278(const at::Device &dev) {
-    begin(278, "auto_bitwise_right_shift_Tensor_Scalar_out", "bitwise_right_shift.Tensor_Scalar_out");
+static void case_290(const at::Device &dev) {
+    begin(290, "auto_bitwise_right_shift_Tensor_Scalar_out", "bitwise_right_shift.Tensor_Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4221,8 +4427,8 @@ static void case_278(const at::Device &dev) {
     }
 }
 
-static void case_279(const at::Device &dev) {
-    begin(279, "auto_bitwise_right_shift_Tensor_out", "bitwise_right_shift.Tensor_out");
+static void case_291(const at::Device &dev) {
+    begin(291, "auto_bitwise_right_shift_Tensor_out", "bitwise_right_shift.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4237,8 +4443,8 @@ static void case_279(const at::Device &dev) {
     }
 }
 
-static void case_280(const at::Device &dev) {
-    begin(280, "auto_bitwise_right_shift__Tensor", "bitwise_right_shift_.Tensor");
+static void case_292(const at::Device &dev) {
+    begin(292, "auto_bitwise_right_shift__Tensor", "bitwise_right_shift_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4252,8 +4458,8 @@ static void case_280(const at::Device &dev) {
     }
 }
 
-static void case_281(const at::Device &dev) {
-    begin(281, "auto_bitwise_right_shift__Tensor_Scalar", "bitwise_right_shift_.Tensor_Scalar");
+static void case_293(const at::Device &dev) {
+    begin(293, "auto_bitwise_right_shift__Tensor_Scalar", "bitwise_right_shift_.Tensor_Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4266,8 +4472,8 @@ static void case_281(const at::Device &dev) {
     }
 }
 
-static void case_282(const at::Device &dev) {
-    begin(282, "auto_bitwise_xor_Scalar", "bitwise_xor.Scalar");
+static void case_294(const at::Device &dev) {
+    begin(294, "auto_bitwise_xor_Scalar", "bitwise_xor.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4279,8 +4485,8 @@ static void case_282(const at::Device &dev) {
     }
 }
 
-static void case_283(const at::Device &dev) {
-    begin(283, "auto_bitwise_xor_Scalar_Tensor", "bitwise_xor.Scalar_Tensor");
+static void case_295(const at::Device &dev) {
+    begin(295, "auto_bitwise_xor_Scalar_Tensor", "bitwise_xor.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -4292,8 +4498,8 @@ static void case_283(const at::Device &dev) {
     }
 }
 
-static void case_284(const at::Device &dev) {
-    begin(284, "auto_bitwise_xor_Scalar_Tensor_out", "bitwise_xor.Scalar_Tensor_out");
+static void case_296(const at::Device &dev) {
+    begin(296, "auto_bitwise_xor_Scalar_Tensor_out", "bitwise_xor.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -4307,8 +4513,8 @@ static void case_284(const at::Device &dev) {
     }
 }
 
-static void case_285(const at::Device &dev) {
-    begin(285, "auto_bitwise_xor_Scalar_out", "bitwise_xor.Scalar_out");
+static void case_297(const at::Device &dev) {
+    begin(297, "auto_bitwise_xor_Scalar_out", "bitwise_xor.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4322,8 +4528,8 @@ static void case_285(const at::Device &dev) {
     }
 }
 
-static void case_286(const at::Device &dev) {
-    begin(286, "auto_bitwise_xor_Tensor", "bitwise_xor.Tensor");
+static void case_298(const at::Device &dev) {
+    begin(298, "auto_bitwise_xor_Tensor", "bitwise_xor.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4336,8 +4542,8 @@ static void case_286(const at::Device &dev) {
     }
 }
 
-static void case_287(const at::Device &dev) {
-    begin(287, "auto_bitwise_xor_Tensor_out", "bitwise_xor.Tensor_out");
+static void case_299(const at::Device &dev) {
+    begin(299, "auto_bitwise_xor_Tensor_out", "bitwise_xor.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4352,8 +4558,8 @@ static void case_287(const at::Device &dev) {
     }
 }
 
-static void case_288(const at::Device &dev) {
-    begin(288, "auto_bitwise_xor__Scalar", "bitwise_xor_.Scalar");
+static void case_300(const at::Device &dev) {
+    begin(300, "auto_bitwise_xor__Scalar", "bitwise_xor_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4366,8 +4572,8 @@ static void case_288(const at::Device &dev) {
     }
 }
 
-static void case_289(const at::Device &dev) {
-    begin(289, "auto_bitwise_xor__Tensor", "bitwise_xor_.Tensor");
+static void case_301(const at::Device &dev) {
+    begin(301, "auto_bitwise_xor__Tensor", "bitwise_xor_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -4381,8 +4587,8 @@ static void case_289(const at::Device &dev) {
     }
 }
 
-static void case_290(const at::Device &dev) {
-    begin(290, "auto_block_diag", "block_diag");
+static void case_302(const at::Device &dev) {
+    begin(302, "auto_block_diag", "block_diag");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -4396,8 +4602,8 @@ static void case_290(const at::Device &dev) {
     }
 }
 
-static void case_291(const at::Device &dev) {
-    begin(291, "auto_block_diag_out", "block_diag.out");
+static void case_303(const at::Device &dev) {
+    begin(303, "auto_block_diag_out", "block_diag.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -4413,8 +4619,8 @@ static void case_291(const at::Device &dev) {
     }
 }
 
-static void case_292(const at::Device &dev) {
-    begin(292, "auto_bmm_out", "bmm.out");
+static void case_304(const at::Device &dev) {
+    begin(304, "auto_bmm_out", "bmm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4429,8 +4635,8 @@ static void case_292(const at::Device &dev) {
     }
 }
 
-static void case_293(const at::Device &dev) {
-    begin(293, "auto_broadcast_tensors", "broadcast_tensors");
+static void case_305(const at::Device &dev) {
+    begin(305, "auto_broadcast_tensors", "broadcast_tensors");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -4444,8 +4650,8 @@ static void case_293(const at::Device &dev) {
     }
 }
 
-static void case_294(const at::Device &dev) {
-    begin(294, "auto_bucketize_Scalar", "bucketize.Scalar");
+static void case_306(const at::Device &dev) {
+    begin(306, "auto_bucketize_Scalar", "bucketize.Scalar");
     at::Tensor a_boundaries = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_boundaries};
     std::vector<std::string> names = {"boundaries"};
@@ -4457,8 +4663,8 @@ static void case_294(const at::Device &dev) {
     }
 }
 
-static void case_295(const at::Device &dev) {
-    begin(295, "auto_bucketize_Scalar_out", "bucketize.Scalar_out");
+static void case_307(const at::Device &dev) {
+    begin(307, "auto_bucketize_Scalar_out", "bucketize.Scalar_out");
     at::Tensor a_boundaries = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_boundaries, a_out};
@@ -4472,8 +4678,8 @@ static void case_295(const at::Device &dev) {
     }
 }
 
-static void case_296(const at::Device &dev) {
-    begin(296, "auto_bucketize_Tensor", "bucketize.Tensor");
+static void case_308(const at::Device &dev) {
+    begin(308, "auto_bucketize_Tensor", "bucketize.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_boundaries = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_boundaries};
@@ -4486,8 +4692,8 @@ static void case_296(const at::Device &dev) {
     }
 }
 
-static void case_297(const at::Device &dev) {
-    begin(297, "auto_bucketize_Tensor_out", "bucketize.Tensor_out");
+static void case_309(const at::Device &dev) {
+    begin(309, "auto_bucketize_Tensor_out", "bucketize.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_boundaries = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4502,8 +4708,8 @@ static void case_297(const at::Device &dev) {
     }
 }
 
-static void case_298(const at::Device &dev) {
-    begin(298, "auto_cartesian_prod", "cartesian_prod");
+static void case_310(const at::Device &dev) {
+    begin(310, "auto_cartesian_prod", "cartesian_prod");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -4517,8 +4723,8 @@ static void case_298(const at::Device &dev) {
     }
 }
 
-static void case_299(const at::Device &dev) {
-    begin(299, "auto_cat_out", "cat.out");
+static void case_311(const at::Device &dev) {
+    begin(311, "auto_cat_out", "cat.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -4534,8 +4740,8 @@ static void case_299(const at::Device &dev) {
     }
 }
 
-static void case_300(const at::Device &dev) {
-    begin(300, "auto_cauchy", "cauchy");
+static void case_312(const at::Device &dev) {
+    begin(312, "auto_cauchy", "cauchy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4547,8 +4753,8 @@ static void case_300(const at::Device &dev) {
     }
 }
 
-static void case_301(const at::Device &dev) {
-    begin(301, "auto_cauchy_out", "cauchy.out");
+static void case_313(const at::Device &dev) {
+    begin(313, "auto_cauchy_out", "cauchy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4562,8 +4768,8 @@ static void case_301(const at::Device &dev) {
     }
 }
 
-static void case_302(const at::Device &dev) {
-    begin(302, "auto_cauchy_", "cauchy_");
+static void case_314(const at::Device &dev) {
+    begin(314, "auto_cauchy_", "cauchy_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4576,8 +4782,8 @@ static void case_302(const at::Device &dev) {
     }
 }
 
-static void case_303(const at::Device &dev) {
-    begin(303, "auto_ccol_indices", "ccol_indices");
+static void case_315(const at::Device &dev) {
+    begin(315, "auto_ccol_indices", "ccol_indices");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4589,8 +4795,8 @@ static void case_303(const at::Device &dev) {
     }
 }
 
-static void case_304(const at::Device &dev) {
-    begin(304, "auto_ccol_indices_copy", "ccol_indices_copy");
+static void case_316(const at::Device &dev) {
+    begin(316, "auto_ccol_indices_copy", "ccol_indices_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4602,8 +4808,8 @@ static void case_304(const at::Device &dev) {
     }
 }
 
-static void case_305(const at::Device &dev) {
-    begin(305, "auto_ccol_indices_copy_out", "ccol_indices_copy.out");
+static void case_317(const at::Device &dev) {
+    begin(317, "auto_ccol_indices_copy_out", "ccol_indices_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4617,8 +4823,8 @@ static void case_305(const at::Device &dev) {
     }
 }
 
-static void case_306(const at::Device &dev) {
-    begin(306, "auto_cdist", "cdist");
+static void case_318(const at::Device &dev) {
+    begin(318, "auto_cdist", "cdist");
     at::Tensor a_x1 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_x2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x1, a_x2};
@@ -4631,8 +4837,8 @@ static void case_306(const at::Device &dev) {
     }
 }
 
-static void case_307(const at::Device &dev) {
-    begin(307, "auto_ceil", "ceil");
+static void case_319(const at::Device &dev) {
+    begin(319, "auto_ceil", "ceil");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4644,8 +4850,8 @@ static void case_307(const at::Device &dev) {
     }
 }
 
-static void case_308(const at::Device &dev) {
-    begin(308, "auto_ceil_out", "ceil.out");
+static void case_320(const at::Device &dev) {
+    begin(320, "auto_ceil_out", "ceil.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4659,8 +4865,8 @@ static void case_308(const at::Device &dev) {
     }
 }
 
-static void case_309(const at::Device &dev) {
-    begin(309, "auto_ceil_", "ceil_");
+static void case_321(const at::Device &dev) {
+    begin(321, "auto_ceil_", "ceil_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4673,8 +4879,8 @@ static void case_309(const at::Device &dev) {
     }
 }
 
-static void case_310(const at::Device &dev) {
-    begin(310, "auto_celu", "celu");
+static void case_322(const at::Device &dev) {
+    begin(322, "auto_celu", "celu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4686,8 +4892,8 @@ static void case_310(const at::Device &dev) {
     }
 }
 
-static void case_311(const at::Device &dev) {
-    begin(311, "auto_celu_out", "celu.out");
+static void case_323(const at::Device &dev) {
+    begin(323, "auto_celu_out", "celu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4701,8 +4907,8 @@ static void case_311(const at::Device &dev) {
     }
 }
 
-static void case_312(const at::Device &dev) {
-    begin(312, "auto_celu_", "celu_");
+static void case_324(const at::Device &dev) {
+    begin(324, "auto_celu_", "celu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4715,8 +4921,8 @@ static void case_312(const at::Device &dev) {
     }
 }
 
-static void case_313(const at::Device &dev) {
-    begin(313, "auto_chain_matmul", "chain_matmul");
+static void case_325(const at::Device &dev) {
+    begin(325, "auto_chain_matmul", "chain_matmul");
     at::Tensor a_matrices_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_matrices_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_matrices = {a_matrices_0, a_matrices_1};
@@ -4730,8 +4936,8 @@ static void case_313(const at::Device &dev) {
     }
 }
 
-static void case_314(const at::Device &dev) {
-    begin(314, "auto_chain_matmul_out", "chain_matmul.out");
+static void case_326(const at::Device &dev) {
+    begin(326, "auto_chain_matmul_out", "chain_matmul.out");
     at::Tensor a_matrices_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_matrices_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_matrices = {a_matrices_0, a_matrices_1};
@@ -4747,8 +4953,8 @@ static void case_314(const at::Device &dev) {
     }
 }
 
-static void case_315(const at::Device &dev) {
-    begin(315, "auto_chalf", "chalf");
+static void case_327(const at::Device &dev) {
+    begin(327, "auto_chalf", "chalf");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4760,8 +4966,8 @@ static void case_315(const at::Device &dev) {
     }
 }
 
-static void case_316(const at::Device &dev) {
-    begin(316, "auto_cholesky_inverse", "cholesky_inverse");
+static void case_328(const at::Device &dev) {
+    begin(328, "auto_cholesky_inverse", "cholesky_inverse");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4773,8 +4979,8 @@ static void case_316(const at::Device &dev) {
     }
 }
 
-static void case_317(const at::Device &dev) {
-    begin(317, "auto_cholesky_inverse_out", "cholesky_inverse.out");
+static void case_329(const at::Device &dev) {
+    begin(329, "auto_cholesky_inverse_out", "cholesky_inverse.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4788,8 +4994,8 @@ static void case_317(const at::Device &dev) {
     }
 }
 
-static void case_318(const at::Device &dev) {
-    begin(318, "auto_cholesky_solve", "cholesky_solve");
+static void case_330(const at::Device &dev) {
+    begin(330, "auto_cholesky_solve", "cholesky_solve");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_input2};
@@ -4802,8 +5008,8 @@ static void case_318(const at::Device &dev) {
     }
 }
 
-static void case_319(const at::Device &dev) {
-    begin(319, "auto_cholesky_solve_out", "cholesky_solve.out");
+static void case_331(const at::Device &dev) {
+    begin(331, "auto_cholesky_solve_out", "cholesky_solve.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4818,8 +5024,8 @@ static void case_319(const at::Device &dev) {
     }
 }
 
-static void case_320(const at::Device &dev) {
-    begin(320, "auto_clamp_Tensor_out", "clamp.Tensor_out");
+static void case_332(const at::Device &dev) {
+    begin(332, "auto_clamp_Tensor_out", "clamp.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4833,8 +5039,8 @@ static void case_320(const at::Device &dev) {
     }
 }
 
-static void case_321(const at::Device &dev) {
-    begin(321, "auto_clamp_out", "clamp.out");
+static void case_333(const at::Device &dev) {
+    begin(333, "auto_clamp_out", "clamp.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4848,8 +5054,8 @@ static void case_321(const at::Device &dev) {
     }
 }
 
-static void case_322(const at::Device &dev) {
-    begin(322, "auto_clamp_", "clamp_");
+static void case_334(const at::Device &dev) {
+    begin(334, "auto_clamp_", "clamp_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4862,8 +5068,8 @@ static void case_322(const at::Device &dev) {
     }
 }
 
-static void case_323(const at::Device &dev) {
-    begin(323, "auto_clamp__Tensor", "clamp_.Tensor");
+static void case_335(const at::Device &dev) {
+    begin(335, "auto_clamp__Tensor", "clamp_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4876,8 +5082,8 @@ static void case_323(const at::Device &dev) {
     }
 }
 
-static void case_324(const at::Device &dev) {
-    begin(324, "auto_clamp_max", "clamp_max");
+static void case_336(const at::Device &dev) {
+    begin(336, "auto_clamp_max", "clamp_max");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4889,8 +5095,8 @@ static void case_324(const at::Device &dev) {
     }
 }
 
-static void case_325(const at::Device &dev) {
-    begin(325, "auto_clamp_max_Tensor", "clamp_max.Tensor");
+static void case_337(const at::Device &dev) {
+    begin(337, "auto_clamp_max_Tensor", "clamp_max.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_max = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_max};
@@ -4903,8 +5109,8 @@ static void case_325(const at::Device &dev) {
     }
 }
 
-static void case_326(const at::Device &dev) {
-    begin(326, "auto_clamp_max_Tensor_out", "clamp_max.Tensor_out");
+static void case_338(const at::Device &dev) {
+    begin(338, "auto_clamp_max_Tensor_out", "clamp_max.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_max = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -4919,8 +5125,8 @@ static void case_326(const at::Device &dev) {
     }
 }
 
-static void case_327(const at::Device &dev) {
-    begin(327, "auto_clamp_max_out", "clamp_max.out");
+static void case_339(const at::Device &dev) {
+    begin(339, "auto_clamp_max_out", "clamp_max.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -4934,8 +5140,8 @@ static void case_327(const at::Device &dev) {
     }
 }
 
-static void case_328(const at::Device &dev) {
-    begin(328, "auto_clamp_max_", "clamp_max_");
+static void case_340(const at::Device &dev) {
+    begin(340, "auto_clamp_max_", "clamp_max_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4948,8 +5154,8 @@ static void case_328(const at::Device &dev) {
     }
 }
 
-static void case_329(const at::Device &dev) {
-    begin(329, "auto_clamp_max__Tensor", "clamp_max_.Tensor");
+static void case_341(const at::Device &dev) {
+    begin(341, "auto_clamp_max__Tensor", "clamp_max_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_max = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_max};
@@ -4963,8 +5169,8 @@ static void case_329(const at::Device &dev) {
     }
 }
 
-static void case_330(const at::Device &dev) {
-    begin(330, "auto_clamp_min", "clamp_min");
+static void case_342(const at::Device &dev) {
+    begin(342, "auto_clamp_min", "clamp_min");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -4976,8 +5182,8 @@ static void case_330(const at::Device &dev) {
     }
 }
 
-static void case_331(const at::Device &dev) {
-    begin(331, "auto_clamp_min_Tensor", "clamp_min.Tensor");
+static void case_343(const at::Device &dev) {
+    begin(343, "auto_clamp_min_Tensor", "clamp_min.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_min = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_min};
@@ -4990,8 +5196,8 @@ static void case_331(const at::Device &dev) {
     }
 }
 
-static void case_332(const at::Device &dev) {
-    begin(332, "auto_clamp_min_Tensor_out", "clamp_min.Tensor_out");
+static void case_344(const at::Device &dev) {
+    begin(344, "auto_clamp_min_Tensor_out", "clamp_min.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_min = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5006,8 +5212,8 @@ static void case_332(const at::Device &dev) {
     }
 }
 
-static void case_333(const at::Device &dev) {
-    begin(333, "auto_clamp_min_out", "clamp_min.out");
+static void case_345(const at::Device &dev) {
+    begin(345, "auto_clamp_min_out", "clamp_min.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5021,8 +5227,8 @@ static void case_333(const at::Device &dev) {
     }
 }
 
-static void case_334(const at::Device &dev) {
-    begin(334, "auto_clamp_min_", "clamp_min_");
+static void case_346(const at::Device &dev) {
+    begin(346, "auto_clamp_min_", "clamp_min_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5035,8 +5241,8 @@ static void case_334(const at::Device &dev) {
     }
 }
 
-static void case_335(const at::Device &dev) {
-    begin(335, "auto_clamp_min__Tensor", "clamp_min_.Tensor");
+static void case_347(const at::Device &dev) {
+    begin(347, "auto_clamp_min__Tensor", "clamp_min_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_min = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_min};
@@ -5050,8 +5256,8 @@ static void case_335(const at::Device &dev) {
     }
 }
 
-static void case_336(const at::Device &dev) {
-    begin(336, "auto_clip", "clip");
+static void case_348(const at::Device &dev) {
+    begin(348, "auto_clip", "clip");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5063,8 +5269,8 @@ static void case_336(const at::Device &dev) {
     }
 }
 
-static void case_337(const at::Device &dev) {
-    begin(337, "auto_clip_Tensor", "clip.Tensor");
+static void case_349(const at::Device &dev) {
+    begin(349, "auto_clip_Tensor", "clip.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5076,8 +5282,8 @@ static void case_337(const at::Device &dev) {
     }
 }
 
-static void case_338(const at::Device &dev) {
-    begin(338, "auto_clip_Tensor_out", "clip.Tensor_out");
+static void case_350(const at::Device &dev) {
+    begin(350, "auto_clip_Tensor_out", "clip.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5091,8 +5297,8 @@ static void case_338(const at::Device &dev) {
     }
 }
 
-static void case_339(const at::Device &dev) {
-    begin(339, "auto_clip_out", "clip.out");
+static void case_351(const at::Device &dev) {
+    begin(351, "auto_clip_out", "clip.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5106,8 +5312,8 @@ static void case_339(const at::Device &dev) {
     }
 }
 
-static void case_340(const at::Device &dev) {
-    begin(340, "auto_clip_", "clip_");
+static void case_352(const at::Device &dev) {
+    begin(352, "auto_clip_", "clip_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5120,8 +5326,8 @@ static void case_340(const at::Device &dev) {
     }
 }
 
-static void case_341(const at::Device &dev) {
-    begin(341, "auto_clip__Tensor", "clip_.Tensor");
+static void case_353(const at::Device &dev) {
+    begin(353, "auto_clip__Tensor", "clip_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5134,8 +5340,8 @@ static void case_341(const at::Device &dev) {
     }
 }
 
-static void case_342(const at::Device &dev) {
-    begin(342, "auto_clone_out", "clone.out");
+static void case_354(const at::Device &dev) {
+    begin(354, "auto_clone_out", "clone.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5149,8 +5355,8 @@ static void case_342(const at::Device &dev) {
     }
 }
 
-static void case_343(const at::Device &dev) {
-    begin(343, "auto_coalesce", "coalesce");
+static void case_355(const at::Device &dev) {
+    begin(355, "auto_coalesce", "coalesce");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5162,8 +5368,8 @@ static void case_343(const at::Device &dev) {
     }
 }
 
-static void case_344(const at::Device &dev) {
-    begin(344, "auto_col_indices", "col_indices");
+static void case_356(const at::Device &dev) {
+    begin(356, "auto_col_indices", "col_indices");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5175,8 +5381,8 @@ static void case_344(const at::Device &dev) {
     }
 }
 
-static void case_345(const at::Device &dev) {
-    begin(345, "auto_col_indices_copy", "col_indices_copy");
+static void case_357(const at::Device &dev) {
+    begin(357, "auto_col_indices_copy", "col_indices_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5188,8 +5394,8 @@ static void case_345(const at::Device &dev) {
     }
 }
 
-static void case_346(const at::Device &dev) {
-    begin(346, "auto_col_indices_copy_out", "col_indices_copy.out");
+static void case_358(const at::Device &dev) {
+    begin(358, "auto_col_indices_copy_out", "col_indices_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5203,8 +5409,8 @@ static void case_346(const at::Device &dev) {
     }
 }
 
-static void case_347(const at::Device &dev) {
-    begin(347, "auto_column_stack", "column_stack");
+static void case_359(const at::Device &dev) {
+    begin(359, "auto_column_stack", "column_stack");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -5218,8 +5424,8 @@ static void case_347(const at::Device &dev) {
     }
 }
 
-static void case_348(const at::Device &dev) {
-    begin(348, "auto_column_stack_out", "column_stack.out");
+static void case_360(const at::Device &dev) {
+    begin(360, "auto_column_stack_out", "column_stack.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -5235,8 +5441,8 @@ static void case_348(const at::Device &dev) {
     }
 }
 
-static void case_349(const at::Device &dev) {
-    begin(349, "auto_combinations", "combinations");
+static void case_361(const at::Device &dev) {
+    begin(361, "auto_combinations", "combinations");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5248,8 +5454,8 @@ static void case_349(const at::Device &dev) {
     }
 }
 
-static void case_350(const at::Device &dev) {
-    begin(350, "auto_complex", "complex");
+static void case_362(const at::Device &dev) {
+    begin(362, "auto_complex", "complex");
     at::Tensor a_real = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_imag = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_real, a_imag};
@@ -5262,8 +5468,8 @@ static void case_350(const at::Device &dev) {
     }
 }
 
-static void case_351(const at::Device &dev) {
-    begin(351, "auto_complex_out", "complex.out");
+static void case_363(const at::Device &dev) {
+    begin(363, "auto_complex_out", "complex.out");
     at::Tensor a_real = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_imag = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5278,8 +5484,8 @@ static void case_351(const at::Device &dev) {
     }
 }
 
-static void case_352(const at::Device &dev) {
-    begin(352, "auto_concat", "concat");
+static void case_364(const at::Device &dev) {
+    begin(364, "auto_concat", "concat");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -5293,8 +5499,8 @@ static void case_352(const at::Device &dev) {
     }
 }
 
-static void case_353(const at::Device &dev) {
-    begin(353, "auto_concat_out", "concat.out");
+static void case_365(const at::Device &dev) {
+    begin(365, "auto_concat_out", "concat.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -5310,8 +5516,8 @@ static void case_353(const at::Device &dev) {
     }
 }
 
-static void case_354(const at::Device &dev) {
-    begin(354, "auto_concatenate", "concatenate");
+static void case_366(const at::Device &dev) {
+    begin(366, "auto_concatenate", "concatenate");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -5325,8 +5531,8 @@ static void case_354(const at::Device &dev) {
     }
 }
 
-static void case_355(const at::Device &dev) {
-    begin(355, "auto_concatenate_out", "concatenate.out");
+static void case_367(const at::Device &dev) {
+    begin(367, "auto_concatenate_out", "concatenate.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -5342,8 +5548,8 @@ static void case_355(const at::Device &dev) {
     }
 }
 
-static void case_356(const at::Device &dev) {
-    begin(356, "auto_conj", "conj");
+static void case_368(const at::Device &dev) {
+    begin(368, "auto_conj", "conj");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5355,8 +5561,8 @@ static void case_356(const at::Device &dev) {
     }
 }
 
-static void case_357(const at::Device &dev) {
-    begin(357, "auto_conj_physical", "conj_physical");
+static void case_369(const at::Device &dev) {
+    begin(369, "auto_conj_physical", "conj_physical");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5368,8 +5574,8 @@ static void case_357(const at::Device &dev) {
     }
 }
 
-static void case_358(const at::Device &dev) {
-    begin(358, "auto_conj_physical_out", "conj_physical.out");
+static void case_370(const at::Device &dev) {
+    begin(370, "auto_conj_physical_out", "conj_physical.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5383,8 +5589,8 @@ static void case_358(const at::Device &dev) {
     }
 }
 
-static void case_359(const at::Device &dev) {
-    begin(359, "auto_conj_physical_", "conj_physical_");
+static void case_371(const at::Device &dev) {
+    begin(371, "auto_conj_physical_", "conj_physical_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5397,8 +5603,8 @@ static void case_359(const at::Device &dev) {
     }
 }
 
-static void case_360(const at::Device &dev) {
-    begin(360, "auto_conv1d", "conv1d");
+static void case_372(const at::Device &dev) {
+    begin(372, "auto_conv1d", "conv1d");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1)};
@@ -5414,8 +5620,8 @@ static void case_360(const at::Device &dev) {
     }
 }
 
-static void case_361(const at::Device &dev) {
-    begin(361, "auto_conv1d_padding", "conv1d.padding");
+static void case_373(const at::Device &dev) {
+    begin(373, "auto_conv1d_padding", "conv1d.padding");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1)};
@@ -5431,8 +5637,8 @@ static void case_361(const at::Device &dev) {
     }
 }
 
-static void case_362(const at::Device &dev) {
-    begin(362, "auto_conv2d_padding", "conv2d.padding");
+static void case_374(const at::Device &dev) {
+    begin(374, "auto_conv2d_padding", "conv2d.padding");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1)};
@@ -5448,8 +5654,8 @@ static void case_362(const at::Device &dev) {
     }
 }
 
-static void case_363(const at::Device &dev) {
-    begin(363, "auto_conv3d", "conv3d");
+static void case_375(const at::Device &dev) {
+    begin(375, "auto_conv3d", "conv3d");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
@@ -5465,8 +5671,8 @@ static void case_363(const at::Device &dev) {
     }
 }
 
-static void case_364(const at::Device &dev) {
-    begin(364, "auto_conv3d_padding", "conv3d.padding");
+static void case_376(const at::Device &dev) {
+    begin(376, "auto_conv3d_padding", "conv3d.padding");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
@@ -5482,8 +5688,8 @@ static void case_364(const at::Device &dev) {
     }
 }
 
-static void case_365(const at::Device &dev) {
-    begin(365, "auto_conv_tbc", "conv_tbc");
+static void case_377(const at::Device &dev) {
+    begin(377, "auto_conv_tbc", "conv_tbc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_bias = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5497,8 +5703,8 @@ static void case_365(const at::Device &dev) {
     }
 }
 
-static void case_366(const at::Device &dev) {
-    begin(366, "auto_conv_tbc_out", "conv_tbc.out");
+static void case_378(const at::Device &dev) {
+    begin(378, "auto_conv_tbc_out", "conv_tbc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_bias = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5514,8 +5720,8 @@ static void case_366(const at::Device &dev) {
     }
 }
 
-static void case_367(const at::Device &dev) {
-    begin(367, "auto_conv_transpose1d", "conv_transpose1d");
+static void case_379(const at::Device &dev) {
+    begin(379, "auto_conv_transpose1d", "conv_transpose1d");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1)};
@@ -5532,8 +5738,8 @@ static void case_367(const at::Device &dev) {
     }
 }
 
-static void case_368(const at::Device &dev) {
-    begin(368, "auto_conv_transpose2d_input", "conv_transpose2d.input");
+static void case_380(const at::Device &dev) {
+    begin(380, "auto_conv_transpose2d_input", "conv_transpose2d.input");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1)};
@@ -5550,8 +5756,8 @@ static void case_368(const at::Device &dev) {
     }
 }
 
-static void case_369(const at::Device &dev) {
-    begin(369, "auto_conv_transpose3d_input", "conv_transpose3d.input");
+static void case_381(const at::Device &dev) {
+    begin(381, "auto_conv_transpose3d_input", "conv_transpose3d.input");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
@@ -5568,8 +5774,8 @@ static void case_369(const at::Device &dev) {
     }
 }
 
-static void case_370(const at::Device &dev) {
-    begin(370, "auto_copy", "copy");
+static void case_382(const at::Device &dev) {
+    begin(382, "auto_copy", "copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -5582,8 +5788,8 @@ static void case_370(const at::Device &dev) {
     }
 }
 
-static void case_371(const at::Device &dev) {
-    begin(371, "auto_copy_out", "copy.out");
+static void case_383(const at::Device &dev) {
+    begin(383, "auto_copy_out", "copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5598,8 +5804,8 @@ static void case_371(const at::Device &dev) {
     }
 }
 
-static void case_372(const at::Device &dev) {
-    begin(372, "auto_copy_", "copy_");
+static void case_384(const at::Device &dev) {
+    begin(384, "auto_copy_", "copy_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -5613,8 +5819,8 @@ static void case_372(const at::Device &dev) {
     }
 }
 
-static void case_373(const at::Device &dev) {
-    begin(373, "auto_copy_sparse_to_sparse", "copy_sparse_to_sparse");
+static void case_385(const at::Device &dev) {
+    begin(385, "auto_copy_sparse_to_sparse", "copy_sparse_to_sparse");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -5627,8 +5833,8 @@ static void case_373(const at::Device &dev) {
     }
 }
 
-static void case_374(const at::Device &dev) {
-    begin(374, "auto_copy_sparse_to_sparse_out", "copy_sparse_to_sparse.out");
+static void case_386(const at::Device &dev) {
+    begin(386, "auto_copy_sparse_to_sparse_out", "copy_sparse_to_sparse.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5643,8 +5849,8 @@ static void case_374(const at::Device &dev) {
     }
 }
 
-static void case_375(const at::Device &dev) {
-    begin(375, "auto_copy_sparse_to_sparse_", "copy_sparse_to_sparse_");
+static void case_387(const at::Device &dev) {
+    begin(387, "auto_copy_sparse_to_sparse_", "copy_sparse_to_sparse_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -5658,8 +5864,8 @@ static void case_375(const at::Device &dev) {
     }
 }
 
-static void case_376(const at::Device &dev) {
-    begin(376, "auto_copysign_Scalar", "copysign.Scalar");
+static void case_388(const at::Device &dev) {
+    begin(388, "auto_copysign_Scalar", "copysign.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5671,8 +5877,8 @@ static void case_376(const at::Device &dev) {
     }
 }
 
-static void case_377(const at::Device &dev) {
-    begin(377, "auto_copysign_Scalar_out", "copysign.Scalar_out");
+static void case_389(const at::Device &dev) {
+    begin(389, "auto_copysign_Scalar_out", "copysign.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5686,8 +5892,8 @@ static void case_377(const at::Device &dev) {
     }
 }
 
-static void case_378(const at::Device &dev) {
-    begin(378, "auto_copysign_Tensor", "copysign.Tensor");
+static void case_390(const at::Device &dev) {
+    begin(390, "auto_copysign_Tensor", "copysign.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5700,8 +5906,8 @@ static void case_378(const at::Device &dev) {
     }
 }
 
-static void case_379(const at::Device &dev) {
-    begin(379, "auto_copysign_out", "copysign.out");
+static void case_391(const at::Device &dev) {
+    begin(391, "auto_copysign_out", "copysign.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5716,8 +5922,8 @@ static void case_379(const at::Device &dev) {
     }
 }
 
-static void case_380(const at::Device &dev) {
-    begin(380, "auto_copysign__Scalar", "copysign_.Scalar");
+static void case_392(const at::Device &dev) {
+    begin(392, "auto_copysign__Scalar", "copysign_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5730,8 +5936,8 @@ static void case_380(const at::Device &dev) {
     }
 }
 
-static void case_381(const at::Device &dev) {
-    begin(381, "auto_copysign__Tensor", "copysign_.Tensor");
+static void case_393(const at::Device &dev) {
+    begin(393, "auto_copysign__Tensor", "copysign_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5745,8 +5951,8 @@ static void case_381(const at::Device &dev) {
     }
 }
 
-static void case_382(const at::Device &dev) {
-    begin(382, "auto_corrcoef", "corrcoef");
+static void case_394(const at::Device &dev) {
+    begin(394, "auto_corrcoef", "corrcoef");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5758,8 +5964,8 @@ static void case_382(const at::Device &dev) {
     }
 }
 
-static void case_383(const at::Device &dev) {
-    begin(383, "auto_cos", "cos");
+static void case_395(const at::Device &dev) {
+    begin(395, "auto_cos", "cos");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5771,8 +5977,8 @@ static void case_383(const at::Device &dev) {
     }
 }
 
-static void case_384(const at::Device &dev) {
-    begin(384, "auto_cos_out", "cos.out");
+static void case_396(const at::Device &dev) {
+    begin(396, "auto_cos_out", "cos.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5786,8 +5992,8 @@ static void case_384(const at::Device &dev) {
     }
 }
 
-static void case_385(const at::Device &dev) {
-    begin(385, "auto_cos_", "cos_");
+static void case_397(const at::Device &dev) {
+    begin(397, "auto_cos_", "cos_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5800,8 +6006,8 @@ static void case_385(const at::Device &dev) {
     }
 }
 
-static void case_386(const at::Device &dev) {
-    begin(386, "auto_cosh", "cosh");
+static void case_398(const at::Device &dev) {
+    begin(398, "auto_cosh", "cosh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5813,8 +6019,8 @@ static void case_386(const at::Device &dev) {
     }
 }
 
-static void case_387(const at::Device &dev) {
-    begin(387, "auto_cosh_out", "cosh.out");
+static void case_399(const at::Device &dev) {
+    begin(399, "auto_cosh_out", "cosh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5828,8 +6034,8 @@ static void case_387(const at::Device &dev) {
     }
 }
 
-static void case_388(const at::Device &dev) {
-    begin(388, "auto_cosh_", "cosh_");
+static void case_400(const at::Device &dev) {
+    begin(400, "auto_cosh_", "cosh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5842,8 +6048,8 @@ static void case_388(const at::Device &dev) {
     }
 }
 
-static void case_389(const at::Device &dev) {
-    begin(389, "auto_cosine_embedding_loss", "cosine_embedding_loss");
+static void case_401(const at::Device &dev) {
+    begin(401, "auto_cosine_embedding_loss", "cosine_embedding_loss");
     at::Tensor a_input1 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5857,8 +6063,8 @@ static void case_389(const at::Device &dev) {
     }
 }
 
-static void case_390(const at::Device &dev) {
-    begin(390, "auto_cosine_similarity", "cosine_similarity");
+static void case_402(const at::Device &dev) {
+    begin(402, "auto_cosine_similarity", "cosine_similarity");
     at::Tensor a_x1 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_x2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x1, a_x2};
@@ -5871,8 +6077,8 @@ static void case_390(const at::Device &dev) {
     }
 }
 
-static void case_391(const at::Device &dev) {
-    begin(391, "auto_count_nonzero", "count_nonzero");
+static void case_403(const at::Device &dev) {
+    begin(403, "auto_count_nonzero", "count_nonzero");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5884,8 +6090,8 @@ static void case_391(const at::Device &dev) {
     }
 }
 
-static void case_392(const at::Device &dev) {
-    begin(392, "auto_count_nonzero_out", "count_nonzero.out");
+static void case_404(const at::Device &dev) {
+    begin(404, "auto_count_nonzero_out", "count_nonzero.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5899,8 +6105,8 @@ static void case_392(const at::Device &dev) {
     }
 }
 
-static void case_393(const at::Device &dev) {
-    begin(393, "auto_cov", "cov");
+static void case_405(const at::Device &dev) {
+    begin(405, "auto_cov", "cov");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5912,8 +6118,8 @@ static void case_393(const at::Device &dev) {
     }
 }
 
-static void case_394(const at::Device &dev) {
-    begin(394, "auto_cross", "cross");
+static void case_406(const at::Device &dev) {
+    begin(406, "auto_cross", "cross");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -5926,8 +6132,8 @@ static void case_394(const at::Device &dev) {
     }
 }
 
-static void case_395(const at::Device &dev) {
-    begin(395, "auto_cross_out", "cross.out");
+static void case_407(const at::Device &dev) {
+    begin(407, "auto_cross_out", "cross.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -5942,8 +6148,8 @@ static void case_395(const at::Device &dev) {
     }
 }
 
-static void case_396(const at::Device &dev) {
-    begin(396, "auto_crow_indices", "crow_indices");
+static void case_408(const at::Device &dev) {
+    begin(408, "auto_crow_indices", "crow_indices");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5955,8 +6161,8 @@ static void case_396(const at::Device &dev) {
     }
 }
 
-static void case_397(const at::Device &dev) {
-    begin(397, "auto_crow_indices_copy", "crow_indices_copy");
+static void case_409(const at::Device &dev) {
+    begin(409, "auto_crow_indices_copy", "crow_indices_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -5968,8 +6174,8 @@ static void case_397(const at::Device &dev) {
     }
 }
 
-static void case_398(const at::Device &dev) {
-    begin(398, "auto_crow_indices_copy_out", "crow_indices_copy.out");
+static void case_410(const at::Device &dev) {
+    begin(410, "auto_crow_indices_copy_out", "crow_indices_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -5983,8 +6189,8 @@ static void case_398(const at::Device &dev) {
     }
 }
 
-static void case_399(const at::Device &dev) {
-    begin(399, "auto_ctc_loss_Tensor", "ctc_loss.Tensor");
+static void case_411(const at::Device &dev) {
+    begin(411, "auto_ctc_loss_Tensor", "ctc_loss.Tensor");
     at::Tensor a_log_probs = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_targets = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_input_lengths = mk("u64", {3, 3}, 3, false, false, dev);
@@ -5999,8 +6205,8 @@ static void case_399(const at::Device &dev) {
     }
 }
 
-static void case_400(const at::Device &dev) {
-    begin(400, "auto_cudnn_grid_sampler", "cudnn_grid_sampler");
+static void case_412(const at::Device &dev) {
+    begin(412, "auto_cudnn_grid_sampler", "cudnn_grid_sampler");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_grid = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_grid};
@@ -6013,8 +6219,8 @@ static void case_400(const at::Device &dev) {
     }
 }
 
-static void case_401(const at::Device &dev) {
-    begin(401, "auto_cudnn_grid_sampler_out", "cudnn_grid_sampler.out");
+static void case_413(const at::Device &dev) {
+    begin(413, "auto_cudnn_grid_sampler_out", "cudnn_grid_sampler.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_grid = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6029,8 +6235,8 @@ static void case_401(const at::Device &dev) {
     }
 }
 
-static void case_402(const at::Device &dev) {
-    begin(402, "auto_cudnn_grid_sampler_backward", "cudnn_grid_sampler_backward");
+static void case_414(const at::Device &dev) {
+    begin(414, "auto_cudnn_grid_sampler_backward", "cudnn_grid_sampler_backward");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_grid = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_output = mk("u64", {3, 3}, 3, false, false, dev);
@@ -6047,8 +6253,8 @@ static void case_402(const at::Device &dev) {
     }
 }
 
-static void case_403(const at::Device &dev) {
-    begin(403, "auto_cudnn_grid_sampler_backward_out", "cudnn_grid_sampler_backward.out");
+static void case_415(const at::Device &dev) {
+    begin(415, "auto_cudnn_grid_sampler_backward_out", "cudnn_grid_sampler_backward.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_grid = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_output = mk("u64", {3, 3}, 3, false, false, dev);
@@ -6069,20 +6275,20 @@ static void case_403(const at::Device &dev) {
     }
 }
 
-static void case_404(const at::Device &dev) {
-    begin(404, "auto_cudnn_is_acceptable", "cudnn_is_acceptable");
+static void case_416(const at::Device &dev) {
+    begin(416, "auto_cudnn_is_acceptable", "cudnn_is_acceptable");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
     try {
-        std::printf("  bool %s\n", (at::_ops::cudnn_is_acceptable::call(a_self)) ? "true" : "false");
+        std::printf("  bool %s\n", bool_value(at::_ops::cudnn_is_acceptable::call(a_self)) ? "true" : "false");
     } catch (...) {
         show_error();
     }
 }
 
-static void case_405(const at::Device &dev) {
-    begin(405, "auto_cumulative_trapezoid_dx", "cumulative_trapezoid.dx");
+static void case_417(const at::Device &dev) {
+    begin(417, "auto_cumulative_trapezoid_dx", "cumulative_trapezoid.dx");
     at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_y};
     std::vector<std::string> names = {"y"};
@@ -6094,8 +6300,8 @@ static void case_405(const at::Device &dev) {
     }
 }
 
-static void case_406(const at::Device &dev) {
-    begin(406, "auto_cumulative_trapezoid_x", "cumulative_trapezoid.x");
+static void case_418(const at::Device &dev) {
+    begin(418, "auto_cumulative_trapezoid_x", "cumulative_trapezoid.x");
     at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_x = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_y, a_x};
@@ -6108,8 +6314,8 @@ static void case_406(const at::Device &dev) {
     }
 }
 
-static void case_407(const at::Device &dev) {
-    begin(407, "auto_data", "data");
+static void case_419(const at::Device &dev) {
+    begin(419, "auto_data", "data");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6121,8 +6327,8 @@ static void case_407(const at::Device &dev) {
     }
 }
 
-static void case_408(const at::Device &dev) {
-    begin(408, "auto_deg2rad", "deg2rad");
+static void case_420(const at::Device &dev) {
+    begin(420, "auto_deg2rad", "deg2rad");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6134,8 +6340,8 @@ static void case_408(const at::Device &dev) {
     }
 }
 
-static void case_409(const at::Device &dev) {
-    begin(409, "auto_deg2rad_out", "deg2rad.out");
+static void case_421(const at::Device &dev) {
+    begin(421, "auto_deg2rad_out", "deg2rad.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6149,8 +6355,8 @@ static void case_409(const at::Device &dev) {
     }
 }
 
-static void case_410(const at::Device &dev) {
-    begin(410, "auto_deg2rad_", "deg2rad_");
+static void case_422(const at::Device &dev) {
+    begin(422, "auto_deg2rad_", "deg2rad_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6163,8 +6369,8 @@ static void case_410(const at::Device &dev) {
     }
 }
 
-static void case_411(const at::Device &dev) {
-    begin(411, "auto_dense_dim", "dense_dim");
+static void case_423(const at::Device &dev) {
+    begin(423, "auto_dense_dim", "dense_dim");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6175,8 +6381,8 @@ static void case_411(const at::Device &dev) {
     }
 }
 
-static void case_412(const at::Device &dev) {
-    begin(412, "auto_dequantize_self", "dequantize.self");
+static void case_424(const at::Device &dev) {
+    begin(424, "auto_dequantize_self", "dequantize.self");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6188,8 +6394,8 @@ static void case_412(const at::Device &dev) {
     }
 }
 
-static void case_413(const at::Device &dev) {
-    begin(413, "auto_dequantize_self_out", "dequantize.self_out");
+static void case_425(const at::Device &dev) {
+    begin(425, "auto_dequantize_self_out", "dequantize.self_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6203,8 +6409,8 @@ static void case_413(const at::Device &dev) {
     }
 }
 
-static void case_414(const at::Device &dev) {
-    begin(414, "auto_dequantize_tensors", "dequantize.tensors");
+static void case_426(const at::Device &dev) {
+    begin(426, "auto_dequantize_tensors", "dequantize.tensors");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -6218,8 +6424,8 @@ static void case_414(const at::Device &dev) {
     }
 }
 
-static void case_415(const at::Device &dev) {
-    begin(415, "auto_dequantize_tensors_out", "dequantize.tensors_out");
+static void case_427(const at::Device &dev) {
+    begin(427, "auto_dequantize_tensors_out", "dequantize.tensors_out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -6238,8 +6444,8 @@ static void case_415(const at::Device &dev) {
     }
 }
 
-static void case_416(const at::Device &dev) {
-    begin(416, "auto_det", "det");
+static void case_428(const at::Device &dev) {
+    begin(428, "auto_det", "det");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6251,8 +6457,8 @@ static void case_416(const at::Device &dev) {
     }
 }
 
-static void case_417(const at::Device &dev) {
-    begin(417, "auto_detach_", "detach_");
+static void case_429(const at::Device &dev) {
+    begin(429, "auto_detach_", "detach_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6265,8 +6471,8 @@ static void case_417(const at::Device &dev) {
     }
 }
 
-static void case_418(const at::Device &dev) {
-    begin(418, "auto_detach_copy", "detach_copy");
+static void case_430(const at::Device &dev) {
+    begin(430, "auto_detach_copy", "detach_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6278,8 +6484,8 @@ static void case_418(const at::Device &dev) {
     }
 }
 
-static void case_419(const at::Device &dev) {
-    begin(419, "auto_detach_copy_out", "detach_copy.out");
+static void case_431(const at::Device &dev) {
+    begin(431, "auto_detach_copy_out", "detach_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6293,8 +6499,8 @@ static void case_419(const at::Device &dev) {
     }
 }
 
-static void case_420(const at::Device &dev) {
-    begin(420, "auto_diag", "diag");
+static void case_432(const at::Device &dev) {
+    begin(432, "auto_diag", "diag");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6306,8 +6512,8 @@ static void case_420(const at::Device &dev) {
     }
 }
 
-static void case_421(const at::Device &dev) {
-    begin(421, "auto_diag_out", "diag.out");
+static void case_433(const at::Device &dev) {
+    begin(433, "auto_diag_out", "diag.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6321,8 +6527,8 @@ static void case_421(const at::Device &dev) {
     }
 }
 
-static void case_422(const at::Device &dev) {
-    begin(422, "auto_diag_embed", "diag_embed");
+static void case_434(const at::Device &dev) {
+    begin(434, "auto_diag_embed", "diag_embed");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6334,8 +6540,8 @@ static void case_422(const at::Device &dev) {
     }
 }
 
-static void case_423(const at::Device &dev) {
-    begin(423, "auto_diag_embed_out", "diag_embed.out");
+static void case_435(const at::Device &dev) {
+    begin(435, "auto_diag_embed_out", "diag_embed.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6349,8 +6555,8 @@ static void case_423(const at::Device &dev) {
     }
 }
 
-static void case_424(const at::Device &dev) {
-    begin(424, "auto_diagflat", "diagflat");
+static void case_436(const at::Device &dev) {
+    begin(436, "auto_diagflat", "diagflat");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6362,8 +6568,8 @@ static void case_424(const at::Device &dev) {
     }
 }
 
-static void case_425(const at::Device &dev) {
-    begin(425, "auto_diagonal", "diagonal");
+static void case_437(const at::Device &dev) {
+    begin(437, "auto_diagonal", "diagonal");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6375,8 +6581,8 @@ static void case_425(const at::Device &dev) {
     }
 }
 
-static void case_426(const at::Device &dev) {
-    begin(426, "auto_diagonal_copy", "diagonal_copy");
+static void case_438(const at::Device &dev) {
+    begin(438, "auto_diagonal_copy", "diagonal_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6388,8 +6594,8 @@ static void case_426(const at::Device &dev) {
     }
 }
 
-static void case_427(const at::Device &dev) {
-    begin(427, "auto_diagonal_copy_out", "diagonal_copy.out");
+static void case_439(const at::Device &dev) {
+    begin(439, "auto_diagonal_copy_out", "diagonal_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6403,8 +6609,8 @@ static void case_427(const at::Device &dev) {
     }
 }
 
-static void case_428(const at::Device &dev) {
-    begin(428, "auto_diagonal_scatter", "diagonal_scatter");
+static void case_440(const at::Device &dev) {
+    begin(440, "auto_diagonal_scatter", "diagonal_scatter");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -6417,8 +6623,8 @@ static void case_428(const at::Device &dev) {
     }
 }
 
-static void case_429(const at::Device &dev) {
-    begin(429, "auto_diagonal_scatter_out", "diagonal_scatter.out");
+static void case_441(const at::Device &dev) {
+    begin(441, "auto_diagonal_scatter_out", "diagonal_scatter.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6433,8 +6639,8 @@ static void case_429(const at::Device &dev) {
     }
 }
 
-static void case_430(const at::Device &dev) {
-    begin(430, "auto_diff", "diff");
+static void case_442(const at::Device &dev) {
+    begin(442, "auto_diff", "diff");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6446,8 +6652,8 @@ static void case_430(const at::Device &dev) {
     }
 }
 
-static void case_431(const at::Device &dev) {
-    begin(431, "auto_diff_out", "diff.out");
+static void case_443(const at::Device &dev) {
+    begin(443, "auto_diff_out", "diff.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6461,8 +6667,8 @@ static void case_431(const at::Device &dev) {
     }
 }
 
-static void case_432(const at::Device &dev) {
-    begin(432, "auto_digamma", "digamma");
+static void case_444(const at::Device &dev) {
+    begin(444, "auto_digamma", "digamma");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6474,8 +6680,8 @@ static void case_432(const at::Device &dev) {
     }
 }
 
-static void case_433(const at::Device &dev) {
-    begin(433, "auto_digamma_out", "digamma.out");
+static void case_445(const at::Device &dev) {
+    begin(445, "auto_digamma_out", "digamma.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6489,8 +6695,8 @@ static void case_433(const at::Device &dev) {
     }
 }
 
-static void case_434(const at::Device &dev) {
-    begin(434, "auto_digamma_", "digamma_");
+static void case_446(const at::Device &dev) {
+    begin(446, "auto_digamma_", "digamma_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6503,8 +6709,8 @@ static void case_434(const at::Device &dev) {
     }
 }
 
-static void case_435(const at::Device &dev) {
-    begin(435, "auto_dist", "dist");
+static void case_447(const at::Device &dev) {
+    begin(447, "auto_dist", "dist");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6517,8 +6723,8 @@ static void case_435(const at::Device &dev) {
     }
 }
 
-static void case_436(const at::Device &dev) {
-    begin(436, "auto_dist_out", "dist.out");
+static void case_448(const at::Device &dev) {
+    begin(448, "auto_dist_out", "dist.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6533,8 +6739,8 @@ static void case_436(const at::Device &dev) {
     }
 }
 
-static void case_437(const at::Device &dev) {
-    begin(437, "auto_div_Scalar", "div.Scalar");
+static void case_449(const at::Device &dev) {
+    begin(449, "auto_div_Scalar", "div.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6546,8 +6752,8 @@ static void case_437(const at::Device &dev) {
     }
 }
 
-static void case_438(const at::Device &dev) {
-    begin(438, "auto_div_Scalar_out", "div.Scalar_out");
+static void case_450(const at::Device &dev) {
+    begin(450, "auto_div_Scalar_out", "div.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6561,8 +6767,8 @@ static void case_438(const at::Device &dev) {
     }
 }
 
-static void case_439(const at::Device &dev) {
-    begin(439, "auto_div_Tensor", "div.Tensor");
+static void case_451(const at::Device &dev) {
+    begin(451, "auto_div_Tensor", "div.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6575,8 +6781,8 @@ static void case_439(const at::Device &dev) {
     }
 }
 
-static void case_440(const at::Device &dev) {
-    begin(440, "auto_div_out", "div.out");
+static void case_452(const at::Device &dev) {
+    begin(452, "auto_div_out", "div.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6591,8 +6797,8 @@ static void case_440(const at::Device &dev) {
     }
 }
 
-static void case_441(const at::Device &dev) {
-    begin(441, "auto_div__Scalar", "div_.Scalar");
+static void case_453(const at::Device &dev) {
+    begin(453, "auto_div__Scalar", "div_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6605,8 +6811,8 @@ static void case_441(const at::Device &dev) {
     }
 }
 
-static void case_442(const at::Device &dev) {
-    begin(442, "auto_div__Tensor", "div_.Tensor");
+static void case_454(const at::Device &dev) {
+    begin(454, "auto_div__Tensor", "div_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6620,8 +6826,8 @@ static void case_442(const at::Device &dev) {
     }
 }
 
-static void case_443(const at::Device &dev) {
-    begin(443, "auto_divide_Scalar", "divide.Scalar");
+static void case_455(const at::Device &dev) {
+    begin(455, "auto_divide_Scalar", "divide.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6633,8 +6839,8 @@ static void case_443(const at::Device &dev) {
     }
 }
 
-static void case_444(const at::Device &dev) {
-    begin(444, "auto_divide_Tensor", "divide.Tensor");
+static void case_456(const at::Device &dev) {
+    begin(456, "auto_divide_Tensor", "divide.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6647,8 +6853,8 @@ static void case_444(const at::Device &dev) {
     }
 }
 
-static void case_445(const at::Device &dev) {
-    begin(445, "auto_divide_out", "divide.out");
+static void case_457(const at::Device &dev) {
+    begin(457, "auto_divide_out", "divide.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6663,8 +6869,8 @@ static void case_445(const at::Device &dev) {
     }
 }
 
-static void case_446(const at::Device &dev) {
-    begin(446, "auto_divide__Scalar", "divide_.Scalar");
+static void case_458(const at::Device &dev) {
+    begin(458, "auto_divide__Scalar", "divide_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6677,8 +6883,8 @@ static void case_446(const at::Device &dev) {
     }
 }
 
-static void case_447(const at::Device &dev) {
-    begin(447, "auto_divide__Tensor", "divide_.Tensor");
+static void case_459(const at::Device &dev) {
+    begin(459, "auto_divide__Tensor", "divide_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6692,8 +6898,8 @@ static void case_447(const at::Device &dev) {
     }
 }
 
-static void case_448(const at::Device &dev) {
-    begin(448, "auto_dot_out", "dot.out");
+static void case_460(const at::Device &dev) {
+    begin(460, "auto_dot_out", "dot.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensor = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6708,8 +6914,8 @@ static void case_448(const at::Device &dev) {
     }
 }
 
-static void case_449(const at::Device &dev) {
-    begin(449, "auto_dstack", "dstack");
+static void case_461(const at::Device &dev) {
+    begin(461, "auto_dstack", "dstack");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -6723,8 +6929,8 @@ static void case_449(const at::Device &dev) {
     }
 }
 
-static void case_450(const at::Device &dev) {
-    begin(450, "auto_dstack_out", "dstack.out");
+static void case_462(const at::Device &dev) {
+    begin(462, "auto_dstack_out", "dstack.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -6740,8 +6946,8 @@ static void case_450(const at::Device &dev) {
     }
 }
 
-static void case_451(const at::Device &dev) {
-    begin(451, "auto_elu", "elu");
+static void case_463(const at::Device &dev) {
+    begin(463, "auto_elu", "elu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6753,8 +6959,8 @@ static void case_451(const at::Device &dev) {
     }
 }
 
-static void case_452(const at::Device &dev) {
-    begin(452, "auto_elu_out", "elu.out");
+static void case_464(const at::Device &dev) {
+    begin(464, "auto_elu_out", "elu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6768,8 +6974,8 @@ static void case_452(const at::Device &dev) {
     }
 }
 
-static void case_453(const at::Device &dev) {
-    begin(453, "auto_elu_", "elu_");
+static void case_465(const at::Device &dev) {
+    begin(465, "auto_elu_", "elu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6782,8 +6988,8 @@ static void case_453(const at::Device &dev) {
     }
 }
 
-static void case_454(const at::Device &dev) {
-    begin(454, "auto_embedding_out", "embedding.out");
+static void case_466(const at::Device &dev) {
+    begin(466, "auto_embedding_out", "embedding.out");
     at::Tensor a_weight = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_indices = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6798,8 +7004,8 @@ static void case_454(const at::Device &dev) {
     }
 }
 
-static void case_455(const at::Device &dev) {
-    begin(455, "auto_embedding_bag", "embedding_bag");
+static void case_467(const at::Device &dev) {
+    begin(467, "auto_embedding_bag", "embedding_bag");
     at::Tensor a_weight = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_indices = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_offsets = mk("u64", {3, 3}, 3, false, false, dev);
@@ -6820,8 +7026,8 @@ static void case_455(const at::Device &dev) {
     }
 }
 
-static void case_456(const at::Device &dev) {
-    begin(456, "auto_eq_Scalar_out", "eq.Scalar_out");
+static void case_468(const at::Device &dev) {
+    begin(468, "auto_eq_Scalar_out", "eq.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6835,8 +7041,8 @@ static void case_456(const at::Device &dev) {
     }
 }
 
-static void case_457(const at::Device &dev) {
-    begin(457, "auto_eq_Tensor", "eq.Tensor");
+static void case_469(const at::Device &dev) {
+    begin(469, "auto_eq_Tensor", "eq.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6849,8 +7055,8 @@ static void case_457(const at::Device &dev) {
     }
 }
 
-static void case_458(const at::Device &dev) {
-    begin(458, "auto_eq_Tensor_out", "eq.Tensor_out");
+static void case_470(const at::Device &dev) {
+    begin(470, "auto_eq_Tensor_out", "eq.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -6865,8 +7071,8 @@ static void case_458(const at::Device &dev) {
     }
 }
 
-static void case_459(const at::Device &dev) {
-    begin(459, "auto_eq__Scalar", "eq_.Scalar");
+static void case_471(const at::Device &dev) {
+    begin(471, "auto_eq__Scalar", "eq_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6879,8 +7085,8 @@ static void case_459(const at::Device &dev) {
     }
 }
 
-static void case_460(const at::Device &dev) {
-    begin(460, "auto_eq__Tensor", "eq_.Tensor");
+static void case_472(const at::Device &dev) {
+    begin(472, "auto_eq__Tensor", "eq_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -6894,8 +7100,8 @@ static void case_460(const at::Device &dev) {
     }
 }
 
-static void case_461(const at::Device &dev) {
-    begin(461, "auto_erf", "erf");
+static void case_473(const at::Device &dev) {
+    begin(473, "auto_erf", "erf");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6907,8 +7113,8 @@ static void case_461(const at::Device &dev) {
     }
 }
 
-static void case_462(const at::Device &dev) {
-    begin(462, "auto_erf_out", "erf.out");
+static void case_474(const at::Device &dev) {
+    begin(474, "auto_erf_out", "erf.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6922,8 +7128,8 @@ static void case_462(const at::Device &dev) {
     }
 }
 
-static void case_463(const at::Device &dev) {
-    begin(463, "auto_erf_", "erf_");
+static void case_475(const at::Device &dev) {
+    begin(475, "auto_erf_", "erf_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6936,8 +7142,8 @@ static void case_463(const at::Device &dev) {
     }
 }
 
-static void case_464(const at::Device &dev) {
-    begin(464, "auto_erfc", "erfc");
+static void case_476(const at::Device &dev) {
+    begin(476, "auto_erfc", "erfc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6949,8 +7155,8 @@ static void case_464(const at::Device &dev) {
     }
 }
 
-static void case_465(const at::Device &dev) {
-    begin(465, "auto_erfc_out", "erfc.out");
+static void case_477(const at::Device &dev) {
+    begin(477, "auto_erfc_out", "erfc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -6964,8 +7170,8 @@ static void case_465(const at::Device &dev) {
     }
 }
 
-static void case_466(const at::Device &dev) {
-    begin(466, "auto_erfc_", "erfc_");
+static void case_478(const at::Device &dev) {
+    begin(478, "auto_erfc_", "erfc_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6978,8 +7184,8 @@ static void case_466(const at::Device &dev) {
     }
 }
 
-static void case_467(const at::Device &dev) {
-    begin(467, "auto_erfinv", "erfinv");
+static void case_479(const at::Device &dev) {
+    begin(479, "auto_erfinv", "erfinv");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -6991,8 +7197,8 @@ static void case_467(const at::Device &dev) {
     }
 }
 
-static void case_468(const at::Device &dev) {
-    begin(468, "auto_erfinv_out", "erfinv.out");
+static void case_480(const at::Device &dev) {
+    begin(480, "auto_erfinv_out", "erfinv.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7006,8 +7212,8 @@ static void case_468(const at::Device &dev) {
     }
 }
 
-static void case_469(const at::Device &dev) {
-    begin(469, "auto_erfinv_", "erfinv_");
+static void case_481(const at::Device &dev) {
+    begin(481, "auto_erfinv_", "erfinv_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7020,8 +7226,8 @@ static void case_469(const at::Device &dev) {
     }
 }
 
-static void case_470(const at::Device &dev) {
-    begin(470, "auto_exp", "exp");
+static void case_482(const at::Device &dev) {
+    begin(482, "auto_exp", "exp");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7033,8 +7239,8 @@ static void case_470(const at::Device &dev) {
     }
 }
 
-static void case_471(const at::Device &dev) {
-    begin(471, "auto_exp_out", "exp.out");
+static void case_483(const at::Device &dev) {
+    begin(483, "auto_exp_out", "exp.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7048,8 +7254,8 @@ static void case_471(const at::Device &dev) {
     }
 }
 
-static void case_472(const at::Device &dev) {
-    begin(472, "auto_exp2", "exp2");
+static void case_484(const at::Device &dev) {
+    begin(484, "auto_exp2", "exp2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7061,8 +7267,8 @@ static void case_472(const at::Device &dev) {
     }
 }
 
-static void case_473(const at::Device &dev) {
-    begin(473, "auto_exp2_out", "exp2.out");
+static void case_485(const at::Device &dev) {
+    begin(485, "auto_exp2_out", "exp2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7076,8 +7282,8 @@ static void case_473(const at::Device &dev) {
     }
 }
 
-static void case_474(const at::Device &dev) {
-    begin(474, "auto_exp2_", "exp2_");
+static void case_486(const at::Device &dev) {
+    begin(486, "auto_exp2_", "exp2_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7090,8 +7296,8 @@ static void case_474(const at::Device &dev) {
     }
 }
 
-static void case_475(const at::Device &dev) {
-    begin(475, "auto_exp_", "exp_");
+static void case_487(const at::Device &dev) {
+    begin(487, "auto_exp_", "exp_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7104,8 +7310,8 @@ static void case_475(const at::Device &dev) {
     }
 }
 
-static void case_476(const at::Device &dev) {
-    begin(476, "auto_expand_as", "expand_as");
+static void case_488(const at::Device &dev) {
+    begin(488, "auto_expand_as", "expand_as");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -7118,8 +7324,8 @@ static void case_476(const at::Device &dev) {
     }
 }
 
-static void case_477(const at::Device &dev) {
-    begin(477, "auto_expm1", "expm1");
+static void case_489(const at::Device &dev) {
+    begin(489, "auto_expm1", "expm1");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7131,8 +7337,8 @@ static void case_477(const at::Device &dev) {
     }
 }
 
-static void case_478(const at::Device &dev) {
-    begin(478, "auto_expm1_out", "expm1.out");
+static void case_490(const at::Device &dev) {
+    begin(490, "auto_expm1_out", "expm1.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7146,8 +7352,8 @@ static void case_478(const at::Device &dev) {
     }
 }
 
-static void case_479(const at::Device &dev) {
-    begin(479, "auto_expm1_", "expm1_");
+static void case_491(const at::Device &dev) {
+    begin(491, "auto_expm1_", "expm1_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7160,8 +7366,8 @@ static void case_479(const at::Device &dev) {
     }
 }
 
-static void case_480(const at::Device &dev) {
-    begin(480, "auto_exponential", "exponential");
+static void case_492(const at::Device &dev) {
+    begin(492, "auto_exponential", "exponential");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7173,8 +7379,8 @@ static void case_480(const at::Device &dev) {
     }
 }
 
-static void case_481(const at::Device &dev) {
-    begin(481, "auto_exponential_out", "exponential.out");
+static void case_493(const at::Device &dev) {
+    begin(493, "auto_exponential_out", "exponential.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7188,8 +7394,8 @@ static void case_481(const at::Device &dev) {
     }
 }
 
-static void case_482(const at::Device &dev) {
-    begin(482, "auto_exponential_", "exponential_");
+static void case_494(const at::Device &dev) {
+    begin(494, "auto_exponential_", "exponential_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7202,8 +7408,8 @@ static void case_482(const at::Device &dev) {
     }
 }
 
-static void case_483(const at::Device &dev) {
-    begin(483, "auto_fake_quantize_per_channel_affine_cachemask_backward", "fake_quantize_per_channel_affine_cachemask_backward");
+static void case_495(const at::Device &dev) {
+    begin(495, "auto_fake_quantize_per_channel_affine_cachemask_backward", "fake_quantize_per_channel_affine_cachemask_backward");
     at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad, a_mask};
@@ -7216,8 +7422,8 @@ static void case_483(const at::Device &dev) {
     }
 }
 
-static void case_484(const at::Device &dev) {
-    begin(484, "auto_fake_quantize_per_tensor_affine_cachemask_backward", "fake_quantize_per_tensor_affine_cachemask_backward");
+static void case_496(const at::Device &dev) {
+    begin(496, "auto_fake_quantize_per_tensor_affine_cachemask_backward", "fake_quantize_per_tensor_affine_cachemask_backward");
     at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad, a_mask};
@@ -7230,8 +7436,8 @@ static void case_484(const at::Device &dev) {
     }
 }
 
-static void case_485(const at::Device &dev) {
-    begin(485, "auto_fbgemm_linear_fp16_weight", "fbgemm_linear_fp16_weight");
+static void case_497(const at::Device &dev) {
+    begin(497, "auto_fbgemm_linear_fp16_weight", "fbgemm_linear_fp16_weight");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_packed_weight = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_bias = mk("u64", {3, 3}, 3, false, false, dev);
@@ -7245,8 +7451,8 @@ static void case_485(const at::Device &dev) {
     }
 }
 
-static void case_486(const at::Device &dev) {
-    begin(486, "auto_fbgemm_linear_fp16_weight_out", "fbgemm_linear_fp16_weight.out");
+static void case_498(const at::Device &dev) {
+    begin(498, "auto_fbgemm_linear_fp16_weight_out", "fbgemm_linear_fp16_weight.out");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_packed_weight = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_bias = mk("u64", {3, 3}, 3, false, false, dev);
@@ -7262,8 +7468,8 @@ static void case_486(const at::Device &dev) {
     }
 }
 
-static void case_487(const at::Device &dev) {
-    begin(487, "auto_fbgemm_linear_int8_weight", "fbgemm_linear_int8_weight");
+static void case_499(const at::Device &dev) {
+    begin(499, "auto_fbgemm_linear_int8_weight", "fbgemm_linear_int8_weight");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_packed = mk("u64", {3, 3}, 3, false, false, dev);
@@ -7279,8 +7485,8 @@ static void case_487(const at::Device &dev) {
     }
 }
 
-static void case_488(const at::Device &dev) {
-    begin(488, "auto_fbgemm_linear_int8_weight_fp32_activation", "fbgemm_linear_int8_weight_fp32_activation");
+static void case_500(const at::Device &dev) {
+    begin(500, "auto_fbgemm_linear_int8_weight_fp32_activation", "fbgemm_linear_int8_weight_fp32_activation");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_packed = mk("u64", {3, 3}, 3, false, false, dev);
@@ -7296,8 +7502,26 @@ static void case_488(const at::Device &dev) {
     }
 }
 
-static void case_489(const at::Device &dev) {
-    begin(489, "auto_fbgemm_pack_gemm_matrix_fp16", "fbgemm_pack_gemm_matrix_fp16");
+static void case_501(const at::Device &dev) {
+    begin(501, "auto_fbgemm_linear_quantize_weight", "fbgemm_linear_quantize_weight");
+    at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_input};
+    std::vector<std::string> names = {"input"};
+    try {
+        auto rt = at::_ops::fbgemm_linear_quantize_weight::call(a_input);
+        at::Tensor r0 = std::get<0>(rt);
+        show_tensor("r0", r0, ins, names);
+        at::Tensor r1 = std::get<1>(rt);
+        show_tensor("r1", r1, ins, names);
+        std::printf("  float %llu\n", (unsigned long long)bits(std::get<2>(rt)));
+        std::printf("  int %lld\n", (long long)int_value(std::get<3>(rt)));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_502(const at::Device &dev) {
+    begin(502, "auto_fbgemm_pack_gemm_matrix_fp16", "fbgemm_pack_gemm_matrix_fp16");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_input};
     std::vector<std::string> names = {"input"};
@@ -7309,8 +7533,8 @@ static void case_489(const at::Device &dev) {
     }
 }
 
-static void case_490(const at::Device &dev) {
-    begin(490, "auto_fbgemm_pack_quantized_matrix", "fbgemm_pack_quantized_matrix");
+static void case_503(const at::Device &dev) {
+    begin(503, "auto_fbgemm_pack_quantized_matrix", "fbgemm_pack_quantized_matrix");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_input};
     std::vector<std::string> names = {"input"};
@@ -7322,8 +7546,8 @@ static void case_490(const at::Device &dev) {
     }
 }
 
-static void case_491(const at::Device &dev) {
-    begin(491, "auto_fft_fft", "fft_fft");
+static void case_504(const at::Device &dev) {
+    begin(504, "auto_fft_fft", "fft_fft");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7335,8 +7559,8 @@ static void case_491(const at::Device &dev) {
     }
 }
 
-static void case_492(const at::Device &dev) {
-    begin(492, "auto_fft_fft_out", "fft_fft.out");
+static void case_505(const at::Device &dev) {
+    begin(505, "auto_fft_fft_out", "fft_fft.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7350,8 +7574,8 @@ static void case_492(const at::Device &dev) {
     }
 }
 
-static void case_493(const at::Device &dev) {
-    begin(493, "auto_fft_fft2", "fft_fft2");
+static void case_506(const at::Device &dev) {
+    begin(506, "auto_fft_fft2", "fft_fft2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     std::vector<at::Tensor> ins = {a_self};
@@ -7364,8 +7588,8 @@ static void case_493(const at::Device &dev) {
     }
 }
 
-static void case_494(const at::Device &dev) {
-    begin(494, "auto_fft_fft2_out", "fft_fft2.out");
+static void case_507(const at::Device &dev) {
+    begin(507, "auto_fft_fft2_out", "fft_fft2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -7380,8 +7604,8 @@ static void case_494(const at::Device &dev) {
     }
 }
 
-static void case_495(const at::Device &dev) {
-    begin(495, "auto_fft_fftn", "fft_fftn");
+static void case_508(const at::Device &dev) {
+    begin(508, "auto_fft_fftn", "fft_fftn");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7393,8 +7617,8 @@ static void case_495(const at::Device &dev) {
     }
 }
 
-static void case_496(const at::Device &dev) {
-    begin(496, "auto_fft_fftn_out", "fft_fftn.out");
+static void case_509(const at::Device &dev) {
+    begin(509, "auto_fft_fftn_out", "fft_fftn.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7408,8 +7632,8 @@ static void case_496(const at::Device &dev) {
     }
 }
 
-static void case_497(const at::Device &dev) {
-    begin(497, "auto_fft_fftshift", "fft_fftshift");
+static void case_510(const at::Device &dev) {
+    begin(510, "auto_fft_fftshift", "fft_fftshift");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7421,8 +7645,8 @@ static void case_497(const at::Device &dev) {
     }
 }
 
-static void case_498(const at::Device &dev) {
-    begin(498, "auto_fft_hfft", "fft_hfft");
+static void case_511(const at::Device &dev) {
+    begin(511, "auto_fft_hfft", "fft_hfft");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7434,8 +7658,8 @@ static void case_498(const at::Device &dev) {
     }
 }
 
-static void case_499(const at::Device &dev) {
-    begin(499, "auto_fft_hfft_out", "fft_hfft.out");
+static void case_512(const at::Device &dev) {
+    begin(512, "auto_fft_hfft_out", "fft_hfft.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7449,8 +7673,8 @@ static void case_499(const at::Device &dev) {
     }
 }
 
-static void case_500(const at::Device &dev) {
-    begin(500, "auto_fft_hfft2", "fft_hfft2");
+static void case_513(const at::Device &dev) {
+    begin(513, "auto_fft_hfft2", "fft_hfft2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     std::vector<at::Tensor> ins = {a_self};
@@ -7463,8 +7687,8 @@ static void case_500(const at::Device &dev) {
     }
 }
 
-static void case_501(const at::Device &dev) {
-    begin(501, "auto_fft_hfft2_out", "fft_hfft2.out");
+static void case_514(const at::Device &dev) {
+    begin(514, "auto_fft_hfft2_out", "fft_hfft2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -7479,8 +7703,8 @@ static void case_501(const at::Device &dev) {
     }
 }
 
-static void case_502(const at::Device &dev) {
-    begin(502, "auto_fft_hfftn", "fft_hfftn");
+static void case_515(const at::Device &dev) {
+    begin(515, "auto_fft_hfftn", "fft_hfftn");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7492,8 +7716,8 @@ static void case_502(const at::Device &dev) {
     }
 }
 
-static void case_503(const at::Device &dev) {
-    begin(503, "auto_fft_hfftn_out", "fft_hfftn.out");
+static void case_516(const at::Device &dev) {
+    begin(516, "auto_fft_hfftn_out", "fft_hfftn.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7507,8 +7731,8 @@ static void case_503(const at::Device &dev) {
     }
 }
 
-static void case_504(const at::Device &dev) {
-    begin(504, "auto_fft_ifft", "fft_ifft");
+static void case_517(const at::Device &dev) {
+    begin(517, "auto_fft_ifft", "fft_ifft");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7520,8 +7744,8 @@ static void case_504(const at::Device &dev) {
     }
 }
 
-static void case_505(const at::Device &dev) {
-    begin(505, "auto_fft_ifft_out", "fft_ifft.out");
+static void case_518(const at::Device &dev) {
+    begin(518, "auto_fft_ifft_out", "fft_ifft.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7535,8 +7759,8 @@ static void case_505(const at::Device &dev) {
     }
 }
 
-static void case_506(const at::Device &dev) {
-    begin(506, "auto_fft_ifft2", "fft_ifft2");
+static void case_519(const at::Device &dev) {
+    begin(519, "auto_fft_ifft2", "fft_ifft2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     std::vector<at::Tensor> ins = {a_self};
@@ -7549,8 +7773,8 @@ static void case_506(const at::Device &dev) {
     }
 }
 
-static void case_507(const at::Device &dev) {
-    begin(507, "auto_fft_ifft2_out", "fft_ifft2.out");
+static void case_520(const at::Device &dev) {
+    begin(520, "auto_fft_ifft2_out", "fft_ifft2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -7565,8 +7789,8 @@ static void case_507(const at::Device &dev) {
     }
 }
 
-static void case_508(const at::Device &dev) {
-    begin(508, "auto_fft_ifftn", "fft_ifftn");
+static void case_521(const at::Device &dev) {
+    begin(521, "auto_fft_ifftn", "fft_ifftn");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7578,8 +7802,8 @@ static void case_508(const at::Device &dev) {
     }
 }
 
-static void case_509(const at::Device &dev) {
-    begin(509, "auto_fft_ifftn_out", "fft_ifftn.out");
+static void case_522(const at::Device &dev) {
+    begin(522, "auto_fft_ifftn_out", "fft_ifftn.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7593,8 +7817,8 @@ static void case_509(const at::Device &dev) {
     }
 }
 
-static void case_510(const at::Device &dev) {
-    begin(510, "auto_fft_ifftshift", "fft_ifftshift");
+static void case_523(const at::Device &dev) {
+    begin(523, "auto_fft_ifftshift", "fft_ifftshift");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7606,8 +7830,8 @@ static void case_510(const at::Device &dev) {
     }
 }
 
-static void case_511(const at::Device &dev) {
-    begin(511, "auto_fft_ihfft", "fft_ihfft");
+static void case_524(const at::Device &dev) {
+    begin(524, "auto_fft_ihfft", "fft_ihfft");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7619,8 +7843,8 @@ static void case_511(const at::Device &dev) {
     }
 }
 
-static void case_512(const at::Device &dev) {
-    begin(512, "auto_fft_ihfft_out", "fft_ihfft.out");
+static void case_525(const at::Device &dev) {
+    begin(525, "auto_fft_ihfft_out", "fft_ihfft.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7634,8 +7858,8 @@ static void case_512(const at::Device &dev) {
     }
 }
 
-static void case_513(const at::Device &dev) {
-    begin(513, "auto_fft_ihfft2", "fft_ihfft2");
+static void case_526(const at::Device &dev) {
+    begin(526, "auto_fft_ihfft2", "fft_ihfft2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     std::vector<at::Tensor> ins = {a_self};
@@ -7648,8 +7872,8 @@ static void case_513(const at::Device &dev) {
     }
 }
 
-static void case_514(const at::Device &dev) {
-    begin(514, "auto_fft_ihfft2_out", "fft_ihfft2.out");
+static void case_527(const at::Device &dev) {
+    begin(527, "auto_fft_ihfft2_out", "fft_ihfft2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -7664,8 +7888,8 @@ static void case_514(const at::Device &dev) {
     }
 }
 
-static void case_515(const at::Device &dev) {
-    begin(515, "auto_fft_ihfftn", "fft_ihfftn");
+static void case_528(const at::Device &dev) {
+    begin(528, "auto_fft_ihfftn", "fft_ihfftn");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7677,8 +7901,8 @@ static void case_515(const at::Device &dev) {
     }
 }
 
-static void case_516(const at::Device &dev) {
-    begin(516, "auto_fft_ihfftn_out", "fft_ihfftn.out");
+static void case_529(const at::Device &dev) {
+    begin(529, "auto_fft_ihfftn_out", "fft_ihfftn.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7692,8 +7916,8 @@ static void case_516(const at::Device &dev) {
     }
 }
 
-static void case_517(const at::Device &dev) {
-    begin(517, "auto_fft_irfft", "fft_irfft");
+static void case_530(const at::Device &dev) {
+    begin(530, "auto_fft_irfft", "fft_irfft");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7705,8 +7929,8 @@ static void case_517(const at::Device &dev) {
     }
 }
 
-static void case_518(const at::Device &dev) {
-    begin(518, "auto_fft_irfft_out", "fft_irfft.out");
+static void case_531(const at::Device &dev) {
+    begin(531, "auto_fft_irfft_out", "fft_irfft.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7720,8 +7944,8 @@ static void case_518(const at::Device &dev) {
     }
 }
 
-static void case_519(const at::Device &dev) {
-    begin(519, "auto_fft_irfft2", "fft_irfft2");
+static void case_532(const at::Device &dev) {
+    begin(532, "auto_fft_irfft2", "fft_irfft2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     std::vector<at::Tensor> ins = {a_self};
@@ -7734,8 +7958,8 @@ static void case_519(const at::Device &dev) {
     }
 }
 
-static void case_520(const at::Device &dev) {
-    begin(520, "auto_fft_irfft2_out", "fft_irfft2.out");
+static void case_533(const at::Device &dev) {
+    begin(533, "auto_fft_irfft2_out", "fft_irfft2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -7750,8 +7974,8 @@ static void case_520(const at::Device &dev) {
     }
 }
 
-static void case_521(const at::Device &dev) {
-    begin(521, "auto_fft_irfftn", "fft_irfftn");
+static void case_534(const at::Device &dev) {
+    begin(534, "auto_fft_irfftn", "fft_irfftn");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7763,8 +7987,8 @@ static void case_521(const at::Device &dev) {
     }
 }
 
-static void case_522(const at::Device &dev) {
-    begin(522, "auto_fft_irfftn_out", "fft_irfftn.out");
+static void case_535(const at::Device &dev) {
+    begin(535, "auto_fft_irfftn_out", "fft_irfftn.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7778,8 +8002,8 @@ static void case_522(const at::Device &dev) {
     }
 }
 
-static void case_523(const at::Device &dev) {
-    begin(523, "auto_fft_rfft", "fft_rfft");
+static void case_536(const at::Device &dev) {
+    begin(536, "auto_fft_rfft", "fft_rfft");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7791,8 +8015,8 @@ static void case_523(const at::Device &dev) {
     }
 }
 
-static void case_524(const at::Device &dev) {
-    begin(524, "auto_fft_rfft_out", "fft_rfft.out");
+static void case_537(const at::Device &dev) {
+    begin(537, "auto_fft_rfft_out", "fft_rfft.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7806,8 +8030,8 @@ static void case_524(const at::Device &dev) {
     }
 }
 
-static void case_525(const at::Device &dev) {
-    begin(525, "auto_fft_rfft2", "fft_rfft2");
+static void case_538(const at::Device &dev) {
+    begin(538, "auto_fft_rfft2", "fft_rfft2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     std::vector<at::Tensor> ins = {a_self};
@@ -7820,8 +8044,8 @@ static void case_525(const at::Device &dev) {
     }
 }
 
-static void case_526(const at::Device &dev) {
-    begin(526, "auto_fft_rfft2_out", "fft_rfft2.out");
+static void case_539(const at::Device &dev) {
+    begin(539, "auto_fft_rfft2_out", "fft_rfft2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -7836,8 +8060,8 @@ static void case_526(const at::Device &dev) {
     }
 }
 
-static void case_527(const at::Device &dev) {
-    begin(527, "auto_fft_rfftn", "fft_rfftn");
+static void case_540(const at::Device &dev) {
+    begin(540, "auto_fft_rfftn", "fft_rfftn");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7849,8 +8073,8 @@ static void case_527(const at::Device &dev) {
     }
 }
 
-static void case_528(const at::Device &dev) {
-    begin(528, "auto_fft_rfftn_out", "fft_rfftn.out");
+static void case_541(const at::Device &dev) {
+    begin(541, "auto_fft_rfftn_out", "fft_rfftn.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7864,8 +8088,8 @@ static void case_528(const at::Device &dev) {
     }
 }
 
-static void case_529(const at::Device &dev) {
-    begin(529, "auto_fill_Scalar", "fill.Scalar");
+static void case_542(const at::Device &dev) {
+    begin(542, "auto_fill_Scalar", "fill.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7877,8 +8101,8 @@ static void case_529(const at::Device &dev) {
     }
 }
 
-static void case_530(const at::Device &dev) {
-    begin(530, "auto_fill_Scalar_out", "fill.Scalar_out");
+static void case_543(const at::Device &dev) {
+    begin(543, "auto_fill_Scalar_out", "fill.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7892,8 +8116,8 @@ static void case_530(const at::Device &dev) {
     }
 }
 
-static void case_531(const at::Device &dev) {
-    begin(531, "auto_fill_Tensor", "fill.Tensor");
+static void case_544(const at::Device &dev) {
+    begin(544, "auto_fill_Tensor", "fill.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_value};
@@ -7906,8 +8130,8 @@ static void case_531(const at::Device &dev) {
     }
 }
 
-static void case_532(const at::Device &dev) {
-    begin(532, "auto_fill_Tensor_out", "fill.Tensor_out");
+static void case_545(const at::Device &dev) {
+    begin(545, "auto_fill_Tensor_out", "fill.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -7922,8 +8146,8 @@ static void case_532(const at::Device &dev) {
     }
 }
 
-static void case_533(const at::Device &dev) {
-    begin(533, "auto_fill__Scalar", "fill_.Scalar");
+static void case_546(const at::Device &dev) {
+    begin(546, "auto_fill__Scalar", "fill_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7936,8 +8160,8 @@ static void case_533(const at::Device &dev) {
     }
 }
 
-static void case_534(const at::Device &dev) {
-    begin(534, "auto_fill__Tensor", "fill_.Tensor");
+static void case_547(const at::Device &dev) {
+    begin(547, "auto_fill__Tensor", "fill_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_value};
@@ -7951,8 +8175,8 @@ static void case_534(const at::Device &dev) {
     }
 }
 
-static void case_535(const at::Device &dev) {
-    begin(535, "auto_fill_diagonal_", "fill_diagonal_");
+static void case_548(const at::Device &dev) {
+    begin(548, "auto_fill_diagonal_", "fill_diagonal_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7965,8 +8189,8 @@ static void case_535(const at::Device &dev) {
     }
 }
 
-static void case_536(const at::Device &dev) {
-    begin(536, "auto_fix", "fix");
+static void case_549(const at::Device &dev) {
+    begin(549, "auto_fix", "fix");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -7978,8 +8202,8 @@ static void case_536(const at::Device &dev) {
     }
 }
 
-static void case_537(const at::Device &dev) {
-    begin(537, "auto_fix_out", "fix.out");
+static void case_550(const at::Device &dev) {
+    begin(550, "auto_fix_out", "fix.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -7993,8 +8217,8 @@ static void case_537(const at::Device &dev) {
     }
 }
 
-static void case_538(const at::Device &dev) {
-    begin(538, "auto_fix_", "fix_");
+static void case_551(const at::Device &dev) {
+    begin(551, "auto_fix_", "fix_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8007,8 +8231,8 @@ static void case_538(const at::Device &dev) {
     }
 }
 
-static void case_539(const at::Device &dev) {
-    begin(539, "auto_flatten_dense_tensors", "flatten_dense_tensors");
+static void case_552(const at::Device &dev) {
+    begin(552, "auto_flatten_dense_tensors", "flatten_dense_tensors");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -8022,8 +8246,8 @@ static void case_539(const at::Device &dev) {
     }
 }
 
-static void case_540(const at::Device &dev) {
-    begin(540, "auto_fliplr", "fliplr");
+static void case_553(const at::Device &dev) {
+    begin(553, "auto_fliplr", "fliplr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8035,8 +8259,8 @@ static void case_540(const at::Device &dev) {
     }
 }
 
-static void case_541(const at::Device &dev) {
-    begin(541, "auto_flipud", "flipud");
+static void case_554(const at::Device &dev) {
+    begin(554, "auto_flipud", "flipud");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8048,8 +8272,8 @@ static void case_541(const at::Device &dev) {
     }
 }
 
-static void case_542(const at::Device &dev) {
-    begin(542, "auto_float_power_Scalar", "float_power.Scalar");
+static void case_555(const at::Device &dev) {
+    begin(555, "auto_float_power_Scalar", "float_power.Scalar");
     at::Tensor a_exponent = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_exponent};
     std::vector<std::string> names = {"exponent"};
@@ -8061,8 +8285,8 @@ static void case_542(const at::Device &dev) {
     }
 }
 
-static void case_543(const at::Device &dev) {
-    begin(543, "auto_float_power_Scalar_out", "float_power.Scalar_out");
+static void case_556(const at::Device &dev) {
+    begin(556, "auto_float_power_Scalar_out", "float_power.Scalar_out");
     at::Tensor a_exponent = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_exponent, a_out};
@@ -8076,8 +8300,8 @@ static void case_543(const at::Device &dev) {
     }
 }
 
-static void case_544(const at::Device &dev) {
-    begin(544, "auto_float_power_Tensor_Scalar", "float_power.Tensor_Scalar");
+static void case_557(const at::Device &dev) {
+    begin(557, "auto_float_power_Tensor_Scalar", "float_power.Tensor_Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8089,8 +8313,8 @@ static void case_544(const at::Device &dev) {
     }
 }
 
-static void case_545(const at::Device &dev) {
-    begin(545, "auto_float_power_Tensor_Scalar_out", "float_power.Tensor_Scalar_out");
+static void case_558(const at::Device &dev) {
+    begin(558, "auto_float_power_Tensor_Scalar_out", "float_power.Tensor_Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8104,8 +8328,8 @@ static void case_545(const at::Device &dev) {
     }
 }
 
-static void case_546(const at::Device &dev) {
-    begin(546, "auto_float_power_Tensor_Tensor", "float_power.Tensor_Tensor");
+static void case_559(const at::Device &dev) {
+    begin(559, "auto_float_power_Tensor_Tensor", "float_power.Tensor_Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_exponent};
@@ -8118,8 +8342,8 @@ static void case_546(const at::Device &dev) {
     }
 }
 
-static void case_547(const at::Device &dev) {
-    begin(547, "auto_float_power_Tensor_Tensor_out", "float_power.Tensor_Tensor_out");
+static void case_560(const at::Device &dev) {
+    begin(560, "auto_float_power_Tensor_Tensor_out", "float_power.Tensor_Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8134,8 +8358,8 @@ static void case_547(const at::Device &dev) {
     }
 }
 
-static void case_548(const at::Device &dev) {
-    begin(548, "auto_float_power__Scalar", "float_power_.Scalar");
+static void case_561(const at::Device &dev) {
+    begin(561, "auto_float_power__Scalar", "float_power_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8148,8 +8372,8 @@ static void case_548(const at::Device &dev) {
     }
 }
 
-static void case_549(const at::Device &dev) {
-    begin(549, "auto_float_power__Tensor", "float_power_.Tensor");
+static void case_562(const at::Device &dev) {
+    begin(562, "auto_float_power__Tensor", "float_power_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_exponent};
@@ -8163,8 +8387,8 @@ static void case_549(const at::Device &dev) {
     }
 }
 
-static void case_550(const at::Device &dev) {
-    begin(550, "auto_floor", "floor");
+static void case_563(const at::Device &dev) {
+    begin(563, "auto_floor", "floor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8176,8 +8400,8 @@ static void case_550(const at::Device &dev) {
     }
 }
 
-static void case_551(const at::Device &dev) {
-    begin(551, "auto_floor_out", "floor.out");
+static void case_564(const at::Device &dev) {
+    begin(564, "auto_floor_out", "floor.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8191,8 +8415,8 @@ static void case_551(const at::Device &dev) {
     }
 }
 
-static void case_552(const at::Device &dev) {
-    begin(552, "auto_floor_", "floor_");
+static void case_565(const at::Device &dev) {
+    begin(565, "auto_floor_", "floor_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8205,8 +8429,8 @@ static void case_552(const at::Device &dev) {
     }
 }
 
-static void case_553(const at::Device &dev) {
-    begin(553, "auto_floor_divide", "floor_divide");
+static void case_566(const at::Device &dev) {
+    begin(566, "auto_floor_divide", "floor_divide");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8219,8 +8443,8 @@ static void case_553(const at::Device &dev) {
     }
 }
 
-static void case_554(const at::Device &dev) {
-    begin(554, "auto_floor_divide_Scalar", "floor_divide.Scalar");
+static void case_567(const at::Device &dev) {
+    begin(567, "auto_floor_divide_Scalar", "floor_divide.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8232,8 +8456,8 @@ static void case_554(const at::Device &dev) {
     }
 }
 
-static void case_555(const at::Device &dev) {
-    begin(555, "auto_floor_divide_Scalar_out", "floor_divide.Scalar_out");
+static void case_568(const at::Device &dev) {
+    begin(568, "auto_floor_divide_Scalar_out", "floor_divide.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8247,8 +8471,8 @@ static void case_555(const at::Device &dev) {
     }
 }
 
-static void case_556(const at::Device &dev) {
-    begin(556, "auto_floor_divide_out", "floor_divide.out");
+static void case_569(const at::Device &dev) {
+    begin(569, "auto_floor_divide_out", "floor_divide.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8263,8 +8487,8 @@ static void case_556(const at::Device &dev) {
     }
 }
 
-static void case_557(const at::Device &dev) {
-    begin(557, "auto_floor_divide__Scalar", "floor_divide_.Scalar");
+static void case_570(const at::Device &dev) {
+    begin(570, "auto_floor_divide__Scalar", "floor_divide_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8277,8 +8501,8 @@ static void case_557(const at::Device &dev) {
     }
 }
 
-static void case_558(const at::Device &dev) {
-    begin(558, "auto_floor_divide__Tensor", "floor_divide_.Tensor");
+static void case_571(const at::Device &dev) {
+    begin(571, "auto_floor_divide__Tensor", "floor_divide_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8292,8 +8516,8 @@ static void case_558(const at::Device &dev) {
     }
 }
 
-static void case_559(const at::Device &dev) {
-    begin(559, "auto_fmax", "fmax");
+static void case_572(const at::Device &dev) {
+    begin(572, "auto_fmax", "fmax");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8306,8 +8530,8 @@ static void case_559(const at::Device &dev) {
     }
 }
 
-static void case_560(const at::Device &dev) {
-    begin(560, "auto_fmax_out", "fmax.out");
+static void case_573(const at::Device &dev) {
+    begin(573, "auto_fmax_out", "fmax.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8322,8 +8546,8 @@ static void case_560(const at::Device &dev) {
     }
 }
 
-static void case_561(const at::Device &dev) {
-    begin(561, "auto_fmin", "fmin");
+static void case_574(const at::Device &dev) {
+    begin(574, "auto_fmin", "fmin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8336,8 +8560,8 @@ static void case_561(const at::Device &dev) {
     }
 }
 
-static void case_562(const at::Device &dev) {
-    begin(562, "auto_fmin_out", "fmin.out");
+static void case_575(const at::Device &dev) {
+    begin(575, "auto_fmin_out", "fmin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8352,8 +8576,8 @@ static void case_562(const at::Device &dev) {
     }
 }
 
-static void case_563(const at::Device &dev) {
-    begin(563, "auto_fmod_Scalar", "fmod.Scalar");
+static void case_576(const at::Device &dev) {
+    begin(576, "auto_fmod_Scalar", "fmod.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8365,8 +8589,8 @@ static void case_563(const at::Device &dev) {
     }
 }
 
-static void case_564(const at::Device &dev) {
-    begin(564, "auto_fmod_Scalar_out", "fmod.Scalar_out");
+static void case_577(const at::Device &dev) {
+    begin(577, "auto_fmod_Scalar_out", "fmod.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8380,8 +8604,8 @@ static void case_564(const at::Device &dev) {
     }
 }
 
-static void case_565(const at::Device &dev) {
-    begin(565, "auto_fmod_Tensor", "fmod.Tensor");
+static void case_578(const at::Device &dev) {
+    begin(578, "auto_fmod_Tensor", "fmod.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8394,8 +8618,8 @@ static void case_565(const at::Device &dev) {
     }
 }
 
-static void case_566(const at::Device &dev) {
-    begin(566, "auto_fmod_Tensor_out", "fmod.Tensor_out");
+static void case_579(const at::Device &dev) {
+    begin(579, "auto_fmod_Tensor_out", "fmod.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8410,8 +8634,8 @@ static void case_566(const at::Device &dev) {
     }
 }
 
-static void case_567(const at::Device &dev) {
-    begin(567, "auto_fmod__Scalar", "fmod_.Scalar");
+static void case_580(const at::Device &dev) {
+    begin(580, "auto_fmod__Scalar", "fmod_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8424,8 +8648,8 @@ static void case_567(const at::Device &dev) {
     }
 }
 
-static void case_568(const at::Device &dev) {
-    begin(568, "auto_fmod__Tensor", "fmod_.Tensor");
+static void case_581(const at::Device &dev) {
+    begin(581, "auto_fmod__Tensor", "fmod_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8439,8 +8663,8 @@ static void case_568(const at::Device &dev) {
     }
 }
 
-static void case_569(const at::Device &dev) {
-    begin(569, "auto_frac", "frac");
+static void case_582(const at::Device &dev) {
+    begin(582, "auto_frac", "frac");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8452,8 +8676,8 @@ static void case_569(const at::Device &dev) {
     }
 }
 
-static void case_570(const at::Device &dev) {
-    begin(570, "auto_frac_out", "frac.out");
+static void case_583(const at::Device &dev) {
+    begin(583, "auto_frac_out", "frac.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8467,8 +8691,8 @@ static void case_570(const at::Device &dev) {
     }
 }
 
-static void case_571(const at::Device &dev) {
-    begin(571, "auto_frac_", "frac_");
+static void case_584(const at::Device &dev) {
+    begin(584, "auto_frac_", "frac_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8481,8 +8705,8 @@ static void case_571(const at::Device &dev) {
     }
 }
 
-static void case_572(const at::Device &dev) {
-    begin(572, "auto_frexp_Tensor", "frexp.Tensor");
+static void case_585(const at::Device &dev) {
+    begin(585, "auto_frexp_Tensor", "frexp.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8497,8 +8721,8 @@ static void case_572(const at::Device &dev) {
     }
 }
 
-static void case_573(const at::Device &dev) {
-    begin(573, "auto_frexp_Tensor_out", "frexp.Tensor_out");
+static void case_586(const at::Device &dev) {
+    begin(586, "auto_frexp_Tensor_out", "frexp.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mantissa = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_exponent = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8517,8 +8741,8 @@ static void case_573(const at::Device &dev) {
     }
 }
 
-static void case_574(const at::Device &dev) {
-    begin(574, "auto_full_like", "full_like");
+static void case_587(const at::Device &dev) {
+    begin(587, "auto_full_like", "full_like");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8530,8 +8754,8 @@ static void case_574(const at::Device &dev) {
     }
 }
 
-static void case_575(const at::Device &dev) {
-    begin(575, "auto_full_like_out", "full_like.out");
+static void case_588(const at::Device &dev) {
+    begin(588, "auto_full_like_out", "full_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8545,8 +8769,8 @@ static void case_575(const at::Device &dev) {
     }
 }
 
-static void case_576(const at::Device &dev) {
-    begin(576, "auto_gcd", "gcd");
+static void case_589(const at::Device &dev) {
+    begin(589, "auto_gcd", "gcd");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8559,8 +8783,8 @@ static void case_576(const at::Device &dev) {
     }
 }
 
-static void case_577(const at::Device &dev) {
-    begin(577, "auto_gcd_out", "gcd.out");
+static void case_590(const at::Device &dev) {
+    begin(590, "auto_gcd_out", "gcd.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8575,8 +8799,8 @@ static void case_577(const at::Device &dev) {
     }
 }
 
-static void case_578(const at::Device &dev) {
-    begin(578, "auto_gcd_", "gcd_");
+static void case_591(const at::Device &dev) {
+    begin(591, "auto_gcd_", "gcd_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8590,8 +8814,8 @@ static void case_578(const at::Device &dev) {
     }
 }
 
-static void case_579(const at::Device &dev) {
-    begin(579, "auto_ge_Scalar", "ge.Scalar");
+static void case_592(const at::Device &dev) {
+    begin(592, "auto_ge_Scalar", "ge.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8603,8 +8827,8 @@ static void case_579(const at::Device &dev) {
     }
 }
 
-static void case_580(const at::Device &dev) {
-    begin(580, "auto_ge_Scalar_out", "ge.Scalar_out");
+static void case_593(const at::Device &dev) {
+    begin(593, "auto_ge_Scalar_out", "ge.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8618,8 +8842,8 @@ static void case_580(const at::Device &dev) {
     }
 }
 
-static void case_581(const at::Device &dev) {
-    begin(581, "auto_ge_Tensor", "ge.Tensor");
+static void case_594(const at::Device &dev) {
+    begin(594, "auto_ge_Tensor", "ge.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8632,8 +8856,8 @@ static void case_581(const at::Device &dev) {
     }
 }
 
-static void case_582(const at::Device &dev) {
-    begin(582, "auto_ge_Tensor_out", "ge.Tensor_out");
+static void case_595(const at::Device &dev) {
+    begin(595, "auto_ge_Tensor_out", "ge.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8648,8 +8872,8 @@ static void case_582(const at::Device &dev) {
     }
 }
 
-static void case_583(const at::Device &dev) {
-    begin(583, "auto_ge__Scalar", "ge_.Scalar");
+static void case_596(const at::Device &dev) {
+    begin(596, "auto_ge__Scalar", "ge_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8662,8 +8886,8 @@ static void case_583(const at::Device &dev) {
     }
 }
 
-static void case_584(const at::Device &dev) {
-    begin(584, "auto_ge__Tensor", "ge_.Tensor");
+static void case_597(const at::Device &dev) {
+    begin(597, "auto_ge__Tensor", "ge_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8677,8 +8901,8 @@ static void case_584(const at::Device &dev) {
     }
 }
 
-static void case_585(const at::Device &dev) {
-    begin(585, "auto_gelu_out", "gelu.out");
+static void case_598(const at::Device &dev) {
+    begin(598, "auto_gelu_out", "gelu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_approximate = "none";
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -8693,8 +8917,8 @@ static void case_585(const at::Device &dev) {
     }
 }
 
-static void case_586(const at::Device &dev) {
-    begin(586, "auto_gelu_", "gelu_");
+static void case_599(const at::Device &dev) {
+    begin(599, "auto_gelu_", "gelu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::string a_approximate = "none";
     std::vector<at::Tensor> ins = {a_self};
@@ -8708,8 +8932,8 @@ static void case_586(const at::Device &dev) {
     }
 }
 
-static void case_587(const at::Device &dev) {
-    begin(587, "auto_gelu_backward", "gelu_backward");
+static void case_600(const at::Device &dev) {
+    begin(600, "auto_gelu_backward", "gelu_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::string a_approximate = "none";
@@ -8723,8 +8947,8 @@ static void case_587(const at::Device &dev) {
     }
 }
 
-static void case_588(const at::Device &dev) {
-    begin(588, "auto_gelu_backward_grad_input", "gelu_backward.grad_input");
+static void case_601(const at::Device &dev) {
+    begin(601, "auto_gelu_backward_grad_input", "gelu_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::string a_approximate = "none";
@@ -8740,8 +8964,8 @@ static void case_588(const at::Device &dev) {
     }
 }
 
-static void case_589(const at::Device &dev) {
-    begin(589, "auto_geqrf", "geqrf");
+static void case_602(const at::Device &dev) {
+    begin(602, "auto_geqrf", "geqrf");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8756,8 +8980,8 @@ static void case_589(const at::Device &dev) {
     }
 }
 
-static void case_590(const at::Device &dev) {
-    begin(590, "auto_geqrf_a", "geqrf.a");
+static void case_603(const at::Device &dev) {
+    begin(603, "auto_geqrf_a", "geqrf.a");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_a = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_tau = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8776,8 +9000,8 @@ static void case_590(const at::Device &dev) {
     }
 }
 
-static void case_591(const at::Device &dev) {
-    begin(591, "auto_ger", "ger");
+static void case_604(const at::Device &dev) {
+    begin(604, "auto_ger", "ger");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_vec2};
@@ -8790,8 +9014,8 @@ static void case_591(const at::Device &dev) {
     }
 }
 
-static void case_592(const at::Device &dev) {
-    begin(592, "auto_ger_out", "ger.out");
+static void case_605(const at::Device &dev) {
+    begin(605, "auto_ger_out", "ger.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8806,8 +9030,8 @@ static void case_592(const at::Device &dev) {
     }
 }
 
-static void case_593(const at::Device &dev) {
-    begin(593, "auto_get_device", "get_device");
+static void case_606(const at::Device &dev) {
+    begin(606, "auto_get_device", "get_device");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8818,8 +9042,8 @@ static void case_593(const at::Device &dev) {
     }
 }
 
-static void case_594(const at::Device &dev) {
-    begin(594, "auto_glu", "glu");
+static void case_607(const at::Device &dev) {
+    begin(607, "auto_glu", "glu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8831,8 +9055,8 @@ static void case_594(const at::Device &dev) {
     }
 }
 
-static void case_595(const at::Device &dev) {
-    begin(595, "auto_glu_out", "glu.out");
+static void case_608(const at::Device &dev) {
+    begin(608, "auto_glu_out", "glu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8846,8 +9070,8 @@ static void case_595(const at::Device &dev) {
     }
 }
 
-static void case_596(const at::Device &dev) {
-    begin(596, "auto_gradient_scalarint", "gradient.scalarint");
+static void case_609(const at::Device &dev) {
+    begin(609, "auto_gradient_scalarint", "gradient.scalarint");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8859,8 +9083,8 @@ static void case_596(const at::Device &dev) {
     }
 }
 
-static void case_597(const at::Device &dev) {
-    begin(597, "auto_gradient_tensorarrayint", "gradient.tensorarrayint");
+static void case_610(const at::Device &dev) {
+    begin(610, "auto_gradient_tensorarrayint", "gradient.tensorarrayint");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_spacing_0 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_spacing_1 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -8875,8 +9099,8 @@ static void case_597(const at::Device &dev) {
     }
 }
 
-static void case_598(const at::Device &dev) {
-    begin(598, "auto_greater_Scalar", "greater.Scalar");
+static void case_611(const at::Device &dev) {
+    begin(611, "auto_greater_Scalar", "greater.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8888,8 +9112,8 @@ static void case_598(const at::Device &dev) {
     }
 }
 
-static void case_599(const at::Device &dev) {
-    begin(599, "auto_greater_Scalar_out", "greater.Scalar_out");
+static void case_612(const at::Device &dev) {
+    begin(612, "auto_greater_Scalar_out", "greater.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8903,8 +9127,8 @@ static void case_599(const at::Device &dev) {
     }
 }
 
-static void case_600(const at::Device &dev) {
-    begin(600, "auto_greater_Tensor", "greater.Tensor");
+static void case_613(const at::Device &dev) {
+    begin(613, "auto_greater_Tensor", "greater.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8917,8 +9141,8 @@ static void case_600(const at::Device &dev) {
     }
 }
 
-static void case_601(const at::Device &dev) {
-    begin(601, "auto_greater_Tensor_out", "greater.Tensor_out");
+static void case_614(const at::Device &dev) {
+    begin(614, "auto_greater_Tensor_out", "greater.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -8933,8 +9157,8 @@ static void case_601(const at::Device &dev) {
     }
 }
 
-static void case_602(const at::Device &dev) {
-    begin(602, "auto_greater__Scalar", "greater_.Scalar");
+static void case_615(const at::Device &dev) {
+    begin(615, "auto_greater__Scalar", "greater_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8947,8 +9171,8 @@ static void case_602(const at::Device &dev) {
     }
 }
 
-static void case_603(const at::Device &dev) {
-    begin(603, "auto_greater__Tensor", "greater_.Tensor");
+static void case_616(const at::Device &dev) {
+    begin(616, "auto_greater__Tensor", "greater_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -8962,8 +9186,8 @@ static void case_603(const at::Device &dev) {
     }
 }
 
-static void case_604(const at::Device &dev) {
-    begin(604, "auto_greater_equal_Scalar", "greater_equal.Scalar");
+static void case_617(const at::Device &dev) {
+    begin(617, "auto_greater_equal_Scalar", "greater_equal.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -8975,8 +9199,8 @@ static void case_604(const at::Device &dev) {
     }
 }
 
-static void case_605(const at::Device &dev) {
-    begin(605, "auto_greater_equal_Scalar_out", "greater_equal.Scalar_out");
+static void case_618(const at::Device &dev) {
+    begin(618, "auto_greater_equal_Scalar_out", "greater_equal.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -8990,8 +9214,8 @@ static void case_605(const at::Device &dev) {
     }
 }
 
-static void case_606(const at::Device &dev) {
-    begin(606, "auto_greater_equal_Tensor", "greater_equal.Tensor");
+static void case_619(const at::Device &dev) {
+    begin(619, "auto_greater_equal_Tensor", "greater_equal.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9004,8 +9228,8 @@ static void case_606(const at::Device &dev) {
     }
 }
 
-static void case_607(const at::Device &dev) {
-    begin(607, "auto_greater_equal_Tensor_out", "greater_equal.Tensor_out");
+static void case_620(const at::Device &dev) {
+    begin(620, "auto_greater_equal_Tensor_out", "greater_equal.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9020,8 +9244,8 @@ static void case_607(const at::Device &dev) {
     }
 }
 
-static void case_608(const at::Device &dev) {
-    begin(608, "auto_greater_equal__Scalar", "greater_equal_.Scalar");
+static void case_621(const at::Device &dev) {
+    begin(621, "auto_greater_equal__Scalar", "greater_equal_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9034,8 +9258,8 @@ static void case_608(const at::Device &dev) {
     }
 }
 
-static void case_609(const at::Device &dev) {
-    begin(609, "auto_greater_equal__Tensor", "greater_equal_.Tensor");
+static void case_622(const at::Device &dev) {
+    begin(622, "auto_greater_equal__Tensor", "greater_equal_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9049,8 +9273,8 @@ static void case_609(const at::Device &dev) {
     }
 }
 
-static void case_610(const at::Device &dev) {
-    begin(610, "auto_gru_cell", "gru_cell");
+static void case_623(const at::Device &dev) {
+    begin(623, "auto_gru_cell", "gru_cell");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
@@ -9065,8 +9289,8 @@ static void case_610(const at::Device &dev) {
     }
 }
 
-static void case_611(const at::Device &dev) {
-    begin(611, "auto_gt_Scalar", "gt.Scalar");
+static void case_624(const at::Device &dev) {
+    begin(624, "auto_gt_Scalar", "gt.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9078,8 +9302,8 @@ static void case_611(const at::Device &dev) {
     }
 }
 
-static void case_612(const at::Device &dev) {
-    begin(612, "auto_gt_Scalar_out", "gt.Scalar_out");
+static void case_625(const at::Device &dev) {
+    begin(625, "auto_gt_Scalar_out", "gt.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -9093,8 +9317,8 @@ static void case_612(const at::Device &dev) {
     }
 }
 
-static void case_613(const at::Device &dev) {
-    begin(613, "auto_gt_Tensor", "gt.Tensor");
+static void case_626(const at::Device &dev) {
+    begin(626, "auto_gt_Tensor", "gt.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9107,8 +9331,8 @@ static void case_613(const at::Device &dev) {
     }
 }
 
-static void case_614(const at::Device &dev) {
-    begin(614, "auto_gt_Tensor_out", "gt.Tensor_out");
+static void case_627(const at::Device &dev) {
+    begin(627, "auto_gt_Tensor_out", "gt.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9123,8 +9347,8 @@ static void case_614(const at::Device &dev) {
     }
 }
 
-static void case_615(const at::Device &dev) {
-    begin(615, "auto_gt__Scalar", "gt_.Scalar");
+static void case_628(const at::Device &dev) {
+    begin(628, "auto_gt__Scalar", "gt_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9137,8 +9361,8 @@ static void case_615(const at::Device &dev) {
     }
 }
 
-static void case_616(const at::Device &dev) {
-    begin(616, "auto_gt__Tensor", "gt_.Tensor");
+static void case_629(const at::Device &dev) {
+    begin(629, "auto_gt__Tensor", "gt_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9152,8 +9376,8 @@ static void case_616(const at::Device &dev) {
     }
 }
 
-static void case_617(const at::Device &dev) {
-    begin(617, "auto_hardshrink", "hardshrink");
+static void case_630(const at::Device &dev) {
+    begin(630, "auto_hardshrink", "hardshrink");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9165,8 +9389,8 @@ static void case_617(const at::Device &dev) {
     }
 }
 
-static void case_618(const at::Device &dev) {
-    begin(618, "auto_hardshrink_out", "hardshrink.out");
+static void case_631(const at::Device &dev) {
+    begin(631, "auto_hardshrink_out", "hardshrink.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -9180,8 +9404,8 @@ static void case_618(const at::Device &dev) {
     }
 }
 
-static void case_619(const at::Device &dev) {
-    begin(619, "auto_hardshrink_backward", "hardshrink_backward");
+static void case_632(const at::Device &dev) {
+    begin(632, "auto_hardshrink_backward", "hardshrink_backward");
     at::Tensor a_grad_out = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_out, a_self};
@@ -9194,8 +9418,8 @@ static void case_619(const at::Device &dev) {
     }
 }
 
-static void case_620(const at::Device &dev) {
-    begin(620, "auto_hardshrink_backward_grad_input", "hardshrink_backward.grad_input");
+static void case_633(const at::Device &dev) {
+    begin(633, "auto_hardshrink_backward_grad_input", "hardshrink_backward.grad_input");
     at::Tensor a_grad_out = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9210,8 +9434,8 @@ static void case_620(const at::Device &dev) {
     }
 }
 
-static void case_621(const at::Device &dev) {
-    begin(621, "auto_hardsigmoid", "hardsigmoid");
+static void case_634(const at::Device &dev) {
+    begin(634, "auto_hardsigmoid", "hardsigmoid");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9223,8 +9447,8 @@ static void case_621(const at::Device &dev) {
     }
 }
 
-static void case_622(const at::Device &dev) {
-    begin(622, "auto_hardsigmoid_out", "hardsigmoid.out");
+static void case_635(const at::Device &dev) {
+    begin(635, "auto_hardsigmoid_out", "hardsigmoid.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -9238,8 +9462,8 @@ static void case_622(const at::Device &dev) {
     }
 }
 
-static void case_623(const at::Device &dev) {
-    begin(623, "auto_hardsigmoid_", "hardsigmoid_");
+static void case_636(const at::Device &dev) {
+    begin(636, "auto_hardsigmoid_", "hardsigmoid_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9252,8 +9476,8 @@ static void case_623(const at::Device &dev) {
     }
 }
 
-static void case_624(const at::Device &dev) {
-    begin(624, "auto_hardsigmoid_backward", "hardsigmoid_backward");
+static void case_637(const at::Device &dev) {
+    begin(637, "auto_hardsigmoid_backward", "hardsigmoid_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -9266,8 +9490,8 @@ static void case_624(const at::Device &dev) {
     }
 }
 
-static void case_625(const at::Device &dev) {
-    begin(625, "auto_hardsigmoid_backward_grad_input", "hardsigmoid_backward.grad_input");
+static void case_638(const at::Device &dev) {
+    begin(638, "auto_hardsigmoid_backward_grad_input", "hardsigmoid_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9282,8 +9506,8 @@ static void case_625(const at::Device &dev) {
     }
 }
 
-static void case_626(const at::Device &dev) {
-    begin(626, "auto_hardswish", "hardswish");
+static void case_639(const at::Device &dev) {
+    begin(639, "auto_hardswish", "hardswish");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9295,8 +9519,8 @@ static void case_626(const at::Device &dev) {
     }
 }
 
-static void case_627(const at::Device &dev) {
-    begin(627, "auto_hardswish_out", "hardswish.out");
+static void case_640(const at::Device &dev) {
+    begin(640, "auto_hardswish_out", "hardswish.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -9310,8 +9534,8 @@ static void case_627(const at::Device &dev) {
     }
 }
 
-static void case_628(const at::Device &dev) {
-    begin(628, "auto_hardswish_", "hardswish_");
+static void case_641(const at::Device &dev) {
+    begin(641, "auto_hardswish_", "hardswish_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9324,8 +9548,8 @@ static void case_628(const at::Device &dev) {
     }
 }
 
-static void case_629(const at::Device &dev) {
-    begin(629, "auto_hardswish_backward", "hardswish_backward");
+static void case_642(const at::Device &dev) {
+    begin(642, "auto_hardswish_backward", "hardswish_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -9338,8 +9562,8 @@ static void case_629(const at::Device &dev) {
     }
 }
 
-static void case_630(const at::Device &dev) {
-    begin(630, "auto_hardswish_backward_out", "hardswish_backward.out");
+static void case_643(const at::Device &dev) {
+    begin(643, "auto_hardswish_backward_out", "hardswish_backward.out");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9354,8 +9578,8 @@ static void case_630(const at::Device &dev) {
     }
 }
 
-static void case_631(const at::Device &dev) {
-    begin(631, "auto_hardtanh", "hardtanh");
+static void case_644(const at::Device &dev) {
+    begin(644, "auto_hardtanh", "hardtanh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9367,8 +9591,8 @@ static void case_631(const at::Device &dev) {
     }
 }
 
-static void case_632(const at::Device &dev) {
-    begin(632, "auto_hardtanh_out", "hardtanh.out");
+static void case_645(const at::Device &dev) {
+    begin(645, "auto_hardtanh_out", "hardtanh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -9382,8 +9606,8 @@ static void case_632(const at::Device &dev) {
     }
 }
 
-static void case_633(const at::Device &dev) {
-    begin(633, "auto_hardtanh_", "hardtanh_");
+static void case_646(const at::Device &dev) {
+    begin(646, "auto_hardtanh_", "hardtanh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9396,8 +9620,8 @@ static void case_633(const at::Device &dev) {
     }
 }
 
-static void case_634(const at::Device &dev) {
-    begin(634, "auto_hardtanh_backward", "hardtanh_backward");
+static void case_647(const at::Device &dev) {
+    begin(647, "auto_hardtanh_backward", "hardtanh_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -9410,8 +9634,8 @@ static void case_634(const at::Device &dev) {
     }
 }
 
-static void case_635(const at::Device &dev) {
-    begin(635, "auto_hardtanh_backward_grad_input", "hardtanh_backward.grad_input");
+static void case_648(const at::Device &dev) {
+    begin(648, "auto_hardtanh_backward_grad_input", "hardtanh_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9426,8 +9650,8 @@ static void case_635(const at::Device &dev) {
     }
 }
 
-static void case_636(const at::Device &dev) {
-    begin(636, "auto_hash_tensor", "hash_tensor");
+static void case_649(const at::Device &dev) {
+    begin(649, "auto_hash_tensor", "hash_tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     std::vector<at::Tensor> ins = {a_self};
@@ -9440,8 +9664,8 @@ static void case_636(const at::Device &dev) {
     }
 }
 
-static void case_637(const at::Device &dev) {
-    begin(637, "auto_hash_tensor_out", "hash_tensor.out");
+static void case_650(const at::Device &dev) {
+    begin(650, "auto_hash_tensor_out", "hash_tensor.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -9456,8 +9680,8 @@ static void case_637(const at::Device &dev) {
     }
 }
 
-static void case_638(const at::Device &dev) {
-    begin(638, "auto_heaviside", "heaviside");
+static void case_651(const at::Device &dev) {
+    begin(651, "auto_heaviside", "heaviside");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_values};
@@ -9470,8 +9694,8 @@ static void case_638(const at::Device &dev) {
     }
 }
 
-static void case_639(const at::Device &dev) {
-    begin(639, "auto_heaviside_out", "heaviside.out");
+static void case_652(const at::Device &dev) {
+    begin(652, "auto_heaviside_out", "heaviside.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9486,8 +9710,8 @@ static void case_639(const at::Device &dev) {
     }
 }
 
-static void case_640(const at::Device &dev) {
-    begin(640, "auto_heaviside_", "heaviside_");
+static void case_653(const at::Device &dev) {
+    begin(653, "auto_heaviside_", "heaviside_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_values};
@@ -9501,8 +9725,8 @@ static void case_640(const at::Device &dev) {
     }
 }
 
-static void case_641(const at::Device &dev) {
-    begin(641, "auto_hinge_embedding_loss", "hinge_embedding_loss");
+static void case_654(const at::Device &dev) {
+    begin(654, "auto_hinge_embedding_loss", "hinge_embedding_loss");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -9515,8 +9739,8 @@ static void case_641(const at::Device &dev) {
     }
 }
 
-static void case_642(const at::Device &dev) {
-    begin(642, "auto_histc", "histc");
+static void case_655(const at::Device &dev) {
+    begin(655, "auto_histc", "histc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9528,8 +9752,8 @@ static void case_642(const at::Device &dev) {
     }
 }
 
-static void case_643(const at::Device &dev) {
-    begin(643, "auto_histc_out", "histc.out");
+static void case_656(const at::Device &dev) {
+    begin(656, "auto_histc_out", "histc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -9543,8 +9767,8 @@ static void case_643(const at::Device &dev) {
     }
 }
 
-static void case_644(const at::Device &dev) {
-    begin(644, "auto_histogram_bin_ct", "histogram.bin_ct");
+static void case_657(const at::Device &dev) {
+    begin(657, "auto_histogram_bin_ct", "histogram.bin_ct");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9559,8 +9783,8 @@ static void case_644(const at::Device &dev) {
     }
 }
 
-static void case_645(const at::Device &dev) {
-    begin(645, "auto_histogram_bin_ct_out", "histogram.bin_ct_out");
+static void case_658(const at::Device &dev) {
+    begin(658, "auto_histogram_bin_ct_out", "histogram.bin_ct_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_hist = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_bin_edges = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9579,8 +9803,8 @@ static void case_645(const at::Device &dev) {
     }
 }
 
-static void case_646(const at::Device &dev) {
-    begin(646, "auto_histogram_bins_tensor", "histogram.bins_tensor");
+static void case_659(const at::Device &dev) {
+    begin(659, "auto_histogram_bins_tensor", "histogram.bins_tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_bins = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_bins};
@@ -9596,8 +9820,8 @@ static void case_646(const at::Device &dev) {
     }
 }
 
-static void case_647(const at::Device &dev) {
-    begin(647, "auto_histogram_bins_tensor_out", "histogram.bins_tensor_out");
+static void case_660(const at::Device &dev) {
+    begin(660, "auto_histogram_bins_tensor_out", "histogram.bins_tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_bins = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_hist = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9617,8 +9841,8 @@ static void case_647(const at::Device &dev) {
     }
 }
 
-static void case_648(const at::Device &dev) {
-    begin(648, "auto_hspmm", "hspmm");
+static void case_661(const at::Device &dev) {
+    begin(661, "auto_hspmm", "hspmm");
     at::Tensor a_mat1 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_mat1, a_mat2};
@@ -9631,8 +9855,8 @@ static void case_648(const at::Device &dev) {
     }
 }
 
-static void case_649(const at::Device &dev) {
-    begin(649, "auto_hspmm_out", "hspmm.out");
+static void case_662(const at::Device &dev) {
+    begin(662, "auto_hspmm_out", "hspmm.out");
     at::Tensor a_mat1 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9647,8 +9871,8 @@ static void case_649(const at::Device &dev) {
     }
 }
 
-static void case_650(const at::Device &dev) {
-    begin(650, "auto_hstack", "hstack");
+static void case_663(const at::Device &dev) {
+    begin(663, "auto_hstack", "hstack");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -9662,8 +9886,8 @@ static void case_650(const at::Device &dev) {
     }
 }
 
-static void case_651(const at::Device &dev) {
-    begin(651, "auto_hstack_out", "hstack.out");
+static void case_664(const at::Device &dev) {
+    begin(664, "auto_hstack_out", "hstack.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -9679,8 +9903,8 @@ static void case_651(const at::Device &dev) {
     }
 }
 
-static void case_652(const at::Device &dev) {
-    begin(652, "auto_huber_loss", "huber_loss");
+static void case_665(const at::Device &dev) {
+    begin(665, "auto_huber_loss", "huber_loss");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -9693,8 +9917,8 @@ static void case_652(const at::Device &dev) {
     }
 }
 
-static void case_653(const at::Device &dev) {
-    begin(653, "auto_huber_loss_out", "huber_loss.out");
+static void case_666(const at::Device &dev) {
+    begin(666, "auto_huber_loss_out", "huber_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9709,8 +9933,8 @@ static void case_653(const at::Device &dev) {
     }
 }
 
-static void case_654(const at::Device &dev) {
-    begin(654, "auto_hypot", "hypot");
+static void case_667(const at::Device &dev) {
+    begin(667, "auto_hypot", "hypot");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9723,8 +9947,8 @@ static void case_654(const at::Device &dev) {
     }
 }
 
-static void case_655(const at::Device &dev) {
-    begin(655, "auto_hypot_out", "hypot.out");
+static void case_668(const at::Device &dev) {
+    begin(668, "auto_hypot_out", "hypot.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9739,8 +9963,8 @@ static void case_655(const at::Device &dev) {
     }
 }
 
-static void case_656(const at::Device &dev) {
-    begin(656, "auto_hypot_", "hypot_");
+static void case_669(const at::Device &dev) {
+    begin(669, "auto_hypot_", "hypot_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9754,8 +9978,8 @@ static void case_656(const at::Device &dev) {
     }
 }
 
-static void case_657(const at::Device &dev) {
-    begin(657, "auto_i0", "i0");
+static void case_670(const at::Device &dev) {
+    begin(670, "auto_i0", "i0");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9767,8 +9991,8 @@ static void case_657(const at::Device &dev) {
     }
 }
 
-static void case_658(const at::Device &dev) {
-    begin(658, "auto_i0_out", "i0.out");
+static void case_671(const at::Device &dev) {
+    begin(671, "auto_i0_out", "i0.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -9782,8 +10006,8 @@ static void case_658(const at::Device &dev) {
     }
 }
 
-static void case_659(const at::Device &dev) {
-    begin(659, "auto_i0_", "i0_");
+static void case_672(const at::Device &dev) {
+    begin(672, "auto_i0_", "i0_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9796,8 +10020,8 @@ static void case_659(const at::Device &dev) {
     }
 }
 
-static void case_660(const at::Device &dev) {
-    begin(660, "auto_igamma", "igamma");
+static void case_673(const at::Device &dev) {
+    begin(673, "auto_igamma", "igamma");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9810,8 +10034,8 @@ static void case_660(const at::Device &dev) {
     }
 }
 
-static void case_661(const at::Device &dev) {
-    begin(661, "auto_igamma_out", "igamma.out");
+static void case_674(const at::Device &dev) {
+    begin(674, "auto_igamma_out", "igamma.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9826,8 +10050,8 @@ static void case_661(const at::Device &dev) {
     }
 }
 
-static void case_662(const at::Device &dev) {
-    begin(662, "auto_igamma_", "igamma_");
+static void case_675(const at::Device &dev) {
+    begin(675, "auto_igamma_", "igamma_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9841,8 +10065,8 @@ static void case_662(const at::Device &dev) {
     }
 }
 
-static void case_663(const at::Device &dev) {
-    begin(663, "auto_igammac", "igammac");
+static void case_676(const at::Device &dev) {
+    begin(676, "auto_igammac", "igammac");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9855,8 +10079,8 @@ static void case_663(const at::Device &dev) {
     }
 }
 
-static void case_664(const at::Device &dev) {
-    begin(664, "auto_igammac_out", "igammac.out");
+static void case_677(const at::Device &dev) {
+    begin(677, "auto_igammac_out", "igammac.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9871,8 +10095,8 @@ static void case_664(const at::Device &dev) {
     }
 }
 
-static void case_665(const at::Device &dev) {
-    begin(665, "auto_igammac_", "igammac_");
+static void case_678(const at::Device &dev) {
+    begin(678, "auto_igammac_", "igammac_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9886,8 +10110,8 @@ static void case_665(const at::Device &dev) {
     }
 }
 
-static void case_666(const at::Device &dev) {
-    begin(666, "auto_imag", "imag");
+static void case_679(const at::Device &dev) {
+    begin(679, "auto_imag", "imag");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9899,8 +10123,8 @@ static void case_666(const at::Device &dev) {
     }
 }
 
-static void case_667(const at::Device &dev) {
-    begin(667, "auto_indices", "indices");
+static void case_680(const at::Device &dev) {
+    begin(680, "auto_indices", "indices");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9912,8 +10136,8 @@ static void case_667(const at::Device &dev) {
     }
 }
 
-static void case_668(const at::Device &dev) {
-    begin(668, "auto_indices_copy", "indices_copy");
+static void case_681(const at::Device &dev) {
+    begin(681, "auto_indices_copy", "indices_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9925,8 +10149,8 @@ static void case_668(const at::Device &dev) {
     }
 }
 
-static void case_669(const at::Device &dev) {
-    begin(669, "auto_indices_copy_out", "indices_copy.out");
+static void case_682(const at::Device &dev) {
+    begin(682, "auto_indices_copy_out", "indices_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -9940,8 +10164,8 @@ static void case_669(const at::Device &dev) {
     }
 }
 
-static void case_670(const at::Device &dev) {
-    begin(670, "auto_infinitely_differentiable_gelu_backward", "infinitely_differentiable_gelu_backward");
+static void case_683(const at::Device &dev) {
+    begin(683, "auto_infinitely_differentiable_gelu_backward", "infinitely_differentiable_gelu_backward");
     at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad, a_self};
@@ -9954,8 +10178,8 @@ static void case_670(const at::Device &dev) {
     }
 }
 
-static void case_671(const at::Device &dev) {
-    begin(671, "auto_inner", "inner");
+static void case_684(const at::Device &dev) {
+    begin(684, "auto_inner", "inner");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -9968,8 +10192,8 @@ static void case_671(const at::Device &dev) {
     }
 }
 
-static void case_672(const at::Device &dev) {
-    begin(672, "auto_inner_out", "inner.out");
+static void case_685(const at::Device &dev) {
+    begin(685, "auto_inner_out", "inner.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -9984,8 +10208,8 @@ static void case_672(const at::Device &dev) {
     }
 }
 
-static void case_673(const at::Device &dev) {
-    begin(673, "auto_int_repr", "int_repr");
+static void case_686(const at::Device &dev) {
+    begin(686, "auto_int_repr", "int_repr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -9997,8 +10221,8 @@ static void case_673(const at::Device &dev) {
     }
 }
 
-static void case_674(const at::Device &dev) {
-    begin(674, "auto_int_repr_out", "int_repr.out");
+static void case_687(const at::Device &dev) {
+    begin(687, "auto_int_repr_out", "int_repr.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10012,8 +10236,8 @@ static void case_674(const at::Device &dev) {
     }
 }
 
-static void case_675(const at::Device &dev) {
-    begin(675, "auto_inverse", "inverse");
+static void case_688(const at::Device &dev) {
+    begin(688, "auto_inverse", "inverse");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10025,8 +10249,8 @@ static void case_675(const at::Device &dev) {
     }
 }
 
-static void case_676(const at::Device &dev) {
-    begin(676, "auto_inverse_out", "inverse.out");
+static void case_689(const at::Device &dev) {
+    begin(689, "auto_inverse_out", "inverse.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10040,177 +10264,177 @@ static void case_676(const at::Device &dev) {
     }
 }
 
-static void case_677(const at::Device &dev) {
-    begin(677, "auto_is_coalesced", "is_coalesced");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_coalesced::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_678(const at::Device &dev) {
-    begin(678, "auto_is_complex", "is_complex");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_complex::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_679(const at::Device &dev) {
-    begin(679, "auto_is_conj", "is_conj");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_conj::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_680(const at::Device &dev) {
-    begin(680, "auto_is_distributed", "is_distributed");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_distributed::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_681(const at::Device &dev) {
-    begin(681, "auto_is_floating_point", "is_floating_point");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_floating_point::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_682(const at::Device &dev) {
-    begin(682, "auto_is_inference", "is_inference");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_inference::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_683(const at::Device &dev) {
-    begin(683, "auto_is_leaf", "is_leaf");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_leaf::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_684(const at::Device &dev) {
-    begin(684, "auto_is_neg", "is_neg");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_neg::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_685(const at::Device &dev) {
-    begin(685, "auto_is_nonzero", "is_nonzero");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_nonzero::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_686(const at::Device &dev) {
-    begin(686, "auto_is_pinned", "is_pinned");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_pinned::call(a_self, std::nullopt)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_687(const at::Device &dev) {
-    begin(687, "auto_is_same_size", "is_same_size");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self, a_other};
-    std::vector<std::string> names = {"self", "other"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_same_size::call(a_self, a_other)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_688(const at::Device &dev) {
-    begin(688, "auto_is_set_to", "is_set_to");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    at::Tensor a_tensor = mk("u64", {3, 3}, 2, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self, a_tensor};
-    std::vector<std::string> names = {"self", "tensor"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_set_to::call(a_self, a_tensor)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
-static void case_689(const at::Device &dev) {
-    begin(689, "auto_is_signed", "is_signed");
-    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
-    std::vector<at::Tensor> ins = {a_self};
-    std::vector<std::string> names = {"self"};
-    try {
-        std::printf("  bool %s\n", (at::_ops::is_signed::call(a_self)) ? "true" : "false");
-    } catch (...) {
-        show_error();
-    }
-}
-
 static void case_690(const at::Device &dev) {
-    begin(690, "auto_is_vulkan_available", "is_vulkan_available");
-    std::vector<at::Tensor> ins = {};
-    std::vector<std::string> names = {};
+    begin(690, "auto_is_coalesced", "is_coalesced");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
     try {
-        std::printf("  bool %s\n", (at::_ops::is_vulkan_available::call()) ? "true" : "false");
+        std::printf("  bool %s\n", bool_value(at::_ops::is_coalesced::call(a_self)) ? "true" : "false");
     } catch (...) {
         show_error();
     }
 }
 
 static void case_691(const at::Device &dev) {
-    begin(691, "auto_isclose", "isclose");
+    begin(691, "auto_is_complex", "is_complex");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_complex::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_692(const at::Device &dev) {
+    begin(692, "auto_is_conj", "is_conj");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_conj::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_693(const at::Device &dev) {
+    begin(693, "auto_is_distributed", "is_distributed");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_distributed::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_694(const at::Device &dev) {
+    begin(694, "auto_is_floating_point", "is_floating_point");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_floating_point::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_695(const at::Device &dev) {
+    begin(695, "auto_is_inference", "is_inference");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_inference::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_696(const at::Device &dev) {
+    begin(696, "auto_is_leaf", "is_leaf");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_leaf::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_697(const at::Device &dev) {
+    begin(697, "auto_is_neg", "is_neg");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_neg::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_698(const at::Device &dev) {
+    begin(698, "auto_is_nonzero", "is_nonzero");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_nonzero::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_699(const at::Device &dev) {
+    begin(699, "auto_is_pinned", "is_pinned");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_pinned::call(a_self, std::nullopt)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_700(const at::Device &dev) {
+    begin(700, "auto_is_same_size", "is_same_size");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_other};
+    std::vector<std::string> names = {"self", "other"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_same_size::call(a_self, a_other)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_701(const at::Device &dev) {
+    begin(701, "auto_is_set_to", "is_set_to");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    at::Tensor a_tensor = mk("u64", {3, 3}, 2, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self, a_tensor};
+    std::vector<std::string> names = {"self", "tensor"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_set_to::call(a_self, a_tensor)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_702(const at::Device &dev) {
+    begin(702, "auto_is_signed", "is_signed");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_signed::call(a_self)) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_703(const at::Device &dev) {
+    begin(703, "auto_is_vulkan_available", "is_vulkan_available");
+    std::vector<at::Tensor> ins = {};
+    std::vector<std::string> names = {};
+    try {
+        std::printf("  bool %s\n", bool_value(at::_ops::is_vulkan_available::call()) ? "true" : "false");
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_704(const at::Device &dev) {
+    begin(704, "auto_isclose", "isclose");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10223,8 +10447,8 @@ static void case_691(const at::Device &dev) {
     }
 }
 
-static void case_692(const at::Device &dev) {
-    begin(692, "auto_isfinite", "isfinite");
+static void case_705(const at::Device &dev) {
+    begin(705, "auto_isfinite", "isfinite");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10236,8 +10460,8 @@ static void case_692(const at::Device &dev) {
     }
 }
 
-static void case_693(const at::Device &dev) {
-    begin(693, "auto_isin_Scalar_Tensor", "isin.Scalar_Tensor");
+static void case_706(const at::Device &dev) {
+    begin(706, "auto_isin_Scalar_Tensor", "isin.Scalar_Tensor");
     at::Tensor a_test_elements = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_test_elements};
     std::vector<std::string> names = {"test_elements"};
@@ -10249,8 +10473,8 @@ static void case_693(const at::Device &dev) {
     }
 }
 
-static void case_694(const at::Device &dev) {
-    begin(694, "auto_isin_Scalar_Tensor_out", "isin.Scalar_Tensor_out");
+static void case_707(const at::Device &dev) {
+    begin(707, "auto_isin_Scalar_Tensor_out", "isin.Scalar_Tensor_out");
     at::Tensor a_test_elements = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_test_elements, a_out};
@@ -10264,8 +10488,8 @@ static void case_694(const at::Device &dev) {
     }
 }
 
-static void case_695(const at::Device &dev) {
-    begin(695, "auto_isin_Tensor_Scalar", "isin.Tensor_Scalar");
+static void case_708(const at::Device &dev) {
+    begin(708, "auto_isin_Tensor_Scalar", "isin.Tensor_Scalar");
     at::Tensor a_elements = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_elements};
     std::vector<std::string> names = {"elements"};
@@ -10277,8 +10501,8 @@ static void case_695(const at::Device &dev) {
     }
 }
 
-static void case_696(const at::Device &dev) {
-    begin(696, "auto_isin_Tensor_Scalar_out", "isin.Tensor_Scalar_out");
+static void case_709(const at::Device &dev) {
+    begin(709, "auto_isin_Tensor_Scalar_out", "isin.Tensor_Scalar_out");
     at::Tensor a_elements = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_elements, a_out};
@@ -10292,8 +10516,8 @@ static void case_696(const at::Device &dev) {
     }
 }
 
-static void case_697(const at::Device &dev) {
-    begin(697, "auto_isin_Tensor_Tensor", "isin.Tensor_Tensor");
+static void case_710(const at::Device &dev) {
+    begin(710, "auto_isin_Tensor_Tensor", "isin.Tensor_Tensor");
     at::Tensor a_elements = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_test_elements = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_elements, a_test_elements};
@@ -10306,8 +10530,8 @@ static void case_697(const at::Device &dev) {
     }
 }
 
-static void case_698(const at::Device &dev) {
-    begin(698, "auto_isin_Tensor_Tensor_out", "isin.Tensor_Tensor_out");
+static void case_711(const at::Device &dev) {
+    begin(711, "auto_isin_Tensor_Tensor_out", "isin.Tensor_Tensor_out");
     at::Tensor a_elements = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_test_elements = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -10322,8 +10546,8 @@ static void case_698(const at::Device &dev) {
     }
 }
 
-static void case_699(const at::Device &dev) {
-    begin(699, "auto_isinf", "isinf");
+static void case_712(const at::Device &dev) {
+    begin(712, "auto_isinf", "isinf");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10335,8 +10559,8 @@ static void case_699(const at::Device &dev) {
     }
 }
 
-static void case_700(const at::Device &dev) {
-    begin(700, "auto_isinf_out", "isinf.out");
+static void case_713(const at::Device &dev) {
+    begin(713, "auto_isinf_out", "isinf.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10350,8 +10574,8 @@ static void case_700(const at::Device &dev) {
     }
 }
 
-static void case_701(const at::Device &dev) {
-    begin(701, "auto_isnan", "isnan");
+static void case_714(const at::Device &dev) {
+    begin(714, "auto_isnan", "isnan");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10363,8 +10587,8 @@ static void case_701(const at::Device &dev) {
     }
 }
 
-static void case_702(const at::Device &dev) {
-    begin(702, "auto_isnan_out", "isnan.out");
+static void case_715(const at::Device &dev) {
+    begin(715, "auto_isnan_out", "isnan.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10378,8 +10602,8 @@ static void case_702(const at::Device &dev) {
     }
 }
 
-static void case_703(const at::Device &dev) {
-    begin(703, "auto_isneginf", "isneginf");
+static void case_716(const at::Device &dev) {
+    begin(716, "auto_isneginf", "isneginf");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10391,8 +10615,8 @@ static void case_703(const at::Device &dev) {
     }
 }
 
-static void case_704(const at::Device &dev) {
-    begin(704, "auto_isneginf_out", "isneginf.out");
+static void case_717(const at::Device &dev) {
+    begin(717, "auto_isneginf_out", "isneginf.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10406,8 +10630,8 @@ static void case_704(const at::Device &dev) {
     }
 }
 
-static void case_705(const at::Device &dev) {
-    begin(705, "auto_isposinf", "isposinf");
+static void case_718(const at::Device &dev) {
+    begin(718, "auto_isposinf", "isposinf");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10419,8 +10643,8 @@ static void case_705(const at::Device &dev) {
     }
 }
 
-static void case_706(const at::Device &dev) {
-    begin(706, "auto_isposinf_out", "isposinf.out");
+static void case_719(const at::Device &dev) {
+    begin(719, "auto_isposinf_out", "isposinf.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10434,8 +10658,8 @@ static void case_706(const at::Device &dev) {
     }
 }
 
-static void case_707(const at::Device &dev) {
-    begin(707, "auto_isreal", "isreal");
+static void case_720(const at::Device &dev) {
+    begin(720, "auto_isreal", "isreal");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10447,8 +10671,8 @@ static void case_707(const at::Device &dev) {
     }
 }
 
-static void case_708(const at::Device &dev) {
-    begin(708, "auto_kl_div", "kl_div");
+static void case_721(const at::Device &dev) {
+    begin(721, "auto_kl_div", "kl_div");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -10461,8 +10685,8 @@ static void case_708(const at::Device &dev) {
     }
 }
 
-static void case_709(const at::Device &dev) {
-    begin(709, "auto_kron", "kron");
+static void case_722(const at::Device &dev) {
+    begin(722, "auto_kron", "kron");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10475,8 +10699,8 @@ static void case_709(const at::Device &dev) {
     }
 }
 
-static void case_710(const at::Device &dev) {
-    begin(710, "auto_kron_out", "kron.out");
+static void case_723(const at::Device &dev) {
+    begin(723, "auto_kron_out", "kron.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -10491,8 +10715,8 @@ static void case_710(const at::Device &dev) {
     }
 }
 
-static void case_711(const at::Device &dev) {
-    begin(711, "auto_l1_loss", "l1_loss");
+static void case_724(const at::Device &dev) {
+    begin(724, "auto_l1_loss", "l1_loss");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -10505,8 +10729,8 @@ static void case_711(const at::Device &dev) {
     }
 }
 
-static void case_712(const at::Device &dev) {
-    begin(712, "auto_lcm", "lcm");
+static void case_725(const at::Device &dev) {
+    begin(725, "auto_lcm", "lcm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10519,8 +10743,8 @@ static void case_712(const at::Device &dev) {
     }
 }
 
-static void case_713(const at::Device &dev) {
-    begin(713, "auto_lcm_out", "lcm.out");
+static void case_726(const at::Device &dev) {
+    begin(726, "auto_lcm_out", "lcm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -10535,8 +10759,8 @@ static void case_713(const at::Device &dev) {
     }
 }
 
-static void case_714(const at::Device &dev) {
-    begin(714, "auto_lcm_", "lcm_");
+static void case_727(const at::Device &dev) {
+    begin(727, "auto_lcm_", "lcm_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10550,8 +10774,8 @@ static void case_714(const at::Device &dev) {
     }
 }
 
-static void case_715(const at::Device &dev) {
-    begin(715, "auto_ldexp_Tensor", "ldexp.Tensor");
+static void case_728(const at::Device &dev) {
+    begin(728, "auto_ldexp_Tensor", "ldexp.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10564,8 +10788,8 @@ static void case_715(const at::Device &dev) {
     }
 }
 
-static void case_716(const at::Device &dev) {
-    begin(716, "auto_ldexp_out", "ldexp.out");
+static void case_729(const at::Device &dev) {
+    begin(729, "auto_ldexp_out", "ldexp.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -10580,8 +10804,8 @@ static void case_716(const at::Device &dev) {
     }
 }
 
-static void case_717(const at::Device &dev) {
-    begin(717, "auto_ldexp_", "ldexp_");
+static void case_730(const at::Device &dev) {
+    begin(730, "auto_ldexp_", "ldexp_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10595,8 +10819,8 @@ static void case_717(const at::Device &dev) {
     }
 }
 
-static void case_718(const at::Device &dev) {
-    begin(718, "auto_le_Scalar", "le.Scalar");
+static void case_731(const at::Device &dev) {
+    begin(731, "auto_le_Scalar", "le.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10608,8 +10832,8 @@ static void case_718(const at::Device &dev) {
     }
 }
 
-static void case_719(const at::Device &dev) {
-    begin(719, "auto_le_Scalar_out", "le.Scalar_out");
+static void case_732(const at::Device &dev) {
+    begin(732, "auto_le_Scalar_out", "le.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10623,8 +10847,8 @@ static void case_719(const at::Device &dev) {
     }
 }
 
-static void case_720(const at::Device &dev) {
-    begin(720, "auto_le_Tensor", "le.Tensor");
+static void case_733(const at::Device &dev) {
+    begin(733, "auto_le_Tensor", "le.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10637,8 +10861,8 @@ static void case_720(const at::Device &dev) {
     }
 }
 
-static void case_721(const at::Device &dev) {
-    begin(721, "auto_le_Tensor_out", "le.Tensor_out");
+static void case_734(const at::Device &dev) {
+    begin(734, "auto_le_Tensor_out", "le.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -10653,8 +10877,8 @@ static void case_721(const at::Device &dev) {
     }
 }
 
-static void case_722(const at::Device &dev) {
-    begin(722, "auto_le__Scalar", "le_.Scalar");
+static void case_735(const at::Device &dev) {
+    begin(735, "auto_le__Scalar", "le_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10667,8 +10891,8 @@ static void case_722(const at::Device &dev) {
     }
 }
 
-static void case_723(const at::Device &dev) {
-    begin(723, "auto_le__Tensor", "le_.Tensor");
+static void case_736(const at::Device &dev) {
+    begin(736, "auto_le__Tensor", "le_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10682,8 +10906,8 @@ static void case_723(const at::Device &dev) {
     }
 }
 
-static void case_724(const at::Device &dev) {
-    begin(724, "auto_leaky_relu", "leaky_relu");
+static void case_737(const at::Device &dev) {
+    begin(737, "auto_leaky_relu", "leaky_relu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10695,8 +10919,8 @@ static void case_724(const at::Device &dev) {
     }
 }
 
-static void case_725(const at::Device &dev) {
-    begin(725, "auto_leaky_relu_out", "leaky_relu.out");
+static void case_738(const at::Device &dev) {
+    begin(738, "auto_leaky_relu_out", "leaky_relu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10710,8 +10934,8 @@ static void case_725(const at::Device &dev) {
     }
 }
 
-static void case_726(const at::Device &dev) {
-    begin(726, "auto_leaky_relu_", "leaky_relu_");
+static void case_739(const at::Device &dev) {
+    begin(739, "auto_leaky_relu_", "leaky_relu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10724,8 +10948,8 @@ static void case_726(const at::Device &dev) {
     }
 }
 
-static void case_727(const at::Device &dev) {
-    begin(727, "auto_lerp_Scalar", "lerp.Scalar");
+static void case_740(const at::Device &dev) {
+    begin(740, "auto_lerp_Scalar", "lerp.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_end};
@@ -10738,8 +10962,8 @@ static void case_727(const at::Device &dev) {
     }
 }
 
-static void case_728(const at::Device &dev) {
-    begin(728, "auto_lerp_Scalar_out", "lerp.Scalar_out");
+static void case_741(const at::Device &dev) {
+    begin(741, "auto_lerp_Scalar_out", "lerp.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -10754,8 +10978,8 @@ static void case_728(const at::Device &dev) {
     }
 }
 
-static void case_729(const at::Device &dev) {
-    begin(729, "auto_lerp_Tensor", "lerp.Tensor");
+static void case_742(const at::Device &dev) {
+    begin(742, "auto_lerp_Tensor", "lerp.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 3, false, false, dev);
@@ -10769,8 +10993,8 @@ static void case_729(const at::Device &dev) {
     }
 }
 
-static void case_730(const at::Device &dev) {
-    begin(730, "auto_lerp_Tensor_out", "lerp.Tensor_out");
+static void case_743(const at::Device &dev) {
+    begin(743, "auto_lerp_Tensor_out", "lerp.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 3, false, false, dev);
@@ -10786,8 +11010,8 @@ static void case_730(const at::Device &dev) {
     }
 }
 
-static void case_731(const at::Device &dev) {
-    begin(731, "auto_lerp__Scalar", "lerp_.Scalar");
+static void case_744(const at::Device &dev) {
+    begin(744, "auto_lerp__Scalar", "lerp_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_end};
@@ -10801,8 +11025,8 @@ static void case_731(const at::Device &dev) {
     }
 }
 
-static void case_732(const at::Device &dev) {
-    begin(732, "auto_lerp__Tensor", "lerp_.Tensor");
+static void case_745(const at::Device &dev) {
+    begin(745, "auto_lerp__Tensor", "lerp_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_end = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 3, false, false, dev);
@@ -10817,8 +11041,8 @@ static void case_732(const at::Device &dev) {
     }
 }
 
-static void case_733(const at::Device &dev) {
-    begin(733, "auto_less_Scalar", "less.Scalar");
+static void case_746(const at::Device &dev) {
+    begin(746, "auto_less_Scalar", "less.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10830,8 +11054,8 @@ static void case_733(const at::Device &dev) {
     }
 }
 
-static void case_734(const at::Device &dev) {
-    begin(734, "auto_less_Scalar_out", "less.Scalar_out");
+static void case_747(const at::Device &dev) {
+    begin(747, "auto_less_Scalar_out", "less.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10845,8 +11069,8 @@ static void case_734(const at::Device &dev) {
     }
 }
 
-static void case_735(const at::Device &dev) {
-    begin(735, "auto_less_Tensor", "less.Tensor");
+static void case_748(const at::Device &dev) {
+    begin(748, "auto_less_Tensor", "less.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10859,8 +11083,8 @@ static void case_735(const at::Device &dev) {
     }
 }
 
-static void case_736(const at::Device &dev) {
-    begin(736, "auto_less_Tensor_out", "less.Tensor_out");
+static void case_749(const at::Device &dev) {
+    begin(749, "auto_less_Tensor_out", "less.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -10875,8 +11099,8 @@ static void case_736(const at::Device &dev) {
     }
 }
 
-static void case_737(const at::Device &dev) {
-    begin(737, "auto_less__Scalar", "less_.Scalar");
+static void case_750(const at::Device &dev) {
+    begin(750, "auto_less__Scalar", "less_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10889,8 +11113,8 @@ static void case_737(const at::Device &dev) {
     }
 }
 
-static void case_738(const at::Device &dev) {
-    begin(738, "auto_less__Tensor", "less_.Tensor");
+static void case_751(const at::Device &dev) {
+    begin(751, "auto_less__Tensor", "less_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10904,8 +11128,8 @@ static void case_738(const at::Device &dev) {
     }
 }
 
-static void case_739(const at::Device &dev) {
-    begin(739, "auto_less_equal_Scalar", "less_equal.Scalar");
+static void case_752(const at::Device &dev) {
+    begin(752, "auto_less_equal_Scalar", "less_equal.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10917,8 +11141,8 @@ static void case_739(const at::Device &dev) {
     }
 }
 
-static void case_740(const at::Device &dev) {
-    begin(740, "auto_less_equal_Scalar_out", "less_equal.Scalar_out");
+static void case_753(const at::Device &dev) {
+    begin(753, "auto_less_equal_Scalar_out", "less_equal.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -10932,8 +11156,8 @@ static void case_740(const at::Device &dev) {
     }
 }
 
-static void case_741(const at::Device &dev) {
-    begin(741, "auto_less_equal_Tensor", "less_equal.Tensor");
+static void case_754(const at::Device &dev) {
+    begin(754, "auto_less_equal_Tensor", "less_equal.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10946,8 +11170,8 @@ static void case_741(const at::Device &dev) {
     }
 }
 
-static void case_742(const at::Device &dev) {
-    begin(742, "auto_less_equal_Tensor_out", "less_equal.Tensor_out");
+static void case_755(const at::Device &dev) {
+    begin(755, "auto_less_equal_Tensor_out", "less_equal.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -10962,8 +11186,8 @@ static void case_742(const at::Device &dev) {
     }
 }
 
-static void case_743(const at::Device &dev) {
-    begin(743, "auto_less_equal__Scalar", "less_equal_.Scalar");
+static void case_756(const at::Device &dev) {
+    begin(756, "auto_less_equal__Scalar", "less_equal_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -10976,8 +11200,8 @@ static void case_743(const at::Device &dev) {
     }
 }
 
-static void case_744(const at::Device &dev) {
-    begin(744, "auto_less_equal__Tensor", "less_equal_.Tensor");
+static void case_757(const at::Device &dev) {
+    begin(757, "auto_less_equal__Tensor", "less_equal_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -10991,8 +11215,8 @@ static void case_744(const at::Device &dev) {
     }
 }
 
-static void case_745(const at::Device &dev) {
-    begin(745, "auto_lgamma", "lgamma");
+static void case_758(const at::Device &dev) {
+    begin(758, "auto_lgamma", "lgamma");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11004,8 +11228,8 @@ static void case_745(const at::Device &dev) {
     }
 }
 
-static void case_746(const at::Device &dev) {
-    begin(746, "auto_lgamma_out", "lgamma.out");
+static void case_759(const at::Device &dev) {
+    begin(759, "auto_lgamma_out", "lgamma.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -11019,8 +11243,8 @@ static void case_746(const at::Device &dev) {
     }
 }
 
-static void case_747(const at::Device &dev) {
-    begin(747, "auto_lgamma_", "lgamma_");
+static void case_760(const at::Device &dev) {
+    begin(760, "auto_lgamma_", "lgamma_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11033,8 +11257,8 @@ static void case_747(const at::Device &dev) {
     }
 }
 
-static void case_748(const at::Device &dev) {
-    begin(748, "auto_lift", "lift");
+static void case_761(const at::Device &dev) {
+    begin(761, "auto_lift", "lift");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11046,8 +11270,8 @@ static void case_748(const at::Device &dev) {
     }
 }
 
-static void case_749(const at::Device &dev) {
-    begin(749, "auto_lift_out", "lift.out");
+static void case_762(const at::Device &dev) {
+    begin(762, "auto_lift_out", "lift.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -11061,8 +11285,8 @@ static void case_749(const at::Device &dev) {
     }
 }
 
-static void case_750(const at::Device &dev) {
-    begin(750, "auto_lift_fresh", "lift_fresh");
+static void case_763(const at::Device &dev) {
+    begin(763, "auto_lift_fresh", "lift_fresh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11074,8 +11298,8 @@ static void case_750(const at::Device &dev) {
     }
 }
 
-static void case_751(const at::Device &dev) {
-    begin(751, "auto_lift_fresh_copy", "lift_fresh_copy");
+static void case_764(const at::Device &dev) {
+    begin(764, "auto_lift_fresh_copy", "lift_fresh_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11087,8 +11311,8 @@ static void case_751(const at::Device &dev) {
     }
 }
 
-static void case_752(const at::Device &dev) {
-    begin(752, "auto_lift_fresh_copy_out", "lift_fresh_copy.out");
+static void case_765(const at::Device &dev) {
+    begin(765, "auto_lift_fresh_copy_out", "lift_fresh_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -11102,8 +11326,8 @@ static void case_752(const at::Device &dev) {
     }
 }
 
-static void case_753(const at::Device &dev) {
-    begin(753, "auto_linalg__powsum", "linalg__powsum");
+static void case_766(const at::Device &dev) {
+    begin(766, "auto_linalg__powsum", "linalg__powsum");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11115,8 +11339,8 @@ static void case_753(const at::Device &dev) {
     }
 }
 
-static void case_754(const at::Device &dev) {
-    begin(754, "auto_linalg_cholesky", "linalg_cholesky");
+static void case_767(const at::Device &dev) {
+    begin(767, "auto_linalg_cholesky", "linalg_cholesky");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11128,8 +11352,8 @@ static void case_754(const at::Device &dev) {
     }
 }
 
-static void case_755(const at::Device &dev) {
-    begin(755, "auto_linalg_cholesky_out", "linalg_cholesky.out");
+static void case_768(const at::Device &dev) {
+    begin(768, "auto_linalg_cholesky_out", "linalg_cholesky.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -11143,8 +11367,8 @@ static void case_755(const at::Device &dev) {
     }
 }
 
-static void case_756(const at::Device &dev) {
-    begin(756, "auto_linalg_cholesky_ex", "linalg_cholesky_ex");
+static void case_769(const at::Device &dev) {
+    begin(769, "auto_linalg_cholesky_ex", "linalg_cholesky_ex");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11159,8 +11383,8 @@ static void case_756(const at::Device &dev) {
     }
 }
 
-static void case_757(const at::Device &dev) {
-    begin(757, "auto_linalg_cholesky_ex_L", "linalg_cholesky_ex.L");
+static void case_770(const at::Device &dev) {
+    begin(770, "auto_linalg_cholesky_ex_L", "linalg_cholesky_ex.L");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_L = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_info = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11179,8 +11403,8 @@ static void case_757(const at::Device &dev) {
     }
 }
 
-static void case_758(const at::Device &dev) {
-    begin(758, "auto_linalg_cond", "linalg_cond");
+static void case_771(const at::Device &dev) {
+    begin(771, "auto_linalg_cond", "linalg_cond");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11192,8 +11416,8 @@ static void case_758(const at::Device &dev) {
     }
 }
 
-static void case_759(const at::Device &dev) {
-    begin(759, "auto_linalg_cond_out", "linalg_cond.out");
+static void case_772(const at::Device &dev) {
+    begin(772, "auto_linalg_cond_out", "linalg_cond.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -11207,8 +11431,8 @@ static void case_759(const at::Device &dev) {
     }
 }
 
-static void case_760(const at::Device &dev) {
-    begin(760, "auto_linalg_cross", "linalg_cross");
+static void case_773(const at::Device &dev) {
+    begin(773, "auto_linalg_cross", "linalg_cross");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -11221,8 +11445,8 @@ static void case_760(const at::Device &dev) {
     }
 }
 
-static void case_761(const at::Device &dev) {
-    begin(761, "auto_linalg_cross_out", "linalg_cross.out");
+static void case_774(const at::Device &dev) {
+    begin(774, "auto_linalg_cross_out", "linalg_cross.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11237,8 +11461,8 @@ static void case_761(const at::Device &dev) {
     }
 }
 
-static void case_762(const at::Device &dev) {
-    begin(762, "auto_linalg_det_out", "linalg_det.out");
+static void case_775(const at::Device &dev) {
+    begin(775, "auto_linalg_det_out", "linalg_det.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_A, a_out};
@@ -11252,8 +11476,8 @@ static void case_762(const at::Device &dev) {
     }
 }
 
-static void case_763(const at::Device &dev) {
-    begin(763, "auto_linalg_diagonal", "linalg_diagonal");
+static void case_776(const at::Device &dev) {
+    begin(776, "auto_linalg_diagonal", "linalg_diagonal");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_A};
     std::vector<std::string> names = {"A"};
@@ -11265,8 +11489,8 @@ static void case_763(const at::Device &dev) {
     }
 }
 
-static void case_764(const at::Device &dev) {
-    begin(764, "auto_linalg_eig", "linalg_eig");
+static void case_777(const at::Device &dev) {
+    begin(777, "auto_linalg_eig", "linalg_eig");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11281,8 +11505,8 @@ static void case_764(const at::Device &dev) {
     }
 }
 
-static void case_765(const at::Device &dev) {
-    begin(765, "auto_linalg_eig_out", "linalg_eig.out");
+static void case_778(const at::Device &dev) {
+    begin(778, "auto_linalg_eig_out", "linalg_eig.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_eigenvalues = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_eigenvectors = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11301,8 +11525,8 @@ static void case_765(const at::Device &dev) {
     }
 }
 
-static void case_766(const at::Device &dev) {
-    begin(766, "auto_linalg_eigh", "linalg_eigh");
+static void case_779(const at::Device &dev) {
+    begin(779, "auto_linalg_eigh", "linalg_eigh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_UPLO = "L";
     std::vector<at::Tensor> ins = {a_self};
@@ -11318,8 +11542,8 @@ static void case_766(const at::Device &dev) {
     }
 }
 
-static void case_767(const at::Device &dev) {
-    begin(767, "auto_linalg_eigh_eigvals", "linalg_eigh.eigvals");
+static void case_780(const at::Device &dev) {
+    begin(780, "auto_linalg_eigh_eigvals", "linalg_eigh.eigvals");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_UPLO = "L";
     at::Tensor a_eigvals = mk("f64", {3, 3}, 2, false, false, dev);
@@ -11339,8 +11563,8 @@ static void case_767(const at::Device &dev) {
     }
 }
 
-static void case_768(const at::Device &dev) {
-    begin(768, "auto_linalg_eigvals", "linalg_eigvals");
+static void case_781(const at::Device &dev) {
+    begin(781, "auto_linalg_eigvals", "linalg_eigvals");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11352,8 +11576,8 @@ static void case_768(const at::Device &dev) {
     }
 }
 
-static void case_769(const at::Device &dev) {
-    begin(769, "auto_linalg_eigvals_out", "linalg_eigvals.out");
+static void case_782(const at::Device &dev) {
+    begin(782, "auto_linalg_eigvals_out", "linalg_eigvals.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -11367,8 +11591,8 @@ static void case_769(const at::Device &dev) {
     }
 }
 
-static void case_770(const at::Device &dev) {
-    begin(770, "auto_linalg_eigvalsh", "linalg_eigvalsh");
+static void case_783(const at::Device &dev) {
+    begin(783, "auto_linalg_eigvalsh", "linalg_eigvalsh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_UPLO = "L";
     std::vector<at::Tensor> ins = {a_self};
@@ -11381,8 +11605,8 @@ static void case_770(const at::Device &dev) {
     }
 }
 
-static void case_771(const at::Device &dev) {
-    begin(771, "auto_linalg_eigvalsh_out", "linalg_eigvalsh.out");
+static void case_784(const at::Device &dev) {
+    begin(784, "auto_linalg_eigvalsh_out", "linalg_eigvalsh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_UPLO = "L";
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -11397,8 +11621,8 @@ static void case_771(const at::Device &dev) {
     }
 }
 
-static void case_772(const at::Device &dev) {
-    begin(772, "auto_linalg_householder_product", "linalg_householder_product");
+static void case_785(const at::Device &dev) {
+    begin(785, "auto_linalg_householder_product", "linalg_householder_product");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tau = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_input, a_tau};
@@ -11411,8 +11635,8 @@ static void case_772(const at::Device &dev) {
     }
 }
 
-static void case_773(const at::Device &dev) {
-    begin(773, "auto_linalg_householder_product_out", "linalg_householder_product.out");
+static void case_786(const at::Device &dev) {
+    begin(786, "auto_linalg_householder_product_out", "linalg_householder_product.out");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tau = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11427,8 +11651,8 @@ static void case_773(const at::Device &dev) {
     }
 }
 
-static void case_774(const at::Device &dev) {
-    begin(774, "auto_linalg_inv_out", "linalg_inv.out");
+static void case_787(const at::Device &dev) {
+    begin(787, "auto_linalg_inv_out", "linalg_inv.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_A, a_out};
@@ -11442,8 +11666,8 @@ static void case_774(const at::Device &dev) {
     }
 }
 
-static void case_775(const at::Device &dev) {
-    begin(775, "auto_linalg_inv_ex", "linalg_inv_ex");
+static void case_788(const at::Device &dev) {
+    begin(788, "auto_linalg_inv_ex", "linalg_inv_ex");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_A};
     std::vector<std::string> names = {"A"};
@@ -11458,8 +11682,8 @@ static void case_775(const at::Device &dev) {
     }
 }
 
-static void case_776(const at::Device &dev) {
-    begin(776, "auto_linalg_inv_ex_inverse", "linalg_inv_ex.inverse");
+static void case_789(const at::Device &dev) {
+    begin(789, "auto_linalg_inv_ex_inverse", "linalg_inv_ex.inverse");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_inverse = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_info = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11478,8 +11702,8 @@ static void case_776(const at::Device &dev) {
     }
 }
 
-static void case_777(const at::Device &dev) {
-    begin(777, "auto_linalg_ldl_factor", "linalg_ldl_factor");
+static void case_790(const at::Device &dev) {
+    begin(790, "auto_linalg_ldl_factor", "linalg_ldl_factor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11494,8 +11718,8 @@ static void case_777(const at::Device &dev) {
     }
 }
 
-static void case_778(const at::Device &dev) {
-    begin(778, "auto_linalg_ldl_factor_out", "linalg_ldl_factor.out");
+static void case_791(const at::Device &dev) {
+    begin(791, "auto_linalg_ldl_factor_out", "linalg_ldl_factor.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_LD = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_pivots = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11514,8 +11738,8 @@ static void case_778(const at::Device &dev) {
     }
 }
 
-static void case_779(const at::Device &dev) {
-    begin(779, "auto_linalg_ldl_factor_ex", "linalg_ldl_factor_ex");
+static void case_792(const at::Device &dev) {
+    begin(792, "auto_linalg_ldl_factor_ex", "linalg_ldl_factor_ex");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11532,8 +11756,8 @@ static void case_779(const at::Device &dev) {
     }
 }
 
-static void case_780(const at::Device &dev) {
-    begin(780, "auto_linalg_ldl_factor_ex_out", "linalg_ldl_factor_ex.out");
+static void case_793(const at::Device &dev) {
+    begin(793, "auto_linalg_ldl_factor_ex_out", "linalg_ldl_factor_ex.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_LD = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_pivots = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11556,8 +11780,8 @@ static void case_780(const at::Device &dev) {
     }
 }
 
-static void case_781(const at::Device &dev) {
-    begin(781, "auto_linalg_ldl_solve", "linalg_ldl_solve");
+static void case_794(const at::Device &dev) {
+    begin(794, "auto_linalg_ldl_solve", "linalg_ldl_solve");
     at::Tensor a_LD = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_pivots = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_B = mk("u64", {3, 3}, 3, false, false, dev);
@@ -11571,8 +11795,8 @@ static void case_781(const at::Device &dev) {
     }
 }
 
-static void case_782(const at::Device &dev) {
-    begin(782, "auto_linalg_ldl_solve_out", "linalg_ldl_solve.out");
+static void case_795(const at::Device &dev) {
+    begin(795, "auto_linalg_ldl_solve_out", "linalg_ldl_solve.out");
     at::Tensor a_LD = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_pivots = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_B = mk("u64", {3, 3}, 3, false, false, dev);
@@ -11588,8 +11812,8 @@ static void case_782(const at::Device &dev) {
     }
 }
 
-static void case_783(const at::Device &dev) {
-    begin(783, "auto_linalg_lstsq", "linalg_lstsq");
+static void case_796(const at::Device &dev) {
+    begin(796, "auto_linalg_lstsq", "linalg_lstsq");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_b = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_b};
@@ -11609,8 +11833,8 @@ static void case_783(const at::Device &dev) {
     }
 }
 
-static void case_784(const at::Device &dev) {
-    begin(784, "auto_linalg_lstsq_out", "linalg_lstsq.out");
+static void case_797(const at::Device &dev) {
+    begin(797, "auto_linalg_lstsq_out", "linalg_lstsq.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_b = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_solution = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11638,8 +11862,8 @@ static void case_784(const at::Device &dev) {
     }
 }
 
-static void case_785(const at::Device &dev) {
-    begin(785, "auto_linalg_lu", "linalg_lu");
+static void case_798(const at::Device &dev) {
+    begin(798, "auto_linalg_lu", "linalg_lu");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_A};
     std::vector<std::string> names = {"A"};
@@ -11656,8 +11880,8 @@ static void case_785(const at::Device &dev) {
     }
 }
 
-static void case_786(const at::Device &dev) {
-    begin(786, "auto_linalg_lu_out", "linalg_lu.out");
+static void case_799(const at::Device &dev) {
+    begin(799, "auto_linalg_lu_out", "linalg_lu.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_P = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_L = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11680,8 +11904,8 @@ static void case_786(const at::Device &dev) {
     }
 }
 
-static void case_787(const at::Device &dev) {
-    begin(787, "auto_linalg_lu_factor", "linalg_lu_factor");
+static void case_800(const at::Device &dev) {
+    begin(800, "auto_linalg_lu_factor", "linalg_lu_factor");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_A};
     std::vector<std::string> names = {"A"};
@@ -11696,8 +11920,8 @@ static void case_787(const at::Device &dev) {
     }
 }
 
-static void case_788(const at::Device &dev) {
-    begin(788, "auto_linalg_lu_factor_out", "linalg_lu_factor.out");
+static void case_801(const at::Device &dev) {
+    begin(801, "auto_linalg_lu_factor_out", "linalg_lu_factor.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_LU = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_pivots = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11716,8 +11940,8 @@ static void case_788(const at::Device &dev) {
     }
 }
 
-static void case_789(const at::Device &dev) {
-    begin(789, "auto_linalg_lu_factor_ex", "linalg_lu_factor_ex");
+static void case_802(const at::Device &dev) {
+    begin(802, "auto_linalg_lu_factor_ex", "linalg_lu_factor_ex");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_A};
     std::vector<std::string> names = {"A"};
@@ -11734,8 +11958,8 @@ static void case_789(const at::Device &dev) {
     }
 }
 
-static void case_790(const at::Device &dev) {
-    begin(790, "auto_linalg_lu_factor_ex_out", "linalg_lu_factor_ex.out");
+static void case_803(const at::Device &dev) {
+    begin(803, "auto_linalg_lu_factor_ex_out", "linalg_lu_factor_ex.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_LU = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_pivots = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11758,8 +11982,8 @@ static void case_790(const at::Device &dev) {
     }
 }
 
-static void case_791(const at::Device &dev) {
-    begin(791, "auto_linalg_lu_solve", "linalg_lu_solve");
+static void case_804(const at::Device &dev) {
+    begin(804, "auto_linalg_lu_solve", "linalg_lu_solve");
     at::Tensor a_LU = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_pivots = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_B = mk("u64", {3, 3}, 3, false, false, dev);
@@ -11773,8 +11997,8 @@ static void case_791(const at::Device &dev) {
     }
 }
 
-static void case_792(const at::Device &dev) {
-    begin(792, "auto_linalg_lu_solve_out", "linalg_lu_solve.out");
+static void case_805(const at::Device &dev) {
+    begin(805, "auto_linalg_lu_solve_out", "linalg_lu_solve.out");
     at::Tensor a_LU = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_pivots = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_B = mk("u64", {3, 3}, 3, false, false, dev);
@@ -11790,8 +12014,8 @@ static void case_792(const at::Device &dev) {
     }
 }
 
-static void case_793(const at::Device &dev) {
-    begin(793, "auto_linalg_matmul", "linalg_matmul");
+static void case_806(const at::Device &dev) {
+    begin(806, "auto_linalg_matmul", "linalg_matmul");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -11804,8 +12028,8 @@ static void case_793(const at::Device &dev) {
     }
 }
 
-static void case_794(const at::Device &dev) {
-    begin(794, "auto_linalg_matmul_out", "linalg_matmul.out");
+static void case_807(const at::Device &dev) {
+    begin(807, "auto_linalg_matmul_out", "linalg_matmul.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11820,8 +12044,8 @@ static void case_794(const at::Device &dev) {
     }
 }
 
-static void case_795(const at::Device &dev) {
-    begin(795, "auto_linalg_matrix_exp", "linalg_matrix_exp");
+static void case_808(const at::Device &dev) {
+    begin(808, "auto_linalg_matrix_exp", "linalg_matrix_exp");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11833,8 +12057,8 @@ static void case_795(const at::Device &dev) {
     }
 }
 
-static void case_796(const at::Device &dev) {
-    begin(796, "auto_linalg_matrix_exp_out", "linalg_matrix_exp.out");
+static void case_809(const at::Device &dev) {
+    begin(809, "auto_linalg_matrix_exp_out", "linalg_matrix_exp.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -11848,8 +12072,8 @@ static void case_796(const at::Device &dev) {
     }
 }
 
-static void case_797(const at::Device &dev) {
-    begin(797, "auto_linalg_matrix_norm", "linalg_matrix_norm");
+static void case_810(const at::Device &dev) {
+    begin(810, "auto_linalg_matrix_norm", "linalg_matrix_norm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     std::vector<at::Tensor> ins = {a_self};
@@ -11862,8 +12086,8 @@ static void case_797(const at::Device &dev) {
     }
 }
 
-static void case_798(const at::Device &dev) {
-    begin(798, "auto_linalg_matrix_norm_out", "linalg_matrix_norm.out");
+static void case_811(const at::Device &dev) {
+    begin(811, "auto_linalg_matrix_norm_out", "linalg_matrix_norm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dim = {-2, -1};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -11878,8 +12102,8 @@ static void case_798(const at::Device &dev) {
     }
 }
 
-static void case_799(const at::Device &dev) {
-    begin(799, "auto_linalg_matrix_norm_str_ord", "linalg_matrix_norm.str_ord");
+static void case_812(const at::Device &dev) {
+    begin(812, "auto_linalg_matrix_norm_str_ord", "linalg_matrix_norm.str_ord");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_ord = "fro";
     std::vector<int64_t> a_dim = {-2, -1};
@@ -11893,8 +12117,8 @@ static void case_799(const at::Device &dev) {
     }
 }
 
-static void case_800(const at::Device &dev) {
-    begin(800, "auto_linalg_matrix_norm_str_ord_out", "linalg_matrix_norm.str_ord_out");
+static void case_813(const at::Device &dev) {
+    begin(813, "auto_linalg_matrix_norm_str_ord_out", "linalg_matrix_norm.str_ord_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_ord = "fro";
     std::vector<int64_t> a_dim = {-2, -1};
@@ -11910,8 +12134,8 @@ static void case_800(const at::Device &dev) {
     }
 }
 
-static void case_801(const at::Device &dev) {
-    begin(801, "auto_linalg_matrix_rank_atol_rtol_float", "linalg_matrix_rank.atol_rtol_float");
+static void case_814(const at::Device &dev) {
+    begin(814, "auto_linalg_matrix_rank_atol_rtol_float", "linalg_matrix_rank.atol_rtol_float");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -11923,8 +12147,8 @@ static void case_801(const at::Device &dev) {
     }
 }
 
-static void case_802(const at::Device &dev) {
-    begin(802, "auto_linalg_matrix_rank_atol_rtol_float_out", "linalg_matrix_rank.atol_rtol_float_out");
+static void case_815(const at::Device &dev) {
+    begin(815, "auto_linalg_matrix_rank_atol_rtol_float_out", "linalg_matrix_rank.atol_rtol_float_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -11938,8 +12162,8 @@ static void case_802(const at::Device &dev) {
     }
 }
 
-static void case_803(const at::Device &dev) {
-    begin(803, "auto_linalg_matrix_rank_atol_rtol_tensor", "linalg_matrix_rank.atol_rtol_tensor");
+static void case_816(const at::Device &dev) {
+    begin(816, "auto_linalg_matrix_rank_atol_rtol_tensor", "linalg_matrix_rank.atol_rtol_tensor");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_input};
     std::vector<std::string> names = {"input"};
@@ -11951,8 +12175,8 @@ static void case_803(const at::Device &dev) {
     }
 }
 
-static void case_804(const at::Device &dev) {
-    begin(804, "auto_linalg_matrix_rank_atol_rtol_tensor_out", "linalg_matrix_rank.atol_rtol_tensor_out");
+static void case_817(const at::Device &dev) {
+    begin(817, "auto_linalg_matrix_rank_atol_rtol_tensor_out", "linalg_matrix_rank.atol_rtol_tensor_out");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_input, a_out};
@@ -11966,8 +12190,8 @@ static void case_804(const at::Device &dev) {
     }
 }
 
-static void case_805(const at::Device &dev) {
-    begin(805, "auto_linalg_matrix_rank_out_tol_tensor", "linalg_matrix_rank.out_tol_tensor");
+static void case_818(const at::Device &dev) {
+    begin(818, "auto_linalg_matrix_rank_out_tol_tensor", "linalg_matrix_rank.out_tol_tensor");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tol = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -11982,8 +12206,8 @@ static void case_805(const at::Device &dev) {
     }
 }
 
-static void case_806(const at::Device &dev) {
-    begin(806, "auto_linalg_matrix_rank_tol_tensor", "linalg_matrix_rank.tol_tensor");
+static void case_819(const at::Device &dev) {
+    begin(819, "auto_linalg_matrix_rank_tol_tensor", "linalg_matrix_rank.tol_tensor");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tol = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_input, a_tol};
@@ -11996,8 +12220,8 @@ static void case_806(const at::Device &dev) {
     }
 }
 
-static void case_807(const at::Device &dev) {
-    begin(807, "auto_linalg_matrix_sqrth", "linalg_matrix_sqrth");
+static void case_820(const at::Device &dev) {
+    begin(820, "auto_linalg_matrix_sqrth", "linalg_matrix_sqrth");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12009,8 +12233,8 @@ static void case_807(const at::Device &dev) {
     }
 }
 
-static void case_808(const at::Device &dev) {
-    begin(808, "auto_linalg_matrix_sqrth_out", "linalg_matrix_sqrth.out");
+static void case_821(const at::Device &dev) {
+    begin(821, "auto_linalg_matrix_sqrth_out", "linalg_matrix_sqrth.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12024,8 +12248,8 @@ static void case_808(const at::Device &dev) {
     }
 }
 
-static void case_809(const at::Device &dev) {
-    begin(809, "auto_linalg_multi_dot", "linalg_multi_dot");
+static void case_822(const at::Device &dev) {
+    begin(822, "auto_linalg_multi_dot", "linalg_multi_dot");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -12039,8 +12263,8 @@ static void case_809(const at::Device &dev) {
     }
 }
 
-static void case_810(const at::Device &dev) {
-    begin(810, "auto_linalg_multi_dot_out", "linalg_multi_dot.out");
+static void case_823(const at::Device &dev) {
+    begin(823, "auto_linalg_multi_dot_out", "linalg_multi_dot.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -12056,8 +12280,8 @@ static void case_810(const at::Device &dev) {
     }
 }
 
-static void case_811(const at::Device &dev) {
-    begin(811, "auto_linalg_norm", "linalg_norm");
+static void case_824(const at::Device &dev) {
+    begin(824, "auto_linalg_norm", "linalg_norm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12069,8 +12293,8 @@ static void case_811(const at::Device &dev) {
     }
 }
 
-static void case_812(const at::Device &dev) {
-    begin(812, "auto_linalg_norm_out", "linalg_norm.out");
+static void case_825(const at::Device &dev) {
+    begin(825, "auto_linalg_norm_out", "linalg_norm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12084,8 +12308,8 @@ static void case_812(const at::Device &dev) {
     }
 }
 
-static void case_813(const at::Device &dev) {
-    begin(813, "auto_linalg_pinv_atol_rtol_float", "linalg_pinv.atol_rtol_float");
+static void case_826(const at::Device &dev) {
+    begin(826, "auto_linalg_pinv_atol_rtol_float", "linalg_pinv.atol_rtol_float");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12097,8 +12321,8 @@ static void case_813(const at::Device &dev) {
     }
 }
 
-static void case_814(const at::Device &dev) {
-    begin(814, "auto_linalg_pinv_atol_rtol_float_out", "linalg_pinv.atol_rtol_float_out");
+static void case_827(const at::Device &dev) {
+    begin(827, "auto_linalg_pinv_atol_rtol_float_out", "linalg_pinv.atol_rtol_float_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12112,8 +12336,8 @@ static void case_814(const at::Device &dev) {
     }
 }
 
-static void case_815(const at::Device &dev) {
-    begin(815, "auto_linalg_pinv_atol_rtol_tensor", "linalg_pinv.atol_rtol_tensor");
+static void case_828(const at::Device &dev) {
+    begin(828, "auto_linalg_pinv_atol_rtol_tensor", "linalg_pinv.atol_rtol_tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12125,8 +12349,8 @@ static void case_815(const at::Device &dev) {
     }
 }
 
-static void case_816(const at::Device &dev) {
-    begin(816, "auto_linalg_pinv_atol_rtol_tensor_out", "linalg_pinv.atol_rtol_tensor_out");
+static void case_829(const at::Device &dev) {
+    begin(829, "auto_linalg_pinv_atol_rtol_tensor_out", "linalg_pinv.atol_rtol_tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12140,8 +12364,8 @@ static void case_816(const at::Device &dev) {
     }
 }
 
-static void case_817(const at::Device &dev) {
-    begin(817, "auto_linalg_pinv_out_rcond_tensor", "linalg_pinv.out_rcond_tensor");
+static void case_830(const at::Device &dev) {
+    begin(830, "auto_linalg_pinv_out_rcond_tensor", "linalg_pinv.out_rcond_tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_rcond = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12156,8 +12380,8 @@ static void case_817(const at::Device &dev) {
     }
 }
 
-static void case_818(const at::Device &dev) {
-    begin(818, "auto_linalg_pinv_rcond_tensor", "linalg_pinv.rcond_tensor");
+static void case_831(const at::Device &dev) {
+    begin(831, "auto_linalg_pinv_rcond_tensor", "linalg_pinv.rcond_tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_rcond = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_rcond};
@@ -12170,8 +12394,8 @@ static void case_818(const at::Device &dev) {
     }
 }
 
-static void case_819(const at::Device &dev) {
-    begin(819, "auto_linalg_polar", "linalg_polar");
+static void case_832(const at::Device &dev) {
+    begin(832, "auto_linalg_polar", "linalg_polar");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_A};
     std::vector<std::string> names = {"A"};
@@ -12186,8 +12410,8 @@ static void case_819(const at::Device &dev) {
     }
 }
 
-static void case_820(const at::Device &dev) {
-    begin(820, "auto_linalg_polar_out", "linalg_polar.out");
+static void case_833(const at::Device &dev) {
+    begin(833, "auto_linalg_polar_out", "linalg_polar.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_U = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_H = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12206,8 +12430,8 @@ static void case_820(const at::Device &dev) {
     }
 }
 
-static void case_821(const at::Device &dev) {
-    begin(821, "auto_linalg_qr_out", "linalg_qr.out");
+static void case_834(const at::Device &dev) {
+    begin(834, "auto_linalg_qr_out", "linalg_qr.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::string a_mode = "reduced";
     at::Tensor a_Q = mk("f64", {3, 3}, 2, false, false, dev);
@@ -12227,8 +12451,8 @@ static void case_821(const at::Device &dev) {
     }
 }
 
-static void case_822(const at::Device &dev) {
-    begin(822, "auto_linalg_slogdet", "linalg_slogdet");
+static void case_835(const at::Device &dev) {
+    begin(835, "auto_linalg_slogdet", "linalg_slogdet");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_A};
     std::vector<std::string> names = {"A"};
@@ -12243,8 +12467,8 @@ static void case_822(const at::Device &dev) {
     }
 }
 
-static void case_823(const at::Device &dev) {
-    begin(823, "auto_linalg_slogdet_out", "linalg_slogdet.out");
+static void case_836(const at::Device &dev) {
+    begin(836, "auto_linalg_slogdet_out", "linalg_slogdet.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_sign = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_logabsdet = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12263,8 +12487,8 @@ static void case_823(const at::Device &dev) {
     }
 }
 
-static void case_824(const at::Device &dev) {
-    begin(824, "auto_linalg_solve_out", "linalg_solve.out");
+static void case_837(const at::Device &dev) {
+    begin(837, "auto_linalg_solve_out", "linalg_solve.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_B = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12279,8 +12503,8 @@ static void case_824(const at::Device &dev) {
     }
 }
 
-static void case_825(const at::Device &dev) {
-    begin(825, "auto_linalg_solve_ex", "linalg_solve_ex");
+static void case_838(const at::Device &dev) {
+    begin(838, "auto_linalg_solve_ex", "linalg_solve_ex");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_B = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_A, a_B};
@@ -12296,8 +12520,8 @@ static void case_825(const at::Device &dev) {
     }
 }
 
-static void case_826(const at::Device &dev) {
-    begin(826, "auto_linalg_solve_ex_out", "linalg_solve_ex.out");
+static void case_839(const at::Device &dev) {
+    begin(839, "auto_linalg_solve_ex_out", "linalg_solve_ex.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_B = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_result = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12317,8 +12541,8 @@ static void case_826(const at::Device &dev) {
     }
 }
 
-static void case_827(const at::Device &dev) {
-    begin(827, "auto_linalg_svd_U", "linalg_svd.U");
+static void case_840(const at::Device &dev) {
+    begin(840, "auto_linalg_svd_U", "linalg_svd.U");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_U = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_S = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12341,8 +12565,8 @@ static void case_827(const at::Device &dev) {
     }
 }
 
-static void case_828(const at::Device &dev) {
-    begin(828, "auto_linalg_svdvals", "linalg_svdvals");
+static void case_841(const at::Device &dev) {
+    begin(841, "auto_linalg_svdvals", "linalg_svdvals");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_A};
     std::vector<std::string> names = {"A"};
@@ -12354,8 +12578,8 @@ static void case_828(const at::Device &dev) {
     }
 }
 
-static void case_829(const at::Device &dev) {
-    begin(829, "auto_linalg_svdvals_out", "linalg_svdvals.out");
+static void case_842(const at::Device &dev) {
+    begin(842, "auto_linalg_svdvals_out", "linalg_svdvals.out");
     at::Tensor a_A = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_A, a_out};
@@ -12369,8 +12593,8 @@ static void case_829(const at::Device &dev) {
     }
 }
 
-static void case_830(const at::Device &dev) {
-    begin(830, "auto_linalg_tensorinv", "linalg_tensorinv");
+static void case_843(const at::Device &dev) {
+    begin(843, "auto_linalg_tensorinv", "linalg_tensorinv");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12382,8 +12606,8 @@ static void case_830(const at::Device &dev) {
     }
 }
 
-static void case_831(const at::Device &dev) {
-    begin(831, "auto_linalg_tensorinv_out", "linalg_tensorinv.out");
+static void case_844(const at::Device &dev) {
+    begin(844, "auto_linalg_tensorinv_out", "linalg_tensorinv.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12397,8 +12621,8 @@ static void case_831(const at::Device &dev) {
     }
 }
 
-static void case_832(const at::Device &dev) {
-    begin(832, "auto_linalg_tensorsolve", "linalg_tensorsolve");
+static void case_845(const at::Device &dev) {
+    begin(845, "auto_linalg_tensorsolve", "linalg_tensorsolve");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -12411,8 +12635,8 @@ static void case_832(const at::Device &dev) {
     }
 }
 
-static void case_833(const at::Device &dev) {
-    begin(833, "auto_linalg_tensorsolve_out", "linalg_tensorsolve.out");
+static void case_846(const at::Device &dev) {
+    begin(846, "auto_linalg_tensorsolve_out", "linalg_tensorsolve.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12427,8 +12651,8 @@ static void case_833(const at::Device &dev) {
     }
 }
 
-static void case_834(const at::Device &dev) {
-    begin(834, "auto_linalg_vander", "linalg_vander");
+static void case_847(const at::Device &dev) {
+    begin(847, "auto_linalg_vander", "linalg_vander");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -12440,8 +12664,8 @@ static void case_834(const at::Device &dev) {
     }
 }
 
-static void case_835(const at::Device &dev) {
-    begin(835, "auto_linalg_vecdot", "linalg_vecdot");
+static void case_848(const at::Device &dev) {
+    begin(848, "auto_linalg_vecdot", "linalg_vecdot");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_y = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_y};
@@ -12454,8 +12678,8 @@ static void case_835(const at::Device &dev) {
     }
 }
 
-static void case_836(const at::Device &dev) {
-    begin(836, "auto_linalg_vecdot_out", "linalg_vecdot.out");
+static void case_849(const at::Device &dev) {
+    begin(849, "auto_linalg_vecdot_out", "linalg_vecdot.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_y = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12470,8 +12694,8 @@ static void case_836(const at::Device &dev) {
     }
 }
 
-static void case_837(const at::Device &dev) {
-    begin(837, "auto_linalg_vector_norm_out", "linalg_vector_norm.out");
+static void case_850(const at::Device &dev) {
+    begin(850, "auto_linalg_vector_norm_out", "linalg_vector_norm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12485,8 +12709,8 @@ static void case_837(const at::Device &dev) {
     }
 }
 
-static void case_838(const at::Device &dev) {
-    begin(838, "auto_linear_out", "linear.out");
+static void case_851(const at::Device &dev) {
+    begin(851, "auto_linear_out", "linear.out");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12501,8 +12725,8 @@ static void case_838(const at::Device &dev) {
     }
 }
 
-static void case_839(const at::Device &dev) {
-    begin(839, "auto_log", "log");
+static void case_852(const at::Device &dev) {
+    begin(852, "auto_log", "log");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12514,8 +12738,8 @@ static void case_839(const at::Device &dev) {
     }
 }
 
-static void case_840(const at::Device &dev) {
-    begin(840, "auto_log_out", "log.out");
+static void case_853(const at::Device &dev) {
+    begin(853, "auto_log_out", "log.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12529,8 +12753,8 @@ static void case_840(const at::Device &dev) {
     }
 }
 
-static void case_841(const at::Device &dev) {
-    begin(841, "auto_log10", "log10");
+static void case_854(const at::Device &dev) {
+    begin(854, "auto_log10", "log10");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12542,8 +12766,8 @@ static void case_841(const at::Device &dev) {
     }
 }
 
-static void case_842(const at::Device &dev) {
-    begin(842, "auto_log10_out", "log10.out");
+static void case_855(const at::Device &dev) {
+    begin(855, "auto_log10_out", "log10.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12557,8 +12781,8 @@ static void case_842(const at::Device &dev) {
     }
 }
 
-static void case_843(const at::Device &dev) {
-    begin(843, "auto_log10_", "log10_");
+static void case_856(const at::Device &dev) {
+    begin(856, "auto_log10_", "log10_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12571,8 +12795,8 @@ static void case_843(const at::Device &dev) {
     }
 }
 
-static void case_844(const at::Device &dev) {
-    begin(844, "auto_log1p", "log1p");
+static void case_857(const at::Device &dev) {
+    begin(857, "auto_log1p", "log1p");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12584,8 +12808,8 @@ static void case_844(const at::Device &dev) {
     }
 }
 
-static void case_845(const at::Device &dev) {
-    begin(845, "auto_log1p_out", "log1p.out");
+static void case_858(const at::Device &dev) {
+    begin(858, "auto_log1p_out", "log1p.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12599,8 +12823,8 @@ static void case_845(const at::Device &dev) {
     }
 }
 
-static void case_846(const at::Device &dev) {
-    begin(846, "auto_log1p_", "log1p_");
+static void case_859(const at::Device &dev) {
+    begin(859, "auto_log1p_", "log1p_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12613,8 +12837,8 @@ static void case_846(const at::Device &dev) {
     }
 }
 
-static void case_847(const at::Device &dev) {
-    begin(847, "auto_log2", "log2");
+static void case_860(const at::Device &dev) {
+    begin(860, "auto_log2", "log2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12626,8 +12850,8 @@ static void case_847(const at::Device &dev) {
     }
 }
 
-static void case_848(const at::Device &dev) {
-    begin(848, "auto_log2_out", "log2.out");
+static void case_861(const at::Device &dev) {
+    begin(861, "auto_log2_out", "log2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12641,8 +12865,8 @@ static void case_848(const at::Device &dev) {
     }
 }
 
-static void case_849(const at::Device &dev) {
-    begin(849, "auto_log2_", "log2_");
+static void case_862(const at::Device &dev) {
+    begin(862, "auto_log2_", "log2_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12655,8 +12879,8 @@ static void case_849(const at::Device &dev) {
     }
 }
 
-static void case_850(const at::Device &dev) {
-    begin(850, "auto_log_", "log_");
+static void case_863(const at::Device &dev) {
+    begin(863, "auto_log_", "log_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12669,8 +12893,8 @@ static void case_850(const at::Device &dev) {
     }
 }
 
-static void case_851(const at::Device &dev) {
-    begin(851, "auto_log_normal", "log_normal");
+static void case_864(const at::Device &dev) {
+    begin(864, "auto_log_normal", "log_normal");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12682,8 +12906,8 @@ static void case_851(const at::Device &dev) {
     }
 }
 
-static void case_852(const at::Device &dev) {
-    begin(852, "auto_log_normal_out", "log_normal.out");
+static void case_865(const at::Device &dev) {
+    begin(865, "auto_log_normal_out", "log_normal.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12697,8 +12921,8 @@ static void case_852(const at::Device &dev) {
     }
 }
 
-static void case_853(const at::Device &dev) {
-    begin(853, "auto_log_normal_", "log_normal_");
+static void case_866(const at::Device &dev) {
+    begin(866, "auto_log_normal_", "log_normal_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12711,8 +12935,8 @@ static void case_853(const at::Device &dev) {
     }
 }
 
-static void case_854(const at::Device &dev) {
-    begin(854, "auto_log_sigmoid", "log_sigmoid");
+static void case_867(const at::Device &dev) {
+    begin(867, "auto_log_sigmoid", "log_sigmoid");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12724,8 +12948,8 @@ static void case_854(const at::Device &dev) {
     }
 }
 
-static void case_855(const at::Device &dev) {
-    begin(855, "auto_log_sigmoid_out", "log_sigmoid.out");
+static void case_868(const at::Device &dev) {
+    begin(868, "auto_log_sigmoid_out", "log_sigmoid.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12739,8 +12963,8 @@ static void case_855(const at::Device &dev) {
     }
 }
 
-static void case_856(const at::Device &dev) {
-    begin(856, "auto_log_sigmoid_backward", "log_sigmoid_backward");
+static void case_869(const at::Device &dev) {
+    begin(869, "auto_log_sigmoid_backward", "log_sigmoid_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_buffer = mk("u64", {3, 3}, 3, false, false, dev);
@@ -12754,8 +12978,8 @@ static void case_856(const at::Device &dev) {
     }
 }
 
-static void case_857(const at::Device &dev) {
-    begin(857, "auto_log_sigmoid_backward_grad_input", "log_sigmoid_backward.grad_input");
+static void case_870(const at::Device &dev) {
+    begin(870, "auto_log_sigmoid_backward_grad_input", "log_sigmoid_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_buffer = mk("u64", {3, 3}, 3, false, false, dev);
@@ -12771,8 +12995,8 @@ static void case_857(const at::Device &dev) {
     }
 }
 
-static void case_858(const at::Device &dev) {
-    begin(858, "auto_log_sigmoid_forward", "log_sigmoid_forward");
+static void case_871(const at::Device &dev) {
+    begin(871, "auto_log_sigmoid_forward", "log_sigmoid_forward");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12787,8 +13011,8 @@ static void case_858(const at::Device &dev) {
     }
 }
 
-static void case_859(const at::Device &dev) {
-    begin(859, "auto_log_sigmoid_forward_output", "log_sigmoid_forward.output");
+static void case_872(const at::Device &dev) {
+    begin(872, "auto_log_sigmoid_forward_output", "log_sigmoid_forward.output");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_output = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_buffer = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12807,8 +13031,8 @@ static void case_859(const at::Device &dev) {
     }
 }
 
-static void case_860(const at::Device &dev) {
-    begin(860, "auto_logaddexp", "logaddexp");
+static void case_873(const at::Device &dev) {
+    begin(873, "auto_logaddexp", "logaddexp");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -12821,8 +13045,8 @@ static void case_860(const at::Device &dev) {
     }
 }
 
-static void case_861(const at::Device &dev) {
-    begin(861, "auto_logaddexp_out", "logaddexp.out");
+static void case_874(const at::Device &dev) {
+    begin(874, "auto_logaddexp_out", "logaddexp.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12837,8 +13061,8 @@ static void case_861(const at::Device &dev) {
     }
 }
 
-static void case_862(const at::Device &dev) {
-    begin(862, "auto_logaddexp2", "logaddexp2");
+static void case_875(const at::Device &dev) {
+    begin(875, "auto_logaddexp2", "logaddexp2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -12851,8 +13075,8 @@ static void case_862(const at::Device &dev) {
     }
 }
 
-static void case_863(const at::Device &dev) {
-    begin(863, "auto_logaddexp2_out", "logaddexp2.out");
+static void case_876(const at::Device &dev) {
+    begin(876, "auto_logaddexp2_out", "logaddexp2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12867,8 +13091,8 @@ static void case_863(const at::Device &dev) {
     }
 }
 
-static void case_864(const at::Device &dev) {
-    begin(864, "auto_logdet", "logdet");
+static void case_877(const at::Device &dev) {
+    begin(877, "auto_logdet", "logdet");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12880,8 +13104,8 @@ static void case_864(const at::Device &dev) {
     }
 }
 
-static void case_865(const at::Device &dev) {
-    begin(865, "auto_logical_and_out", "logical_and.out");
+static void case_878(const at::Device &dev) {
+    begin(878, "auto_logical_and_out", "logical_and.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12896,8 +13120,8 @@ static void case_865(const at::Device &dev) {
     }
 }
 
-static void case_866(const at::Device &dev) {
-    begin(866, "auto_logical_and_", "logical_and_");
+static void case_879(const at::Device &dev) {
+    begin(879, "auto_logical_and_", "logical_and_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -12911,8 +13135,8 @@ static void case_866(const at::Device &dev) {
     }
 }
 
-static void case_867(const at::Device &dev) {
-    begin(867, "auto_logical_not", "logical_not");
+static void case_880(const at::Device &dev) {
+    begin(880, "auto_logical_not", "logical_not");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12924,8 +13148,8 @@ static void case_867(const at::Device &dev) {
     }
 }
 
-static void case_868(const at::Device &dev) {
-    begin(868, "auto_logical_not_out", "logical_not.out");
+static void case_881(const at::Device &dev) {
+    begin(881, "auto_logical_not_out", "logical_not.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -12939,8 +13163,8 @@ static void case_868(const at::Device &dev) {
     }
 }
 
-static void case_869(const at::Device &dev) {
-    begin(869, "auto_logical_not_", "logical_not_");
+static void case_882(const at::Device &dev) {
+    begin(882, "auto_logical_not_", "logical_not_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -12953,8 +13177,8 @@ static void case_869(const at::Device &dev) {
     }
 }
 
-static void case_870(const at::Device &dev) {
-    begin(870, "auto_logical_or", "logical_or");
+static void case_883(const at::Device &dev) {
+    begin(883, "auto_logical_or", "logical_or");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -12967,8 +13191,8 @@ static void case_870(const at::Device &dev) {
     }
 }
 
-static void case_871(const at::Device &dev) {
-    begin(871, "auto_logical_or_out", "logical_or.out");
+static void case_884(const at::Device &dev) {
+    begin(884, "auto_logical_or_out", "logical_or.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -12983,8 +13207,8 @@ static void case_871(const at::Device &dev) {
     }
 }
 
-static void case_872(const at::Device &dev) {
-    begin(872, "auto_logical_or_", "logical_or_");
+static void case_885(const at::Device &dev) {
+    begin(885, "auto_logical_or_", "logical_or_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -12998,8 +13222,8 @@ static void case_872(const at::Device &dev) {
     }
 }
 
-static void case_873(const at::Device &dev) {
-    begin(873, "auto_logical_xor", "logical_xor");
+static void case_886(const at::Device &dev) {
+    begin(886, "auto_logical_xor", "logical_xor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -13012,8 +13236,8 @@ static void case_873(const at::Device &dev) {
     }
 }
 
-static void case_874(const at::Device &dev) {
-    begin(874, "auto_logical_xor_out", "logical_xor.out");
+static void case_887(const at::Device &dev) {
+    begin(887, "auto_logical_xor_out", "logical_xor.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13028,8 +13252,8 @@ static void case_874(const at::Device &dev) {
     }
 }
 
-static void case_875(const at::Device &dev) {
-    begin(875, "auto_logical_xor_", "logical_xor_");
+static void case_888(const at::Device &dev) {
+    begin(888, "auto_logical_xor_", "logical_xor_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -13043,8 +13267,8 @@ static void case_875(const at::Device &dev) {
     }
 }
 
-static void case_876(const at::Device &dev) {
-    begin(876, "auto_logit", "logit");
+static void case_889(const at::Device &dev) {
+    begin(889, "auto_logit", "logit");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13056,8 +13280,8 @@ static void case_876(const at::Device &dev) {
     }
 }
 
-static void case_877(const at::Device &dev) {
-    begin(877, "auto_logit_out", "logit.out");
+static void case_890(const at::Device &dev) {
+    begin(890, "auto_logit_out", "logit.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -13071,8 +13295,8 @@ static void case_877(const at::Device &dev) {
     }
 }
 
-static void case_878(const at::Device &dev) {
-    begin(878, "auto_logit_", "logit_");
+static void case_891(const at::Device &dev) {
+    begin(891, "auto_logit_", "logit_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13085,8 +13309,8 @@ static void case_878(const at::Device &dev) {
     }
 }
 
-static void case_879(const at::Device &dev) {
-    begin(879, "auto_logit_backward", "logit_backward");
+static void case_892(const at::Device &dev) {
+    begin(892, "auto_logit_backward", "logit_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -13099,8 +13323,8 @@ static void case_879(const at::Device &dev) {
     }
 }
 
-static void case_880(const at::Device &dev) {
-    begin(880, "auto_logit_backward_grad_input", "logit_backward.grad_input");
+static void case_893(const at::Device &dev) {
+    begin(893, "auto_logit_backward_grad_input", "logit_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13115,8 +13339,8 @@ static void case_880(const at::Device &dev) {
     }
 }
 
-static void case_881(const at::Device &dev) {
-    begin(881, "auto_lstm_cell", "lstm_cell");
+static void case_894(const at::Device &dev) {
+    begin(894, "auto_lstm_cell", "lstm_cell");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_hx_0 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_hx_1 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13136,8 +13360,8 @@ static void case_881(const at::Device &dev) {
     }
 }
 
-static void case_882(const at::Device &dev) {
-    begin(882, "auto_lt_Scalar", "lt.Scalar");
+static void case_895(const at::Device &dev) {
+    begin(895, "auto_lt_Scalar", "lt.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13149,8 +13373,8 @@ static void case_882(const at::Device &dev) {
     }
 }
 
-static void case_883(const at::Device &dev) {
-    begin(883, "auto_lt_Scalar_out", "lt.Scalar_out");
+static void case_896(const at::Device &dev) {
+    begin(896, "auto_lt_Scalar_out", "lt.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -13164,8 +13388,8 @@ static void case_883(const at::Device &dev) {
     }
 }
 
-static void case_884(const at::Device &dev) {
-    begin(884, "auto_lt_Tensor", "lt.Tensor");
+static void case_897(const at::Device &dev) {
+    begin(897, "auto_lt_Tensor", "lt.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -13178,8 +13402,8 @@ static void case_884(const at::Device &dev) {
     }
 }
 
-static void case_885(const at::Device &dev) {
-    begin(885, "auto_lt_Tensor_out", "lt.Tensor_out");
+static void case_898(const at::Device &dev) {
+    begin(898, "auto_lt_Tensor_out", "lt.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13194,8 +13418,8 @@ static void case_885(const at::Device &dev) {
     }
 }
 
-static void case_886(const at::Device &dev) {
-    begin(886, "auto_lt__Scalar", "lt_.Scalar");
+static void case_899(const at::Device &dev) {
+    begin(899, "auto_lt__Scalar", "lt_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13208,8 +13432,8 @@ static void case_886(const at::Device &dev) {
     }
 }
 
-static void case_887(const at::Device &dev) {
-    begin(887, "auto_lt__Tensor", "lt_.Tensor");
+static void case_900(const at::Device &dev) {
+    begin(900, "auto_lt__Tensor", "lt_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -13223,8 +13447,8 @@ static void case_887(const at::Device &dev) {
     }
 }
 
-static void case_888(const at::Device &dev) {
-    begin(888, "auto_lu_solve", "lu_solve");
+static void case_901(const at::Device &dev) {
+    begin(901, "auto_lu_solve", "lu_solve");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_LU_data = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_LU_pivots = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13238,8 +13462,8 @@ static void case_888(const at::Device &dev) {
     }
 }
 
-static void case_889(const at::Device &dev) {
-    begin(889, "auto_lu_solve_out", "lu_solve.out");
+static void case_902(const at::Device &dev) {
+    begin(902, "auto_lu_solve_out", "lu_solve.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_LU_data = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_LU_pivots = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13255,8 +13479,8 @@ static void case_889(const at::Device &dev) {
     }
 }
 
-static void case_890(const at::Device &dev) {
-    begin(890, "auto_lu_unpack", "lu_unpack");
+static void case_903(const at::Device &dev) {
+    begin(903, "auto_lu_unpack", "lu_unpack");
     at::Tensor a_LU_data = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_LU_pivots = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_LU_data, a_LU_pivots};
@@ -13274,8 +13498,8 @@ static void case_890(const at::Device &dev) {
     }
 }
 
-static void case_891(const at::Device &dev) {
-    begin(891, "auto_lu_unpack_out", "lu_unpack.out");
+static void case_904(const at::Device &dev) {
+    begin(904, "auto_lu_unpack_out", "lu_unpack.out");
     at::Tensor a_LU_data = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_LU_pivots = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_P = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13299,8 +13523,8 @@ static void case_891(const at::Device &dev) {
     }
 }
 
-static void case_892(const at::Device &dev) {
-    begin(892, "auto_mH", "mH");
+static void case_905(const at::Device &dev) {
+    begin(905, "auto_mH", "mH");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13312,8 +13536,8 @@ static void case_892(const at::Device &dev) {
     }
 }
 
-static void case_893(const at::Device &dev) {
-    begin(893, "auto_mT", "mT");
+static void case_906(const at::Device &dev) {
+    begin(906, "auto_mT", "mT");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13325,8 +13549,8 @@ static void case_893(const at::Device &dev) {
     }
 }
 
-static void case_894(const at::Device &dev) {
-    begin(894, "auto_margin_ranking_loss", "margin_ranking_loss");
+static void case_907(const at::Device &dev) {
+    begin(907, "auto_margin_ranking_loss", "margin_ranking_loss");
     at::Tensor a_input1 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13340,8 +13564,8 @@ static void case_894(const at::Device &dev) {
     }
 }
 
-static void case_895(const at::Device &dev) {
-    begin(895, "auto_masked_fill_Scalar_out", "masked_fill.Scalar_out");
+static void case_908(const at::Device &dev) {
+    begin(908, "auto_masked_fill_Scalar_out", "masked_fill.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13356,8 +13580,8 @@ static void case_895(const at::Device &dev) {
     }
 }
 
-static void case_896(const at::Device &dev) {
-    begin(896, "auto_masked_fill_Tensor", "masked_fill.Tensor");
+static void case_909(const at::Device &dev) {
+    begin(909, "auto_masked_fill_Tensor", "masked_fill.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13371,8 +13595,8 @@ static void case_896(const at::Device &dev) {
     }
 }
 
-static void case_897(const at::Device &dev) {
-    begin(897, "auto_masked_fill_Tensor_out", "masked_fill.Tensor_out");
+static void case_910(const at::Device &dev) {
+    begin(910, "auto_masked_fill_Tensor_out", "masked_fill.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13388,8 +13612,8 @@ static void case_897(const at::Device &dev) {
     }
 }
 
-static void case_898(const at::Device &dev) {
-    begin(898, "auto_masked_fill__Scalar", "masked_fill_.Scalar");
+static void case_911(const at::Device &dev) {
+    begin(911, "auto_masked_fill__Scalar", "masked_fill_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_mask};
@@ -13403,8 +13627,8 @@ static void case_898(const at::Device &dev) {
     }
 }
 
-static void case_899(const at::Device &dev) {
-    begin(899, "auto_masked_fill__Tensor", "masked_fill_.Tensor");
+static void case_912(const at::Device &dev) {
+    begin(912, "auto_masked_fill__Tensor", "masked_fill_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_value = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13419,8 +13643,8 @@ static void case_899(const at::Device &dev) {
     }
 }
 
-static void case_900(const at::Device &dev) {
-    begin(900, "auto_masked_scatter", "masked_scatter");
+static void case_913(const at::Device &dev) {
+    begin(913, "auto_masked_scatter", "masked_scatter");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13434,8 +13658,8 @@ static void case_900(const at::Device &dev) {
     }
 }
 
-static void case_901(const at::Device &dev) {
-    begin(901, "auto_masked_scatter_out", "masked_scatter.out");
+static void case_914(const at::Device &dev) {
+    begin(914, "auto_masked_scatter_out", "masked_scatter.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13451,8 +13675,8 @@ static void case_901(const at::Device &dev) {
     }
 }
 
-static void case_902(const at::Device &dev) {
-    begin(902, "auto_masked_scatter_", "masked_scatter_");
+static void case_915(const at::Device &dev) {
+    begin(915, "auto_masked_scatter_", "masked_scatter_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13467,8 +13691,8 @@ static void case_902(const at::Device &dev) {
     }
 }
 
-static void case_903(const at::Device &dev) {
-    begin(903, "auto_masked_select", "masked_select");
+static void case_916(const at::Device &dev) {
+    begin(916, "auto_masked_select", "masked_select");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_mask};
@@ -13481,8 +13705,8 @@ static void case_903(const at::Device &dev) {
     }
 }
 
-static void case_904(const at::Device &dev) {
-    begin(904, "auto_masked_select_out", "masked_select.out");
+static void case_917(const at::Device &dev) {
+    begin(917, "auto_masked_select_out", "masked_select.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13497,8 +13721,8 @@ static void case_904(const at::Device &dev) {
     }
 }
 
-static void case_905(const at::Device &dev) {
-    begin(905, "auto_masked_select_backward", "masked_select_backward");
+static void case_918(const at::Device &dev) {
+    begin(918, "auto_masked_select_backward", "masked_select_backward");
     at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 3, false, false, dev);
@@ -13512,8 +13736,8 @@ static void case_905(const at::Device &dev) {
     }
 }
 
-static void case_906(const at::Device &dev) {
-    begin(906, "auto_matmul_out", "matmul.out");
+static void case_919(const at::Device &dev) {
+    begin(919, "auto_matmul_out", "matmul.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13528,8 +13752,8 @@ static void case_906(const at::Device &dev) {
     }
 }
 
-static void case_907(const at::Device &dev) {
-    begin(907, "auto_matrix_H", "matrix_H");
+static void case_920(const at::Device &dev) {
+    begin(920, "auto_matrix_H", "matrix_H");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13541,8 +13765,8 @@ static void case_907(const at::Device &dev) {
     }
 }
 
-static void case_908(const at::Device &dev) {
-    begin(908, "auto_matrix_exp", "matrix_exp");
+static void case_921(const at::Device &dev) {
+    begin(921, "auto_matrix_exp", "matrix_exp");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13554,8 +13778,8 @@ static void case_908(const at::Device &dev) {
     }
 }
 
-static void case_909(const at::Device &dev) {
-    begin(909, "auto_matrix_exp_backward", "matrix_exp_backward");
+static void case_922(const at::Device &dev) {
+    begin(922, "auto_matrix_exp_backward", "matrix_exp_backward");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_grad = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_grad};
@@ -13568,8 +13792,8 @@ static void case_909(const at::Device &dev) {
     }
 }
 
-static void case_910(const at::Device &dev) {
-    begin(910, "auto_max_other", "max.other");
+static void case_923(const at::Device &dev) {
+    begin(923, "auto_max_other", "max.other");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -13582,8 +13806,8 @@ static void case_910(const at::Device &dev) {
     }
 }
 
-static void case_911(const at::Device &dev) {
-    begin(911, "auto_max_out", "max.out");
+static void case_924(const at::Device &dev) {
+    begin(924, "auto_max_out", "max.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13598,8 +13822,8 @@ static void case_911(const at::Device &dev) {
     }
 }
 
-static void case_912(const at::Device &dev) {
-    begin(912, "auto_max_unary_out", "max.unary_out");
+static void case_925(const at::Device &dev) {
+    begin(925, "auto_max_unary_out", "max.unary_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -13613,8 +13837,8 @@ static void case_912(const at::Device &dev) {
     }
 }
 
-static void case_913(const at::Device &dev) {
-    begin(913, "auto_maximum", "maximum");
+static void case_926(const at::Device &dev) {
+    begin(926, "auto_maximum", "maximum");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -13627,8 +13851,8 @@ static void case_913(const at::Device &dev) {
     }
 }
 
-static void case_914(const at::Device &dev) {
-    begin(914, "auto_maximum_out", "maximum.out");
+static void case_927(const at::Device &dev) {
+    begin(927, "auto_maximum_out", "maximum.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13643,8 +13867,8 @@ static void case_914(const at::Device &dev) {
     }
 }
 
-static void case_915(const at::Device &dev) {
-    begin(915, "auto_mean_dtype_out", "mean.dtype_out");
+static void case_928(const at::Device &dev) {
+    begin(928, "auto_mean_dtype_out", "mean.dtype_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -13658,8 +13882,8 @@ static void case_915(const at::Device &dev) {
     }
 }
 
-static void case_916(const at::Device &dev) {
-    begin(916, "auto_median", "median");
+static void case_929(const at::Device &dev) {
+    begin(929, "auto_median", "median");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13671,8 +13895,8 @@ static void case_916(const at::Device &dev) {
     }
 }
 
-static void case_917(const at::Device &dev) {
-    begin(917, "auto_median_out", "median.out");
+static void case_930(const at::Device &dev) {
+    begin(930, "auto_median_out", "median.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -13686,8 +13910,8 @@ static void case_917(const at::Device &dev) {
     }
 }
 
-static void case_918(const at::Device &dev) {
-    begin(918, "auto_meshgrid", "meshgrid");
+static void case_931(const at::Device &dev) {
+    begin(931, "auto_meshgrid", "meshgrid");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -13701,8 +13925,8 @@ static void case_918(const at::Device &dev) {
     }
 }
 
-static void case_919(const at::Device &dev) {
-    begin(919, "auto_min", "min");
+static void case_932(const at::Device &dev) {
+    begin(932, "auto_min", "min");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13714,8 +13938,8 @@ static void case_919(const at::Device &dev) {
     }
 }
 
-static void case_920(const at::Device &dev) {
-    begin(920, "auto_min_other", "min.other");
+static void case_933(const at::Device &dev) {
+    begin(933, "auto_min_other", "min.other");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -13728,8 +13952,8 @@ static void case_920(const at::Device &dev) {
     }
 }
 
-static void case_921(const at::Device &dev) {
-    begin(921, "auto_min_out", "min.out");
+static void case_934(const at::Device &dev) {
+    begin(934, "auto_min_out", "min.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13744,8 +13968,8 @@ static void case_921(const at::Device &dev) {
     }
 }
 
-static void case_922(const at::Device &dev) {
-    begin(922, "auto_min_unary_out", "min.unary_out");
+static void case_935(const at::Device &dev) {
+    begin(935, "auto_min_unary_out", "min.unary_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -13759,8 +13983,8 @@ static void case_922(const at::Device &dev) {
     }
 }
 
-static void case_923(const at::Device &dev) {
-    begin(923, "auto_minimum", "minimum");
+static void case_936(const at::Device &dev) {
+    begin(936, "auto_minimum", "minimum");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -13773,8 +13997,8 @@ static void case_923(const at::Device &dev) {
     }
 }
 
-static void case_924(const at::Device &dev) {
-    begin(924, "auto_minimum_out", "minimum.out");
+static void case_937(const at::Device &dev) {
+    begin(937, "auto_minimum_out", "minimum.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13789,8 +14013,8 @@ static void case_924(const at::Device &dev) {
     }
 }
 
-static void case_925(const at::Device &dev) {
-    begin(925, "auto_mish", "mish");
+static void case_938(const at::Device &dev) {
+    begin(938, "auto_mish", "mish");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13802,8 +14026,8 @@ static void case_925(const at::Device &dev) {
     }
 }
 
-static void case_926(const at::Device &dev) {
-    begin(926, "auto_mish_out", "mish.out");
+static void case_939(const at::Device &dev) {
+    begin(939, "auto_mish_out", "mish.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -13817,8 +14041,8 @@ static void case_926(const at::Device &dev) {
     }
 }
 
-static void case_927(const at::Device &dev) {
-    begin(927, "auto_mish_", "mish_");
+static void case_940(const at::Device &dev) {
+    begin(940, "auto_mish_", "mish_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -13831,8 +14055,8 @@ static void case_927(const at::Device &dev) {
     }
 }
 
-static void case_928(const at::Device &dev) {
-    begin(928, "auto_mish_backward", "mish_backward");
+static void case_941(const at::Device &dev) {
+    begin(941, "auto_mish_backward", "mish_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -13845,8 +14069,8 @@ static void case_928(const at::Device &dev) {
     }
 }
 
-static void case_929(const at::Device &dev) {
-    begin(929, "auto_mkldnn_adaptive_avg_pool2d_backward", "mkldnn_adaptive_avg_pool2d_backward");
+static void case_942(const at::Device &dev) {
+    begin(942, "auto_mkldnn_adaptive_avg_pool2d_backward", "mkldnn_adaptive_avg_pool2d_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -13859,8 +14083,8 @@ static void case_929(const at::Device &dev) {
     }
 }
 
-static void case_930(const at::Device &dev) {
-    begin(930, "auto_mkldnn_adaptive_avg_pool2d_backward_out", "mkldnn_adaptive_avg_pool2d_backward.out");
+static void case_943(const at::Device &dev) {
+    begin(943, "auto_mkldnn_adaptive_avg_pool2d_backward_out", "mkldnn_adaptive_avg_pool2d_backward.out");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13875,8 +14099,8 @@ static void case_930(const at::Device &dev) {
     }
 }
 
-static void case_931(const at::Device &dev) {
-    begin(931, "auto_mkldnn_linear", "mkldnn_linear");
+static void case_944(const at::Device &dev) {
+    begin(944, "auto_mkldnn_linear", "mkldnn_linear");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_weight};
@@ -13889,8 +14113,8 @@ static void case_931(const at::Device &dev) {
     }
 }
 
-static void case_932(const at::Device &dev) {
-    begin(932, "auto_mkldnn_linear_out", "mkldnn_linear.out");
+static void case_945(const at::Device &dev) {
+    begin(945, "auto_mkldnn_linear_out", "mkldnn_linear.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -13905,8 +14129,8 @@ static void case_932(const at::Device &dev) {
     }
 }
 
-static void case_933(const at::Device &dev) {
-    begin(933, "auto_mkldnn_reorder_conv2d_weight", "mkldnn_reorder_conv2d_weight");
+static void case_946(const at::Device &dev) {
+    begin(946, "auto_mkldnn_reorder_conv2d_weight", "mkldnn_reorder_conv2d_weight");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0)};
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1)};
@@ -13921,8 +14145,8 @@ static void case_933(const at::Device &dev) {
     }
 }
 
-static void case_934(const at::Device &dev) {
-    begin(934, "auto_mkldnn_reorder_conv2d_weight_out", "mkldnn_reorder_conv2d_weight.out");
+static void case_947(const at::Device &dev) {
+    begin(947, "auto_mkldnn_reorder_conv2d_weight_out", "mkldnn_reorder_conv2d_weight.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0)};
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1)};
@@ -13939,8 +14163,8 @@ static void case_934(const at::Device &dev) {
     }
 }
 
-static void case_935(const at::Device &dev) {
-    begin(935, "auto_mkldnn_reorder_conv3d_weight", "mkldnn_reorder_conv3d_weight");
+static void case_948(const at::Device &dev) {
+    begin(948, "auto_mkldnn_reorder_conv3d_weight", "mkldnn_reorder_conv3d_weight");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0), c10::SymInt(0)};
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
@@ -13955,8 +14179,8 @@ static void case_935(const at::Device &dev) {
     }
 }
 
-static void case_936(const at::Device &dev) {
-    begin(936, "auto_mkldnn_reorder_conv3d_weight_out", "mkldnn_reorder_conv3d_weight.out");
+static void case_949(const at::Device &dev) {
+    begin(949, "auto_mkldnn_reorder_conv3d_weight_out", "mkldnn_reorder_conv3d_weight.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<c10::SymInt> a_padding = {c10::SymInt(0), c10::SymInt(0), c10::SymInt(0)};
     std::vector<c10::SymInt> a_stride = {c10::SymInt(1), c10::SymInt(1), c10::SymInt(1)};
@@ -13973,8 +14197,8 @@ static void case_936(const at::Device &dev) {
     }
 }
 
-static void case_937(const at::Device &dev) {
-    begin(937, "auto_mm", "mm");
+static void case_950(const at::Device &dev) {
+    begin(950, "auto_mm", "mm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_mat2};
@@ -13987,8 +14211,8 @@ static void case_937(const at::Device &dev) {
     }
 }
 
-static void case_938(const at::Device &dev) {
-    begin(938, "auto_mm_out", "mm.out");
+static void case_951(const at::Device &dev) {
+    begin(951, "auto_mm_out", "mm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14003,8 +14227,8 @@ static void case_938(const at::Device &dev) {
     }
 }
 
-static void case_939(const at::Device &dev) {
-    begin(939, "auto_mode", "mode");
+static void case_952(const at::Device &dev) {
+    begin(952, "auto_mode", "mode");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14019,8 +14243,8 @@ static void case_939(const at::Device &dev) {
     }
 }
 
-static void case_940(const at::Device &dev) {
-    begin(940, "auto_mode_values", "mode.values");
+static void case_953(const at::Device &dev) {
+    begin(953, "auto_mode_values", "mode.values");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_values = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_indices = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14039,8 +14263,8 @@ static void case_940(const at::Device &dev) {
     }
 }
 
-static void case_941(const at::Device &dev) {
-    begin(941, "auto_mse_loss_out", "mse_loss.out");
+static void case_954(const at::Device &dev) {
+    begin(954, "auto_mse_loss_out", "mse_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14055,8 +14279,8 @@ static void case_941(const at::Device &dev) {
     }
 }
 
-static void case_942(const at::Device &dev) {
-    begin(942, "auto_msort", "msort");
+static void case_955(const at::Device &dev) {
+    begin(955, "auto_msort", "msort");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14068,8 +14292,8 @@ static void case_942(const at::Device &dev) {
     }
 }
 
-static void case_943(const at::Device &dev) {
-    begin(943, "auto_msort_out", "msort.out");
+static void case_956(const at::Device &dev) {
+    begin(956, "auto_msort_out", "msort.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14083,8 +14307,8 @@ static void case_943(const at::Device &dev) {
     }
 }
 
-static void case_944(const at::Device &dev) {
-    begin(944, "auto_mul_Scalar", "mul.Scalar");
+static void case_957(const at::Device &dev) {
+    begin(957, "auto_mul_Scalar", "mul.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14096,8 +14320,8 @@ static void case_944(const at::Device &dev) {
     }
 }
 
-static void case_945(const at::Device &dev) {
-    begin(945, "auto_mul_Scalar_out", "mul.Scalar_out");
+static void case_958(const at::Device &dev) {
+    begin(958, "auto_mul_Scalar_out", "mul.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14111,8 +14335,8 @@ static void case_945(const at::Device &dev) {
     }
 }
 
-static void case_946(const at::Device &dev) {
-    begin(946, "auto_mul_out", "mul.out");
+static void case_959(const at::Device &dev) {
+    begin(959, "auto_mul_out", "mul.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14127,8 +14351,8 @@ static void case_946(const at::Device &dev) {
     }
 }
 
-static void case_947(const at::Device &dev) {
-    begin(947, "auto_mul__Scalar", "mul_.Scalar");
+static void case_960(const at::Device &dev) {
+    begin(960, "auto_mul__Scalar", "mul_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14141,8 +14365,8 @@ static void case_947(const at::Device &dev) {
     }
 }
 
-static void case_948(const at::Device &dev) {
-    begin(948, "auto_multi_margin_loss", "multi_margin_loss");
+static void case_961(const at::Device &dev) {
+    begin(961, "auto_multi_margin_loss", "multi_margin_loss");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -14155,8 +14379,8 @@ static void case_948(const at::Device &dev) {
     }
 }
 
-static void case_949(const at::Device &dev) {
-    begin(949, "auto_multi_margin_loss_out", "multi_margin_loss.out");
+static void case_962(const at::Device &dev) {
+    begin(962, "auto_multi_margin_loss_out", "multi_margin_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14171,8 +14395,8 @@ static void case_949(const at::Device &dev) {
     }
 }
 
-static void case_950(const at::Device &dev) {
-    begin(950, "auto_multi_margin_loss_backward", "multi_margin_loss_backward");
+static void case_963(const at::Device &dev) {
+    begin(963, "auto_multi_margin_loss_backward", "multi_margin_loss_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
@@ -14186,8 +14410,8 @@ static void case_950(const at::Device &dev) {
     }
 }
 
-static void case_951(const at::Device &dev) {
-    begin(951, "auto_multi_margin_loss_backward_grad_input", "multi_margin_loss_backward.grad_input");
+static void case_964(const at::Device &dev) {
+    begin(964, "auto_multi_margin_loss_backward_grad_input", "multi_margin_loss_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 3, false, false, dev);
@@ -14203,8 +14427,8 @@ static void case_951(const at::Device &dev) {
     }
 }
 
-static void case_952(const at::Device &dev) {
-    begin(952, "auto_multilabel_margin_loss", "multilabel_margin_loss");
+static void case_965(const at::Device &dev) {
+    begin(965, "auto_multilabel_margin_loss", "multilabel_margin_loss");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -14217,8 +14441,8 @@ static void case_952(const at::Device &dev) {
     }
 }
 
-static void case_953(const at::Device &dev) {
-    begin(953, "auto_multilabel_margin_loss_out", "multilabel_margin_loss.out");
+static void case_966(const at::Device &dev) {
+    begin(966, "auto_multilabel_margin_loss_out", "multilabel_margin_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14233,8 +14457,8 @@ static void case_953(const at::Device &dev) {
     }
 }
 
-static void case_954(const at::Device &dev) {
-    begin(954, "auto_multiply_Scalar", "multiply.Scalar");
+static void case_967(const at::Device &dev) {
+    begin(967, "auto_multiply_Scalar", "multiply.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14246,8 +14470,8 @@ static void case_954(const at::Device &dev) {
     }
 }
 
-static void case_955(const at::Device &dev) {
-    begin(955, "auto_multiply_Tensor", "multiply.Tensor");
+static void case_968(const at::Device &dev) {
+    begin(968, "auto_multiply_Tensor", "multiply.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -14260,8 +14484,8 @@ static void case_955(const at::Device &dev) {
     }
 }
 
-static void case_956(const at::Device &dev) {
-    begin(956, "auto_multiply_out", "multiply.out");
+static void case_969(const at::Device &dev) {
+    begin(969, "auto_multiply_out", "multiply.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14276,8 +14500,8 @@ static void case_956(const at::Device &dev) {
     }
 }
 
-static void case_957(const at::Device &dev) {
-    begin(957, "auto_multiply__Scalar", "multiply_.Scalar");
+static void case_970(const at::Device &dev) {
+    begin(970, "auto_multiply__Scalar", "multiply_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14290,8 +14514,8 @@ static void case_957(const at::Device &dev) {
     }
 }
 
-static void case_958(const at::Device &dev) {
-    begin(958, "auto_multiply__Tensor", "multiply_.Tensor");
+static void case_971(const at::Device &dev) {
+    begin(971, "auto_multiply__Tensor", "multiply_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -14305,8 +14529,8 @@ static void case_958(const at::Device &dev) {
     }
 }
 
-static void case_959(const at::Device &dev) {
-    begin(959, "auto_mv", "mv");
+static void case_972(const at::Device &dev) {
+    begin(972, "auto_mv", "mv");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_vec};
@@ -14319,8 +14543,8 @@ static void case_959(const at::Device &dev) {
     }
 }
 
-static void case_960(const at::Device &dev) {
-    begin(960, "auto_mv_out", "mv.out");
+static void case_973(const at::Device &dev) {
+    begin(973, "auto_mv_out", "mv.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14335,8 +14559,8 @@ static void case_960(const at::Device &dev) {
     }
 }
 
-static void case_961(const at::Device &dev) {
-    begin(961, "auto_nan_to_num", "nan_to_num");
+static void case_974(const at::Device &dev) {
+    begin(974, "auto_nan_to_num", "nan_to_num");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14348,8 +14572,8 @@ static void case_961(const at::Device &dev) {
     }
 }
 
-static void case_962(const at::Device &dev) {
-    begin(962, "auto_nan_to_num_out", "nan_to_num.out");
+static void case_975(const at::Device &dev) {
+    begin(975, "auto_nan_to_num_out", "nan_to_num.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14363,8 +14587,8 @@ static void case_962(const at::Device &dev) {
     }
 }
 
-static void case_963(const at::Device &dev) {
-    begin(963, "auto_nan_to_num_", "nan_to_num_");
+static void case_976(const at::Device &dev) {
+    begin(976, "auto_nan_to_num_", "nan_to_num_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14377,8 +14601,8 @@ static void case_963(const at::Device &dev) {
     }
 }
 
-static void case_964(const at::Device &dev) {
-    begin(964, "auto_nanmean", "nanmean");
+static void case_977(const at::Device &dev) {
+    begin(977, "auto_nanmean", "nanmean");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14390,8 +14614,8 @@ static void case_964(const at::Device &dev) {
     }
 }
 
-static void case_965(const at::Device &dev) {
-    begin(965, "auto_nanmean_out", "nanmean.out");
+static void case_978(const at::Device &dev) {
+    begin(978, "auto_nanmean_out", "nanmean.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14405,8 +14629,8 @@ static void case_965(const at::Device &dev) {
     }
 }
 
-static void case_966(const at::Device &dev) {
-    begin(966, "auto_nanmedian", "nanmedian");
+static void case_979(const at::Device &dev) {
+    begin(979, "auto_nanmedian", "nanmedian");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14418,8 +14642,8 @@ static void case_966(const at::Device &dev) {
     }
 }
 
-static void case_967(const at::Device &dev) {
-    begin(967, "auto_nanmedian_out", "nanmedian.out");
+static void case_980(const at::Device &dev) {
+    begin(980, "auto_nanmedian_out", "nanmedian.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14433,8 +14657,8 @@ static void case_967(const at::Device &dev) {
     }
 }
 
-static void case_968(const at::Device &dev) {
-    begin(968, "auto_nanquantile", "nanquantile");
+static void case_981(const at::Device &dev) {
+    begin(981, "auto_nanquantile", "nanquantile");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_q = mk("u64", {3, 3}, 2, false, false, dev);
     std::string a_interpolation = "linear";
@@ -14448,8 +14672,8 @@ static void case_968(const at::Device &dev) {
     }
 }
 
-static void case_969(const at::Device &dev) {
-    begin(969, "auto_nanquantile_out", "nanquantile.out");
+static void case_982(const at::Device &dev) {
+    begin(982, "auto_nanquantile_out", "nanquantile.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_q = mk("u64", {3, 3}, 2, false, false, dev);
     std::string a_interpolation = "linear";
@@ -14465,8 +14689,8 @@ static void case_969(const at::Device &dev) {
     }
 }
 
-static void case_970(const at::Device &dev) {
-    begin(970, "auto_nansum", "nansum");
+static void case_983(const at::Device &dev) {
+    begin(983, "auto_nansum", "nansum");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14478,8 +14702,8 @@ static void case_970(const at::Device &dev) {
     }
 }
 
-static void case_971(const at::Device &dev) {
-    begin(971, "auto_nansum_out", "nansum.out");
+static void case_984(const at::Device &dev) {
+    begin(984, "auto_nansum_out", "nansum.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14493,8 +14717,8 @@ static void case_971(const at::Device &dev) {
     }
 }
 
-static void case_972(const at::Device &dev) {
-    begin(972, "auto_native_norm", "native_norm");
+static void case_985(const at::Device &dev) {
+    begin(985, "auto_native_norm", "native_norm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14506,8 +14730,8 @@ static void case_972(const at::Device &dev) {
     }
 }
 
-static void case_973(const at::Device &dev) {
-    begin(973, "auto_native_norm_out", "native_norm.out");
+static void case_986(const at::Device &dev) {
+    begin(986, "auto_native_norm_out", "native_norm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14521,8 +14745,8 @@ static void case_973(const at::Device &dev) {
     }
 }
 
-static void case_974(const at::Device &dev) {
-    begin(974, "auto_ne_Scalar", "ne.Scalar");
+static void case_987(const at::Device &dev) {
+    begin(987, "auto_ne_Scalar", "ne.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14534,8 +14758,8 @@ static void case_974(const at::Device &dev) {
     }
 }
 
-static void case_975(const at::Device &dev) {
-    begin(975, "auto_ne_Scalar_out", "ne.Scalar_out");
+static void case_988(const at::Device &dev) {
+    begin(988, "auto_ne_Scalar_out", "ne.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14549,8 +14773,8 @@ static void case_975(const at::Device &dev) {
     }
 }
 
-static void case_976(const at::Device &dev) {
-    begin(976, "auto_ne_Tensor", "ne.Tensor");
+static void case_989(const at::Device &dev) {
+    begin(989, "auto_ne_Tensor", "ne.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -14563,8 +14787,8 @@ static void case_976(const at::Device &dev) {
     }
 }
 
-static void case_977(const at::Device &dev) {
-    begin(977, "auto_ne_Tensor_out", "ne.Tensor_out");
+static void case_990(const at::Device &dev) {
+    begin(990, "auto_ne_Tensor_out", "ne.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14579,8 +14803,8 @@ static void case_977(const at::Device &dev) {
     }
 }
 
-static void case_978(const at::Device &dev) {
-    begin(978, "auto_ne__Scalar", "ne_.Scalar");
+static void case_991(const at::Device &dev) {
+    begin(991, "auto_ne__Scalar", "ne_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14593,8 +14817,8 @@ static void case_978(const at::Device &dev) {
     }
 }
 
-static void case_979(const at::Device &dev) {
-    begin(979, "auto_ne__Tensor", "ne_.Tensor");
+static void case_992(const at::Device &dev) {
+    begin(992, "auto_ne__Tensor", "ne_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -14608,8 +14832,8 @@ static void case_979(const at::Device &dev) {
     }
 }
 
-static void case_980(const at::Device &dev) {
-    begin(980, "auto_neg", "neg");
+static void case_993(const at::Device &dev) {
+    begin(993, "auto_neg", "neg");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14621,8 +14845,8 @@ static void case_980(const at::Device &dev) {
     }
 }
 
-static void case_981(const at::Device &dev) {
-    begin(981, "auto_neg_out", "neg.out");
+static void case_994(const at::Device &dev) {
+    begin(994, "auto_neg_out", "neg.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14636,8 +14860,8 @@ static void case_981(const at::Device &dev) {
     }
 }
 
-static void case_982(const at::Device &dev) {
-    begin(982, "auto_neg_", "neg_");
+static void case_995(const at::Device &dev) {
+    begin(995, "auto_neg_", "neg_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14650,8 +14874,8 @@ static void case_982(const at::Device &dev) {
     }
 }
 
-static void case_983(const at::Device &dev) {
-    begin(983, "auto_negative", "negative");
+static void case_996(const at::Device &dev) {
+    begin(996, "auto_negative", "negative");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14663,8 +14887,8 @@ static void case_983(const at::Device &dev) {
     }
 }
 
-static void case_984(const at::Device &dev) {
-    begin(984, "auto_negative_out", "negative.out");
+static void case_997(const at::Device &dev) {
+    begin(997, "auto_negative_out", "negative.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14678,8 +14902,8 @@ static void case_984(const at::Device &dev) {
     }
 }
 
-static void case_985(const at::Device &dev) {
-    begin(985, "auto_negative_", "negative_");
+static void case_998(const at::Device &dev) {
+    begin(998, "auto_negative_", "negative_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14692,8 +14916,8 @@ static void case_985(const at::Device &dev) {
     }
 }
 
-static void case_986(const at::Device &dev) {
-    begin(986, "auto_nextafter", "nextafter");
+static void case_999(const at::Device &dev) {
+    begin(999, "auto_nextafter", "nextafter");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -14706,8 +14930,8 @@ static void case_986(const at::Device &dev) {
     }
 }
 
-static void case_987(const at::Device &dev) {
-    begin(987, "auto_nextafter_out", "nextafter.out");
+static void case_1000(const at::Device &dev) {
+    begin(1000, "auto_nextafter_out", "nextafter.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14722,8 +14946,8 @@ static void case_987(const at::Device &dev) {
     }
 }
 
-static void case_988(const at::Device &dev) {
-    begin(988, "auto_nextafter_", "nextafter_");
+static void case_1001(const at::Device &dev) {
+    begin(1001, "auto_nextafter_", "nextafter_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -14737,8 +14961,8 @@ static void case_988(const at::Device &dev) {
     }
 }
 
-static void case_989(const at::Device &dev) {
-    begin(989, "auto_nll_loss_out", "nll_loss.out");
+static void case_1002(const at::Device &dev) {
+    begin(1002, "auto_nll_loss_out", "nll_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14753,8 +14977,8 @@ static void case_989(const at::Device &dev) {
     }
 }
 
-static void case_990(const at::Device &dev) {
-    begin(990, "auto_nll_loss2d", "nll_loss2d");
+static void case_1003(const at::Device &dev) {
+    begin(1003, "auto_nll_loss2d", "nll_loss2d");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -14767,8 +14991,8 @@ static void case_990(const at::Device &dev) {
     }
 }
 
-static void case_991(const at::Device &dev) {
-    begin(991, "auto_nll_loss2d_out", "nll_loss2d.out");
+static void case_1004(const at::Device &dev) {
+    begin(1004, "auto_nll_loss2d_out", "nll_loss2d.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14783,8 +15007,8 @@ static void case_991(const at::Device &dev) {
     }
 }
 
-static void case_992(const at::Device &dev) {
-    begin(992, "auto_nll_loss_nd", "nll_loss_nd");
+static void case_1005(const at::Device &dev) {
+    begin(1005, "auto_nll_loss_nd", "nll_loss_nd");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -14797,8 +15021,8 @@ static void case_992(const at::Device &dev) {
     }
 }
 
-static void case_993(const at::Device &dev) {
-    begin(993, "auto_nonzero_out", "nonzero.out");
+static void case_1006(const at::Device &dev) {
+    begin(1006, "auto_nonzero_out", "nonzero.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14812,8 +15036,8 @@ static void case_993(const at::Device &dev) {
     }
 }
 
-static void case_994(const at::Device &dev) {
-    begin(994, "auto_nonzero_numpy", "nonzero_numpy");
+static void case_1007(const at::Device &dev) {
+    begin(1007, "auto_nonzero_numpy", "nonzero_numpy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14825,8 +15049,8 @@ static void case_994(const at::Device &dev) {
     }
 }
 
-static void case_995(const at::Device &dev) {
-    begin(995, "auto_norm_Scalar", "norm.Scalar");
+static void case_1008(const at::Device &dev) {
+    begin(1008, "auto_norm_Scalar", "norm.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14838,8 +15062,8 @@ static void case_995(const at::Device &dev) {
     }
 }
 
-static void case_996(const at::Device &dev) {
-    begin(996, "auto_norm_Scalar_out", "norm.Scalar_out");
+static void case_1009(const at::Device &dev) {
+    begin(1009, "auto_norm_Scalar_out", "norm.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14853,8 +15077,8 @@ static void case_996(const at::Device &dev) {
     }
 }
 
-static void case_997(const at::Device &dev) {
-    begin(997, "auto_norm_except_dim", "norm_except_dim");
+static void case_1010(const at::Device &dev) {
+    begin(1010, "auto_norm_except_dim", "norm_except_dim");
     at::Tensor a_v = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_v};
     std::vector<std::string> names = {"v"};
@@ -14866,8 +15090,8 @@ static void case_997(const at::Device &dev) {
     }
 }
 
-static void case_998(const at::Device &dev) {
-    begin(998, "auto_normal_Tensor_Tensor", "normal.Tensor_Tensor");
+static void case_1011(const at::Device &dev) {
+    begin(1011, "auto_normal_Tensor_Tensor", "normal.Tensor_Tensor");
     at::Tensor a_mean = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_std = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_mean, a_std};
@@ -14880,8 +15104,8 @@ static void case_998(const at::Device &dev) {
     }
 }
 
-static void case_999(const at::Device &dev) {
-    begin(999, "auto_normal_Tensor_Tensor_out", "normal.Tensor_Tensor_out");
+static void case_1012(const at::Device &dev) {
+    begin(1012, "auto_normal_Tensor_Tensor_out", "normal.Tensor_Tensor_out");
     at::Tensor a_mean = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_std = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -14896,8 +15120,8 @@ static void case_999(const at::Device &dev) {
     }
 }
 
-static void case_1000(const at::Device &dev) {
-    begin(1000, "auto_normal_Tensor_float", "normal.Tensor_float");
+static void case_1013(const at::Device &dev) {
+    begin(1013, "auto_normal_Tensor_float", "normal.Tensor_float");
     at::Tensor a_mean = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_mean};
     std::vector<std::string> names = {"mean"};
@@ -14909,8 +15133,8 @@ static void case_1000(const at::Device &dev) {
     }
 }
 
-static void case_1001(const at::Device &dev) {
-    begin(1001, "auto_normal_Tensor_float_out", "normal.Tensor_float_out");
+static void case_1014(const at::Device &dev) {
+    begin(1014, "auto_normal_Tensor_float_out", "normal.Tensor_float_out");
     at::Tensor a_mean = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_mean, a_out};
@@ -14924,8 +15148,8 @@ static void case_1001(const at::Device &dev) {
     }
 }
 
-static void case_1002(const at::Device &dev) {
-    begin(1002, "auto_normal_out", "normal.out");
+static void case_1015(const at::Device &dev) {
+    begin(1015, "auto_normal_out", "normal.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14939,8 +15163,8 @@ static void case_1002(const at::Device &dev) {
     }
 }
 
-static void case_1003(const at::Device &dev) {
-    begin(1003, "auto_normal_functional", "normal_functional");
+static void case_1016(const at::Device &dev) {
+    begin(1016, "auto_normal_functional", "normal_functional");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14952,8 +15176,8 @@ static void case_1003(const at::Device &dev) {
     }
 }
 
-static void case_1004(const at::Device &dev) {
-    begin(1004, "auto_not_equal_Scalar", "not_equal.Scalar");
+static void case_1017(const at::Device &dev) {
+    begin(1017, "auto_not_equal_Scalar", "not_equal.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -14965,8 +15189,8 @@ static void case_1004(const at::Device &dev) {
     }
 }
 
-static void case_1005(const at::Device &dev) {
-    begin(1005, "auto_not_equal_Scalar_out", "not_equal.Scalar_out");
+static void case_1018(const at::Device &dev) {
+    begin(1018, "auto_not_equal_Scalar_out", "not_equal.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -14980,8 +15204,8 @@ static void case_1005(const at::Device &dev) {
     }
 }
 
-static void case_1006(const at::Device &dev) {
-    begin(1006, "auto_not_equal_Tensor", "not_equal.Tensor");
+static void case_1019(const at::Device &dev) {
+    begin(1019, "auto_not_equal_Tensor", "not_equal.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -14994,8 +15218,8 @@ static void case_1006(const at::Device &dev) {
     }
 }
 
-static void case_1007(const at::Device &dev) {
-    begin(1007, "auto_not_equal_Tensor_out", "not_equal.Tensor_out");
+static void case_1020(const at::Device &dev) {
+    begin(1020, "auto_not_equal_Tensor_out", "not_equal.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -15010,8 +15234,8 @@ static void case_1007(const at::Device &dev) {
     }
 }
 
-static void case_1008(const at::Device &dev) {
-    begin(1008, "auto_not_equal__Scalar", "not_equal_.Scalar");
+static void case_1021(const at::Device &dev) {
+    begin(1021, "auto_not_equal__Scalar", "not_equal_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15024,8 +15248,8 @@ static void case_1008(const at::Device &dev) {
     }
 }
 
-static void case_1009(const at::Device &dev) {
-    begin(1009, "auto_not_equal__Tensor", "not_equal_.Tensor");
+static void case_1022(const at::Device &dev) {
+    begin(1022, "auto_not_equal__Tensor", "not_equal_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -15039,8 +15263,8 @@ static void case_1009(const at::Device &dev) {
     }
 }
 
-static void case_1010(const at::Device &dev) {
-    begin(1010, "auto_nuclear_norm", "nuclear_norm");
+static void case_1023(const at::Device &dev) {
+    begin(1023, "auto_nuclear_norm", "nuclear_norm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15052,8 +15276,8 @@ static void case_1010(const at::Device &dev) {
     }
 }
 
-static void case_1011(const at::Device &dev) {
-    begin(1011, "auto_nuclear_norm_out", "nuclear_norm.out");
+static void case_1024(const at::Device &dev) {
+    begin(1024, "auto_nuclear_norm_out", "nuclear_norm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15067,8 +15291,8 @@ static void case_1011(const at::Device &dev) {
     }
 }
 
-static void case_1012(const at::Device &dev) {
-    begin(1012, "auto_numpy_T", "numpy_T");
+static void case_1025(const at::Device &dev) {
+    begin(1025, "auto_numpy_T", "numpy_T");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15080,8 +15304,8 @@ static void case_1012(const at::Device &dev) {
     }
 }
 
-static void case_1013(const at::Device &dev) {
-    begin(1013, "auto_one_hot", "one_hot");
+static void case_1026(const at::Device &dev) {
+    begin(1026, "auto_one_hot", "one_hot");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15093,8 +15317,8 @@ static void case_1013(const at::Device &dev) {
     }
 }
 
-static void case_1014(const at::Device &dev) {
-    begin(1014, "auto_ones_like", "ones_like");
+static void case_1027(const at::Device &dev) {
+    begin(1027, "auto_ones_like", "ones_like");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15106,8 +15330,8 @@ static void case_1014(const at::Device &dev) {
     }
 }
 
-static void case_1015(const at::Device &dev) {
-    begin(1015, "auto_ones_like_out", "ones_like.out");
+static void case_1028(const at::Device &dev) {
+    begin(1028, "auto_ones_like_out", "ones_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15121,8 +15345,8 @@ static void case_1015(const at::Device &dev) {
     }
 }
 
-static void case_1016(const at::Device &dev) {
-    begin(1016, "auto_orgqr", "orgqr");
+static void case_1029(const at::Device &dev) {
+    begin(1029, "auto_orgqr", "orgqr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_input2};
@@ -15135,8 +15359,8 @@ static void case_1016(const at::Device &dev) {
     }
 }
 
-static void case_1017(const at::Device &dev) {
-    begin(1017, "auto_orgqr_out", "orgqr.out");
+static void case_1030(const at::Device &dev) {
+    begin(1030, "auto_orgqr_out", "orgqr.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -15151,8 +15375,8 @@ static void case_1017(const at::Device &dev) {
     }
 }
 
-static void case_1018(const at::Device &dev) {
-    begin(1018, "auto_ormqr", "ormqr");
+static void case_1031(const at::Device &dev) {
+    begin(1031, "auto_ormqr", "ormqr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_input3 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -15166,8 +15390,8 @@ static void case_1018(const at::Device &dev) {
     }
 }
 
-static void case_1019(const at::Device &dev) {
-    begin(1019, "auto_ormqr_out", "ormqr.out");
+static void case_1032(const at::Device &dev) {
+    begin(1032, "auto_ormqr_out", "ormqr.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_input3 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -15183,8 +15407,8 @@ static void case_1019(const at::Device &dev) {
     }
 }
 
-static void case_1020(const at::Device &dev) {
-    begin(1020, "auto_outer", "outer");
+static void case_1033(const at::Device &dev) {
+    begin(1033, "auto_outer", "outer");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_vec2};
@@ -15197,8 +15421,8 @@ static void case_1020(const at::Device &dev) {
     }
 }
 
-static void case_1021(const at::Device &dev) {
-    begin(1021, "auto_outer_out", "outer.out");
+static void case_1034(const at::Device &dev) {
+    begin(1034, "auto_outer_out", "outer.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_vec2 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -15213,8 +15437,8 @@ static void case_1021(const at::Device &dev) {
     }
 }
 
-static void case_1022(const at::Device &dev) {
-    begin(1022, "auto_output_nr", "output_nr");
+static void case_1035(const at::Device &dev) {
+    begin(1035, "auto_output_nr", "output_nr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15225,8 +15449,8 @@ static void case_1022(const at::Device &dev) {
     }
 }
 
-static void case_1023(const at::Device &dev) {
-    begin(1023, "auto_pad_sequence", "pad_sequence");
+static void case_1036(const at::Device &dev) {
+    begin(1036, "auto_pad_sequence", "pad_sequence");
     at::Tensor a_sequences_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_sequences_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_sequences = {a_sequences_0, a_sequences_1};
@@ -15241,8 +15465,8 @@ static void case_1023(const at::Device &dev) {
     }
 }
 
-static void case_1024(const at::Device &dev) {
-    begin(1024, "auto_pairwise_distance", "pairwise_distance");
+static void case_1037(const at::Device &dev) {
+    begin(1037, "auto_pairwise_distance", "pairwise_distance");
     at::Tensor a_x1 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_x2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x1, a_x2};
@@ -15255,8 +15479,8 @@ static void case_1024(const at::Device &dev) {
     }
 }
 
-static void case_1025(const at::Device &dev) {
-    begin(1025, "auto_pdist", "pdist");
+static void case_1038(const at::Device &dev) {
+    begin(1038, "auto_pdist", "pdist");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15268,8 +15492,8 @@ static void case_1025(const at::Device &dev) {
     }
 }
 
-static void case_1026(const at::Device &dev) {
-    begin(1026, "auto_pin_memory", "pin_memory");
+static void case_1039(const at::Device &dev) {
+    begin(1039, "auto_pin_memory", "pin_memory");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15281,8 +15505,8 @@ static void case_1026(const at::Device &dev) {
     }
 }
 
-static void case_1027(const at::Device &dev) {
-    begin(1027, "auto_pinverse", "pinverse");
+static void case_1040(const at::Device &dev) {
+    begin(1040, "auto_pinverse", "pinverse");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15294,8 +15518,8 @@ static void case_1027(const at::Device &dev) {
     }
 }
 
-static void case_1028(const at::Device &dev) {
-    begin(1028, "auto_poisson", "poisson");
+static void case_1041(const at::Device &dev) {
+    begin(1041, "auto_poisson", "poisson");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15307,8 +15531,8 @@ static void case_1028(const at::Device &dev) {
     }
 }
 
-static void case_1029(const at::Device &dev) {
-    begin(1029, "auto_poisson_out", "poisson.out");
+static void case_1042(const at::Device &dev) {
+    begin(1042, "auto_poisson_out", "poisson.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15322,8 +15546,8 @@ static void case_1029(const at::Device &dev) {
     }
 }
 
-static void case_1030(const at::Device &dev) {
-    begin(1030, "auto_polar", "polar");
+static void case_1043(const at::Device &dev) {
+    begin(1043, "auto_polar", "polar");
     at::Tensor a_abs = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_angle = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_abs, a_angle};
@@ -15336,8 +15560,8 @@ static void case_1030(const at::Device &dev) {
     }
 }
 
-static void case_1031(const at::Device &dev) {
-    begin(1031, "auto_polar_out", "polar.out");
+static void case_1044(const at::Device &dev) {
+    begin(1044, "auto_polar_out", "polar.out");
     at::Tensor a_abs = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_angle = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -15352,8 +15576,8 @@ static void case_1031(const at::Device &dev) {
     }
 }
 
-static void case_1032(const at::Device &dev) {
-    begin(1032, "auto_positive", "positive");
+static void case_1045(const at::Device &dev) {
+    begin(1045, "auto_positive", "positive");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15365,8 +15589,8 @@ static void case_1032(const at::Device &dev) {
     }
 }
 
-static void case_1033(const at::Device &dev) {
-    begin(1033, "auto_pow_Scalar_out", "pow.Scalar_out");
+static void case_1046(const at::Device &dev) {
+    begin(1046, "auto_pow_Scalar_out", "pow.Scalar_out");
     at::Tensor a_exponent = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_exponent, a_out};
@@ -15380,8 +15604,8 @@ static void case_1033(const at::Device &dev) {
     }
 }
 
-static void case_1034(const at::Device &dev) {
-    begin(1034, "auto_pow_Tensor_Scalar_out", "pow.Tensor_Scalar_out");
+static void case_1047(const at::Device &dev) {
+    begin(1047, "auto_pow_Tensor_Scalar_out", "pow.Tensor_Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15395,8 +15619,8 @@ static void case_1034(const at::Device &dev) {
     }
 }
 
-static void case_1035(const at::Device &dev) {
-    begin(1035, "auto_pow_Tensor_Tensor", "pow.Tensor_Tensor");
+static void case_1048(const at::Device &dev) {
+    begin(1048, "auto_pow_Tensor_Tensor", "pow.Tensor_Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_exponent};
@@ -15409,8 +15633,8 @@ static void case_1035(const at::Device &dev) {
     }
 }
 
-static void case_1036(const at::Device &dev) {
-    begin(1036, "auto_pow_Tensor_Tensor_out", "pow.Tensor_Tensor_out");
+static void case_1049(const at::Device &dev) {
+    begin(1049, "auto_pow_Tensor_Tensor_out", "pow.Tensor_Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -15425,8 +15649,8 @@ static void case_1036(const at::Device &dev) {
     }
 }
 
-static void case_1037(const at::Device &dev) {
-    begin(1037, "auto_pow__Scalar", "pow_.Scalar");
+static void case_1050(const at::Device &dev) {
+    begin(1050, "auto_pow__Scalar", "pow_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15439,8 +15663,8 @@ static void case_1037(const at::Device &dev) {
     }
 }
 
-static void case_1038(const at::Device &dev) {
-    begin(1038, "auto_pow__Tensor", "pow_.Tensor");
+static void case_1051(const at::Device &dev) {
+    begin(1051, "auto_pow__Tensor", "pow_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_exponent = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_exponent};
@@ -15454,8 +15678,8 @@ static void case_1038(const at::Device &dev) {
     }
 }
 
-static void case_1039(const at::Device &dev) {
-    begin(1039, "auto_prelu", "prelu");
+static void case_1052(const at::Device &dev) {
+    begin(1052, "auto_prelu", "prelu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_weight = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_weight};
@@ -15468,8 +15692,8 @@ static void case_1039(const at::Device &dev) {
     }
 }
 
-static void case_1040(const at::Device &dev) {
-    begin(1040, "auto_prod", "prod");
+static void case_1053(const at::Device &dev) {
+    begin(1053, "auto_prod", "prod");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15481,8 +15705,8 @@ static void case_1040(const at::Device &dev) {
     }
 }
 
-static void case_1041(const at::Device &dev) {
-    begin(1041, "auto_prod_out", "prod.out");
+static void case_1054(const at::Device &dev) {
+    begin(1054, "auto_prod_out", "prod.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15496,8 +15720,8 @@ static void case_1041(const at::Device &dev) {
     }
 }
 
-static void case_1042(const at::Device &dev) {
-    begin(1042, "auto_put", "put");
+static void case_1055(const at::Device &dev) {
+    begin(1055, "auto_put", "put");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
@@ -15511,8 +15735,8 @@ static void case_1042(const at::Device &dev) {
     }
 }
 
-static void case_1043(const at::Device &dev) {
-    begin(1043, "auto_put_out", "put.out");
+static void case_1056(const at::Device &dev) {
+    begin(1056, "auto_put_out", "put.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
@@ -15528,8 +15752,8 @@ static void case_1043(const at::Device &dev) {
     }
 }
 
-static void case_1044(const at::Device &dev) {
-    begin(1044, "auto_put_", "put_");
+static void case_1057(const at::Device &dev) {
+    begin(1057, "auto_put_", "put_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 3, false, false, dev);
@@ -15544,8 +15768,8 @@ static void case_1044(const at::Device &dev) {
     }
 }
 
-static void case_1045(const at::Device &dev) {
-    begin(1045, "auto_q_per_channel_axis", "q_per_channel_axis");
+static void case_1058(const at::Device &dev) {
+    begin(1058, "auto_q_per_channel_axis", "q_per_channel_axis");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15556,8 +15780,8 @@ static void case_1045(const at::Device &dev) {
     }
 }
 
-static void case_1046(const at::Device &dev) {
-    begin(1046, "auto_q_per_channel_scales", "q_per_channel_scales");
+static void case_1059(const at::Device &dev) {
+    begin(1059, "auto_q_per_channel_scales", "q_per_channel_scales");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15569,8 +15793,8 @@ static void case_1046(const at::Device &dev) {
     }
 }
 
-static void case_1047(const at::Device &dev) {
-    begin(1047, "auto_q_per_channel_scales_out", "q_per_channel_scales.out");
+static void case_1060(const at::Device &dev) {
+    begin(1060, "auto_q_per_channel_scales_out", "q_per_channel_scales.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15584,8 +15808,8 @@ static void case_1047(const at::Device &dev) {
     }
 }
 
-static void case_1048(const at::Device &dev) {
-    begin(1048, "auto_q_per_channel_zero_points", "q_per_channel_zero_points");
+static void case_1061(const at::Device &dev) {
+    begin(1061, "auto_q_per_channel_zero_points", "q_per_channel_zero_points");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15597,8 +15821,8 @@ static void case_1048(const at::Device &dev) {
     }
 }
 
-static void case_1049(const at::Device &dev) {
-    begin(1049, "auto_q_per_channel_zero_points_out", "q_per_channel_zero_points.out");
+static void case_1062(const at::Device &dev) {
+    begin(1062, "auto_q_per_channel_zero_points_out", "q_per_channel_zero_points.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15612,8 +15836,8 @@ static void case_1049(const at::Device &dev) {
     }
 }
 
-static void case_1050(const at::Device &dev) {
-    begin(1050, "auto_q_scale", "q_scale");
+static void case_1063(const at::Device &dev) {
+    begin(1063, "auto_q_scale", "q_scale");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15624,8 +15848,8 @@ static void case_1050(const at::Device &dev) {
     }
 }
 
-static void case_1051(const at::Device &dev) {
-    begin(1051, "auto_q_zero_point", "q_zero_point");
+static void case_1064(const at::Device &dev) {
+    begin(1064, "auto_q_zero_point", "q_zero_point");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15636,8 +15860,20 @@ static void case_1051(const at::Device &dev) {
     }
 }
 
-static void case_1052(const at::Device &dev) {
-    begin(1052, "auto_quantile", "quantile");
+static void case_1065(const at::Device &dev) {
+    begin(1065, "auto_qscheme", "qscheme");
+    at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
+    std::vector<at::Tensor> ins = {a_self};
+    std::vector<std::string> names = {"self"};
+    try {
+        std::printf("  qscheme %d\n", (int)at::_ops::qscheme::call(a_self));
+    } catch (...) {
+        show_error();
+    }
+}
+
+static void case_1066(const at::Device &dev) {
+    begin(1066, "auto_quantile", "quantile");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_q = mk("u64", {3, 3}, 2, false, false, dev);
     std::string a_interpolation = "linear";
@@ -15651,8 +15887,8 @@ static void case_1052(const at::Device &dev) {
     }
 }
 
-static void case_1053(const at::Device &dev) {
-    begin(1053, "auto_quantile_out", "quantile.out");
+static void case_1067(const at::Device &dev) {
+    begin(1067, "auto_quantile_out", "quantile.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_q = mk("u64", {3, 3}, 2, false, false, dev);
     std::string a_interpolation = "linear";
@@ -15668,8 +15904,8 @@ static void case_1053(const at::Device &dev) {
     }
 }
 
-static void case_1054(const at::Device &dev) {
-    begin(1054, "auto_quantized_gru_cell", "quantized_gru_cell");
+static void case_1068(const at::Device &dev) {
+    begin(1068, "auto_quantized_gru_cell", "quantized_gru_cell");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
@@ -15690,8 +15926,8 @@ static void case_1054(const at::Device &dev) {
     }
 }
 
-static void case_1055(const at::Device &dev) {
-    begin(1055, "auto_quantized_lstm_cell", "quantized_lstm_cell");
+static void case_1069(const at::Device &dev) {
+    begin(1069, "auto_quantized_lstm_cell", "quantized_lstm_cell");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_hx_0 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_hx_1 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -15717,8 +15953,8 @@ static void case_1055(const at::Device &dev) {
     }
 }
 
-static void case_1056(const at::Device &dev) {
-    begin(1056, "auto_quantized_rnn_relu_cell", "quantized_rnn_relu_cell");
+static void case_1070(const at::Device &dev) {
+    begin(1070, "auto_quantized_rnn_relu_cell", "quantized_rnn_relu_cell");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
@@ -15739,8 +15975,8 @@ static void case_1056(const at::Device &dev) {
     }
 }
 
-static void case_1057(const at::Device &dev) {
-    begin(1057, "auto_quantized_rnn_tanh_cell", "quantized_rnn_tanh_cell");
+static void case_1071(const at::Device &dev) {
+    begin(1071, "auto_quantized_rnn_tanh_cell", "quantized_rnn_tanh_cell");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
@@ -15761,8 +15997,8 @@ static void case_1057(const at::Device &dev) {
     }
 }
 
-static void case_1058(const at::Device &dev) {
-    begin(1058, "auto_rad2deg", "rad2deg");
+static void case_1072(const at::Device &dev) {
+    begin(1072, "auto_rad2deg", "rad2deg");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15774,8 +16010,8 @@ static void case_1058(const at::Device &dev) {
     }
 }
 
-static void case_1059(const at::Device &dev) {
-    begin(1059, "auto_rad2deg_out", "rad2deg.out");
+static void case_1073(const at::Device &dev) {
+    begin(1073, "auto_rad2deg_out", "rad2deg.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15789,8 +16025,8 @@ static void case_1059(const at::Device &dev) {
     }
 }
 
-static void case_1060(const at::Device &dev) {
-    begin(1060, "auto_rad2deg_", "rad2deg_");
+static void case_1074(const at::Device &dev) {
+    begin(1074, "auto_rad2deg_", "rad2deg_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15803,8 +16039,8 @@ static void case_1060(const at::Device &dev) {
     }
 }
 
-static void case_1061(const at::Device &dev) {
-    begin(1061, "auto_rand_like", "rand_like");
+static void case_1075(const at::Device &dev) {
+    begin(1075, "auto_rand_like", "rand_like");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15816,8 +16052,8 @@ static void case_1061(const at::Device &dev) {
     }
 }
 
-static void case_1062(const at::Device &dev) {
-    begin(1062, "auto_rand_like_out", "rand_like.out");
+static void case_1076(const at::Device &dev) {
+    begin(1076, "auto_rand_like_out", "rand_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15831,8 +16067,8 @@ static void case_1062(const at::Device &dev) {
     }
 }
 
-static void case_1063(const at::Device &dev) {
-    begin(1063, "auto_randint_like_Tensor", "randint_like.Tensor");
+static void case_1077(const at::Device &dev) {
+    begin(1077, "auto_randint_like_Tensor", "randint_like.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_high = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_high};
@@ -15845,8 +16081,8 @@ static void case_1063(const at::Device &dev) {
     }
 }
 
-static void case_1064(const at::Device &dev) {
-    begin(1064, "auto_randint_like_Tensor_out", "randint_like.Tensor_out");
+static void case_1078(const at::Device &dev) {
+    begin(1078, "auto_randint_like_Tensor_out", "randint_like.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_high = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -15861,8 +16097,8 @@ static void case_1064(const at::Device &dev) {
     }
 }
 
-static void case_1065(const at::Device &dev) {
-    begin(1065, "auto_randn_like", "randn_like");
+static void case_1079(const at::Device &dev) {
+    begin(1079, "auto_randn_like", "randn_like");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15874,8 +16110,8 @@ static void case_1065(const at::Device &dev) {
     }
 }
 
-static void case_1066(const at::Device &dev) {
-    begin(1066, "auto_randn_like_out", "randn_like.out");
+static void case_1080(const at::Device &dev) {
+    begin(1080, "auto_randn_like_out", "randn_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15889,8 +16125,8 @@ static void case_1066(const at::Device &dev) {
     }
 }
 
-static void case_1067(const at::Device &dev) {
-    begin(1067, "auto_random", "random");
+static void case_1081(const at::Device &dev) {
+    begin(1081, "auto_random", "random");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15902,8 +16138,8 @@ static void case_1067(const at::Device &dev) {
     }
 }
 
-static void case_1068(const at::Device &dev) {
-    begin(1068, "auto_random_out", "random.out");
+static void case_1082(const at::Device &dev) {
+    begin(1082, "auto_random_out", "random.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -15917,8 +16153,8 @@ static void case_1068(const at::Device &dev) {
     }
 }
 
-static void case_1069(const at::Device &dev) {
-    begin(1069, "auto_random_", "random_");
+static void case_1083(const at::Device &dev) {
+    begin(1083, "auto_random_", "random_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15931,8 +16167,8 @@ static void case_1069(const at::Device &dev) {
     }
 }
 
-static void case_1070(const at::Device &dev) {
-    begin(1070, "auto_range", "range");
+static void case_1084(const at::Device &dev) {
+    begin(1084, "auto_range", "range");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -15943,8 +16179,8 @@ static void case_1070(const at::Device &dev) {
     }
 }
 
-static void case_1071(const at::Device &dev) {
-    begin(1071, "auto_range_out", "range.out");
+static void case_1085(const at::Device &dev) {
+    begin(1085, "auto_range_out", "range.out");
     at::Tensor a_out = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_out};
     std::vector<std::string> names = {"out"};
@@ -15957,8 +16193,8 @@ static void case_1071(const at::Device &dev) {
     }
 }
 
-static void case_1072(const at::Device &dev) {
-    begin(1072, "auto_range_step", "range.step");
+static void case_1086(const at::Device &dev) {
+    begin(1086, "auto_range_step", "range.step");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -15969,8 +16205,8 @@ static void case_1072(const at::Device &dev) {
     }
 }
 
-static void case_1073(const at::Device &dev) {
-    begin(1073, "auto_ravel", "ravel");
+static void case_1087(const at::Device &dev) {
+    begin(1087, "auto_ravel", "ravel");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15982,8 +16218,8 @@ static void case_1073(const at::Device &dev) {
     }
 }
 
-static void case_1074(const at::Device &dev) {
-    begin(1074, "auto_real", "real");
+static void case_1088(const at::Device &dev) {
+    begin(1088, "auto_real", "real");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -15995,8 +16231,8 @@ static void case_1074(const at::Device &dev) {
     }
 }
 
-static void case_1075(const at::Device &dev) {
-    begin(1075, "auto_reciprocal", "reciprocal");
+static void case_1089(const at::Device &dev) {
+    begin(1089, "auto_reciprocal", "reciprocal");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16008,8 +16244,8 @@ static void case_1075(const at::Device &dev) {
     }
 }
 
-static void case_1076(const at::Device &dev) {
-    begin(1076, "auto_reciprocal_out", "reciprocal.out");
+static void case_1090(const at::Device &dev) {
+    begin(1090, "auto_reciprocal_out", "reciprocal.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -16023,8 +16259,8 @@ static void case_1076(const at::Device &dev) {
     }
 }
 
-static void case_1077(const at::Device &dev) {
-    begin(1077, "auto_reciprocal_", "reciprocal_");
+static void case_1091(const at::Device &dev) {
+    begin(1091, "auto_reciprocal_", "reciprocal_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16037,8 +16273,8 @@ static void case_1077(const at::Device &dev) {
     }
 }
 
-static void case_1078(const at::Device &dev) {
-    begin(1078, "auto_relu_out", "relu.out");
+static void case_1092(const at::Device &dev) {
+    begin(1092, "auto_relu_out", "relu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -16052,8 +16288,8 @@ static void case_1078(const at::Device &dev) {
     }
 }
 
-static void case_1079(const at::Device &dev) {
-    begin(1079, "auto_relu6", "relu6");
+static void case_1093(const at::Device &dev) {
+    begin(1093, "auto_relu6", "relu6");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16065,8 +16301,8 @@ static void case_1079(const at::Device &dev) {
     }
 }
 
-static void case_1080(const at::Device &dev) {
-    begin(1080, "auto_relu6_", "relu6_");
+static void case_1094(const at::Device &dev) {
+    begin(1094, "auto_relu6_", "relu6_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16079,8 +16315,8 @@ static void case_1080(const at::Device &dev) {
     }
 }
 
-static void case_1081(const at::Device &dev) {
-    begin(1081, "auto_remainder_Scalar", "remainder.Scalar");
+static void case_1095(const at::Device &dev) {
+    begin(1095, "auto_remainder_Scalar", "remainder.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16092,8 +16328,8 @@ static void case_1081(const at::Device &dev) {
     }
 }
 
-static void case_1082(const at::Device &dev) {
-    begin(1082, "auto_remainder_Scalar_Tensor", "remainder.Scalar_Tensor");
+static void case_1096(const at::Device &dev) {
+    begin(1096, "auto_remainder_Scalar_Tensor", "remainder.Scalar_Tensor");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -16105,8 +16341,8 @@ static void case_1082(const at::Device &dev) {
     }
 }
 
-static void case_1083(const at::Device &dev) {
-    begin(1083, "auto_remainder_Scalar_Tensor_out", "remainder.Scalar_Tensor_out");
+static void case_1097(const at::Device &dev) {
+    begin(1097, "auto_remainder_Scalar_Tensor_out", "remainder.Scalar_Tensor_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -16120,8 +16356,8 @@ static void case_1083(const at::Device &dev) {
     }
 }
 
-static void case_1084(const at::Device &dev) {
-    begin(1084, "auto_remainder_Scalar_out", "remainder.Scalar_out");
+static void case_1098(const at::Device &dev) {
+    begin(1098, "auto_remainder_Scalar_out", "remainder.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -16135,8 +16371,8 @@ static void case_1084(const at::Device &dev) {
     }
 }
 
-static void case_1085(const at::Device &dev) {
-    begin(1085, "auto_remainder_Tensor", "remainder.Tensor");
+static void case_1099(const at::Device &dev) {
+    begin(1099, "auto_remainder_Tensor", "remainder.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -16149,8 +16385,8 @@ static void case_1085(const at::Device &dev) {
     }
 }
 
-static void case_1086(const at::Device &dev) {
-    begin(1086, "auto_remainder_Tensor_out", "remainder.Tensor_out");
+static void case_1100(const at::Device &dev) {
+    begin(1100, "auto_remainder_Tensor_out", "remainder.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -16165,8 +16401,8 @@ static void case_1086(const at::Device &dev) {
     }
 }
 
-static void case_1087(const at::Device &dev) {
-    begin(1087, "auto_remainder__Scalar", "remainder_.Scalar");
+static void case_1101(const at::Device &dev) {
+    begin(1101, "auto_remainder__Scalar", "remainder_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16179,8 +16415,8 @@ static void case_1087(const at::Device &dev) {
     }
 }
 
-static void case_1088(const at::Device &dev) {
-    begin(1088, "auto_remainder__Tensor", "remainder_.Tensor");
+static void case_1102(const at::Device &dev) {
+    begin(1102, "auto_remainder__Tensor", "remainder_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -16194,8 +16430,8 @@ static void case_1088(const at::Device &dev) {
     }
 }
 
-static void case_1089(const at::Device &dev) {
-    begin(1089, "auto_repeat_interleave_Tensor", "repeat_interleave.Tensor");
+static void case_1103(const at::Device &dev) {
+    begin(1103, "auto_repeat_interleave_Tensor", "repeat_interleave.Tensor");
     at::Tensor a_repeats = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_repeats};
     std::vector<std::string> names = {"repeats"};
@@ -16207,8 +16443,8 @@ static void case_1089(const at::Device &dev) {
     }
 }
 
-static void case_1090(const at::Device &dev) {
-    begin(1090, "auto_repeat_interleave_Tensor_out", "repeat_interleave.Tensor_out");
+static void case_1104(const at::Device &dev) {
+    begin(1104, "auto_repeat_interleave_Tensor_out", "repeat_interleave.Tensor_out");
     at::Tensor a_repeats = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_repeats, a_out};
@@ -16222,8 +16458,8 @@ static void case_1090(const at::Device &dev) {
     }
 }
 
-static void case_1091(const at::Device &dev) {
-    begin(1091, "auto_repeat_interleave_self_Tensor", "repeat_interleave.self_Tensor");
+static void case_1105(const at::Device &dev) {
+    begin(1105, "auto_repeat_interleave_self_Tensor", "repeat_interleave.self_Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_repeats = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_repeats};
@@ -16236,8 +16472,8 @@ static void case_1091(const at::Device &dev) {
     }
 }
 
-static void case_1092(const at::Device &dev) {
-    begin(1092, "auto_requires_grad_", "requires_grad_");
+static void case_1106(const at::Device &dev) {
+    begin(1106, "auto_requires_grad_", "requires_grad_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16250,8 +16486,8 @@ static void case_1092(const at::Device &dev) {
     }
 }
 
-static void case_1093(const at::Device &dev) {
-    begin(1093, "auto_reshape_as", "reshape_as");
+static void case_1107(const at::Device &dev) {
+    begin(1107, "auto_reshape_as", "reshape_as");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -16264,8 +16500,8 @@ static void case_1093(const at::Device &dev) {
     }
 }
 
-static void case_1094(const at::Device &dev) {
-    begin(1094, "auto_resize_as", "resize_as");
+static void case_1108(const at::Device &dev) {
+    begin(1108, "auto_resize_as", "resize_as");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_the_template};
@@ -16278,8 +16514,8 @@ static void case_1094(const at::Device &dev) {
     }
 }
 
-static void case_1095(const at::Device &dev) {
-    begin(1095, "auto_resize_as_out", "resize_as.out");
+static void case_1109(const at::Device &dev) {
+    begin(1109, "auto_resize_as_out", "resize_as.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -16294,8 +16530,8 @@ static void case_1095(const at::Device &dev) {
     }
 }
 
-static void case_1096(const at::Device &dev) {
-    begin(1096, "auto_resize_as_", "resize_as_");
+static void case_1110(const at::Device &dev) {
+    begin(1110, "auto_resize_as_", "resize_as_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_the_template};
@@ -16309,8 +16545,8 @@ static void case_1096(const at::Device &dev) {
     }
 }
 
-static void case_1097(const at::Device &dev) {
-    begin(1097, "auto_resize_as_sparse", "resize_as_sparse");
+static void case_1111(const at::Device &dev) {
+    begin(1111, "auto_resize_as_sparse", "resize_as_sparse");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_the_template};
@@ -16323,8 +16559,8 @@ static void case_1097(const at::Device &dev) {
     }
 }
 
-static void case_1098(const at::Device &dev) {
-    begin(1098, "auto_resize_as_sparse_out", "resize_as_sparse.out");
+static void case_1112(const at::Device &dev) {
+    begin(1112, "auto_resize_as_sparse_out", "resize_as_sparse.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -16339,8 +16575,8 @@ static void case_1098(const at::Device &dev) {
     }
 }
 
-static void case_1099(const at::Device &dev) {
-    begin(1099, "auto_resize_as_sparse_", "resize_as_sparse_");
+static void case_1113(const at::Device &dev) {
+    begin(1113, "auto_resize_as_sparse_", "resize_as_sparse_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_the_template = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_the_template};
@@ -16354,8 +16590,8 @@ static void case_1099(const at::Device &dev) {
     }
 }
 
-static void case_1100(const at::Device &dev) {
-    begin(1100, "auto_resolve_conj", "resolve_conj");
+static void case_1114(const at::Device &dev) {
+    begin(1114, "auto_resolve_conj", "resolve_conj");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16367,8 +16603,8 @@ static void case_1100(const at::Device &dev) {
     }
 }
 
-static void case_1101(const at::Device &dev) {
-    begin(1101, "auto_resolve_neg", "resolve_neg");
+static void case_1115(const at::Device &dev) {
+    begin(1115, "auto_resolve_neg", "resolve_neg");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16380,8 +16616,8 @@ static void case_1101(const at::Device &dev) {
     }
 }
 
-static void case_1102(const at::Device &dev) {
-    begin(1102, "auto_result_type_Scalar", "result_type.Scalar");
+static void case_1116(const at::Device &dev) {
+    begin(1116, "auto_result_type_Scalar", "result_type.Scalar");
     at::Tensor a_tensor = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_tensor};
     std::vector<std::string> names = {"tensor"};
@@ -16392,8 +16628,8 @@ static void case_1102(const at::Device &dev) {
     }
 }
 
-static void case_1103(const at::Device &dev) {
-    begin(1103, "auto_result_type_Scalar_Scalar", "result_type.Scalar_Scalar");
+static void case_1117(const at::Device &dev) {
+    begin(1117, "auto_result_type_Scalar_Scalar", "result_type.Scalar_Scalar");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -16403,8 +16639,8 @@ static void case_1103(const at::Device &dev) {
     }
 }
 
-static void case_1104(const at::Device &dev) {
-    begin(1104, "auto_result_type_Scalar_Tensor", "result_type.Scalar_Tensor");
+static void case_1118(const at::Device &dev) {
+    begin(1118, "auto_result_type_Scalar_Tensor", "result_type.Scalar_Tensor");
     at::Tensor a_tensor = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_tensor};
     std::vector<std::string> names = {"tensor"};
@@ -16415,8 +16651,8 @@ static void case_1104(const at::Device &dev) {
     }
 }
 
-static void case_1105(const at::Device &dev) {
-    begin(1105, "auto_result_type_Tensor", "result_type.Tensor");
+static void case_1119(const at::Device &dev) {
+    begin(1119, "auto_result_type_Tensor", "result_type.Tensor");
     at::Tensor a_tensor = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_tensor, a_other};
@@ -16428,8 +16664,8 @@ static void case_1105(const at::Device &dev) {
     }
 }
 
-static void case_1106(const at::Device &dev) {
-    begin(1106, "auto_retain_grad", "retain_grad");
+static void case_1120(const at::Device &dev) {
+    begin(1120, "auto_retain_grad", "retain_grad");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16442,20 +16678,20 @@ static void case_1106(const at::Device &dev) {
     }
 }
 
-static void case_1107(const at::Device &dev) {
-    begin(1107, "auto_retains_grad", "retains_grad");
+static void case_1121(const at::Device &dev) {
+    begin(1121, "auto_retains_grad", "retains_grad");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
     try {
-        std::printf("  bool %s\n", (at::_ops::retains_grad::call(a_self)) ? "true" : "false");
+        std::printf("  bool %s\n", bool_value(at::_ops::retains_grad::call(a_self)) ? "true" : "false");
     } catch (...) {
         show_error();
     }
 }
 
-static void case_1108(const at::Device &dev) {
-    begin(1108, "auto_rnn_relu_cell", "rnn_relu_cell");
+static void case_1122(const at::Device &dev) {
+    begin(1122, "auto_rnn_relu_cell", "rnn_relu_cell");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
@@ -16470,8 +16706,8 @@ static void case_1108(const at::Device &dev) {
     }
 }
 
-static void case_1109(const at::Device &dev) {
-    begin(1109, "auto_rnn_tanh_cell", "rnn_tanh_cell");
+static void case_1123(const at::Device &dev) {
+    begin(1123, "auto_rnn_tanh_cell", "rnn_tanh_cell");
     at::Tensor a_input = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_hx = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_w_ih = mk("u64", {3, 3}, 3, false, false, dev);
@@ -16486,8 +16722,8 @@ static void case_1109(const at::Device &dev) {
     }
 }
 
-static void case_1110(const at::Device &dev) {
-    begin(1110, "auto_rot90", "rot90");
+static void case_1124(const at::Device &dev) {
+    begin(1124, "auto_rot90", "rot90");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dims = {0, 1};
     std::vector<at::Tensor> ins = {a_self};
@@ -16500,8 +16736,8 @@ static void case_1110(const at::Device &dev) {
     }
 }
 
-static void case_1111(const at::Device &dev) {
-    begin(1111, "auto_rot90_out", "rot90.out");
+static void case_1125(const at::Device &dev) {
+    begin(1125, "auto_rot90_out", "rot90.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<int64_t> a_dims = {0, 1};
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
@@ -16516,8 +16752,8 @@ static void case_1111(const at::Device &dev) {
     }
 }
 
-static void case_1112(const at::Device &dev) {
-    begin(1112, "auto_round", "round");
+static void case_1126(const at::Device &dev) {
+    begin(1126, "auto_round", "round");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16529,8 +16765,8 @@ static void case_1112(const at::Device &dev) {
     }
 }
 
-static void case_1113(const at::Device &dev) {
-    begin(1113, "auto_round_out", "round.out");
+static void case_1127(const at::Device &dev) {
+    begin(1127, "auto_round_out", "round.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -16544,8 +16780,8 @@ static void case_1113(const at::Device &dev) {
     }
 }
 
-static void case_1114(const at::Device &dev) {
-    begin(1114, "auto_round_", "round_");
+static void case_1128(const at::Device &dev) {
+    begin(1128, "auto_round_", "round_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16558,8 +16794,8 @@ static void case_1114(const at::Device &dev) {
     }
 }
 
-static void case_1115(const at::Device &dev) {
-    begin(1115, "auto_row_indices", "row_indices");
+static void case_1129(const at::Device &dev) {
+    begin(1129, "auto_row_indices", "row_indices");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16571,8 +16807,8 @@ static void case_1115(const at::Device &dev) {
     }
 }
 
-static void case_1116(const at::Device &dev) {
-    begin(1116, "auto_row_indices_copy", "row_indices_copy");
+static void case_1130(const at::Device &dev) {
+    begin(1130, "auto_row_indices_copy", "row_indices_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16584,8 +16820,8 @@ static void case_1116(const at::Device &dev) {
     }
 }
 
-static void case_1117(const at::Device &dev) {
-    begin(1117, "auto_row_indices_copy_out", "row_indices_copy.out");
+static void case_1131(const at::Device &dev) {
+    begin(1131, "auto_row_indices_copy_out", "row_indices_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -16599,8 +16835,8 @@ static void case_1117(const at::Device &dev) {
     }
 }
 
-static void case_1118(const at::Device &dev) {
-    begin(1118, "auto_row_stack", "row_stack");
+static void case_1132(const at::Device &dev) {
+    begin(1132, "auto_row_stack", "row_stack");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -16614,8 +16850,8 @@ static void case_1118(const at::Device &dev) {
     }
 }
 
-static void case_1119(const at::Device &dev) {
-    begin(1119, "auto_row_stack_out", "row_stack.out");
+static void case_1133(const at::Device &dev) {
+    begin(1133, "auto_row_stack_out", "row_stack.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -16631,8 +16867,8 @@ static void case_1119(const at::Device &dev) {
     }
 }
 
-static void case_1120(const at::Device &dev) {
-    begin(1120, "auto_rrelu", "rrelu");
+static void case_1134(const at::Device &dev) {
+    begin(1134, "auto_rrelu", "rrelu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16644,8 +16880,8 @@ static void case_1120(const at::Device &dev) {
     }
 }
 
-static void case_1121(const at::Device &dev) {
-    begin(1121, "auto_rrelu_", "rrelu_");
+static void case_1135(const at::Device &dev) {
+    begin(1135, "auto_rrelu_", "rrelu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16658,8 +16894,8 @@ static void case_1121(const at::Device &dev) {
     }
 }
 
-static void case_1122(const at::Device &dev) {
-    begin(1122, "auto_rrelu_with_noise", "rrelu_with_noise");
+static void case_1136(const at::Device &dev) {
+    begin(1136, "auto_rrelu_with_noise", "rrelu_with_noise");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_noise = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_noise};
@@ -16673,8 +16909,8 @@ static void case_1122(const at::Device &dev) {
     }
 }
 
-static void case_1123(const at::Device &dev) {
-    begin(1123, "auto_rrelu_with_noise_out", "rrelu_with_noise.out");
+static void case_1137(const at::Device &dev) {
+    begin(1137, "auto_rrelu_with_noise_out", "rrelu_with_noise.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_noise = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -16690,8 +16926,8 @@ static void case_1123(const at::Device &dev) {
     }
 }
 
-static void case_1124(const at::Device &dev) {
-    begin(1124, "auto_rrelu_with_noise_", "rrelu_with_noise_");
+static void case_1138(const at::Device &dev) {
+    begin(1138, "auto_rrelu_with_noise_", "rrelu_with_noise_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_noise = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_noise};
@@ -16706,8 +16942,8 @@ static void case_1124(const at::Device &dev) {
     }
 }
 
-static void case_1125(const at::Device &dev) {
-    begin(1125, "auto_rrelu_with_noise_functional", "rrelu_with_noise_functional");
+static void case_1139(const at::Device &dev) {
+    begin(1139, "auto_rrelu_with_noise_functional", "rrelu_with_noise_functional");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_noise = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_noise};
@@ -16723,8 +16959,8 @@ static void case_1125(const at::Device &dev) {
     }
 }
 
-static void case_1126(const at::Device &dev) {
-    begin(1126, "auto_rsqrt", "rsqrt");
+static void case_1140(const at::Device &dev) {
+    begin(1140, "auto_rsqrt", "rsqrt");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16736,8 +16972,8 @@ static void case_1126(const at::Device &dev) {
     }
 }
 
-static void case_1127(const at::Device &dev) {
-    begin(1127, "auto_rsqrt_out", "rsqrt.out");
+static void case_1141(const at::Device &dev) {
+    begin(1141, "auto_rsqrt_out", "rsqrt.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -16751,8 +16987,8 @@ static void case_1127(const at::Device &dev) {
     }
 }
 
-static void case_1128(const at::Device &dev) {
-    begin(1128, "auto_rsqrt_", "rsqrt_");
+static void case_1142(const at::Device &dev) {
+    begin(1142, "auto_rsqrt_", "rsqrt_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16765,8 +17001,8 @@ static void case_1128(const at::Device &dev) {
     }
 }
 
-static void case_1129(const at::Device &dev) {
-    begin(1129, "auto_rsub_Scalar", "rsub.Scalar");
+static void case_1143(const at::Device &dev) {
+    begin(1143, "auto_rsub_Scalar", "rsub.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16778,8 +17014,8 @@ static void case_1129(const at::Device &dev) {
     }
 }
 
-static void case_1130(const at::Device &dev) {
-    begin(1130, "auto_rsub_Scalar_out", "rsub.Scalar_out");
+static void case_1144(const at::Device &dev) {
+    begin(1144, "auto_rsub_Scalar_out", "rsub.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -16793,8 +17029,8 @@ static void case_1130(const at::Device &dev) {
     }
 }
 
-static void case_1131(const at::Device &dev) {
-    begin(1131, "auto_rsub_Tensor", "rsub.Tensor");
+static void case_1145(const at::Device &dev) {
+    begin(1145, "auto_rsub_Tensor", "rsub.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -16807,8 +17043,8 @@ static void case_1131(const at::Device &dev) {
     }
 }
 
-static void case_1132(const at::Device &dev) {
-    begin(1132, "auto_rsub_Tensor_out", "rsub.Tensor_out");
+static void case_1146(const at::Device &dev) {
+    begin(1146, "auto_rsub_Tensor_out", "rsub.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -16823,8 +17059,8 @@ static void case_1132(const at::Device &dev) {
     }
 }
 
-static void case_1133(const at::Device &dev) {
-    begin(1133, "auto_scalar_tensor", "scalar_tensor");
+static void case_1147(const at::Device &dev) {
+    begin(1147, "auto_scalar_tensor", "scalar_tensor");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -16835,8 +17071,8 @@ static void case_1133(const at::Device &dev) {
     }
 }
 
-static void case_1134(const at::Device &dev) {
-    begin(1134, "auto_scalar_tensor_out", "scalar_tensor.out");
+static void case_1148(const at::Device &dev) {
+    begin(1148, "auto_scalar_tensor_out", "scalar_tensor.out");
     at::Tensor a_out = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_out};
     std::vector<std::string> names = {"out"};
@@ -16849,8 +17085,8 @@ static void case_1134(const at::Device &dev) {
     }
 }
 
-static void case_1135(const at::Device &dev) {
-    begin(1135, "auto_searchsorted_Scalar", "searchsorted.Scalar");
+static void case_1149(const at::Device &dev) {
+    begin(1149, "auto_searchsorted_Scalar", "searchsorted.Scalar");
     at::Tensor a_sorted_sequence = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_sorted_sequence};
     std::vector<std::string> names = {"sorted_sequence"};
@@ -16862,8 +17098,8 @@ static void case_1135(const at::Device &dev) {
     }
 }
 
-static void case_1136(const at::Device &dev) {
-    begin(1136, "auto_searchsorted_Scalar_out", "searchsorted.Scalar_out");
+static void case_1150(const at::Device &dev) {
+    begin(1150, "auto_searchsorted_Scalar_out", "searchsorted.Scalar_out");
     at::Tensor a_sorted_sequence = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_sorted_sequence, a_out};
@@ -16877,8 +17113,8 @@ static void case_1136(const at::Device &dev) {
     }
 }
 
-static void case_1137(const at::Device &dev) {
-    begin(1137, "auto_searchsorted_Tensor", "searchsorted.Tensor");
+static void case_1151(const at::Device &dev) {
+    begin(1151, "auto_searchsorted_Tensor", "searchsorted.Tensor");
     at::Tensor a_sorted_sequence = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_sorted_sequence, a_self};
@@ -16891,8 +17127,8 @@ static void case_1137(const at::Device &dev) {
     }
 }
 
-static void case_1138(const at::Device &dev) {
-    begin(1138, "auto_searchsorted_Tensor_out", "searchsorted.Tensor_out");
+static void case_1152(const at::Device &dev) {
+    begin(1152, "auto_searchsorted_Tensor_out", "searchsorted.Tensor_out");
     at::Tensor a_sorted_sequence = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -16907,8 +17143,8 @@ static void case_1138(const at::Device &dev) {
     }
 }
 
-static void case_1139(const at::Device &dev) {
-    begin(1139, "auto_selu", "selu");
+static void case_1153(const at::Device &dev) {
+    begin(1153, "auto_selu", "selu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16920,8 +17156,8 @@ static void case_1139(const at::Device &dev) {
     }
 }
 
-static void case_1140(const at::Device &dev) {
-    begin(1140, "auto_selu_", "selu_");
+static void case_1154(const at::Device &dev) {
+    begin(1154, "auto_selu_", "selu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16934,8 +17170,8 @@ static void case_1140(const at::Device &dev) {
     }
 }
 
-static void case_1141(const at::Device &dev) {
-    begin(1141, "auto_set", "set");
+static void case_1155(const at::Device &dev) {
+    begin(1155, "auto_set", "set");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -16947,8 +17183,8 @@ static void case_1141(const at::Device &dev) {
     }
 }
 
-static void case_1142(const at::Device &dev) {
-    begin(1142, "auto_set_out", "set.out");
+static void case_1156(const at::Device &dev) {
+    begin(1156, "auto_set_out", "set.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -16962,8 +17198,8 @@ static void case_1142(const at::Device &dev) {
     }
 }
 
-static void case_1143(const at::Device &dev) {
-    begin(1143, "auto_set_source_Tensor", "set.source_Tensor");
+static void case_1157(const at::Device &dev) {
+    begin(1157, "auto_set_source_Tensor", "set.source_Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_source};
@@ -16976,8 +17212,8 @@ static void case_1143(const at::Device &dev) {
     }
 }
 
-static void case_1144(const at::Device &dev) {
-    begin(1144, "auto_set_source_Tensor_out", "set.source_Tensor_out");
+static void case_1158(const at::Device &dev) {
+    begin(1158, "auto_set_source_Tensor_out", "set.source_Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -16992,8 +17228,8 @@ static void case_1144(const at::Device &dev) {
     }
 }
 
-static void case_1145(const at::Device &dev) {
-    begin(1145, "auto_set_", "set_");
+static void case_1159(const at::Device &dev) {
+    begin(1159, "auto_set_", "set_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17006,8 +17242,8 @@ static void case_1145(const at::Device &dev) {
     }
 }
 
-static void case_1146(const at::Device &dev) {
-    begin(1146, "auto_set__source_Tensor", "set_.source_Tensor");
+static void case_1160(const at::Device &dev) {
+    begin(1160, "auto_set__source_Tensor", "set_.source_Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_source = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_source};
@@ -17021,8 +17257,8 @@ static void case_1146(const at::Device &dev) {
     }
 }
 
-static void case_1147(const at::Device &dev) {
-    begin(1147, "auto_set_data", "set_data");
+static void case_1161(const at::Device &dev) {
+    begin(1161, "auto_set_data", "set_data");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_new_data = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_new_data};
@@ -17036,8 +17272,8 @@ static void case_1147(const at::Device &dev) {
     }
 }
 
-static void case_1148(const at::Device &dev) {
-    begin(1148, "auto_sgn", "sgn");
+static void case_1162(const at::Device &dev) {
+    begin(1162, "auto_sgn", "sgn");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17049,8 +17285,8 @@ static void case_1148(const at::Device &dev) {
     }
 }
 
-static void case_1149(const at::Device &dev) {
-    begin(1149, "auto_sgn_out", "sgn.out");
+static void case_1163(const at::Device &dev) {
+    begin(1163, "auto_sgn_out", "sgn.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17064,8 +17300,8 @@ static void case_1149(const at::Device &dev) {
     }
 }
 
-static void case_1150(const at::Device &dev) {
-    begin(1150, "auto_sgn_", "sgn_");
+static void case_1164(const at::Device &dev) {
+    begin(1164, "auto_sgn_", "sgn_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17078,8 +17314,8 @@ static void case_1150(const at::Device &dev) {
     }
 }
 
-static void case_1151(const at::Device &dev) {
-    begin(1151, "auto_sigmoid", "sigmoid");
+static void case_1165(const at::Device &dev) {
+    begin(1165, "auto_sigmoid", "sigmoid");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17091,8 +17327,8 @@ static void case_1151(const at::Device &dev) {
     }
 }
 
-static void case_1152(const at::Device &dev) {
-    begin(1152, "auto_sigmoid_out", "sigmoid.out");
+static void case_1166(const at::Device &dev) {
+    begin(1166, "auto_sigmoid_out", "sigmoid.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17106,8 +17342,8 @@ static void case_1152(const at::Device &dev) {
     }
 }
 
-static void case_1153(const at::Device &dev) {
-    begin(1153, "auto_sigmoid_", "sigmoid_");
+static void case_1167(const at::Device &dev) {
+    begin(1167, "auto_sigmoid_", "sigmoid_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17120,8 +17356,8 @@ static void case_1153(const at::Device &dev) {
     }
 }
 
-static void case_1154(const at::Device &dev) {
-    begin(1154, "auto_sigmoid_backward", "sigmoid_backward");
+static void case_1168(const at::Device &dev) {
+    begin(1168, "auto_sigmoid_backward", "sigmoid_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_output = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_output};
@@ -17134,8 +17370,8 @@ static void case_1154(const at::Device &dev) {
     }
 }
 
-static void case_1155(const at::Device &dev) {
-    begin(1155, "auto_sigmoid_backward_grad_input", "sigmoid_backward.grad_input");
+static void case_1169(const at::Device &dev) {
+    begin(1169, "auto_sigmoid_backward_grad_input", "sigmoid_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_output = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17150,8 +17386,8 @@ static void case_1155(const at::Device &dev) {
     }
 }
 
-static void case_1156(const at::Device &dev) {
-    begin(1156, "auto_sign", "sign");
+static void case_1170(const at::Device &dev) {
+    begin(1170, "auto_sign", "sign");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17163,8 +17399,8 @@ static void case_1156(const at::Device &dev) {
     }
 }
 
-static void case_1157(const at::Device &dev) {
-    begin(1157, "auto_sign_out", "sign.out");
+static void case_1171(const at::Device &dev) {
+    begin(1171, "auto_sign_out", "sign.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17178,8 +17414,8 @@ static void case_1157(const at::Device &dev) {
     }
 }
 
-static void case_1158(const at::Device &dev) {
-    begin(1158, "auto_sign_", "sign_");
+static void case_1172(const at::Device &dev) {
+    begin(1172, "auto_sign_", "sign_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17192,8 +17428,8 @@ static void case_1158(const at::Device &dev) {
     }
 }
 
-static void case_1159(const at::Device &dev) {
-    begin(1159, "auto_signbit", "signbit");
+static void case_1173(const at::Device &dev) {
+    begin(1173, "auto_signbit", "signbit");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17205,8 +17441,8 @@ static void case_1159(const at::Device &dev) {
     }
 }
 
-static void case_1160(const at::Device &dev) {
-    begin(1160, "auto_signbit_out", "signbit.out");
+static void case_1174(const at::Device &dev) {
+    begin(1174, "auto_signbit_out", "signbit.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17220,8 +17456,8 @@ static void case_1160(const at::Device &dev) {
     }
 }
 
-static void case_1161(const at::Device &dev) {
-    begin(1161, "auto_silu", "silu");
+static void case_1175(const at::Device &dev) {
+    begin(1175, "auto_silu", "silu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17233,8 +17469,8 @@ static void case_1161(const at::Device &dev) {
     }
 }
 
-static void case_1162(const at::Device &dev) {
-    begin(1162, "auto_silu_out", "silu.out");
+static void case_1176(const at::Device &dev) {
+    begin(1176, "auto_silu_out", "silu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17248,8 +17484,8 @@ static void case_1162(const at::Device &dev) {
     }
 }
 
-static void case_1163(const at::Device &dev) {
-    begin(1163, "auto_silu_", "silu_");
+static void case_1177(const at::Device &dev) {
+    begin(1177, "auto_silu_", "silu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17262,8 +17498,8 @@ static void case_1163(const at::Device &dev) {
     }
 }
 
-static void case_1164(const at::Device &dev) {
-    begin(1164, "auto_silu_backward", "silu_backward");
+static void case_1178(const at::Device &dev) {
+    begin(1178, "auto_silu_backward", "silu_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -17276,8 +17512,8 @@ static void case_1164(const at::Device &dev) {
     }
 }
 
-static void case_1165(const at::Device &dev) {
-    begin(1165, "auto_silu_backward_grad_input", "silu_backward.grad_input");
+static void case_1179(const at::Device &dev) {
+    begin(1179, "auto_silu_backward_grad_input", "silu_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17292,8 +17528,8 @@ static void case_1165(const at::Device &dev) {
     }
 }
 
-static void case_1166(const at::Device &dev) {
-    begin(1166, "auto_sin", "sin");
+static void case_1180(const at::Device &dev) {
+    begin(1180, "auto_sin", "sin");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17305,8 +17541,8 @@ static void case_1166(const at::Device &dev) {
     }
 }
 
-static void case_1167(const at::Device &dev) {
-    begin(1167, "auto_sin_out", "sin.out");
+static void case_1181(const at::Device &dev) {
+    begin(1181, "auto_sin_out", "sin.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17320,8 +17556,8 @@ static void case_1167(const at::Device &dev) {
     }
 }
 
-static void case_1168(const at::Device &dev) {
-    begin(1168, "auto_sin_", "sin_");
+static void case_1182(const at::Device &dev) {
+    begin(1182, "auto_sin_", "sin_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17334,8 +17570,8 @@ static void case_1168(const at::Device &dev) {
     }
 }
 
-static void case_1169(const at::Device &dev) {
-    begin(1169, "auto_sinc", "sinc");
+static void case_1183(const at::Device &dev) {
+    begin(1183, "auto_sinc", "sinc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17347,8 +17583,8 @@ static void case_1169(const at::Device &dev) {
     }
 }
 
-static void case_1170(const at::Device &dev) {
-    begin(1170, "auto_sinc_out", "sinc.out");
+static void case_1184(const at::Device &dev) {
+    begin(1184, "auto_sinc_out", "sinc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17362,8 +17598,8 @@ static void case_1170(const at::Device &dev) {
     }
 }
 
-static void case_1171(const at::Device &dev) {
-    begin(1171, "auto_sinc_", "sinc_");
+static void case_1185(const at::Device &dev) {
+    begin(1185, "auto_sinc_", "sinc_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17376,8 +17612,8 @@ static void case_1171(const at::Device &dev) {
     }
 }
 
-static void case_1172(const at::Device &dev) {
-    begin(1172, "auto_sinh", "sinh");
+static void case_1186(const at::Device &dev) {
+    begin(1186, "auto_sinh", "sinh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17389,8 +17625,8 @@ static void case_1172(const at::Device &dev) {
     }
 }
 
-static void case_1173(const at::Device &dev) {
-    begin(1173, "auto_sinh_out", "sinh.out");
+static void case_1187(const at::Device &dev) {
+    begin(1187, "auto_sinh_out", "sinh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17404,8 +17640,8 @@ static void case_1173(const at::Device &dev) {
     }
 }
 
-static void case_1174(const at::Device &dev) {
-    begin(1174, "auto_sinh_", "sinh_");
+static void case_1188(const at::Device &dev) {
+    begin(1188, "auto_sinh_", "sinh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17418,8 +17654,8 @@ static void case_1174(const at::Device &dev) {
     }
 }
 
-static void case_1175(const at::Device &dev) {
-    begin(1175, "auto_slice_Tensor", "slice.Tensor");
+static void case_1189(const at::Device &dev) {
+    begin(1189, "auto_slice_Tensor", "slice.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17431,8 +17667,8 @@ static void case_1175(const at::Device &dev) {
     }
 }
 
-static void case_1176(const at::Device &dev) {
-    begin(1176, "auto_slice_copy_Tensor", "slice_copy.Tensor");
+static void case_1190(const at::Device &dev) {
+    begin(1190, "auto_slice_copy_Tensor", "slice_copy.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17444,8 +17680,8 @@ static void case_1176(const at::Device &dev) {
     }
 }
 
-static void case_1177(const at::Device &dev) {
-    begin(1177, "auto_slice_copy_Tensor_out", "slice_copy.Tensor_out");
+static void case_1191(const at::Device &dev) {
+    begin(1191, "auto_slice_copy_Tensor_out", "slice_copy.Tensor_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17459,8 +17695,8 @@ static void case_1177(const at::Device &dev) {
     }
 }
 
-static void case_1178(const at::Device &dev) {
-    begin(1178, "auto_slice_inverse", "slice_inverse");
+static void case_1192(const at::Device &dev) {
+    begin(1192, "auto_slice_inverse", "slice_inverse");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -17473,8 +17709,8 @@ static void case_1178(const at::Device &dev) {
     }
 }
 
-static void case_1179(const at::Device &dev) {
-    begin(1179, "auto_slice_scatter", "slice_scatter");
+static void case_1193(const at::Device &dev) {
+    begin(1193, "auto_slice_scatter", "slice_scatter");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_src};
@@ -17487,8 +17723,8 @@ static void case_1179(const at::Device &dev) {
     }
 }
 
-static void case_1180(const at::Device &dev) {
-    begin(1180, "auto_slice_scatter_out", "slice_scatter.out");
+static void case_1194(const at::Device &dev) {
+    begin(1194, "auto_slice_scatter_out", "slice_scatter.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_src = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17503,8 +17739,8 @@ static void case_1180(const at::Device &dev) {
     }
 }
 
-static void case_1181(const at::Device &dev) {
-    begin(1181, "auto_slogdet", "slogdet");
+static void case_1195(const at::Device &dev) {
+    begin(1195, "auto_slogdet", "slogdet");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17519,8 +17755,8 @@ static void case_1181(const at::Device &dev) {
     }
 }
 
-static void case_1182(const at::Device &dev) {
-    begin(1182, "auto_slogdet_out", "slogdet.out");
+static void case_1196(const at::Device &dev) {
+    begin(1196, "auto_slogdet_out", "slogdet.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_sign = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_logabsdet = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17539,8 +17775,8 @@ static void case_1182(const at::Device &dev) {
     }
 }
 
-static void case_1183(const at::Device &dev) {
-    begin(1183, "auto_smm", "smm");
+static void case_1197(const at::Device &dev) {
+    begin(1197, "auto_smm", "smm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_mat2};
@@ -17553,8 +17789,8 @@ static void case_1183(const at::Device &dev) {
     }
 }
 
-static void case_1184(const at::Device &dev) {
-    begin(1184, "auto_smooth_l1_loss", "smooth_l1_loss");
+static void case_1198(const at::Device &dev) {
+    begin(1198, "auto_smooth_l1_loss", "smooth_l1_loss");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -17567,8 +17803,8 @@ static void case_1184(const at::Device &dev) {
     }
 }
 
-static void case_1185(const at::Device &dev) {
-    begin(1185, "auto_smooth_l1_loss_out", "smooth_l1_loss.out");
+static void case_1199(const at::Device &dev) {
+    begin(1199, "auto_smooth_l1_loss_out", "smooth_l1_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17583,8 +17819,8 @@ static void case_1185(const at::Device &dev) {
     }
 }
 
-static void case_1186(const at::Device &dev) {
-    begin(1186, "auto_soft_margin_loss", "soft_margin_loss");
+static void case_1200(const at::Device &dev) {
+    begin(1200, "auto_soft_margin_loss", "soft_margin_loss");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_target};
@@ -17597,8 +17833,8 @@ static void case_1186(const at::Device &dev) {
     }
 }
 
-static void case_1187(const at::Device &dev) {
-    begin(1187, "auto_soft_margin_loss_out", "soft_margin_loss.out");
+static void case_1201(const at::Device &dev) {
+    begin(1201, "auto_soft_margin_loss_out", "soft_margin_loss.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_target = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17613,8 +17849,8 @@ static void case_1187(const at::Device &dev) {
     }
 }
 
-static void case_1188(const at::Device &dev) {
-    begin(1188, "auto_softplus", "softplus");
+static void case_1202(const at::Device &dev) {
+    begin(1202, "auto_softplus", "softplus");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17626,8 +17862,8 @@ static void case_1188(const at::Device &dev) {
     }
 }
 
-static void case_1189(const at::Device &dev) {
-    begin(1189, "auto_softplus_out", "softplus.out");
+static void case_1203(const at::Device &dev) {
+    begin(1203, "auto_softplus_out", "softplus.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17641,8 +17877,8 @@ static void case_1189(const at::Device &dev) {
     }
 }
 
-static void case_1190(const at::Device &dev) {
-    begin(1190, "auto_softplus_backward", "softplus_backward");
+static void case_1204(const at::Device &dev) {
+    begin(1204, "auto_softplus_backward", "softplus_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -17655,8 +17891,8 @@ static void case_1190(const at::Device &dev) {
     }
 }
 
-static void case_1191(const at::Device &dev) {
-    begin(1191, "auto_softplus_backward_grad_input", "softplus_backward.grad_input");
+static void case_1205(const at::Device &dev) {
+    begin(1205, "auto_softplus_backward_grad_input", "softplus_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17671,8 +17907,8 @@ static void case_1191(const at::Device &dev) {
     }
 }
 
-static void case_1192(const at::Device &dev) {
-    begin(1192, "auto_softshrink", "softshrink");
+static void case_1206(const at::Device &dev) {
+    begin(1206, "auto_softshrink", "softshrink");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17684,8 +17920,8 @@ static void case_1192(const at::Device &dev) {
     }
 }
 
-static void case_1193(const at::Device &dev) {
-    begin(1193, "auto_softshrink_out", "softshrink.out");
+static void case_1207(const at::Device &dev) {
+    begin(1207, "auto_softshrink_out", "softshrink.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17699,8 +17935,8 @@ static void case_1193(const at::Device &dev) {
     }
 }
 
-static void case_1194(const at::Device &dev) {
-    begin(1194, "auto_softshrink_backward", "softshrink_backward");
+static void case_1208(const at::Device &dev) {
+    begin(1208, "auto_softshrink_backward", "softshrink_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -17713,8 +17949,8 @@ static void case_1194(const at::Device &dev) {
     }
 }
 
-static void case_1195(const at::Device &dev) {
-    begin(1195, "auto_softshrink_backward_grad_input", "softshrink_backward.grad_input");
+static void case_1209(const at::Device &dev) {
+    begin(1209, "auto_softshrink_backward_grad_input", "softshrink_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17729,8 +17965,8 @@ static void case_1195(const at::Device &dev) {
     }
 }
 
-static void case_1196(const at::Device &dev) {
-    begin(1196, "auto_sort", "sort");
+static void case_1210(const at::Device &dev) {
+    begin(1210, "auto_sort", "sort");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17745,8 +17981,8 @@ static void case_1196(const at::Device &dev) {
     }
 }
 
-static void case_1197(const at::Device &dev) {
-    begin(1197, "auto_sort_values", "sort.values");
+static void case_1211(const at::Device &dev) {
+    begin(1211, "auto_sort_values", "sort.values");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_values = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_indices = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17765,8 +18001,8 @@ static void case_1197(const at::Device &dev) {
     }
 }
 
-static void case_1198(const at::Device &dev) {
-    begin(1198, "auto_sparse_bsc_tensor_ccol_row_value", "sparse_bsc_tensor.ccol_row_value");
+static void case_1212(const at::Device &dev) {
+    begin(1212, "auto_sparse_bsc_tensor_ccol_row_value", "sparse_bsc_tensor.ccol_row_value");
     at::Tensor a_ccol_indices = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_row_indices = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
@@ -17780,8 +18016,8 @@ static void case_1198(const at::Device &dev) {
     }
 }
 
-static void case_1199(const at::Device &dev) {
-    begin(1199, "auto_sparse_bsr_tensor_crow_col_value", "sparse_bsr_tensor.crow_col_value");
+static void case_1213(const at::Device &dev) {
+    begin(1213, "auto_sparse_bsr_tensor_crow_col_value", "sparse_bsr_tensor.crow_col_value");
     at::Tensor a_crow_indices = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_col_indices = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
@@ -17795,8 +18031,8 @@ static void case_1199(const at::Device &dev) {
     }
 }
 
-static void case_1200(const at::Device &dev) {
-    begin(1200, "auto_sparse_compressed_tensor_comp_plain_value", "sparse_compressed_tensor.comp_plain_value");
+static void case_1214(const at::Device &dev) {
+    begin(1214, "auto_sparse_compressed_tensor_comp_plain_value", "sparse_compressed_tensor.comp_plain_value");
     at::Tensor a_compressed_indices = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_plain_indices = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
@@ -17810,8 +18046,8 @@ static void case_1200(const at::Device &dev) {
     }
 }
 
-static void case_1201(const at::Device &dev) {
-    begin(1201, "auto_sparse_coo_tensor_indices", "sparse_coo_tensor.indices");
+static void case_1215(const at::Device &dev) {
+    begin(1215, "auto_sparse_coo_tensor_indices", "sparse_coo_tensor.indices");
     at::Tensor a_indices = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_values = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_indices, a_values};
@@ -17824,8 +18060,8 @@ static void case_1201(const at::Device &dev) {
     }
 }
 
-static void case_1202(const at::Device &dev) {
-    begin(1202, "auto_sparse_csc_tensor_ccol_row_value", "sparse_csc_tensor.ccol_row_value");
+static void case_1216(const at::Device &dev) {
+    begin(1216, "auto_sparse_csc_tensor_ccol_row_value", "sparse_csc_tensor.ccol_row_value");
     at::Tensor a_ccol_indices = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_row_indices = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
@@ -17839,8 +18075,8 @@ static void case_1202(const at::Device &dev) {
     }
 }
 
-static void case_1203(const at::Device &dev) {
-    begin(1203, "auto_sparse_csr_tensor_crow_col_value", "sparse_csr_tensor.crow_col_value");
+static void case_1217(const at::Device &dev) {
+    begin(1217, "auto_sparse_csr_tensor_crow_col_value", "sparse_csr_tensor.crow_col_value");
     at::Tensor a_crow_indices = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_col_indices = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_values = mk("u64", {3, 3}, 3, false, false, dev);
@@ -17854,8 +18090,8 @@ static void case_1203(const at::Device &dev) {
     }
 }
 
-static void case_1204(const at::Device &dev) {
-    begin(1204, "auto_sparse_dim", "sparse_dim");
+static void case_1218(const at::Device &dev) {
+    begin(1218, "auto_sparse_dim", "sparse_dim");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17866,8 +18102,8 @@ static void case_1204(const at::Device &dev) {
     }
 }
 
-static void case_1205(const at::Device &dev) {
-    begin(1205, "auto_sparse_mask", "sparse_mask");
+static void case_1219(const at::Device &dev) {
+    begin(1219, "auto_sparse_mask", "sparse_mask");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_mask};
@@ -17880,8 +18116,8 @@ static void case_1205(const at::Device &dev) {
     }
 }
 
-static void case_1206(const at::Device &dev) {
-    begin(1206, "auto_sparse_mask_out", "sparse_mask.out");
+static void case_1220(const at::Device &dev) {
+    begin(1220, "auto_sparse_mask_out", "sparse_mask.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mask = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -17896,8 +18132,8 @@ static void case_1206(const at::Device &dev) {
     }
 }
 
-static void case_1207(const at::Device &dev) {
-    begin(1207, "auto_sparse_sampled_addmm", "sparse_sampled_addmm");
+static void case_1221(const at::Device &dev) {
+    begin(1221, "auto_sparse_sampled_addmm", "sparse_sampled_addmm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -17911,8 +18147,8 @@ static void case_1207(const at::Device &dev) {
     }
 }
 
-static void case_1208(const at::Device &dev) {
-    begin(1208, "auto_sparse_sampled_addmm_out", "sparse_sampled_addmm.out");
+static void case_1222(const at::Device &dev) {
+    begin(1222, "auto_sparse_sampled_addmm_out", "sparse_sampled_addmm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -17928,8 +18164,8 @@ static void case_1208(const at::Device &dev) {
     }
 }
 
-static void case_1209(const at::Device &dev) {
-    begin(1209, "auto_special_airy_ai", "special_airy_ai");
+static void case_1223(const at::Device &dev) {
+    begin(1223, "auto_special_airy_ai", "special_airy_ai");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -17941,8 +18177,8 @@ static void case_1209(const at::Device &dev) {
     }
 }
 
-static void case_1210(const at::Device &dev) {
-    begin(1210, "auto_special_airy_ai_out", "special_airy_ai.out");
+static void case_1224(const at::Device &dev) {
+    begin(1224, "auto_special_airy_ai_out", "special_airy_ai.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -17956,8 +18192,8 @@ static void case_1210(const at::Device &dev) {
     }
 }
 
-static void case_1211(const at::Device &dev) {
-    begin(1211, "auto_special_bessel_j0", "special_bessel_j0");
+static void case_1225(const at::Device &dev) {
+    begin(1225, "auto_special_bessel_j0", "special_bessel_j0");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17969,8 +18205,8 @@ static void case_1211(const at::Device &dev) {
     }
 }
 
-static void case_1212(const at::Device &dev) {
-    begin(1212, "auto_special_bessel_j0_out", "special_bessel_j0.out");
+static void case_1226(const at::Device &dev) {
+    begin(1226, "auto_special_bessel_j0_out", "special_bessel_j0.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -17984,8 +18220,8 @@ static void case_1212(const at::Device &dev) {
     }
 }
 
-static void case_1213(const at::Device &dev) {
-    begin(1213, "auto_special_bessel_j1", "special_bessel_j1");
+static void case_1227(const at::Device &dev) {
+    begin(1227, "auto_special_bessel_j1", "special_bessel_j1");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -17997,8 +18233,8 @@ static void case_1213(const at::Device &dev) {
     }
 }
 
-static void case_1214(const at::Device &dev) {
-    begin(1214, "auto_special_bessel_j1_out", "special_bessel_j1.out");
+static void case_1228(const at::Device &dev) {
+    begin(1228, "auto_special_bessel_j1_out", "special_bessel_j1.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18012,8 +18248,8 @@ static void case_1214(const at::Device &dev) {
     }
 }
 
-static void case_1215(const at::Device &dev) {
-    begin(1215, "auto_special_bessel_y0", "special_bessel_y0");
+static void case_1229(const at::Device &dev) {
+    begin(1229, "auto_special_bessel_y0", "special_bessel_y0");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18025,8 +18261,8 @@ static void case_1215(const at::Device &dev) {
     }
 }
 
-static void case_1216(const at::Device &dev) {
-    begin(1216, "auto_special_bessel_y0_out", "special_bessel_y0.out");
+static void case_1230(const at::Device &dev) {
+    begin(1230, "auto_special_bessel_y0_out", "special_bessel_y0.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18040,8 +18276,8 @@ static void case_1216(const at::Device &dev) {
     }
 }
 
-static void case_1217(const at::Device &dev) {
-    begin(1217, "auto_special_bessel_y1", "special_bessel_y1");
+static void case_1231(const at::Device &dev) {
+    begin(1231, "auto_special_bessel_y1", "special_bessel_y1");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18053,8 +18289,8 @@ static void case_1217(const at::Device &dev) {
     }
 }
 
-static void case_1218(const at::Device &dev) {
-    begin(1218, "auto_special_bessel_y1_out", "special_bessel_y1.out");
+static void case_1232(const at::Device &dev) {
+    begin(1232, "auto_special_bessel_y1_out", "special_bessel_y1.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18068,8 +18304,8 @@ static void case_1218(const at::Device &dev) {
     }
 }
 
-static void case_1219(const at::Device &dev) {
-    begin(1219, "auto_special_chebyshev_polynomial_t", "special_chebyshev_polynomial_t");
+static void case_1233(const at::Device &dev) {
+    begin(1233, "auto_special_chebyshev_polynomial_t", "special_chebyshev_polynomial_t");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -18082,8 +18318,8 @@ static void case_1219(const at::Device &dev) {
     }
 }
 
-static void case_1220(const at::Device &dev) {
-    begin(1220, "auto_special_chebyshev_polynomial_t_n_scalar", "special_chebyshev_polynomial_t.n_scalar");
+static void case_1234(const at::Device &dev) {
+    begin(1234, "auto_special_chebyshev_polynomial_t_n_scalar", "special_chebyshev_polynomial_t.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -18095,8 +18331,8 @@ static void case_1220(const at::Device &dev) {
     }
 }
 
-static void case_1221(const at::Device &dev) {
-    begin(1221, "auto_special_chebyshev_polynomial_t_n_scalar_out", "special_chebyshev_polynomial_t.n_scalar_out");
+static void case_1235(const at::Device &dev) {
+    begin(1235, "auto_special_chebyshev_polynomial_t_n_scalar_out", "special_chebyshev_polynomial_t.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -18110,8 +18346,8 @@ static void case_1221(const at::Device &dev) {
     }
 }
 
-static void case_1222(const at::Device &dev) {
-    begin(1222, "auto_special_chebyshev_polynomial_t_out", "special_chebyshev_polynomial_t.out");
+static void case_1236(const at::Device &dev) {
+    begin(1236, "auto_special_chebyshev_polynomial_t_out", "special_chebyshev_polynomial_t.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -18126,8 +18362,8 @@ static void case_1222(const at::Device &dev) {
     }
 }
 
-static void case_1223(const at::Device &dev) {
-    begin(1223, "auto_special_chebyshev_polynomial_t_x_scalar", "special_chebyshev_polynomial_t.x_scalar");
+static void case_1237(const at::Device &dev) {
+    begin(1237, "auto_special_chebyshev_polynomial_t_x_scalar", "special_chebyshev_polynomial_t.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -18139,8 +18375,8 @@ static void case_1223(const at::Device &dev) {
     }
 }
 
-static void case_1224(const at::Device &dev) {
-    begin(1224, "auto_special_chebyshev_polynomial_t_x_scalar_out", "special_chebyshev_polynomial_t.x_scalar_out");
+static void case_1238(const at::Device &dev) {
+    begin(1238, "auto_special_chebyshev_polynomial_t_x_scalar_out", "special_chebyshev_polynomial_t.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -18154,8 +18390,8 @@ static void case_1224(const at::Device &dev) {
     }
 }
 
-static void case_1225(const at::Device &dev) {
-    begin(1225, "auto_special_chebyshev_polynomial_u", "special_chebyshev_polynomial_u");
+static void case_1239(const at::Device &dev) {
+    begin(1239, "auto_special_chebyshev_polynomial_u", "special_chebyshev_polynomial_u");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -18168,8 +18404,8 @@ static void case_1225(const at::Device &dev) {
     }
 }
 
-static void case_1226(const at::Device &dev) {
-    begin(1226, "auto_special_chebyshev_polynomial_u_n_scalar", "special_chebyshev_polynomial_u.n_scalar");
+static void case_1240(const at::Device &dev) {
+    begin(1240, "auto_special_chebyshev_polynomial_u_n_scalar", "special_chebyshev_polynomial_u.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -18181,8 +18417,8 @@ static void case_1226(const at::Device &dev) {
     }
 }
 
-static void case_1227(const at::Device &dev) {
-    begin(1227, "auto_special_chebyshev_polynomial_u_n_scalar_out", "special_chebyshev_polynomial_u.n_scalar_out");
+static void case_1241(const at::Device &dev) {
+    begin(1241, "auto_special_chebyshev_polynomial_u_n_scalar_out", "special_chebyshev_polynomial_u.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -18196,8 +18432,8 @@ static void case_1227(const at::Device &dev) {
     }
 }
 
-static void case_1228(const at::Device &dev) {
-    begin(1228, "auto_special_chebyshev_polynomial_u_out", "special_chebyshev_polynomial_u.out");
+static void case_1242(const at::Device &dev) {
+    begin(1242, "auto_special_chebyshev_polynomial_u_out", "special_chebyshev_polynomial_u.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -18212,8 +18448,8 @@ static void case_1228(const at::Device &dev) {
     }
 }
 
-static void case_1229(const at::Device &dev) {
-    begin(1229, "auto_special_chebyshev_polynomial_u_x_scalar", "special_chebyshev_polynomial_u.x_scalar");
+static void case_1243(const at::Device &dev) {
+    begin(1243, "auto_special_chebyshev_polynomial_u_x_scalar", "special_chebyshev_polynomial_u.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -18225,8 +18461,8 @@ static void case_1229(const at::Device &dev) {
     }
 }
 
-static void case_1230(const at::Device &dev) {
-    begin(1230, "auto_special_chebyshev_polynomial_u_x_scalar_out", "special_chebyshev_polynomial_u.x_scalar_out");
+static void case_1244(const at::Device &dev) {
+    begin(1244, "auto_special_chebyshev_polynomial_u_x_scalar_out", "special_chebyshev_polynomial_u.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -18240,8 +18476,8 @@ static void case_1230(const at::Device &dev) {
     }
 }
 
-static void case_1231(const at::Device &dev) {
-    begin(1231, "auto_special_chebyshev_polynomial_v", "special_chebyshev_polynomial_v");
+static void case_1245(const at::Device &dev) {
+    begin(1245, "auto_special_chebyshev_polynomial_v", "special_chebyshev_polynomial_v");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -18254,8 +18490,8 @@ static void case_1231(const at::Device &dev) {
     }
 }
 
-static void case_1232(const at::Device &dev) {
-    begin(1232, "auto_special_chebyshev_polynomial_v_n_scalar", "special_chebyshev_polynomial_v.n_scalar");
+static void case_1246(const at::Device &dev) {
+    begin(1246, "auto_special_chebyshev_polynomial_v_n_scalar", "special_chebyshev_polynomial_v.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -18267,8 +18503,8 @@ static void case_1232(const at::Device &dev) {
     }
 }
 
-static void case_1233(const at::Device &dev) {
-    begin(1233, "auto_special_chebyshev_polynomial_v_n_scalar_out", "special_chebyshev_polynomial_v.n_scalar_out");
+static void case_1247(const at::Device &dev) {
+    begin(1247, "auto_special_chebyshev_polynomial_v_n_scalar_out", "special_chebyshev_polynomial_v.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -18282,8 +18518,8 @@ static void case_1233(const at::Device &dev) {
     }
 }
 
-static void case_1234(const at::Device &dev) {
-    begin(1234, "auto_special_chebyshev_polynomial_v_out", "special_chebyshev_polynomial_v.out");
+static void case_1248(const at::Device &dev) {
+    begin(1248, "auto_special_chebyshev_polynomial_v_out", "special_chebyshev_polynomial_v.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -18298,8 +18534,8 @@ static void case_1234(const at::Device &dev) {
     }
 }
 
-static void case_1235(const at::Device &dev) {
-    begin(1235, "auto_special_chebyshev_polynomial_v_x_scalar", "special_chebyshev_polynomial_v.x_scalar");
+static void case_1249(const at::Device &dev) {
+    begin(1249, "auto_special_chebyshev_polynomial_v_x_scalar", "special_chebyshev_polynomial_v.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -18311,8 +18547,8 @@ static void case_1235(const at::Device &dev) {
     }
 }
 
-static void case_1236(const at::Device &dev) {
-    begin(1236, "auto_special_chebyshev_polynomial_v_x_scalar_out", "special_chebyshev_polynomial_v.x_scalar_out");
+static void case_1250(const at::Device &dev) {
+    begin(1250, "auto_special_chebyshev_polynomial_v_x_scalar_out", "special_chebyshev_polynomial_v.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -18326,8 +18562,8 @@ static void case_1236(const at::Device &dev) {
     }
 }
 
-static void case_1237(const at::Device &dev) {
-    begin(1237, "auto_special_chebyshev_polynomial_w", "special_chebyshev_polynomial_w");
+static void case_1251(const at::Device &dev) {
+    begin(1251, "auto_special_chebyshev_polynomial_w", "special_chebyshev_polynomial_w");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -18340,8 +18576,8 @@ static void case_1237(const at::Device &dev) {
     }
 }
 
-static void case_1238(const at::Device &dev) {
-    begin(1238, "auto_special_chebyshev_polynomial_w_n_scalar", "special_chebyshev_polynomial_w.n_scalar");
+static void case_1252(const at::Device &dev) {
+    begin(1252, "auto_special_chebyshev_polynomial_w_n_scalar", "special_chebyshev_polynomial_w.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -18353,8 +18589,8 @@ static void case_1238(const at::Device &dev) {
     }
 }
 
-static void case_1239(const at::Device &dev) {
-    begin(1239, "auto_special_chebyshev_polynomial_w_n_scalar_out", "special_chebyshev_polynomial_w.n_scalar_out");
+static void case_1253(const at::Device &dev) {
+    begin(1253, "auto_special_chebyshev_polynomial_w_n_scalar_out", "special_chebyshev_polynomial_w.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -18368,8 +18604,8 @@ static void case_1239(const at::Device &dev) {
     }
 }
 
-static void case_1240(const at::Device &dev) {
-    begin(1240, "auto_special_chebyshev_polynomial_w_out", "special_chebyshev_polynomial_w.out");
+static void case_1254(const at::Device &dev) {
+    begin(1254, "auto_special_chebyshev_polynomial_w_out", "special_chebyshev_polynomial_w.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -18384,8 +18620,8 @@ static void case_1240(const at::Device &dev) {
     }
 }
 
-static void case_1241(const at::Device &dev) {
-    begin(1241, "auto_special_chebyshev_polynomial_w_x_scalar", "special_chebyshev_polynomial_w.x_scalar");
+static void case_1255(const at::Device &dev) {
+    begin(1255, "auto_special_chebyshev_polynomial_w_x_scalar", "special_chebyshev_polynomial_w.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -18397,8 +18633,8 @@ static void case_1241(const at::Device &dev) {
     }
 }
 
-static void case_1242(const at::Device &dev) {
-    begin(1242, "auto_special_chebyshev_polynomial_w_x_scalar_out", "special_chebyshev_polynomial_w.x_scalar_out");
+static void case_1256(const at::Device &dev) {
+    begin(1256, "auto_special_chebyshev_polynomial_w_x_scalar_out", "special_chebyshev_polynomial_w.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -18412,8 +18648,8 @@ static void case_1242(const at::Device &dev) {
     }
 }
 
-static void case_1243(const at::Device &dev) {
-    begin(1243, "auto_special_digamma", "special_digamma");
+static void case_1257(const at::Device &dev) {
+    begin(1257, "auto_special_digamma", "special_digamma");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18425,8 +18661,8 @@ static void case_1243(const at::Device &dev) {
     }
 }
 
-static void case_1244(const at::Device &dev) {
-    begin(1244, "auto_special_digamma_out", "special_digamma.out");
+static void case_1258(const at::Device &dev) {
+    begin(1258, "auto_special_digamma_out", "special_digamma.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18440,8 +18676,8 @@ static void case_1244(const at::Device &dev) {
     }
 }
 
-static void case_1245(const at::Device &dev) {
-    begin(1245, "auto_special_entr", "special_entr");
+static void case_1259(const at::Device &dev) {
+    begin(1259, "auto_special_entr", "special_entr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18453,8 +18689,8 @@ static void case_1245(const at::Device &dev) {
     }
 }
 
-static void case_1246(const at::Device &dev) {
-    begin(1246, "auto_special_entr_out", "special_entr.out");
+static void case_1260(const at::Device &dev) {
+    begin(1260, "auto_special_entr_out", "special_entr.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18468,8 +18704,8 @@ static void case_1246(const at::Device &dev) {
     }
 }
 
-static void case_1247(const at::Device &dev) {
-    begin(1247, "auto_special_erf", "special_erf");
+static void case_1261(const at::Device &dev) {
+    begin(1261, "auto_special_erf", "special_erf");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18481,8 +18717,8 @@ static void case_1247(const at::Device &dev) {
     }
 }
 
-static void case_1248(const at::Device &dev) {
-    begin(1248, "auto_special_erf_out", "special_erf.out");
+static void case_1262(const at::Device &dev) {
+    begin(1262, "auto_special_erf_out", "special_erf.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18496,8 +18732,8 @@ static void case_1248(const at::Device &dev) {
     }
 }
 
-static void case_1249(const at::Device &dev) {
-    begin(1249, "auto_special_erfc", "special_erfc");
+static void case_1263(const at::Device &dev) {
+    begin(1263, "auto_special_erfc", "special_erfc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18509,8 +18745,8 @@ static void case_1249(const at::Device &dev) {
     }
 }
 
-static void case_1250(const at::Device &dev) {
-    begin(1250, "auto_special_erfc_out", "special_erfc.out");
+static void case_1264(const at::Device &dev) {
+    begin(1264, "auto_special_erfc_out", "special_erfc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18524,8 +18760,8 @@ static void case_1250(const at::Device &dev) {
     }
 }
 
-static void case_1251(const at::Device &dev) {
-    begin(1251, "auto_special_erfcx", "special_erfcx");
+static void case_1265(const at::Device &dev) {
+    begin(1265, "auto_special_erfcx", "special_erfcx");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18537,8 +18773,8 @@ static void case_1251(const at::Device &dev) {
     }
 }
 
-static void case_1252(const at::Device &dev) {
-    begin(1252, "auto_special_erfcx_out", "special_erfcx.out");
+static void case_1266(const at::Device &dev) {
+    begin(1266, "auto_special_erfcx_out", "special_erfcx.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18552,8 +18788,8 @@ static void case_1252(const at::Device &dev) {
     }
 }
 
-static void case_1253(const at::Device &dev) {
-    begin(1253, "auto_special_erfinv", "special_erfinv");
+static void case_1267(const at::Device &dev) {
+    begin(1267, "auto_special_erfinv", "special_erfinv");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18565,8 +18801,8 @@ static void case_1253(const at::Device &dev) {
     }
 }
 
-static void case_1254(const at::Device &dev) {
-    begin(1254, "auto_special_erfinv_out", "special_erfinv.out");
+static void case_1268(const at::Device &dev) {
+    begin(1268, "auto_special_erfinv_out", "special_erfinv.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18580,8 +18816,8 @@ static void case_1254(const at::Device &dev) {
     }
 }
 
-static void case_1255(const at::Device &dev) {
-    begin(1255, "auto_special_exp2", "special_exp2");
+static void case_1269(const at::Device &dev) {
+    begin(1269, "auto_special_exp2", "special_exp2");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18593,8 +18829,8 @@ static void case_1255(const at::Device &dev) {
     }
 }
 
-static void case_1256(const at::Device &dev) {
-    begin(1256, "auto_special_exp2_out", "special_exp2.out");
+static void case_1270(const at::Device &dev) {
+    begin(1270, "auto_special_exp2_out", "special_exp2.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18608,8 +18844,8 @@ static void case_1256(const at::Device &dev) {
     }
 }
 
-static void case_1257(const at::Device &dev) {
-    begin(1257, "auto_special_expit", "special_expit");
+static void case_1271(const at::Device &dev) {
+    begin(1271, "auto_special_expit", "special_expit");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18621,8 +18857,8 @@ static void case_1257(const at::Device &dev) {
     }
 }
 
-static void case_1258(const at::Device &dev) {
-    begin(1258, "auto_special_expit_out", "special_expit.out");
+static void case_1272(const at::Device &dev) {
+    begin(1272, "auto_special_expit_out", "special_expit.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18636,8 +18872,8 @@ static void case_1258(const at::Device &dev) {
     }
 }
 
-static void case_1259(const at::Device &dev) {
-    begin(1259, "auto_special_expm1", "special_expm1");
+static void case_1273(const at::Device &dev) {
+    begin(1273, "auto_special_expm1", "special_expm1");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18649,8 +18885,8 @@ static void case_1259(const at::Device &dev) {
     }
 }
 
-static void case_1260(const at::Device &dev) {
-    begin(1260, "auto_special_expm1_out", "special_expm1.out");
+static void case_1274(const at::Device &dev) {
+    begin(1274, "auto_special_expm1_out", "special_expm1.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18664,8 +18900,8 @@ static void case_1260(const at::Device &dev) {
     }
 }
 
-static void case_1261(const at::Device &dev) {
-    begin(1261, "auto_special_gammainc", "special_gammainc");
+static void case_1275(const at::Device &dev) {
+    begin(1275, "auto_special_gammainc", "special_gammainc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -18678,8 +18914,8 @@ static void case_1261(const at::Device &dev) {
     }
 }
 
-static void case_1262(const at::Device &dev) {
-    begin(1262, "auto_special_gammainc_out", "special_gammainc.out");
+static void case_1276(const at::Device &dev) {
+    begin(1276, "auto_special_gammainc_out", "special_gammainc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -18694,8 +18930,8 @@ static void case_1262(const at::Device &dev) {
     }
 }
 
-static void case_1263(const at::Device &dev) {
-    begin(1263, "auto_special_gammaincc", "special_gammaincc");
+static void case_1277(const at::Device &dev) {
+    begin(1277, "auto_special_gammaincc", "special_gammaincc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -18708,8 +18944,8 @@ static void case_1263(const at::Device &dev) {
     }
 }
 
-static void case_1264(const at::Device &dev) {
-    begin(1264, "auto_special_gammaincc_out", "special_gammaincc.out");
+static void case_1278(const at::Device &dev) {
+    begin(1278, "auto_special_gammaincc_out", "special_gammaincc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -18724,8 +18960,8 @@ static void case_1264(const at::Device &dev) {
     }
 }
 
-static void case_1265(const at::Device &dev) {
-    begin(1265, "auto_special_gammaln", "special_gammaln");
+static void case_1279(const at::Device &dev) {
+    begin(1279, "auto_special_gammaln", "special_gammaln");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18737,8 +18973,8 @@ static void case_1265(const at::Device &dev) {
     }
 }
 
-static void case_1266(const at::Device &dev) {
-    begin(1266, "auto_special_gammaln_out", "special_gammaln.out");
+static void case_1280(const at::Device &dev) {
+    begin(1280, "auto_special_gammaln_out", "special_gammaln.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18752,8 +18988,8 @@ static void case_1266(const at::Device &dev) {
     }
 }
 
-static void case_1267(const at::Device &dev) {
-    begin(1267, "auto_special_hermite_polynomial_h", "special_hermite_polynomial_h");
+static void case_1281(const at::Device &dev) {
+    begin(1281, "auto_special_hermite_polynomial_h", "special_hermite_polynomial_h");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -18766,8 +19002,8 @@ static void case_1267(const at::Device &dev) {
     }
 }
 
-static void case_1268(const at::Device &dev) {
-    begin(1268, "auto_special_hermite_polynomial_h_n_scalar", "special_hermite_polynomial_h.n_scalar");
+static void case_1282(const at::Device &dev) {
+    begin(1282, "auto_special_hermite_polynomial_h_n_scalar", "special_hermite_polynomial_h.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -18779,8 +19015,8 @@ static void case_1268(const at::Device &dev) {
     }
 }
 
-static void case_1269(const at::Device &dev) {
-    begin(1269, "auto_special_hermite_polynomial_h_n_scalar_out", "special_hermite_polynomial_h.n_scalar_out");
+static void case_1283(const at::Device &dev) {
+    begin(1283, "auto_special_hermite_polynomial_h_n_scalar_out", "special_hermite_polynomial_h.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -18794,8 +19030,8 @@ static void case_1269(const at::Device &dev) {
     }
 }
 
-static void case_1270(const at::Device &dev) {
-    begin(1270, "auto_special_hermite_polynomial_h_out", "special_hermite_polynomial_h.out");
+static void case_1284(const at::Device &dev) {
+    begin(1284, "auto_special_hermite_polynomial_h_out", "special_hermite_polynomial_h.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -18810,8 +19046,8 @@ static void case_1270(const at::Device &dev) {
     }
 }
 
-static void case_1271(const at::Device &dev) {
-    begin(1271, "auto_special_hermite_polynomial_h_x_scalar", "special_hermite_polynomial_h.x_scalar");
+static void case_1285(const at::Device &dev) {
+    begin(1285, "auto_special_hermite_polynomial_h_x_scalar", "special_hermite_polynomial_h.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -18823,8 +19059,8 @@ static void case_1271(const at::Device &dev) {
     }
 }
 
-static void case_1272(const at::Device &dev) {
-    begin(1272, "auto_special_hermite_polynomial_h_x_scalar_out", "special_hermite_polynomial_h.x_scalar_out");
+static void case_1286(const at::Device &dev) {
+    begin(1286, "auto_special_hermite_polynomial_h_x_scalar_out", "special_hermite_polynomial_h.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -18838,8 +19074,8 @@ static void case_1272(const at::Device &dev) {
     }
 }
 
-static void case_1273(const at::Device &dev) {
-    begin(1273, "auto_special_hermite_polynomial_he", "special_hermite_polynomial_he");
+static void case_1287(const at::Device &dev) {
+    begin(1287, "auto_special_hermite_polynomial_he", "special_hermite_polynomial_he");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -18852,8 +19088,8 @@ static void case_1273(const at::Device &dev) {
     }
 }
 
-static void case_1274(const at::Device &dev) {
-    begin(1274, "auto_special_hermite_polynomial_he_n_scalar", "special_hermite_polynomial_he.n_scalar");
+static void case_1288(const at::Device &dev) {
+    begin(1288, "auto_special_hermite_polynomial_he_n_scalar", "special_hermite_polynomial_he.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -18865,8 +19101,8 @@ static void case_1274(const at::Device &dev) {
     }
 }
 
-static void case_1275(const at::Device &dev) {
-    begin(1275, "auto_special_hermite_polynomial_he_n_scalar_out", "special_hermite_polynomial_he.n_scalar_out");
+static void case_1289(const at::Device &dev) {
+    begin(1289, "auto_special_hermite_polynomial_he_n_scalar_out", "special_hermite_polynomial_he.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -18880,8 +19116,8 @@ static void case_1275(const at::Device &dev) {
     }
 }
 
-static void case_1276(const at::Device &dev) {
-    begin(1276, "auto_special_hermite_polynomial_he_out", "special_hermite_polynomial_he.out");
+static void case_1290(const at::Device &dev) {
+    begin(1290, "auto_special_hermite_polynomial_he_out", "special_hermite_polynomial_he.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -18896,8 +19132,8 @@ static void case_1276(const at::Device &dev) {
     }
 }
 
-static void case_1277(const at::Device &dev) {
-    begin(1277, "auto_special_hermite_polynomial_he_x_scalar", "special_hermite_polynomial_he.x_scalar");
+static void case_1291(const at::Device &dev) {
+    begin(1291, "auto_special_hermite_polynomial_he_x_scalar", "special_hermite_polynomial_he.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -18909,8 +19145,8 @@ static void case_1277(const at::Device &dev) {
     }
 }
 
-static void case_1278(const at::Device &dev) {
-    begin(1278, "auto_special_hermite_polynomial_he_x_scalar_out", "special_hermite_polynomial_he.x_scalar_out");
+static void case_1292(const at::Device &dev) {
+    begin(1292, "auto_special_hermite_polynomial_he_x_scalar_out", "special_hermite_polynomial_he.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -18924,8 +19160,8 @@ static void case_1278(const at::Device &dev) {
     }
 }
 
-static void case_1279(const at::Device &dev) {
-    begin(1279, "auto_special_i0", "special_i0");
+static void case_1293(const at::Device &dev) {
+    begin(1293, "auto_special_i0", "special_i0");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18937,8 +19173,8 @@ static void case_1279(const at::Device &dev) {
     }
 }
 
-static void case_1280(const at::Device &dev) {
-    begin(1280, "auto_special_i0_out", "special_i0.out");
+static void case_1294(const at::Device &dev) {
+    begin(1294, "auto_special_i0_out", "special_i0.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18952,8 +19188,8 @@ static void case_1280(const at::Device &dev) {
     }
 }
 
-static void case_1281(const at::Device &dev) {
-    begin(1281, "auto_special_i0e", "special_i0e");
+static void case_1295(const at::Device &dev) {
+    begin(1295, "auto_special_i0e", "special_i0e");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18965,8 +19201,8 @@ static void case_1281(const at::Device &dev) {
     }
 }
 
-static void case_1282(const at::Device &dev) {
-    begin(1282, "auto_special_i0e_out", "special_i0e.out");
+static void case_1296(const at::Device &dev) {
+    begin(1296, "auto_special_i0e_out", "special_i0e.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -18980,8 +19216,8 @@ static void case_1282(const at::Device &dev) {
     }
 }
 
-static void case_1283(const at::Device &dev) {
-    begin(1283, "auto_special_i1", "special_i1");
+static void case_1297(const at::Device &dev) {
+    begin(1297, "auto_special_i1", "special_i1");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -18993,8 +19229,8 @@ static void case_1283(const at::Device &dev) {
     }
 }
 
-static void case_1284(const at::Device &dev) {
-    begin(1284, "auto_special_i1_out", "special_i1.out");
+static void case_1298(const at::Device &dev) {
+    begin(1298, "auto_special_i1_out", "special_i1.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19008,8 +19244,8 @@ static void case_1284(const at::Device &dev) {
     }
 }
 
-static void case_1285(const at::Device &dev) {
-    begin(1285, "auto_special_i1e", "special_i1e");
+static void case_1299(const at::Device &dev) {
+    begin(1299, "auto_special_i1e", "special_i1e");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19021,8 +19257,8 @@ static void case_1285(const at::Device &dev) {
     }
 }
 
-static void case_1286(const at::Device &dev) {
-    begin(1286, "auto_special_i1e_out", "special_i1e.out");
+static void case_1300(const at::Device &dev) {
+    begin(1300, "auto_special_i1e_out", "special_i1e.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19036,8 +19272,8 @@ static void case_1286(const at::Device &dev) {
     }
 }
 
-static void case_1287(const at::Device &dev) {
-    begin(1287, "auto_special_laguerre_polynomial_l", "special_laguerre_polynomial_l");
+static void case_1301(const at::Device &dev) {
+    begin(1301, "auto_special_laguerre_polynomial_l", "special_laguerre_polynomial_l");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -19050,8 +19286,8 @@ static void case_1287(const at::Device &dev) {
     }
 }
 
-static void case_1288(const at::Device &dev) {
-    begin(1288, "auto_special_laguerre_polynomial_l_n_scalar", "special_laguerre_polynomial_l.n_scalar");
+static void case_1302(const at::Device &dev) {
+    begin(1302, "auto_special_laguerre_polynomial_l_n_scalar", "special_laguerre_polynomial_l.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -19063,8 +19299,8 @@ static void case_1288(const at::Device &dev) {
     }
 }
 
-static void case_1289(const at::Device &dev) {
-    begin(1289, "auto_special_laguerre_polynomial_l_n_scalar_out", "special_laguerre_polynomial_l.n_scalar_out");
+static void case_1303(const at::Device &dev) {
+    begin(1303, "auto_special_laguerre_polynomial_l_n_scalar_out", "special_laguerre_polynomial_l.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -19078,8 +19314,8 @@ static void case_1289(const at::Device &dev) {
     }
 }
 
-static void case_1290(const at::Device &dev) {
-    begin(1290, "auto_special_laguerre_polynomial_l_out", "special_laguerre_polynomial_l.out");
+static void case_1304(const at::Device &dev) {
+    begin(1304, "auto_special_laguerre_polynomial_l_out", "special_laguerre_polynomial_l.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -19094,8 +19330,8 @@ static void case_1290(const at::Device &dev) {
     }
 }
 
-static void case_1291(const at::Device &dev) {
-    begin(1291, "auto_special_laguerre_polynomial_l_x_scalar", "special_laguerre_polynomial_l.x_scalar");
+static void case_1305(const at::Device &dev) {
+    begin(1305, "auto_special_laguerre_polynomial_l_x_scalar", "special_laguerre_polynomial_l.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -19107,8 +19343,8 @@ static void case_1291(const at::Device &dev) {
     }
 }
 
-static void case_1292(const at::Device &dev) {
-    begin(1292, "auto_special_laguerre_polynomial_l_x_scalar_out", "special_laguerre_polynomial_l.x_scalar_out");
+static void case_1306(const at::Device &dev) {
+    begin(1306, "auto_special_laguerre_polynomial_l_x_scalar_out", "special_laguerre_polynomial_l.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -19122,8 +19358,8 @@ static void case_1292(const at::Device &dev) {
     }
 }
 
-static void case_1293(const at::Device &dev) {
-    begin(1293, "auto_special_legendre_polynomial_p", "special_legendre_polynomial_p");
+static void case_1307(const at::Device &dev) {
+    begin(1307, "auto_special_legendre_polynomial_p", "special_legendre_polynomial_p");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -19136,8 +19372,8 @@ static void case_1293(const at::Device &dev) {
     }
 }
 
-static void case_1294(const at::Device &dev) {
-    begin(1294, "auto_special_legendre_polynomial_p_n_scalar", "special_legendre_polynomial_p.n_scalar");
+static void case_1308(const at::Device &dev) {
+    begin(1308, "auto_special_legendre_polynomial_p_n_scalar", "special_legendre_polynomial_p.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -19149,8 +19385,8 @@ static void case_1294(const at::Device &dev) {
     }
 }
 
-static void case_1295(const at::Device &dev) {
-    begin(1295, "auto_special_legendre_polynomial_p_n_scalar_out", "special_legendre_polynomial_p.n_scalar_out");
+static void case_1309(const at::Device &dev) {
+    begin(1309, "auto_special_legendre_polynomial_p_n_scalar_out", "special_legendre_polynomial_p.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -19164,8 +19400,8 @@ static void case_1295(const at::Device &dev) {
     }
 }
 
-static void case_1296(const at::Device &dev) {
-    begin(1296, "auto_special_legendre_polynomial_p_out", "special_legendre_polynomial_p.out");
+static void case_1310(const at::Device &dev) {
+    begin(1310, "auto_special_legendre_polynomial_p_out", "special_legendre_polynomial_p.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -19180,8 +19416,8 @@ static void case_1296(const at::Device &dev) {
     }
 }
 
-static void case_1297(const at::Device &dev) {
-    begin(1297, "auto_special_legendre_polynomial_p_x_scalar", "special_legendre_polynomial_p.x_scalar");
+static void case_1311(const at::Device &dev) {
+    begin(1311, "auto_special_legendre_polynomial_p_x_scalar", "special_legendre_polynomial_p.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -19193,8 +19429,8 @@ static void case_1297(const at::Device &dev) {
     }
 }
 
-static void case_1298(const at::Device &dev) {
-    begin(1298, "auto_special_legendre_polynomial_p_x_scalar_out", "special_legendre_polynomial_p.x_scalar_out");
+static void case_1312(const at::Device &dev) {
+    begin(1312, "auto_special_legendre_polynomial_p_x_scalar_out", "special_legendre_polynomial_p.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -19208,8 +19444,8 @@ static void case_1298(const at::Device &dev) {
     }
 }
 
-static void case_1299(const at::Device &dev) {
-    begin(1299, "auto_special_log1p", "special_log1p");
+static void case_1313(const at::Device &dev) {
+    begin(1313, "auto_special_log1p", "special_log1p");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19221,8 +19457,8 @@ static void case_1299(const at::Device &dev) {
     }
 }
 
-static void case_1300(const at::Device &dev) {
-    begin(1300, "auto_special_log1p_out", "special_log1p.out");
+static void case_1314(const at::Device &dev) {
+    begin(1314, "auto_special_log1p_out", "special_log1p.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19236,8 +19472,8 @@ static void case_1300(const at::Device &dev) {
     }
 }
 
-static void case_1301(const at::Device &dev) {
-    begin(1301, "auto_special_log_ndtr", "special_log_ndtr");
+static void case_1315(const at::Device &dev) {
+    begin(1315, "auto_special_log_ndtr", "special_log_ndtr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19249,8 +19485,8 @@ static void case_1301(const at::Device &dev) {
     }
 }
 
-static void case_1302(const at::Device &dev) {
-    begin(1302, "auto_special_log_ndtr_out", "special_log_ndtr.out");
+static void case_1316(const at::Device &dev) {
+    begin(1316, "auto_special_log_ndtr_out", "special_log_ndtr.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19264,8 +19500,8 @@ static void case_1302(const at::Device &dev) {
     }
 }
 
-static void case_1303(const at::Device &dev) {
-    begin(1303, "auto_special_logit", "special_logit");
+static void case_1317(const at::Device &dev) {
+    begin(1317, "auto_special_logit", "special_logit");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19277,8 +19513,8 @@ static void case_1303(const at::Device &dev) {
     }
 }
 
-static void case_1304(const at::Device &dev) {
-    begin(1304, "auto_special_logit_out", "special_logit.out");
+static void case_1318(const at::Device &dev) {
+    begin(1318, "auto_special_logit_out", "special_logit.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19292,8 +19528,8 @@ static void case_1304(const at::Device &dev) {
     }
 }
 
-static void case_1305(const at::Device &dev) {
-    begin(1305, "auto_special_modified_bessel_i0", "special_modified_bessel_i0");
+static void case_1319(const at::Device &dev) {
+    begin(1319, "auto_special_modified_bessel_i0", "special_modified_bessel_i0");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19305,8 +19541,8 @@ static void case_1305(const at::Device &dev) {
     }
 }
 
-static void case_1306(const at::Device &dev) {
-    begin(1306, "auto_special_modified_bessel_i0_out", "special_modified_bessel_i0.out");
+static void case_1320(const at::Device &dev) {
+    begin(1320, "auto_special_modified_bessel_i0_out", "special_modified_bessel_i0.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19320,8 +19556,8 @@ static void case_1306(const at::Device &dev) {
     }
 }
 
-static void case_1307(const at::Device &dev) {
-    begin(1307, "auto_special_modified_bessel_i1", "special_modified_bessel_i1");
+static void case_1321(const at::Device &dev) {
+    begin(1321, "auto_special_modified_bessel_i1", "special_modified_bessel_i1");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19333,8 +19569,8 @@ static void case_1307(const at::Device &dev) {
     }
 }
 
-static void case_1308(const at::Device &dev) {
-    begin(1308, "auto_special_modified_bessel_i1_out", "special_modified_bessel_i1.out");
+static void case_1322(const at::Device &dev) {
+    begin(1322, "auto_special_modified_bessel_i1_out", "special_modified_bessel_i1.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19348,8 +19584,8 @@ static void case_1308(const at::Device &dev) {
     }
 }
 
-static void case_1309(const at::Device &dev) {
-    begin(1309, "auto_special_modified_bessel_k0", "special_modified_bessel_k0");
+static void case_1323(const at::Device &dev) {
+    begin(1323, "auto_special_modified_bessel_k0", "special_modified_bessel_k0");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19361,8 +19597,8 @@ static void case_1309(const at::Device &dev) {
     }
 }
 
-static void case_1310(const at::Device &dev) {
-    begin(1310, "auto_special_modified_bessel_k0_out", "special_modified_bessel_k0.out");
+static void case_1324(const at::Device &dev) {
+    begin(1324, "auto_special_modified_bessel_k0_out", "special_modified_bessel_k0.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19376,8 +19612,8 @@ static void case_1310(const at::Device &dev) {
     }
 }
 
-static void case_1311(const at::Device &dev) {
-    begin(1311, "auto_special_modified_bessel_k1", "special_modified_bessel_k1");
+static void case_1325(const at::Device &dev) {
+    begin(1325, "auto_special_modified_bessel_k1", "special_modified_bessel_k1");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19389,8 +19625,8 @@ static void case_1311(const at::Device &dev) {
     }
 }
 
-static void case_1312(const at::Device &dev) {
-    begin(1312, "auto_special_modified_bessel_k1_out", "special_modified_bessel_k1.out");
+static void case_1326(const at::Device &dev) {
+    begin(1326, "auto_special_modified_bessel_k1_out", "special_modified_bessel_k1.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19404,8 +19640,8 @@ static void case_1312(const at::Device &dev) {
     }
 }
 
-static void case_1313(const at::Device &dev) {
-    begin(1313, "auto_special_ndtr", "special_ndtr");
+static void case_1327(const at::Device &dev) {
+    begin(1327, "auto_special_ndtr", "special_ndtr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19417,8 +19653,8 @@ static void case_1313(const at::Device &dev) {
     }
 }
 
-static void case_1314(const at::Device &dev) {
-    begin(1314, "auto_special_ndtr_out", "special_ndtr.out");
+static void case_1328(const at::Device &dev) {
+    begin(1328, "auto_special_ndtr_out", "special_ndtr.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19432,8 +19668,8 @@ static void case_1314(const at::Device &dev) {
     }
 }
 
-static void case_1315(const at::Device &dev) {
-    begin(1315, "auto_special_ndtri", "special_ndtri");
+static void case_1329(const at::Device &dev) {
+    begin(1329, "auto_special_ndtri", "special_ndtri");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19445,8 +19681,8 @@ static void case_1315(const at::Device &dev) {
     }
 }
 
-static void case_1316(const at::Device &dev) {
-    begin(1316, "auto_special_ndtri_out", "special_ndtri.out");
+static void case_1330(const at::Device &dev) {
+    begin(1330, "auto_special_ndtri_out", "special_ndtri.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19460,8 +19696,8 @@ static void case_1316(const at::Device &dev) {
     }
 }
 
-static void case_1317(const at::Device &dev) {
-    begin(1317, "auto_special_psi", "special_psi");
+static void case_1331(const at::Device &dev) {
+    begin(1331, "auto_special_psi", "special_psi");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19473,8 +19709,8 @@ static void case_1317(const at::Device &dev) {
     }
 }
 
-static void case_1318(const at::Device &dev) {
-    begin(1318, "auto_special_psi_out", "special_psi.out");
+static void case_1332(const at::Device &dev) {
+    begin(1332, "auto_special_psi_out", "special_psi.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19488,8 +19724,8 @@ static void case_1318(const at::Device &dev) {
     }
 }
 
-static void case_1319(const at::Device &dev) {
-    begin(1319, "auto_special_round", "special_round");
+static void case_1333(const at::Device &dev) {
+    begin(1333, "auto_special_round", "special_round");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19501,8 +19737,8 @@ static void case_1319(const at::Device &dev) {
     }
 }
 
-static void case_1320(const at::Device &dev) {
-    begin(1320, "auto_special_round_out", "special_round.out");
+static void case_1334(const at::Device &dev) {
+    begin(1334, "auto_special_round_out", "special_round.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19516,8 +19752,8 @@ static void case_1320(const at::Device &dev) {
     }
 }
 
-static void case_1321(const at::Device &dev) {
-    begin(1321, "auto_special_scaled_modified_bessel_k0", "special_scaled_modified_bessel_k0");
+static void case_1335(const at::Device &dev) {
+    begin(1335, "auto_special_scaled_modified_bessel_k0", "special_scaled_modified_bessel_k0");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -19529,8 +19765,8 @@ static void case_1321(const at::Device &dev) {
     }
 }
 
-static void case_1322(const at::Device &dev) {
-    begin(1322, "auto_special_scaled_modified_bessel_k0_out", "special_scaled_modified_bessel_k0.out");
+static void case_1336(const at::Device &dev) {
+    begin(1336, "auto_special_scaled_modified_bessel_k0_out", "special_scaled_modified_bessel_k0.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -19544,8 +19780,8 @@ static void case_1322(const at::Device &dev) {
     }
 }
 
-static void case_1323(const at::Device &dev) {
-    begin(1323, "auto_special_scaled_modified_bessel_k1", "special_scaled_modified_bessel_k1");
+static void case_1337(const at::Device &dev) {
+    begin(1337, "auto_special_scaled_modified_bessel_k1", "special_scaled_modified_bessel_k1");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -19557,8 +19793,8 @@ static void case_1323(const at::Device &dev) {
     }
 }
 
-static void case_1324(const at::Device &dev) {
-    begin(1324, "auto_special_scaled_modified_bessel_k1_out", "special_scaled_modified_bessel_k1.out");
+static void case_1338(const at::Device &dev) {
+    begin(1338, "auto_special_scaled_modified_bessel_k1_out", "special_scaled_modified_bessel_k1.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -19572,8 +19808,8 @@ static void case_1324(const at::Device &dev) {
     }
 }
 
-static void case_1325(const at::Device &dev) {
-    begin(1325, "auto_special_shifted_chebyshev_polynomial_t", "special_shifted_chebyshev_polynomial_t");
+static void case_1339(const at::Device &dev) {
+    begin(1339, "auto_special_shifted_chebyshev_polynomial_t", "special_shifted_chebyshev_polynomial_t");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -19586,8 +19822,8 @@ static void case_1325(const at::Device &dev) {
     }
 }
 
-static void case_1326(const at::Device &dev) {
-    begin(1326, "auto_special_shifted_chebyshev_polynomial_t_n_scalar", "special_shifted_chebyshev_polynomial_t.n_scalar");
+static void case_1340(const at::Device &dev) {
+    begin(1340, "auto_special_shifted_chebyshev_polynomial_t_n_scalar", "special_shifted_chebyshev_polynomial_t.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -19599,8 +19835,8 @@ static void case_1326(const at::Device &dev) {
     }
 }
 
-static void case_1327(const at::Device &dev) {
-    begin(1327, "auto_special_shifted_chebyshev_polynomial_t_n_scalar_out", "special_shifted_chebyshev_polynomial_t.n_scalar_out");
+static void case_1341(const at::Device &dev) {
+    begin(1341, "auto_special_shifted_chebyshev_polynomial_t_n_scalar_out", "special_shifted_chebyshev_polynomial_t.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -19614,8 +19850,8 @@ static void case_1327(const at::Device &dev) {
     }
 }
 
-static void case_1328(const at::Device &dev) {
-    begin(1328, "auto_special_shifted_chebyshev_polynomial_t_out", "special_shifted_chebyshev_polynomial_t.out");
+static void case_1342(const at::Device &dev) {
+    begin(1342, "auto_special_shifted_chebyshev_polynomial_t_out", "special_shifted_chebyshev_polynomial_t.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -19630,8 +19866,8 @@ static void case_1328(const at::Device &dev) {
     }
 }
 
-static void case_1329(const at::Device &dev) {
-    begin(1329, "auto_special_shifted_chebyshev_polynomial_t_x_scalar", "special_shifted_chebyshev_polynomial_t.x_scalar");
+static void case_1343(const at::Device &dev) {
+    begin(1343, "auto_special_shifted_chebyshev_polynomial_t_x_scalar", "special_shifted_chebyshev_polynomial_t.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -19643,8 +19879,8 @@ static void case_1329(const at::Device &dev) {
     }
 }
 
-static void case_1330(const at::Device &dev) {
-    begin(1330, "auto_special_shifted_chebyshev_polynomial_t_x_scalar_out", "special_shifted_chebyshev_polynomial_t.x_scalar_out");
+static void case_1344(const at::Device &dev) {
+    begin(1344, "auto_special_shifted_chebyshev_polynomial_t_x_scalar_out", "special_shifted_chebyshev_polynomial_t.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -19658,8 +19894,8 @@ static void case_1330(const at::Device &dev) {
     }
 }
 
-static void case_1331(const at::Device &dev) {
-    begin(1331, "auto_special_shifted_chebyshev_polynomial_u", "special_shifted_chebyshev_polynomial_u");
+static void case_1345(const at::Device &dev) {
+    begin(1345, "auto_special_shifted_chebyshev_polynomial_u", "special_shifted_chebyshev_polynomial_u");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -19672,8 +19908,8 @@ static void case_1331(const at::Device &dev) {
     }
 }
 
-static void case_1332(const at::Device &dev) {
-    begin(1332, "auto_special_shifted_chebyshev_polynomial_u_n_scalar", "special_shifted_chebyshev_polynomial_u.n_scalar");
+static void case_1346(const at::Device &dev) {
+    begin(1346, "auto_special_shifted_chebyshev_polynomial_u_n_scalar", "special_shifted_chebyshev_polynomial_u.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -19685,8 +19921,8 @@ static void case_1332(const at::Device &dev) {
     }
 }
 
-static void case_1333(const at::Device &dev) {
-    begin(1333, "auto_special_shifted_chebyshev_polynomial_u_n_scalar_out", "special_shifted_chebyshev_polynomial_u.n_scalar_out");
+static void case_1347(const at::Device &dev) {
+    begin(1347, "auto_special_shifted_chebyshev_polynomial_u_n_scalar_out", "special_shifted_chebyshev_polynomial_u.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -19700,8 +19936,8 @@ static void case_1333(const at::Device &dev) {
     }
 }
 
-static void case_1334(const at::Device &dev) {
-    begin(1334, "auto_special_shifted_chebyshev_polynomial_u_out", "special_shifted_chebyshev_polynomial_u.out");
+static void case_1348(const at::Device &dev) {
+    begin(1348, "auto_special_shifted_chebyshev_polynomial_u_out", "special_shifted_chebyshev_polynomial_u.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -19716,8 +19952,8 @@ static void case_1334(const at::Device &dev) {
     }
 }
 
-static void case_1335(const at::Device &dev) {
-    begin(1335, "auto_special_shifted_chebyshev_polynomial_u_x_scalar", "special_shifted_chebyshev_polynomial_u.x_scalar");
+static void case_1349(const at::Device &dev) {
+    begin(1349, "auto_special_shifted_chebyshev_polynomial_u_x_scalar", "special_shifted_chebyshev_polynomial_u.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -19729,8 +19965,8 @@ static void case_1335(const at::Device &dev) {
     }
 }
 
-static void case_1336(const at::Device &dev) {
-    begin(1336, "auto_special_shifted_chebyshev_polynomial_u_x_scalar_out", "special_shifted_chebyshev_polynomial_u.x_scalar_out");
+static void case_1350(const at::Device &dev) {
+    begin(1350, "auto_special_shifted_chebyshev_polynomial_u_x_scalar_out", "special_shifted_chebyshev_polynomial_u.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -19744,8 +19980,8 @@ static void case_1336(const at::Device &dev) {
     }
 }
 
-static void case_1337(const at::Device &dev) {
-    begin(1337, "auto_special_shifted_chebyshev_polynomial_v", "special_shifted_chebyshev_polynomial_v");
+static void case_1351(const at::Device &dev) {
+    begin(1351, "auto_special_shifted_chebyshev_polynomial_v", "special_shifted_chebyshev_polynomial_v");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -19758,8 +19994,8 @@ static void case_1337(const at::Device &dev) {
     }
 }
 
-static void case_1338(const at::Device &dev) {
-    begin(1338, "auto_special_shifted_chebyshev_polynomial_v_n_scalar", "special_shifted_chebyshev_polynomial_v.n_scalar");
+static void case_1352(const at::Device &dev) {
+    begin(1352, "auto_special_shifted_chebyshev_polynomial_v_n_scalar", "special_shifted_chebyshev_polynomial_v.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -19771,8 +20007,8 @@ static void case_1338(const at::Device &dev) {
     }
 }
 
-static void case_1339(const at::Device &dev) {
-    begin(1339, "auto_special_shifted_chebyshev_polynomial_v_n_scalar_out", "special_shifted_chebyshev_polynomial_v.n_scalar_out");
+static void case_1353(const at::Device &dev) {
+    begin(1353, "auto_special_shifted_chebyshev_polynomial_v_n_scalar_out", "special_shifted_chebyshev_polynomial_v.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -19786,8 +20022,8 @@ static void case_1339(const at::Device &dev) {
     }
 }
 
-static void case_1340(const at::Device &dev) {
-    begin(1340, "auto_special_shifted_chebyshev_polynomial_v_out", "special_shifted_chebyshev_polynomial_v.out");
+static void case_1354(const at::Device &dev) {
+    begin(1354, "auto_special_shifted_chebyshev_polynomial_v_out", "special_shifted_chebyshev_polynomial_v.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -19802,8 +20038,8 @@ static void case_1340(const at::Device &dev) {
     }
 }
 
-static void case_1341(const at::Device &dev) {
-    begin(1341, "auto_special_shifted_chebyshev_polynomial_v_x_scalar", "special_shifted_chebyshev_polynomial_v.x_scalar");
+static void case_1355(const at::Device &dev) {
+    begin(1355, "auto_special_shifted_chebyshev_polynomial_v_x_scalar", "special_shifted_chebyshev_polynomial_v.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -19815,8 +20051,8 @@ static void case_1341(const at::Device &dev) {
     }
 }
 
-static void case_1342(const at::Device &dev) {
-    begin(1342, "auto_special_shifted_chebyshev_polynomial_v_x_scalar_out", "special_shifted_chebyshev_polynomial_v.x_scalar_out");
+static void case_1356(const at::Device &dev) {
+    begin(1356, "auto_special_shifted_chebyshev_polynomial_v_x_scalar_out", "special_shifted_chebyshev_polynomial_v.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -19830,8 +20066,8 @@ static void case_1342(const at::Device &dev) {
     }
 }
 
-static void case_1343(const at::Device &dev) {
-    begin(1343, "auto_special_shifted_chebyshev_polynomial_w", "special_shifted_chebyshev_polynomial_w");
+static void case_1357(const at::Device &dev) {
+    begin(1357, "auto_special_shifted_chebyshev_polynomial_w", "special_shifted_chebyshev_polynomial_w");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_n};
@@ -19844,8 +20080,8 @@ static void case_1343(const at::Device &dev) {
     }
 }
 
-static void case_1344(const at::Device &dev) {
-    begin(1344, "auto_special_shifted_chebyshev_polynomial_w_n_scalar", "special_shifted_chebyshev_polynomial_w.n_scalar");
+static void case_1358(const at::Device &dev) {
+    begin(1358, "auto_special_shifted_chebyshev_polynomial_w_n_scalar", "special_shifted_chebyshev_polynomial_w.n_scalar");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -19857,8 +20093,8 @@ static void case_1344(const at::Device &dev) {
     }
 }
 
-static void case_1345(const at::Device &dev) {
-    begin(1345, "auto_special_shifted_chebyshev_polynomial_w_n_scalar_out", "special_shifted_chebyshev_polynomial_w.n_scalar_out");
+static void case_1359(const at::Device &dev) {
+    begin(1359, "auto_special_shifted_chebyshev_polynomial_w_n_scalar_out", "special_shifted_chebyshev_polynomial_w.n_scalar_out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -19872,8 +20108,8 @@ static void case_1345(const at::Device &dev) {
     }
 }
 
-static void case_1346(const at::Device &dev) {
-    begin(1346, "auto_special_shifted_chebyshev_polynomial_w_out", "special_shifted_chebyshev_polynomial_w.out");
+static void case_1360(const at::Device &dev) {
+    begin(1360, "auto_special_shifted_chebyshev_polynomial_w_out", "special_shifted_chebyshev_polynomial_w.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_n = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -19888,8 +20124,8 @@ static void case_1346(const at::Device &dev) {
     }
 }
 
-static void case_1347(const at::Device &dev) {
-    begin(1347, "auto_special_shifted_chebyshev_polynomial_w_x_scalar", "special_shifted_chebyshev_polynomial_w.x_scalar");
+static void case_1361(const at::Device &dev) {
+    begin(1361, "auto_special_shifted_chebyshev_polynomial_w_x_scalar", "special_shifted_chebyshev_polynomial_w.x_scalar");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_n};
     std::vector<std::string> names = {"n"};
@@ -19901,8 +20137,8 @@ static void case_1347(const at::Device &dev) {
     }
 }
 
-static void case_1348(const at::Device &dev) {
-    begin(1348, "auto_special_shifted_chebyshev_polynomial_w_x_scalar_out", "special_shifted_chebyshev_polynomial_w.x_scalar_out");
+static void case_1362(const at::Device &dev) {
+    begin(1362, "auto_special_shifted_chebyshev_polynomial_w_x_scalar_out", "special_shifted_chebyshev_polynomial_w.x_scalar_out");
     at::Tensor a_n = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_n, a_out};
@@ -19916,8 +20152,8 @@ static void case_1348(const at::Device &dev) {
     }
 }
 
-static void case_1349(const at::Device &dev) {
-    begin(1349, "auto_special_sinc", "special_sinc");
+static void case_1363(const at::Device &dev) {
+    begin(1363, "auto_special_sinc", "special_sinc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19929,8 +20165,8 @@ static void case_1349(const at::Device &dev) {
     }
 }
 
-static void case_1350(const at::Device &dev) {
-    begin(1350, "auto_special_sinc_out", "special_sinc.out");
+static void case_1364(const at::Device &dev) {
+    begin(1364, "auto_special_sinc_out", "special_sinc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -19944,8 +20180,8 @@ static void case_1350(const at::Device &dev) {
     }
 }
 
-static void case_1351(const at::Device &dev) {
-    begin(1351, "auto_special_spherical_bessel_j0", "special_spherical_bessel_j0");
+static void case_1365(const at::Device &dev) {
+    begin(1365, "auto_special_spherical_bessel_j0", "special_spherical_bessel_j0");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -19957,8 +20193,8 @@ static void case_1351(const at::Device &dev) {
     }
 }
 
-static void case_1352(const at::Device &dev) {
-    begin(1352, "auto_special_spherical_bessel_j0_out", "special_spherical_bessel_j0.out");
+static void case_1366(const at::Device &dev) {
+    begin(1366, "auto_special_spherical_bessel_j0_out", "special_spherical_bessel_j0.out");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_x, a_out};
@@ -19972,8 +20208,8 @@ static void case_1352(const at::Device &dev) {
     }
 }
 
-static void case_1353(const at::Device &dev) {
-    begin(1353, "auto_special_xlog1py", "special_xlog1py");
+static void case_1367(const at::Device &dev) {
+    begin(1367, "auto_special_xlog1py", "special_xlog1py");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -19986,8 +20222,8 @@ static void case_1353(const at::Device &dev) {
     }
 }
 
-static void case_1354(const at::Device &dev) {
-    begin(1354, "auto_special_xlog1py_other_scalar", "special_xlog1py.other_scalar");
+static void case_1368(const at::Device &dev) {
+    begin(1368, "auto_special_xlog1py_other_scalar", "special_xlog1py.other_scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -19999,8 +20235,8 @@ static void case_1354(const at::Device &dev) {
     }
 }
 
-static void case_1355(const at::Device &dev) {
-    begin(1355, "auto_special_xlog1py_other_scalar_out", "special_xlog1py.other_scalar_out");
+static void case_1369(const at::Device &dev) {
+    begin(1369, "auto_special_xlog1py_other_scalar_out", "special_xlog1py.other_scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20014,8 +20250,8 @@ static void case_1355(const at::Device &dev) {
     }
 }
 
-static void case_1356(const at::Device &dev) {
-    begin(1356, "auto_special_xlog1py_out", "special_xlog1py.out");
+static void case_1370(const at::Device &dev) {
+    begin(1370, "auto_special_xlog1py_out", "special_xlog1py.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20030,8 +20266,8 @@ static void case_1356(const at::Device &dev) {
     }
 }
 
-static void case_1357(const at::Device &dev) {
-    begin(1357, "auto_special_xlog1py_self_scalar", "special_xlog1py.self_scalar");
+static void case_1371(const at::Device &dev) {
+    begin(1371, "auto_special_xlog1py_self_scalar", "special_xlog1py.self_scalar");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -20043,8 +20279,8 @@ static void case_1357(const at::Device &dev) {
     }
 }
 
-static void case_1358(const at::Device &dev) {
-    begin(1358, "auto_special_xlog1py_self_scalar_out", "special_xlog1py.self_scalar_out");
+static void case_1372(const at::Device &dev) {
+    begin(1372, "auto_special_xlog1py_self_scalar_out", "special_xlog1py.self_scalar_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -20058,8 +20294,8 @@ static void case_1358(const at::Device &dev) {
     }
 }
 
-static void case_1359(const at::Device &dev) {
-    begin(1359, "auto_special_xlogy", "special_xlogy");
+static void case_1373(const at::Device &dev) {
+    begin(1373, "auto_special_xlogy", "special_xlogy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -20072,8 +20308,8 @@ static void case_1359(const at::Device &dev) {
     }
 }
 
-static void case_1360(const at::Device &dev) {
-    begin(1360, "auto_special_xlogy_other_scalar", "special_xlogy.other_scalar");
+static void case_1374(const at::Device &dev) {
+    begin(1374, "auto_special_xlogy_other_scalar", "special_xlogy.other_scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20085,8 +20321,8 @@ static void case_1360(const at::Device &dev) {
     }
 }
 
-static void case_1361(const at::Device &dev) {
-    begin(1361, "auto_special_xlogy_other_scalar_out", "special_xlogy.other_scalar_out");
+static void case_1375(const at::Device &dev) {
+    begin(1375, "auto_special_xlogy_other_scalar_out", "special_xlogy.other_scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20100,8 +20336,8 @@ static void case_1361(const at::Device &dev) {
     }
 }
 
-static void case_1362(const at::Device &dev) {
-    begin(1362, "auto_special_xlogy_out", "special_xlogy.out");
+static void case_1376(const at::Device &dev) {
+    begin(1376, "auto_special_xlogy_out", "special_xlogy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20116,8 +20352,8 @@ static void case_1362(const at::Device &dev) {
     }
 }
 
-static void case_1363(const at::Device &dev) {
-    begin(1363, "auto_special_xlogy_self_scalar", "special_xlogy.self_scalar");
+static void case_1377(const at::Device &dev) {
+    begin(1377, "auto_special_xlogy_self_scalar", "special_xlogy.self_scalar");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -20129,8 +20365,8 @@ static void case_1363(const at::Device &dev) {
     }
 }
 
-static void case_1364(const at::Device &dev) {
-    begin(1364, "auto_special_xlogy_self_scalar_out", "special_xlogy.self_scalar_out");
+static void case_1378(const at::Device &dev) {
+    begin(1378, "auto_special_xlogy_self_scalar_out", "special_xlogy.self_scalar_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -20144,8 +20380,8 @@ static void case_1364(const at::Device &dev) {
     }
 }
 
-static void case_1365(const at::Device &dev) {
-    begin(1365, "auto_special_zeta", "special_zeta");
+static void case_1379(const at::Device &dev) {
+    begin(1379, "auto_special_zeta", "special_zeta");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -20158,8 +20394,8 @@ static void case_1365(const at::Device &dev) {
     }
 }
 
-static void case_1366(const at::Device &dev) {
-    begin(1366, "auto_special_zeta_other_scalar", "special_zeta.other_scalar");
+static void case_1380(const at::Device &dev) {
+    begin(1380, "auto_special_zeta_other_scalar", "special_zeta.other_scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20171,8 +20407,8 @@ static void case_1366(const at::Device &dev) {
     }
 }
 
-static void case_1367(const at::Device &dev) {
-    begin(1367, "auto_special_zeta_other_scalar_out", "special_zeta.other_scalar_out");
+static void case_1381(const at::Device &dev) {
+    begin(1381, "auto_special_zeta_other_scalar_out", "special_zeta.other_scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20186,8 +20422,8 @@ static void case_1367(const at::Device &dev) {
     }
 }
 
-static void case_1368(const at::Device &dev) {
-    begin(1368, "auto_special_zeta_out", "special_zeta.out");
+static void case_1382(const at::Device &dev) {
+    begin(1382, "auto_special_zeta_out", "special_zeta.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20202,8 +20438,8 @@ static void case_1368(const at::Device &dev) {
     }
 }
 
-static void case_1369(const at::Device &dev) {
-    begin(1369, "auto_special_zeta_self_scalar", "special_zeta.self_scalar");
+static void case_1383(const at::Device &dev) {
+    begin(1383, "auto_special_zeta_self_scalar", "special_zeta.self_scalar");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -20215,8 +20451,8 @@ static void case_1369(const at::Device &dev) {
     }
 }
 
-static void case_1370(const at::Device &dev) {
-    begin(1370, "auto_special_zeta_self_scalar_out", "special_zeta.self_scalar_out");
+static void case_1384(const at::Device &dev) {
+    begin(1384, "auto_special_zeta_self_scalar_out", "special_zeta.self_scalar_out");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -20230,8 +20466,8 @@ static void case_1370(const at::Device &dev) {
     }
 }
 
-static void case_1371(const at::Device &dev) {
-    begin(1371, "auto_sqrt", "sqrt");
+static void case_1385(const at::Device &dev) {
+    begin(1385, "auto_sqrt", "sqrt");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20243,8 +20479,8 @@ static void case_1371(const at::Device &dev) {
     }
 }
 
-static void case_1372(const at::Device &dev) {
-    begin(1372, "auto_sqrt_out", "sqrt.out");
+static void case_1386(const at::Device &dev) {
+    begin(1386, "auto_sqrt_out", "sqrt.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20258,8 +20494,8 @@ static void case_1372(const at::Device &dev) {
     }
 }
 
-static void case_1373(const at::Device &dev) {
-    begin(1373, "auto_sqrt_", "sqrt_");
+static void case_1387(const at::Device &dev) {
+    begin(1387, "auto_sqrt_", "sqrt_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20272,8 +20508,8 @@ static void case_1373(const at::Device &dev) {
     }
 }
 
-static void case_1374(const at::Device &dev) {
-    begin(1374, "auto_square_out", "square.out");
+static void case_1388(const at::Device &dev) {
+    begin(1388, "auto_square_out", "square.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20287,8 +20523,8 @@ static void case_1374(const at::Device &dev) {
     }
 }
 
-static void case_1375(const at::Device &dev) {
-    begin(1375, "auto_square_", "square_");
+static void case_1389(const at::Device &dev) {
+    begin(1389, "auto_square_", "square_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20301,8 +20537,8 @@ static void case_1375(const at::Device &dev) {
     }
 }
 
-static void case_1376(const at::Device &dev) {
-    begin(1376, "auto_squeeze", "squeeze");
+static void case_1390(const at::Device &dev) {
+    begin(1390, "auto_squeeze", "squeeze");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20314,8 +20550,8 @@ static void case_1376(const at::Device &dev) {
     }
 }
 
-static void case_1377(const at::Device &dev) {
-    begin(1377, "auto_squeeze_", "squeeze_");
+static void case_1391(const at::Device &dev) {
+    begin(1391, "auto_squeeze_", "squeeze_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20328,8 +20564,8 @@ static void case_1377(const at::Device &dev) {
     }
 }
 
-static void case_1378(const at::Device &dev) {
-    begin(1378, "auto_squeeze_copy", "squeeze_copy");
+static void case_1392(const at::Device &dev) {
+    begin(1392, "auto_squeeze_copy", "squeeze_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20341,8 +20577,8 @@ static void case_1378(const at::Device &dev) {
     }
 }
 
-static void case_1379(const at::Device &dev) {
-    begin(1379, "auto_squeeze_copy_out", "squeeze_copy.out");
+static void case_1393(const at::Device &dev) {
+    begin(1393, "auto_squeeze_copy_out", "squeeze_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20356,8 +20592,8 @@ static void case_1379(const at::Device &dev) {
     }
 }
 
-static void case_1380(const at::Device &dev) {
-    begin(1380, "auto_sspaddmm", "sspaddmm");
+static void case_1394(const at::Device &dev) {
+    begin(1394, "auto_sspaddmm", "sspaddmm");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -20371,8 +20607,8 @@ static void case_1380(const at::Device &dev) {
     }
 }
 
-static void case_1381(const at::Device &dev) {
-    begin(1381, "auto_sspaddmm_out", "sspaddmm.out");
+static void case_1395(const at::Device &dev) {
+    begin(1395, "auto_sspaddmm_out", "sspaddmm.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_mat1 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_mat2 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -20388,8 +20624,8 @@ static void case_1381(const at::Device &dev) {
     }
 }
 
-static void case_1382(const at::Device &dev) {
-    begin(1382, "auto_stack_out", "stack.out");
+static void case_1396(const at::Device &dev) {
+    begin(1396, "auto_stack_out", "stack.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -20405,8 +20641,8 @@ static void case_1382(const at::Device &dev) {
     }
 }
 
-static void case_1383(const at::Device &dev) {
-    begin(1383, "auto_std_correction", "std.correction");
+static void case_1397(const at::Device &dev) {
+    begin(1397, "auto_std_correction", "std.correction");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20418,8 +20654,8 @@ static void case_1383(const at::Device &dev) {
     }
 }
 
-static void case_1384(const at::Device &dev) {
-    begin(1384, "auto_std_correction_out", "std.correction_out");
+static void case_1398(const at::Device &dev) {
+    begin(1398, "auto_std_correction_out", "std.correction_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20433,8 +20669,8 @@ static void case_1384(const at::Device &dev) {
     }
 }
 
-static void case_1385(const at::Device &dev) {
-    begin(1385, "auto_std_mean", "std_mean");
+static void case_1399(const at::Device &dev) {
+    begin(1399, "auto_std_mean", "std_mean");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20449,8 +20685,8 @@ static void case_1385(const at::Device &dev) {
     }
 }
 
-static void case_1386(const at::Device &dev) {
-    begin(1386, "auto_std_mean_correction", "std_mean.correction");
+static void case_1400(const at::Device &dev) {
+    begin(1400, "auto_std_mean_correction", "std_mean.correction");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20465,8 +20701,8 @@ static void case_1386(const at::Device &dev) {
     }
 }
 
-static void case_1387(const at::Device &dev) {
-    begin(1387, "auto_std_mean_correction_out", "std_mean.correction_out");
+static void case_1401(const at::Device &dev) {
+    begin(1401, "auto_std_mean_correction_out", "std_mean.correction_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out0 = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out1 = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20485,8 +20721,8 @@ static void case_1387(const at::Device &dev) {
     }
 }
 
-static void case_1388(const at::Device &dev) {
-    begin(1388, "auto_sub_Scalar", "sub.Scalar");
+static void case_1402(const at::Device &dev) {
+    begin(1402, "auto_sub_Scalar", "sub.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20498,8 +20734,8 @@ static void case_1388(const at::Device &dev) {
     }
 }
 
-static void case_1389(const at::Device &dev) {
-    begin(1389, "auto_sub_Scalar_out", "sub.Scalar_out");
+static void case_1403(const at::Device &dev) {
+    begin(1403, "auto_sub_Scalar_out", "sub.Scalar_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20513,8 +20749,8 @@ static void case_1389(const at::Device &dev) {
     }
 }
 
-static void case_1390(const at::Device &dev) {
-    begin(1390, "auto_sub_Tensor", "sub.Tensor");
+static void case_1404(const at::Device &dev) {
+    begin(1404, "auto_sub_Tensor", "sub.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -20527,8 +20763,8 @@ static void case_1390(const at::Device &dev) {
     }
 }
 
-static void case_1391(const at::Device &dev) {
-    begin(1391, "auto_sub_out", "sub.out");
+static void case_1405(const at::Device &dev) {
+    begin(1405, "auto_sub_out", "sub.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20543,8 +20779,8 @@ static void case_1391(const at::Device &dev) {
     }
 }
 
-static void case_1392(const at::Device &dev) {
-    begin(1392, "auto_sub__Scalar", "sub_.Scalar");
+static void case_1406(const at::Device &dev) {
+    begin(1406, "auto_sub__Scalar", "sub_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20557,8 +20793,8 @@ static void case_1392(const at::Device &dev) {
     }
 }
 
-static void case_1393(const at::Device &dev) {
-    begin(1393, "auto_sub__Tensor", "sub_.Tensor");
+static void case_1407(const at::Device &dev) {
+    begin(1407, "auto_sub__Tensor", "sub_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -20572,8 +20808,8 @@ static void case_1393(const at::Device &dev) {
     }
 }
 
-static void case_1394(const at::Device &dev) {
-    begin(1394, "auto_subtract_Scalar", "subtract.Scalar");
+static void case_1408(const at::Device &dev) {
+    begin(1408, "auto_subtract_Scalar", "subtract.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20585,8 +20821,8 @@ static void case_1394(const at::Device &dev) {
     }
 }
 
-static void case_1395(const at::Device &dev) {
-    begin(1395, "auto_subtract_Tensor", "subtract.Tensor");
+static void case_1409(const at::Device &dev) {
+    begin(1409, "auto_subtract_Tensor", "subtract.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -20599,8 +20835,8 @@ static void case_1395(const at::Device &dev) {
     }
 }
 
-static void case_1396(const at::Device &dev) {
-    begin(1396, "auto_subtract_out", "subtract.out");
+static void case_1410(const at::Device &dev) {
+    begin(1410, "auto_subtract_out", "subtract.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20615,8 +20851,8 @@ static void case_1396(const at::Device &dev) {
     }
 }
 
-static void case_1397(const at::Device &dev) {
-    begin(1397, "auto_subtract__Scalar", "subtract_.Scalar");
+static void case_1411(const at::Device &dev) {
+    begin(1411, "auto_subtract__Scalar", "subtract_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20629,8 +20865,8 @@ static void case_1397(const at::Device &dev) {
     }
 }
 
-static void case_1398(const at::Device &dev) {
-    begin(1398, "auto_subtract__Tensor", "subtract_.Tensor");
+static void case_1412(const at::Device &dev) {
+    begin(1412, "auto_subtract__Tensor", "subtract_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -20644,8 +20880,8 @@ static void case_1398(const at::Device &dev) {
     }
 }
 
-static void case_1399(const at::Device &dev) {
-    begin(1399, "auto_sum_out", "sum.out");
+static void case_1413(const at::Device &dev) {
+    begin(1413, "auto_sum_out", "sum.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20659,8 +20895,8 @@ static void case_1399(const at::Device &dev) {
     }
 }
 
-static void case_1400(const at::Device &dev) {
-    begin(1400, "auto_svd", "svd");
+static void case_1414(const at::Device &dev) {
+    begin(1414, "auto_svd", "svd");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20677,8 +20913,8 @@ static void case_1400(const at::Device &dev) {
     }
 }
 
-static void case_1401(const at::Device &dev) {
-    begin(1401, "auto_svd_U", "svd.U");
+static void case_1415(const at::Device &dev) {
+    begin(1415, "auto_svd_U", "svd.U");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_U = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_S = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20701,8 +20937,8 @@ static void case_1401(const at::Device &dev) {
     }
 }
 
-static void case_1402(const at::Device &dev) {
-    begin(1402, "auto_sym_constrain_range", "sym_constrain_range");
+static void case_1416(const at::Device &dev) {
+    begin(1416, "auto_sym_constrain_range", "sym_constrain_range");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -20713,8 +20949,8 @@ static void case_1402(const at::Device &dev) {
     }
 }
 
-static void case_1403(const at::Device &dev) {
-    begin(1403, "auto_sym_constrain_range_for_size", "sym_constrain_range_for_size");
+static void case_1417(const at::Device &dev) {
+    begin(1417, "auto_sym_constrain_range_for_size", "sym_constrain_range_for_size");
     std::vector<at::Tensor> ins = {};
     std::vector<std::string> names = {};
     try {
@@ -20725,8 +20961,8 @@ static void case_1403(const at::Device &dev) {
     }
 }
 
-static void case_1404(const at::Device &dev) {
-    begin(1404, "auto_sym_numel", "sym_numel");
+static void case_1418(const at::Device &dev) {
+    begin(1418, "auto_sym_numel", "sym_numel");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20737,8 +20973,8 @@ static void case_1404(const at::Device &dev) {
     }
 }
 
-static void case_1405(const at::Device &dev) {
-    begin(1405, "auto_sym_storage_offset", "sym_storage_offset");
+static void case_1419(const at::Device &dev) {
+    begin(1419, "auto_sym_storage_offset", "sym_storage_offset");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20749,8 +20985,8 @@ static void case_1405(const at::Device &dev) {
     }
 }
 
-static void case_1406(const at::Device &dev) {
-    begin(1406, "auto_t_", "t_");
+static void case_1420(const at::Device &dev) {
+    begin(1420, "auto_t_", "t_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20763,8 +20999,8 @@ static void case_1406(const at::Device &dev) {
     }
 }
 
-static void case_1407(const at::Device &dev) {
-    begin(1407, "auto_t_copy", "t_copy");
+static void case_1421(const at::Device &dev) {
+    begin(1421, "auto_t_copy", "t_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20776,8 +21012,8 @@ static void case_1407(const at::Device &dev) {
     }
 }
 
-static void case_1408(const at::Device &dev) {
-    begin(1408, "auto_t_copy_out", "t_copy.out");
+static void case_1422(const at::Device &dev) {
+    begin(1422, "auto_t_copy_out", "t_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20791,8 +21027,8 @@ static void case_1408(const at::Device &dev) {
     }
 }
 
-static void case_1409(const at::Device &dev) {
-    begin(1409, "auto_take", "take");
+static void case_1423(const at::Device &dev) {
+    begin(1423, "auto_take", "take");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_index};
@@ -20805,8 +21041,8 @@ static void case_1409(const at::Device &dev) {
     }
 }
 
-static void case_1410(const at::Device &dev) {
-    begin(1410, "auto_take_out", "take.out");
+static void case_1424(const at::Device &dev) {
+    begin(1424, "auto_take_out", "take.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_index = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20821,8 +21057,8 @@ static void case_1410(const at::Device &dev) {
     }
 }
 
-static void case_1411(const at::Device &dev) {
-    begin(1411, "auto_take_along_dim", "take_along_dim");
+static void case_1425(const at::Device &dev) {
+    begin(1425, "auto_take_along_dim", "take_along_dim");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_indices = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_indices};
@@ -20835,8 +21071,8 @@ static void case_1411(const at::Device &dev) {
     }
 }
 
-static void case_1412(const at::Device &dev) {
-    begin(1412, "auto_take_along_dim_out", "take_along_dim.out");
+static void case_1426(const at::Device &dev) {
+    begin(1426, "auto_take_along_dim_out", "take_along_dim.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_indices = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20851,8 +21087,8 @@ static void case_1412(const at::Device &dev) {
     }
 }
 
-static void case_1413(const at::Device &dev) {
-    begin(1413, "auto_tan", "tan");
+static void case_1427(const at::Device &dev) {
+    begin(1427, "auto_tan", "tan");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20864,8 +21100,8 @@ static void case_1413(const at::Device &dev) {
     }
 }
 
-static void case_1414(const at::Device &dev) {
-    begin(1414, "auto_tan_out", "tan.out");
+static void case_1428(const at::Device &dev) {
+    begin(1428, "auto_tan_out", "tan.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20879,8 +21115,8 @@ static void case_1414(const at::Device &dev) {
     }
 }
 
-static void case_1415(const at::Device &dev) {
-    begin(1415, "auto_tan_", "tan_");
+static void case_1429(const at::Device &dev) {
+    begin(1429, "auto_tan_", "tan_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20893,8 +21129,8 @@ static void case_1415(const at::Device &dev) {
     }
 }
 
-static void case_1416(const at::Device &dev) {
-    begin(1416, "auto_tanh", "tanh");
+static void case_1430(const at::Device &dev) {
+    begin(1430, "auto_tanh", "tanh");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20906,8 +21142,8 @@ static void case_1416(const at::Device &dev) {
     }
 }
 
-static void case_1417(const at::Device &dev) {
-    begin(1417, "auto_tanh_out", "tanh.out");
+static void case_1431(const at::Device &dev) {
+    begin(1431, "auto_tanh_out", "tanh.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -20921,8 +21157,8 @@ static void case_1417(const at::Device &dev) {
     }
 }
 
-static void case_1418(const at::Device &dev) {
-    begin(1418, "auto_tanh_", "tanh_");
+static void case_1432(const at::Device &dev) {
+    begin(1432, "auto_tanh_", "tanh_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20935,8 +21171,8 @@ static void case_1418(const at::Device &dev) {
     }
 }
 
-static void case_1419(const at::Device &dev) {
-    begin(1419, "auto_tanh_backward", "tanh_backward");
+static void case_1433(const at::Device &dev) {
+    begin(1433, "auto_tanh_backward", "tanh_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_output = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_output};
@@ -20949,8 +21185,8 @@ static void case_1419(const at::Device &dev) {
     }
 }
 
-static void case_1420(const at::Device &dev) {
-    begin(1420, "auto_tanh_backward_grad_input", "tanh_backward.grad_input");
+static void case_1434(const at::Device &dev) {
+    begin(1434, "auto_tanh_backward_grad_input", "tanh_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_output = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -20965,8 +21201,8 @@ static void case_1420(const at::Device &dev) {
     }
 }
 
-static void case_1421(const at::Device &dev) {
-    begin(1421, "auto_tensor_split_tensor_indices_or_sections", "tensor_split.tensor_indices_or_sections");
+static void case_1435(const at::Device &dev) {
+    begin(1435, "auto_tensor_split_tensor_indices_or_sections", "tensor_split.tensor_indices_or_sections");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensor_indices_or_sections = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_tensor_indices_or_sections};
@@ -20979,8 +21215,8 @@ static void case_1421(const at::Device &dev) {
     }
 }
 
-static void case_1422(const at::Device &dev) {
-    begin(1422, "auto_threshold", "threshold");
+static void case_1436(const at::Device &dev) {
+    begin(1436, "auto_threshold", "threshold");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -20992,8 +21228,8 @@ static void case_1422(const at::Device &dev) {
     }
 }
 
-static void case_1423(const at::Device &dev) {
-    begin(1423, "auto_threshold_out", "threshold.out");
+static void case_1437(const at::Device &dev) {
+    begin(1437, "auto_threshold_out", "threshold.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21007,8 +21243,8 @@ static void case_1423(const at::Device &dev) {
     }
 }
 
-static void case_1424(const at::Device &dev) {
-    begin(1424, "auto_threshold_", "threshold_");
+static void case_1438(const at::Device &dev) {
+    begin(1438, "auto_threshold_", "threshold_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21021,8 +21257,8 @@ static void case_1424(const at::Device &dev) {
     }
 }
 
-static void case_1425(const at::Device &dev) {
-    begin(1425, "auto_threshold_backward", "threshold_backward");
+static void case_1439(const at::Device &dev) {
+    begin(1439, "auto_threshold_backward", "threshold_backward");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad_output, a_self};
@@ -21035,8 +21271,8 @@ static void case_1425(const at::Device &dev) {
     }
 }
 
-static void case_1426(const at::Device &dev) {
-    begin(1426, "auto_threshold_backward_grad_input", "threshold_backward.grad_input");
+static void case_1440(const at::Device &dev) {
+    begin(1440, "auto_threshold_backward_grad_input", "threshold_backward.grad_input");
     at::Tensor a_grad_output = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_grad_input = mk("f64", {3, 3}, 3, false, false, dev);
@@ -21051,8 +21287,8 @@ static void case_1426(const at::Device &dev) {
     }
 }
 
-static void case_1427(const at::Device &dev) {
-    begin(1427, "auto_to_dtype_layout", "to.dtype_layout");
+static void case_1441(const at::Device &dev) {
+    begin(1441, "auto_to_dtype_layout", "to.dtype_layout");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21064,8 +21300,8 @@ static void case_1427(const at::Device &dev) {
     }
 }
 
-static void case_1428(const at::Device &dev) {
-    begin(1428, "auto_to_other", "to.other");
+static void case_1442(const at::Device &dev) {
+    begin(1442, "auto_to_other", "to.other");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -21078,8 +21314,8 @@ static void case_1428(const at::Device &dev) {
     }
 }
 
-static void case_1429(const at::Device &dev) {
-    begin(1429, "auto_to_dense", "to_dense");
+static void case_1443(const at::Device &dev) {
+    begin(1443, "auto_to_dense", "to_dense");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21091,8 +21327,8 @@ static void case_1429(const at::Device &dev) {
     }
 }
 
-static void case_1430(const at::Device &dev) {
-    begin(1430, "auto_to_dense_backward", "to_dense_backward");
+static void case_1444(const at::Device &dev) {
+    begin(1444, "auto_to_dense_backward", "to_dense_backward");
     at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad, a_input};
@@ -21105,8 +21341,8 @@ static void case_1430(const at::Device &dev) {
     }
 }
 
-static void case_1431(const at::Device &dev) {
-    begin(1431, "auto_to_mkldnn", "to_mkldnn");
+static void case_1445(const at::Device &dev) {
+    begin(1445, "auto_to_mkldnn", "to_mkldnn");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21118,8 +21354,8 @@ static void case_1431(const at::Device &dev) {
     }
 }
 
-static void case_1432(const at::Device &dev) {
-    begin(1432, "auto_to_mkldnn_out", "to_mkldnn.out");
+static void case_1446(const at::Device &dev) {
+    begin(1446, "auto_to_mkldnn_out", "to_mkldnn.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21133,8 +21369,8 @@ static void case_1432(const at::Device &dev) {
     }
 }
 
-static void case_1433(const at::Device &dev) {
-    begin(1433, "auto_to_mkldnn_backward", "to_mkldnn_backward");
+static void case_1447(const at::Device &dev) {
+    begin(1447, "auto_to_mkldnn_backward", "to_mkldnn_backward");
     at::Tensor a_grad = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_input = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_grad, a_input};
@@ -21147,8 +21383,8 @@ static void case_1433(const at::Device &dev) {
     }
 }
 
-static void case_1434(const at::Device &dev) {
-    begin(1434, "auto_to_sparse", "to_sparse");
+static void case_1448(const at::Device &dev) {
+    begin(1448, "auto_to_sparse", "to_sparse");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21160,8 +21396,8 @@ static void case_1434(const at::Device &dev) {
     }
 }
 
-static void case_1435(const at::Device &dev) {
-    begin(1435, "auto_to_sparse_csc", "to_sparse_csc");
+static void case_1449(const at::Device &dev) {
+    begin(1449, "auto_to_sparse_csc", "to_sparse_csc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21173,8 +21409,8 @@ static void case_1435(const at::Device &dev) {
     }
 }
 
-static void case_1436(const at::Device &dev) {
-    begin(1436, "auto_to_sparse_csr", "to_sparse_csr");
+static void case_1450(const at::Device &dev) {
+    begin(1450, "auto_to_sparse_csr", "to_sparse_csr");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21186,8 +21422,8 @@ static void case_1436(const at::Device &dev) {
     }
 }
 
-static void case_1437(const at::Device &dev) {
-    begin(1437, "auto_trace", "trace");
+static void case_1451(const at::Device &dev) {
+    begin(1451, "auto_trace", "trace");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21199,8 +21435,8 @@ static void case_1437(const at::Device &dev) {
     }
 }
 
-static void case_1438(const at::Device &dev) {
-    begin(1438, "auto_trace_out", "trace.out");
+static void case_1452(const at::Device &dev) {
+    begin(1452, "auto_trace_out", "trace.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21214,8 +21450,8 @@ static void case_1438(const at::Device &dev) {
     }
 }
 
-static void case_1439(const at::Device &dev) {
-    begin(1439, "auto_trapezoid_dx", "trapezoid.dx");
+static void case_1453(const at::Device &dev) {
+    begin(1453, "auto_trapezoid_dx", "trapezoid.dx");
     at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_y};
     std::vector<std::string> names = {"y"};
@@ -21227,8 +21463,8 @@ static void case_1439(const at::Device &dev) {
     }
 }
 
-static void case_1440(const at::Device &dev) {
-    begin(1440, "auto_trapezoid_x", "trapezoid.x");
+static void case_1454(const at::Device &dev) {
+    begin(1454, "auto_trapezoid_x", "trapezoid.x");
     at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_x = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_y, a_x};
@@ -21241,8 +21477,8 @@ static void case_1440(const at::Device &dev) {
     }
 }
 
-static void case_1441(const at::Device &dev) {
-    begin(1441, "auto_trapz_dx", "trapz.dx");
+static void case_1455(const at::Device &dev) {
+    begin(1455, "auto_trapz_dx", "trapz.dx");
     at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_y};
     std::vector<std::string> names = {"y"};
@@ -21254,8 +21490,8 @@ static void case_1441(const at::Device &dev) {
     }
 }
 
-static void case_1442(const at::Device &dev) {
-    begin(1442, "auto_trapz_x", "trapz.x");
+static void case_1456(const at::Device &dev) {
+    begin(1456, "auto_trapz_x", "trapz.x");
     at::Tensor a_y = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_x = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_y, a_x};
@@ -21268,8 +21504,8 @@ static void case_1442(const at::Device &dev) {
     }
 }
 
-static void case_1443(const at::Device &dev) {
-    begin(1443, "auto_triangular_solve", "triangular_solve");
+static void case_1457(const at::Device &dev) {
+    begin(1457, "auto_triangular_solve", "triangular_solve");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_A = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_A};
@@ -21285,8 +21521,8 @@ static void case_1443(const at::Device &dev) {
     }
 }
 
-static void case_1444(const at::Device &dev) {
-    begin(1444, "auto_triangular_solve_X", "triangular_solve.X");
+static void case_1458(const at::Device &dev) {
+    begin(1458, "auto_triangular_solve_X", "triangular_solve.X");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_A = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_X = mk("f64", {3, 3}, 3, false, false, dev);
@@ -21306,8 +21542,8 @@ static void case_1444(const at::Device &dev) {
     }
 }
 
-static void case_1445(const at::Device &dev) {
-    begin(1445, "auto_tril", "tril");
+static void case_1459(const at::Device &dev) {
+    begin(1459, "auto_tril", "tril");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21319,8 +21555,8 @@ static void case_1445(const at::Device &dev) {
     }
 }
 
-static void case_1446(const at::Device &dev) {
-    begin(1446, "auto_tril_out", "tril.out");
+static void case_1460(const at::Device &dev) {
+    begin(1460, "auto_tril_out", "tril.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21334,8 +21570,8 @@ static void case_1446(const at::Device &dev) {
     }
 }
 
-static void case_1447(const at::Device &dev) {
-    begin(1447, "auto_tril_", "tril_");
+static void case_1461(const at::Device &dev) {
+    begin(1461, "auto_tril_", "tril_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21348,8 +21584,8 @@ static void case_1447(const at::Device &dev) {
     }
 }
 
-static void case_1448(const at::Device &dev) {
-    begin(1448, "auto_triplet_margin_loss", "triplet_margin_loss");
+static void case_1462(const at::Device &dev) {
+    begin(1462, "auto_triplet_margin_loss", "triplet_margin_loss");
     at::Tensor a_anchor = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_positive = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_negative = mk("u64", {3, 3}, 3, false, false, dev);
@@ -21363,8 +21599,8 @@ static void case_1448(const at::Device &dev) {
     }
 }
 
-static void case_1449(const at::Device &dev) {
-    begin(1449, "auto_triu", "triu");
+static void case_1463(const at::Device &dev) {
+    begin(1463, "auto_triu", "triu");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21376,8 +21612,8 @@ static void case_1449(const at::Device &dev) {
     }
 }
 
-static void case_1450(const at::Device &dev) {
-    begin(1450, "auto_triu_out", "triu.out");
+static void case_1464(const at::Device &dev) {
+    begin(1464, "auto_triu_out", "triu.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21391,8 +21627,8 @@ static void case_1450(const at::Device &dev) {
     }
 }
 
-static void case_1451(const at::Device &dev) {
-    begin(1451, "auto_triu_", "triu_");
+static void case_1465(const at::Device &dev) {
+    begin(1465, "auto_triu_", "triu_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21405,8 +21641,8 @@ static void case_1451(const at::Device &dev) {
     }
 }
 
-static void case_1452(const at::Device &dev) {
-    begin(1452, "auto_true_divide_Scalar", "true_divide.Scalar");
+static void case_1466(const at::Device &dev) {
+    begin(1466, "auto_true_divide_Scalar", "true_divide.Scalar");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21418,8 +21654,8 @@ static void case_1452(const at::Device &dev) {
     }
 }
 
-static void case_1453(const at::Device &dev) {
-    begin(1453, "auto_true_divide_Tensor", "true_divide.Tensor");
+static void case_1467(const at::Device &dev) {
+    begin(1467, "auto_true_divide_Tensor", "true_divide.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -21432,8 +21668,8 @@ static void case_1453(const at::Device &dev) {
     }
 }
 
-static void case_1454(const at::Device &dev) {
-    begin(1454, "auto_true_divide_out", "true_divide.out");
+static void case_1468(const at::Device &dev) {
+    begin(1468, "auto_true_divide_out", "true_divide.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -21448,8 +21684,8 @@ static void case_1454(const at::Device &dev) {
     }
 }
 
-static void case_1455(const at::Device &dev) {
-    begin(1455, "auto_true_divide__Scalar", "true_divide_.Scalar");
+static void case_1469(const at::Device &dev) {
+    begin(1469, "auto_true_divide__Scalar", "true_divide_.Scalar");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21462,8 +21698,8 @@ static void case_1455(const at::Device &dev) {
     }
 }
 
-static void case_1456(const at::Device &dev) {
-    begin(1456, "auto_true_divide__Tensor", "true_divide_.Tensor");
+static void case_1470(const at::Device &dev) {
+    begin(1470, "auto_true_divide__Tensor", "true_divide_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -21477,8 +21713,8 @@ static void case_1456(const at::Device &dev) {
     }
 }
 
-static void case_1457(const at::Device &dev) {
-    begin(1457, "auto_trunc", "trunc");
+static void case_1471(const at::Device &dev) {
+    begin(1471, "auto_trunc", "trunc");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21490,8 +21726,8 @@ static void case_1457(const at::Device &dev) {
     }
 }
 
-static void case_1458(const at::Device &dev) {
-    begin(1458, "auto_trunc_out", "trunc.out");
+static void case_1472(const at::Device &dev) {
+    begin(1472, "auto_trunc_out", "trunc.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21505,8 +21741,8 @@ static void case_1458(const at::Device &dev) {
     }
 }
 
-static void case_1459(const at::Device &dev) {
-    begin(1459, "auto_trunc_", "trunc_");
+static void case_1473(const at::Device &dev) {
+    begin(1473, "auto_trunc_", "trunc_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21519,8 +21755,8 @@ static void case_1459(const at::Device &dev) {
     }
 }
 
-static void case_1460(const at::Device &dev) {
-    begin(1460, "auto_type_as", "type_as");
+static void case_1474(const at::Device &dev) {
+    begin(1474, "auto_type_as", "type_as");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -21533,8 +21769,8 @@ static void case_1460(const at::Device &dev) {
     }
 }
 
-static void case_1461(const at::Device &dev) {
-    begin(1461, "auto_unbind_copy_int", "unbind_copy.int");
+static void case_1475(const at::Device &dev) {
+    begin(1475, "auto_unbind_copy_int", "unbind_copy.int");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21546,8 +21782,8 @@ static void case_1461(const at::Device &dev) {
     }
 }
 
-static void case_1462(const at::Device &dev) {
-    begin(1462, "auto_unbind_copy_int_out", "unbind_copy.int_out");
+static void case_1476(const at::Device &dev) {
+    begin(1476, "auto_unbind_copy_int_out", "unbind_copy.int_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out_0 = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out_1 = mk("f64", {3, 3}, 3, false, false, dev);
@@ -21564,8 +21800,8 @@ static void case_1462(const at::Device &dev) {
     }
 }
 
-static void case_1463(const at::Device &dev) {
-    begin(1463, "auto_unflatten_dense_tensors", "unflatten_dense_tensors");
+static void case_1477(const at::Device &dev) {
+    begin(1477, "auto_unflatten_dense_tensors", "unflatten_dense_tensors");
     at::Tensor a_flat = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 3, false, false, dev);
@@ -21580,8 +21816,8 @@ static void case_1463(const at::Device &dev) {
     }
 }
 
-static void case_1464(const at::Device &dev) {
-    begin(1464, "auto_uniform", "uniform");
+static void case_1478(const at::Device &dev) {
+    begin(1478, "auto_uniform", "uniform");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21593,8 +21829,8 @@ static void case_1464(const at::Device &dev) {
     }
 }
 
-static void case_1465(const at::Device &dev) {
-    begin(1465, "auto_uniform_out", "uniform.out");
+static void case_1479(const at::Device &dev) {
+    begin(1479, "auto_uniform_out", "uniform.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21608,8 +21844,8 @@ static void case_1465(const at::Device &dev) {
     }
 }
 
-static void case_1466(const at::Device &dev) {
-    begin(1466, "auto_unique_consecutive", "unique_consecutive");
+static void case_1480(const at::Device &dev) {
+    begin(1480, "auto_unique_consecutive", "unique_consecutive");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21626,8 +21862,8 @@ static void case_1466(const at::Device &dev) {
     }
 }
 
-static void case_1467(const at::Device &dev) {
-    begin(1467, "auto_unique_consecutive_out", "unique_consecutive.out");
+static void case_1481(const at::Device &dev) {
+    begin(1481, "auto_unique_consecutive_out", "unique_consecutive.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out0 = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out1 = mk("f64", {3, 3}, 3, false, false, dev);
@@ -21650,8 +21886,8 @@ static void case_1467(const at::Device &dev) {
     }
 }
 
-static void case_1468(const at::Device &dev) {
-    begin(1468, "auto_values", "values");
+static void case_1482(const at::Device &dev) {
+    begin(1482, "auto_values", "values");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21663,8 +21899,8 @@ static void case_1468(const at::Device &dev) {
     }
 }
 
-static void case_1469(const at::Device &dev) {
-    begin(1469, "auto_values_copy", "values_copy");
+static void case_1483(const at::Device &dev) {
+    begin(1483, "auto_values_copy", "values_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21676,8 +21912,8 @@ static void case_1469(const at::Device &dev) {
     }
 }
 
-static void case_1470(const at::Device &dev) {
-    begin(1470, "auto_values_copy_out", "values_copy.out");
+static void case_1484(const at::Device &dev) {
+    begin(1484, "auto_values_copy_out", "values_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21691,8 +21927,8 @@ static void case_1470(const at::Device &dev) {
     }
 }
 
-static void case_1471(const at::Device &dev) {
-    begin(1471, "auto_vander", "vander");
+static void case_1485(const at::Device &dev) {
+    begin(1485, "auto_vander", "vander");
     at::Tensor a_x = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_x};
     std::vector<std::string> names = {"x"};
@@ -21704,8 +21940,8 @@ static void case_1471(const at::Device &dev) {
     }
 }
 
-static void case_1472(const at::Device &dev) {
-    begin(1472, "auto_var", "var");
+static void case_1486(const at::Device &dev) {
+    begin(1486, "auto_var", "var");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21717,8 +21953,8 @@ static void case_1472(const at::Device &dev) {
     }
 }
 
-static void case_1473(const at::Device &dev) {
-    begin(1473, "auto_var_correction_out", "var.correction_out");
+static void case_1487(const at::Device &dev) {
+    begin(1487, "auto_var_correction_out", "var.correction_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21732,8 +21968,8 @@ static void case_1473(const at::Device &dev) {
     }
 }
 
-static void case_1474(const at::Device &dev) {
-    begin(1474, "auto_var_mean", "var_mean");
+static void case_1488(const at::Device &dev) {
+    begin(1488, "auto_var_mean", "var_mean");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21748,8 +21984,8 @@ static void case_1474(const at::Device &dev) {
     }
 }
 
-static void case_1475(const at::Device &dev) {
-    begin(1475, "auto_var_mean_correction", "var_mean.correction");
+static void case_1489(const at::Device &dev) {
+    begin(1489, "auto_var_mean_correction", "var_mean.correction");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21764,8 +22000,8 @@ static void case_1475(const at::Device &dev) {
     }
 }
 
-static void case_1476(const at::Device &dev) {
-    begin(1476, "auto_var_mean_correction_out", "var_mean.correction_out");
+static void case_1490(const at::Device &dev) {
+    begin(1490, "auto_var_mean_correction_out", "var_mean.correction_out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out0 = mk("f64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out1 = mk("f64", {3, 3}, 3, false, false, dev);
@@ -21784,8 +22020,8 @@ static void case_1476(const at::Device &dev) {
     }
 }
 
-static void case_1477(const at::Device &dev) {
-    begin(1477, "auto_vdot", "vdot");
+static void case_1491(const at::Device &dev) {
+    begin(1491, "auto_vdot", "vdot");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -21798,8 +22034,8 @@ static void case_1477(const at::Device &dev) {
     }
 }
 
-static void case_1478(const at::Device &dev) {
-    begin(1478, "auto_vdot_out", "vdot.out");
+static void case_1492(const at::Device &dev) {
+    begin(1492, "auto_vdot_out", "vdot.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -21814,8 +22050,8 @@ static void case_1478(const at::Device &dev) {
     }
 }
 
-static void case_1479(const at::Device &dev) {
-    begin(1479, "auto_view_as", "view_as");
+static void case_1493(const at::Device &dev) {
+    begin(1493, "auto_view_as", "view_as");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -21828,8 +22064,8 @@ static void case_1479(const at::Device &dev) {
     }
 }
 
-static void case_1480(const at::Device &dev) {
-    begin(1480, "auto_view_as_complex", "view_as_complex");
+static void case_1494(const at::Device &dev) {
+    begin(1494, "auto_view_as_complex", "view_as_complex");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21841,8 +22077,8 @@ static void case_1480(const at::Device &dev) {
     }
 }
 
-static void case_1481(const at::Device &dev) {
-    begin(1481, "auto_view_as_complex_copy", "view_as_complex_copy");
+static void case_1495(const at::Device &dev) {
+    begin(1495, "auto_view_as_complex_copy", "view_as_complex_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21854,8 +22090,8 @@ static void case_1481(const at::Device &dev) {
     }
 }
 
-static void case_1482(const at::Device &dev) {
-    begin(1482, "auto_view_as_complex_copy_out", "view_as_complex_copy.out");
+static void case_1496(const at::Device &dev) {
+    begin(1496, "auto_view_as_complex_copy_out", "view_as_complex_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21869,8 +22105,8 @@ static void case_1482(const at::Device &dev) {
     }
 }
 
-static void case_1483(const at::Device &dev) {
-    begin(1483, "auto_view_as_real", "view_as_real");
+static void case_1497(const at::Device &dev) {
+    begin(1497, "auto_view_as_real", "view_as_real");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21882,8 +22118,8 @@ static void case_1483(const at::Device &dev) {
     }
 }
 
-static void case_1484(const at::Device &dev) {
-    begin(1484, "auto_view_as_real_copy", "view_as_real_copy");
+static void case_1498(const at::Device &dev) {
+    begin(1498, "auto_view_as_real_copy", "view_as_real_copy");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -21895,8 +22131,8 @@ static void case_1484(const at::Device &dev) {
     }
 }
 
-static void case_1485(const at::Device &dev) {
-    begin(1485, "auto_view_as_real_copy_out", "view_as_real_copy.out");
+static void case_1499(const at::Device &dev) {
+    begin(1499, "auto_view_as_real_copy_out", "view_as_real_copy.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -21910,8 +22146,8 @@ static void case_1485(const at::Device &dev) {
     }
 }
 
-static void case_1486(const at::Device &dev) {
-    begin(1486, "auto_vstack", "vstack");
+static void case_1500(const at::Device &dev) {
+    begin(1500, "auto_vstack", "vstack");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -21925,8 +22161,8 @@ static void case_1486(const at::Device &dev) {
     }
 }
 
-static void case_1487(const at::Device &dev) {
-    begin(1487, "auto_vstack_out", "vstack.out");
+static void case_1501(const at::Device &dev) {
+    begin(1501, "auto_vstack_out", "vstack.out");
     at::Tensor a_tensors_0 = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_tensors_1 = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> a_tensors = {a_tensors_0, a_tensors_1};
@@ -21942,8 +22178,8 @@ static void case_1487(const at::Device &dev) {
     }
 }
 
-static void case_1488(const at::Device &dev) {
-    begin(1488, "auto_where", "where");
+static void case_1502(const at::Device &dev) {
+    begin(1502, "auto_where", "where");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_condition};
     std::vector<std::string> names = {"condition"};
@@ -21955,8 +22191,8 @@ static void case_1488(const at::Device &dev) {
     }
 }
 
-static void case_1489(const at::Device &dev) {
-    begin(1489, "auto_where_Scalar", "where.Scalar");
+static void case_1503(const at::Device &dev) {
+    begin(1503, "auto_where_Scalar", "where.Scalar");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_condition};
     std::vector<std::string> names = {"condition"};
@@ -21968,8 +22204,8 @@ static void case_1489(const at::Device &dev) {
     }
 }
 
-static void case_1490(const at::Device &dev) {
-    begin(1490, "auto_where_ScalarOther", "where.ScalarOther");
+static void case_1504(const at::Device &dev) {
+    begin(1504, "auto_where_ScalarOther", "where.ScalarOther");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_condition, a_self};
@@ -21982,8 +22218,8 @@ static void case_1490(const at::Device &dev) {
     }
 }
 
-static void case_1491(const at::Device &dev) {
-    begin(1491, "auto_where_ScalarSelf", "where.ScalarSelf");
+static void case_1505(const at::Device &dev) {
+    begin(1505, "auto_where_ScalarSelf", "where.ScalarSelf");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_condition, a_other};
@@ -21996,8 +22232,8 @@ static void case_1491(const at::Device &dev) {
     }
 }
 
-static void case_1492(const at::Device &dev) {
-    begin(1492, "auto_where_self_out", "where.self_out");
+static void case_1506(const at::Device &dev) {
+    begin(1506, "auto_where_self_out", "where.self_out");
     at::Tensor a_condition = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_self = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 3, false, false, dev);
@@ -22013,8 +22249,8 @@ static void case_1492(const at::Device &dev) {
     }
 }
 
-static void case_1493(const at::Device &dev) {
-    begin(1493, "auto_xlogy_OutScalar_Other", "xlogy.OutScalar_Other");
+static void case_1507(const at::Device &dev) {
+    begin(1507, "auto_xlogy_OutScalar_Other", "xlogy.OutScalar_Other");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -22028,8 +22264,8 @@ static void case_1493(const at::Device &dev) {
     }
 }
 
-static void case_1494(const at::Device &dev) {
-    begin(1494, "auto_xlogy_OutScalar_Self", "xlogy.OutScalar_Self");
+static void case_1508(const at::Device &dev) {
+    begin(1508, "auto_xlogy_OutScalar_Self", "xlogy.OutScalar_Self");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_other, a_out};
@@ -22043,8 +22279,8 @@ static void case_1494(const at::Device &dev) {
     }
 }
 
-static void case_1495(const at::Device &dev) {
-    begin(1495, "auto_xlogy_OutTensor", "xlogy.OutTensor");
+static void case_1509(const at::Device &dev) {
+    begin(1509, "auto_xlogy_OutTensor", "xlogy.OutTensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 3, false, false, dev);
@@ -22059,8 +22295,8 @@ static void case_1495(const at::Device &dev) {
     }
 }
 
-static void case_1496(const at::Device &dev) {
-    begin(1496, "auto_xlogy_Scalar_Other", "xlogy.Scalar_Other");
+static void case_1510(const at::Device &dev) {
+    begin(1510, "auto_xlogy_Scalar_Other", "xlogy.Scalar_Other");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -22072,8 +22308,8 @@ static void case_1496(const at::Device &dev) {
     }
 }
 
-static void case_1497(const at::Device &dev) {
-    begin(1497, "auto_xlogy_Scalar_Self", "xlogy.Scalar_Self");
+static void case_1511(const at::Device &dev) {
+    begin(1511, "auto_xlogy_Scalar_Self", "xlogy.Scalar_Self");
     at::Tensor a_other = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_other};
     std::vector<std::string> names = {"other"};
@@ -22085,8 +22321,8 @@ static void case_1497(const at::Device &dev) {
     }
 }
 
-static void case_1498(const at::Device &dev) {
-    begin(1498, "auto_xlogy_Tensor", "xlogy.Tensor");
+static void case_1512(const at::Device &dev) {
+    begin(1512, "auto_xlogy_Tensor", "xlogy.Tensor");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -22099,8 +22335,8 @@ static void case_1498(const at::Device &dev) {
     }
 }
 
-static void case_1499(const at::Device &dev) {
-    begin(1499, "auto_xlogy__Scalar_Other", "xlogy_.Scalar_Other");
+static void case_1513(const at::Device &dev) {
+    begin(1513, "auto_xlogy__Scalar_Other", "xlogy_.Scalar_Other");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -22113,8 +22349,8 @@ static void case_1499(const at::Device &dev) {
     }
 }
 
-static void case_1500(const at::Device &dev) {
-    begin(1500, "auto_xlogy__Tensor", "xlogy_.Tensor");
+static void case_1514(const at::Device &dev) {
+    begin(1514, "auto_xlogy__Tensor", "xlogy_.Tensor");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     at::Tensor a_other = mk("u64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_other};
@@ -22128,8 +22364,8 @@ static void case_1500(const at::Device &dev) {
     }
 }
 
-static void case_1501(const at::Device &dev) {
-    begin(1501, "auto_zero", "zero");
+static void case_1515(const at::Device &dev) {
+    begin(1515, "auto_zero", "zero");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -22141,8 +22377,8 @@ static void case_1501(const at::Device &dev) {
     }
 }
 
-static void case_1502(const at::Device &dev) {
-    begin(1502, "auto_zero_out", "zero.out");
+static void case_1516(const at::Device &dev) {
+    begin(1516, "auto_zero_out", "zero.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -22156,8 +22392,8 @@ static void case_1502(const at::Device &dev) {
     }
 }
 
-static void case_1503(const at::Device &dev) {
-    begin(1503, "auto_zero_", "zero_");
+static void case_1517(const at::Device &dev) {
+    begin(1517, "auto_zero_", "zero_");
     at::Tensor a_self = mk("f64", {3, 3}, 1, false, false, dev);
     std::vector<at::Tensor> ins = {a_self};
     std::vector<std::string> names = {"self"};
@@ -22170,8 +22406,8 @@ static void case_1503(const at::Device &dev) {
     }
 }
 
-static void case_1504(const at::Device &dev) {
-    begin(1504, "auto_zeros_like_out", "zeros_like.out");
+static void case_1518(const at::Device &dev) {
+    begin(1518, "auto_zeros_like_out", "zeros_like.out");
     at::Tensor a_self = mk("u64", {3, 3}, 1, false, false, dev);
     at::Tensor a_out = mk("f64", {3, 3}, 2, false, false, dev);
     std::vector<at::Tensor> ins = {a_self, a_out};
@@ -23692,6 +23928,20 @@ int main() {
     case_1502(dev);
     case_1503(dev);
     case_1504(dev);
+    case_1505(dev);
+    case_1506(dev);
+    case_1507(dev);
+    case_1508(dev);
+    case_1509(dev);
+    case_1510(dev);
+    case_1511(dev);
+    case_1512(dev);
+    case_1513(dev);
+    case_1514(dev);
+    case_1515(dev);
+    case_1516(dev);
+    case_1517(dev);
+    case_1518(dev);
     std::printf("live tensors at exit: 0\n");
     return 0;
 }

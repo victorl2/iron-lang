@@ -65,7 +65,7 @@ compiler; the CUDA flavor also needs the CUDA toolkit. Python is not used.
 Without a package, `iron build` and `iron run` stop before compiling:
 
 ```
-error: `import ml` needs the ml backend package (LibTorch 2.15.0, bridge ABI 2, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi2
+error: `import ml` needs the ml backend package (LibTorch 2.15.0, bridge ABI 3, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi3
 ```
 
 followed by the command that builds one.
@@ -144,6 +144,10 @@ layouts and memory formats.
 `MlScalar` is an operator's number argument or result (upstream `Scalar`):
 `MlScalar.int(3)`, `MlScalar.float(0.5)` or `MlScalar.bool(true)`, read back
 with `to_float()`, `to_int()`, `to_bool()` or `to_string()`.
+
+`MlQScheme` is the quantization scheme `Ml.qscheme` returns:
+`PerTensorAffine`, `PerChannelAffine`, `PerTensorSymmetric`,
+`PerChannelSymmetric` or `PerChannelAffineFloatQParams`.
 
 `MlTensorOptions` carries the element type, layout, device and pinning of a
 tensor a factory makes; each field null takes LibTorch's default.
@@ -244,15 +248,23 @@ upstream adds an overload.
 | `float`, `float?`, `float[]?` | `Float`, `Float?`, `[Float]?` |
 | `bool`, `bool?`, `bool[N]` | `Bool`, `Bool?`, `[Bool]` |
 | `str`, `str?` | `String`, `String?` |
-| `Scalar`, `Scalar?` | `MlScalar`, `MlScalar?` |
+| `Scalar`, `Scalar?`, `Scalar[]` | `MlScalar`, `MlScalar?`, `[MlScalar]` |
 | `ScalarType`, `Layout`, `MemoryFormat`, `Device` (and optionals) | `MlDtype`, `MlLayout`, `MlMemoryFormat`, `MlDevice` |
 | `Generator?` | `MlGenerator?` |
 
 Results are `MlResult[Tensor]`, a tuple of tensors (`max_dim` gives
 `MlResult[(Tensor, Tensor)]`), `MlResult[[Tensor]]`, `MlResult[Bool]`,
 `MlResult[Int]`, `MlResult[Float]`, `MlResult[MlScalar]`,
-`MlResult[MlDtype]`, or `MlError?` for an overload with no result. An
-in-place or out overload returns the tensor it wrote (the same storage).
+`MlResult[MlDtype]`, `MlResult[MlQScheme]`, or `MlError?` for an overload
+with no result. A `SymBool` result is a `Bool` (an unbacked symbolic value
+is an error). A tuple that mixes tensors with numbers is an Iron tuple of
+`Tensor`, `Float` and `Int` (`MlResult[(Tensor, Tensor, Int, Int)]`); one
+that holds a tensor list is a generated object with a field per element,
+named after the schema's results (`Ml.histogramdd` returns
+`MlResult[MlHistogramddResult]` with `hist` and `bin_edges`), because a
+tuple holding a list can be taken apart only where it is made (manual
+2.4). An in-place or out overload returns the tensor it wrote (the same
+storage).
 
 ### Inventory and coverage
 
@@ -262,19 +274,19 @@ variants, module, autograd formula and tags, and a status:
 
 | Status | Count | Meaning |
 | --- | --- | --- |
-| `verified` | 1485 | declared in Iron and compared with native C++ by a parity case |
+| `verified` | 1495 | declared in Iron and compared with native C++ by a parity case |
 | `generated` | 755 | declared in Iron; the bridge compiles against the typed operator |
 | `handwritten` | 4 | bound by `ml.iron` (`dim`, `numel`, `storage_offset`, `is_contiguous`) |
 | `deferred` | 0 | every type maps and the bridge entry is compiled, but `policy.txt` leaves it undeclared (none now) |
-| `adapter` | 17 | needs an adapter the generator does not write: `Storage`, `Stream`, `QScheme`, `SymBool`, `Scalar[]` and some nested list results |
-| `skipped` | 849 | outside the public C++ API (names starting with `_`) |
+| `adapter` | 0 | a type the generator cannot map yet (none now) |
+| `skipped` | 856 | outside the public C++ API (names starting with `_`), or skipped by `policy.txt` with a reason: the six `set` overloads taking a `Storage` and `record_stream` (Iron has no `Storage` or `Stream` type) |
 
 The declared set is chosen in `src/ml/gen/policy.txt`, which now declares
 every overload whose types map (`enable *`). Declaring them costs a program
 nothing for the operators it does not call: the compiler drops functions
 nothing reaches (#1123). What remains is the front end reading the
-declarations: the ml acceptance program builds in about 3.2 s with all
-2240 overloads declared, against 0.5 s with the earlier subset of 644 and
+declarations: the ml acceptance program builds in about 3.2 s with every
+overload declared, against 0.5 s with the earlier subset of 644 and
 13.4 s for all of them before unused functions were dropped.
 
 ### Regenerating
@@ -312,7 +324,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 2) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 3) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
