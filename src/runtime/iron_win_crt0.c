@@ -8,9 +8,11 @@
  * bcrypt). This file supplies the missing pieces so a program links with
  * lld-link against import libraries alone:
  *
- *   mainCRTStartup  sets up the UCRT's argv and environment, calls main and
- *                   exits through the UCRT so atexit handlers and stdio
- *                   flushing run;
+ *   mainCRTStartup  sets up the UCRT's argv and environment, runs the
+ *                   constructors (`__attribute__((constructor))`, which
+ *                   clang places in .CRT$XCU), calls main and exits
+ *                   through the UCRT so atexit handlers and stdio flushing
+ *                   run;
  *   atexit          registers with the UCRT's process-wide table (and
  *                   _onexit, its form in code built against the static CRT);
  *   _tls_used       the TLS directory the loader reads (_Thread_local);
@@ -35,10 +37,32 @@ __declspec(dllimport) __declspec(noreturn) void exit(int code);
 
 enum { IRON_CRT_CONSOLE_APP = 1, IRON_CRT_ARGV_UNEXPANDED = 1 };
 
+/* The constructors. The linker sorts the .CRT$XC* sections by the suffix
+ * after '$', so the pointers clang puts in .CRT$XCU lie between a start
+ * marker in .CRT$XCA and an end marker in .CRT$XCZ, as the MSVC startup
+ * lays them out; the gaps the linker may pad are null. The borrow audit's
+ * table installs itself this way (cli/borrow_audit.c). */
+#pragma section(".CRT$XCA", read)
+#pragma section(".CRT$XCZ", read)
+
+typedef void (*iron_ctor)(void);
+__declspec(allocate(".CRT$XCA")) const iron_ctor iron_xc_a = 0;
+__declspec(allocate(".CRT$XCZ")) const iron_ctor iron_xc_z = 0;
+
+static void iron_run_ctors(void) {
+    /* Through a volatile address: the bounds are separate objects to the
+     * compiler, which could otherwise take the loop for empty. */
+    const iron_ctor *volatile first = &iron_xc_a + 1;
+    const iron_ctor *volatile last = &iron_xc_z;
+    for (const iron_ctor *p = first; p < last; p++)
+        if (*p) (*p)();
+}
+
 void mainCRTStartup(void) {
     _set_app_type(IRON_CRT_CONSOLE_APP);
     _configure_narrow_argv(IRON_CRT_ARGV_UNEXPANDED);
     _initialize_narrow_environment();
+    iron_run_ctors();
     exit(main(*__p___argc(), *__p___argv()));
 }
 
