@@ -8,6 +8,7 @@
  * existing list. See list_ownership.h. */
 
 #include "analyzer/list_ownership.h"
+#include "analyzer/method_index.h"
 #include "analyzer/generics.h"
 #include "analyzer/scope.h"
 #include "parser/printer.h"
@@ -21,6 +22,7 @@ typedef struct {
     Iron_Program  *program;
     Iron_Arena    *arena;
     Iron_DiagList *diags;
+    Iron_MethodIndex *methods;  /* the program's methods by name */
 } ListOwnCtx;
 
 /* A Map or Set owns its table exactly like a list owns its buffer (#193):
@@ -443,16 +445,8 @@ static bool method_may_mutate_receiver(ListOwnCtx *c, Iron_MethodCallExpr *mc) {
     if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !mc->method)
         return false;
-    const char *tn = t->object.decl->name;
-    for (int i = 0; i < c->program->decl_count; i++) {
-        Iron_Node *d = c->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        if (tn && md->type_name && md->method_name &&
-            strcmp(tn, md->type_name) == 0 && strcmp(mc->method, md->method_name) == 0)
-            return !md->is_readonly && !md->is_pure;
-    }
-    return false;
+    Iron_MethodDecl *md = iron_method_index_find(c->methods, t->object.decl->name, mc->method, NULL);
+    return md && !md->is_readonly && !md->is_pure;
 }
 
 static bool visit(Iron_Visitor *v, Iron_Node *n) {
@@ -605,10 +599,11 @@ void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
                                Iron_DiagList *diags,
                                const _Atomic bool *cancel_flag) {
     if (!program || !diags) return;
-    ListOwnCtx c = { program, arena, diags };
+    ListOwnCtx c = { program, arena, diags, iron_method_index_new(program->decls, program->decl_count) };
     Iron_Visitor v = { &c, visit, NULL };
     for (int i = 0; i < program->decl_count; i++) {
-        if (cancel_flag && atomic_load(cancel_flag)) return;
+        if (cancel_flag && atomic_load(cancel_flag)) break;
         iron_ast_walk(program->decls[i], &v);
     }
+    iron_method_index_free(c.methods);
 }
