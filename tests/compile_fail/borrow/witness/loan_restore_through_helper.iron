@@ -1,0 +1,20 @@
+-- @expect-panic: iron: stale pointer dereference (arena)
+-- The run that confirms loan_restore_through_helper.iron: `iron check --emit-witness` stored it.
+object Item { val n: Int }
+
+func checkpoint(var a: Arena) {
+    val mark = a.save()
+    a.restore(mark)
+}
+
+func rewind(var a: Arena, mark: ArenaSave) { a.restore(mark) }
+//           
+func main() {
+    var a = Arena(4096)
+    val older = a.save()
+    val item = heap(in: a) Item(3)
+    val p: *Item = item
+    checkpoint(a)
+    rewind(a, older)
+    println("{p.n}")
+}

@@ -184,6 +184,8 @@ static int ironc_main(int argc, char **argv) {
     bool format_json = false; /* check --format=json */
     const char *why_arg = NULL;          /* check --why <file>:<line>[:<col>] */
     const char *why_summary_arg = NULL;  /* check --why-summary <func> */
+    bool emit_witness = false;          /* check --emit-witness[=DIR] */
+    const char *witness_dir = NULL;
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -335,6 +337,11 @@ static int ironc_main(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--borrow-audit") == 0) {
             borrow_audit = true;
+        } else if (strcmp(argv[i], "--emit-witness") == 0) {
+            emit_witness = true;
+        } else if (strncmp(argv[i], "--emit-witness=", 15) == 0) {
+            emit_witness = true;
+            witness_dir = argv[i] + 15;
         } else if (strcmp(argv[i], "--format") == 0) {
             fprintf(stderr, "error: --format takes a value: --format=json or --format=text\n");
             return 1;
@@ -486,6 +493,11 @@ static int ironc_main(int argc, char **argv) {
         fprintf(stderr, "error: give --why or --why-summary, not both\n");
         return 1;
     }
+    if (emit_witness && strcmp(cmd, "check") != 0) {
+        fprintf(stderr, "error: --emit-witness belongs to the check command: "
+                        "%s check --emit-witness main.iron\n", IRON_BINARY_NAME);
+        return 1;
+    }
 
     if (report_borrow && strcmp(cmd, "check") != 0) {
         fprintf(stderr, "error: --report-borrow belongs to the check command: "
@@ -582,7 +594,8 @@ static int ironc_main(int argc, char **argv) {
             return 1;
         }
         IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json,
-                                     .why_summary = why_summary_arg };
+                                     .why_summary = why_summary_arg,
+                                     .witness = emit_witness, .witness_dir = witness_dir };
         char why_file[4096];
         if (why_arg) {
             /* <file>:<line>[:<col>], the numbers taken from the right. */

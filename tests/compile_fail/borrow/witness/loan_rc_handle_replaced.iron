@@ -1,0 +1,33 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_rc_handle_replaced.iron: `iron check --emit-witness` stored it.
+-- B1: `h.r` holds the only handle to the object, so assigning it frees what
+-- `v` points into.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+    func view() -> V {
+        return V(self.hp)
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+object H {
+    var r: shared P
+    init(r: shared P) {
+        self.r = r
+    }
+}
+
+//           
+func main() {
+    var h = H(shared P(3))
+    val v = V(h.r.hp)
+    println("{v.p}")
+    h.r = shared P(9)
+    println("{v.p}")
+}

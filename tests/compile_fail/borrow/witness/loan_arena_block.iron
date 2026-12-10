@@ -1,0 +1,22 @@
+-- @expect-panic: iron: stale pointer dereference (arena)
+-- The run that confirms loan_arena_block.iron: `iron check --emit-witness` stored it.
+-- B1: a value allocated inside `in arena { }`, kept past the arena's block.
+object Pt {
+    val x: Int
+    val y: Int
+}
+
+//           
+func main() {
+    var last: ?*Pt = null
+    {
+        val frame = Arena(4096)
+        in frame {
+            val p = heap Pt(1, 2)
+            last = p
+        }
+    }
+    if last != null {
+        println("{last.x}")
+    }
+}

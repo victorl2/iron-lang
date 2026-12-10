@@ -1,0 +1,13 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms consume_use_after_free.iron: `iron check --emit-witness` stored it.
+-- B2: a field read after `free`.
+object Buffer {
+    val id: Int
+}
+
+//           
+func main() {
+    val buf = heap Buffer(99)
+    free buf
+    println("{buf.id}")
+}

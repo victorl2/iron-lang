@@ -1,0 +1,20 @@
+-- @expect-panic: iron: stale pointer dereference (arena)
+-- The run that confirms loan_arena_value_reset.iron: `iron check --emit-witness` stored it.
+-- B1: an arena value read through its own binding after the reset.
+object Pt {
+    var x: Int
+    var y: Int
+    init(x: Int, y: Int) {
+        self.x = x
+        self.y = y
+    }
+}
+
+//           
+func main() {
+    val a = Arena(4096)
+    var q = heap(in: a) Pt(3, 4)
+    q.x = 30
+    a.reset()
+    println("{q.y}")
+}

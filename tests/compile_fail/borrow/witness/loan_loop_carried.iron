@@ -1,0 +1,20 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_loop_carried.iron: `iron check --emit-witness` stored it.
+-- B1: a pointer to a loop body's local, read in the next iteration.
+object P {
+    val hp: Int
+}
+
+//           
+func main() {
+    var last: ?*P = null
+    var total = 0
+    for i in range(3) {
+        if last != null {
+            total += last.hp
+        }
+        val cur = P(i)
+        last = cur
+    }
+    println("{total}")
+}

@@ -1,0 +1,23 @@
+-- @expect-panic: iron: stale pointer dereference (arena)
+-- The run that confirms loan_call_reset.iron: `iron check --emit-witness` stored it.
+-- B1: the arena is reset by a function the caller hands it to.
+object DrawCmd {
+    val id: Int
+}
+
+func end_frame(var frame: Arena) {
+    frame.reset()
+}
+
+func finish(var frame: Arena) {
+    end_frame(frame)
+}
+
+//           
+func main() {
+    var arena = Arena(4096)
+    val cmd = heap(in: arena) DrawCmd(42)
+    val ptr: *DrawCmd = cmd
+    finish(arena)
+    println("id: {ptr.id}")
+}

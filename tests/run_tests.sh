@@ -645,7 +645,9 @@ done
 # v4-fail uses §-section subdirs; compile_fail is flat — the recursive find
 # below handles both.
 if [ "${CATEGORY}" = "v4-fail" ] || [ "${CATEGORY}" = "compile_fail" ]; then
-    for test_file in $(find "${TEST_DIR}" -type f -name '*.iron' | sort); do
+    # A witness/ directory holds the runnable programs that confirm the
+    # traps beside it (iron check --emit-witness); borrow_witness.py runs them.
+    for test_file in $(find "${TEST_DIR}" -type f -name '*.iron' -not -path '*/witness/*' | sort); do
         TOTAL=$((TOTAL + 1))
         rel_path="${test_file#${TEST_DIR}/}"
         echo -n "[RUN ] ${rel_path} ... "

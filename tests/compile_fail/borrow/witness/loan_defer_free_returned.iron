@@ -1,0 +1,21 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_defer_free_returned.iron: `iron check --emit-witness` stored it.
+-- B1: the returned pointer is into a heap value a deferred `free` releases.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//           
+func leak_field() -> *Int {
+    var h = heap P(7)
+    defer free h
+    val field: *Int = h.hp
+    return field
+}
+
+func main() {
+    println("{leak_field()}")
+}

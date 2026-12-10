@@ -1,0 +1,16 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms consume_write_after_free.iron: `iron check --emit-witness` stored it.
+-- B2: a field write after `free`.
+object Buffer {
+    var id: Int
+    init(id: Int) {
+        self.id = id
+    }
+}
+
+//           
+func main() {
+    var buf = heap Buffer(99)
+    free buf
+    buf.id = 1
+}

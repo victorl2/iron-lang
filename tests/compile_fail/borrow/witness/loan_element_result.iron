@@ -1,0 +1,39 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_element_result.iron: `iron check --emit-witness` stored it.
+-- B1: a pointer a method takes from `self` when it is called on a list
+-- element is stale once the method returns.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func handle() -> *Int {
+        return self.x
+    }
+}
+
+object Hub {
+    var q: ?*Int
+    init() {
+        self.q = null
+    }
+}
+
+func keep(var h: Hub, q: *Int) {
+    h.q = q
+}
+
+func pass(q: *Int) -> *Int {
+    return q
+}
+
+func show(q: *Int) {
+    println("{q}")
+}
+
+//           
+func main() {
+    var ps: [P] = [P(7), P(8)]
+    val q = ps[0].handle()
+    println("{q}")
+}

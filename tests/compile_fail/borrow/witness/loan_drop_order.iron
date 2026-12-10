@@ -1,0 +1,29 @@
+-- @expect-panic: iron: destructor panicked
+-- The run that confirms loan_drop_order.iron: `iron check --emit-witness` stored it.
+-- B1: a value with a `drop` block outlives the local it points to.
+object B {
+    var s: String
+    init(s: String) {
+        self.s = s
+    }
+}
+
+object A {
+    var p: ?*B
+    init() {
+        self.p = null
+    }
+    drop {
+        val q = self.p
+        if q != null {
+            println("drop sees {q.s}")
+        }
+    }
+}
+
+//           
+func main() {
+    var a = A()
+    val b = B("a string")
+    a.p = b
+}

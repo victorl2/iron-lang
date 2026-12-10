@@ -1,0 +1,20 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms consume_branch_free.iron: `iron check --emit-witness` stored it.
+-- B2: freed on one branch, used after the `if`.
+object Buffer {
+    val id: Int
+}
+
+//           
+func show(done: Bool) {
+    val buf = heap Buffer(99)
+    if done {
+        free buf
+    }
+    println("{buf.id}")
+    leak buf
+}
+
+func main() {
+    show(true)
+}

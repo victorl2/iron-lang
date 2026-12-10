@@ -1,0 +1,21 @@
+-- @expect-panic: iron: stale pointer dereference (arena)
+-- The run that confirms loan_closure_by_name_resets.iron: `iron check --emit-witness` stored it.
+-- B1: a lambda held by a `val` is called by name: what it resets is gone
+-- after the call.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//           
+func main() {
+    val a = Arena(4096)
+    val h = heap(in: a) P(3)
+    val wipe = func() {
+        a.reset()
+    }
+    wipe()
+    println("{h.hp}")
+}

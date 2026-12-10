@@ -22,6 +22,10 @@ typedef struct {
     unsigned    why_line, why_col;
     /* --why-summary <func>: how that function's summary is derived. */
     const char *why_summary;
+    /* --emit-witness[=DIR]: run the program to confirm each borrow-check
+     * error (cli/borrow_witness.h); with DIR, store the confirmed ones. */
+    bool        witness;
+    const char *witness_dir;
 } IronCheckOpts;
 
 int iron_check(const char *source_path, bool verbose, bool strict_v3,

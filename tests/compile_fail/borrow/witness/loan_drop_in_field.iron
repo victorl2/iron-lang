@@ -1,0 +1,29 @@
+-- @expect-panic: iron: destructor panicked
+-- The run that confirms loan_drop_in_field.iron: `iron check --emit-witness` stored it.
+-- B1: a value with a `drop` block held in a field is destroyed with the
+-- value around it, after the local it points to.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object W {
+    val p: *P
+    drop {
+        println("{self.p.hp}")
+    }
+}
+
+object Outer {
+    val w: W
+}
+
+//           
+func main() {
+    val first = P(1)
+    var o = Outer(W(first))
+    val later = P(2)
+    o = Outer(W(later))
+}

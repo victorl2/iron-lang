@@ -626,6 +626,7 @@ static bool is_borrow_flag(const char *arg) {
            strcmp(arg, "--report-borrow") == 0 || strncmp(arg, "--report-borrow=", 16) == 0 ||
            strcmp(arg, "--format") == 0 || strncmp(arg, "--format=", 9) == 0 ||
            strncmp(arg, "--why=", 6) == 0 || strncmp(arg, "--why-summary=", 14) == 0 ||
+           strcmp(arg, "--emit-witness") == 0 || strncmp(arg, "--emit-witness=", 15) == 0 ||
            strcmp(arg, "--no-borrow-cache") == 0 ||
            strcmp(arg, "--elide-checks") == 0 || strcmp(arg, "--no-elide-checks") == 0;
 }
@@ -1712,7 +1713,7 @@ static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
         "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
-        "--why-summary", "--why-summary=", NULL };
+        "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
     for (int i = 2; i < argc; i++)
         if (strcmp(argv[i], "--why") == 0 || strcmp(argv[i], "--why-summary") == 0) {

@@ -1,0 +1,23 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_call_closure.iron: `iron check --emit-witness` stored it.
+-- B1: the callee returns a closure that holds its argument.
+object P {
+    val hp: Int
+}
+
+func observer(p: *P) -> func() -> Int {
+    return func() -> Int {
+        return p.hp
+    }
+}
+
+//           
+func build() -> func() -> Int {
+    val player = P(100)
+    return observer(player)
+}
+
+func main() {
+    val watch = build()
+    println("{watch()}")
+}

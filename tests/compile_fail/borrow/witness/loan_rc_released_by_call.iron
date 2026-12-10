@@ -1,0 +1,40 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_rc_released_by_call.iron: `iron check --emit-witness` stored it.
+-- B1: the callee replaces the only handle to the object, here two calls
+-- down; what pointed into the object is stale after the call.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+    func view() -> V {
+        return V(self.hp)
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+object H {
+    var r: shared P
+    init(r: shared P) {
+        self.r = r
+    }
+}
+
+func swap(var h: H) {
+    h.r = shared P(9)
+}
+
+func refresh(var h: H) {
+    swap(h)
+}
+
+//           
+func main() {
+    var h = H(shared P(3))
+    val v = V(h.r.hp)
+    refresh(h)
+    println("{v.p}")
+}

@@ -1,0 +1,30 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms shared_list_release.iron: `iron check --emit-witness` stored it.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+func total(ps: [*Cell]) -> Int {
+    var n = 0
+    for p in ps {
+        n += p.v
+    }
+    return n
+}
+
+//           
+func main() {
+    var ps: [*Cell] = []
+    var s = shared Pair(Cell(74))
+    ps.push(ptr(s.c))
+    s = shared Pair(Cell(0))
+    println("{total(ps)}")
+}

@@ -4577,6 +4577,55 @@ would not have failed. If one of them were wrong, the program would not
 stop with the check's message where it should, and would go on with memory
 that is gone. That is the trade the setting makes, and why it is off by
 default and narrow.
+#### 6.9.17 A failing run for a rejection: `--emit-witness`
+
+Every borrow-check error carries its loan path (6.9.14), which is the
+static witness: the steps by which the program would go wrong.
+`iron check --emit-witness` also tries to show that it does. It builds the
+file with the borrow check off (its `//iron:borrow` and `//iron:strict`
+hints blanked out) and the borrow audit on (6.9.13), runs it with its
+run-time checks, and reads which check stopped it, in which function and
+for which rule. A borrow-check error of that rule in that function is then
+confirmed: the program really fails. The check often fires where the
+pointer is read rather than where the checker blames it, so a stop of the
+same rule in a function on the same chain of calls (a callee or a caller,
+four calls deep at most) or in the `drop` block of a type the function
+names confirms it too. A run stops at its first failing check, so it
+confirms one error at most. A panic of another kind, an exit code or a run
+that does not stop confirms nothing.
+
+```
+$ iron check --emit-witness loan_call_result.iron
+error[E0376]: `best` is used after `challenger`, which it borrows from, went out of scope
+...
+witness: E0376 at loan_call_result.iron:22 is confirmed: the program stops with `iron: dangling stack pointer to frame` (a B1 check in `main`)
+```
+
+An error without a confirmed witness says so, and that the rejection may
+be conservative: the checker could not see that the program is correct.
+The verified fixes follow (6.9.14), and the last option, marking the
+function `//iron:noborrow` and keeping the run-time checks as its safety
+net (6.9.3). With `--format=json` each borrow-check error has a `witness`
+object: `{"status": "confirmed", "panic", "function", "rule", "fixture"}`
+(`function` is where the check stopped) or `{"status": "none", "reason",
+"note"}`, with `stopped` (`panic`, `function`, `rule`) when a check of
+another rule or chain stopped the run.
+
+```
+witness: none for E0375 at consume_double_free.iron:10 (the run did not stop at a run-time check): the rejection may be conservative
+  fix: Remove the second `free buf` on line 10
+  or mark `main` with //iron:noborrow and keep the run-time checks as its safety net
+```
+
+Of the 243 traps of `tests/compile_fail/borrow`, 62 have a confirmed
+witness; their runnable programs are stored in its `witness/` directory.
+
+`--emit-witness=DIR` stores each confirmed error as a fixture:
+`DIR/<name>.iron` and `DIR/<name>.expected` (the error, as
+`tests/compile_fail` expects it), and the runnable sibling
+`DIR/witness/<name>.iron`, the program without the hints and with an
+`@expect-panic:` marker naming the check that stops it. The witness runs
+are made for a single file, not a package, and not on Windows.
 
 ## 7. Concurrency
 

@@ -1,0 +1,18 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_map_value_expired.iron: `iron check --emit-witness` stored it.
+// B1: a pointer put in a map as a value is read through the map after the
+// block of what it points to ended. Map methods have no declaration: their
+// summaries are the built-in table's (`value>self`, `self>result`).
+object Cell {
+    val v: Int
+}
+
+//           
+func main() {
+    var m = Map[Int, *Cell]()
+    {
+        val c = Cell(3)
+        m.put(1, c)
+    }
+    println("{m.get(1).v}")
+}

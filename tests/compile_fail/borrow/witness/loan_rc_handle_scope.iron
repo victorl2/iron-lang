@@ -1,0 +1,34 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_rc_handle_scope.iron: `iron check --emit-witness` stored it.
+-- B1: the object dies with the local that holds its only handle.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+    func view() -> V {
+        return V(self.hp)
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+object H {
+    var r: shared P
+    init(r: shared P) {
+        self.r = r
+    }
+}
+
+//           
+func make() -> V {
+    var h = H(shared P(3))
+    return V(h.r.hp)
+}
+
+func main() {
+    val v = make()
+    println("{v.p}")
+}

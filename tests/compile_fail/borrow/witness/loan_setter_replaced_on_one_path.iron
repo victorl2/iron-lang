@@ -1,0 +1,38 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_setter_replaced_on_one_path.iron: `iron check --emit-witness` stored it.
+-- B1: a setter that stores its argument on one path only does not replace
+-- what the receiver held (no `replaces(p>self)`): `s` still borrows from
+-- `inner` after the second call.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Slot {
+    var p: *P
+    init(p: *P) {
+        self.p = p
+    }
+    func set(p: *P) {
+        self.p = p
+    }
+    func set_if(on: Bool, p: *P) {
+        if on {
+            self.p = p
+        }
+    }
+}
+
+//           
+func main() {
+    val outer = P(1)
+    var s = Slot(outer)
+    if true {
+        val inner = P(2)
+        s.set(inner)
+        s.set_if(false, outer)
+    }
+    println("{s.p.hp}")
+}

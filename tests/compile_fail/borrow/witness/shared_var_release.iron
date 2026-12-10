@@ -1,0 +1,39 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms shared_var_release.iron: `iron check --emit-witness` stored it.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+object Hub {
+    var p: ?*Cell
+    init() {
+        self.p = null
+    }
+    func set(q: *Cell) {
+        self.p = q
+    }
+    func get() -> Int {
+        val q = self.p
+        if q != null {
+            return q.v
+        }
+        return -1
+    }
+}
+
+func release(var s: shared Pair) {
+    s = shared Pair(Cell(0))
+}
+
+//           
+func main() {
+    var h = Hub()
+    var s = shared Pair(Cell(42))
+    h.set(s.c)
+    release(s)
+    println("{h.get()}")
+}
