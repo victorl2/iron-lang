@@ -177,7 +177,7 @@ for f in "${HERE}"/calls_*.iron; do
         cp "${f}" "${dir}/"
         args=()
         [ "${mode}" = release ] && args=(--release)
-        if ! (cd "${dir}" && "${IRONC}" build "${args[@]}" --emit-c "${name}.iron" > build.log 2>&1); then
+        if ! (cd "${dir}" && "${IRONC}" build ${args[@]+"${args[@]}"} --emit-c "${name}.iron" > build.log 2>&1); then
             sed -n '1,20p' "${dir}/build.log"
             fail "${name} (${mode}): does not build"
             continue
