@@ -60,7 +60,6 @@ MAX_ALTS = 3
 # does not fail the run; remove an entry when its issue is fixed.
 KNOWN = [
     ('cc', r"undeclared identifier 'Iron_c(N|\d+)'", 1206),
-    ('cc', r"_error_", 1243),
 ]
 
 

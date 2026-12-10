@@ -1,0 +1,80 @@
+// An interface method whose parameter or result is a list of a generic
+// enum over a generic object (#1243). The dispatcher's signature takes the
+// types of the interface declaration, resolved before `Gb[Bool]` was
+// instantiated: the parameter was kept as `[Mb[<error>]]` and the C named
+// Iron_List_Iron_Mb__error_.
+
+object Gb[T] {
+    val v: T
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+interface I2 {
+    readonly func cnt(xs: [Mb[Gb[Bool]]]) -> Int
+    readonly func first(xs: [Mb[Gb[Int]]]) -> Mb[Gb[Int]]
+    readonly func wrap(n: Int) -> (Mb[Gb[String]], Int)
+}
+
+object A impl I2 {
+    val n: Int
+    readonly func cnt(xs: [Mb[Gb[Bool]]]) -> Int {
+        return xs.len() + self.n
+    }
+    readonly func first(xs: [Mb[Gb[Int]]]) -> Mb[Gb[Int]] {
+        if xs.len() > 0 {
+            return xs[0]
+        }
+        return Mb.No
+    }
+    readonly func wrap(n: Int) -> (Mb[Gb[String]], Int) {
+        return (Mb.So(Gb("w{n}")), n + self.n)
+    }
+}
+
+object B impl I2 {
+    val s: String
+    readonly func cnt(xs: [Mb[Gb[Bool]]]) -> Int {
+        var t = 0
+        for x in xs {
+            match x {
+                Mb.So(g) -> {
+                    if g.v {
+                        t = t + 1
+                    }
+                }
+                Mb.No -> t = t + 0
+            }
+        }
+        return t
+    }
+    readonly func first(xs: [Mb[Gb[Int]]]) -> Mb[Gb[Int]] {
+        return Mb.So(Gb(xs.len()))
+    }
+    readonly func wrap(n: Int) -> (Mb[Gb[String]], Int) {
+        return (Mb.No, n)
+    }
+}
+
+func show(m: Mb[Gb[Int]]) -> String {
+    match m {
+        Mb.So(g) -> return "So({g.v})"
+        Mb.No -> return "No"
+    }
+}
+
+func main() {
+    val items: [I2] = [A(1), B("b")]
+    for i in items {
+        println("{i.cnt([Mb.No, Mb.So(Gb(true)), Mb.So(Gb(false))])}")
+        println(show(i.first([Mb.So(Gb(7))])))
+        val (m, k) = i.wrap(3)
+        match m {
+            Mb.So(g) -> println("{g.v} {k}")
+            Mb.No -> println("none {k}")
+        }
+    }
+}

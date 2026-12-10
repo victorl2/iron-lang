@@ -1048,6 +1048,38 @@ static bool type_mentions_generic(const Iron_Type *t) {
     return false;
 }
 
+/* True when t is, or contains, a type not resolved yet (`[Mb[<error>]]`
+ * while `Gb[Bool]`, Mb's argument, is instantiated in a later round). */
+static bool type_mentions_error(const Iron_Type *t, int depth) {
+    if (!t) return true;
+    if (depth > 32) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_ERROR:    return true;
+    case IRON_TYPE_ARRAY:    return type_mentions_error(t->array.elem, depth + 1);
+    case IRON_TYPE_NULLABLE: return type_mentions_error(t->nullable.inner, depth + 1);
+    case IRON_TYPE_RC:       return type_mentions_error(t->rc.inner, depth + 1);
+    case IRON_TYPE_WEAK_RC:  return type_mentions_error(t->weak_rc.inner, depth + 1);
+    case IRON_TYPE_PTR:      return type_mentions_error(t->ptr.pointee, depth + 1);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (type_mentions_error(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    case IRON_TYPE_FUNC:
+        for (int i = 0; i < t->func.param_count; i++)
+            if (type_mentions_error(t->func.param_types[i], depth + 1)) return true;
+        return t->func.return_type && type_mentions_error(t->func.return_type, depth + 1);
+    case IRON_TYPE_ENUM:
+        for (int i = 0; i < t->enu.type_arg_count; i++)
+            if (type_mentions_error(t->enu.type_args[i], depth + 1)) return true;
+        return false;
+    case IRON_TYPE_OBJECT:
+        return (t->object.elem && type_mentions_error(t->object.elem, depth + 1)) ||
+               (t->object.elem2 && type_mentions_error(t->object.elem2, depth + 1));
+    /* -Wswitch-enum opt-out: the other kinds hold no type. */
+    default: return false;
+    }
+}
+
 /* ── Diagnostic helpers ──────────────────────────────────────────────────── */
 
 static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
@@ -15163,8 +15195,12 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                     Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)p->type_ann;
                     (void)ta;
                     if (iron_type_ann_mentions_self(p->type_ann)) continue;
+                    /* Kept only once every part is resolved: a generic
+                     * instance inside (`[Mb[Gb[Bool]]]`) may exist only from
+                     * a later round, and a type kept with an error part in
+                     * it named Iron_List_Iron_Mb__error_ (#1243). */
                     Iron_Type *pt = resolve_type_annotation(&ctx, p->type_ann);
-                    if (pt && pt->kind != IRON_TYPE_ERROR) p->resolved_type = pt;
+                    if (pt && !type_mentions_error(pt, 0)) p->resolved_type = pt;
                 }
                 /* The return type too: a function or pointer type has no
                  * annotation name, and the dispatcher returned Iron_func
@@ -15174,7 +15210,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                     Iron_TypeAnnotation *ra = (Iron_TypeAnnotation *)sig->return_type;
                     if (!ra->is_self_type && !(ra->name && strcmp(ra->name, "Self") == 0)) {
                         Iron_Type *rt = resolve_type_annotation(&ctx, sig->return_type);
-                        if (rt && rt->kind != IRON_TYPE_ERROR) sig->resolved_return_type = rt;
+                        if (rt && !type_mentions_error(rt, 0)) sig->resolved_return_type = rt;
                     }
                 }
             }
