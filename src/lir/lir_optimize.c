@@ -843,6 +843,29 @@ static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *in
                         }
                     }
                 }
+                /* A list stored into a list element, through a pointer or
+                 * into a heap, rc or arena box is owned there (#1241:
+                 * `xs[i] = [..]` on a list of lists assigned a C array to an
+                 * Iron_List element). */
+                {
+                    IronLIR_ValueId stored = IRON_LIR_VALUE_INVALID;
+                    if (instr->kind == IRON_LIR_SET_INDEX) stored = instr->index.value;
+                    else if (instr->kind == IRON_LIR_PTR_STORE) stored = instr->ptr_store.value;
+                    else if (instr->kind == IRON_LIR_HEAP_ALLOC) stored = instr->heap_alloc.inner_val;
+                    else if (instr->kind == IRON_LIR_RC_ALLOC) stored = instr->rc_alloc.inner_val;
+                    else if (instr->kind == IRON_LIR_ARENA_ALLOC) stored = instr->arena_alloc.inner_val;
+                    ptrdiff_t vi = stored != IRON_LIR_VALUE_INVALID ? hmgeti(sa_map, stored) : -1;
+                    if (vi >= 0) {
+                        IronLIR_ValueId orig = sa_map[vi].value;
+                        if (orig < (IronLIR_ValueId)arrlen(fn->value_table) &&
+                            fn->value_table[orig]) {
+                            if (fn->value_table[orig]->kind == IRON_LIR_ARRAY_LIT)
+                                fn->value_table[orig]->array_lit.use_stack_repr = false;
+                            else
+                                hmput(info->revoked_fill_ids, orig, true);
+                        }
+                    }
+                }
                 /* Check if stack array is used as field in CONSTRUCT (stored into struct) */
                 if (instr->kind == IRON_LIR_CONSTRUCT) {
                     for (int fi2 = 0; fi2 < instr->construct.field_count; fi2++) {
