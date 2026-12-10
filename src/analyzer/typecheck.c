@@ -427,6 +427,11 @@ static Iron_Type *check_expected(TypeCtx *ctx, Iron_Node **slot, Iron_Type *expe
 static void check_stmt(TypeCtx *ctx, Iron_Node *node);
 static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count);
 static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node);
+static bool lambda_omits_types(const Iron_Node *n);
+static void unify_generic(Iron_Node *ann_node, Iron_Type *actual,
+                          Iron_Node **gps, int ngp, Iron_Type **bind);
+static void unify_lambda_written_types(TypeCtx *ctx, Iron_Node *ann, Iron_Node *arg,
+                                       Iron_Node **gps, int ngp, Iron_Type **bind);
 /* Phase 28 ARENA-09 (Plan 28-03): transitive non-trivial-destructor walk. */
 static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
                                            int depth);
@@ -3409,6 +3414,95 @@ static void check_missing_return_method(TypeCtx *ctx, Iron_MethodDecl *md) {
 
 /* ── Array extension method return type resolution ──────────────────────── */
 
+/* A plain type name in a list method's signature (`T`, `U`, `Bool`, `T?`)
+ * for the call on a list of `elem`: the list's element type for the
+ * extension's own T, what the other arguments bound for a method type
+ * parameter, NULL when that is not known or the annotation is not a plain
+ * name. */
+static Iron_Type *array_ext_sig_type(TypeCtx *ctx, Iron_Node *ann, Iron_MethodDecl *ext,
+                                     Iron_Type *elem, Iron_Type **bind) {
+    if (!ann || ann->kind != IRON_NODE_TYPE_ANNOTATION) return NULL;
+    Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)ann;
+    if (!ta->name || ta->is_func || ta->is_array || ta->is_tuple || ta->is_pointer ||
+        ta->is_rc || ta->is_weak_rc || ta->generic_arg_count > 0)
+        return NULL;
+    Iron_Type *t = NULL;
+    if (ext->elem_type_name && strcmp(ta->name, ext->elem_type_name) == 0) {
+        t = elem;
+    } else {
+        bool generic = false;
+        for (int i = 0; i < ext->generic_param_count && i < 16; i++) {
+            Iron_Ident *gp = (Iron_Ident *)ext->generic_params[i];
+            if (gp && gp->name && strcmp(gp->name, ta->name) == 0) {
+                t = bind[i];
+                generic = true;
+            }
+        }
+        if (!generic) t = resolve_type_annotation(ctx, ann);
+    }
+    if (t && ta->is_nullable && t->kind != IRON_TYPE_NULLABLE)
+        t = iron_type_make_nullable(ctx->arena, t);
+    return t;
+}
+
+/* A lambda that leaves out its types, passed to a list method
+ * (`xs.filter(func(x) { return x > 1 })`), takes them from the method's
+ * parameter: T is the list's element type, a method type parameter is
+ * what the other arguments bind (`reduce(0, ...)`). A return type only the
+ * lambda could decide (map's U) has to be written. */
+static void check_array_ext_lambda_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
+                                        Iron_MethodDecl *ext, Iron_Type *elem, int self_off) {
+    int ngp = ext->generic_param_count;
+    if (ngp > 16) return;
+    bool any = false;
+    for (int i = 0; i < mc->arg_count; i++)
+        if (lambda_omits_types(mc->args[i]) && !((Iron_ExprNode *)mc->args[i])->resolved_type)
+            any = true;
+    if (!any) return;
+    Iron_Type *bind[16] = {0};
+    for (int i = 0; i < mc->arg_count; i++) {
+        if (i + self_off >= ext->param_count || !ext->params[i + self_off]) continue;
+        Iron_Node *ann = ((Iron_Param *)ext->params[i + self_off])->type_ann;
+        if (lambda_omits_types(mc->args[i]))
+            unify_lambda_written_types(ctx, ann, mc->args[i], ext->generic_params, ngp, bind);
+        else
+            unify_generic(ann, check_expr(ctx, mc->args[i]), ext->generic_params, ngp, bind);
+    }
+    for (int i = 0; i < mc->arg_count; i++) {
+        Iron_Node *arg = mc->args[i];
+        if (!lambda_omits_types(arg) || ((Iron_ExprNode *)arg)->resolved_type) continue;
+        if (i + self_off >= ext->param_count || !ext->params[i + self_off]) continue;
+        Iron_Node *ann = ((Iron_Param *)ext->params[i + self_off])->type_ann;
+        if (!ann || ann->kind != IRON_NODE_TYPE_ANNOTATION) continue;
+        Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)ann;
+        Iron_LambdaExpr *le = (Iron_LambdaExpr *)arg;
+        if (!ta->is_func || ta->func_param_count != le->param_count) continue;
+        Iron_Type **pts = NULL;
+        if (le->param_count > 0) {
+            pts = (Iron_Type **)iron_arena_alloc(ctx->arena,
+                (size_t)le->param_count * sizeof(Iron_Type *), _Alignof(Iron_Type *));
+            if (!pts) return;
+            for (int p = 0; p < le->param_count; p++)
+                pts[p] = array_ext_sig_type(ctx, ta->func_params[p], ext, elem, bind);
+        }
+        Iron_Type *ret = NULL;
+        if (ta->func_return) {
+            ret = array_ext_sig_type(ctx, ta->func_return, ext, elem, bind);
+            if (!ret && !le->return_type) {
+                char msg[256];
+                snprintf(msg, sizeof(msg),
+                         "cannot infer the return type of the lambda passed to '%s'",
+                         mc->method ? mc->method : "?");
+                emit_error(ctx, IRON_ERR_LAMBDA_PARAM_TYPE, arg->span, msg,
+                           "write it, e.g. func(x) -> Int { ... }");
+                ret = iron_type_make_primitive(IRON_TYPE_ERROR);
+            }
+        }
+        ctx->lambda_expected_type = iron_type_make_func(ctx->arena, pts, le->param_count, ret);
+        check_expr(ctx, arg);
+    }
+}
+
 /* Resolve the return type of a method call on an array by searching for a
  * matching array extension method declaration (func [T].method(...)).
  * Returns the resolved type, or NULL if no matching extension was found
@@ -3442,6 +3536,7 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
                 emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
                 return iron_type_make_primitive(IRON_TYPE_ERROR);
             }
+            check_array_ext_lambda_args(ctx, mc, ext, elem_type, self_off);
         }
         /* Resolve return type. */
 
@@ -3474,10 +3569,12 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
                 return arr_type;
             } else {
                 /* [U] -> infer U from lambda return type in first arg (map).
-                 * Re-check arg to get resolved type (idempotent after initial check). */
+                 * A lambda typed against the parameter keeps that type: a
+                 * second check would have no parameter to take it from. */
                 Iron_Type *inferred_u = NULL;
                 if (mc->arg_count > 0) {
-                    Iron_Type *arg0_type = check_expr(ctx, mc->args[0]);
+                    Iron_Type *arg0_type = ((Iron_ExprNode *)mc->args[0])->resolved_type;
+                    if (!arg0_type) arg0_type = check_expr(ctx, mc->args[0]);
                     if (arg0_type && arg0_type->kind == IRON_TYPE_FUNC) {
                         inferred_u = arg0_type->func.return_type;
                     }
@@ -4124,6 +4221,7 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg) {
  * parameter was silently truncated. */
 static bool intr_coerce_view_arg(TypeCtx *ctx, Iron_Node **slot, Iron_Type *param_t);
 static bool is_plain_list_literal(const Iron_Node *n);
+static bool lambda_omits_types(const Iron_Node *n);
 static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                               Iron_Node **params, int count, int first,
                               const char *owner, const char *name) {
@@ -4160,6 +4258,9 @@ static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
          * `o.f((null, 1))`, `o.g(Opt.None)`). */
         bool shaped = is_plain_list_literal(mc->args[i]);
         if (mc->args[i]->kind == IRON_NODE_ENUM_CONSTRUCT) shaped = true;
+        /* So does a lambda that leaves out its types (`c.apply(func(x) {
+         * return x * 2 })`), typed before the instance it calls existed. */
+        if (lambda_omits_types(mc->args[i])) shaped = true;
         if (mc->args[i]->kind == IRON_NODE_ARRAY_LIT && !shaped) {
             Iron_Node *ta = ((Iron_ArrayLit *)mc->args[i])->type_ann;
             shaped = ta && ta->kind == IRON_NODE_TYPE_ANNOTATION &&
@@ -5751,17 +5852,14 @@ static void unify_generic(Iron_Node *ann_node, Iron_Type *actual,
  * against the anonymous init's parameters when it has one, otherwise
  * against the fields in declaration order (the field-wise constructor). */
 static bool arg_waits_for_param(TypeCtx *ctx, Iron_Node *n);
+static void unify_lambda_written_types(TypeCtx *ctx, Iron_Node *ann, Iron_Node *arg,
+                                       Iron_Node **gps, int ngp, Iron_Type **bind);
 
 static void infer_object_generic_args(TypeCtx *ctx, Iron_ObjectDecl *od,
                                       Iron_Node **args, int argc,
                                       Iron_Type **bind) {
     Iron_MethodDecl *init = iron_find_init_by_name(ctx, od->name, NULL);
     for (int i = 0; i < argc; i++) {
-        /* An argument that cannot type itself (`Pair(Map(), 1)`) fixes
-         * nothing here; it is typed against its parameter once the
-         * expected type has given the instance. */
-        if (arg_waits_for_param(ctx, args[i])) continue;
-        Iron_Type *at = check_expr(ctx, args[i]);
         Iron_Node *ann = NULL;
         if (init) {
             if (i + 1 < init->param_count && init->params[i + 1])
@@ -5769,6 +5867,15 @@ static void infer_object_generic_args(TypeCtx *ctx, Iron_ObjectDecl *od,
         } else if (i < od->field_count && od->fields[i]) {
             ann = ((Iron_Field *)od->fields[i])->type_ann;
         }
+        /* An argument that cannot type itself (`Pair(Map(), 1)`) fixes
+         * nothing here; it is typed against its parameter once the
+         * expected type has given the instance. */
+        if (arg_waits_for_param(ctx, args[i])) {
+            unify_lambda_written_types(ctx, ann, args[i], od->generic_params,
+                                       od->generic_param_count, bind);
+            continue;
+        }
+        Iron_Type *at = check_expr(ctx, args[i]);
         unify_generic(ann, at, od->generic_params, od->generic_param_count, bind);
     }
 }
@@ -5827,9 +5934,12 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
         /* f(...): infer from the argument types. */
         Iron_FuncDecl *fd = (Iron_FuncDecl *)tmpl;
         for (int i = 0; i < ce->arg_count && i < fd->param_count; i++) {
-            if (arg_waits_for_param(ctx, ce->args[i])) continue;
-            Iron_Type *at = check_expr(ctx, ce->args[i]);
             Iron_Param *p = (Iron_Param *)fd->params[i];
+            if (arg_waits_for_param(ctx, ce->args[i])) {
+                if (p) unify_lambda_written_types(ctx, p->type_ann, ce->args[i], gps, ngp, bind);
+                continue;
+            }
+            Iron_Type *at = check_expr(ctx, ce->args[i]);
             if (p) unify_generic(p->type_ann, at, gps, ngp, bind);
         }
     } else {
@@ -5950,11 +6060,48 @@ static bool is_plain_list_literal(const Iron_Node *n) {
     return !al->type_ann && !al->size;
 }
 
+/* A lambda that leaves out a parameter type or its return type
+ * (`func(x) { return x * 2 }`): they come from the function type of the
+ * parameter it is passed to (3.7). */
+static bool lambda_omits_types(const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_LAMBDA) return false;
+    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
+    if (!le->return_type) return true;
+    for (int i = 0; i < le->param_count; i++)
+        if (le->params[i] && !((Iron_Param *)le->params[i])->type_ann) return true;
+    return false;
+}
+
+/* What a lambda that waits for its parameter type (lambda_omits_types)
+ * tells a generic call's inference: the types it writes, matched against
+ * the parameter's function type (`func(x) -> Int { ... }` for a
+ * `func(Int) -> U` binds U). */
+static void unify_lambda_written_types(TypeCtx *ctx, Iron_Node *ann, Iron_Node *arg,
+                                       Iron_Node **gps, int ngp, Iron_Type **bind) {
+    if (!ann || ann->kind != IRON_NODE_TYPE_ANNOTATION || !arg ||
+        arg->kind != IRON_NODE_LAMBDA)
+        return;
+    Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)ann;
+    Iron_LambdaExpr *le = (Iron_LambdaExpr *)arg;
+    if (!ta->is_func || ta->func_param_count != le->param_count) return;
+    for (int i = 0; i < le->param_count; i++) {
+        Iron_Param *lp = (Iron_Param *)le->params[i];
+        if (lp && lp->type_ann && ta->func_params[i])
+            unify_generic(ta->func_params[i], resolve_type_annotation(ctx, lp->type_ann),
+                          gps, ngp, bind);
+    }
+    if (le->return_type && ta->func_return)
+        unify_generic(ta->func_return, resolve_type_annotation(ctx, le->return_type),
+                      gps, ngp, bind);
+}
+
 /* A method argument that waits for the parameter type: an open generic
  * construction or call, alone or inside a tuple literal, an enum payload
- * or an `rc` (`b.put((Map(), null))`, `b.set(Opt.Some(Set()))`). */
+ * or an `rc` (`b.put((Map(), null))`, `b.set(Opt.Some(Set()))`), and a
+ * lambda that leaves out its types. */
 static bool arg_waits_for_param(TypeCtx *ctx, Iron_Node *n) {
     if (!n) return false;
+    if (lambda_omits_types(n)) return true;
     if (n->kind == IRON_NODE_ARRAY_LIT) {
         Iron_ArrayLit *al = (Iron_ArrayLit *)n;
         if (!al->type_ann || al->type_ann->kind != IRON_NODE_TYPE_ANNOTATION ||
@@ -6019,11 +6166,16 @@ static int redirect_generic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         /* params[0] is the synthesized self receiver. */
         int off = (gmd->param_count > mc->arg_count) ? 1 : 0;
         for (int ai = 0; ai < mc->arg_count; ai++) {
+            Iron_Node *ann = ai + off < gmd->param_count && gmd->params[ai + off]
+                ? ((Iron_Param *)gmd->params[ai + off])->type_ann : NULL;
             Iron_Type *at = ((Iron_ExprNode *)mc->args[ai])->resolved_type;
+            if (!at && lambda_omits_types(mc->args[ai])) {
+                unify_lambda_written_types(ctx, ann, mc->args[ai],
+                                           gmd->generic_params, ngp, bind);
+                continue;
+            }
             if (!at) at = check_expr(ctx, mc->args[ai]);
-            if (ai + off < gmd->param_count && gmd->params[ai + off])
-                unify_generic(((Iron_Param *)gmd->params[ai + off])->type_ann,
-                              at, gmd->generic_params, ngp, bind);
+            if (ann) unify_generic(ann, at, gmd->generic_params, ngp, bind);
         }
     }
     bool all = ngp <= 16;

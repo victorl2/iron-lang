@@ -1,0 +1,20 @@
+free 10
+method 11
+two params k1
+static 11
+chained 9
+iface 19
+generic method 101
+generic object 16
+generic inferred 6
+bool true
+opt true
+ctor 6 7 -8
+capture 43
+nested 8
+generic free 4 hi!
+generic free return n3
+1
+2
+3
+3 2 6 123 1 b 2

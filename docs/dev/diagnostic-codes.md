@@ -144,7 +144,7 @@ the invalid internal state being reported.
 | E0321 | `IRON_ERR_STANDALONE_METHOD_FORM` | Removed `func Type.method` form is used, in a program or in the standard library. | `func Point.move() {}` | emitted |
 | E0322 | `IRON_ERR_UNSUPPORTED_TYPE_TEST` | `is` test uses an unsupported type pair. | Test a primitive against an unrelated type. | emitted |
 | E0323 | `IRON_ERR_MATCH_SUBJECT_UNSUPPORTED` | Match subject type is unsupported. | Match on `String`. | emitted |
-| E0324 | `IRON_ERR_LAMBDA_PARAM_TYPE` | Lambda parameter type cannot be inferred here. | Store `func(x) {}` without an expected function type. | emitted |
+| E0324 | `IRON_ERR_LAMBDA_PARAM_TYPE` | Lambda parameter or return type cannot be inferred here. | Store `func(x) {}` without an expected function type; `xs.map(func(x) { return x })`. | emitted |
 | E0325 | `IRON_ERR_AWAIT_TWICE` | Spawn handle was already awaited or moved. The related location shows a prior use. | `await task` twice. | emitted |
 | E0326 | `IRON_ERR_POOL_UNSUPPORTED` | Worker pool argument has the wrong type. | `spawn("x", 1) {}` | emitted |
 | E0327 | `IRON_ERR_DROP_BINDING_UNINIT` | Drop-capable binding may be uninitialized at scope exit. | Conditionally initialize a value with `drop`. | emitted |

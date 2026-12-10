@@ -1,0 +1,7 @@
+-- `map`'s result type is the lambda's return type: a lambda that leaves it
+-- out has nothing to take it from (#1179).
+func main() {
+    val xs = [1, 2, 3]
+    val ys = xs.map(func(x) { return x * 2 })
+    println("{ys.len()}")
+}
