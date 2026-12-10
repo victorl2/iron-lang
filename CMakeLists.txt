@@ -2190,7 +2190,8 @@ if(UNIX)
     add_test(NAME test_check_cost
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/scripts/bench_check_cost.py
-            $<TARGET_FILE:ironc> --runs 3 --max-ms 250 --ms-per-function 0.12)
+            $<TARGET_FILE:ironc> --runs 3 --max-ms 250 --ms-per-function 0.12
+            --many-methods 2000)
     set_tests_properties(test_check_cost PROPERTIES
         RUN_SERIAL TRUE
         LABELS "integration" TIMEOUT ${_borrow_scale_timeout}

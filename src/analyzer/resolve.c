@@ -1649,30 +1649,79 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
  * initializes in that order. */
 
 typedef struct { Iron_Node *key; int value; } GlobalIdxEntry;
-typedef struct { Iron_Node *key; bool value; } VisitedEntry;
+typedef struct { Iron_Node *key; int value; } GdepNodeEntry;
 /* Declarations by a name, in declaration order. */
 typedef struct { char *key; Iron_Node **value; } GdepNameEntry;
+typedef struct { char *key; int value; } GdepGroupEntry;
+
+/* A node of the dependency graph: a function or method (its body), a
+ * global's initializer, or a group (every method of a name, the inits of a
+ * type), which stands for its members at each call. The globals a node
+ * reaches do not depend on the global being ordered, so they are computed
+ * once per strongly connected component and shared: `res[0]` over hard
+ * edges only (function references), `res[1]` over every edge. */
+typedef struct {
+    Iron_Node  *decl;       /* NULL for a group */
+    bool        scanned;
+    int        *globals;    /* globals the body names directly */
+    int        *hard;       /* functions the body names */
+    int        *soft;       /* groups the body calls or constructs; a group's members */
+    int         ix[2], low[2];
+    bool        on_stack[2];
+    uint64_t   *res[2];     /* bitset of globals; NULL when empty */
+} GdepNode;
 
 typedef struct {
     Iron_Program   *program;
     GlobalIdxEntry *gidx;
     GdepNameEntry  *methods_by_name;   /* every method, by method name */
     GdepNameEntry  *inits_by_type;     /* the inits of each type */
-    VisitedEntry   *visited;
-    bool            hard;
-    int           **hard_deps;   /* per global: stb_ds array of indices */
-    int           **soft_deps;
-    int             cur;
+    GdepNode       *nodes;
+    GdepNodeEntry  *node_of;           /* decl or initializer -> node */
+    GdepGroupEntry *method_groups;
+    GdepGroupEntry *init_groups;
+    int            *stack;
+    int             counter;
+    int             words;             /* uint64_t words in a bitset */
+    uint64_t      **bitsets;           /* every bitset allocated */
+    int             cur;               /* node being scanned */
 } GlobalDepCtx;
 
-static void gdep_add(GlobalDepCtx *g, int dep) {
-    int **deps = g->hard ? g->hard_deps : g->soft_deps;
-    for (int i = 0; i < (int)arrlen(deps[g->cur]); i++)
-        if (deps[g->cur][i] == dep) return;
-    arrput(deps[g->cur], dep);
+static int gdep_node(GlobalDepCtx *g, Iron_Node *decl) {
+    ptrdiff_t i = hmgeti(g->node_of, decl);
+    if (i >= 0) return g->node_of[i].value;
+    GdepNode n;
+    memset(&n, 0, sizeof(n));
+    n.decl = decl;
+    n.ix[0] = n.ix[1] = -1;
+    arrput(g->nodes, n);
+    int id = (int)arrlen(g->nodes) - 1;
+    hmput(g->node_of, decl, id);
+    return id;
 }
 
-static void gdep_walk(GlobalDepCtx *g, Iron_Node *node, bool hard);
+/* The group of `name`'s declarations in `by_name`, or -1 when there are none. */
+static int gdep_group(GlobalDepCtx *g, GdepGroupEntry **groups, GdepNameEntry *by_name,
+                      const char *name) {
+    GdepGroupEntry *ge = shgetp_null(*groups, name);
+    if (ge) return ge->value;
+    GdepNameEntry *e = shgetp_null(by_name, name);
+    int id = -1;
+    if (e && arrlen(e->value) > 0) {
+        GdepNode n;
+        memset(&n, 0, sizeof(n));
+        n.scanned = true;
+        n.ix[0] = n.ix[1] = -1;
+        arrput(g->nodes, n);
+        id = (int)arrlen(g->nodes) - 1;
+        for (ptrdiff_t i = 0; i < arrlen(e->value); i++) {
+            int m = gdep_node(g, e->value[i]);
+            arrput(g->nodes[id].soft, m);
+        }
+    }
+    shput(*groups, name, id);
+    return id;
+}
 
 static bool gdep_visit(Iron_Visitor *v, Iron_Node *node) {
     GlobalDepCtx *g = (GlobalDepCtx *)v->ctx;
@@ -1681,20 +1730,102 @@ static bool gdep_visit(Iron_Visitor *v, Iron_Node *node) {
         if (!sym || !sym->decl_node) return true;
         ptrdiff_t gi = hmgeti(g->gidx, sym->decl_node);
         if (gi >= 0) {
-            gdep_add(g, g->gidx[gi].value);
+            arrput(g->nodes[g->cur].globals, g->gidx[gi].value);
         } else if (sym->sym_kind == IRON_SYM_FUNCTION &&
                    sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
-            gdep_walk(g, sym->decl_node, g->hard);
+            int f = gdep_node(g, sym->decl_node);
+            arrput(g->nodes[g->cur].hard, f);
         } else if (sym->sym_kind == IRON_SYM_TYPE && sym->name) {
-            GdepNameEntry *e = shgetp_null(g->inits_by_type, sym->name);
-            for (ptrdiff_t i = 0; e && i < arrlen(e->value); i++) gdep_walk(g, e->value[i], false);
+            int t = gdep_group(g, &g->init_groups, g->inits_by_type, sym->name);
+            if (t >= 0) arrput(g->nodes[g->cur].soft, t);
         }
     } else if (node->kind == IRON_NODE_METHOD_CALL) {
         const char *m = ((Iron_MethodCallExpr *)node)->method;
-        GdepNameEntry *e = m ? shgetp_null(g->methods_by_name, m) : NULL;
-        for (ptrdiff_t i = 0; e && i < arrlen(e->value); i++) gdep_walk(g, e->value[i], false);
+        int mg = m ? gdep_group(g, &g->method_groups, g->methods_by_name, m) : -1;
+        if (mg >= 0) arrput(g->nodes[g->cur].soft, mg);
     }
     return true;
+}
+
+/* Record what a node's body names: globals, functions, method and init groups. */
+static void gdep_scan(GlobalDepCtx *g, int id) {
+    if (g->nodes[id].scanned) return;
+    g->nodes[id].scanned = true;
+    Iron_Node *decl = g->nodes[id].decl;
+    Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((Iron_FuncDecl *)decl)->body
+                    : decl->kind == IRON_NODE_METHOD_DECL ? ((Iron_MethodDecl *)decl)->body
+                    : decl;
+    if (!body) return;
+    int saved = g->cur;
+    g->cur = id;
+    Iron_Visitor v = { .ctx = g, .visit_node = gdep_visit, .post_visit = NULL };
+    iron_ast_walk(body, &v);
+    g->cur = saved;
+}
+
+/* Union into *acc (shared until it must change; *owned says it is ours). */
+static void gdep_union(GlobalDepCtx *g, uint64_t **acc, bool *owned, const uint64_t *src,
+                       int global) {
+    if (src && (*acc == src)) return;
+    if (!src && global < 0) return;
+    if (!*acc && src) { *acc = (uint64_t *)src; *owned = false; return; }
+    if (!*owned) {
+        uint64_t *fresh = (uint64_t *)calloc((size_t)g->words, sizeof(uint64_t));
+        if (!fresh) iron_oom_abort("resolve.c:gdep_union");
+        if (*acc) memcpy(fresh, *acc, (size_t)g->words * sizeof(uint64_t));
+        arrput(g->bitsets, fresh);
+        *acc = fresh;
+        *owned = true;
+    }
+    if (src) for (int w = 0; w < g->words; w++) (*acc)[w] |= src[w];
+    if (global >= 0) (*acc)[global / 64] |= (uint64_t)1 << (global % 64);
+}
+
+/* Tarjan's algorithm over hard edges (mode 0) or every edge (mode 1): the
+ * globals reachable from each node, one set per component. */
+static void gdep_reach(GlobalDepCtx *g, int v, int mode) {
+    gdep_scan(g, v);
+    g->nodes[v].ix[mode] = g->nodes[v].low[mode] = g->counter++;
+    arrput(g->stack, v);
+    g->nodes[v].on_stack[mode] = true;
+    for (int pass = 0; pass <= mode; pass++) {
+        for (ptrdiff_t i = 0; i < arrlen(pass ? g->nodes[v].soft : g->nodes[v].hard); i++) {
+            int w = (pass ? g->nodes[v].soft : g->nodes[v].hard)[i];
+            if (g->nodes[w].ix[mode] < 0) {
+                gdep_reach(g, w, mode);
+                if (g->nodes[w].low[mode] < g->nodes[v].low[mode])
+                    g->nodes[v].low[mode] = g->nodes[w].low[mode];
+            } else if (g->nodes[w].on_stack[mode] &&
+                       g->nodes[w].ix[mode] < g->nodes[v].low[mode]) {
+                g->nodes[v].low[mode] = g->nodes[w].ix[mode];
+            }
+        }
+    }
+    if (g->nodes[v].low[mode] != g->nodes[v].ix[mode]) return;
+    /* v roots a component: its members are on the stack above it, and a
+     * member's successor still on the stack is in the component (one
+     * further down would have lowered v's link). Every other successor's
+     * component is complete. */
+    ptrdiff_t base = arrlen(g->stack) - 1;
+    while (g->stack[base] != v) base--;
+    uint64_t *acc = NULL;
+    bool owned = false;
+    for (ptrdiff_t k = base; k < arrlen(g->stack); k++) {
+        int mi = g->stack[k];
+        for (ptrdiff_t i = 0; i < arrlen(g->nodes[mi].globals); i++)
+            gdep_union(g, &acc, &owned, NULL, g->nodes[mi].globals[i]);
+        for (int pass = 0; pass <= mode; pass++) {
+            int *succ = pass ? g->nodes[mi].soft : g->nodes[mi].hard;
+            for (ptrdiff_t i = 0; i < arrlen(succ); i++)
+                if (!g->nodes[succ[i]].on_stack[mode])
+                    gdep_union(g, &acc, &owned, g->nodes[succ[i]].res[mode], -1);
+        }
+    }
+    for (ptrdiff_t k = base; k < arrlen(g->stack); k++)
+        g->nodes[g->stack[k]].on_stack[mode] = false;
+    for (ptrdiff_t k = base; k < arrlen(g->stack); k++)
+        g->nodes[g->stack[k]].res[mode] = acc;
+    arrsetlen(g->stack, base);
 }
 
 static void gdep_name_add(GdepNameEntry **map, const char *name, Iron_Node *d) {
@@ -1711,23 +1842,6 @@ static void gdep_name_add(GdepNameEntry **map, const char *name, Iron_Node *d) {
 static void gdep_name_free(GdepNameEntry **map) {
     for (ptrdiff_t i = 0; i < shlen(*map); i++) arrfree((*map)[i].value);
     shfree(*map);
-}
-
-/* Walk a function or method body once per global (a soft visit does not
- * stop a later hard one). */
-static void gdep_walk(GlobalDepCtx *g, Iron_Node *decl, bool hard) {
-    ptrdiff_t vi = hmgeti(g->visited, decl);
-    if (vi >= 0 && (g->visited[vi].value || !hard)) return;
-    hmput(g->visited, decl, hard);
-    Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((Iron_FuncDecl *)decl)->body
-                    : decl->kind == IRON_NODE_METHOD_DECL ? ((Iron_MethodDecl *)decl)->body
-                    : decl;
-    if (!body) return;
-    bool saved = g->hard;
-    g->hard = hard;
-    Iron_Visitor v = { .ctx = g, .visit_node = gdep_visit, .post_visit = NULL };
-    iron_ast_walk(body, &v);
-    g->hard = saved;
 }
 
 static Iron_Node *global_init_of(Iron_Node *d) {
@@ -1778,6 +1892,8 @@ static void order_global_inits(Iron_Program *program) {
     if (n == 0) { hmfree(g.gidx); arrfree(slots); return; }
     sh_new_strdup(g.methods_by_name);
     sh_new_strdup(g.inits_by_type);
+    sh_new_strdup(g.method_groups);
+    sh_new_strdup(g.init_groups);
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
@@ -1785,21 +1901,28 @@ static void order_global_inits(Iron_Program *program) {
         if (md->method_name) gdep_name_add(&g.methods_by_name, md->method_name, d);
         if (md->is_init && md->type_name) gdep_name_add(&g.inits_by_type, md->type_name, d);
     }
-    g.hard_deps = (int **)calloc((size_t)n, sizeof(int *));
-    g.soft_deps = (int **)calloc((size_t)n, sizeof(int *));
+    int **hard_deps = (int **)calloc((size_t)n, sizeof(int *));
+    int **soft_deps = (int **)calloc((size_t)n, sizeof(int *));
     int *order = (int *)calloc((size_t)n, sizeof(int));
-    if (!g.hard_deps || !g.soft_deps || !order) goto out;
+    if (!hard_deps || !soft_deps || !order) goto out;
+    g.words = (n + 63) / 64;
+    /* Each global depends on what its initializer reaches: through
+     * functions it names (hard), and through any call (soft). */
     for (int k = 0; k < n; k++) {
         Iron_Node *init = global_init_of(program->decls[slots[k]]);
         if (!init) continue;
-        g.cur = k;
-        hmfree(g.visited);
-        g.hard = true;
-        Iron_Visitor v = { .ctx = &g, .visit_node = gdep_visit, .post_visit = NULL };
-        iron_ast_walk(init, &v);
+        int id = gdep_node(&g, init);
+        for (int mode = 0; mode < 2; mode++)
+            if (g.nodes[id].ix[mode] < 0) gdep_reach(&g, id, mode);
+        const uint64_t *h = g.nodes[id].res[0], *a = g.nodes[id].res[1];
+        for (int w = 0; w < g.words; w++) {
+            uint64_t hw = h ? h[w] : 0, sw = (a ? a[w] : 0) & ~hw;
+            for (; hw; hw &= hw - 1) arrput(hard_deps[k], w * 64 + __builtin_ctzll(hw));
+            for (; sw; sw &= sw - 1) arrput(soft_deps[k], w * 64 + __builtin_ctzll(sw));
+        }
     }
-    if (gdep_sort(n, g.hard_deps, g.soft_deps, true, order) < n) {
-        int placed = gdep_sort(n, g.hard_deps, g.soft_deps, false, order);
+    if (gdep_sort(n, hard_deps, soft_deps, true, order) < n) {
+        int placed = gdep_sort(n, hard_deps, soft_deps, false, order);
         if (placed < n) {
             /* Initializers that depend on each other: the declaration
              * order stays, and the analyzer reports the cycle (E0345,
@@ -1817,13 +1940,24 @@ static void order_global_inits(Iron_Program *program) {
     }
 out:
     for (int k = 0; k < n; k++) {
-        if (g.hard_deps) arrfree(g.hard_deps[k]);
-        if (g.soft_deps) arrfree(g.soft_deps[k]);
+        if (hard_deps) arrfree(hard_deps[k]);
+        if (soft_deps) arrfree(soft_deps[k]);
     }
-    free(g.hard_deps);
-    free(g.soft_deps);
+    free(hard_deps);
+    free(soft_deps);
     free(order);
-    hmfree(g.visited);
+    for (ptrdiff_t i = 0; i < arrlen(g.nodes); i++) {
+        arrfree(g.nodes[i].globals);
+        arrfree(g.nodes[i].hard);
+        arrfree(g.nodes[i].soft);
+    }
+    arrfree(g.nodes);
+    for (ptrdiff_t i = 0; i < arrlen(g.bitsets); i++) free(g.bitsets[i]);
+    arrfree(g.bitsets);
+    arrfree(g.stack);
+    hmfree(g.node_of);
+    shfree(g.method_groups);
+    shfree(g.init_groups);
     hmfree(g.gidx);
     gdep_name_free(&g.methods_by_name);
     gdep_name_free(&g.inits_by_type);
