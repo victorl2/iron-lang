@@ -1,0 +1,8 @@
+-- A named function passed to a list method is checked like a lambda
+-- (#1192).
+func shout(s: String) -> String { return s + "!" }
+func main() {
+    val xs = [1, 2]
+    val ys = xs.map(shout)
+    println("{ys[0]}")
+}

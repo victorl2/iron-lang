@@ -1,0 +1,6 @@
+-- A shared list checks the argument like a list (#1192).
+func main() {
+    val xs = shared [1, 2]
+    val ys = xs.filter(func(x: Float) -> Bool { return x > 1.0 })
+    println("{ys.len()}")
+}

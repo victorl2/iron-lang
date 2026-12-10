@@ -1,0 +1,6 @@
+-- map's function takes one element (#1192).
+func main() {
+    val xs = [1, 2]
+    val ys = xs.map(func(a: Int, b: Int) -> Int { return a + b })
+    println("{ys.len()}")
+}

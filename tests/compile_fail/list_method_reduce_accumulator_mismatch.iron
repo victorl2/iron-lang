@@ -1,0 +1,7 @@
+-- reduce's function takes the accumulator, then the element, and returns
+-- the accumulator (#1192).
+func main() {
+    val xs = [1, 2]
+    val r = xs.reduce(0, func(a: Int, b: String) -> Int { return a })
+    println("{r}")
+}

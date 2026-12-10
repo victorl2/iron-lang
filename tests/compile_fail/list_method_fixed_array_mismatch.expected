@@ -1,0 +1,1 @@
+argument 1 of 'forEach' type mismatch: expected 'func(Int) -> Void', got 'func(String) -> Void'

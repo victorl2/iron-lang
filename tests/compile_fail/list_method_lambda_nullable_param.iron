@@ -1,0 +1,7 @@
+-- A `T?` parameter is not a `T` parameter: the lambda would read each Int
+-- element as an optional (#1192).
+func main() {
+    val xs = [1, 2]
+    val zs = xs.filter(func(x: Int?) -> Bool { return x != null })
+    println("{zs.len()}")
+}

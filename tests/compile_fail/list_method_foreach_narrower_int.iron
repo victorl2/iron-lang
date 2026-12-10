@@ -1,0 +1,5 @@
+-- An Int8 parameter does not take Int elements (#1192).
+func main() {
+    val xs = [1, 2]
+    xs.forEach(func(x: Int8) { println("{x}") })
+}

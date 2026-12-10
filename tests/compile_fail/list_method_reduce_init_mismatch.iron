@@ -1,0 +1,7 @@
+-- reduce's init has the accumulator's type, which the function writes
+-- (#1192): a String init for an Int accumulator used to compile and crash.
+func main() {
+    val xs = [1, 2]
+    val r = xs.reduce("s", func(a: Int, b: Int) -> Int { return a + b })
+    println("{r}")
+}
