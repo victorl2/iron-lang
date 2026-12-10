@@ -4170,7 +4170,8 @@ set(IRON_COMPILER_OPT_FLAGS "" CACHE STRING
     "Extra compile options for iron, ironc, ironls and their libraries (e.g. -O1)")
 if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
     separate_arguments(_iron_compiler_opt_flags UNIX_COMMAND "${IRON_COMPILER_OPT_FLAGS}")
-    foreach(_iron_target iron_compiler iron_runtime iron_stdlib ironc iron ironls)
+    foreach(_iron_target iron_compiler iron_runtime iron_stdlib ironc_cli ironc
+                         ironc_elide_measure iron ironls)
         if(TARGET ${_iron_target})
             target_compile_options(${_iron_target} PRIVATE ${_iron_compiler_opt_flags})
         endif()
