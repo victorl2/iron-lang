@@ -1,0 +1,66 @@
+// The type written after a destructuring pattern is the binding's type, as
+// for `val t: T = e` (#1189): the initializer is checked against it, each
+// literal element takes its component (a T for a T?, null, a list literal
+// for its list type, a narrower integer), and the names take the written
+// components. It was ignored: the names took the literal's element types.
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+object Res {
+    val name: String
+    drop { println("drop {self.name}") }
+}
+
+func pair() -> (String, Int) { return ("p" + "q", 3) }
+
+func describe(s: String?) -> String {
+    if s == null { return "none" }
+    return "some {s}"
+}
+
+func main() {
+    // A T fills a T? component, and the name is a T?.
+    val (s, n): (String?, Int) = ("x" + "y", 1)
+    println("{describe(s)} {n}")
+    var t: String? = s
+    t = null
+    println("{describe(t)}")
+
+    // null fills a T? component.
+    val (u, w): (Int?, String) = (null, "w")
+    println("{u == null} {w}")
+
+    // List literals take their component's list type.
+    val (xs, k): ([Int?], Int) = ([1, null, 3], 4)
+    println("{xs.len()} {xs[1] == null} {k}")
+    val (es, m): ([String], Int) = ([], 5)
+    println("{es.len()} {m}")
+    val (shapes, c): ([Shape], Int) = ([Sq(2), Sq(3)], 2)
+    var total = 0
+    for sh in shapes { total += sh.area() }
+    println("{total} {c}")
+    val (words, _): ([String], Int) = (["a" + "b", "c" + "d"], 0)
+    println("{words[0]} {words[1]}")
+
+    // Integer and float literals take a narrower numeric component.
+    val (b, f): (Int8, Float32) = (-100, 1.5)
+    println("{b} {f}")
+
+    // A call's result of exactly the written type.
+    val (p, q): (String, Int) = pair()
+    println("{p} {q}")
+
+    // An object with a drop block is dropped once.
+    val (r, _): (Res?, Int) = (Res("r" + "1"), 0)
+    if r != null { println("have {r.name}") }
+
+    // In a loop.
+    for i in range(3) {
+        val (name, idx): (String?, Int) = ("n" + "{i}", i)
+        println("{describe(name)} {idx}")
+    }
+}

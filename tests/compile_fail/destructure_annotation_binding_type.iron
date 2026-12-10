@@ -1,0 +1,7 @@
+// A name takes its component of the written type: `s` is a String?, so it
+// cannot initialize a String (it was typed String, the literal's element).
+func main() {
+    val (s, n): (String?, Int) = ("x", 1)
+    val t: String = s
+    println("{t} {n}")
+}

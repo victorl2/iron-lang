@@ -1,0 +1,7 @@
+// A call's result is not converted to the written tuple type, as for a
+// plain annotated binding: only literal elements take their component.
+func pair() -> (String, Int) { return ("p", 3) }
+func main() {
+    val (s, n): (String?, Int) = pair()
+    println("{n}")
+}

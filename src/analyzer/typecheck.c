@@ -10921,6 +10921,12 @@ static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
             bool fits = true;
             for (int i = 0; i < al->element_count; i++) {
                 Iron_Type *et = check_expected(ctx, &al->elements[i], expected->tuple.elem_types[i], "the element", false);
+                /* An integer or float literal takes a narrower numeric
+                 * component, as it does a narrower binding. */
+                if (et && is_int_literal_narrowing(expected->tuple.elem_types[i], et, al->elements[i])) {
+                    ((Iron_ExprNode *)al->elements[i])->resolved_type = expected->tuple.elem_types[i];
+                    et = expected->tuple.elem_types[i];
+                }
                 if (!et || et->kind == IRON_TYPE_ERROR ||
                     !types_assignable(expected->tuple.elem_types[i], et))
                     fits = false;
@@ -11099,6 +11105,47 @@ static void check_bool_condition(TypeCtx *ctx, Iron_Type *type, Iron_Span span, 
     }
 }
 
+/* The names of a tuple destructure `val (a, b, ...)` take the components
+ * of `tuple_type` (the written type, or the initializer's). Returns the
+ * type the declaration keeps. A local defines its names in the current
+ * scope; a global updates the symbols the resolver defined. */
+static Iron_Type *define_destructured(TypeCtx *ctx, Iron_ValDecl *vd,
+                                      Iron_Type *tuple_type, bool global) {
+    Iron_Type *err_ty = iron_type_make_primitive(IRON_TYPE_ERROR);
+    Iron_Type *result = tuple_type;
+    if (!tuple_type || tuple_type->kind == IRON_TYPE_ERROR) {
+        result = err_ty;
+    } else if (tuple_type->kind != IRON_TYPE_TUPLE) {
+        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, vd->type_ann ? vd->type_ann->span : vd->span,
+                   vd->type_ann ? "the type of a tuple destructure must be a tuple type"
+                                : "tuple destructure requires a tuple-typed initializer",
+                   NULL);
+        result = err_ty;
+    } else if (tuple_type->tuple.elem_count != vd->binding_count) {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "tuple destructure expects %d binding(s) but found %d",
+                 tuple_type->tuple.elem_count, vd->binding_count);
+        const char *msg_copy = iron_arena_strdup(ctx->arena, msg, strlen(msg));
+        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, vd->span,
+                   msg_copy ? msg_copy : "analyzer error", NULL);
+    }
+    for (int i = 0; i < vd->binding_count; i++) {
+        if (!vd->binding_names[i]) continue;  /* wildcard */
+        Iron_Type *t = err_ty;
+        if (result->kind == IRON_TYPE_TUPLE && i < result->tuple.elem_count)
+            t = result->tuple.elem_types[i];
+        if (global) {
+            Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, vd->binding_names[i]);
+            if (sym && sym->decl_node == (Iron_Node *)vd) sym->type = t;
+        } else {
+            tc_define(ctx, vd->binding_names[i], IRON_SYM_VARIABLE,
+                      (Iron_Node *)vd, vd->span, false, t);
+        }
+    }
+    return result;
+}
+
 static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
     if (!node) return;
     /* HARD-05: cancel poll at recursive statement walker entry. */
@@ -11120,58 +11167,16 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)node;
 
-            /* Phase 59 01d: tuple destructure — val (a, b, ...) = expr */
-            if (vd->binding_count > 0) {
+            /* A tuple destructure `val (a, b, ...) = expr` without a type:
+             * each name takes its element of the initializer's type. With
+             * a type written after the pattern, the initializer is checked
+             * against it below exactly as for `val x: T = expr`, and the
+             * names take the written components. */
+            if (vd->binding_count > 0 && !vd->type_ann) {
                 Iron_Type *init_type = vd->init
                     ? check_expr(ctx, vd->init)
                     : iron_type_make_primitive(IRON_TYPE_ERROR);
-                if (!init_type || init_type->kind == IRON_TYPE_ERROR) {
-                    /* Bind every target to ERROR so downstream uses don't crash */
-                    Iron_Type *err_ty = iron_type_make_primitive(IRON_TYPE_ERROR);
-                    for (int i = 0; i < vd->binding_count; i++) {
-                        if (vd->binding_names[i]) {
-                            tc_define(ctx, vd->binding_names[i],
-                                      IRON_SYM_VARIABLE, (Iron_Node *)vd,
-                                      vd->span, false, err_ty);
-                        }
-                    }
-                    vd->declared_type = err_ty;
-                    break;
-                }
-                if (init_type->kind != IRON_TYPE_TUPLE) {
-                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, vd->span,
-                               "tuple destructure requires a tuple-typed initializer", NULL);
-                    Iron_Type *err_ty = iron_type_make_primitive(IRON_TYPE_ERROR);
-                    for (int i = 0; i < vd->binding_count; i++) {
-                        if (vd->binding_names[i]) {
-                            tc_define(ctx, vd->binding_names[i],
-                                      IRON_SYM_VARIABLE, (Iron_Node *)vd,
-                                      vd->span, false, err_ty);
-                        }
-                    }
-                    vd->declared_type = err_ty;
-                    break;
-                }
-                if (init_type->tuple.elem_count != vd->binding_count) {
-                    char msg[256];
-                    snprintf(msg, sizeof(msg),
-                             "tuple destructure expects %d binding(s) but found %d",
-                             init_type->tuple.elem_count, vd->binding_count);
-                    const char *msg_copy = iron_arena_strdup(ctx->arena, msg, strlen(msg));
-                    if (!msg_copy) { /* HARD-09 REPLACE (typecheck.c:check_stmt VAL_DECL tuple-mismatch msg) */ msg_copy = "analyzer error"; }
-                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, vd->span, msg_copy, NULL);
-                }
-                /* Bind each name to its element type (skip wildcards). */
-                int defined_count = vd->binding_count < init_type->tuple.elem_count
-                    ? vd->binding_count
-                    : init_type->tuple.elem_count;
-                for (int i = 0; i < defined_count; i++) {
-                    if (!vd->binding_names[i]) continue;  /* wildcard */
-                    tc_define(ctx, vd->binding_names[i], IRON_SYM_VARIABLE,
-                              (Iron_Node *)vd, vd->span, false,
-                              init_type->tuple.elem_types[i]);
-                }
-                vd->declared_type = init_type;
+                vd->declared_type = define_destructured(ctx, vd, init_type, false);
                 break;
             }
 
@@ -11346,6 +11351,10 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             }
 
             vd->declared_type = decl_type;
+            if (vd->binding_count > 0) {
+                vd->declared_type = define_destructured(ctx, vd, decl_type, false);
+                break;
+            }
 
             /* Define symbol in type-checker scope (immutable) */
             tc_define(ctx, vd->name, IRON_SYM_VARIABLE, (Iron_Node *)vd, vd->span,
