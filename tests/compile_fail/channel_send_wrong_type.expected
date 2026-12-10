@@ -1,1 +1,1 @@
-'send' argument 1 expects 'func(Int) -> Int', got 'Int'
+argument 1 of 'Channel.send' type mismatch: expected 'func(Int) -> Int', got 'Int'
