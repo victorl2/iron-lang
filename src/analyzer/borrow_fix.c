@@ -2,6 +2,10 @@
  * JSON form of a diagnostic. See borrow_fix.h. */
 #include "analyzer/borrow_fix.h"
 #include "analyzer/borrow_alloc.h"
+#include "analyzer/borrow_summary.h"
+#include "analyzer/caps.h"
+#include "analyzer/scope.h"
+#include "analyzer/types.h"
 #include "lexer/lexer.h"
 
 #include <ctype.h>
@@ -366,6 +370,17 @@ typedef struct {
     const Src   *src;
     const char  *file;
     int          next_group;
+    /* For the effect order of a fix (#1163). */
+    const Tree               *tree;
+    const Iron_Diagnostic    *diag;
+    const Iron_BorrowSummaries *calls;
+    /* The label of the next candidate added: set just before add(), which
+     * takes it and clears it. */
+    const char  *behaviour;
+    const char  *order;
+    /* What the body of each function called so far may do (eff_body). */
+    struct BodyEff *bodies;
+    int          body_count, body_cap;
 } Cands;
 
 static Iron_FixEdit edit_at(const Cands *c, size_t start, size_t end, const char *text) {
@@ -396,8 +411,755 @@ static void add(Cands *c, const char *kind, const char *title, const char *effec
     if (!copy) return;
     memcpy(copy, edits, sizeof(Iron_FixEdit) * (size_t)n);
     Candidate *x = &c->items[c->count++];
-    x->fix = (Iron_BorrowFix){ kind, title, effect, cost, copy, n };
+    x->fix = (Iron_BorrowFix){ kind, title, effect, cost, copy, n,
+                               c->behaviour ? c->behaviour : IRON_FIX_CHANGES_ORDER,
+                               c->behaviour ? c->order : "its effects may run in another order" };
     x->group = group;
+    c->behaviour = NULL;
+    c->order = NULL;
+}
+
+/* ── The order of effects (#1163) ────────────────────────────────────────
+ *
+ * Each candidate is labelled with what it does to the program's
+ * observable behaviour (manual 7.5.1): it keeps it, it changes the order of
+ * the program's effects, or it is a vouch. Code that runs in another order
+ * than before, the *moved* code, and the code it is moved past, the
+ * *crossed* code, are summarized each by what they may do: the
+ * capabilities of what they call (effects.c), whether they synchronize
+ * with another thread, whether a run-time check in them (other than the
+ * borrow rules' own, which the fix is about) may stop the program, whether
+ * they call code whose effects are not known, whether they may not finish,
+ * and whether they touch state that other code reaches (a global, or
+ * through a pointer, a `shared` handle or a `heap` value). A fix keeps the
+ * behaviour when neither side synchronizes, they do not write what the
+ * other reads, and one of them does nothing observable: then which runs
+ * first cannot be seen. */
+
+static Iron_Node *const *collect_all(Iron_Node *root, int *count, Iron_Arena *arena);
+static int written_by(const Iron_Node *stmt, const char **out, int max, bool calls,
+                      Iron_Arena *arena);
+static bool stmt_mentions(const Src *s, const Iron_Node *n, const char *id);
+static const char *root_name(const Iron_Node *n);
+
+typedef struct {
+    uint8_t     caps;       /* IRON_CAP_* */
+    bool        sync;       /* await, spawn, a channel, a lock, an atomic */
+    bool        stops;      /* a run-time check, or a call that may make one */
+    bool        unknown;    /* calls code whose effects are not known */
+    bool        loops;      /* a `while` loop: may not finish */
+    /* State that other code reaches too: a global, or memory reached
+     * through a pointer, a `shared` or `weak` handle or a `heap` value. A
+     * call into Iron code may write any of it. */
+    bool        reads;
+    bool        writes;
+    /* Uses a pointer or a view, and overwrites a value in place (an
+     * assignment that is not of a handle, a change to a list): a pointer
+     * may point into what is overwritten, and no run-time check sees it.
+     * `overwrites_param`: through a parameter or `self`, for the summary of
+     * a callee's body. */
+    bool        derefs;
+    bool        overwrites;
+    bool        overwrites_param;
+    const char *sync_what;  /* the first synchronizing operation, in words */
+} Eff;
+
+static bool eff_observable(const Eff *e) {
+    return e->caps || e->sync || e->stops || e->unknown || e->loops;
+}
+
+static bool eff_inert(const Eff *e) {
+    return !eff_observable(e) && !e->writes;
+}
+
+static void eff_join(Eff *a, const Eff *b) {
+    a->caps |= b->caps;
+    if (b->sync && !a->sync) a->sync_what = b->sync_what;
+    a->sync |= b->sync;
+    a->stops |= b->stops;
+    a->unknown |= b->unknown;
+    a->loops |= b->loops;
+    a->reads |= b->reads;
+    a->writes |= b->writes;
+    a->derefs |= b->derefs;
+    a->overwrites |= b->overwrites;
+    a->overwrites_param |= b->overwrites_param;
+}
+
+/* The capabilities of the blocks the compiler runs for a value of type `t`
+ * (`drop`, `copy`, of it and of what it holds), as the effects pass
+ * inferred them for the program's objects. */
+static uint8_t type_blocks_caps(const Iron_Type *t, int depth) {
+    if (!t || depth > 8) return 0;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE: return type_blocks_caps(t->nullable.inner, depth + 1);
+        case IRON_TYPE_RC:       return type_blocks_caps(t->rc.inner, depth + 1);
+        case IRON_TYPE_ARRAY:    return type_blocks_caps(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE: {
+            uint8_t c = 0;
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                c |= type_blocks_caps(t->tuple.elem_types[i], depth + 1);
+            return c;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            uint8_t c = od && od->block_caps_known ? od->block_caps : 0;
+            return (uint8_t)(c | type_blocks_caps(t->object.elem, depth + 1) |
+                             type_blocks_caps(t->object.elem2, depth + 1));
+        }
+        default: return 0;
+    }
+}
+
+static const Iron_Type *expr_type(const Iron_Node *n) {
+    return n && n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT
+               ? ((const Iron_ExprNode *)n)->resolved_type : NULL;
+}
+
+/* A type whose values reach memory that other code can reach too. */
+static bool type_reaches(const Iron_Type *t) {
+    if (!t) return false;
+    if (t->kind == IRON_TYPE_NULLABLE) return type_reaches(t->nullable.inner);
+    return t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_PTR ||
+           t->kind == IRON_TYPE_VIEW;
+}
+
+/* The binding `n` names, when it is a global or holds a `heap` value. */
+static bool ident_reaches(const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_IDENT) return false;
+    const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!d) return false;
+    if (d->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *v = (const Iron_ValDecl *)d;
+        return v->is_global || (v->init && v->init->kind == IRON_NODE_HEAP);
+    }
+    if (d->kind == IRON_NODE_VAR_DECL) {
+        const Iron_VarDecl *v = (const Iron_VarDecl *)d;
+        return v->is_global || (v->init && v->init->kind == IRON_NODE_HEAP);
+    }
+    return false;
+}
+
+/* The name of the object type of an expression (a receiver), or NULL. */
+static const char *type_name_of(const Iron_Node *n) {
+    const Iron_Type *t = expr_type(n);
+    while (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_PTR))
+        t = t->kind == IRON_TYPE_RC ? t->rc.inner
+          : t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t->ptr.pointee;
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl ? t->object.decl->name : NULL;
+}
+
+static bool name_in(const char *name, const char *const *list) {
+    for (int i = 0; name && list[i]; i++)
+        if (strcmp(name, list[i]) == 0) return true;
+    return false;
+}
+
+/* The types whose methods synchronize threads (manual 7.5.2). */
+static bool sync_type(const char *name) {
+    static const char *const k[] = { "Channel", "Mutex", "MutexGuard", "RWLock", "RWReadGuard",
+                                     "RWWriteGuard", "AtomicInt", "AtomicBool", "Pool",
+                                     "IronTaskHandle", "Task", NULL };
+    return name_in(name, k);
+}
+
+/* A lock's guard: its `drop` releases the lock. */
+static bool guard_type(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    static const char *const k[] = { "MutexGuard", "RWReadGuard", "RWWriteGuard", NULL };
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && name_in(t->object.decl->name, k);
+}
+
+static bool type_is_pointer(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW);
+}
+
+static bool type_is_handle(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
+}
+
+/* The binding a place is in: `a` of `a.b[i].c`. */
+static const Iron_Node *place_root(const Iron_Node *t) {
+    while (t && (t->kind == IRON_NODE_FIELD_ACCESS || t->kind == IRON_NODE_INDEX))
+        t = t->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)t)->object
+                                              : ((const Iron_IndexExpr *)t)->object;
+    return t;
+}
+
+static bool is_param_or_self(const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)n;
+    if (id->name && strcmp(id->name, "self") == 0) return true;
+    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_PARAM;
+}
+
+/* Methods of the runtime that stop at no check of their own (the borrow
+ * rules' checks aside). */
+static bool runtime_never_stops(const char *method) {
+    static const char *const k[] = { "len", "is_empty", "push", "copy", "contains", "is_null",
+                                     "free", "take", "save", "reset", "restore", "used",
+                                     "capacity", "to_string", NULL };
+    return name_in(method, k);
+}
+
+typedef struct BodyEff {
+    const Iron_Node *decl;
+    Eff              eff;
+    int              depth;  /* how many bodies deep it is summarized */
+    bool             done;   /* false while its body is being summarized */
+} BodyEff;
+
+static void eff_node(Cands *c, const Iron_Node *n, Eff *e);
+
+/* What a call of the Iron-bodied function or method `decl` may do, from
+ * its body: a run-time check in it or in what it calls, and the state
+ * other code reaches that it reads or writes (its capabilities come from
+ * the effects pass). A recursive call, or a body too deep, may do
+ * anything. */
+static Eff eff_body(Cands *c, const Iron_Node *decl, int depth) {
+    Eff all;
+    memset(&all, 0, sizeof(all));
+    all.stops = all.reads = all.writes = true;
+    for (int i = 0; i < c->body_count; i++)
+        if (c->bodies[i].decl == decl) return c->bodies[i].done ? c->bodies[i].eff : all;
+    const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
+                                                              : ((const Iron_MethodDecl *)decl)->body;
+    if (!body || depth > 6) return all;
+    if (c->body_count == c->body_cap) {
+        int ncap = c->body_cap ? c->body_cap * 2 : 16;
+        BodyEff *grown = (BodyEff *)iron_arena_alloc(c->arena, sizeof(BodyEff) * (size_t)ncap,
+                                                     _Alignof(BodyEff));
+        if (!grown) return all;
+        if (c->body_count) memcpy(grown, c->bodies, sizeof(BodyEff) * (size_t)c->body_count);
+        c->bodies = grown;
+        c->body_cap = ncap;
+    }
+    int at = c->body_count++;
+    c->bodies[at] = (BodyEff){ decl, all, depth, false };
+    Eff e;
+    memset(&e, 0, sizeof(e));
+    int n = 0;
+    Iron_Node *const *nodes = collect_all((Iron_Node *)body, &n, c->arena);
+    for (int i = 0; i < n; i++) eff_node(c, nodes[i], &e);
+    /* Its own locals are not the caller's, and an `init` fills in an
+     * object no one else holds yet. */
+    bool init = decl->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)decl)->is_init;
+    e.overwrites = (e.overwrites_param && !init) || e.writes;
+    e.overwrites_param = false;
+    c->bodies[at].eff = e;
+    c->bodies[at].done = true;
+    return e;
+}
+
+/* The depth eff_node summarizes a callee's body at: one more than the
+ * body being summarized, if any. */
+static int body_depth(const Cands *c) {
+    int d = 0;
+    for (int i = 0; i < c->body_count; i++)
+        if (!c->bodies[i].done && c->bodies[i].depth + 1 > d) d = c->bodies[i].depth + 1;
+    return d;
+}
+
+/* What one node does itself (not its children). */
+static void eff_node(Cands *c, const Iron_Node *n, Eff *e) {
+    switch ((int)n->kind) {
+        case IRON_NODE_SPAWN:
+            e->caps |= IRON_CAP_SPAWN;
+            if (!e->sync) e->sync_what = "starts a task";
+            e->sync = true;
+            break;
+        case IRON_NODE_FOR:
+            if (((const Iron_ForStmt *)n)->is_parallel) {
+                e->caps |= IRON_CAP_SPAWN;
+                if (!e->sync) e->sync_what = "runs a parallel loop";
+                e->sync = true;
+            }
+            break;
+        case IRON_NODE_WHILE:
+            e->loops = true;
+            break;
+        case IRON_NODE_AWAIT: {
+            const Iron_Node *h = ((const Iron_AwaitExpr *)n)->handle;
+            if (!e->sync)
+                e->sync_what = h && h->kind == IRON_NODE_IDENT
+                                   ? fmt(c->arena, "awaits `%s`", ((const Iron_Ident *)h)->name)
+                                   : "awaits a task";
+            e->sync = true;
+            break;
+        }
+        case IRON_NODE_INDEX:
+            e->stops = true;
+            if (type_reaches(expr_type(((const Iron_IndexExpr *)n)->object))) e->reads = true;
+            break;
+        case IRON_NODE_BINARY: {
+            /* An integer division, modulo or shift by anything but a
+             * literal that is not zero may stop the program. */
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)n;
+            if (b->op == IRON_TOK_SLASH || b->op == IRON_TOK_PERCENT || b->op == IRON_TOK_SHL ||
+                b->op == IRON_TOK_SHR) {
+                bool literal = b->right && b->right->kind == IRON_NODE_INT_LIT &&
+                               ((const Iron_IntLit *)b->right)->value &&
+                               strcmp(((const Iron_IntLit *)b->right)->value, "0") != 0;
+                if (!literal && iron_type_is_integer(expr_type(n))) e->stops = true;
+            }
+            break;
+        }
+        case IRON_NODE_FIELD_ACCESS: {
+            const Iron_Node *obj = ((const Iron_FieldAccess *)n)->object;
+            if (type_reaches(expr_type(obj)) || ident_reaches(obj)) e->reads = true;
+            break;
+        }
+        case IRON_NODE_IDENT: {
+            if (type_is_pointer(expr_type(n))) e->derefs = true;
+            const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+            const Iron_Node *d = sym ? sym->decl_node : NULL;
+            if (d && ((d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) ||
+                      (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global)))
+                e->reads = true;
+            break;
+        }
+        case IRON_NODE_ASSIGN: {
+            const Iron_Node *t = ((const Iron_AssignStmt *)n)->target;
+            /* The value replaced is dropped. */
+            e->caps |= type_blocks_caps(expr_type(t), 0);
+            if (!type_is_handle(expr_type(t))) {
+                e->overwrites = true;
+                if (is_param_or_self(place_root(t))) e->overwrites_param = true;
+            }
+            while (t && (t->kind == IRON_NODE_FIELD_ACCESS || t->kind == IRON_NODE_INDEX)) {
+                const Iron_Node *o = t->kind == IRON_NODE_FIELD_ACCESS
+                                         ? ((const Iron_FieldAccess *)t)->object
+                                         : ((const Iron_IndexExpr *)t)->object;
+                if (type_reaches(expr_type(o))) e->writes = true;
+                t = o;
+            }
+            if (ident_reaches(t)) e->writes = true;
+            break;
+        }
+        case IRON_NODE_FREE:
+        case IRON_NODE_LEAK:
+            /* Ends the binding (the event the error is about) and runs its
+             * `drop`. */
+            e->caps |= type_blocks_caps(expr_type(((const Iron_FreeStmt *)n)->expr), 0);
+            break;
+        case IRON_NODE_VAL_DECL:
+        case IRON_NODE_VAR_DECL: {
+            /* Its `drop` runs when its block ends, in reverse order of
+             * declaration. */
+            const Iron_Type *t = n->kind == IRON_NODE_VAL_DECL
+                                     ? ((const Iron_ValDecl *)n)->declared_type
+                                     : ((const Iron_VarDecl *)n)->declared_type;
+            const Iron_Node *init = n->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)n)->init
+                                                                  : ((const Iron_VarDecl *)n)->init;
+            if (!t) t = expr_type(init);
+            e->caps |= type_blocks_caps(t, 0);
+            if (guard_type(t)) {
+                if (!e->sync) e->sync_what = "holds a lock until its block ends";
+                e->sync = true;
+            }
+            break;
+        }
+        case IRON_NODE_CALL:
+        case IRON_NODE_METHOD_CALL:
+        case IRON_NODE_CONSTRUCT: {
+            const Iron_Node *target = c->calls ? iron_borrow_call_target(c->calls, n) : NULL;
+            const char *method = n->kind == IRON_NODE_METHOD_CALL
+                                     ? ((const Iron_MethodCallExpr *)n)->method : NULL;
+            const char *recv = n->kind == IRON_NODE_METHOD_CALL
+                                   ? type_name_of(((const Iron_MethodCallExpr *)n)->object) : NULL;
+            if (recv && sync_type(recv) && method && strcmp(method, "len") != 0) {
+                if (!e->sync) e->sync_what = fmt(c->arena, "calls `%s.%s`", recv, method);
+                e->sync = true;
+            }
+            /* A method called through a handle, a pointer, a `heap` value or
+             * on a global may change what it reaches. */
+            if (n->kind == IRON_NODE_METHOD_CALL) {
+                const Iron_Node *obj = ((const Iron_MethodCallExpr *)n)->object;
+                const Iron_Node *root = obj;
+                while (root && (root->kind == IRON_NODE_FIELD_ACCESS || root->kind == IRON_NODE_INDEX))
+                    root = root->kind == IRON_NODE_FIELD_ACCESS
+                               ? ((const Iron_FieldAccess *)root)->object
+                               : ((const Iron_IndexExpr *)root)->object;
+                if (type_reaches(expr_type(obj)) || ident_reaches(root)) e->writes = true;
+            }
+            if (target && (target->kind == IRON_NODE_FUNC_DECL || target->kind == IRON_NODE_METHOD_DECL)) {
+                bool known = target->kind == IRON_NODE_FUNC_DECL
+                                 ? ((const Iron_FuncDecl *)target)->caps_known
+                                 : ((const Iron_MethodDecl *)target)->caps_known;
+                uint8_t caps = target->kind == IRON_NODE_FUNC_DECL
+                                   ? ((const Iron_FuncDecl *)target)->caps
+                                   : ((const Iron_MethodDecl *)target)->caps;
+                if (!known) e->unknown = true;
+                e->caps |= caps;
+                if (iron_borrow_decl_is_foreign(target)) {
+                    if (!runtime_never_stops(method)) e->stops = true;
+                } else {
+                    /* What its body may do. */
+                    Eff b = eff_body(c, target, body_depth(c));
+                    uint8_t keep = e->caps;
+                    const char *what = e->sync_what;
+                    bool sync = e->sync;
+                    eff_join(e, &b);
+                    e->caps = (uint8_t)(keep | caps);
+                    e->sync = sync || b.sync;
+                    const char *callee = target->kind == IRON_NODE_FUNC_DECL
+                                             ? ((const Iron_FuncDecl *)target)->name
+                                             : ((const Iron_MethodDecl *)target)->method_name;
+                    if (!sync && b.sync)
+                        e->sync_what = fmt(c->arena, "calls `%s`, which synchronizes",
+                                           callee ? callee : "?");
+                    else
+                        e->sync_what = what;
+                }
+            } else if (target) {
+                e->unknown = true;   /* through an interface */
+                e->reads = e->writes = true;
+            } else if (n->kind == IRON_NODE_CALL) {
+                const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+                const Iron_Symbol *sym = ce->callee && ce->callee->kind == IRON_NODE_IDENT
+                                             ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
+                static const char *const none[] = { "len", "min", "max", "clamp", "abs", "range",
+                                                    NULL };
+                if (ce->is_primitive_cast || ce->desugared) {
+                    e->stops = true;
+                } else if (sym && sym->sym_kind == IRON_SYM_TYPE) {
+                    /* An object made without an `init`: its fields set. */
+                } else if (sym && sym->sym_kind == IRON_SYM_FUNCTION && !sym->decl_node) {
+                    if (!strcmp(sym->name, "println") || !strcmp(sym->name, "print") ||
+                        !strcmp(sym->name, "readline"))
+                        e->caps |= IRON_CAP_IO;
+                    else if (!strncmp(sym->name, "assert", 6))
+                        e->caps |= IRON_CAP_PANIC;
+                    else if (!name_in(sym->name, none))
+                        e->unknown = e->reads = e->writes = true;
+                } else {
+                    e->unknown = true;   /* a function value */
+                    e->reads = e->writes = true;
+                }
+            } else if (n->kind == IRON_NODE_METHOD_CALL) {
+                /* A method of a built-in type (a list, a map): it changes
+                 * only its receiver, and may stop at a check. */
+                if (!runtime_never_stops(method)) e->stops = true;
+                static const char *const mut[] = { "push", "pop", "set", "insert", "remove",
+                                                   "clear", "reverse", "sort", "put", NULL };
+                if (name_in(method, mut)) {
+                    e->overwrites = true;
+                    if (is_param_or_self(place_root(((const Iron_MethodCallExpr *)n)->object)))
+                        e->overwrites_param = true;
+                }
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+/* What the code under `root` may do, the nodes inside `skip` left out
+ * (and, with `before`, only the nodes that run before `skip` does: those
+ * that end before it starts). */
+static Eff eff_of(Cands *c, const Iron_Node *root, const Iron_Node *skip, bool before) {
+    Eff e;
+    memset(&e, 0, sizeof(e));
+    if (!root) return e;
+    int n = 0;
+    Iron_Node *const *all = collect_all((Iron_Node *)root, &n, c->arena);
+    for (int i = 0; i < n; i++) {
+        const Iron_Node *x = all[i];
+        if (skip) {
+            if (x == skip || contains(skip->span, x->span)) continue;
+            if (before) {
+                if (contains(x->span, skip->span)) continue;   /* runs after its operands */
+                if (end_line_of(x->span) > skip->span.line ||
+                    (end_line_of(x->span) == skip->span.line && end_col_of(x->span) >= skip->span.col))
+                    continue;
+            }
+        }
+        eff_node(c, x, &e);
+    }
+    return e;
+}
+
+/* Words for what code may do: "io and a run-time check". */
+static const char *eff_words(const Cands *c, const Eff *e) {
+    char buf[256];
+    buf[0] = '\0';
+    size_t len = 0;
+    int parts = 0;
+#define WORD(w)                                                                 \
+    do {                                                                        \
+        len += (size_t)snprintf(buf + len, sizeof(buf) - len, "%s%s",          \
+                                parts ? ", " : "", (w));                        \
+        if (len >= sizeof(buf)) len = sizeof(buf) - 1;                          \
+        parts++;                                                                \
+    } while (0)
+    for (int i = 0; i < IRON_CAP_COUNT; i++)
+        if (e->caps & (1u << i) && (1u << i) != IRON_CAP_SPAWN) WORD(iron_cap_name(i));
+    if (e->sync) WORD(e->sync_what ? e->sync_what : "synchronizes with another thread");
+    if (e->stops) WORD("a run-time check");
+    if (e->unknown) WORD("calls code whose effects are not known");
+    if (e->loops) WORD("a loop that may not end");
+    if (!parts && e->writes) WORD("writes shared state");
+    else if (!parts && e->reads) WORD("reads shared state");
+    if (!parts) WORD("nothing observable");
+#undef WORD
+    return iron_arena_strdup(c->arena, buf, strlen(buf));
+}
+
+/* Is statement `s` (of the block) one of the events of the error's loan
+ * path? The fix changes the order of those on purpose. */
+static bool on_path(const Cands *c, const Iron_Node *s) {
+    for (int i = 0; c->diag && i < c->diag->step_count; i++)
+        if (contains(s->span, point_of(c->diag->steps[i].span))) return true;
+    return false;
+}
+
+/* Does `m` write a binding `t` reads, or the other way around? Against an
+ * event of the path only what is declared or assigned counts, as in
+ * `independent`. */
+static bool conflicts(const Cands *c, const Iron_Node *m, const Iron_Node *t) {
+    bool calls = !on_path(c, t) || !on_path(c, m);
+    const char *w[64];
+    int n = written_by(m, w, 64, calls, c->arena);
+    if (n < 0) return true;
+    for (int k = 0; k < n; k++)
+        if (stmt_mentions(c->src, t, w[k])) return true;
+    n = written_by(t, w, 64, calls, c->arena);
+    if (n < 0) return true;
+    for (int k = 0; k < n; k++)
+        if (stmt_mentions(c->src, m, w[k])) return true;
+    return false;
+}
+
+/* Label the next candidate: `moved` (its effects `em`) now runs on the
+ * other side of the statements `crossed[0..n)` (and of `extra`, the part
+ * of a statement that runs before an expression computed earlier);
+ * `after` says on which side. */
+static void label_order(Cands *c, const Iron_Node *moved, const Eff *em,
+                        const Iron_Node *const *crossed, int n, const Eff *extra, bool after) {
+    Eff ec;
+    memset(&ec, 0, sizeof(ec));
+    const Iron_Node *first = NULL;   /* the first crossed statement that does something */
+    const Iron_Node *conflict_with = NULL;
+    for (int i = 0; i < n; i++) {
+        if (!crossed[i]) continue;
+        Eff one = eff_of(c, crossed[i], NULL, false);
+        if (!first && eff_observable(&one)) first = crossed[i];
+        eff_join(&ec, &one);
+        /* Two events of the loan path are what the fix puts in another
+         * order: what differs is the check the error is about. */
+        bool events = moved && on_path(c, moved) && on_path(c, crossed[i]);
+        if (!conflict_with && moved && !events && conflicts(c, moved, crossed[i]))
+            conflict_with = crossed[i];
+    }
+    if (extra) eff_join(&ec, extra);
+    /* Code whose effects are not known (a closure) may read any binding
+     * it captured: what the other side writes. */
+    if (!conflict_with && moved) {
+        const char *w[64];
+        if (ec.unknown && written_by(moved, w, 64, true, c->arena) != 0) {
+            for (int i = 0; i < n && !conflict_with; i++)
+                if (crossed[i] && !(on_path(c, moved) && on_path(c, crossed[i]))) {
+                    Eff one = eff_of(c, crossed[i], NULL, false);
+                    if (one.unknown) conflict_with = crossed[i];
+                }
+        }
+        for (int i = 0; em->unknown && i < n && !conflict_with; i++)
+            if (crossed[i] && !(on_path(c, moved) && on_path(c, crossed[i])) &&
+                written_by(crossed[i], w, 64, true, c->arena) != 0)
+                conflict_with = crossed[i];
+    }
+    /* A pointer may point into what the other side overwrites. */
+    bool aliased = (em->derefs && ec.overwrites) || (ec.derefs && em->overwrites);
+    const char *what = moved ? node_text(c->src, moved, c->arena) : "it";
+    const char *side = after ? "after" : "before";
+    const char *other = first ? fmt(c->arena, "`%s`", node_text(c->src, first, c->arena))
+                              : "the code it is moved past";
+    c->behaviour = IRON_FIX_CHANGES_ORDER;
+    if (em->sync) {
+        c->order = fmt(c->arena, "`%s` (%s) now runs %s %s", what,
+                       em->sync_what ? em->sync_what : "synchronizes", side, other);
+        return;
+    }
+    if (ec.sync) {
+        c->order = fmt(c->arena, "`%s` (%s) now runs %s code that %s", what, eff_words(c, em),
+                       side, ec.sync_what ? ec.sync_what : "synchronizes with another thread");
+        return;
+    }
+    if (conflict_with) {
+        c->order = fmt(c->arena, "`%s` now runs %s `%s`, which uses what it changes", what, side,
+                       node_text(c->src, conflict_with, c->arena));
+        return;
+    }
+    if (aliased) {
+        c->order = fmt(c->arena, "`%s` now runs %s %s, and a pointer one of them uses may point "
+                                 "into what the other overwrites", what, side, other);
+        return;
+    }
+    /* One side does nothing observable and writes nothing the other reads. */
+    if ((eff_inert(em) && !(em->reads && ec.writes)) ||
+        (eff_inert(&ec) && !(ec.reads && em->writes))) {
+        c->behaviour = IRON_FIX_KEEPS_BEHAVIOUR;
+        c->order = NULL;
+        return;
+    }
+    c->order = fmt(c->arena, "`%s` (%s) now runs %s %s (%s)", what, eff_words(c, em), side, other,
+                   eff_words(c, &ec));
+}
+
+/* Label a statement of block `b` moved: from index `from` past the
+ * statements lo..hi of the same block. */
+static void label_move(Cands *c, const Iron_Block *b, int from, int lo, int hi) {
+    const Iron_Node *crossed[256];
+    int n = 0;
+    for (int i = lo; i <= hi && n < 256; i++)
+        if (i != from) crossed[n++] = b->stmts[i];
+    Eff em = eff_of(c, b->stmts[from], NULL, false);
+    label_order(c, b->stmts[from], &em, crossed, n, NULL, from < lo);
+}
+
+/* A statement moved out of the statement `owner` (an `if`, an `in`
+ * block) to before it: it now runs before the rest of `owner`, and runs
+ * even when `owner` would not have run it. */
+static void label_lift(Cands *c, const Iron_Node *stmt, const Iron_Node *owner) {
+    Eff em = eff_of(c, stmt, NULL, false);
+    Eff rest = eff_of(c, owner, stmt, false);
+    if (!eff_inert(&em)) {
+        c->behaviour = IRON_FIX_CHANGES_ORDER;
+        c->order = fmt(c->arena, "`%s` (%s) now runs before line %u, and also when that "
+                                 "statement would not have run it",
+                       node_text(c->src, stmt, c->arena), eff_words(c, &em),
+                       (unsigned)owner->span.line);
+        return;
+    }
+    label_order(c, stmt, &em, NULL, 0, &rest, false);
+}
+
+/* The statements of a bare block lifted into the enclosing block: its
+ * deferred statements and the `drop` of its locals now run when the
+ * enclosing block ends. */
+static void label_unblock(Cands *c, const Iron_Block *b) {
+    for (int i = 0; i < b->stmt_count; i++) {
+        const Iron_Node *s = b->stmts[i];
+        if (!s) continue;
+        Eff e;
+        memset(&e, 0, sizeof(e));
+        if (s->kind == IRON_NODE_DEFER) e = eff_of(c, s, NULL, false);
+        else if (s->kind == IRON_NODE_VAL_DECL || s->kind == IRON_NODE_VAR_DECL) eff_node(c, s, &e);
+        else continue;
+        if (eff_observable(&e) || e.writes) {
+            c->behaviour = IRON_FIX_CHANGES_ORDER;
+            c->order = fmt(c->arena, "%s `%s` (%s) now runs when the enclosing block ends",
+                           s->kind == IRON_NODE_DEFER ? "the deferred" : "the `drop` of",
+                           node_text(c->src, s, c->arena), eff_words(c, &e));
+            return;
+        }
+    }
+    c->behaviour = IRON_FIX_KEEPS_BEHAVIOUR;
+    c->order = NULL;
+}
+
+/* A copy of a value of type `t`: it is not observable unless the `copy`
+ * blocks of what it holds have an effect. */
+static void label_copy(Cands *c, const Iron_Type *t, const char *what) {
+    uint8_t caps = type_blocks_caps(t, 0);
+    if (!caps) {
+        c->behaviour = IRON_FIX_KEEPS_BEHAVIOUR;
+        c->order = NULL;
+        return;
+    }
+    Eff e;
+    memset(&e, 0, sizeof(e));
+    e.caps = caps;
+    c->behaviour = IRON_FIX_CHANGES_ORDER;
+    c->order = fmt(c->arena, "copying `%s` runs the `copy` blocks of its elements (%s)", what,
+                   eff_words(c, &e));
+}
+
+/* Can the call `expr` is given to change it: is it the receiver of a
+ * method that is not `readonly` or `pure`, or given to a `var` parameter
+ * (or to a callee not known)? Then a copy in its place is observable: the
+ * call changes the copy, not the original. */
+static bool changed_by_call(Cands *c, const Iron_Node *stmt, const Iron_Node *expr) {
+    int n = 0;
+    Iron_Node *const *all = collect_all((Iron_Node *)stmt, &n, c->arena);
+    for (int i = 0; i < n; i++) {
+        const Iron_Node *x = all[i];
+        const Iron_Node *const *args = NULL;
+        int argc = 0;
+        bool receiver = false;
+        if (x->kind == IRON_NODE_METHOD_CALL) {
+            const Iron_MethodCallExpr *m = (const Iron_MethodCallExpr *)x;
+            receiver = m->object == expr;
+            args = (const Iron_Node *const *)m->args;
+            argc = m->arg_count;
+        } else if (x->kind == IRON_NODE_CALL) {
+            args = (const Iron_Node *const *)((const Iron_CallExpr *)x)->args;
+            argc = ((const Iron_CallExpr *)x)->arg_count;
+        } else if (x->kind == IRON_NODE_CONSTRUCT) {
+            args = (const Iron_Node *const *)((const Iron_ConstructExpr *)x)->args;
+            argc = ((const Iron_ConstructExpr *)x)->arg_count;
+        } else {
+            continue;
+        }
+        bool given = receiver;
+        for (int k = 0; k < argc && !given; k++) given = args[k] == expr;
+        if (!given) continue;
+        const Iron_Node *target = c->calls ? iron_borrow_call_target(c->calls, x) : NULL;
+        if (target && target->kind == IRON_NODE_METHOD_DECL) {
+            const Iron_MethodDecl *md = (const Iron_MethodDecl *)target;
+            if (receiver) return !md->is_readonly && !md->is_pure;
+            for (int k = 0; k < md->param_count; k++)
+                if (md->params[k] && ((const Iron_Param *)md->params[k])->is_var) return true;
+            return false;
+        }
+        if (target && target->kind == IRON_NODE_FUNC_DECL) {
+            const Iron_FuncDecl *fd = (const Iron_FuncDecl *)target;
+            for (int k = 0; k < fd->param_count; k++)
+                if (fd->params[k] && ((const Iron_Param *)fd->params[k])->is_var) return true;
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+/* `expr`, a part of statement `stmt`, computed into a local before the
+ * statements b->stmts[i..j-1] (none when j < i) and before what `stmt`
+ * evaluates ahead of it; with `copy`, the local is a copy of the value. */
+static void label_hoist(Cands *c, const Iron_Block *b, int i, int j, const Iron_Node *stmt,
+                        const Iron_Node *expr, bool copy) {
+    const Iron_Node *crossed[256];
+    int n = 0;
+    for (int k = i; b && k < j && n < 256; k++) crossed[n++] = b->stmts[k];
+    Eff em = eff_of(c, expr, NULL, false);
+    if (copy) em.caps |= type_blocks_caps(expr_type(expr), 0);
+    Eff before = eff_of(c, stmt, expr, true);
+    label_order(c, expr, &em, crossed, n, &before, false);
+    if (copy && changed_by_call(c, stmt, expr)) {
+        c->behaviour = IRON_FIX_CHANGES_ORDER;
+        c->order = fmt(c->arena, "the call changes the copy of `%s`, not the original",
+                       node_text(c->src, expr, c->arena));
+    }
+}
+
+/* The innermost node under `root` whose span starts where `at` starts and
+ * that has a type: the expression a step of the path points at. */
+static const Iron_Node *expr_at(const Cands *c, const Iron_Node *root, Iron_Span at) {
+    int n = 0;
+    Iron_Node *const *all = collect_all((Iron_Node *)root, &n, c->arena);
+    const Iron_Node *best = NULL;
+    for (int i = 0; i < n; i++) {
+        const Iron_Node *x = all[i];
+        if (x->span.line != at.line || x->span.col != at.col || !expr_type(x)) continue;
+        if (end_line_of(x->span) == end_line_of(at) && end_col_of(x->span) == end_col_of(at))
+            return x;
+        if (!best || span_size(x->span) < span_size(best->span)) best = x;
+    }
+    return best;
 }
 
 /* A statement alone on its lines: from the start of its first line to the
@@ -430,6 +1192,10 @@ static void move_after(Cands *c, const Iron_Node *from, const Iron_Node *after, 
     if (!whole_lines(c->src, from, &a, &b) || !whole_lines(c->src, after, &x, &y) || y <= b) return;
     const char *moved = lines_text(c, a, b);
     if (!moved) return;
+    Place pf, pa;
+    if (!c->behaviour && c->tree && parent_of(c->tree, from, &pf) &&
+        parent_of(c->tree, after, &pa) && pf.block == pa.block)
+        label_move(c, pf.block, pf.index, pf.index + 1, pa.index);
     Iron_FixEdit e[2] = { edit_at(c, a, b, ""), edit_at(c, y, y, moved) };
     add(c, kind, title, effect, 0, e, 2, group);
 }
@@ -458,6 +1224,14 @@ static void move_before(Cands *c, const Iron_Node *from, const Iron_Node *before
     }
     if (o == 0 || t[o - 1] != '\n') t[o++] = '\n';
     t[o] = '\0';
+    Place pf, pb;
+    if (!c->behaviour && c->tree && parent_of(c->tree, from, &pf) &&
+        parent_of(c->tree, before, &pb)) {
+        if (pf.block == pb.block)
+            label_move(c, pf.block, pf.index, pb.index, pf.index - 1);
+        else
+            label_lift(c, from, before);
+    }
     Iron_FixEdit e[2] = { edit_at(c, x, x, t), edit_at(c, a, b, "") };
     add(c, kind, title, effect, 0, e, 2, group);
 }
@@ -563,6 +1337,7 @@ static void gen_drop_second(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
     if (!whole_lines(c->src, p.stmt, &a, &b)) return;
     const char *what = node_text(c->src, p.stmt, c->arena);
     Iron_FixEdit e = edit_at(c, a, b, "");
+    c->behaviour = IRON_FIX_KEEPS_BEHAVIOUR;
     add(c, "remove", fmt(c->arena, "Remove the second `%s` on line %u", what,
                          (unsigned)p.stmt->span.line),
         "the value is freed once, where it was freed first", 0, &e, 1, c->next_group++);
@@ -677,6 +1452,7 @@ static void gen_scope(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
                 if (k) e[ne++] = edit_at(c, a, a + k, "");
             }
             e[ne++] = edit_at(c, line_start(c->src, cl), line_next(c->src, cl), "");
+            label_unblock(c, b);
             add(c, "scope",
                 fmt(c->arena, "Remove the block of lines %u-%u", (unsigned)ol, (unsigned)cl),
                 "its locals live until the end of the enclosing block, past the later use",
@@ -724,6 +1500,7 @@ static void gen_copy(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
         const char *list = dup_range(c->arena, c->src->text + from, at - from);
         Iron_FixEdit e = edit_at(c, at, at, ".copy()");
         int depth = loop_depth(t, (Iron_Node *)f);
+        label_copy(c, expr_type(f->iterable), list);
         add(c, "copy", fmt(c->arena, "Loop over `%s.copy()`", list),
             depth ? fmt(c->arena, "copies `%s` each time the loop starts, inside another loop",
                         list)
@@ -740,8 +1517,14 @@ static void gen_copy(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
         return;
     const char *list = dup_range(c->arena, c->src->text + a, b - a);
     Iron_FixEdit e = edit_at(c, b, b, ".copy()");
-    Place p;
+    Place p = { NULL, NULL, -1 };
     int depth = stmt_at(t, made->span, &p) ? loop_depth(t, p.stmt) : 0;
+    const Iron_Node *xs = p.stmt ? expr_at(c, p.stmt, made->span) : NULL;
+    if (xs) label_copy(c, expr_type(xs), list);
+    if (xs && changed_by_call(c, p.stmt, xs)) {
+        c->behaviour = IRON_FIX_CHANGES_ORDER;
+        c->order = fmt(c->arena, "the call changes the copy of `%s`, not the original", list);
+    }
     add(c, "copy", fmt(c->arena, "Pass `%s.copy()`", list),
         fmt(c->arena, "copies `%s` for the call; changes made to it during the call are not "
                       "seen by the iteration", list), 2 + depth, &e, 1, c->next_group++);
@@ -794,6 +1577,8 @@ static void gen_bind(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
         snprintf(line + ind, n - ind, "%s %s = %s\n", kw[k], name, expr);
         Iron_FixEdit e[2] = { edit_at(c, x, x, line),
                               edit_at(c, a, b, iron_arena_strdup(c->arena, name, strlen(name))) };
+        const Iron_Node *el = expr_at(c, p.stmt, made->span);
+        if (el) label_hoist(c, NULL, 0, -1, p.stmt, el, true);
         add(c, "bind", fmt(c->arena, "Pass a copy of `%s` taken before the call", expr),
             fmt(c->arena, "copies one element; the call no longer holds an element of the list "
                           "while it changes it"), 1, e, 2, group);
@@ -812,6 +1597,7 @@ static void gen_vouch(Cands *c, Iron_Node *unit) {
     memcpy(t, c->src->text + a, ind);
     strcpy(t + ind, "//iron:noborrow\n");
     Iron_FixEdit e = edit_at(c, a, a, t);
+    c->behaviour = IRON_FIX_VOUCH;
     add(c, "vouch", "Mark the function `//iron:noborrow`",
         "the checker no longer checks the function: its author answers for the raw memory in "
         "it; keep such functions small", 10, &e, 1, c->next_group++);
@@ -848,6 +1634,13 @@ static void collect(Iron_Node *root, NodeList *out, Iron_Arena *arena) {
     if (!root) return;
     Iron_Visitor v = { out, collect_visit, NULL };
     iron_ast_walk(root, &v);
+}
+
+static Iron_Node *const *collect_all(Iron_Node *root, int *count, Iron_Arena *arena) {
+    NodeList l;
+    collect(root, &l, arena);
+    *count = l.count;
+    return l.items;
 }
 
 /* Does the text of `n`'s lines name `id` as a word? */
@@ -1023,8 +1816,13 @@ static bool same_edits(const Iron_BorrowFix *a, const Iron_FixEdit *e, int n) {
 
 static void add_new(Cands *c, const char *kind, const char *title, const char *effect, int cost,
                     const Iron_FixEdit *edits, int n, int group) {
-    for (int i = 0; i < c->count; i++)
-        if (same_edits(&c->items[i].fix, edits, n)) return;
+    for (int i = 0; i < c->count; i++) {
+        if (same_edits(&c->items[i].fix, edits, n)) {
+            c->behaviour = NULL;
+            c->order = NULL;
+            return;
+        }
+    }
     add(c, kind, title, effect, cost, edits, n, group);
 }
 
@@ -1039,6 +1837,8 @@ static void move_after_new(Cands *c, const Iron_Node *from, const Iron_Node *aft
     Candidate made = probe.items[probe.count - 1];
     c->items = probe.items;
     c->cap = probe.cap;
+    c->behaviour = made.fix.behaviour;
+    c->order = made.fix.order;
     add_new(c, kind, title, effect, cost, made.fix.edits, made.fix.edit_count, c->next_group++);
 }
 
@@ -1051,6 +1851,8 @@ static void move_before_new(Cands *c, const Iron_Node *from, const Iron_Node *be
     Candidate made = probe.items[probe.count - 1];
     c->items = probe.items;
     c->cap = probe.cap;
+    c->behaviour = made.fix.behaviour;
+    c->order = made.fix.order;
     add_new(c, kind, title, effect, cost, made.fix.edits, made.fix.edit_count, c->next_group++);
 }
 
@@ -1131,6 +1933,7 @@ static void hoist_as(Cands *c, const Iron_Block *b, int i, int j, const Iron_Nod
     memcpy(line, c->src->text + x, ind);
     snprintf(line + ind, len - ind, "%s %s = %s\n", kw, name, text);
     Iron_FixEdit e[2] = { edit_at(c, x, x, line), edit_at(c, a, z, name) };
+    label_hoist(c, b, i, j, b->stmts[j], expr, strcmp(kind, "bind") == 0);
     add_new(c, kind,
             fmt(c->arena, "Compute `%s` before line %u", text, (unsigned)at->span.line),
             fmt(c->arena, "`%s` runs before line %u instead of on line %u%s", text,
@@ -1357,6 +2160,12 @@ static void gen_task(Cands *c, const Tree *t, Iron_Node *unit, const Iron_Diagno
                 memcpy(line, c->src->text + sa, ind);
                 snprintf(line + ind, strlen(name) + 16, "await %s\n", name);
                 e[ne] = edit_at(c, at, at, line);
+                /* Waiting for the task orders its effects before what
+                 * follows the `await`. */
+                c->behaviour = IRON_FIX_CHANGES_ORDER;
+                c->order = fmt(c->arena, "the task started on line %u now finishes before the "
+                                         "code after the new `await %s` runs",
+                               (unsigned)s->span.line, name);
                 if (where == 0)
                     add_new(c, "await", fmt(c->arena, "Await the task started on line %u at the "
                                                       "end of the block", (unsigned)s->span.line),
@@ -1392,6 +2201,7 @@ static void gen_drop_plain(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
         if (!whole_lines(c->src, p.stmt, &a, &b)) continue;
         const char *what = node_text(c->src, p.stmt, c->arena);
         Iron_FixEdit e = edit_at(c, a, b, "");
+        c->behaviour = IRON_FIX_KEEPS_BEHAVIOUR;
         add_new(c, "remove", fmt(c->arena, "Remove `%s` on line %u", what,
                                  (unsigned)p.stmt->span.line),
                 "the `defer` frees the value once, when the block ends", 0, &e, 1,
@@ -1474,6 +2284,7 @@ static void gen_vouch_marked(Cands *c, Iron_Node *unit) {
         if (i + k <= e && memcmp(c->src->text + i, mark, k) == 0 &&
             (i + k == e || !ident_char(c->src->text[i + k]))) {
             Iron_FixEdit ed = edit_at(c, i, i + k, "//iron:noborrow");
+            c->behaviour = IRON_FIX_VOUCH;
             add_new(c, "vouch", "Mark the function `//iron:noborrow` instead of `//iron:borrow`",
                     "the checker no longer checks the function: its author answers for the raw "
                     "memory in it; keep such functions small", 10, &ed, 1, c->next_group++);
@@ -1596,6 +2407,16 @@ static bool verify(const Iron_BorrowFix *fix, const Iron_Diagnostic *target,
     return ok;
 }
 
+static bool keeps(const Iron_BorrowFix *f) {
+    return f->behaviour && strcmp(f->behaviour, IRON_FIX_KEEPS_BEHAVIOUR) == 0;
+}
+
+/* Does `a` rank after `b`: it costs more, or the same and only `b` keeps
+ * the program's behaviour. */
+static bool fix_after(const Iron_BorrowFix *a, const Iron_BorrowFix *b) {
+    return a->cost > b->cost || (a->cost == b->cost && !keeps(a) && keeps(b));
+}
+
 int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
                       Iron_Program *program, const Iron_BorrowResult *borrow,
                       const char *text, size_t len, Iron_BorrowRecheck recheck, void *ctx,
@@ -1611,7 +2432,8 @@ int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
     Tree tree;
     tree_build(&tree, unit, arena);
     src.tree = &tree;
-    Cands c = { NULL, 0, 0, arena, &src, target->span.filename, 0 };
+    Cands c = { NULL, 0, 0, arena, &src, target->span.filename, 0,
+                &tree, target, borrow ? borrow->summaries : NULL, NULL, NULL, NULL, 0, 0 };
     switch (target->code) {
         case IRON_ERR_BORROW_RAW_MEMORY:
             gen_vouch(&c, unit);
@@ -1656,14 +2478,14 @@ int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
             break;
     }
     if (c.count == 0) return 0;
-    /* Cheapest first (stable, so a generator's order stands among equals),
-     * no more than IRON_BORROW_FIX_MAX_TRIED of them checked (each is an
+    /* Cheapest first, of the same cost one that keeps the behaviour first
+     * (stable, so a generator's order stands among equals), no more than IRON_BORROW_FIX_MAX_TRIED of them checked (each is an
      * analysis of the whole program), and none once
      * IRON_BORROW_FIX_MAX_OFFERED have passed. */
     for (int i = 1; i < c.count; i++) {
         Candidate x = c.items[i];
         int j = i - 1;
-        while (j >= 0 && c.items[j].fix.cost > x.fix.cost) {
+        while (j >= 0 && fix_after(&c.items[j].fix, &x.fix)) {
             c.items[j + 1] = c.items[j];
             j--;
         }
@@ -1687,17 +2509,21 @@ int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
         fixes[n++] = c.items[i].fix;
         done_group = c.items[i].group;
     }
-    /* Cheapest first, then fewest edits; stable. */
+    /* Cheapest first, then one that keeps the behaviour, then fewest
+     * edits; stable. */
     for (int i = 1; i < n; i++) {
         Iron_BorrowFix x = fixes[i];
         int j = i - 1;
-        while (j >= 0 && (fixes[j].cost > x.cost ||
-                          (fixes[j].cost == x.cost && fixes[j].edit_count > x.edit_count))) {
+        while (j >= 0 && (fix_after(&fixes[j], &x) ||
+                          (fixes[j].cost == x.cost && keeps(&fixes[j]) == keeps(&x) &&
+                           fixes[j].edit_count > x.edit_count))) {
             fixes[j + 1] = fixes[j];
             j--;
         }
         fixes[j + 1] = x;
     }
+    for (int i = 0; stats && i < n; i++)
+        if (keeps(&fixes[i])) stats->keeps_behaviour++;
     *out = fixes;
     return n;
 }
@@ -1836,6 +2662,10 @@ void iron_borrow_fix_json(FILE *out, const Iron_BorrowFix *fix) {
     iron_json_string(out, fix->title);
     fputs(", \"effect\": ", out);
     iron_json_string(out, fix->effect);
+    fputs(", \"behaviour\": ", out);
+    iron_json_string(out, fix->behaviour ? fix->behaviour : IRON_FIX_CHANGES_ORDER);
+    fputs(", \"order\": ", out);
+    iron_json_string(out, fix->order);
     fprintf(out, ", \"cost\": %d, \"edits\": [", fix->cost);
     for (int i = 0; i < fix->edit_count; i++) {
         const Iron_FixEdit *e = &fix->edits[i];

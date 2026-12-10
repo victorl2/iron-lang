@@ -4,6 +4,7 @@
    "code": "E0376",
    "fixes": [
     {
+     "behaviour": "keeps-behaviour",
      "cost": 0,
      "edits": [
       {
@@ -25,9 +26,11 @@
      ],
      "effect": "`a.restore(mark)` runs after the use on line 14 instead of before it",
      "kind": "move",
+     "order": null,
      "title": "Move `a.restore(mark)` after line 14"
     },
     {
+     "behaviour": "keeps-behaviour",
      "cost": 0,
      "edits": [
       {
@@ -49,9 +52,11 @@
      ],
      "effect": "`val late = heap(in: a) Pt(3, 4)` runs after line 13 instead of before it",
      "kind": "move",
+     "order": null,
      "title": "Move `val late = heap(in: a) Pt(3, 4)` after line 13"
     },
     {
+     "behaviour": "keeps-behaviour",
      "cost": 0,
      "edits": [
       {
@@ -73,6 +78,7 @@
      ],
      "effect": "`a.restore(mark)` runs before line 12 instead of after it",
      "kind": "move",
+     "order": null,
      "title": "Move `a.restore(mark)` before line 12"
     }
    ],
@@ -151,6 +157,7 @@
  "errors": 1,
  "file": "loan_arena_restore.iron",
  "fixes": {
+  "keeps_behaviour": 3,
   "tried": 3,
   "verified": 3
  },

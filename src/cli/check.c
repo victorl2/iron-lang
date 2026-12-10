@@ -293,7 +293,7 @@ static void print_json(const char *source_path, const Iron_DiagList *diags,
      * package: an edited program is not the package. */
     iron_borrow_cache_config_disable();
     Iron_Arena arena = iron_arena_create(64 * 1024);
-    Iron_BorrowFixStats stats = { 0, 0 };
+    Iron_BorrowFixStats stats = { 0, 0, 0 };
     fputs("{\n  \"version\": 1,\n  \"file\": ", stdout);
     iron_json_string(stdout, source_path);
     fputs(",\n  \"diagnostics\": [", stdout);
@@ -317,8 +317,9 @@ static void print_json(const char *source_path, const Iron_DiagList *diags,
     fputs(diags->count ? "\n  ],\n" : "],\n", stdout);
     fprintf(stdout, "  \"errors\": %d,\n  \"warnings\": %d,\n", diags->error_count,
             diags->warning_count);
-    fprintf(stdout, "  \"fixes\": {\"tried\": %d, \"verified\": %d}\n}\n", stats.tried,
-            stats.verified);
+    fprintf(stdout,
+            "  \"fixes\": {\"tried\": %d, \"verified\": %d, \"keeps_behaviour\": %d}\n}\n",
+            stats.tried, stats.verified, stats.keeps_behaviour);
     iron_arena_free(&arena);
 }
 
@@ -353,7 +354,11 @@ static void witness_text(const Iron_DiagList *diags, const Iron_AnalyzeResult *r
                     ? iron_borrow_fixes(d, diags, result->program, result->borrow, text, len,
                                         recheck, (void *)r, &arena, &fixes, NULL)
                     : 0;
-        for (int k = 0; k < n; k++) fprintf(stderr, "  fix: %s\n", fixes[k].title);
+        for (int k = 0; k < n; k++) {
+            fprintf(stderr, "  fix: %s [%s]\n", fixes[k].title,
+                    fixes[k].behaviour ? fixes[k].behaviour : IRON_FIX_CHANGES_ORDER);
+            if (fixes[k].order) fprintf(stderr, "    order: %s\n", fixes[k].order);
+        }
         const char *fn = iron_borrow_unit_at(result->borrow, d->span);
         fprintf(stderr, "  or mark `%s` with //iron:noborrow and keep the run-time checks as "
                         "its safety net\n", fn ? fn : "the function");

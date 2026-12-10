@@ -23,7 +23,9 @@
  *
  * The offered fixes are ranked by cost: an edit that adds no copy first,
  * then a copy of one element, then a copy of a list (more when the copy is
- * made inside a loop), and a vouch last.
+ * made inside a loop), and a vouch last; of the same cost, one that keeps
+ * the program's behaviour comes before one that changes the order of its
+ * effects (Iron_BorrowFix.behaviour).
  *
  * Both `iron check --format=json` and the language server's quick fixes
  * use this module, so they offer the same fixes. */
@@ -50,6 +52,19 @@ typedef struct {
     const char *new_text;
 } Iron_FixEdit;
 
+/* What a fix does to the program's observable behaviour (manual 7.5.1,
+ * 6.9.14), from the capabilities (effects.c) of the code it moves and the
+ * code that code crosses:
+ *   IRON_FIX_KEEPS_BEHAVIOUR  provably the same output, stops and
+ *                             synchronization, in the same order, apart from
+ *                             the run-time check the error is about;
+ *   IRON_FIX_CHANGES_ORDER    effects may run in another order: `order` says
+ *                             which;
+ *   IRON_FIX_VOUCH            the function is no longer checked. */
+#define IRON_FIX_KEEPS_BEHAVIOUR "keeps-behaviour"
+#define IRON_FIX_CHANGES_ORDER   "changes-effect-order"
+#define IRON_FIX_VOUCH           "vouch"
+
 typedef struct {
     const char   *kind;     /* "move", "remove", "scope", "copy", "bind", "await", "vouch" */
     const char   *title;    /* what the edit does, in a few words */
@@ -57,6 +72,10 @@ typedef struct {
     int           cost;     /* 0: no copy; higher: more copying, vouch last */
     Iron_FixEdit *edits;
     int           edit_count;
+    const char   *behaviour;   /* IRON_FIX_KEEPS_BEHAVIOUR, _CHANGES_ORDER or _VOUCH */
+    const char   *order;       /* for IRON_FIX_CHANGES_ORDER, the effects that change
+                                  order ("`println(x)` (io) runs after awaiting `t`");
+                                  NULL otherwise */
 } Iron_BorrowFix;
 
 /* Analyze the program again with `file` holding `text` instead of what it
@@ -73,10 +92,12 @@ typedef bool (*Iron_BorrowRecheck)(void *ctx, const char *file, const char *text
 #define IRON_BORROW_FIX_MAX_TRIED 8
 #define IRON_BORROW_FIX_MAX_OFFERED 3
 
-/* How many candidates were tried and how many passed, over every call. */
+/* How many candidates were tried and how many passed, over every call, and
+ * how many of the fixes offered keep the program's behaviour. */
 typedef struct {
     int tried;
     int verified;
+    int keeps_behaviour;
 } Iron_BorrowFixStats;
 
 /* The verified fixes of `target`, a diagnostic of `all` (the diagnostics of

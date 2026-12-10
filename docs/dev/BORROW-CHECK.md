@@ -1034,6 +1034,37 @@ covers callers whose results read the edited function's summary.
 offered for the traps of `tests/compile_fail/borrow`, checks each edited
 program again, and pins the JSON of `tests/integration/borrow_fixes/`.
 
+Each candidate also carries a behaviour label (#1163, manual 6.9.14):
+`keeps-behaviour`, `changes-effect-order` with `order` naming the effects,
+or `vouch`. The generators set it just before `add()` (`Cands.behaviour`
+and `.order`, taken and cleared by `add()`; unset means
+`changes-effect-order`). `move_after` and `move_before` label a move inside
+one block with `label_move`, and a declaration lifted out of an `if` or `in`
+body with `label_lift`; `hoist_as` and `gen_bind` use `label_hoist`, where
+the code crossed is the statements in between and the part of the target
+statement evaluated before the hoisted expression. Each side is summarized
+by `eff_of` into an `Eff`: capabilities (`caps` of the callee
+declarations from `effects.c`, the `block_caps` of the types whose `drop`
+and `copy` blocks run, `io` and `panic` for the built-ins), synchronization
+(`spawn`, `await`, a parallel `for`, a method of a `Channel`, `Mutex`,
+`RWLock`, atomic, `Pool` or task handle, a lock guard's declaration), a
+check that may stop, a call whose effects are unknown, a `while` loop,
+reads and writes of state other code reaches, pointer uses, and in-place
+overwrites. A call into an Iron function adds the summary of its body
+(`eff_body`, memoized, recursion and depth past 6 meaning anything).
+`label_order` keeps the behaviour only when neither side synchronizes, no
+binding conflict exists (`conflicts`, the same test as `independent`; a
+pair of events of the loan path is exempt, since their order is the fix),
+no closure on one side may read what the other writes, no pointer on one
+side may see an overwrite on the other, and one side is inert. The ranking
+puts `keeps-behaviour` before other fixes of the same cost (`fix_after`),
+and the language server prefers the first fix only when it keeps the
+behaviour. `tests/integration/borrow_fix_behaviour.py`
+(`test_borrow_fix_behaviour`, labels `borrow` and `ordering`) builds each
+trap with a `keeps-behaviour` fix before and after the fix with the check
+off, runs both, and requires the same output (the output up to the stop,
+when the program before the fix stops at the check the error is about).
+
 ## Why a loan is live: `--why`, `--why-summary`
 
 `iron_borrow_why` (`borrow_loans.c`, declared in `borrow_why.h`) analyzes

@@ -4,7 +4,10 @@
  * `iron check --format=json` lists.
  *
  *   kind          = "quickfix"
- *   is_preferred  = the cheapest fix (rank 0)
+ *   title         = the fix's title and what it does to the program's
+ *                   behaviour: [keeps-behaviour], [changes-effect-order:
+ *                   the effects whose order changes] or [vouch]
+ *   is_preferred  = the first fix, when it keeps the behaviour
  *   edit          = the fix's text edits (multi-edit form)
  *
  * The analysis of an edited document goes through the facade
@@ -24,6 +27,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 typedef struct {
@@ -44,8 +48,7 @@ static bool recheck(void *ctx, const char *file, const char *text, size_t len,
     return program != NULL;
 }
 
-/* The verified fixes of one diagnostic, as code actions. Shared with the
- * hover, which lists their titles. */
+/* The verified fixes of one diagnostic, as code actions. */
 size_t ilsp_borrow_fix_actions(const Iron_Diagnostic *diag, struct IronLsp_Document *doc,
                                Iron_Arena *arena, IronLsp_CodeAction *out_arr, size_t out_cap) {
     if (!diag || !doc || !arena || !out_arr || out_cap == 0 || diag->span.line == 0) return 0;
@@ -91,10 +94,17 @@ size_t ilsp_borrow_fix_actions(const Iron_Diagnostic *diag, struct IronLsp_Docum
         }
         IronLsp_CodeAction *a = &out_arr[n++];
         memset(a, 0, sizeof(*a));
-        a->title = iron_arena_strdup(arena, f->title, strlen(f->title));
+        const char *label = f->behaviour ? f->behaviour : IRON_FIX_CHANGES_ORDER;
+        bool keeps = strcmp(label, IRON_FIX_KEEPS_BEHAVIOUR) == 0;
+        size_t tl = strlen(f->title) + strlen(label) + (f->order ? strlen(f->order) : 0) + 8;
+        char *title = (char *)iron_arena_alloc(arena, tl, 1);
+        if (!title) title = (char *)f->title;
+        else if (f->order) snprintf(title, tl, "%s [%s: %s]", f->title, label, f->order);
+        else snprintf(title, tl, "%s [%s]", f->title, label);
+        a->title = title == f->title ? iron_arena_strdup(arena, f->title, strlen(f->title)) : title;
         a->kind = "quickfix";
         a->originating_diag = diag;
-        a->is_preferred = i == 0 && strcmp(f->kind, "vouch") != 0;
+        a->is_preferred = i == 0 && keeps;
         a->edit_text_edits = edits;
         a->edit_text_edits_n = (size_t)f->edit_count;
     }
