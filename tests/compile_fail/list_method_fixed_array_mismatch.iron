@@ -1,0 +1,6 @@
+-- Fixed arrays, bounded vectors and shared lists check the argument the
+-- same way (#1192).
+func main() {
+    val xs: [Int; 2] = [1, 2]
+    xs.forEach(func(x: String) { println(x) })
+}

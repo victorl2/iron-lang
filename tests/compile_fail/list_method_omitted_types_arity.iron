@@ -1,0 +1,7 @@
+-- A lambda that leaves out its types still has to take as many
+-- parameters as the function type (#1192).
+func main() {
+    val xs = [1, 2]
+    val ys = xs.filter(func(a, b) { return true })
+    println("{ys.len()}")
+}

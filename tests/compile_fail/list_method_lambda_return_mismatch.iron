@@ -1,0 +1,6 @@
+-- filter's function returns Bool (#1192).
+func main() {
+    val xs = [1, 2]
+    val zs = xs.filter(func(x: Int) -> Int { return x })
+    println("{zs.len()}")
+}

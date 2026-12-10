@@ -5784,9 +5784,16 @@ is an index out of bounds panic, like `xs[i]`. `contains` compares with
 ("index out of bounds"), naming the Iron line of the call; this holds for
 every element type, lists of interface values included.
 
-The lambdas passed to `map`, `filter`, `reduce` and `forEach` must write
-their parameter types. `map` cannot produce tuples (a list cannot hold
-them, E0202). A chain of these calls may be fused into one loop (section
+The arguments of `map`, `filter`, `reduce` and `forEach` are checked
+against these signatures like the arguments of any call, with `T` the
+list's element type (`E0217`): a function passed to `map` on an `[Int]`
+takes an `Int`, not a `String`, an `Int8` or an `Int?`, and one passed to
+`forEach` returns nothing. A lambda may leave out the types the signature
+gives it (section 3.7). `reduce`'s `U` is the accumulator type the
+function writes, or the init's type when the function leaves it out; an
+integer literal init takes the written type
+(`reduce(0, func(acc: Int64, x: Int) -> Int64 { ... })`). `map` cannot
+produce tuples (a list cannot hold them, E0202). A chain of these calls may be fused into one loop (section
 9.3.2); that never changes what the program does.
 
 ```iron

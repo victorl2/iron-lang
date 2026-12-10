@@ -3445,28 +3445,60 @@ static Iron_Type *array_ext_sig_type(TypeCtx *ctx, Iron_Node *ann, Iron_MethodDe
     return t;
 }
 
-/* A lambda that leaves out its types, passed to a list method
- * (`xs.filter(func(x) { return x > 1 })`), takes them from the method's
- * parameter: T is the list's element type, a method type parameter is
- * what the other arguments bind (`reduce(0, ...)`). A return type only the
- * lambda could decide (map's U) has to be written. */
-static void check_array_ext_lambda_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
-                                        Iron_MethodDecl *ext, Iron_Type *elem, int self_off) {
+/* A list method's parameter type for the call on a list of `elem`:
+ * array_ext_sig_type, and a function type built from those
+ * (`func(U, T) -> U`). NULL when a part is not known. */
+static Iron_Type *array_ext_param_type(TypeCtx *ctx, Iron_Node *ann, Iron_MethodDecl *ext,
+                                       Iron_Type *elem, Iron_Type **bind) {
+    if (!ann || ann->kind != IRON_NODE_TYPE_ANNOTATION) return NULL;
+    Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)ann;
+    if (!ta->is_func) return array_ext_sig_type(ctx, ann, ext, elem, bind);
+    Iron_Type **pts = NULL;
+    if (ta->func_param_count > 0) {
+        pts = (Iron_Type **)iron_arena_alloc(ctx->arena,
+            (size_t)ta->func_param_count * sizeof(Iron_Type *), _Alignof(Iron_Type *));
+        if (!pts) iron_oom_abort("typecheck.c:array_ext_param_type");
+        for (int p = 0; p < ta->func_param_count; p++) {
+            pts[p] = array_ext_sig_type(ctx, ta->func_params[p], ext, elem, bind);
+            if (!pts[p]) return NULL;
+        }
+    }
+    Iron_Type *ret = NULL;
+    if (ta->func_return) {
+        ret = array_ext_sig_type(ctx, ta->func_return, ext, elem, bind);
+        if (!ret) return NULL;
+        if (ret->kind == IRON_TYPE_VOID) ret = NULL;
+    }
+    return iron_type_make_func(ctx->arena, pts, ta->func_param_count, ret);
+}
+
+/* The arguments of a list method (`map`, `filter`, `reduce`, `forEach`)
+ * against its declaration, as for any call: T is the list's element type,
+ * a method type parameter is what the arguments bind, in order (`reduce`'s
+ * init binds U; `map`'s U comes from the function passed). A lambda that
+ * leaves out its types (`xs.filter(func(x) { return x > 1 })`) takes them
+ * from the parameter first. A return type only the lambda could decide
+ * (map's U) has to be written. */
+static void check_array_ext_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
+                                 Iron_MethodDecl *ext, Iron_Type *elem, int self_off,
+                                 Iron_Type **bind) {
     int ngp = ext->generic_param_count;
     if (ngp > 16) return;
-    bool any = false;
-    for (int i = 0; i < mc->arg_count; i++)
-        if (lambda_omits_types(mc->args[i]) && !((Iron_ExprNode *)mc->args[i])->resolved_type)
-            any = true;
-    if (!any) return;
-    Iron_Type *bind[16] = {0};
-    for (int i = 0; i < mc->arg_count; i++) {
-        if (i + self_off >= ext->param_count || !ext->params[i + self_off]) continue;
-        Iron_Node *ann = ((Iron_Param *)ext->params[i + self_off])->type_ann;
-        if (lambda_omits_types(mc->args[i]))
-            unify_lambda_written_types(ctx, ann, mc->args[i], ext->generic_params, ngp, bind);
-        else
-            unify_generic(ann, check_expr(ctx, mc->args[i]), ext->generic_params, ngp, bind);
+    /* The function argument binds first: its types are written, while
+     * reduce's init may be a literal that takes the accumulator's type
+     * (`reduce(0, func(a: Int64, x: Int) -> Int64 { ... })`). */
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < mc->arg_count; i++) {
+            if (i + self_off >= ext->param_count || !ext->params[i + self_off]) continue;
+            Iron_Node *ann = ((Iron_Param *)ext->params[i + self_off])->type_ann;
+            bool fn = ann && ann->kind == IRON_NODE_TYPE_ANNOTATION &&
+                      ((Iron_TypeAnnotation *)ann)->is_func;
+            if (fn != (pass == 0)) continue;
+            if (lambda_omits_types(mc->args[i]))
+                unify_lambda_written_types(ctx, ann, mc->args[i], ext->generic_params, ngp, bind);
+            else
+                unify_generic(ann, check_expr(ctx, mc->args[i]), ext->generic_params, ngp, bind);
+        }
     }
     for (int i = 0; i < mc->arg_count; i++) {
         Iron_Node *arg = mc->args[i];
@@ -3501,6 +3533,35 @@ static void check_array_ext_lambda_args(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         ctx->lambda_expected_type = iron_type_make_func(ctx->arena, pts, le->param_count, ret);
         check_expr(ctx, arg);
     }
+    /* Each argument against its parameter: a lambda that writes its types
+     * (`xs.map(func(x: String) -> String { ... })` on an [Int]), a function
+     * value and reduce's init were accepted whatever their type. */
+    for (int i = 0; i < mc->arg_count; i++) {
+        Iron_Node *arg = mc->args[i];
+        if (!arg || i + self_off >= ext->param_count || !ext->params[i + self_off]) continue;
+        Iron_Node *ann = ((Iron_Param *)ext->params[i + self_off])->type_ann;
+        Iron_Type *pt = array_ext_param_type(ctx, ann, ext, elem, bind);
+        Iron_Type *at = ((Iron_ExprNode *)arg)->resolved_type;
+        if (!at) at = check_expr(ctx, arg);
+        if (!pt || !at || pt->kind == IRON_TYPE_ERROR || at->kind == IRON_TYPE_ERROR ||
+            type_mentions_generic(pt))
+            continue;
+        if (is_int_literal_narrowing(pt, at, arg)) {
+            ((Iron_IntLit *)arg)->resolved_type = pt;
+            continue;
+        }
+        if (literal_range_error(ctx, pt, at, arg)) continue;
+        if (!types_assignable(pt, at)) {
+            char msg[256];
+            snprintf(msg, sizeof(msg),
+                     "argument %d of '%s' type mismatch: expected '%s', got '%s'", i + 1,
+                     mc->method ? mc->method : "?",
+                     iron_type_to_string(pt, ctx->arena),
+                     iron_type_to_string(at, ctx->arena));
+            emit_error(ctx, IRON_ERR_ARG_TYPE, arg->span, msg,
+                       conversion_hint(ctx, pt, at));
+        }
+    }
 }
 
 /* Resolve the return type of a method call on an array by searching for a
@@ -3523,6 +3584,7 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
 
         /* Found matching extension method. Its argument count: `xs.sum(1.5)`
          * was accepted and failed in the C compiler. */
+        Iron_Type *bind[16] = {0};
         {
             int self_off = (ext->param_count > 0 && ext->params[0] &&
                             ext->params[0]->kind == IRON_NODE_PARAM &&
@@ -3536,7 +3598,7 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
                 emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
                 return iron_type_make_primitive(IRON_TYPE_ERROR);
             }
-            check_array_ext_lambda_args(ctx, mc, ext, elem_type, self_off);
+            check_array_ext_args(ctx, mc, ext, elem_type, self_off, bind);
         }
         /* Resolve return type. */
 
@@ -3596,9 +3658,16 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
                 /* T -> element type (sum) */
                 return elem_type ? elem_type : iron_type_make_primitive(IRON_TYPE_INT);
             } else {
-                /* U -> infer from init arg (reduce) or lambda return */
+                /* U -> what the arguments bound (reduce), else the init's type */
                 Iron_Type *inferred_u = NULL;
-                if (mc->arg_count > 0) {
+                for (int g = 0; g < ext->generic_param_count && g < 16; g++) {
+                    Iron_Ident *gp = (Iron_Ident *)ext->generic_params[g];
+                    if (gp && gp->name && strcmp(gp->name, ret_ann->name) == 0)
+                        inferred_u = bind[g];
+                }
+                if (inferred_u && ret_ann->is_nullable && inferred_u->kind != IRON_TYPE_NULLABLE)
+                    inferred_u = iron_type_make_nullable(ctx->arena, inferred_u);
+                if (!inferred_u && mc->arg_count > 0) {
                     inferred_u = check_expr(ctx, mc->args[0]);
                 }
                 return inferred_u ? inferred_u : iron_type_make_primitive(IRON_TYPE_VOID);

@@ -1,0 +1,8 @@
+-- A lambda that writes its parameter type is checked against the list's
+-- element type (#1192): this one used to receive the Int elements as
+-- Strings.
+func main() {
+    val xs = [1, 2]
+    val ys = xs.map(func(x: String) -> String { return x + "!" })
+    println("{ys[0]}")
+}

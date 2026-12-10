@@ -645,7 +645,9 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
                 const char *ps = type_spelling(t->func.param_types[i], a, abi);
                 pos = iron_sat_appendf(buf, pos, sizeof(buf), "%s", ps);
             }
-            const char *rs = type_spelling(t->func.return_type, a, abi);
+            /* A lambda without a return type has none recorded. */
+            const char *rs = t->func.return_type
+                ? type_spelling(t->func.return_type, a, abi) : "Void";
             pos = iron_sat_appendf(buf, pos, sizeof(buf), ") -> %s", rs);
             size_t len = (size_t)pos + 1;
             char *out = (char *)iron_arena_alloc(a, len, 1);

@@ -1,0 +1,95 @@
+-- The arguments of the list methods `map`, `filter`, `reduce` and `forEach`
+-- are checked against their declarations (#1192): T is the list's element
+-- type, `reduce`'s U what the function and the init bind. Every form here
+-- fits: lambdas that write all their types, some or none, named functions,
+-- function values, a `reduce` whose accumulator type differs from the
+-- element type (an integer literal init takes it), nullable elements, an
+-- interface element type, and fixed arrays, bounded vectors, shared lists
+-- and chained calls.
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+object Rect impl Shape {
+    val w: Int
+    val h: Int
+    readonly func area() -> Int { return self.w * self.h }
+}
+object P {
+    val x: Int
+    val name: String
+}
+
+func twice(x: Int) -> Int { return x * 2 }
+func is_odd(x: Int) -> Bool { return x % 2 == 1 }
+func add(a: Int, x: Int) -> Int { return a + x }
+func show(x: Int) { print("<{x}>") }
+
+func main() {
+    val xs = [1, 2, 3, 4]
+
+    -- written types
+    val labels = xs.map(func(x: Int) -> String { return "n{x}" })
+    val evens = xs.filter(func(x: Int) -> Bool { return x % 2 == 0 })
+    val total = xs.reduce(0, func(acc: Int, x: Int) -> Int { return acc + x })
+    xs.forEach(func(x: Int) { print("{x},") })
+    println("")
+    println("{labels[3]} {evens.len()} {total}")
+
+    -- some types written, some taken from the parameter
+    val halves = xs.map(func(x: Int) -> Float { return Float(x) / 2.0 })
+    val big = xs.filter(func(x: Int) { return x > 2 })
+    val joined = xs.reduce("", func(acc, x: Int) -> String { return acc + "{x}" })
+    println("{halves[0]} {big.len()} {joined}")
+
+    -- named functions and function values
+    val doubled = xs.map(twice)
+    val odd = xs.filter(is_odd)
+    val sum2 = xs.reduce(0, add)
+    xs.forEach(show)
+    println("")
+    val f: func(Int) -> Bool = func(x: Int) -> Bool { return x < 3 }
+    val small = xs.filter(f)
+    println("{doubled[3]} {odd.len()} {sum2} {small.len()}")
+
+    -- an accumulator of another type; an integer literal init takes it
+    val wide = xs.reduce(0, func(acc: Int64, x: Int) -> Int64 { return acc + Int64(x) })
+    val prod = xs.reduce(1.0, func(acc: Float, x: Int) -> Float { return acc * Float(x) })
+    val count = xs.reduce(0, func(acc: Int, x: Int) -> Int { return acc + 1 })
+    println("{wide} {prod} {count}")
+
+    -- nullable elements
+    val maybe: [Int?] = [1, null, 3]
+    val present = maybe.filter(func(x: Int?) -> Bool { return x != null })
+    val shown = maybe.map(func(x: Int?) -> String {
+        if x == null {
+            return "-"
+        }
+        return "{x}"
+    })
+    println("{present.len()} {shown[0]}{shown[1]}{shown[2]}")
+
+    -- objects and interface elements
+    val ps = [P(1, "a"), P(2, "b")]
+    val names = ps.map(func(p: P) -> String { return p.name })
+    val shapes: [Shape] = [Sq(2), Rect(2, 3), Sq(1)]
+    val areas = shapes.map(func(s: Shape) -> Int { return s.area() })
+    val large = shapes.filter(func(s: Shape) -> Bool { return s.area() > 3 })
+    val area_sum = shapes.reduce(0, func(acc: Int, s: Shape) -> Int { return acc + s.area() })
+    println("{names[1]} {areas[1]} {large.len()} {area_sum}")
+
+    -- fixed arrays, bounded vectors, shared lists, chained calls
+    val fixed: [Int; 3] = [5, 6, 7]
+    val fixed_up = fixed.map(func(x: Int) -> Int { return x + 1 })
+    var bounded: [Int; <=4] = [1, 2]
+    bounded.push(9)
+    bounded.forEach(func(x: Int) { print("{x};") })
+    println("")
+    val sh = shared [10, 20, 30]
+    val sh_big = sh.filter(func(x: Int) -> Bool { return x > 15 })
+    val chain = xs.map(func(x: Int) -> Int { return x * 3 }).filter(func(x: Int) -> Bool { return x > 3 }).reduce(0, func(a: Int, x: Int) -> Int { return a + x })
+    println("{fixed_up[2]} {sh_big.len()} {chain}")
+}

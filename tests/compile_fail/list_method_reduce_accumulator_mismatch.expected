@@ -1,0 +1,1 @@
+argument 2 of 'reduce' type mismatch: expected 'func(Int, Int) -> Int', got 'func(Int, String) -> Int'
