@@ -65,12 +65,18 @@ fi
 
 run_with_timeout() {
     local seconds=$1 output=$2 binary=$3 rc
-    local command=(sh -c '"$1"; printf "%s\n" "$?" > "$2"' sh "$binary" "$output.exit")
+    # The program's own output goes to $output. The shell's, which reports a
+    # program killed by a signal, goes elsewhere: macOS sh (bash) names the
+    # pid there, which differs between two runs. No core file: an expected
+    # panic aborts, and handing a core to the system's crash collector can
+    # take seconds on a loaded host, enough to hit the deadline.
+    local command=(sh -c 'ulimit -c 0; "$1" >"$3" 2>&1; printf "%s\n" "$?" > "$2"' \
+        sh "$binary" "$output.exit" "$output")
     if [ -n "$WATCHDOG" ]; then
-        "$WATCHDOG" -k 1 "$seconds" "${command[@]}" >"$output" 2>&1
+        "$WATCHDOG" -k 1 "$seconds" "${command[@]}" >"$output.shell" 2>&1
     else
         python3 "$REPO/tests/benchmarks/benchmark_process.py" --timeout "$seconds" \
-            --output "$output" -- "${command[@]}"
+            --output "$output.shell" -- "${command[@]}"
     fi
     rc=$?
     if [ "$rc" -eq 0 ] && [ -s "$output.exit" ]; then
@@ -132,9 +138,11 @@ check_one() {
         echo "KNOWN $rel ($(grep -E "^${rel//./\\.} \|" "$KNOWN" | head -1 | cut -d'|' -f2- | sed 's/^ //'))"
         return 0
     fi
-    echo "DIFF $rel (exit $rc vs $re, $dropped checks dropped)"
-    grep -m3 -E '^elided ' "$dir/e.report" | sed 's/^/    /'
-    diff "$dir/c.out" "$dir/e.out" | head -6 | sed 's/^/    /'
+    # One write: the jobs share results.txt, and another job's line between
+    # these would end the block the summary prints.
+    printf '%s\n' "DIFF $rel (exit $rc vs $re, $dropped checks dropped)
+$( { grep -m3 -E '^elided ' "$dir/e.report"
+     diff "$dir/c.out" "$dir/e.out" | head -6; } | sed 's/^/    /')"
 }
 export -f check_one
 

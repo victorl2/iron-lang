@@ -41,12 +41,18 @@ run_with_timeout() {
     local seconds=$1 output=$2 binary=$3 rc
     # Only a completed program records its own exit status. A program can
     # legitimately return 124, which is also the watchdog's timeout status.
-    local command=(sh -c '"$1"; printf "%s\n" "$?" > "$2"' sh "$binary" "$output.exit")
+    # The program's own output goes to $output. The shell's, which reports a
+    # program killed by a signal, goes elsewhere: macOS sh (bash) names the
+    # pid there, which differs between two runs. No core file: an expected
+    # panic aborts, and handing a core to the system's crash collector can
+    # take seconds on a loaded host, enough to hit the deadline.
+    local command=(sh -c 'ulimit -c 0; "$1" >"$3" 2>&1; printf "%s\n" "$?" > "$2"' \
+        sh "$binary" "$output.exit" "$output")
     if [ -n "$WATCHDOG" ]; then
-        "$WATCHDOG" -k 1 "$seconds" "${command[@]}" >"$output" 2>&1
+        "$WATCHDOG" -k 1 "$seconds" "${command[@]}" >"$output.shell" 2>&1
     else
         python3 "$REPO/tests/benchmarks/benchmark_process.py" --timeout "$seconds" \
-            --output "$output" -- "${command[@]}"
+            --output "$output.shell" -- "${command[@]}"
     fi
     rc=$?
     if [ "$rc" -eq 0 ] && [ -s "$output.exit" ]; then
