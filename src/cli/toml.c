@@ -331,6 +331,8 @@ IronProject *iron_toml_parse(const char *path) {
                     section = 5;
                 } else if (!strcmp(sec_name, "borrow")) {
                     section = 6;
+                } else if (!strcmp(sec_name, "ml")) {
+                    section = 7;
                 } else {
                     /* Unknown section: check if it's a typo of a known one (Levenshtein ≤2). */
                     int best_dist = INT_MAX;
@@ -361,7 +363,7 @@ IronProject *iron_toml_parse(const char *path) {
         char *key = trim(s);
         char *val_str = trim(eq + 1);
 
-        if ((section == 1 || section == 5 || section == 6) && !proj->error) {
+        if ((section == 1 || section == 5 || section == 6 || section == 7) && !proj->error) {
             /* A malformed string in [package] stops iron (proj->error). */
             const char *verr = NULL;
             char *probe = extract_value_err(val_str, &verr);
@@ -475,6 +477,27 @@ IronProject *iron_toml_parse(const char *path) {
             } else if (!proj->error) {
                 char msg[320];
                 snprintf(msg, sizeof(msg), "line %d: unknown [borrow] key '%.200s'", lineno, key);
+                proj->error = strdup(msg);
+            }
+        } else if (section == 7) {
+            /* [ml]: the backend of `import ml` (cli/ml_backend.h). */
+            if (strcmp(key, "backend") == 0) {
+                free(proj->ml_backend);
+                proj->ml_backend = extract_value(val_str);
+                const char *b = proj->ml_backend;
+                bool word = b && *b;
+                for (const char *c = b; word && *c; c++)
+                    word = (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9');
+                if (!word && !proj->error) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "line %d: [ml] backend must be \"cpu\", a CUDA flavor such as \"cu132\", "
+                             "or \"auto\"", lineno);
+                    proj->error = strdup(msg);
+                }
+            } else if (!proj->error) {
+                char msg[320];
+                snprintf(msg, sizeof(msg), "line %d: unknown [ml] key '%.200s'", lineno, key);
                 proj->error = strdup(msg);
             }
         } else if (section == 5) {
@@ -619,6 +642,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->borrow_vouch_reasons);
     free(proj->target_cpu);
     free(proj->simd);
+    free(proj->ml_backend);
     free(proj->legacy_dep_name);
     /* [web] section (Phase 2 — WEB-MANIFEST-01) */
     free(proj->web.title);

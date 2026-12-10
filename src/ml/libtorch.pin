@@ -1,14 +1,16 @@
 # The LibTorch distributions the ml backend package is built against
-# (issue #1100). One line per host and flavor, in Iron's host names:
-#   host  flavor  version  url  sha256
+# (issues #1100, #1168). One line per host and flavor, in Iron's host names:
+#   host  flavor  version  url  sha256  size
 # The flavor is cpu or the CUDA build of the archive (cu132: CUDA 13.2).
-# ironc reads the versions of its host to name and check the packages, and
-# without IRON_ML_BACKEND uses the first flavor here that is installed;
-# build_backend.sh downloads an archive and verifies its checksum.
+# ironc reads the lines of its host to name and check the packages, and
+# downloads the archive from the URL (never re-hosted), checks it against
+# the SHA-256 and unpacks it into the package it installs; the size, in
+# bytes, is what it announces before downloading. Without a selection it
+# takes the first CUDA flavor the NVIDIA driver runs, else cpu.
 # LibTorch 2.7 and later ships only the cxx11 C++ ABI on Linux, so the
 # archive lost the "cxx11-abi" part of its name. 2.15.0 is published for
 # CUDA only as cu132, which runs on drivers of CUDA 13.0 and later (r580+)
 # through CUDA's minor version compatibility.
-linux-x86_64 cpu 2.15.0 https://download.pytorch.org/libtorch/cpu/libtorch-shared-with-deps-2.15.0%2Bcpu.zip f26d7550019005bac238fec4ae316b220b006cfcca29b40d7313c50f26875f60
-linux-x86_64 cu132 2.15.0 https://download.pytorch.org/libtorch/cu132/libtorch-shared-with-deps-2.15.0%2Bcu132.zip 37935f5f267e4dcc8ea388a5cb13d63e3fb8365357e5d8bf22a68d747e0ee50d
-macos-arm64 cpu 2.15.0 https://download.pytorch.org/libtorch/cpu/libtorch-macos-arm64-2.15.0.zip 9fb883c4defb251733a068c6776bc9937e5a20543ed9d5d9c88a395c287a6b70
+linux-x86_64 cpu 2.15.0 https://download.pytorch.org/libtorch/cpu/libtorch-shared-with-deps-2.15.0%2Bcpu.zip f26d7550019005bac238fec4ae316b220b006cfcca29b40d7313c50f26875f60 129389281
+linux-x86_64 cu132 2.15.0 https://download.pytorch.org/libtorch/cu132/libtorch-shared-with-deps-2.15.0%2Bcu132.zip 37935f5f267e4dcc8ea388a5cb13d63e3fb8365357e5d8bf22a68d747e0ee50d 1965377974
+macos-arm64 cpu 2.15.0 https://download.pytorch.org/libtorch/cpu/libtorch-macos-arm64-2.15.0.zip 9fb883c4defb251733a068c6776bc9937e5a20543ed9d5d9c88a395c287a6b70 114005686

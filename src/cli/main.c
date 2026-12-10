@@ -24,6 +24,7 @@
 #include "cli/version.h"
 #include "cli/help_registry.h"
 #include "cli/toolchain.h"
+#include "cli/ml_backend.h"
 #include "comptime/comptime.h"
 #include "diagnostics/diagnostics.h"
 
@@ -143,6 +144,26 @@ static int ironc_main(int argc, char **argv) {
             return 0;
         }
         return iron_toolchain_cmd(argc - 1, argv + 1);
+    }
+
+    /* ml: the backend package of `import ml` (ml_backend.h). */
+    if (strcmp(cmd, "ml") == 0) {
+        if (argv_contains_help(argc, argv, 2)) {
+            iron_help_print_subcommand("ironc", cmd, stdout);
+            return 0;
+        }
+        /* Global settings first: `iron ml install --offline` makes no
+         * sense, but --ml-backend selects what status shows. */
+        int n = 0;
+        for (int i = 0; i < argc; i++) {
+            if (strncmp(argv[i], "--ml-backend=", 13) == 0) iron_ml_backend_set_choice(argv[i] + 13);
+            else argv[n++] = argv[i];
+        }
+        char *lib = iron_build_lib_dir();
+        if (!lib) return 1;
+        int rc = iron_ml_cmd(lib, n - 1, argv + 1);
+        free(lib);
+        return rc;
     }
 
     /*
@@ -301,6 +322,20 @@ static int ironc_main(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--release") == 0) {
             release = true;
+        } else if (strcmp(argv[i], "--offline") == 0) {
+            /* No automatic downloads (toolchain.h). */
+            iron_downloads_set_offline();
+        } else if (strncmp(argv[i], "--ml-backend=", 13) == 0 || strcmp(argv[i], "--ml-backend") == 0) {
+            /* The ml backend flavor or package directory (ml_backend.h). */
+            if (argv[i][12] == '=') {
+                iron_ml_backend_set_choice(argv[i] + 13);
+            } else if (i + 1 < argc) {
+                iron_ml_backend_set_choice(argv[++i]);
+            } else {
+                fprintf(stderr, "error: --ml-backend takes cpu, a CUDA flavor such as cu132, auto, "
+                                "or a package directory\n");
+                return 1;
+            }
         } else if (strcmp(argv[i], "--emit-archive") == 0) {
             emit_archive = true;
         } else if (strcmp(argv[i], "--pkg-name") == 0) {

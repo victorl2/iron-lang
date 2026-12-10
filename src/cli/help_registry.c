@@ -61,6 +61,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "test", "--elide-checks",      NULL, "off",    "Accepted for symmetry: a test build keeps every run-time check" },
     { "test", "--no-elide-checks",   NULL, "off",    "Keep every run-time check (always the case in a test build)" },
     { "test", "--no-c-cache",         NULL, "off",    "Compile the runtime, stdlib and program C again: ignore the C object cache" },
+    { "test", "--ml-backend=FLAVOR",  NULL, "auto",   "The ml backend: cpu, a CUDA flavor (cu132), auto, or a package directory" },
+    { "test", "--offline",            NULL, "off",    "Download nothing on its own (toolchain, runtime bundles, ml backend); fail with the command to run" },
 
     /* ── iron build ─────────────────────────────────────────────────────── */
     { "build", "--target-cpu=CPU", NULL, NULL, "Select the CPU baseline for generated code" },
@@ -87,6 +89,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "build", "--no-elide-checks",   NULL, "off",    "Keep every run-time check, whatever iron.toml says" },
     { "build", "--report-elided",     NULL, "off",    "List the run-time checks dropped, by function and rule" },
     { "build", "--warn-fusion-break",  NULL, "off",    "Show where fusion chains are broken by non-fusible calls" },
+    { "build", "--ml-backend=FLAVOR",  NULL, "auto",   "The ml backend: cpu, a CUDA flavor (cu132), auto, or a package directory" },
+    { "build", "--offline",            NULL, "off",    "Download nothing on its own (toolchain, runtime bundles, ml backend); fail with the command to run" },
     { "build", "--output",             "-o", NULL,     "Output binary path" },
 
     /* ── iron debug ── */
@@ -121,7 +125,13 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "run", "--no-elide-checks",   NULL, "off",    "Keep every run-time check, whatever iron.toml says" },
     { "run", "--report-elided",     NULL, "off",    "List the run-time checks dropped, by function and rule" },
     { "run", "--warn-fusion-break",  NULL, "off",    "Show where fusion chains are broken by non-fusible calls" },
+    { "run", "--ml-backend=FLAVOR",  NULL, "auto",   "The ml backend: cpu, a CUDA flavor (cu132), auto, or a package directory" },
+    { "run", "--offline",            NULL, "off",    "Download nothing on its own (toolchain, runtime bundles, ml backend); fail with the command to run" },
     { "run", "--output",             "-o", NULL,     "Keep the built binary at this path (default: temp file, removed on exit)" },
+
+    /* ── iron ml ────────────────────────────────────────────────────────── */
+    { "ml", "--from-source", NULL, "off", "install: build the bridge with CMake and a C++20 compiler instead of downloading it" },
+    { "ml", "--force",       NULL, "off", "install: reinstall even when the installed package fits" },
 
     /* ── iron fmt ───────────────────────────────────────────────────────── */
     { "fmt", "--check", NULL, "off", "Check formatting without rewriting; exit 1 if the file would change" },
@@ -152,6 +162,7 @@ static const IronSubSummary IRON_SUB_SUMMARIES[] = {
     { "dap",     "Debug adapter (DAP) for editors: VS Code, Neovim, Zed" },
     { "init",    "Scaffold a new package" },
     { "toolchain", "Show, locate, install or check the pinned C toolchain (info, path, install, check)" },
+    { "ml",      "The backend of `import ml`: status, install [cpu|cu132|auto], remove [FLAVOR]" },
 };
 
 static const int IRON_SUB_SUMMARIES_COUNT =

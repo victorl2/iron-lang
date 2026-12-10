@@ -126,7 +126,7 @@ static bool abi_matches(char **message) {
     char buf[300];
     snprintf(buf, sizeof(buf),
              "the ml backend implements bridge ABI %d (operators %s), this program needs %d "
-             "(operators %s): rebuild the backend with lib/ml/build_backend.sh",
+             "(operators %s): reinstall the backend with `iron ml install --force`",
              (int)got, ops, IRON_ML_ABI_VERSION, IRON_ML_OPS_DIGEST);
     size_t n = strlen(buf);
     char *m = (char *)malloc(n + 1);

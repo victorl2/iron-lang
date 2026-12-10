@@ -49,6 +49,12 @@ if [ $GPU = 1 ] && [ -z "${IRON_ML_BACKEND:-}" ]; then
         exit 77
     fi
 fi
+# The suite never installs a backend (#1168): without a package the
+# build says so and the test is skipped. The CPU passes take the cpu
+# package, whatever `auto` would choose on a machine with a GPU.
+IRON_OFFLINE=1
+IRON_ML_BACKEND=${IRON_ML_BACKEND:-cpu}
+export IRON_OFFLINE IRON_ML_BACKEND
 if ! command -v "${CXX:-c++}" >/dev/null 2>&1; then
     echo "parity SKIP: needs a C++ compiler for the native side"
     exit 77

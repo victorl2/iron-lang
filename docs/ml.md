@@ -8,7 +8,7 @@ operators, generated from LibTorch's own schemas, with an inventory of every
 upstream overload (see [Operators](#operators) and the
 [design note](plans/2026-12-08-libtorch-stdlib-design.md)).
 
-<!-- doctest-skip: building needs an ml backend package (LibTorch), see "Installing a backend" -->
+<!-- doctest-skip: building installs the ml backend (LibTorch), see "Installing a backend" -->
 ```iron
 import ml
 
@@ -43,48 +43,103 @@ func main() {
 `iron check`, `iron fmt` and the editor work with `import ml` straight away:
 the module's declarations ship with the compiler. Building or running a
 program that imports `ml` needs a backend package: the C++ bridge compiled
-against a pinned LibTorch, with LibTorch itself. Build one once per machine:
+against a pinned LibTorch, with LibTorch itself. It is installed on first
+use: the first `iron build`, `iron run` or `iron test` of such a program
+downloads it, and later builds use it.
 
-```sh
-sh "$(dirname "$(command -v iron)")/../lib/ml/build_backend.sh"                 # CPU
-sh "$(dirname "$(command -v iron)")/../lib/ml/build_backend.sh" --flavor cu132  # CUDA 13.2
+```
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 3); it is not installed, so it is installed now
+iron: ml backend cpu (auto: no NVIDIA driver found)
+iron: downloading the ml bridge (iron 6.1.0-alpha, linux-x86_64, cpu)
+iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
+iron: unpacking LibTorch 2.15.0 cpu ...
+iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi3 (prebuilt bridge)
 ```
 
-The script downloads the LibTorch archive named in `lib/ml/libtorch.pin`
-(or uses `--archive FILE`), checks its SHA-256, builds the bridge with
-LibTorch's own CMake configuration and installs the package in
-`~/.iron/ml/libtorch-<version>-<flavor>-abi<N>`. It needs CMake and a C++20
-compiler; the CUDA flavor also needs the CUDA toolkit. Python is not used.
+Two downloads make a package, each checked before it is used:
+
+- the bridge, a few megabytes, from the GitHub release of the compiler's
+  own version (`iron-ml-bridge-<version>-<host>-<flavor>-abi<N>.tar.gz`),
+  checked against the `.sha256` published with it;
+- LibTorch, from PyTorch's own URL in `lib/ml/libtorch.pin`, checked
+  against the SHA-256 pinned there. Iron does not redistribute it.
+
+Both are kept in `~/.iron/cache/downloads` (`$IRON_CACHE_DIR/downloads`),
+where an interrupted download is resumed, and unpacked into
+`~/.iron/ml/libtorch-<version>-<flavor>-abi<N>` through a staging directory
+that is renamed into place, so a failed or interrupted install leaves
+nothing half-done. Builds that start at the same time install once: the
+others wait for it. Nothing besides `curl` (or `wget`), `tar` and `unzip`
+(or `bsdtar` or Python) is needed: no CMake, C++ compiler or CUDA toolkit.
 
 | Host | Flavor | LibTorch | Archive |
 | --- | --- | --- | --- |
-| Linux x86-64 | `cpu` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cpu.zip` (C++11 ABI, glibc 2.28) |
-| Linux x86-64 | `cu132` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cu132.zip` (CUDA 13.2) |
-| macOS arm64 | `cpu` | 2.15.0 | `libtorch-macos-arm64-2.15.0.zip` |
+| Linux x86-64 | `cpu` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cpu.zip` (C++11 ABI, glibc 2.28), 129 MB |
+| Linux x86-64 | `cu132` | 2.15.0 | `libtorch-shared-with-deps-2.15.0+cu132.zip` (CUDA 13.2), 2.0 GB |
+| macOS arm64 | `cpu` | 2.15.0 | `libtorch-macos-arm64-2.15.0.zip` (macOS 14 or later), 114 MB |
 
-Without a package, `iron build` and `iron run` stop before compiling:
+### Choosing the flavor
+
+The first of these that is set chooses the package:
+
+1. `--ml-backend=<flavor>` on `iron build`, `iron run` or `iron test`;
+2. the `IRON_ML_BACKEND` environment variable;
+3. `backend` in the `[ml]` table of `iron.toml`:
+
+   ```toml
+   [ml]
+   backend = "cu132"
+   ```
+
+4. otherwise `auto`.
+
+A flavor is `cpu`, a CUDA flavor pinned for the host (`cu132`), or `auto`:
+the CUDA flavor when an NVIDIA driver new enough for it is installed (CUDA
+13.0 or later for `cu132`, which is driver 580 or later; the driver is asked
+through `libcuda`, so no CUDA toolkit is needed), else `cpu`. The first
+install says which flavor was chosen and why, and `iron ml status` says it
+any time. `--ml-backend` and `IRON_ML_BACKEND` also take a path (anything
+containing `/`): a package directory used as it is and never installed into
+(a mismatched LibTorch version there is only a warning).
+
+The compiler checks the package's `manifest.txt` before every build: the
+bridge ABI, the operator table digest, the host, the flavor and the
+LibTorch version must be this compiler's. A package that does not fit, for
+example one left by an older compiler, is reinstalled. The manifest also
+records the CUDA version the package was built for, the CUDA toolkit used,
+the target triple, the C++ standard library ABI, the compiler, the library
+paths and where the bridge came from.
+
+### Commands and offline use
+
+```sh
+iron ml status                  # the selected flavor and why, the installed packages
+iron ml install                 # install the selected flavor now
+iron ml install cu132           # install a given flavor (or auto)
+iron ml install --force         # reinstall
+iron ml remove cu132            # remove a package and its cached downloads
+iron ml remove                  # remove every package in ~/.iron/ml
+```
+
+`--offline` (on `iron build`, `iron run` and `iron test`) or
+`IRON_OFFLINE=1` turns automatic downloads off, for the C toolchain and
+runtime bundles as well. A missing package is then an error that names the
+command to run:
 
 ```
-error: `import ml` needs the ml backend package (LibTorch 2.15.0, bridge ABI 3, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi3
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 3, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi3; downloads are off (--offline or IRON_OFFLINE)
+  install it with: iron ml install cpu
 ```
 
-followed by the command that builds one.
+### Development builds
 
-### Choosing a package
-
-`IRON_ML_BACKEND` selects the package:
-
-- unset: the first installed flavor, in the order of `libtorch.pin` (`cpu`
-  first);
-- a flavor name such as `cu132`: that flavor's package in `~/.iron/ml`;
-- a path (anything containing `/`): that package directory.
-
-The compiler checks the package's `manifest.txt` against the compiler: the
-bridge ABI and host must match, and the LibTorch version must be the pinned
-one (a mismatch is only a warning for an explicit directory). The manifest
-also records the flavor, the CUDA version the package was built for, the
-CUDA toolkit used, the target triple, the C++ standard library ABI, the
-compiler and the library paths.
+A compiler built from a checkout has no published bridge of its own
+version, or one built from other operator tables. Its first ml build then
+says so and builds the bridge from source against the downloaded LibTorch
+archive, which takes a few minutes and needs CMake 3.18 or later and a C++20
+compiler (and the CUDA toolkit for a CUDA flavor). `iron ml install
+--from-source` does the same on request. See
+[Building the bridge](#building-the-bridge) below.
 
 ### Where the program finds LibTorch
 
@@ -333,13 +388,41 @@ empty on failure. `src/stdlib/iron_ml.c` adapts the ABI to Iron's runtime
 types and checks the bridge's ABI version and operator digest before the
 first tensor is made.
 
+## Building the bridge
+
+For contributors: `src/ml/build_backend.sh` is what `iron ml install
+--from-source` runs (installed as `lib/ml/build_backend.sh`). It builds the
+bridge (`src/ml/bridge`) with LibTorch's own CMake configuration against
+the pinned archive and installs a package, by default in `~/.iron/ml`:
+
+```sh
+sh src/ml/build_backend.sh --flavor cpu --archive libtorch-shared-with-deps-2.15.0+cpu.zip --prefix DIR
+```
+
+Without `--archive` it downloads the archive itself. The release workflow
+builds the published bridges with `scripts/ml/release_bridge.sh`: the
+same build, in the `manylinux_2_28` image on Linux (glibc 2.28), with the
+CUDA toolkit components LibTorch's configuration needs installed there for
+`cu132`, packed without LibTorch. `IRON_ML_URL` replaces the base URL the
+compiler downloads bridges from, for testing with a local mirror
+(`file:///.../`).
+
 ## Tests
 
 `tests/integration/ml` holds the acceptance programs, run by ctest with the
 label `ml`:
 
 - `test_ml_check_without_backend`: `iron check` of every program and of a
-  project with no package, and the diagnostic of `iron build`;
+  project with no package, and the diagnostic of `iron build` against a
+  package directory without a package;
+- `test_ml_install`: installing on first use from a local mirror of fake
+  archives (`file://` URLs and a stand-in for the CMake build): the first
+  use installs, the second downloads nothing, a checksum mismatch fails
+  and leaves nothing behind, parallel builds install once, a package of
+  another ABI is reinstalled, offline mode names the command, a missing
+  or mismatched bridge is built from source, `auto` with a stub `libcuda`
+  of a new driver, an old one and none, `[ml] backend`, and `iron ml
+  status`, `install` and `remove`;
 - `test_ml_backend`: each program built, copied to another directory, run
   from `/` and compared with its `.out`; `iron run`; a two-file project.
   `element_types.iron` covers the element types, host views outliving their
@@ -381,6 +464,8 @@ the error kind and message must agree. A verdict per
 case is written to `$IRON_ML_PARITY_EVIDENCE.<device>.txt`, and each covered overload is
 `verified` in the inventory, with its case names.
 
-The backend tests exit as skipped without a package, and the GPU tests
-without a CUDA package or a visible device, so the ordinary suite needs
-neither LibTorch nor a GPU.
+The backend tests run offline: they never install a package, exit as
+skipped without one, and the GPU tests without a CUDA package or a visible
+device, so the ordinary suite needs neither LibTorch nor a GPU. The `ml`
+workflow installs the CPU package through the first-use path, building
+the bridge of the tree under test from a cached archive.

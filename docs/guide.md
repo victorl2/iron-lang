@@ -95,7 +95,9 @@ An optional `[fmt]` table configures the formatter (`indent_width`,
 default 4, `line_width`, `use_tabs`), and a `[web]` table configures the
 web target
 (see the manual's [web target section](language_definition.md#105-the-web-target)).
-There is no dependency table.
+An `[ml]` table chooses the backend of programs that import `ml`
+(`backend = "cpu"`, `"cu132"` or `"auto"`, the default; see
+[ml](ml.md#choosing-the-flavor)). There is no dependency table.
 
 ## Commands
 
@@ -123,7 +125,11 @@ without an SDK: the program is linked against a
 precompiled runtime bundle that `ironc` downloads once per compiler
 version into `~/.iron/rt/` (see the manual's
 [backend section](language_definition.md#106-the-backend)). Apart from
-that first download `iron build` never touches the network.
+that first download, and the backend of a program that imports `ml`
+(installed by its first build, see [ml](ml.md#installing-a-backend)),
+`iron build` never touches the network; `--offline` (or `IRON_OFFLINE=1`)
+turns these downloads off and names the command that installs what is
+missing.
 
 ### Debugging
 
@@ -410,6 +416,15 @@ program, run as a whole: it passes when it exits with status 0.
 `ironc build --test` builds the test program itself (`--iron-list` prints
 the test names, `--iron-test <n>` runs one).
 
+### iron ml
+
+Manages the backend package of programs that import `ml`, which their
+first build installs on its own: `iron ml status` shows the flavor
+selected and why, and the installed packages; `iron ml install
+[cpu|cu132|auto]` installs one now (`--force` reinstalls, `--from-source`
+builds the bridge with CMake and a C++ compiler); `iron ml remove
+[FLAVOR]` removes packages and their cached downloads. See [ml](ml.md).
+
 ### iron fmt
 
 ```sh
@@ -539,7 +554,9 @@ arbitrary vendored C library.
 | `FORCE_COLOR` | Force colored output when not writing to a terminal |
 | `IRON_TOOLCHAIN` | Use the C toolchain bundle at this path (developer override) |
 | `IRON_LIB_DIR` | Use the standard library at this path (developer override) |
-| `IRON_CACHE_DIR` | Keep the C object cache under this directory instead of `~/.iron/cache` |
+| `IRON_CACHE_DIR` | Keep the C object cache and downloaded archives under this directory instead of `~/.iron/cache` |
+| `IRON_OFFLINE` | `1` downloads nothing on its own (same as `--offline`): a missing toolchain, runtime bundle or ml backend is an error naming the install command |
+| `IRON_ML_BACKEND` | The ml backend: `cpu`, `cu132`, `auto` or a package directory (see [ml](ml.md#choosing-the-flavor)) |
 | `IRON_NO_C_CACHE` | `1` compiles the runtime and program C on every build (same as `--no-c-cache`) |
 
 ## Errors

@@ -12,6 +12,10 @@ on:
       tag:
         description: 'Release tag (e.g. v0.0.2-alpha)'
         required: true
+      dry_run:
+        description: 'Build and smoke-test everything, publish nothing (no assets, no release, no pages)'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -228,7 +232,7 @@ jobs:
       # upload the ironls tarball + .sha256 directly (no signing flow
       # on Linux in v1).
       - name: Upload release asset (Linux — iron bundle + ironls signed/unsigned)
-        if: github.event_name != 'pull_request' && runner.os == 'Linux'
+        if: github.event_name != 'pull_request' && !inputs.dry_run && runner.os == 'Linux'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -242,7 +246,7 @@ jobs:
       # (iron + ironc + stdlib/runtime sources). The ironls tarball +
       # .sha256 are handed off to the signing job below.
       - name: Upload release asset (macOS — iron bundle only; ironls deferred to signing job)
-        if: github.event_name != 'pull_request' && runner.os == 'macOS'
+        if: github.event_name != 'pull_request' && !inputs.dry_run && runner.os == 'macOS'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -342,7 +346,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(./build/ironc.exe --version | tr -d '\r' | sed -n '1s/^ironc \([^ ]*\).*/\1/p')
-          if [ "${{ github.event_name }}" != "pull_request" ] && [ "v${VERSION}" != "${RELEASE_TAG}" ]; then
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ inputs.dry_run }}" != true ] && [ "v${VERSION}" != "${RELEASE_TAG}" ]; then
             echo "release tag ${RELEASE_TAG} does not match the compiler version ${VERSION}" >&2
             exit 1
           fi
@@ -392,7 +396,7 @@ jobs:
           Get-Item $archive | Format-List Name, Length
 
       - name: Upload release asset (Windows)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && !inputs.dry_run
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -464,7 +468,7 @@ jobs:
           # what ironc asks the release for; a release tag that disagrees
           # with the stamped version would publish a bundle nobody downloads.
           VERSION=$(./build/ironc --version | sed -n '1s/^ironc \([^ ]*\).*/\1/p')
-          if [ "${{ github.event_name }}" != "pull_request" ] && [ "v${VERSION}" != "${RELEASE_TAG}" ]; then
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ inputs.dry_run }}" != true ] && [ "v${VERSION}" != "${RELEASE_TAG}" ]; then
             echo "release tag ${RELEASE_TAG} does not match the compiler version ${VERSION}" >&2
             exit 1
           fi
@@ -505,13 +509,147 @@ jobs:
         run: IRON_RT_DIR="$PWD/rtdir" python3 tests/integration/debug/unix_bundle.py ./build/ironc
 
       - name: Upload release asset (runtime bundle)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && !inputs.dry_run
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           files: |
             ${{ env.RT_ARCHIVE }}
             ${{ env.RT_ARCHIVE }}.sha256
+
+  # The ml backend's bridges (issue 1168). For each host and flavor of
+  # src/ml/libtorch.pin, the bridge built against the pinned LibTorch and
+  # published as iron-ml-bridge-<version>-<host>-<flavor>-abi<N>.tar.gz
+  # with a .sha256. ironc downloads the one of its own version on the
+  # first build that imports ml, and LibTorch itself from PyTorch's URL in
+  # the pin (never re-hosted: the CUDA archive is over the asset size
+  # limit). Linux bridges are built in the manylinux_2_28 image the
+  # toolchain bundles use (glibc 2.28, like LibTorch); for the CUDA flavor
+  # scripts/ml/release_bridge.sh installs the CUDA toolkit components
+  # LibTorch's CMake configuration needs from NVIDIA's repository inside
+  # that image, so hosted runners do it in minutes and no GPU is needed.
+  # The smoke test installs the bridge the way a user's compiler does, from
+  # a local copy of the assets and the downloaded archive, and builds and
+  # runs a program that imports ml (on the CPU: there is no GPU here).
+  # Releases and dispatches only: pull requests build the bridge from
+  # source in the ml workflow. It does not wait for the compiler's test
+  # job: the bridge is built from the bridge sources alone, and the smoke
+  # test checks it with the compiler of the same commit.
+  ml-bridges:
+    needs: [scope]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.scope.result == 'success' &&
+      !startsWith(github.event.release.tag_name || inputs.tag, 'toolchain-') &&
+      contains(fromJSON(needs.scope.outputs.suites), 'release')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, host: linux-x86_64, flavor: cpu }
+          - { os: ubuntu-24.04, host: linux-x86_64, flavor: cu132 }
+          - { os: macos-26, host: macos-arm64, flavor: cpu }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/toolchain
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          (sudo apt-get update -o Acquire::Retries=3 || true)
+          sudo apt-get install -y cmake ninja-build clang unzip binutils
+          # The CUDA archive is 2 GB and unpacks to 3 GB, twice (the build
+          # and the smoke test); make room.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / "$GITHUB_WORKSPACE"
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja
+
+      - name: Download LibTorch
+        id: pin
+        run: |
+          set -euo pipefail
+          line=$(awk -v h="${{ matrix.host }}" -v f="${{ matrix.flavor }}" '$1 == h && $2 == f' src/ml/libtorch.pin)
+          [ -n "$line" ] || { echo "no ${{ matrix.flavor }} pin for ${{ matrix.host }} in src/ml/libtorch.pin"; exit 1; }
+          url=$(echo "$line" | awk '{print $4}')
+          sha=$(echo "$line" | awk '{print $5}')
+          name=$(basename "$url" | sed 's/%2B/+/g')
+          # Into the download cache ironc uses, where the smoke test's
+          # install finds it already verified.
+          dl="$HOME/.iron/cache/downloads"
+          mkdir -p "$dl"
+          curl -fL --retry 3 -sS -o "$dl/$name" "$url"
+          got=$(shasum -a 256 "$dl/$name" | awk '{print $1}')
+          [ "$got" = "$sha" ] || { echo "$name has SHA-256 $got, the pin is $sha"; exit 1; }
+          echo "archive=$dl/$name" >> "$GITHUB_OUTPUT"
+
+      - name: Build the bridge (Linux, manylinux_2_28)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          image=$(sed -n "s/^${{ matrix.host }} //p" scripts/toolchain/linux-images)
+          archive="${{ steps.pin.outputs.archive }}"
+          docker run --rm -e JOBS=4 -v "$PWD:/w" -v "$(dirname "$archive"):/dl:ro" -w /w "$image" \
+            bash scripts/ml/release_bridge.sh "${{ matrix.flavor }}" "/dl/$(basename "$archive")" /w/dist
+          sudo chown -R "$(id -u):$(id -g)" dist
+          # Nothing newer than glibc 2.28, the floor of LibTorch and of the
+          # toolchain bundles.
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
+          need=$(readelf -V "$RUNNER_TEMP"/iron-ml-bridge-*/lib/*.so | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n 1)
+          echo "the bridge needs glibc $need"
+          [ "$(printf '%s\n2.28\n' "$need" | sort -V | tail -n 1)" = 2.28 ]
+
+      - name: Build the bridge (macOS)
+        if: runner.os == 'macOS'
+        run: JOBS=3 bash scripts/ml/release_bridge.sh "${{ matrix.flavor }}" "${{ steps.pin.outputs.archive }}" dist
+
+      - name: Build ironc
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -G Ninja
+          cmake --build build --target iron ironc
+
+      - name: Smoke-test the bridge as ironc installs it
+        run: |
+          set -euo pipefail
+          # The bridge is named after the compiler's own version, which is
+          # what ironc asks the release for.
+          VERSION=$(./build/ironc --version | sed -n '1s/^ironc \([^ ]*\).*/\1/p')
+          if [ "${{ inputs.dry_run }}" != true ] && [ "v${VERSION}" != "${RELEASE_TAG}" ]; then
+            echo "release tag ${RELEASE_TAG} does not match the compiler version ${VERSION}" >&2
+            exit 1
+          fi
+          ls -l dist
+          test -f dist/iron-ml-bridge-"${VERSION}"-${{ matrix.host }}-${{ matrix.flavor }}-abi*.tar.gz
+          export IRON_ML_URL="file://$PWD/dist/"
+          export IRON_ML_BACKEND=${{ matrix.flavor }}
+          ./build/iron build tests/integration/ml/acceptance.iron -o smoke 2>&1 | tee smoke.log
+          grep -q "ml backend ${{ matrix.flavor }} installed in .* (prebuilt bridge)" smoke.log
+          ./build/iron ml status
+          (cd / && "$GITHUB_WORKSPACE/smoke") > smoke.out
+          diff -u tests/integration/ml/acceptance.out smoke.out
+          echo "ml bridge ok: ${{ matrix.host }} ${{ matrix.flavor }}"
+
+      - name: Keep the bridge as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ml-bridge-${{ matrix.host }}-${{ matrix.flavor }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload release asset (ml bridge)
+        if: github.event_name != 'pull_request' && !inputs.dry_run
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: |
+            dist/iron-ml-bridge-*.tar.gz
+            dist/iron-ml-bridge-*.tar.gz.sha256
 
   # Phase 7 Plan 07-06 (HARD-21, CONTEXT D-09): Developer-ID sign +
   # notarize + staple every macOS ironls binary before it reaches a
@@ -536,7 +674,7 @@ jobs:
   # block and referenced indirectly (`${!var}`) inside the script —
   # never interpolated into `run:` scripts directly.
   sign-and-notarize-macos:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.dry_run
     needs: package
     strategy:
       matrix:
@@ -624,7 +762,7 @@ jobs:
             build/ironls-v*-macos-${{ matrix.arch }}.tar.gz.sha256
 
   upload-install-script:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.dry_run
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -647,7 +785,7 @@ jobs:
   # a second download + verify step. Pinned tree-sitter-cli 0.26.3 matches
   # the existing tree-sitter-wasm CI job in ci.yml.
   release-wasm:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.dry_run
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -673,7 +811,7 @@ jobs:
           files: grammars/tree-sitter/iron/iron.wasm
 
   deploy-pages:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.dry_run
     needs: test
     runs-on: ubuntu-latest
     steps:

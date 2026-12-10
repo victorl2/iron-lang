@@ -272,7 +272,7 @@ static int has_iron_file_arg(int argc, char **argv) {
         if (strcmp(argv[i], "--") == 0) break;
         if (strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0 ||
             strcmp(argv[i], "--target") == 0 || strcmp(argv[i], "--target-cpu") == 0 ||
-            strcmp(argv[i], "--simd") == 0) {
+            strcmp(argv[i], "--simd") == 0 || strcmp(argv[i], "--ml-backend") == 0) {
             i++;
             continue;
         }
@@ -396,6 +396,13 @@ int main(int argc, char **argv) {
 
     /* toolchain: ironc owns the lookup; forward as is (including --help). */
     if (strcmp(cmd, "toolchain") == 0) {
+        return forward_to_ironc(argc, argv);
+    }
+
+    /* ml: the backend of `import ml`; ironc owns it. In a package, its
+     * [ml] backend is the selection `iron ml status` shows. */
+    if (strcmp(cmd, "ml") == 0) {
+        iron_project_ml_env();
         return forward_to_ironc(argc, argv);
     }
 

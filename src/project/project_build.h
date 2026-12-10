@@ -18,4 +18,10 @@ int iron_dap(const char *self_path, int argc, char **argv);
  * on this machine and how to install what is missing; 0 when ready. */
 int iron_debug_check(const char *self_path);
 
+/* `[ml] backend` of the iron.toml above the working directory, as
+ * IRON_ML_BACKEND for the ironc processes iron starts, unless the
+ * environment already sets it (an explicit --ml-backend is passed on as
+ * a flag and wins over both). */
+void iron_project_ml_env(void);
+
 #endif /* IRON_PROJECT_BUILD_H */

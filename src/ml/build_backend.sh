@@ -1,18 +1,23 @@
 #!/bin/sh
-# build_backend.sh -- build the ml backend package (issue #1100).
+# build_backend.sh -- build the ml backend package from source (issues
+# #1100, #1168). Users never run this: ironc runs it for
+# `iron ml install --from-source`, and when no prebuilt bridge fits the
+# compiler (a development build); the release workflow runs it to build
+# the bridges it publishes.
 #
-# Downloads the pinned LibTorch CPU distribution for this host (libtorch.pin,
-# checksum verified), builds the bridge (bridge/) against it with upstream's
-# CMake package, and installs a self-contained package:
+# Downloads the pinned LibTorch distribution for this host (libtorch.pin,
+# checksum verified) unless --archive gives it, builds the bridge
+# (bridge/) against it with upstream's CMake package, and installs a
+# self-contained package:
 #
-#   <prefix>/manifest.txt              bridge ABI, LibTorch version, host,
-#                                      triple, C++ ABI, library paths
+#   <prefix>/manifest.txt              bridge ABI, operator digest, LibTorch
+#                                      version, host, triple, C++ ABI,
+#                                      library paths
 #   <prefix>/lib/libiron_ml_bridge.*   the bridge (finds LibTorch relative
 #                                      to itself)
 #   <prefix>/libtorch/                 the LibTorch distribution
 #
-# The default prefix is where ironc looks: ~/.iron/ml/<package>, or
-# $IRON_ML_BACKEND when it names a directory. Python is not needed.
+# The default prefix is ~/.iron/ml/<package>. Python is not needed.
 #
 # Usage: build_backend.sh [--flavor cpu|cu132] [--prefix DIR] [--archive ZIP]
 #                         [--cache DIR] [--jobs N] [--print-prefix]
@@ -40,7 +45,7 @@ while [ $# -gt 0 ]; do
         --cache) cache="$2"; shift 2 ;;
         --jobs) jobs="$2"; shift 2 ;;
         --print-prefix) print_prefix=1; shift ;;
-        -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) echo "build_backend.sh: unknown argument '$1'" >&2; exit 2 ;;
     esac
 done
@@ -51,6 +56,15 @@ case "$(uname -s)-$(uname -m)" in
     *) echo "build_backend.sh: no LibTorch CPU pin for $(uname -s) $(uname -m); the first targets are linux-x86_64 and macos-arm64" >&2
        exit 1 ;;
 esac
+
+missing=""
+command -v cmake >/dev/null 2>&1 || missing="CMake 3.18 or later"
+if [ -n "${CXX:-}" ]; then command -v "$CXX" >/dev/null 2>&1 || missing="${missing:+$missing and }the C++ compiler CXX=$CXX"
+else command -v c++ >/dev/null 2>&1 || missing="${missing:+$missing and }a C++20 compiler (c++)"; fi
+if [ -n "$missing" ]; then
+    echo "build_backend.sh: building the ml bridge from source needs $missing" >&2
+    exit 1
+fi
 
 abi=$(sed -n 's/^#define IRON_ML_ABI_VERSION \([0-9][0-9]*\).*/\1/p' "$stdlib/iron_ml_abi.h")
 pin=$(grep "^$host $flavor " "$here/libtorch.pin" || true)
@@ -64,12 +78,7 @@ sha=$(echo "$pin" | awk '{print $5}')
 package="libtorch-$version-$flavor-abi$abi"
 
 if [ -z "$prefix" ]; then
-    case "${IRON_ML_BACKEND:-}" in */*) env_dir="$IRON_ML_BACKEND" ;; *) env_dir="" ;; esac
-    if [ -n "$env_dir" ]; then
-        prefix="$IRON_ML_BACKEND"
-    else
-        prefix="${HOME:?HOME is not set}/.iron/ml/$package"
-    fi
+    prefix="${HOME:?HOME is not set}/.iron/ml/$package"
 fi
 if [ "$print_prefix" = 1 ]; then
     echo "$prefix"

@@ -86,4 +86,8 @@ typedef struct {
 int iron_build(const char *source_path, const char *output_path,
                IronBuildOpts opts);
 
+/* ironc's lib (installed) or src (development) base directory, which
+ * holds the stdlib and lib/ml; malloc'd, NULL after a diagnostic. */
+char *iron_build_lib_dir(void);
+
 #endif /* IRON_CLI_BUILD_H */

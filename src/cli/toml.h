@@ -45,6 +45,12 @@ typedef struct {
      * absent. ironc reads them again from the file, which it may update. */
     long  borrow_min_verified;
     long  borrow_min_fully_verified;
+    /* [ml].backend: "cpu", a CUDA flavor ("cu132") or "auto", the ml
+     * backend of programs that import ml (cli/ml_backend.h); iron hands it
+     * to ironc as IRON_ML_BACKEND. NULL when absent (auto). ironc checks
+     * the flavor against its pins; a value that is not a flavor name sets
+     * `error`. */
+    char *ml_backend;
     char *target_cpu;   /* [build] settings forwarded to ironc */
     char *simd;
 
