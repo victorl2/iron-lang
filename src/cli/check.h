@@ -10,8 +10,16 @@
  * Returns 0 if no errors, 1 if errors found.
  * strict_v3: when true, enables Phase 88 BREAK rejections (E0260..E0264).
  */
+/* What `check` prints besides the diagnostics. */
+typedef struct {
+    int  report_borrow;   /* --report-borrow: 1 text, 2 json */
+    bool json;            /* --format=json: the diagnostics as JSON on stdout,
+                             with the loan path and the verified fixes of every
+                             borrow-check error (borrow_fix.h) */
+} IronCheckOpts;
+
 int iron_check(const char *source_path, bool verbose, bool strict_v3,
-               int report_borrow,
+               const IronCheckOpts *opts,
                IronBuildTarget target);
 
 #endif /* IRON_CLI_CHECK_H */

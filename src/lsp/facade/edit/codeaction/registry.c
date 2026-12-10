@@ -24,6 +24,12 @@ const IronLsp_QuickfixEntry ilsp_quickfix_table[] = {
     /* 292  */ { IRON_ERR_TYPE_MISMATCH_LITERAL,    ilsp_quickfix_type_mismatch_literal    },
     /* 293  */ { IRON_ERR_MISSING_RETURN,           ilsp_quickfix_missing_return           },
     /* 374  */ { IRON_ERR_BORROW_RAW_MEMORY,        ilsp_quickfix_borrow_raw               },  /* borrow checker, B5 */
+    /* 375  */ { IRON_ERR_BORROW_CONSUMED,          ilsp_quickfix_borrow_verified          },  /* B2: verified fixes */
+    /* 376  */ { IRON_ERR_BORROW_OUTLIVES,          ilsp_quickfix_borrow_verified          },  /* B1 */
+    /* 377  */ { IRON_ERR_BORROW_STRUCTURAL,        ilsp_quickfix_borrow_verified          },  /* B3 */
+    /* 378  */ { IRON_ERR_BORROW_LONG_LIVED,        ilsp_quickfix_borrow_verified          },  /* B4 */
+    /* 379  */ { IRON_ERR_BORROW_NOT_SENDABLE,      ilsp_quickfix_borrow_verified          },  /* B7 */
+    /* 380  */ { IRON_ERR_BORROW_GLOBAL_RACE,       ilsp_quickfix_borrow_verified          },  /* B7 */
     /* 606  */ { IRON_WARN_FORGOTTEN_FREE,          ilsp_quickfix_forgotten_free           },  /* Phase 34 LSP-07 */
     /* 611  */ { IRON_WARN_UNUSED_IMPORT,           ilsp_quickfix_unused_import            },
     /* 612  */ { IRON_WARN_REDUNDANT_CAST,          ilsp_quickfix_redundant_cast           },

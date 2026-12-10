@@ -341,6 +341,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_callorder.c
     src/analyzer/borrow_builtins.c
     src/analyzer/borrow_cache.c
+    src/analyzer/borrow_fix.c
     src/analyzer/unused_var.c
     src/analyzer/effects.c
     src/analyzer/iface_collect.c
@@ -946,6 +947,7 @@ if(IRON_BUILD_LSP)
         src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
         src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
         src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
+        src/lsp/facade/edit/codeaction/quickfix_borrow_verified.c
         # Phase 34 Plan 34-04 (LSP-10): two-action quickfix for code 820
         # (IRON_ERR_READONLY_MEMORY). Both variants is_preferred = false
         # per D-31 semantic ambiguity.
@@ -1743,6 +1745,17 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_audit OK"
         LABELS "borrow"
         TIMEOUT 300
+    )
+    # Verified fixes of borrow-check errors (#1126): every fix offered for
+    # the traps passes once applied; the JSON shape is pinned.
+    add_test(
+        NAME test_borrow_fixes
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_fixes.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_fixes PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_fixes OK"
+        TIMEOUT 600
     )
     # The C object cache (src/cli/cc_cache.h): reuse, keys, invalidation,
     # opting out, an unusable cache directory and parallel cold builds.

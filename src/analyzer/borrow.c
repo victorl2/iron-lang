@@ -154,8 +154,9 @@ static void emit(const Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *di
                  const Iron_BorrowViolation *v) {
     if (fn->enforcement.vouched || fn->enforcement.mode == IRON_BORROW_OFF) return;
     Iron_DiagLevel level = v->code == IRON_WARN_BORROW_EMPTY_LIST ? IRON_DIAG_WARNING : IRON_DIAG_ERROR;
-    iron_diag_emit_labeled(diags, arena, level, v->code, v->span, v->message, v->label,
-                           v->related_span, v->related_label, NULL, v->hint);
+    iron_diag_emit_path(diags, arena, level, v->code, v->span, v->message, v->label,
+                        v->related_span, v->related_label, NULL, v->hint, v->steps,
+                        v->step_count);
 }
 
 static const char *log_str(Iron_Arena *arena, const char *s) {
@@ -178,6 +179,7 @@ static bool log_add(Iron_BorrowLog *log, Iron_Arena *arena, const Iron_BorrowVio
     dst->label = log_str(arena, v->label);
     dst->related_label = log_str(arena, v->related_label);
     dst->hint = log_str(arena, v->hint);
+    /* The steps were built in the arena by the door: they live as long. */
     return true;
 }
 
@@ -205,11 +207,17 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
         Iron_BorrowViolation *found = NULL;
         int count = 0;
         if (iron_borrow_cache_lookup(cache, keys, u, key, fn, arena, &found, &count)) {
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < count; i++) {
+                /* The stored path comes back as noted steps: the door then
+                 * builds the same path it built when the rule ran. */
+                for (int k = 0; k < found[i].step_count; k++)
+                    iron_borrow_note_step(fn, found[i].steps[k].role, found[i].steps[k].span,
+                                          found[i].steps[k].label);
                 iron_borrow_violation_labeled(fn, arena, diags, found[i].code, found[i].span,
                                               found[i].message, found[i].label,
                                               found[i].related_span, found[i].related_label,
                                               found[i].hint);
+            }
             result->loaded++;
             return;
         }
@@ -342,12 +350,94 @@ void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList
     iron_borrow_violation_labeled(fn, arena, diags, code, span, message, NULL, none, NULL, hint);
 }
 
+/* ── The loan path ───────────────────────────────────────────────────────── */
+
+const char *iron_borrow_rule_of_code(int code) {
+    switch (code) {
+        case IRON_ERR_BORROW_RAW_MEMORY:   return "B5";
+        case IRON_ERR_BORROW_CONSUMED:     return "B2";
+        case IRON_ERR_BORROW_OUTLIVES:     return "B1";
+        case IRON_ERR_BORROW_STRUCTURAL:   return "B3";
+        case IRON_ERR_BORROW_LONG_LIVED:   return "B4";
+        case IRON_ERR_BORROW_NOT_SENDABLE:
+        case IRON_ERR_BORROW_GLOBAL_RACE:  return "B7";
+        case IRON_ERR_BORROW_STRICT_CALL:  return "strict";
+        case IRON_WARN_BORROW_EMPTY_LIST:  return "empty";
+        default:                           return NULL;
+    }
+}
+
+void iron_borrow_note_step(Iron_BorrowFunc *fn, const char *role, Iron_Span span,
+                           const char *label) {
+    if (!fn || !role || span.line == 0 || fn->noted_count >= IRON_BORROW_MAX_NOTED) return;
+    Iron_DiagStep *st = &fn->noted[fn->noted_count++];
+    st->role = role;
+    st->span = span;
+    st->label = label;
+}
+
+static int role_rank(const char *role) {
+    static const char *const order[] = { "creation", "origin", "end", "use", "related" };
+    for (int i = 0; i < 5; i++)
+        if (strcmp(role, order[i]) == 0) return i;
+    return 5;
+}
+
+static bool same_span(Iron_Span a, Iron_Span b) {
+    return a.line == b.line && a.col == b.col && a.end_line == b.end_line &&
+           a.end_col == b.end_col;
+}
+
+/* The steps of one violation: what the rule noted, then its own span and
+ * its related span in the role they play for that rule, sorted into path
+ * order. B3's span is the change that ends the loan and its related span
+ * the loop or the call that holds it; for B1 and B2 the span is the use and
+ * the related span what ended the storage or the binding. */
+static void build_steps(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_BorrowViolation *v) {
+    Iron_DiagStep steps[IRON_BORROW_MAX_NOTED + 2];
+    int n = 0;
+    for (int i = 0; i < fn->noted_count; i++) steps[n++] = fn->noted[i];
+    fn->noted_count = 0;
+    const char *own = v->code == IRON_ERR_BORROW_STRUCTURAL ? "end" : "use";
+    const char *rel = v->code == IRON_ERR_BORROW_STRUCTURAL ? "creation"
+                    : (v->code == IRON_ERR_BORROW_CONSUMED || v->code == IRON_ERR_BORROW_OUTLIVES)
+                        ? "end" : "related";
+    bool have_own = false, have_rel = v->related_span.line == 0;
+    for (int i = 0; i < n; i++) {
+        if (same_span(steps[i].span, v->span)) have_own = true;
+        if (!have_rel && same_span(steps[i].span, v->related_span)) have_rel = true;
+    }
+    if (!have_own) steps[n++] = (Iron_DiagStep){ own, v->span, v->label };
+    if (!have_rel) steps[n++] = (Iron_DiagStep){ rel, v->related_span, v->related_label };
+    /* Stable insertion sort: a handful of steps. */
+    for (int i = 1; i < n; i++) {
+        Iron_DiagStep x = steps[i];
+        int j = i - 1;
+        while (j >= 0 && role_rank(steps[j].role) > role_rank(x.role)) {
+            steps[j + 1] = steps[j];
+            j--;
+        }
+        steps[j + 1] = x;
+    }
+    Iron_DiagStep *out = (Iron_DiagStep *)iron_arena_alloc(arena, sizeof(Iron_DiagStep) * (size_t)n,
+                                                           _Alignof(Iron_DiagStep));
+    if (!out) return;
+    for (int i = 0; i < n; i++) {
+        out[i] = steps[i];
+        out[i].label = log_str(arena, steps[i].label);
+    }
+    v->steps = out;
+    v->step_count = n;
+}
+
 void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
                                    int code, Iron_Span span, const char *message,
                                    const char *label, Iron_Span related_span,
                                    const char *related_label, const char *hint) {
-    if (!fn || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
-    Iron_BorrowViolation v = { code, span, message, label, related_span, related_label, hint };
+    if (!fn || fn->stamp == IRON_BORROW_STAMP_FOREIGN) { if (fn) fn->noted_count = 0; return; }
+    Iron_BorrowViolation v = { code, span, message, label, related_span, related_label, hint,
+                               NULL, 0 };
+    build_steps(fn, arena, &v);
     /* Kept for the end of the pass when the pass is running; if it cannot
      * be kept it is reported now, and the function is not cached. */
     bool kept = fn->log && log_add(fn->log, arena, &v);

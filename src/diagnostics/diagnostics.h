@@ -40,6 +40,17 @@ typedef enum {
 
 /* ── Single diagnostic ───────────────────────────────────────────────────── */
 
+/* One step of the path a diagnostic explains, for the borrow checker: where
+ * the loan was created (`creation`), the storage it borrows from
+ * (`origin`), the event that ended that storage (`end`), the later use
+ * (`use`), or another place the message refers to (`related`). Shown in
+ * `iron check --format=json` and by the language server. */
+typedef struct {
+    const char *role;    /* one of the names above, a static string */
+    Iron_Span   span;
+    const char *label;   /* arena-allocated, may be NULL */
+} Iron_DiagStep;
+
 typedef struct {
     Iron_DiagLevel  level;
     int             code;         /* E-code number, e.g. 1 for E0001 */
@@ -54,6 +65,10 @@ typedef struct {
     Iron_Span       related_span;
     const char     *related_label;
     const char     *note;
+    /* The path the diagnostic explains (iron_diag_emit_path), NULL and 0
+     * for any other diagnostic. Arena-allocated, in path order. */
+    const Iron_DiagStep *steps;
+    int                  step_count;
 } Iron_Diagnostic;
 
 /* ── Diagnostic list ─────────────────────────────────────────────────────── */
@@ -89,6 +104,22 @@ void iron_diag_emit_labeled(Iron_DiagList *list,
                             const char    *related_label,
                             const char    *note,
                             const char    *suggestion);
+
+/* iron_diag_emit_labeled with the path it explains (steps are copied into
+ * the arena, step_count may be 0). */
+void iron_diag_emit_path(Iron_DiagList *list,
+                         Iron_Arena    *arena,
+                         Iron_DiagLevel level,
+                         int            code,
+                         Iron_Span      span,
+                         const char    *message,
+                         const char    *label,
+                         Iron_Span      related_span,
+                         const char    *related_label,
+                         const char    *note,
+                         const char    *suggestion,
+                         const Iron_DiagStep *steps,
+                         int            step_count);
 
 /* The whole text of a diagnostic for a client that shows only one message
  * (an editor): the message, then the labels, the note and the help, one per

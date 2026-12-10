@@ -4345,6 +4345,60 @@ stopped this way after its totals. The table is read only when a check
 stops the program, so a run that passes the checks does the same with
 it; a `--release` build never carries it.
 
+#### 6.9.14 Diagnostics for tools: `--format=json`
+
+`iron check --format=json` prints the diagnostics on standard output as one
+JSON document instead of the text form, for editors and coding agents. Each
+diagnostic has its `severity`, its `code`, its `message` and `span`, and the
+`label`, `related` location, `note` and `help` of the text form. A
+borrow-check error also has:
+
+- `rule`, the rule it breaks (`B1` to `B5`, `B7`), and `function`, the
+  function it is in;
+- `path`, the loan path as spans: where the loan was taken (`creation`),
+  the storage it borrows from (`origin`), the event that ended that storage
+  (`end`), and the later use (`use`), as far as they apply. For a list
+  changed while it is iterated (6.9.7) the loan is the loop or the call that
+  holds the list, and the change is the event that ends it;
+- `fixes`, the edits known to make the error go away. Every fix is applied
+  to the file in memory and the whole program is checked again, types
+  included, so the functions whose results depend on the edited one's
+  summary are checked too. A fix is listed only when the error is gone, no
+  other error appears and no function that was verified becomes unverified.
+  The fixes are sorted by `cost`: an edit that copies nothing first, then a
+  copy of one element, then a copy of a list (more when the copy is made in
+  a loop), and marking the function `//iron:noborrow` (the raw memory of
+  6.9.3 only) last. Each fix has a `kind` (`move`, `remove`, `scope`,
+  `copy`, `bind`, `await`, `vouch`), a `title`, an `effect` that says what
+  it changes ("copies `xs` once each time the loop starts"), and its
+  `edits`.
+
+Lines and columns are 1-based and count bytes; the end of a span or an edit
+is exclusive, and an insertion has its end equal to its start. The document
+ends with the error and warning counts and `fixes`, how many candidate
+fixes were tried and how many passed.
+
+```json
+{"severity": "error", "code": "E0376", "rule": "B1", "function": "main",
+ "message": "`late` is used after its arena was restored to `mark`, a save point taken before its storage was allocated",
+ "span": {"file": "main.iron", "line": 14, "col": 24, "end_line": 14, "end_col": 28},
+ "path": [
+   {"role": "creation", "span": {"line": 12, ...}, "label": "`late` takes the borrow here"},
+   {"role": "origin", "span": {"line": 11, ...}, "label": "`mark` is declared here"},
+   {"role": "end", "span": {"line": 13, ...}, "label": "restored to `mark` here"},
+   {"role": "use", "span": {"line": 14, ...}, "label": null}],
+ "fixes": [
+   {"kind": "move", "title": "Move `a.restore(mark)` after line 14", "cost": 0,
+    "effect": "`a.restore(mark)` runs after the use on line 14 instead of before it",
+    "edits": [
+      {"file": "main.iron", "line": 13, "col": 1, "end_line": 14, "end_col": 1, "new_text": ""},
+      {"file": "main.iron", "line": 15, "col": 1, "end_line": 15, "end_col": 1,
+       "new_text": "    a.restore(mark)\n"}]}]}
+```
+
+The language server offers the same fixes as quick fixes on the error,
+the cheapest one preferred.
+
 ## 7. Concurrency
 
 ### 7.1 `spawn` and `await`

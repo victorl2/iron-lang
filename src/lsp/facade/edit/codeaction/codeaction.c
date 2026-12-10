@@ -246,6 +246,8 @@ done:
             dc->label = NULL;         /* nor the labeled form's strings */
             dc->related_label = NULL;
             dc->note = NULL;
+            dc->steps = NULL;         /* the loan path lives in walk_arena */
+            dc->step_count = 0;
             dc->related_span.filename = NULL;
             dc->span.filename = NULL; /* dangling pointers past the free */
             arr[ai].originating_diag = dc;

@@ -104,6 +104,7 @@ typedef struct {
     Iron_LoanEnd why;
     Via          by;
     bool         swapped;   /* REPLACED: an interface value was assigned, not a null */
+    int          col1;      /* the column that ended, plus one; 0 when not known */
 } Dangle;
 
 enum { LAMBDA_INLINE = 1, LAMBDA_AT_CALL };
@@ -1273,6 +1274,33 @@ static void emit(Loans *c, Iron_Span at, const char *msg, const char *caret, Iro
                                   caret, related, label, hint);
 }
 
+/* The loan path of a report on `row`: where the binding that carries the
+ * borrow is declared, and the binding whose storage ended. */
+static void note_path(Loans *c, int row, const Dangle *d) {
+    if (c->infer) return;
+    char buf[200];
+    if (row < c->n) {
+        Iron_FlowBinding b = iron_flow_binding_at(c->table, row);
+        if (b.decl) {
+            snprintf(buf, sizeof(buf), "`%s` takes the borrow here", b.name ? b.name : "?");
+            iron_borrow_note_step(c->fn, "creation", b.decl->span,
+                                  iron_arena_strdup(c->arena, buf, strlen(buf)));
+        }
+    }
+    int col = d->col1 - 1;
+    if (col >= 0 && col < (int)arrlen(c->col_owner)) {
+        int owner = c->col_owner[col];
+        if (owner >= 0 && owner < c->n) {
+            Iron_FlowBinding b = iron_flow_binding_at(c->table, owner);
+            if (b.decl) {
+                snprintf(buf, sizeof(buf), "`%s` is declared here", b.name ? b.name : "?");
+                iron_borrow_note_step(c->fn, "origin", b.decl->span,
+                                      iron_arena_strdup(c->arena, buf, strlen(buf)));
+            }
+        }
+    }
+}
+
 static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_drop) {
     const Dangle *d = &c->dangle[row];
     /* A view that outlives the block of its source is E0369 / E0370. */
@@ -1388,6 +1416,7 @@ static void report_use(Loans *c, void *state, int row, Iron_Span at, bool by_dro
             }
             break;
     }
+    note_path(c, row, d);
     emit(c, at, msg, via_label(c, d->by.callee ? &d->by : &c->via[row]), d->where, label, hint);
 }
 
@@ -1407,6 +1436,11 @@ static void report_return(Loans *c, int origin, Iron_LoanEnd why, Iron_Span wher
         snprintf(msg, sizeof(msg),
                  "the returned value borrows from `%s`, which ends when the function returns", o);
         snprintf(label, sizeof(label), "`%s` is declared here", o);
+        if (!c->infer) {
+            iron_borrow_note_step(c->fn, "origin", iron_flow_binding_at(c->table, origin).decl->span,
+                                  iron_arena_strdup(c->arena, label, strlen(label)));
+            iron_borrow_note_step(c->fn, "end", r->span, "the function returns here");
+        }
         emit(c, r->value ? r->value->span : r->span, msg, via_label(c, &c->via[c->n]),
              iron_flow_binding_at(c->table, origin).decl->span, label,
              "return the value itself instead of something that points to it");
@@ -1436,6 +1470,7 @@ static void end_named_origin(Loans *c, void *state, int col, Iron_Span where, Ir
         c->dangle[row].why = why;
         c->dangle[row].by = c->ending_by;
         c->dangle[row].swapped = c->ending_swapped;
+        c->dangle[row].col1 = col + 1;
     }
 }
 

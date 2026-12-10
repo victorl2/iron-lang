@@ -779,4 +779,33 @@ and, when it is not the default, its summary (`src/lsp/facade/hover.c`, read
 from the analysis through `IronLsp_CompileRequest.borrow_out`), the
 `//iron:` completions include `borrow`, `noborrow` and `summary`, and
 `E0374` has a quick fix that inserts `//iron:noborrow`
-(`quickfix_borrow_raw.c`).
+(`quickfix_borrow_raw.c`). `E0375` to `E0380` offer the verified fixes
+below (`quickfix_borrow_verified.c`).
+
+## The loan path and verified fixes
+
+A violation carries its loan path (`Iron_BorrowViolation.steps`, roles
+`creation`, `origin`, `end`, `use`, `related`). A rule notes the steps it
+knows with `iron_borrow_note_step` before it reports (B1's `note_path`: the
+binding that takes the borrow and the binding whose storage ended); the door
+adds the violation's own span and its related span in the role they play
+for that code (`build_steps` in `borrow.c`). The path is stored with the
+violation in the cache (table format 2), so a replay shows the same path,
+and reaches `Iron_Diagnostic.steps`.
+
+`borrow_fix.c` turns a path into candidate edits (move an ending statement
+after the use or to the end of its block, remove a second `free`, declare
+the origin before the value that borrows it, lift a bare block's locals into
+the enclosing block, declare the origin before the `if` or `in` block it
+ends with, iterate or pass `xs.copy()`, bind a lent element to a local
+first, move an `await` before the code that races with the task, vouch for
+raw memory). It never offers one it has not checked: the edit is applied
+to the file in memory and the program analyzed again through a callback,
+`ironc check`'s (`check.c`, which also rebuilds a packed package source)
+or the language server's (through the facade, CORE-22). The candidate
+passes when the error is gone, no error is new (compared by code and
+message) and no package function went from verified to unverified, which
+covers callers whose results read the edited function's summary.
+`tests/integration/borrow_fixes.py` (`test_borrow_fixes`) applies every fix
+offered for the traps of `tests/compile_fail/borrow`, checks each edited
+program again, and pins the JSON of `tests/integration/borrow_fixes/`.
