@@ -1,0 +1,16 @@
+-- A default body in the constraint does not count for an object that does
+-- not implement the interface (#1212): it must declare the method.
+interface Taker {
+    readonly func take() -> Int
+    readonly func label() -> String {
+        return "taker"
+    }
+}
+object Cup {
+    val n: Int
+    readonly func take() -> Int { return self.n }
+}
+func name[T: Taker](x: T) -> String { return x.label() }
+func main() {
+    println(name(Cup(1)))
+}

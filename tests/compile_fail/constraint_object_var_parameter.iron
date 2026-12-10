@@ -1,0 +1,15 @@
+-- A `var` parameter is part of the signature (#1212).
+interface Filler {
+    func fill(xs: [Int])
+}
+object Pad {
+    val n: Int
+    func fill(var xs: [Int]) { xs.push(self.n) }
+}
+func run[T: Filler](var f: T) {
+    var xs = [1]
+    f.fill(xs)
+}
+func main() {
+    run(Pad(1))
+}

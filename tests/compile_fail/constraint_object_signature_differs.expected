@@ -1,0 +1,1 @@
+type 'Cup' does not satisfy constraint 'Taker': 'Cup.take' does not have the parameters and result of 'Taker.take'

@@ -1,0 +1,14 @@
+-- A static function of the constraint is covered by a static function of
+-- the object (#1212), not by a method of the same name.
+interface Parse {
+    static func parse(text: String) -> Self?
+}
+object Num {
+    val v: Int
+    readonly func parse(text: String) -> Num? { return Num(text.len()) }
+}
+func read[T: Parse](text: String) -> T? { return T.parse(text) }
+func main() {
+    val n = read[Num]("abc")
+    if n != null { println("{n.v}") }
+}
