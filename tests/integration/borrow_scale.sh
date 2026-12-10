@@ -10,6 +10,8 @@ export PATH="$(dirname "${IRON}"):${PATH}"
 WORK="$(mktemp -d -t iron-borrow-scale-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
+# Time limits in milliseconds, scaled for a sanitizer build of the compiler.
+LIMIT_MS=$(( 3000 * ${IRON_TEST_TIME_SCALE:-1} ))
 command -v python3 >/dev/null 2>&1 || { echo "borrow_scale OK (skipped: no python3)"; exit 0; }
 
 package() {   # $1: name; the source on standard input (not through a pipe: it changes directory)
@@ -60,10 +62,10 @@ PY
 package ring < "${WORK}/gen.iron"
 check
 [ "${STATUS}" = 0 ] || { tail -5 out.txt; fail "ring: the check failed"; }
-[ "${MS:-99999}" -lt 3000 ] || fail "ring: a cold check took ${MS} ms"
+[ "${MS:-99999}" -lt "${LIMIT_MS}" ] || fail "ring: a cold check took ${MS} ms"
 check
 [ "${LOADED:-0}" -ge 3000 ] || fail "ring, warm: loaded ${LOADED:-nothing}"
-[ "${MS:-99999}" -lt 3000 ] || fail "ring: a warm check took ${MS} ms"
+[ "${MS:-99999}" -lt "${LIMIT_MS}" ] || fail "ring: a warm check took ${MS} ms"
 # An edit to one member analyzes the ring again.
 sed -i.bak -e 's|^    return 7$|    return 70|' src/main.iron && rm -f src/main.iron.bak
 check
@@ -108,6 +110,6 @@ package nested < "${WORK}/gen.iron"
 check --no-borrow-cache
 grep -q 'E0376' out.txt || { tail -5 out.txt; fail "nested: no E0376"; }
 [ "$(grep -c '^error' out.txt)" = 1 ] || { grep '^error' out.txt; fail "nested: not one error"; }
-[ "${MS:-99999}" -lt 3000 ] || fail "nested: the check took ${MS} ms"
+[ "${MS:-99999}" -lt "${LIMIT_MS}" ] || fail "nested: the check took ${MS} ms"
 
 echo "borrow_scale OK"

@@ -1836,13 +1836,23 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_cache OK"
         TIMEOUT 300
     )
+    # A sanitizer build of the compiler runs several times slower (more on a
+    # small hosted runner), so the borrow tests that time themselves get
+    # proportionally longer limits there. What they check is the same.
+    set(_borrow_time_scale 1)
+    if(IRON_ENABLE_SANITIZERS)
+        set(_borrow_time_scale 4)
+    endif()
+    math(EXPR _borrow_cache_corpus_timeout "600 * ${_borrow_time_scale}")
+    math(EXPR _borrow_scale_timeout "300 * ${_borrow_time_scale}")
+    math(EXPR _borrow_whole_corpus_timeout "900 * ${_borrow_time_scale}")
     add_test(
         NAME test_borrow_cache_corpus
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_cache_corpus.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
     )
     set_tests_properties(test_borrow_cache_corpus PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_cache_corpus OK"
-        TIMEOUT 600
+        TIMEOUT ${_borrow_cache_corpus_timeout}
     )
     # Edits outside a function that change what its check reads.
     add_test(
@@ -1861,7 +1871,8 @@ if(NOT WIN32)
     )
     set_tests_properties(test_borrow_scale PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_scale OK"
-        TIMEOUT 300
+        ENVIRONMENT "IRON_TEST_TIME_SCALE=${_borrow_time_scale}"
+        TIMEOUT ${_borrow_scale_timeout}
     )
     # Strict mode and the fully verified fact (#966).
     add_test(
@@ -2002,7 +2013,7 @@ if(UNIX)
             ${CMAKE_SOURCE_DIR}/tests/integration/borrow_corpora.py
             $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} --cache-parity)
     set_tests_properties(test_borrow_cache_whole_corpus PROPERTIES
-        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 8
+        LABELS "integration;borrow" TIMEOUT ${_borrow_whole_corpus_timeout} PROCESSORS 8
         PASS_REGULAR_EXPRESSION "borrow_cache_parity OK")
 
     add_test(NAME test_local_ci_contract
