@@ -36,7 +36,7 @@ if(NOT WIN32)
     add_test(
         NAME test_opt_parity
         COMMAND ${CMAKE_SOURCE_DIR}/tests/oracles/opt_parity.sh
-                ${CMAKE_BINARY_DIR}/ironc
+                ${IRON_ORACLE_IRONC}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     # Not in the v4-acceptance label: it builds every fixture twice, which
@@ -74,7 +74,7 @@ if(NOT WIN32)
     add_test(
         NAME test_elide_parity
         COMMAND ${CMAKE_SOURCE_DIR}/tests/oracles/elide_parity.sh
-                ${CMAKE_BINARY_DIR}/ironc_elide_measure
+                ${IRON_ORACLE_ELIDE}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_elide_parity PROPERTIES
@@ -139,7 +139,7 @@ if(NOT WIN32)
             add_test(
                 NAME test_leak_check_${_shard}
                 COMMAND ${CMAKE_SOURCE_DIR}/tests/oracles/leak_check.sh
-                        ${CMAKE_BINARY_DIR}/iron ${_leak_sources_${_shard}}
+                        ${IRON_ORACLE_IRON} ${_leak_sources_${_shard}}
                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
             )
             set_tests_properties(test_leak_check_${_shard} PROPERTIES
@@ -188,7 +188,7 @@ if(NOT WIN32)
     add_test(
         NAME test_freestanding
         COMMAND ${CMAKE_SOURCE_DIR}/tests/oracles/freestanding.sh
-                ${CMAKE_BINARY_DIR}/iron ${_fs_dirs}
+                ${IRON_ORACLE_IRON} ${_fs_dirs}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_freestanding PROPERTIES
