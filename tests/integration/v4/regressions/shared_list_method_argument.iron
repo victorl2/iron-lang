@@ -1,0 +1,40 @@
+// `shared [..]` and `weak null` passed to a method take the parameter's
+// type, as they do passed to a function: an empty list inside failed
+// E0229 when the method was a standard library one (Map.put, #1209).
+object P {
+    val n: Int
+}
+
+object Holder[T] {
+    var items: [T]
+
+    init() {
+        self.items = []
+    }
+
+    func add(v: T) {
+        self.items.push(v)
+    }
+}
+
+func count(x: shared [[Bool]]) -> Int {
+    return x.len()
+}
+
+func main() {
+    var m = Map[String, shared [[Bool]]]()
+    m.put("j", shared [[]])
+    m.put("k", shared [[true], []])
+    println("{m.len()} {m.get("k").len()} {count(shared [[]])}")
+    var xs: [shared [[Bool]]] = []
+    xs.push(shared [[]])
+    xs.insert(0, shared [[false]])
+    println("{xs.len()} {xs[0].len()}")
+    var ws = Map[String, weak P]()
+    ws.put("w", weak null)
+    println("{ws.get("w").shared() == null}")
+    var h = Holder[shared [Int]]()
+    h.add(shared [])
+    h.add(shared [1, 2])
+    println("{h.items.len()} {h.items[1].len()}")
+}
