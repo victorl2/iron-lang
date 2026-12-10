@@ -118,6 +118,11 @@ add_test(NAME test_analyzer_method_receiver COMMAND test_analyzer_method_receive
 set_tests_properties(test_analyzer_method_receiver PROPERTIES
     LABELS "unit;phase18-invariant")
 
+add_executable(test_method_index test_method_index.c)
+target_link_libraries(test_method_index iron_compiler unity)
+add_test(NAME test_method_index COMMAND test_method_index)
+set_tests_properties(test_method_index PROPERTIES LABELS "unit")
+
 add_executable(test_interp test_interp.c)
 target_link_libraries(test_interp iron_compiler unity)
 add_test(NAME test_interp COMMAND test_interp)

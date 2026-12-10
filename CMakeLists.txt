@@ -2176,6 +2176,21 @@ if(UNIX)
         PASS_REGULAR_EXPRESSION "total: check off"
         FAIL_REGULAR_EXPRESSION "FAIL:")
 
+    # The cost of `ironc check` itself on programs that import every module
+    # and only `ml` (#1165): a lookup that scans every declaration once per
+    # call made it quadratic in what a program imports. The limit grows
+    # with the functions the program declares, and with the sanitizer scale.
+    add_test(NAME test_check_cost
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/scripts/bench_check_cost.py
+            $<TARGET_FILE:ironc> --runs 3 --max-ms 250 --ms-per-function 0.12)
+    set_tests_properties(test_check_cost PROPERTIES
+        RUN_SERIAL TRUE
+        LABELS "integration" TIMEOUT ${_borrow_scale_timeout}
+        ENVIRONMENT "IRON_TEST_TIME_SCALE=${_borrow_time_scale}"
+        PASS_REGULAR_EXPRESSION "check_cost OK"
+        FAIL_REGULAR_EXPRESSION "FAIL:")
+
     # The checker against existing code: the fixtures written to show a
     # memory error must be rejected as traps.txt says, and every program
     # that passes `ironc check` must be accepted, bar rejections.txt (#970).

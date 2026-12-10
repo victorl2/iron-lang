@@ -13,6 +13,7 @@
 #include "analyzer/concurrency.h"
 #include "analyzer/borrow_config.h"
 #include "analyzer/intrinsics.h"
+#include "analyzer/method_index.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
 #include "lexer/lexer.h"
@@ -78,6 +79,10 @@ typedef struct {
     /* The function being walked is borrow-checked: a captured `var` that
      * races is E0379 there (borrow_threads.c), which replaces W0604. */
     bool          race_is_error;
+
+    /* The program's methods by name, for method_call_mutates (built on
+     * first use). */
+    Iron_MethodIndex *methods;
 } ConcurrencyCtx;
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
@@ -371,15 +376,10 @@ static bool method_call_mutates(ConcurrencyCtx *ctx, Iron_MethodCallExpr *mc) {
         return strcmp(mc->method, "add") == 0 || strcmp(mc->method, "remove") == 0 ||
                strcmp(mc->method, "clear") == 0;
     if (!ctx->program) return false;
-    for (int i = 0; i < ctx->program->decl_count; i++) {
-        Iron_Node *d = ctx->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        if (md->type_name && md->method_name && tn &&
-            strcmp(md->type_name, tn) == 0 && strcmp(md->method_name, mc->method) == 0)
-            return !md->is_readonly && !md->is_pure;
-    }
-    return false;
+    if (!ctx->methods)
+        ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
+    Iron_MethodDecl *md = iron_method_index_find(ctx->methods, tn, mc->method, NULL);
+    return md && !md->is_readonly && !md->is_pure;
 }
 
 /* Names declared in a lambda (params + local val/var) are its own. */
@@ -1771,6 +1771,7 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
     ctx.cancel_flag  = cancel_flag;
     ctx.par_loop_var = NULL;
     ctx.program      = program;
+    ctx.methods      = NULL;
 
     for (int i = 0; i < program->decl_count; i++) {
         /* HARD-05: cancel poll inside top-level decl loop. */
@@ -1801,4 +1802,5 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
     arrfree(ctx.spawn_writes);
     arrfree(ctx.spawn_reads);
     arrfree(ctx.spawn_mutable_reads);
+    iron_method_index_free(ctx.methods);
 }

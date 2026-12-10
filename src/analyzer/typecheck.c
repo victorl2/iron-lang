@@ -27,6 +27,7 @@
 #include "analyzer/typecheck.h"
 #include "analyzer/thread_safety.h"
 #include "analyzer/list_ownership.h"
+#include "analyzer/method_index.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/generics.h"
 #include "analyzer/list_ownership.h"
@@ -250,7 +251,20 @@ typedef struct {
      * (#734); emptied inside a lambda, which runs on its own. */
     Iron_Symbol       *iter_lists[16];
     int                iter_list_count;
+    /* The program's methods by type and name (tc_methods), so a call's
+     * lookup is not a scan of every declaration (#1165). */
+    Iron_MethodIndex  *methods;
 } TypeCtx;
+
+/* The method index of ctx->program, current with its declarations. */
+static Iron_MethodIndex *tc_methods(TypeCtx *ctx) {
+    if (!ctx->program) return NULL;
+    if (!ctx->methods)
+        ctx->methods = iron_method_index_new(ctx->program->decls, ctx->program->decl_count);
+    else
+        iron_method_index_sync(ctx->methods, ctx->program->decls, ctx->program->decl_count);
+    return ctx->methods;
+}
 
 static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
                        const char *msg, const char *suggestion);
@@ -358,11 +372,10 @@ static bool type_name_declared_twice(TypeCtx *ctx, const char *name) {
 static const char *method_help(TypeCtx *ctx, const char *type_name, const char *method) {
     if (!ctx || !ctx->program || !type_name || !method) return NULL;
     const char *names[256]; int n = 0;
-    for (int i = 0; i < ctx->program->decl_count && n < 256; i++) {
-        Iron_Node *d = ctx->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        if (!md->type_name || !md->method_name || strcmp(md->type_name, type_name) != 0) continue;
+    int mcount = 0;
+    Iron_MethodDecl **ms = iron_method_index_type_methods(tc_methods(ctx), type_name, &mcount);
+    for (int i = 0; i < mcount && n < 256; i++) {
+        Iron_MethodDecl *md = ms[i];
         if (md->is_init || md->is_drop || md->is_copy || md->method_name[0] == '_' ||
             md->method_name[0] == '$' || strcmp(md->method_name, "init") == 0) continue;
         /* A no-op kept for source compatibility (String.release) is not a
@@ -709,15 +722,10 @@ static const char *type_match_arm_name(Iron_MatchCase *mc) {
 static bool object_declares_method(TypeCtx *ctx, const char *type_name,
                                    const char *name) {
     if (!ctx->program || !type_name) return false;
-    for (int i = 0; i < ctx->program->decl_count; i++) {
-        Iron_Node *d = ctx->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *m = (Iron_MethodDecl *)d;
-        if (m->is_copy || m->is_drop) continue;
-        if (m->type_name && m->method_name && strcmp(m->type_name, type_name) == 0 &&
-            strcmp(m->method_name, name) == 0)
-            return true;
-    }
+    int n = 0;
+    Iron_MethodDecl **ms = iron_method_index_methods(tc_methods(ctx), type_name, name, &n);
+    for (int i = 0; i < n; i++)
+        if (!ms[i]->is_copy && !ms[i]->is_drop) return true;
     return false;
 }
 
@@ -1218,16 +1226,14 @@ static void check_readonly_io_call(TypeCtx *ctx, Iron_MethodCallExpr *mc) {
  *     init (Plan 85-02 Task 2 PART B) AND detect `self.<named>` delegation
  *     inside init bodies (Plan 85-02 Task 1 E0251).
  */
-static Iron_MethodDecl *iron_find_init_by_name(Iron_Program *program,
+static Iron_MethodDecl *iron_find_init_by_name(TypeCtx *ctx,
                                                 const char *type_name,
                                                 const char *init_name) {
-    if (!program || !type_name) return NULL;
-    for (int i = 0; i < program->decl_count; i++) {
-        Iron_Node *d = program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        if (!md->is_init) continue;
-        if (!md->type_name || strcmp(md->type_name, type_name) != 0) continue;
+    if (!ctx->program || !type_name) return NULL;
+    int n = 0;
+    Iron_MethodDecl **inits = iron_method_index_inits(tc_methods(ctx), type_name, &n);
+    for (int i = 0; i < n; i++) {
+        Iron_MethodDecl *md = inits[i];
         if (init_name == NULL) {
             if (md->init_name == NULL) return md;
         } else {
@@ -1347,15 +1353,7 @@ static bool is_stringifiable(TypeCtx *ctx, const Iron_Type *t) {
     }
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl && ctx->program) {
         const char *tname = t->object.decl->name;
-        for (int i = 0; i < ctx->program->decl_count; i++) {
-            Iron_Node *d = ctx->program->decls[i];
-            if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-            Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-            if (strcmp(md->type_name, tname) == 0 &&
-                strcmp(md->method_name, "to_string") == 0) {
-                return true;
-            }
-        }
+        if (iron_method_index_find(tc_methods(ctx), tname, "to_string", NULL)) return true;
     }
     return false;
 }
@@ -2130,17 +2128,7 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
                 mname = ((Iron_FuncDecl *)sig)->name;
             if (!mname) continue;
 
-            bool found = false;
-            for (int m = 0; m < ctx->program->decl_count; m++) {
-                Iron_Node *d = ctx->program->decls[m];
-                if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-                Iron_MethodDecl *meth = (Iron_MethodDecl *)d;
-                if (strcmp(meth->type_name, od->name) == 0 &&
-                    strcmp(meth->method_name, mname) == 0) {
-                    found = true;
-                    break;
-                }
-            }
+            bool found = iron_method_index_find(tc_methods(ctx), od->name, mname, NULL) != NULL;
             if (!found) { all_found = false; break; }
         }
         if (all_found) return true;
@@ -3420,12 +3408,12 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
     Iron_Type *elem_type = arr_type->array.elem;
     const char *method = mc->method;
 
-    for (int m = 0; m < ctx->program->decl_count; m++) {
-        Iron_Node *d = ctx->program->decls[m];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *ext = (Iron_MethodDecl *)d;
+    /* The parser files every list extension under the type "__Array". */
+    int ext_n = 0;
+    Iron_MethodDecl **exts = iron_method_index_methods(tc_methods(ctx), "__Array", method, &ext_n);
+    for (int m = 0; m < ext_n; m++) {
+        Iron_MethodDecl *ext = exts[m];
         if (!ext->is_array_extension) continue;
-        if (strcmp(ext->method_name, method) != 0) continue;
 
         /* Found matching extension method. Its argument count: `xs.sum(1.5)`
          * was accepted and failed in the C compiler. */
@@ -3938,12 +3926,10 @@ static const char *readonly_hint(TypeCtx *ctx, Iron_Type *t, const char *method)
                     strcmp(od->implements_names[k], iface_name) == 0) implements = true;
             if (!implements) continue;
         }
-        for (int j = 0; j < ctx->program->decl_count; j++) {
-            Iron_Node *m = ctx->program->decls[j];
-            if (!m || m->kind != IRON_NODE_METHOD_DECL) continue;
-            Iron_MethodDecl *md = (Iron_MethodDecl *)m;
-            if (!md->type_name || !md->method_name || strcmp(md->type_name, tn) != 0 ||
-                strcmp(md->method_name, method) != 0) continue;
+        int mn = 0;
+        Iron_MethodDecl **ms = iron_method_index_methods(tc_methods(ctx), tn, method, &mn);
+        for (int j = 0; j < mn; j++) {
+            Iron_MethodDecl *md = ms[j];
             if (md->is_readonly || md->is_pure) continue;
             if (method_may_change_self(md)) return NULL;
             /* A readonly method could not return this type (E0280): the
@@ -4040,26 +4026,16 @@ static bool iface_call_may_mutate(TypeCtx *ctx, Iron_InterfaceDecl *iface,
     if (sig->is_readonly || sig->is_pure) return false;
     if (!ctx->program || !iface || !iface->name || !sig->name) return true;
     bool any_impl = false;
-    for (int i = 0; i < ctx->program->decl_count; i++) {
-        Iron_Node *d = ctx->program->decls[i];
-        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
-        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
-        bool implements = false;
-        for (int k = 0; k < od->implements_count; k++)
-            if (od->implements_names[k] &&
-                strcmp(od->implements_names[k], iface->name) == 0) implements = true;
-        if (!implements) continue;
+    int on = 0;
+    Iron_ObjectDecl **impls = iron_method_index_implementors(tc_methods(ctx), iface->name, &on);
+    for (int i = 0; i < on; i++) {
+        Iron_ObjectDecl *od = impls[i];
         const char *tn = od->is_patch ? od->target_type_name : od->name;
-        for (int j = 0; tn && j < ctx->program->decl_count; j++) {
-            Iron_Node *m = ctx->program->decls[j];
-            if (!m || m->kind != IRON_NODE_METHOD_DECL) continue;
-            Iron_MethodDecl *md = (Iron_MethodDecl *)m;
-            if (md->type_name && md->method_name &&
-                strcmp(md->type_name, tn) == 0 &&
-                strcmp(md->method_name, sig->name) == 0) {
-                any_impl = true;
-                if (!md->is_readonly && !md->is_pure) return true;
-            }
+        int mn = 0;
+        Iron_MethodDecl **ms = iron_method_index_methods(tc_methods(ctx), tn, sig->name, &mn);
+        for (int j = 0; j < mn; j++) {
+            any_impl = true;
+            if (!ms[j]->is_readonly && !ms[j]->is_pure) return true;
         }
     }
     /* No implementation to go by: the untiered signature may mutate. */
@@ -5765,7 +5741,7 @@ static bool arg_waits_for_param(TypeCtx *ctx, Iron_Node *n);
 static void infer_object_generic_args(TypeCtx *ctx, Iron_ObjectDecl *od,
                                       Iron_Node **args, int argc,
                                       Iron_Type **bind) {
-    Iron_MethodDecl *init = iron_find_init_by_name(ctx->program, od->name, NULL);
+    Iron_MethodDecl *init = iron_find_init_by_name(ctx, od->name, NULL);
     for (int i = 0; i < argc; i++) {
         /* An argument that cannot type itself (`Pair(Map(), 1)`) fixes
          * nothing here; it is typed against its parameter once the
@@ -6002,14 +5978,13 @@ static int redirect_generic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                    const char *type_name_mc) {
     if (!ctx->program || !mc->method) return 0;
     Iron_MethodDecl *gmd = NULL;
-    for (int i = 0; i < ctx->program->decl_count && !gmd; i++) {
-        Iron_Node *d = ctx->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        if (md->generic_param_count > 0 && md->type_name && md->method_name &&
-            strcmp(md->type_name, type_name_mc) == 0 &&
-            strcmp(md->method_name, mc->method) == 0 &&
-            iron_generics_is_template(ctx->program, d))
+    int cand_n = 0;
+    Iron_MethodDecl **cands =
+        iron_method_index_methods(tc_methods(ctx), type_name_mc, mc->method, &cand_n);
+    for (int i = 0; i < cand_n && !gmd; i++) {
+        Iron_MethodDecl *md = cands[i];
+        if (md->generic_param_count > 0 &&
+            iron_generics_is_template(ctx->program, (Iron_Node *)md))
             gmd = md;
     }
     if (!gmd) return 0;
@@ -6035,15 +6010,7 @@ static int redirect_generic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     const char *gm = all
         ? iron_generics_request((Iron_Node *)gmd, bind, ngp, ctx->arena)
         : NULL;
-    bool inst_exists = false;
-    for (int i = 0; gm && i < ctx->program->decl_count && !inst_exists; i++) {
-        Iron_Node *d = ctx->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        inst_exists = md->type_name && md->method_name &&
-                      strcmp(md->type_name, type_name_mc) == 0 &&
-                      strcmp(md->method_name, gm) == 0;
-    }
+    bool inst_exists = gm && iron_method_index_find(tc_methods(ctx), type_name_mc, gm, NULL);
     if (!all) {
         char msg[256];
         snprintf(msg, sizeof(msg), "cannot infer the type arguments of '%s.%s'",
@@ -6139,14 +6106,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (obj_t && obj_t->kind == IRON_TYPE_OBJECT && is_stringifiable(ctx, obj_t)) {
                     /* Interpolation reads the value: to_string() has to be
                      * readonly (or pure), or a `val` could not be printed. */
-                    Iron_MethodDecl *ts_md = NULL;
-                    for (int di = 0; di < ctx->program->decl_count; di++) {
-                        Iron_Node *d = ctx->program->decls[di];
-                        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-                        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-                        if (strcmp(md->type_name, obj_t->object.decl->name) == 0 &&
-                            strcmp(md->method_name, "to_string") == 0) { ts_md = md; break; }
-                    }
+                    Iron_MethodDecl *ts_md = iron_method_index_find(
+                        tc_methods(ctx), obj_t->object.decl->name, "to_string", NULL);
                     if (ts_md && !ts_md->is_readonly && !ts_md->is_pure) {
                         char msg[256];
                         snprintf(msg, sizeof(msg), "'%s'.to_string() must be readonly to be interpolated",
@@ -6179,14 +6140,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (opt_obj && opt_obj->kind == IRON_TYPE_OBJECT && opt_obj->object.decl &&
                     is_stringifiable(ctx, opt_obj)) {
                     const char *on = opt_obj->object.decl->name;
-                    Iron_MethodDecl *ts_md = NULL;
-                    for (int di = 0; di < ctx->program->decl_count; di++) {
-                        Iron_Node *d = ctx->program->decls[di];
-                        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-                        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-                        if (strcmp(md->type_name, on) == 0 &&
-                            strcmp(md->method_name, "to_string") == 0) { ts_md = md; break; }
-                    }
+                    Iron_MethodDecl *ts_md =
+                        iron_method_index_find(tc_methods(ctx), on, "to_string", NULL);
                     if (ts_md && !ts_md->is_readonly && !ts_md->is_pure) {
                         char msg[256];
                         snprintf(msg, sizeof(msg), "'%s'.to_string() must be readonly to be interpolated",
@@ -7053,7 +7008,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                      * v2.2 field-shape positional check (pure-superset
                      * preservation through Phase 87). */
                     Iron_MethodDecl *anon_init = iron_find_init_by_name(
-                        ctx->program, callee_id->name, NULL);
+                        ctx, callee_id->name, NULL);
                     if (anon_init) {
                         char what_init[256];
                         snprintf(what_init, sizeof(what_init), "init of '%s'",
@@ -8414,7 +8369,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         bool is_anon_delegation = strcmp(mc->method, "init") == 0;
                         bool is_named_delegation =
                             !is_anon_delegation && ctx->current_method_type &&
-                            iron_find_init_by_name(ctx->program,
+                            iron_find_init_by_name(ctx,
                                                    ctx->current_method_type,
                                                    mc->method) != NULL;
                         if (is_anon_delegation || is_named_delegation) {
@@ -8441,7 +8396,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         ctx->current_method_type && obj_id_init->name &&
                         strcmp(obj_id_init->name, ctx->current_method_type) == 0 &&
                         mc->method &&
-                        iron_find_init_by_name(ctx->program, obj_id_init->name,
+                        iron_find_init_by_name(ctx, obj_id_init->name,
                                                mc->method) != NULL) {
                         emit_error(ctx, IRON_ERR_INIT_DELEGATION, mc->span,
                                    "init cannot delegate to another init of "
@@ -8505,7 +8460,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (obj_sym_ni && obj_sym_ni->sym_kind == IRON_SYM_TYPE &&
                     mc->method) {
                     Iron_MethodDecl *named_init = iron_find_init_by_name(
-                        ctx->program, obj_id_ni->name, mc->method);
+                        ctx, obj_id_ni->name, mc->method);
                     if (named_init) {
                         char what_ni[256];
                         snprintf(what_ni, sizeof(what_ni), "init '%s.%s'",
@@ -8735,14 +8690,12 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
                 bool method_found_mc = false;
                 if (type_name_mc && ctx->program) {
-                    for (int i = 0; i < ctx->program->decl_count; i++) {
-                        Iron_Node *d = ctx->program->decls[i];
-                        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-                        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-                        if (!md->type_name || !md->method_name || !mc->method)
-                            continue;
-                        if (strcmp(md->type_name, type_name_mc) == 0 &&
-                            strcmp(md->method_name, mc->method) == 0) {
+                    int mc_n = 0;
+                    Iron_MethodDecl **mc_cands = iron_method_index_methods(
+                        tc_methods(ctx), type_name_mc, mc->method, &mc_n);
+                    for (int i = 0; i < mc_n; i++) {
+                        Iron_MethodDecl *md = mc_cands[i];
+                        {
                             method_found_mc = true;
                             {
                                 char what_m[256];
@@ -9092,13 +9045,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result;
                     break;
                 }
-                for (int i = 0; i < ctx->program->decl_count; i++) {
-                    Iron_Node *d = ctx->program->decls[i];
-                    if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-                    Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-                    if (!md->type_name || !md->method_name || !mc->method) continue;
-                    if (strcmp(md->type_name, type_name_ni) != 0 ||
-                        strcmp(md->method_name, mc->method) != 0) continue;
+                int ni_n = 0;
+                Iron_MethodDecl **ni_cands = iron_method_index_methods(
+                    tc_methods(ctx), type_name_ni, mc->method, &ni_n);
+                for (int i = 0; i < ni_n; i++) {
+                    Iron_MethodDecl *md = ni_cands[i];
                     check_method_call_args(ctx, mc, md, false);
                     /* `cs[0].bump()`, `p.inner.bump()`: a method that writes
                      * self needs a mutable path to the receiver, as the
@@ -9123,19 +9074,14 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                  * or chained method call): resolve via string.iron wrapper decls. */
                 bool found_str = false;
                 if (ctx->program) {
-                    for (int i = 0; i < ctx->program->decl_count; i++) {
-                        Iron_Node *d = ctx->program->decls[i];
-                        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-                        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-                        if (strcmp(md->type_name, "String") == 0 &&
-                            strcmp(md->method_name, mc->method) == 0) {
-                            check_method_call_args(ctx, mc, md, false);
-                            if (md->resolved_return_type) {
-                                result = md->resolved_return_type;
-                            }
-                            found_str = true;
-                            break;
+                    Iron_MethodDecl *md =
+                        iron_method_index_find(tc_methods(ctx), "String", mc->method, NULL);
+                    if (md) {
+                        check_method_call_args(ctx, mc, md, false);
+                        if (md->resolved_return_type) {
+                            result = md->resolved_return_type;
                         }
+                        found_str = true;
                     }
                 }
                 if (!found_str && ctx->program && mc->method) {
@@ -9156,17 +9102,12 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     (obj_type_mc->kind == IRON_TYPE_INT32) ? "Int32" :
                                                               "Float";
                 if (ctx->program) {
-                    for (int i = 0; i < ctx->program->decl_count; i++) {
-                        Iron_Node *d = ctx->program->decls[i];
-                        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-                        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-                        if (strcmp(md->type_name, tn) == 0 &&
-                            strcmp(md->method_name, mc->method) == 0) {
-                            check_method_call_args(ctx, mc, md, false);
-                            if (md->resolved_return_type) {
-                                result = md->resolved_return_type;
-                            }
-                            break;
+                    Iron_MethodDecl *md =
+                        iron_method_index_find(tc_methods(ctx), tn, mc->method, NULL);
+                    if (md) {
+                        check_method_call_args(ctx, mc, md, false);
+                        if (md->resolved_return_type) {
+                            result = md->resolved_return_type;
                         }
                     }
                 }
@@ -10952,13 +10893,10 @@ static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, int depth) {
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || depth > 16)
         return false;
     Iron_ObjectDecl *od = t->object.decl;
-    for (int i = 0; od->name && i < ctx->program->decl_count; i++) {
-        Iron_Node *d = ctx->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *m = (Iron_MethodDecl *)d;
-        if (m->is_drop && m->type_name && strcmp(m->type_name, od->name) == 0)
-            return true;
-    }
+    int mn = 0;
+    Iron_MethodDecl **ms = iron_method_index_type_methods(tc_methods(ctx), od->name, &mn);
+    for (int i = 0; i < mn; i++)
+        if (ms[i]->is_drop) return true;
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         Iron_Type *ft = f ? f->resolved_type : NULL;
@@ -13291,13 +13229,10 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
         /* (a) scan program->decls for MethodDecl nodes whose type_name == od->name
          * and which have is_copy=true. Methods are NOT stored on Iron_ObjectDecl;
          * they are top-level IRON_NODE_METHOD_DECL nodes (Plan 86 layout). */
-        for (int i = 0; i < ctx->program->decl_count && !result; i++) {
-            Iron_Node *d = ctx->program->decls[i];
-            if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-            Iron_MethodDecl *m = (Iron_MethodDecl *)d;
-            if (!m->type_name || !od->name) continue;
-            if (strcmp(m->type_name, od->name) == 0 && m->is_copy) result = true;
-        }
+        int mn = 0;
+        Iron_MethodDecl **ms = iron_method_index_type_methods(tc_methods(ctx), od->name, &mn);
+        for (int i = 0; i < mn && !result; i++)
+            if (ms[i]->is_copy) result = true;
         /* (b) any field transitively has user copy — also populate field_type_cached */
         for (int i = 0; i < od->field_count && !result; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
@@ -13362,13 +13297,10 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
     walk_path[depth] = od;
     /* (a) direct user `drop` block: methods live as top-level
      * IRON_NODE_METHOD_DECL nodes with type_name == od->name (Plan 86 layout). */
-    for (int i = 0; i < ctx->program->decl_count; i++) {
-        Iron_Node *d = ctx->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *m = (Iron_MethodDecl *)d;
-        if (!m->type_name || !od->name) continue;
-        if (strcmp(m->type_name, od->name) == 0 && m->is_drop) return true;
-    }
+    int mn = 0;
+    Iron_MethodDecl **ms = iron_method_index_type_methods(tc_methods(ctx), od->name, &mn);
+    for (int i = 0; i < mn; i++)
+        if (ms[i]->is_drop) return true;
     /* (b) any field whose type transitively has a non-trivial destructor. */
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
@@ -14004,12 +13936,11 @@ static void check_interface_visibility(TypeCtx *ctx, Iron_Program *program) {
             if (!nm) continue;
             /* A name a patch added is checked where the patch wrote it. */
             bool from_patch = false;
-            for (int k = 0; k < program->decl_count && !from_patch; k++) {
-                Iron_Node *pd = program->decls[k];
-                if (!pd || pd->kind != IRON_NODE_OBJECT_DECL) continue;
-                Iron_ObjectDecl *patch = (Iron_ObjectDecl *)pd;
-                if (!patch->is_patch || !patch->target_type_name || !od->name ||
-                    strcmp(patch->target_type_name, od->name) != 0) continue;
+            int pn = 0;
+            Iron_ObjectDecl **patches = iron_method_index_patches(tc_methods(ctx), od->name, &pn);
+            for (int k = 0; k < pn && !from_patch; k++) {
+                Iron_ObjectDecl *patch = patches[k];
+                if (!patch->target_type_name) continue;
                 for (int t = 0; t < patch->patch_implements_count; t++)
                     if (patch->implements_names[t] &&
                         strcmp(patch->implements_names[t], nm) == 0) { from_patch = true; break; }
@@ -14055,17 +13986,8 @@ static void check_interface_completeness(TypeCtx *ctx, Iron_Program *program) {
                 }
                 if (!method_name) continue;
 
-                bool found = false;
-                for (int m = 0; m < program->decl_count; m++) {
-                    Iron_Node *d = program->decls[m];
-                    if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-                    Iron_MethodDecl *meth = (Iron_MethodDecl *)d;
-                    if (strcmp(meth->type_name, od->name) == 0 &&
-                        strcmp(meth->method_name, method_name) == 0) {
-                        found = true;
-                        break;
-                    }
-                }
+                bool found =
+                    iron_method_index_find(tc_methods(ctx), od->name, method_name, NULL) != NULL;
 
                 if (!found) {
                     /* Phase 87-03 IFACE-03: interface methods with a default
@@ -14094,24 +14016,13 @@ static void check_interface_completeness(TypeCtx *ctx, Iron_Program *program) {
 
 /* ── Phase 87 IFACE-02: interface method tier-strengthening (E0257) ─────── */
 
-/* Helper: find a MethodDecl for (type_name, method_name) in program->decls.
- * Walks all top-level MethodDecl nodes; returns the first match or NULL.
- * This covers both in-object methods and patched methods (which are emitted
+/* Helper: find a MethodDecl for (type_name, method_name) in program->decls:
+ * the first in declaration order, or NULL. This covers both in-object methods and patched methods (which are emitted
  * as top-level MethodDecls with type_name == patch target per Plan 86-01). */
-static Iron_MethodDecl *find_method_for_object(Iron_Program *program,
+static Iron_MethodDecl *find_method_for_object(TypeCtx *ctx,
                                                const char *type_name,
                                                const char *method_name) {
-    for (int i = 0; i < program->decl_count; i++) {
-        Iron_Node *d = program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        if (!md->type_name || !md->method_name) continue;
-        if (strcmp(md->type_name, type_name) == 0 &&
-            strcmp(md->method_name, method_name) == 0) {
-            return md;
-        }
-    }
-    return NULL;
+    return iron_method_index_find(tc_methods(ctx), type_name, method_name, NULL);
 }
 
 /* The implementing function must have the interface signature's shape
@@ -14231,7 +14142,7 @@ static void check_iface_tier_strengthening(TypeCtx *ctx, Iron_Program *program) 
                  * Covers in-object AND patched methods (both are top-level
                  * MethodDecl nodes with type_name == od->name per Plan 86). */
                 Iron_MethodDecl *impl =
-                    find_method_for_object(program, od->name, sig->name);
+                    find_method_for_object(ctx, od->name, sig->name);
 
                 /* A missing method is reported once, by the conformance
                  * check (E0205); only the tier comparison happens here. */
@@ -14731,23 +14642,10 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                                  ? od->target_type_name : od->name;
             if (!target) continue;
 
-            /* De-dup: if an earlier iteration already scanned this
-             * target, skip. Linear O(i) re-scan is fine for realistic
-             * patch counts. */
-            bool already_scanned = false;
-            for (int pj = 0; pj < i; pj++) {
-                Iron_Node *dj = program->decls[pj];
-                if (!dj || dj->kind != IRON_NODE_OBJECT_DECL) continue;
-                Iron_ObjectDecl *odj = (Iron_ObjectDecl *)dj;
-                if (!odj->is_patch) continue;
-                const char *tj = odj->target_type_name
-                                 ? odj->target_type_name : odj->name;
-                if (tj && strcmp(tj, target) == 0) {
-                    already_scanned = true;
-                    break;
-                }
-            }
-            if (already_scanned) continue;
+            /* De-dup: scan each target once, at its first patch. */
+            int pn = 0;
+            Iron_ObjectDecl **tpatches = iron_method_index_patches(tc_methods(&ctx), target, &pn);
+            if (pn > 0 && tpatches[0] != od) continue;
 
             /* Gather names. Each entry: (name, decl-pointer-for-diagnostic-site). */
             typedef struct {
@@ -14763,19 +14661,20 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
              * every top-level MethodDecl with type_name==target as the
              * unified set, then detect duplicates by walking that set —
              * naturally covers patch-vs-patch AND patch-vs-in-object. */
-            for (int mi = 0; mi < program->decl_count; mi++) {
-                Iron_Node *md_node = program->decls[mi];
-                if (!md_node || md_node->kind != IRON_NODE_METHOD_DECL) continue;
-                Iron_MethodDecl *md = (Iron_MethodDecl *)md_node;
-                if (!md->type_name || strcmp(md->type_name, target) != 0) continue;
-                if (!md->method_name) continue;
-                NameRef nr = { .name = md->method_name, .md = md };
+            int tmn = 0;
+            Iron_MethodDecl **tms = iron_method_index_type_methods(tc_methods(&ctx), target, &tmn);
+            for (int mi = 0; mi < tmn; mi++) {
+                NameRef nr = { .name = tms[mi]->method_name, .md = tms[mi] };
                 arrput(names, nr);
             }
 
             /* Detect duplicates. Emit at the LATER decl site; cite the
-             * target and conflicting name. */
+             * target and conflicting name. Each pair (a, b) with a < b
+             * and one name is reported, in the order of a then b. */
             for (ptrdiff_t a = 0; a < arrlen(names); a++) {
+                int same_n = 0;
+                iron_method_index_methods(tc_methods(&ctx), target, names[a].name, &same_n);
+                if (same_n < 2) continue;
                 for (ptrdiff_t b = a + 1; b < arrlen(names); b++) {
                     if (strcmp(names[a].name, names[b].name) != 0) continue;
                     char msg[256];
@@ -14808,30 +14707,26 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
          * body is NULL", #673). A type with patches is covered by the
          * patch conflict scan above. */
         if (!od->is_patch && od->name) {
-            bool has_patch = false;
-            for (int pj = 0; pj < program->decl_count && !has_patch; pj++) {
-                Iron_Node *dj = program->decls[pj];
-                if (!dj || dj->kind != IRON_NODE_OBJECT_DECL) continue;
-                Iron_ObjectDecl *odj = (Iron_ObjectDecl *)dj;
-                const char *tj = odj->target_type_name ? odj->target_type_name : odj->name;
-                if (odj->is_patch && tj && strcmp(tj, od->name) == 0) has_patch = true;
-            }
-            for (int ma = 0; ma < program->decl_count && !has_patch; ma++) {
-                Iron_Node *na = program->decls[ma];
-                if (!na || na->kind != IRON_NODE_METHOD_DECL) continue;
-                Iron_MethodDecl *a = (Iron_MethodDecl *)na;
-                if (!a->type_name || !a->method_name || strcmp(a->type_name, od->name) != 0 ||
-                    a->is_init || a->is_drop || a->is_copy || a->is_synth_accessor ||
+            int pn = 0;
+            iron_method_index_patches(tc_methods(&ctx), od->name, &pn);
+            bool has_patch = pn > 0;
+            int tmn = 0;
+            Iron_MethodDecl **tms = iron_method_index_type_methods(tc_methods(&ctx), od->name, &tmn);
+            for (int ma = 0; ma < tmn && !has_patch; ma++) {
+                Iron_MethodDecl *a = tms[ma];
+                if (a->is_init || a->is_drop || a->is_copy || a->is_synth_accessor ||
                     a->is_iface_default)
                     continue;
-                for (int mb = ma + 1; mb < program->decl_count; mb++) {
-                    Iron_Node *nb = program->decls[mb];
-                    if (!nb || nb->kind != IRON_NODE_METHOD_DECL) continue;
-                    Iron_MethodDecl *b = (Iron_MethodDecl *)nb;
-                    if (!b->type_name || !b->method_name ||
-                        strcmp(b->type_name, od->name) != 0 ||
-                        strcmp(b->method_name, a->method_name) != 0 ||
-                        b->is_init || b->is_drop || b->is_copy || b->is_synth_accessor ||
+                /* Later declarations of the same name come after a in
+                 * this list too (both are in declaration order). */
+                int sn = 0;
+                Iron_MethodDecl **same =
+                    iron_method_index_methods(tc_methods(&ctx), od->name, a->method_name, &sn);
+                int at = 0;
+                while (at < sn && same[at] != a) at++;
+                for (int mb = at + 1; mb < sn; mb++) {
+                    Iron_MethodDecl *b = same[mb];
+                    if (b->is_init || b->is_drop || b->is_copy || b->is_synth_accessor ||
                         b->is_iface_default)
                         continue;
                     char msg[256];
@@ -14849,12 +14744,10 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
          * Methods are NOT stored on Iron_ObjectDecl (Plan 86 layout) — scan
          * program->decls for IRON_NODE_METHOD_DECL nodes whose type_name == od->name. */
         int drop_count = 0, copy_count = 0;
-        for (int mi = 0; mi < program->decl_count; mi++) {
-            Iron_Node *mn = program->decls[mi];
-            if (!mn || mn->kind != IRON_NODE_METHOD_DECL) continue;
-            Iron_MethodDecl *m = (Iron_MethodDecl *)mn;
-            if (!m->type_name || !od->name) continue;
-            if (strcmp(m->type_name, od->name) != 0) continue;
+        int own_n = 0;
+        Iron_MethodDecl **own = iron_method_index_type_methods(tc_methods(&ctx), od->name, &own_n);
+        for (int mi = 0; mi < own_n; mi++) {
+            Iron_MethodDecl *m = own[mi];
             if (m->is_drop) {
                 if (drop_count > 0) {
                     emit_error(&ctx, IRON_ERR_DROP_DUPLICATE, m->span,
@@ -14991,4 +14884,5 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         Iron_Visitor bv = { .ctx = &ctx, .visit_node = report_big_int_literal, .post_visit = NULL };
         iron_ast_walk((Iron_Node *)program, &bv);
     }
+    iron_method_index_free(ctx.methods);
 }
