@@ -60,7 +60,6 @@ MAX_ALTS = 3
 # does not fail the run; remove an entry when its issue is fixed.
 KNOWN = [
     ('cc', r"undeclared identifier 'Iron_c(N|\d+)'", 1206),
-    ('memory', r'closure_env_alloc', 1207),
     ('cc', r"no member named '(count|items)' in 'Iron_SplitList", 1221),
     ('drops', r'^drop', 1242),
     ('cc', r"_error_", 1243),

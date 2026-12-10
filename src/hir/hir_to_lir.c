@@ -3207,6 +3207,15 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
         /* Lower callee expression to get callee info */
         IronLIR_ValueId *args = NULL;
         TempOwned *temps = NULL;
+        /* A closure read from a field (`o.f(x)`, lowered as `(o.f)(x)`) is
+         * evaluated before the arguments, as a method call's receiver is;
+         * read off a temporary receiver it is an owned temporary released
+         * after the call. */
+        IronLIR_ValueId field_callee = IRON_LIR_VALUE_INVALID;
+        if (expr->call.callee && expr->call.callee->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            field_callee = lower_expr(ctx, expr->call.callee);
+            note_owned_temp(ctx, &temps, expr->call.callee, field_callee, span);
+        }
         for (int i = 0; i < expr->call.arg_count; i++) {
             bool is_var = callee_hf && callee_hf->param_is_var && i < callee_hf->param_count &&
                           callee_hf->param_is_var[i];
@@ -3280,6 +3289,8 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 TempOwned to = { ts, ct, true, false };
                 arrput(temps, to);
             }
+        } else if (field_callee != IRON_LIR_VALUE_INVALID) {
+            func_ptr = field_callee;
         } else {
             func_ptr = lower_expr(ctx, expr->call.callee);
             /* A closure produced by the callee expression itself
@@ -3797,29 +3808,26 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                         fld->type_ann->kind != IRON_NODE_TYPE_ANNOTATION) continue;
                     Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)fld->type_ann;
                     if (!ta->is_func) continue;
-                    /* The method is a func-typed field — emit GET_FIELD + closure call.
-                     * The GET_FIELD must have IRON_TYPE_FUNC type so the CALL emitter
-                     * recognises it as a closure call and dispatches through .fn(.env,...). */
-                    IronLIR_ValueId obj_val = lower_expr(ctx, expr->method_call.object);
-                    /* The field's own func type: the call site casts to its
+                    /* The method is a func-typed field: `o.f(args)` is the
+                     * call `(o.f)(args)`. Lowered as that call, the field
+                     * read off a temporary receiver (`m.get(k).f()`,
+                     * `mk().f()`) takes its own reference to the closure
+                     * and drops the receiver, the call releases that
+                     * reference, and the arguments get what any call's
+                     * get: an owned temporary is dropped after the call,
+                     * a value passed for a T? parameter is wrapped. The
+                     * field's own func type: the call site casts to its
                      * exact prototype (#191, #196). */
                     Iron_Type *closure_type = (fld->resolved_type &&
                                                fld->resolved_type->kind == IRON_TYPE_FUNC)
                         ? fld->resolved_type
                         : iron_type_make_func(ctx->lir_arena, NULL, 0, type);
-                    IronLIR_Instr *gf = iron_lir_get_field(ctx->current_func, ctx->current_block,
-                                                             obj_val, fld->name, closure_type, span);
-                    IronLIR_ValueId *cargs = NULL;
-                    for (int ai = 0; ai < expr->method_call.arg_count; ai++) {
-                        IronLIR_ValueId av = lower_expr(ctx, expr->method_call.args[ai]);
-                        arrput(cargs, av);
-                    }
-                    int carg_count = (int)arrlen(cargs);
-                    IronLIR_Instr *cl = iron_lir_call(ctx->current_func, ctx->current_block,
-                                                        NULL, gf->id,
-                                                        cargs, carg_count, type, span);
-                    arrfree(cargs);
-                    return cl->id;
+                    IronHIR_Expr *callee = iron_hir_expr_field_access(
+                        ctx->hir, expr->method_call.object, fld->name, closure_type, span);
+                    IronHIR_Expr *call = iron_hir_expr_call(
+                        ctx->hir, callee, expr->method_call.args,
+                        expr->method_call.arg_count, type, span);
+                    return lower_expr(ctx, call);
                 }
             } else if (obj_type->kind == IRON_TYPE_STRING) {
                 /* String: "string" is already lowercase — lowercasing loop is a no-op.
