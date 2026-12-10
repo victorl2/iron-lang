@@ -1,0 +1,19 @@
+// `OS.exit` ends the process after flushing standard output; deferred
+// statements and `drop` blocks do not run (manual 9.6.1, 7.5.1).
+import os
+
+object Noisy {
+    val id: Int
+    drop {
+        println("drop {self.id}")
+    }
+}
+
+func main() {
+    val n = Noisy(1)
+    defer println("deferred")
+    print("no newline yet ")
+    println("then a line")
+    OS.exit(3)
+    println("not reached")
+}

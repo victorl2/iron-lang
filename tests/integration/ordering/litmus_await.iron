@@ -1,0 +1,30 @@
+// Litmus: a task's body happens before the `await` that collects it
+// returns (manual 7.5.2). The task writes an object and a captured `var`;
+// the code after `await` reads them.
+object Cell {
+    var v: Int
+    var w: Int
+    init(v: Int, w: Int) {
+        self.v = v
+        self.w = w
+    }
+}
+
+func main() {
+    val rounds = 2000
+    var ok = 0
+    for i in range(rounds) {
+        val cell = shared Cell(0, 0)
+        var out = 0
+        val t = spawn("writer") {
+            cell.v = i
+            cell.w = i * 2
+            out = i * 3
+            return 0
+        }
+        await t
+        assert(cell.v == i and cell.w == i * 2 and out == i * 3)
+        ok += 1
+    }
+    println("await: {ok} rounds")
+}

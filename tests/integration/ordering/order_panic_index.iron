@@ -1,0 +1,14 @@
+// Of two index checks the first in program order fires, even when the
+// optimizer folds both loads into one expression (manual 7.5.1).
+func main() {
+    val xs = [1, 2, 3]
+    var n = 0
+    if len(xs) > 10 {
+        n = 5
+    }
+    println("start")
+    val a = xs[n + 7]
+    val b = xs[n + 9]
+    val s = b - a
+    println("{s}")
+}

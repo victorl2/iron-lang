@@ -1,0 +1,40 @@
+// The optimizer keeps every call with an observable capability (io, time,
+// random, ffi, spawn, panic) and every synchronizing operation in program
+// order (manual 7.5.1, 7.5.3). run_ordering.sh reads the generated C of
+// `main` and requires the calls below in exactly this order, in the
+// default and the release pipeline.
+// @calls: println time println random ffi note send println lock atomic spawn recv await note assert println
+import time
+import math
+import atomic
+
+extern func llabs(x: Int) -> Int
+
+func note(s: String) {
+    println("note {s}")
+}
+
+func main() {
+    val ch = Channel[Int](4)
+    val m = Mutex(0)
+    val flag = AtomicInt.new(0)
+    println("a")
+    val t0 = Time.now_ms()
+    println("b")
+    val r = Math.random()
+    val f = llabs(-5)
+    note("c")
+    ch.send(1)
+    println("d")
+    val g = m.lock()
+    g.set(2)
+    flag.set(1)
+    val h = spawn("t") {
+        return 5
+    }
+    val x: Int = ch.recv()
+    val y = await h
+    note("e")
+    assert(f == 5)
+    println("{t0 > 0} {r >= 0.0} {x} {y} {flag.get()}")
+}

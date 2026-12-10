@@ -318,6 +318,7 @@ Inlining rules:
 - Only single-use pure values are inlined
 - No inlining across basic block boundaries
 - Calls to pure functions (including known-pure builtins) can be inlined
+- No value is moved past an instruction that writes memory, and a value that can stop the program (a checked index, an integer division, modulo or shift, a call, a generation check, counting the operands folded into it) is not moved past another one that can: which check fires first is observable (manual 7.5.1, #1162). `tests/integration/ordering/run_ordering.sh` builds the ordering fixtures at every optimization level and with forced check elision and compares their output, runs the happens-before litmus tests (also under TSan in the `tsan` workflow), and reads the generated C of `calls_order.iron` to check that no call with a capability or synchronizing operation changes order
 - Always parenthesized for correctness
 - Long expressions break at ~120 characters
 - Clarifying comments added for casts, constructs, and deep expressions

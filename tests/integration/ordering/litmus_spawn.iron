@@ -1,0 +1,33 @@
+// Litmus: everything before a `spawn` happens before the task's body
+// (manual 7.5.2). Each round writes an object, a captured `var` and a list
+// before starting a task that reads them.
+object Cell {
+    var v: Int
+    var w: Int
+    init(v: Int, w: Int) {
+        self.v = v
+        self.w = w
+    }
+}
+
+func main() {
+    val rounds = 2000
+    var seen = 0
+    for i in range(rounds) {
+        val cell = shared Cell(0, 0)
+        cell.v = i
+        cell.w = i * 2
+        var data = i * 3
+        val xs = [i, i + 1]
+        val t = spawn("reader") {
+            if cell.w != cell.v * 2 or data != cell.v * 3 or xs[1] != cell.v + 1 {
+                return -1
+            }
+            return cell.v
+        }
+        val got = await t
+        assert(got == i)
+        seen += 1
+    }
+    println("spawn: {seen} rounds")
+}

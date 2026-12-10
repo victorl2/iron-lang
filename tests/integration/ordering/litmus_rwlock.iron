@@ -1,0 +1,41 @@
+// Litmus: releasing an `RWLock` write guard happens before every later
+// read or write guard of it (manual 7.5.2). A writer publishes pairs; the
+// readers never see half of one, nor an older one after a newer.
+object Pair {
+    val a: Int
+    val b: Int
+}
+
+func watch(l: RWLock[Pair], n: Int) -> Int {
+    var last = -1
+    var reads = 0
+    while last < n - 1 {
+        val g = l.read()
+        val p: Pair = g.get()
+        assert(p.b == p.a * 2)
+        assert(p.a >= last)
+        last = p.a
+        reads += 1
+    }
+    return reads
+}
+
+func main() {
+    val n = 20000
+    val l = RWLock(Pair(-1, -2))
+    val r1 = spawn("reader 1") {
+        return watch(l, n)
+    }
+    val r2 = spawn("reader 2") {
+        return watch(l, n)
+    }
+    for i in range(n) {
+        val g = l.write()
+        g.set(Pair(i, i * 2))
+    }
+    val a = await r1
+    val b = await r2
+    val g = l.read()
+    val p: Pair = g.get()
+    println("rwlock: {p.a} {a > 0} {b > 0}")
+}

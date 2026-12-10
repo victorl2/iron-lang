@@ -1,0 +1,8 @@
+step 0
+partial line step 1
+partial line step 2
+partial line step 3
+partial line iron: index out of bounds
+  site: order_before_panic.iron:24
+  index: 3 bound: 3
+exit: 134

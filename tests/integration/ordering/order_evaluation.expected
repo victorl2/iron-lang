@@ -1,0 +1,39 @@
+arg1
+arg2
+12
+op1
+op2
+op3
+23
+inner1
+inner2
+outer
+last
+120
+and1
+or1
+false true
+elem1
+elem2
+index
+after
+8
+receiver
+method arg
+2
+field1
+field2
+3
+i1
+i2
+i3
+interp 1 2 3
+value
+place
+compound place
+compound value
+5 6
+lt1
+lt2
+true
+exit: 0

@@ -45,7 +45,7 @@ if(NOT WIN32)
     # four-core runner and serialize them with one another so ctest -j4 does
     # not multiply that parallelism into timeouts.
     set_tests_properties(test_opt_parity PROPERTIES
-        LABELS "oracle"
+        LABELS "oracle;ordering"
         ENVIRONMENT "PARITY_JOBS=${IRON_TEST_JOBS}"
         PROCESSORS ${IRON_TEST_JOBS}
         RESOURCE_LOCK iron_exhaustive_corpus
@@ -78,7 +78,7 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_elide_parity PROPERTIES
-        LABELS "oracle"
+        LABELS "oracle;ordering"
         ENVIRONMENT "PARITY_JOBS=${IRON_TEST_JOBS}"
         PROCESSORS ${IRON_TEST_JOBS}
         RESOURCE_LOCK iron_exhaustive_corpus

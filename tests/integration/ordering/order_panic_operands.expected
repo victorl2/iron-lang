@@ -1,0 +1,4 @@
+before
+iron: integer division by zero
+  site: order_panic_operands.iron:12
+exit: 134

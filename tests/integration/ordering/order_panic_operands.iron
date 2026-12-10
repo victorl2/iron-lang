@@ -1,0 +1,16 @@
+// Two run-time checks in one expression's operands: the one that comes
+// first in program order stops the program, at every optimization level
+// (manual 7.5.1). The division runs before the index.
+func zero() -> Int {
+    return 0
+}
+
+func main() {
+    val xs = [1, 2, 3]
+    val z = zero()
+    println("before")
+    val q = 10 / z
+    val v = xs[z + 99]
+    val s = v + q
+    println("{s}")
+}

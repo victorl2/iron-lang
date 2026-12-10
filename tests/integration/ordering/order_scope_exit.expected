@@ -1,0 +1,26 @@
+return value
+defer in get
+drop 9
+4
+body
+defer 2
+defer 1
+drop 2
+drop 1
+end of iteration 1
+drop 10
+end of iteration 2
+drop 11
+early return
+drop 21
+defer early
+drop 20
+1
+late return
+defer early
+drop 20
+2
+end of main
+drop 31
+drop 30
+exit: 0

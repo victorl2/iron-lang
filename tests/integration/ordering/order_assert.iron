@@ -1,0 +1,14 @@
+// `assert` is a deliberate stop: the output before it comes first, the
+// statements after it do not run (manual 7.5.1).
+func tag(s: String, v: Int) -> Int {
+    println(s)
+    return v
+}
+
+func main() {
+    println("before")
+    assert(tag("condition", 1) == 1)
+    println("between")
+    assert(tag("second condition", 1) == 2)
+    println("after")
+}

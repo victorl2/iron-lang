@@ -250,7 +250,7 @@ set_tests_properties(test_string_concat PROPERTIES LABELS "unit")
 add_executable(test_runtime_threads test_runtime_threads.c)
 target_link_libraries(test_runtime_threads iron_runtime unity)
 add_test(NAME test_runtime_threads COMMAND test_runtime_threads)
-set_tests_properties(test_runtime_threads PROPERTIES LABELS "unit")
+set_tests_properties(test_runtime_threads PROPERTIES LABELS "unit;ordering")
 
 add_executable(test_runtime_deadline test_runtime_deadline.c)
 target_link_libraries(test_runtime_deadline iron_runtime unity)

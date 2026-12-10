@@ -1,0 +1,26 @@
+// Litmus: a spawn statement runs its body on the worker pool; what comes
+// before it happens before the body, and the body's `send` happens before
+// the `recv` that takes the value (manual 7.5.2).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+func main() {
+    val rounds = 5000
+    val results = Channel[Int](64)
+    var sum = 0
+    for i in range(rounds) {
+        val cell = shared Cell(0)
+        cell.v = i
+        spawn("pooled") {
+            results.send(cell.v * 2)
+        }
+        val got: Int = results.recv()
+        assert(got == i * 2)
+        sum += got
+    }
+    println("pool spawn: {sum}")
+}

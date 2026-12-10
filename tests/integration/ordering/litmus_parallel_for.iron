@@ -1,0 +1,23 @@
+// Litmus: what runs before a parallel `for` happens before each of its
+// iterations, and every iteration happens before the code after the loop
+// (manual 7.5.2).
+func main() {
+    val n = 2000
+    var xs: [Int] = []
+    for i in range(n) {
+        xs.push(i * 3)
+    }
+    val total = Mutex(0)
+    val seen = Mutex(0)
+    for round in range(20) {
+        for i in range(n) parallel {
+            val g = total.lock()
+            g.set(g.get() + xs[i])
+            val s = seen.lock()
+            s.set(s.get() + 1)
+        }
+    }
+    val g = total.lock()
+    val s = seen.lock()
+    println("parallel for: {g.get()} {s.get()}")
+}

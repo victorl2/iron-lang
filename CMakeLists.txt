@@ -1867,10 +1867,40 @@ if(NOT WIN32)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_tsan.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
         )
         set_tests_properties(test_borrow_tsan PROPERTIES
-            LABELS "integration;borrow;tsan"
+            LABELS "integration;borrow;tsan;ordering"
             PASS_REGULAR_EXPRESSION "borrow_tsan OK"
             SKIP_REGULAR_EXPRESSION "borrow_tsan SKIP"
             TIMEOUT 600
+        )
+        # The happens-before litmus tests of manual 7.5.2 under the thread
+        # sanitizer (#1162).
+        add_test(
+            NAME test_ordering_tsan
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/ordering/run_ordering.sh --tsan
+                    $<TARGET_FILE:ironc>
+        )
+        set_tests_properties(test_ordering_tsan PROPERTIES
+            LABELS "integration;tsan;ordering"
+            PASS_REGULAR_EXPRESSION "ordering OK"
+            SKIP_REGULAR_EXPRESSION "ordering SKIP"
+            TIMEOUT 900
+        )
+    endif()
+    # The ordering rules of manual 7.5 (#1162): output order at every
+    # optimization level and with run-time checks dropped, the
+    # happens-before litmus tests, and the order of the observable calls in
+    # the generated C.
+    if(NOT WIN32)
+        add_test(
+            NAME test_ordering
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/ordering/run_ordering.sh
+                    $<TARGET_FILE:ironc> $<TARGET_FILE:ironc_elide_measure>
+        )
+        set_tests_properties(test_ordering PROPERTIES
+            LABELS "integration;ordering"
+            PASS_REGULAR_EXPRESSION "ordering OK"
+            TIMEOUT 900
+            PROCESSORS 2
         )
     endif()
     # The ml module (#1100): `iron check` needs no backend package, and a
