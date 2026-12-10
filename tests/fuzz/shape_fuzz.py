@@ -59,7 +59,6 @@ MAX_ALTS = 3
 # the detail, issue). A program failing this way is counted as known and
 # does not fail the run; remove an entry when its issue is fixed.
 KNOWN = [
-    ('cc', r"undeclared identifier 'Iron_c(N|\d+)'", 1206),
 ]
 
 

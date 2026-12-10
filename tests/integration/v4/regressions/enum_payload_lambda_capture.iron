@@ -1,0 +1,69 @@
+// A lambda passed as an enum payload captures the bindings it reads
+// (#1206). The capture analysis did not walk the arguments of an enum
+// construct, so the lambda was never analyzed and the C named the captured
+// local as a global.
+
+enum E1 {
+    V0(func() -> String),
+    V1(Int, func(Int) -> Int),
+    V2,
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+object Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+}
+
+func show(e: E1) -> String {
+    match e {
+        E1.V0(f) -> return f()
+        E1.V1(k, g) -> return "{g(k)}"
+        E1.V2 -> return "-"
+    }
+}
+
+func make(prefix: String) -> E1 {
+    return E1.V0(func() -> String { return prefix + "!" })
+}
+
+func main() {
+    val c2 = "xyz"
+    val e: E1 = E1.V0(func() -> String { return c2 })
+    println(show(e))
+
+    val base = 10
+    println(show(E1.V1(5, func(x: Int) -> Int { return x + base })))
+
+    println(show(make("hi")))
+
+    var xs: [E1] = []
+    val w = "pushed"
+    xs.push(E1.V0(func() -> String { return w }))
+    xs.push(E1.V2)
+    for x in xs {
+        println(show(x))
+    }
+
+    val step = 3
+    val m: Mb[func(Int) -> Int] = Mb.So(func(x: Int) -> Int { return x * step })
+    match m {
+        Mb.So(f) -> println("{f(4)}")
+        Mb.No -> println("none")
+    }
+
+    val c = shared Counter()
+    val bump = E1.V1(2, func(x: Int) -> Int {
+        c.n = c.n + x
+        return c.n
+    })
+    println(show(bump))
+    println(show(bump))
+    println("{c.n}")
+}

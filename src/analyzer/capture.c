@@ -1519,6 +1519,16 @@ static void walk_node_for_lambdas(CaptureCtx *ctx, Iron_Node *node) {
             }
             break;
         }
+        case IRON_NODE_ENUM_CONSTRUCT: {
+            /* A payload is stored in the enum value like a field (#1206:
+             * a lambda payload was never analyzed, and the C named its
+             * captures as globals). */
+            Iron_EnumConstruct *ec = (Iron_EnumConstruct *)node;
+            for (int i = 0; i < ec->arg_count; i++) {
+                walk_with_use(ctx, ec->args[i], LUSE_FIELD, ec->enum_name);
+            }
+            break;
+        }
         case IRON_NODE_ARRAY_LIT: {
             Iron_ArrayLit *al = (Iron_ArrayLit *)node;
             walk_node_for_lambdas(ctx, al->size);
