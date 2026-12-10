@@ -348,6 +348,7 @@ add_library(iron_compiler STATIC
     src/analyzer/unused_var.c
     src/analyzer/caps.c
     src/analyzer/effects.c
+    src/analyzer/method_index.c
     src/analyzer/iface_collect.c
     src/analyzer/iface_defaults.c
     src/analyzer/generics.c

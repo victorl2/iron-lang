@@ -37,6 +37,7 @@
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
@@ -333,6 +334,21 @@ static bool element_list(Structural *c, const Iron_Node *e, Place *out, const Ir
 /* The declaration a call runs, when it can be told from the call alone:
  * a named function, or a method of an object type. `params` receives its
  * parameters. NULL for a function value, an interface method, a built-in. */
+/* The methods of the program being checked, by name: built on first use
+ * and dropped by iron_borrow_structural_begin. */
+static _Thread_local Iron_MethodIndex   *g_methods;
+static _Thread_local const Iron_Program *g_methods_program;
+
+static const Iron_MethodIndex *program_methods(const Iron_Program *program) {
+    if (!g_methods || g_methods_program != program) {
+        iron_method_index_free(g_methods);
+        g_methods = iron_method_index_new(program->decls,
+                                          program->decl_count + program->prelude_decl_count);
+        g_methods_program = program;
+    }
+    return g_methods;
+}
+
 static const Iron_Node *callee_decl(Structural *c, const Iron_Node *call, Iron_Node ***params,
                                     int *param_count) {
     if (call->kind == IRON_NODE_CALL) {
@@ -355,20 +371,11 @@ static const Iron_Node *callee_decl(Structural *c, const Iron_Node *call, Iron_N
     if (!rt || rt->kind != IRON_TYPE_OBJECT || !rt->object.decl || !rt->object.decl->name)
         return NULL;
     const char *type_name = rt->object.decl->name;
-    const Iron_Node *found = NULL;
-    int total = c->program->decl_count + c->program->prelude_decl_count;
-    for (int i = 0; i < total; i++) {
-        const Iron_Node *d = c->program->decls[i];
-        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
-        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
-        if (!md->type_name || !md->method_name || strcmp(md->type_name, type_name) != 0 ||
-            strcmp(md->method_name, mc->method) != 0)
-            continue;
-        if (found) return NULL;     /* more than one: not told apart here */
-        found = d;
-    }
-    if (!found) return NULL;
-    const Iron_MethodDecl *md = (const Iron_MethodDecl *)found;
+    int matches = 0;
+    const Iron_MethodDecl *md =
+        iron_method_index_find(program_methods(c->program), type_name, mc->method, &matches);
+    /* More than one: not told apart here. */
+    if (!md || matches != 1) return NULL;
     if (!md->body) return NULL;
     /* The receiver is the first parameter of a method that has one. */
     int skip = 0;
@@ -379,7 +386,7 @@ static const Iron_Node *callee_decl(Structural *c, const Iron_Node *call, Iron_N
     if (md->param_count != mc->arg_count + skip) return NULL;
     *params = md->params ? md->params + skip : NULL;
     *param_count = md->param_count - skip;
-    return found;
+    return (const Iron_Node *)md;
 }
 
 typedef struct {
@@ -672,6 +679,9 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     for (int i = 0; i < (int)hmlen(g_effects); i++) arrfree(g_effects[i].effects);
     hmfree(g_effects);
     g_effects = NULL;
+    iron_method_index_free(g_methods);
+    g_methods = NULL;
+    g_methods_program = NULL;
     g_effect_summaries = summaries;
     g_generation = 0;
 }
