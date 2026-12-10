@@ -1,0 +1,29 @@
+-- B7: each turn makes a new object, but the first one is also kept in
+-- `keep`, so it outlives its turn; its task is never awaited and the read
+-- of `keep` races with it (#1263).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    var keep = shared Cell(0)
+    for i in range(2) {
+        val c = shared Cell(0)
+        if i == 0 {
+            keep = c
+        }
+        val t = spawn("w") {
+            c.v = 1
+            return 0
+        }
+        if i == 0 {
+            continue
+        }
+        await t
+    }
+    println("{keep.v}")
+}

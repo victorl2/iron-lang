@@ -1,0 +1,26 @@
+-- B7: `alias` is declared on every turn, but it is a copy of `cell`, the
+-- same object. The first turn's task is never awaited (`continue`), so the
+-- read after the loop races with it; a new binding is not a new object (#1263).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    for i in range(2) {
+        val alias = cell
+        val t = spawn("w") {
+            alias.v = 1
+            return 0
+        }
+        if i == 0 {
+            continue
+        }
+        await t
+    }
+    println("{cell.v}")
+}

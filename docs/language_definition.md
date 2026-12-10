@@ -4157,11 +4157,29 @@ stores to a field or implementations of an interface requires a written
   The same holds for a captured `var` below. The task of an earlier turn
   is another thread too: a spawn in a loop whose task writes the object
   may not be reached again while that task may still run, unless it was
-  awaited first. For direct local strong handles, the checker follows
+  awaited first. A binding declared again on the next turn holds another
+  object only when the checker can show it: a local `val` or `var` whose
+  value is new (`shared T(...)` or a constructor of values that hold no
+  handle, a list literal of them, a call to a function that makes a new
+  object and touches no global), and that is only reached through, never
+  copied, stored, passed on to be kept or captured by a closure. A copy
+  of an outer handle, a handle read from a field or a list, a parameter,
+  a loop variable and a pattern binding may be the same object on every
+  turn, so the earlier task still counts. For direct local strong handles, the checker follows
   copies and
   reassignments. A write through a handle in the task conflicts with an
   access through another local that still holds that object. Assigning the
   local a different object before the access ends that alias.
+- **Tasks a task leaves running.** `await t` orders what `t` did, and
+  starting another task is one of those things, but what that task does
+  is not. An `await` ends the window of a task only when the task's body,
+  closures it calls included, leaves no task running: every `spawn` in it
+  has a `val` handle awaited on every way out of the body it is written
+  in, no function it calls `detaches` (6.9.9), and it calls no function
+  value whose body is not in view. A task that sends a `shared` or `weak`
+  handle on a channel hands the object to some other thread, so its
+  `await` does not end the window either. The same applies to the
+  atomic publication below and to captured `var`s.
 - **Captured `var`s.** A captured `var` is one cell both threads see. The
   task may not write it while the code around it may use it, and that code
   may not write it while the task may read it. A task that writes it and is
@@ -4717,8 +4735,14 @@ body. It is not a proof about the program, for these reasons:
     shutdown and the lifetime of each sound, stream and callback environment.
     Text formatting and conversion, path queries, file digests and the data,
     image, wave and mesh code exporters use per-call storage.
-  - In the thread rule, a second holder reached through a field, a list
-    element, or another place whose handle identity is unknown.
+  - In the thread rule, a second holder of the object a task uses whose
+    handle identity is unknown: the checker follows direct local strong
+    handles and copies of them by name, not an object reached through a
+    field of another object (`holder.c.v` in the task, `cell.v` outside),
+    an element of a list (`list[0].v`), a part of a tuple taken apart in
+    the task, a strong handle made from a `weak` one (`w.shared()`), or a
+    handle received on a channel. A race through one of these is not
+    reported.
   - In the thread rule, an atomic that orders accesses in any other shape
     than the publication of 6.9.8: a flag stored with a value that changes
     from turn to turn (`flag.set(i + 1)`), a flag reused by several tasks,

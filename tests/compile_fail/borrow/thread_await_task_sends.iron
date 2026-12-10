@@ -1,0 +1,26 @@
+-- B7: the task hands the handle to another thread on a channel; awaiting
+-- the task does not order what the receiver does with it (#1263).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val ch = Channel[shared Cell](4)
+    val r = spawn("r") {
+        val h = ch.recv()
+        h.v = 5
+        return 0
+    }
+    val outer = spawn("outer") {
+        ch.send(cell)
+        return 0
+    }
+    await outer
+    println("{cell.v}")
+    await r
+}

@@ -202,8 +202,15 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         /* A closure can read a cell after a later assignment, even when it
          * held another object at capture. The task under examination may
          * access the object, but may not move its handle elsewhere. */
+        /* A task the task starts (#1263) is checked with it: its accesses
+         * count as the task's own. */
+        bool in_task = false;
+        for (ptrdiff_t c = arrlen(s->closures) - 1; s->task && c >= 0; c--) {
+            if (s->closures[c] == s->task) { in_task = true; break; }
+            if (s->closures[c]->kind != IRON_NODE_SPAWN) break;
+        }
         if (scope != s->root && hmget(s->home, d) != scope &&
-            !(scope == s->task && (use == ACCESS || use == ARGUMENT)))
+            !(in_task && (use == ACCESS || use == ARGUMENT)))
             hmput(rc->captured, d, 1);
         if (!release && parent && parent->kind == IRON_NODE_UNARY &&
             ((const Iron_UnaryExpr *)parent)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)

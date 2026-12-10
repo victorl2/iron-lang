@@ -21,7 +21,8 @@
  *
  * The type alone would reject programs that are correct, so three cases
  * also look at when the task runs. The flow engine opens the window at a spawn
- * and closes it when the matching await runs on that path:
+ * and closes it when the matching await runs on that path, unless the task
+ * may leave another task running (task_unended):
  *
  *   - a read-only pointer is let through when the task is surely awaited
  *     (and in a parallel `for`, which waits for its body);
@@ -47,6 +48,7 @@
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/scope.h"
@@ -93,6 +95,7 @@ typedef struct {
     /* While a shared handle is looked for: the other bindings that hold
      * it (their declarations). */
     const Iron_Node **also;
+    NodeSet   *unended;        /* spawn -> its await does not end its window */
 } Ctx;
 
 static bool is_named_object(const Iron_Type *t, const char *name) {
@@ -407,6 +410,13 @@ typedef struct Window {
     unsigned access;    /* object accesses common to every task exit */
     Iron_RcLocals *rc;
     const struct Publication *pub;   /* the task publishes the object (#1169) */
+    /* A new binding of `sym` on a later turn holds a new object (or, for a
+     * captured `var`, is a new cell) that nothing else holds: the earlier
+     * task's window does not reach it (#1263). */
+    bool renews;
+    /* An `await` of the task does not end it: its body may leave a task
+     * running, or hand a handle to another thread (#1263). */
+    bool unended;
 } Window;
 
 typedef struct {
@@ -548,7 +558,8 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     if (n->kind == IRON_NODE_AWAIT && w->start && w->start->kind == IRON_NODE_SPAWN) {
         Iron_FlowBinding b = iron_flow_ident_binding(((Iron_AwaitExpr *)n)->handle);
         if ((b.decl == w->start || (b.decl && b.decl->kind == IRON_NODE_VAL_DECL &&
-            ((const Iron_ValDecl *)b.decl)->init == w->start)) && !s->lost) s->active = false;
+            ((const Iron_ValDecl *)b.decl)->init == w->start)) && !s->lost && !w->unended)
+            s->active = false;
     }
     if (!iron_flow_final(f) || !w->sym || w->found) return;
     if (!w->writes_only && n->kind == IRON_NODE_IDENT &&
@@ -573,14 +584,24 @@ static void window_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const 
     Window *w = iron_flow_ctx(f);
     WindowState *s = state;
     iron_rc_bind(w->rc, s->holders, b.decl, init ? init : b.decl);
-    /* A new cell on the next iteration belongs to another worker. */
-    if (w->start && w->sym && b.decl == w->sym->decl_node) s->active = s->lost = false;
+    /* A new cell, or a new object no one else holds, on the next turn is
+     * not what the earlier task uses. A copy of an outer handle is. */
+    if (w->start && w->sym && w->renews && b.decl == w->sym->decl_node) s->active = s->lost = false;
 }
 
 static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Node *n,
                                               Iron_FlowClosureKind kind) {
     Window *w = iron_flow_ctx(f);
-    if (w->measuring) return IRON_FLOW_CLOSURE_SKIP;
+    if (w->measuring) {
+        /* A task the task starts makes its accesses too. */
+        if (kind == IRON_FLOW_CLOSURE_SPAWN) {
+            Window m = { .c = w->c, .sym = w->sym, .measuring = true, .parent = w };
+            for (const Window *frame = w; frame; frame = frame->parent)
+                if (frame->root == n) return IRON_FLOW_CLOSURE_SKIP;
+            ((WindowState *)state)->access |= run_window(m, n).access;
+        }
+        return IRON_FLOW_CLOSURE_SKIP;
+    }
     if (kind == IRON_FLOW_CLOSURE_PARALLEL_FOR) return IRON_FLOW_CLOSURE_INLINE;
     if (n != w->start && ((WindowState *)state)->active && w->sym && !w->found && iron_flow_final(f) &&
         kind == IRON_FLOW_CLOSURE_SPAWN) {
@@ -875,13 +896,272 @@ static bool waits_for(const Publication *p, const Iron_Node *cond) {
 static void window_loop_exit(Iron_Flow *f, void *state, Iron_Node *loop) {
     Window *w = iron_flow_ctx(f);
     WindowState *s = state;
-    if (w->pub && s->active && !s->lost && loop->kind == IRON_NODE_WHILE &&
+    if (w->pub && s->active && !s->lost && !w->unended && loop->kind == IRON_NODE_WHILE &&
         waits_for(w->pub, ((const Iron_WhileStmt *)loop)->condition))
         s->active = false;
 }
 
+/* ── New object, or the same one (#1263) ──────────────────────────────────── */
+
+/* A value that is a new object, and holds no handle to an old one: a
+ * literal, `null`, `shared T(...)`, a construction or a list of such
+ * values, a factory call, or anything whose type holds no handle. */
+static bool fresh_value(const Iron_BorrowSummaries *summaries, const Iron_Node *n, int depth) {
+    if (!n || depth > 32) return false;
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+    Iron_ThreadPart part;
+    if (n->kind == IRON_NODE_NULL_LIT || n->kind == IRON_NODE_INT_LIT ||
+        n->kind == IRON_NODE_FLOAT_LIT || n->kind == IRON_NODE_STRING_LIT ||
+        n->kind == IRON_NODE_BOOL_LIT)
+        return true;
+    if (t && !iron_thread_unsafe_type(t, false, false, &part)) return true;
+    switch ((int)n->kind) {
+        case IRON_NODE_RC:
+            return fresh_value(summaries, ((const Iron_RcExpr *)n)->inner, depth + 1);
+        case IRON_NODE_CONSTRUCT: {
+            const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
+            if (ce->desugared) return false;
+            for (int i = 0; i < ce->arg_count; i++)
+                if (!fresh_value(summaries, ce->args[i], depth + 1)) return false;
+            /* A constructor may keep a handle it reaches some other way. */
+            const Iron_Node *d = iron_borrow_call_target(summaries, n);
+            const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(summaries, d) : NULL;
+            return !d || (s && !s->incomplete && !s->detaches && !s->reads_globals &&
+                          !s->writes_globals && !s->written_global_count && !s->read_global_count);
+        }
+        case IRON_NODE_ARRAY_LIT: {
+            const Iron_ArrayLit *a = (const Iron_ArrayLit *)n;
+            for (int i = 0; i < a->element_count; i++)
+                if (!fresh_value(summaries, a->elements[i], depth + 1)) return false;
+            return true;
+        }
+        case IRON_NODE_CALL:
+            return iron_loan_rc_factory(summaries, n);
+        default:
+            return false;
+    }
+}
+
+/* Every use of one binding keeps its object to itself. */
+typedef struct {
+    Ctx *c;
+    const Iron_Node *decl, *start;
+    const Iron_Node **parents;    /* stb_ds */
+    const Iron_Node **closures;   /* stb_ds: lambdas and tasks around the node */
+    const Iron_Node *home;        /* the closure the binding is declared in */
+    bool homed, escapes;
+} Confine;
+
+static bool is_closure_node(const Iron_Node *n) {
+    return n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
+           (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel);
+}
+
+static bool holds_no_handle(const Iron_Node *n) {
+    const Iron_Type *t = n ? ((const Iron_ExprNode *)n)->resolved_type : NULL;
+    Iron_ThreadPart part;
+    return t && !iron_thread_unsafe_type(t, false, false, &part);
+}
+
+/* The identifier at the top of the parent stack names the binding: does
+ * this use keep the object where it is? */
+static bool use_confined(Confine *k) {
+    ptrdiff_t i = arrlen(k->parents) - 1;
+    const Iron_Node *child = k->parents[i];
+    const Iron_Node *parent = i > 0 ? k->parents[i - 1] : NULL;
+    bool place = false;
+    /* `h.f`, `h[i].f`: what is read out must hold no handle, unless it is
+     * written or reached further. */
+    while (parent && ((parent->kind == IRON_NODE_FIELD_ACCESS &&
+                       ((const Iron_FieldAccess *)parent)->object == child) ||
+                      (parent->kind == IRON_NODE_INDEX &&
+                       ((const Iron_IndexExpr *)parent)->object == child))) {
+        place = true;
+        child = parent;
+        i--;
+        parent = i > 0 ? k->parents[i - 1] : NULL;
+    }
+    if (parent && parent->kind == IRON_NODE_ASSIGN) {
+        const Iron_AssignStmt *a = (const Iron_AssignStmt *)parent;
+        if (a->target == child) return place;  /* `h = x` gives the binding another object */
+    }
+    if (parent && parent->kind == IRON_NODE_BINARY) {
+        const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)parent;
+        const Iron_Node *other = b->left == child ? b->right : b->left;
+        if (other && other->kind == IRON_NODE_NULL_LIT) return true;
+    }
+    if (parent && (parent->kind == IRON_NODE_CALL || parent->kind == IRON_NODE_METHOD_CALL)) {
+        /* The handle sent by the send under examination is handed over. */
+        if (parent == k->start && !place) return true;
+        if (!place && iron_loan_rc_local_call(k->c->summaries, parent, child)) return true;
+        if (place && parent->kind == IRON_NODE_METHOD_CALL &&
+            ((const Iron_MethodCallExpr *)parent)->object == child &&
+            iron_loan_rc_local_call(k->c->summaries, parent, child))
+            return true;
+    }
+    return place && holds_no_handle(child);
+}
+
+static bool confine_visit(Iron_Visitor *v, Iron_Node *n) {
+    Confine *k = v->ctx;
+    if (k->escapes) return false;
+    if (n == k->decl) {
+        k->home = arrlen(k->closures) ? arrlast(k->closures) : NULL;
+        k->homed = true;
+    }
+    arrput(k->parents, (const Iron_Node *)n);
+    if (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == k->decl) {
+        const Iron_Node *inner = arrlen(k->closures) ? arrlast(k->closures) : NULL;
+        /* A closure other than the task keeps the handle in its
+         * environment, to be run at any time. */
+        if ((inner != k->home && inner != k->start) || !use_confined(k)) k->escapes = true;
+    }
+    if (is_closure_node(n)) arrput(k->closures, (const Iron_Node *)n);
+    return !k->escapes;
+}
+
+static void confine_post(Iron_Visitor *v, Iron_Node *n) {
+    Confine *k = v->ctx;
+    if (arrlen(k->parents) && arrlast(k->parents) == n) (void)arrpop(k->parents);
+    if (is_closure_node(n) && arrlen(k->closures) && arrlast(k->closures) == n)
+        (void)arrpop(k->closures);
+}
+
+/* Does a new binding of `sym` on a later turn hold an object no earlier
+ * turn's task can reach? Only for a local `val` or `var` declared with a
+ * fresh value, every use of which keeps the object to itself: a copy of
+ * an outer handle, a field, an element, a parameter, a loop variable or a
+ * pattern binding is the same object again, or may be. `start` is the
+ * spawn (or the send) the window follows. */
+static bool binding_renews(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start) {
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    const Iron_Node *init = NULL;
+    if (!d) return false;
+    if (d->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (vd->is_global || vd->binding_count) return false;
+        init = vd->init;
+    } else if (d->kind == IRON_NODE_VAR_DECL) {
+        const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
+        if (vd->is_global) return false;
+        init = vd->init;
+    } else {
+        return false;
+    }
+    if (!init || !fresh_value(c->summaries, init, 0)) return false;
+    Confine k = { .c = c, .decl = d, .start = start };
+    Iron_Visitor v = { &k, confine_visit, confine_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(k.parents);
+    arrfree(k.closures);
+    return k.homed && !k.escapes;
+}
+
+/* ── Tasks a task leaves behind (#1263) ──────────────────────────────────── */
+
+/* `await t` orders what `t` did, and that includes starting other tasks,
+ * not what those do. A task's await ends a window only when its body
+ * leaves no task running and hands no handle to another thread:
+ *
+ *   - every spawn in it (at any depth, in a closure too) has a `val`
+ *     handle that is surely awaited in the body it is written in, and
+ *     the task of that spawn leaves none either (it is in the walk);
+ *   - no call in it goes to a function whose summary `detaches`, or
+ *     through a function value whose body is not in view;
+ *   - nothing it sends on a channel holds a `shared` or `weak` handle. */
+typedef struct {
+    Ctx *c;
+    const Iron_Node **closures;   /* stb_ds */
+    const Iron_Node **parents;    /* stb_ds */
+    const Iron_Node **lambdas;    /* stb_ds: lambda bodies already walked */
+    bool unended;
+} Leaves;
+
+static bool leaves_visit(Iron_Visitor *v, Iron_Node *n);
+static void leaves_post(Iron_Visitor *v, Iron_Node *n);
+
+static void leaves_walk(Leaves *l, Iron_Node *n) {
+    Iron_Visitor v = { l, leaves_visit, leaves_post };
+    iron_ast_walk(n, &v);
+}
+
+static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
+    Leaves *l = v->ctx;
+    if (l->unended) return false;
+    const Iron_Node *parent = arrlen(l->parents) ? arrlast(l->parents) : NULL;
+    if (n->kind == IRON_NODE_SPAWN && arrlen(l->closures)) {
+        const Iron_SpawnStmt *sp = (const Iron_SpawnStmt *)n;
+        const Iron_Node *handle = parent && parent->kind == IRON_NODE_VAL_DECL &&
+                                  ((const Iron_ValDecl *)parent)->init == n ? parent : NULL;
+        if (!sp->handle_name || !handle ||
+            !iron_borrow_task_awaited((Iron_Node *)arrlast(l->closures), n, handle, l->c->cancel))
+            l->unended = true;
+    } else if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+               n->kind == IRON_NODE_CONSTRUCT) {
+        const Iron_Node *d = iron_borrow_call_target(l->c->summaries, n);
+        const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(l->c->summaries, d) : NULL;
+        if (s && s->detaches) l->unended = true;
+        if (!d && n->kind == IRON_NODE_CALL) {
+            Iron_Node *callee = ((Iron_CallExpr *)n)->callee;
+            const Iron_Type *t = callee ? ((Iron_ExprNode *)callee)->resolved_type : NULL;
+            const Iron_Symbol *sym = callee && callee->kind == IRON_NODE_IDENT
+                                         ? ((const Iron_Ident *)callee)->resolved_sym : NULL;
+            /* A function value: a local, a parameter, a field. */
+            bool value = callee && (callee->kind != IRON_NODE_IDENT ||
+                                    (sym && (sym->sym_kind == IRON_SYM_VARIABLE ||
+                                             sym->sym_kind == IRON_SYM_PARAM)));
+            if (value && t && t->kind == IRON_TYPE_FUNC) {
+                Iron_Node *body = lambda_value(callee);
+                bool seen = false;
+                for (ptrdiff_t i = 0; body && i < arrlen(l->lambdas); i++) seen |= l->lambdas[i] == body;
+                if (!body) l->unended = true;
+                else if (!seen) {
+                    arrput(l->lambdas, (const Iron_Node *)body);
+                    leaves_walk(l, body);
+                }
+            }
+        }
+        if (n->kind == IRON_NODE_METHOD_CALL) {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+            const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            Iron_ThreadPart part;
+            if (is_named_object(recv, "Channel") && mc->method && strcmp(mc->method, "send") == 0 &&
+                mc->arg_count >= 1 && mc->args[0] &&
+                iron_thread_unsafe_type(((const Iron_ExprNode *)mc->args[0])->resolved_type, false,
+                                        false, &part) &&
+                (part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK))
+                l->unended = true;
+        }
+    }
+    if (n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_LAMBDA) arrput(l->closures, (const Iron_Node *)n);
+    arrput(l->parents, (const Iron_Node *)n);
+    return !l->unended;
+}
+
+static void leaves_post(Iron_Visitor *v, Iron_Node *n) {
+    Leaves *l = v->ctx;
+    if (arrlen(l->parents) && arrlast(l->parents) == n) (void)arrpop(l->parents);
+    if ((n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_LAMBDA) && arrlen(l->closures) &&
+        arrlast(l->closures) == n)
+        (void)arrpop(l->closures);
+}
+
+static bool task_unended(Ctx *c, const Iron_Node *task) {
+    if (!task || task->kind != IRON_NODE_SPAWN) return false;
+    ptrdiff_t at = hmgeti(c->unended, task);
+    if (at >= 0) return c->unended[at].value != 0;
+    Leaves l = { .c = c };
+    leaves_walk(&l, (Iron_Node *)task);
+    arrfree(l.closures);
+    arrfree(l.parents);
+    arrfree(l.lambdas);
+    hmput(c->unended, task, l.unended ? 1 : 0);
+    return l.unended;
+}
+
 static Window run_window(Window w, Iron_Node *root) {
     Ctx *c = w.c;
+    if (w.start && !w.measuring) w.unended = task_unended(c, w.start);
     if (!root)
         root = arrlen(c->scopes) ? c->scopes[arrlen(c->scopes) - 1] : (Iron_Node *)c->fn->decl;
     w.root = root;
@@ -900,15 +1180,15 @@ static Window run_window(Window w, Iron_Node *root) {
 }
 
 static Window window(Ctx *c, Iron_Node *root, const Iron_Node *start,
-                     const Iron_Symbol *sym, bool writes_only) {
+                     const Iron_Symbol *sym, bool writes_only, bool renews) {
     Window w = { .c = c, .start = start, .sym = sym, .writes_only = writes_only,
-                 .active_on_entry = !start };
+                 .active_on_entry = !start, .renews = renews };
     return run_window(w, root);
 }
 
 /* Does the task write what `sym` holds, on some path through its body? */
 static bool task_may_write(Ctx *c, Iron_Node *task, const Iron_Symbol *sym) {
-    return task->kind == IRON_NODE_SPAWN && window(c, task, NULL, sym, true).found;
+    return task->kind == IRON_NODE_SPAWN && window(c, task, NULL, sym, true, false).found;
 }
 
 /* ── Other bindings of one handle ────────────────────────────────────────── */
@@ -1009,9 +1289,11 @@ static void check_captured_var(Ctx *c, Iron_SpawnStmt *spawn, const Iron_Capture
     if (!cap->sym || iron_sync_type(cap->type)) return;
     char who[160], msg[400];
     task_name((const Iron_Node *)spawn, who, sizeof(who));
-    const Iron_Node *inside = window(c, (Iron_Node *)spawn, NULL, cap->sym, true).found;
+    const Iron_Node *inside = window(c, (Iron_Node *)spawn, NULL, cap->sym, true, false).found;
     if (inside) {
-        Window ow = { .c = c, .start = (Iron_Node *)spawn, .sym = cap->sym, .task_writes = true };
+        /* A `var` declared again on the next turn is a new cell. */
+        Window ow = { .c = c, .start = (Iron_Node *)spawn, .sym = cap->sym, .task_writes = true,
+                      .renews = true };
         const Iron_Node *outside = run_window(ow, NULL).found;
         if (!outside || !report_once(c, inside)) return;
         snprintf(msg, sizeof(msg),
@@ -1027,7 +1309,7 @@ static void check_captured_var(Ctx *c, Iron_SpawnStmt *spawn, const Iron_Capture
             "atomic");
         return;
     }
-    const Iron_Node *outside = window(c, NULL, (Iron_Node *)spawn, cap->sym, true).found;
+    const Iron_Node *outside = window(c, NULL, (Iron_Node *)spawn, cap->sym, true, true).found;
     if (!outside || !report_once(c, outside)) return;
     snprintf(msg, sizeof(msg), "`%s` is written while %s, which reads it, may be running",
              cap->name, who);
@@ -1061,7 +1343,8 @@ static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEn
     if (!cap->sym || task->kind != IRON_NODE_SPAWN) return NULL;
     if (cap->type && cap->type->kind == IRON_TYPE_RC) {
         Window w = { .c = c, .start = task, .sym = cap->sym, .local_handles = true,
-                     .task_writes = task_may_write(c, task, cap->sym) };
+                     .task_writes = task_may_write(c, task, cap->sym),
+                     .renews = binding_renews(c, cap->sym, task) };
         Publication pub;
         if (publication(c, (const Iron_SpawnStmt *)task, cap, &pub)) w.pub = &pub;
         Window measure = { .c = c, .sym = cap->sym, .measuring = true };
@@ -1070,7 +1353,8 @@ static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEn
     }
     c->also = aliases_of(c, cap->sym);
     Window w = { .c = c, .start = task, .sym = cap->sym,
-                 .task_writes = task_may_write(c, task, cap->sym) };
+                 .task_writes = task_may_write(c, task, cap->sym),
+                 .renews = binding_renews(c, cap->sym, task) };
     const Iron_Node *use = run_window(w, NULL).found;
     arrfree(c->also);
     c->also = NULL;
@@ -1080,7 +1364,7 @@ static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEn
 static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *caps, int count) {
     char who[160], why[320], msg[640];
     bool waited = task->kind != IRON_NODE_SPAWN ||
-                  !window(c, NULL, task, NULL, false).outstanding;
+                  !window(c, NULL, task, NULL, false, false).outstanding;
     for (int i = 0; i < count; i++) {
         const Iron_CaptureEntry *cap = &caps[i];
         Iron_ThreadPart part;
@@ -1208,7 +1492,8 @@ static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
             arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
         if (!sym || sym->sym_kind != IRON_SYM_VARIABLE) return;
         c->also = aliases_of(c, sym);
-        later = window(c, NULL, (const Iron_Node *)mc, sym, false).found;
+        later = window(c, NULL, (const Iron_Node *)mc, sym, false,
+                       binding_renews(c, sym, (const Iron_Node *)mc)).found;
         arrfree(c->also);
         c->also = NULL;
         if (!later) return;
@@ -1458,4 +1743,5 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     arrfree(c.task_lambdas);
     arrfree(c.scopes);
     hmfree(c.decl_home);
+    hmfree(c.unended);
 }

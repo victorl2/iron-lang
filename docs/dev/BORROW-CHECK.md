@@ -123,8 +123,17 @@ running with no handle, and the next turn's `await` cleared the bit all
 the same, so a use after it raced with the earlier task (#1198, found
 while working on `detaches`). The window now also keeps a `lost` bit,
 set when the spawn runs while the bit is still set; a lost task is never
-ended by an `await`. A new binding of a captured `var` or handle on the
-next turn clears both, since the earlier task holds the old one.
+ended by an `await`. A new binding of a captured `var` on the next turn
+clears both, since the earlier task holds the old cell. For a handle that
+reset was wrong whenever the new binding held the same object (#1263): `val
+alias = cell` on each turn made the lost task and the overlapping spawn
+vanish. `binding_renews` now clears the state only for a local whose
+initializer is a new object (`fresh_value`: `shared T(...)`, constructors
+and list literals of values with no handle, `iron_loan_rc_factory` calls)
+and whose every use keeps the object to itself (`use_confined`: field
+reads of handle-free values, method receivers and arguments that
+`iron_loan_rc_local_call` accepts, null tests, the send being followed).
+Loop variables, pattern bindings, parameters and copies keep the state.
 `thread_await_earlier_turn*.iron` in `tests/compile_fail/borrow` hold
 both shapes.
 
@@ -136,6 +145,24 @@ some path through its body), B7 now reports the spawn as the other
 access. Tasks that only read may overlap. The fixtures are
 `thread_spawn_loop_overlap*.iron`, and
 `borrow_accept/thread_spawn_loop_readers.iron` the near misses.
+
+The `await` of a task closed its window even when the task had started
+another one and left it running (#1263): `await outer` orders the spawn
+of `inner`, not its accesses. `task_unended` walks the task's body
+(closures it calls included) and keeps the window open across the
+`await`, and across the publication edge, when a nested spawn is not
+surely awaited in the body it is written in (`iron_borrow_task_awaited`),
+when a callee's summary `detaches`, when a function value whose body is
+not in view is called, or when the task sends a `shared` or `weak` handle
+on a channel. The accesses of a nested task now count as the task's own
+when measuring the task (`window_closure`) and in the holder sets
+(`borrow_rc.c`), so a child that writes through a second handle of the
+object is matched as the task itself is. Fixtures:
+`thread_loop_*.iron`, `thread_await_child*.iron`,
+`thread_await_task_sends.iron`, `thread_publish_child.iron`, and
+`borrow_accept/thread_loop_new_objects.iron` for the near misses. Still
+open: a second holder reached through a field, an element, a tuple part,
+a weak upgrade or a channel receive (manual 6.9.12).
 
 ### Publication through an atomic flag (#1169)
 
