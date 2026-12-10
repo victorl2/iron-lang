@@ -1,0 +1,7 @@
+// #1241: xs[i] = [..] on a list of lists emitted a C array.
+
+func main() {
+    var xs: [[Bool]] = [[], []]
+    xs[1] = [false, true, true]
+    println("{xs[1].len()}")
+}

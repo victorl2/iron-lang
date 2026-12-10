@@ -273,3 +273,64 @@ under `OUTDIR/fail/`; `--reduce` shrinks it (segment programs lose whole
 segments). The `crypto` area cross-checks AEAD ciphertexts with Python's
 `cryptography` package when it is installed (`pip install --target DIR
 cryptography` and `PYTHONPATH=DIR` work in the iron-dev container).
+
+## Shapes and operations
+
+`tests/fuzz/shape_fuzz.py` (generator: `tests/fuzz/shape_gen.py`, #1194)
+looks for the bugs found where less-used features meet. It generates
+well-typed programs from a type grammar. The shapes are lists, maps,
+optionals, tuples, plain objects, objects with `copy` and `drop` blocks,
+enums with payloads, interfaces with several implementors, closures,
+`shared`, `weak`, `shared [T]`, a generic object and a generic enum,
+nested up to depth 3. Each program has a few probes, each a function of
+its own. A probe applies one operation to values of a random type: a
+literal, destructuring, `match`, interface dispatch, copy, move (`take`),
+drop (pop, remove, clear, overwrite, reassignment, scope exit), push and
+put, a return, a closure capture, `defer`, or a field assignment. It
+prints the values through a show function the program declares per type.
+The expected text comes from a model of the values.
+
+Every program is checked against these oracles:
+
+- it builds (`reject`: a diagnostic, `cc`: C the C compiler refuses,
+  `ice`: a compiler crash);
+- valgrind reports nothing (`memory`) and the program does not crash;
+- `live 0` after each probe (`drops`). Each object with a `drop` block
+  counts its constructions and copies in `made` and its drops in
+  `dropped`, so every value a probe made has been dropped exactly once by
+  the time the probe returns;
+- the output is the model's (`wrong`);
+- `--no-optimize`, `--debug` and `--release` builds print the same
+  (`parity`);
+- each ill-typed variant is rejected by `ironc check` (`accept`). A
+  variant changes one written type (a binding annotation, a destructuring
+  pattern's type, a function's result type, the element type of a list
+  that is pushed to) so that the value no longer has it.
+
+```sh
+python3 tests/fuzz/shape_fuzz.py run build/ironc /tmp/sf 1 500 -j8 --reduce
+python3 tests/fuzz/shape_fuzz.py run build/ironc /tmp/sf 1 200 -j4 --asan /tmp/rt_asan
+python3 tests/fuzz/shape_fuzz.py --gen 17          # one program, its output, its variants
+```
+
+`--reduce` shrinks one program per distinct failure. It first finds the
+one probe that still fails, then tries programs of the same operation at
+a lower type depth, then deletes lines and blocks while the failure keeps
+its signature. The signature is the kind, the normalized first error and
+the operation, and it is also how failures are grouped. `OUTDIR/report.md`
+lists the distinct failures with their reduced programs, and the coverage
+table: for each shape and operation, the programs exercised and
+generated. `OUTDIR/fail/<kind>_<hash>/` holds the original and reduced
+programs. Failures of open issues are listed in `KNOWN` in
+`shape_fuzz.py`. They are counted but do not fail a run; remove the entry
+when the issue is fixed.
+
+ctest runs fixed seeds (`shape_fuzz`, label `fuzz`) and every program in
+`tests/fuzz/regressions/shapes/` (`shape_fuzz_regressions`). A
+`NAME.iron` there must print `NAME.expected` with every pipeline and be
+clean under valgrind, and a `NAME.reject.iron` must be rejected by
+`ironc check`. Reproducers of bugs that are still open wait in
+`regressions/shapes/open/`, which is not run; move one up when its issue
+is fixed. The nightly `shapes` job in `fuzz.yml` runs 1500 programs from a
+seed that moves with the run number, reduces the failures and writes
+`report.md` to the job summary.

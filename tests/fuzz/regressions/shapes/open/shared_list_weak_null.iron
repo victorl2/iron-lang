@@ -1,0 +1,9 @@
+// #1240: shared [weak null] instantiates the shared list with weak Null.
+
+object P {
+    val n: Int
+}
+func main() {
+    val a: shared [weak P] = shared [weak null]
+    println("{a.len()}")
+}

@@ -1,0 +1,110 @@
+// #1221: with --no-optimize, the loop in sh_LI3_ reads a split-layout
+// [I3] as a plain list. Reduced from seed 168.
+
+func sh_S(x: String) -> String {
+    return "'" + x + "'"
+}
+
+func mk11() -> (E1, weak P4) {
+    return (E1.V0(I1m1(E2.V2)), weak null)
+}
+
+func sh_I1(x: I1) -> String {
+    return x.show()
+}
+
+func sh_E1(x: E1) -> String {
+    match x {
+        E1.V0(p0) -> return "V0(" + sh_I1(p0) + ")"
+    }
+}
+
+func sh_B(x: Bool) -> String {
+    return "{x}"
+}
+
+func sh_WP4_(x: weak P4) -> String {
+    return "W-"
+}
+
+func sh_LI3_(x: [I3]) -> String {
+    var s = "["
+    for e in x {
+    }
+    return s + "]"
+}
+
+func sh_LLI3__(x: [[I3]]) -> String {
+    var s = "["
+    for e in x {
+        s = s + sh_LI3_(e) + ","
+    }
+    return s + "]"
+}
+
+func mv16(var a: [[I3]]) -> [[I3]] {
+    return a.take()
+}
+
+object P4 {
+}
+
+enum E1 {
+    V0(I1),
+}
+
+enum E2 {
+    V0(String),
+    V1(Bool),
+    V2,
+}
+
+interface I1 {
+    readonly func show() -> String
+}
+
+func sh_E2(x: E2) -> String {
+    match x {
+        E2.V0(p0) -> return "V0(" + sh_S(p0) + ")"
+        E2.V1(p0) -> return "V1(" + sh_B(p0) + ")"
+        E2.V2 -> return "V2"
+    }
+}
+
+object I1m1 impl I1 {
+    val v: E2
+    readonly func show() -> String {
+        return "I1m1(" + sh_E2(self.v) + ")"
+    }
+}
+
+interface I3 {
+}
+
+object I3m0 impl I3 {
+    val v: Bool
+}
+
+object I3m1 impl I3 {
+    val v: Bool
+}
+
+object I3m2 impl I3 {
+    val v: Bool
+}
+
+func probe3() {
+    val (d9, d10) = mk11()
+    println(sh_E1(d9) + " " + sh_WP4_(d10))
+}
+
+func probe6() {
+    var x14: [[I3]] = [[I3m1(false), I3m1(true)], [I3m0(false), I3m2(true)]]
+    val y15 = mv16(x14)
+    println(sh_LLI3__(x14) + " " + sh_LLI3__(y15))
+}
+
+func main() {
+    probe3()
+    probe6()
+}

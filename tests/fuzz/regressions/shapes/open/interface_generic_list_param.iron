@@ -1,0 +1,20 @@
+// #1243: an interface method taking [Mb[Gb[Bool]]] names an error type.
+
+object Gb[T] {
+    val v: T
+}
+enum Mb[T] {
+    No,
+    So(T),
+}
+interface I2 {
+    readonly func cnt(xs: [Mb[Gb[Bool]]]) -> Int
+}
+object A impl I2 {
+    val n: Int
+    readonly func cnt(xs: [Mb[Gb[Bool]]]) -> Int { return xs.len() }
+}
+func main() {
+    val i: I2 = A(1)
+    println("{i.cnt([Mb.No])}")
+}

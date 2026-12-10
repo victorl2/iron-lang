@@ -1,0 +1,36 @@
+// #1204: a generic enum over an interface was emitted before the
+// interface's union, and a tuple literal did not wrap an implementor in an
+// interface component.
+interface I1 {
+    readonly func show() -> String
+}
+
+object I1m0 impl I1 {
+    val v: String
+    readonly func show() -> String {
+        return "I1m0(" + self.v + ")"
+    }
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func mk() -> Mb[I1?] {
+    return Mb.So(I1m0("Z9"))
+}
+
+func main() {
+    match mk() {
+        Mb.So(x) -> {
+            if x != null {
+                println(x.show())
+            }
+        }
+        Mb.No -> println("No")
+    }
+    val t: (I1, Int) = (I1m0("a"), 2)
+    val (i, n) = t
+    println("{i.show()} {n}")
+}

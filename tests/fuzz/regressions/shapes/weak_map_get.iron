@@ -1,0 +1,22 @@
+// #1203: a weak handle copied out of a map took no weak count of its own.
+object P1 {
+    val f0: Int
+}
+
+func show(w: weak P1) -> String {
+    val s = w.shared()
+    if s != null {
+        return "P1({s.f0})"
+    }
+    return "W-"
+}
+
+func main() {
+    val h = shared P1(4)
+    var m = Map[String, weak P1]()
+    m.put("k0", h.weak())
+    m.put("k1", weak null)
+    println(show(m.get("k0")) + " " + show(m.get("k1")))
+    val ws: [weak P1] = [h.weak(), weak null]
+    println(show(ws.copy()[0]) + " " + show(ws[1]))
+}

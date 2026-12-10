@@ -1,0 +1,34 @@
+// #1242: overwriting an element of a list of interfaces drops once more
+// than it copies.
+
+var made = 0
+var dropped = 0
+object D1 {
+    val f0: Int
+    init(a0: Int) {
+        self.f0 = a0
+        made += 1
+    }
+    copy {
+        made += 1
+    }
+    drop {
+        dropped += 1
+    }
+}
+interface I1 {
+}
+object A impl I1 {
+    val v: String
+}
+object B impl I1 {
+    val v: D1
+}
+func p() {
+    var xs: [I1] = [B(D1(0)), A("a")]
+    xs[0] = A("xyz")
+}
+func main() {
+    p()
+    println("live {made - dropped}")
+}

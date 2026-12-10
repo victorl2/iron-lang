@@ -1,0 +1,17 @@
+// #1206: a lambda passed as an enum payload does not capture.
+enum E1 {
+    V0(func() -> String),
+}
+
+func show(e: E1) -> String {
+    match e {
+        E1.V0(f) -> return f()
+    }
+    return ""
+}
+
+func main() {
+    val c2 = "xyz"
+    val e: E1 = E1.V0(func() -> String { return c2 })
+    println(show(e))
+}

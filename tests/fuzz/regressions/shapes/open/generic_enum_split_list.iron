@@ -1,0 +1,13 @@
+// #1221: a generic enum over a list of an interface is emitted before the
+// split list type.
+
+interface I1 {
+}
+enum Mb[T] {
+    So(T),
+}
+func mk9() -> Mb[[I1]] {
+    return Mb.So([])
+}
+func main() {
+}

@@ -1,0 +1,23 @@
+// #1205: `weak null` returned as a `weak T` failed the LIR return check.
+object P4 {
+    val f0: Bool
+}
+
+enum E1 {
+    V0(Int),
+}
+
+func mk() -> (E1, weak P4) {
+    return (E1.V0(3), weak null)
+}
+
+func none() -> weak P4 {
+    return weak null
+}
+
+func main() {
+    val (e, w) = mk()
+    match e {
+        E1.V0(n) -> println("{n} {w.shared() == null} {none().shared() == null}")
+    }
+}

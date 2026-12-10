@@ -2355,6 +2355,22 @@ if(Python3_EXECUTABLE)
             stmt coll obj closure)
     set_tests_properties(prog_fuzz PROPERTIES
         LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    # Data shapes combined with operations (#1194, tests/fuzz/shape_fuzz.py):
+    # fixed seeds, each built with every pipeline and run under valgrind
+    # where it is installed (output, drop counts, leaks, parity,
+    # ill-typed variants rejected); and every stored regression.
+    if(NOT WIN32)
+        add_test(NAME shape_fuzz
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/shape_fuzz.py
+                --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/shape_fuzz)
+        set_tests_properties(shape_fuzz PROPERTIES
+            LABELS "fuzz;codegen" PROCESSORS 4 TIMEOUT 1800)
+        add_test(NAME shape_fuzz_regressions
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/shape_fuzz.py
+                --regressions $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/shape_fuzz_regressions)
+        set_tests_properties(shape_fuzz_regressions PROPERTIES
+            LABELS "fuzz;codegen" TIMEOUT 900)
+    endif()
     # The same for numeric types, generics, pointers and Box, and comptime
     # (expected compile errors and panics included).
     # layout: soa lists: the v4/soa fixtures print the same with the layout

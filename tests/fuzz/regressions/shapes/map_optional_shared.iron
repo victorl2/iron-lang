@@ -1,0 +1,20 @@
+// #1227: a shared T? copied out of a map took no count of its own.
+object D2 {
+    val f0: Int
+    val f1: String
+}
+
+func show(x: shared D2?) -> String {
+    val y = x
+    if y != null {
+        return "D2({y.f0}," + y.f1 + ")"
+    }
+    return "N"
+}
+
+func main() {
+    var m5 = Map[String, shared D2?]()
+    m5.put("k3", shared D2(7, "q r"))
+    m5.put("k4", null)
+    println("{m5.len()} {m5.has("k3")} " + show(m5.get("k3")) + " " + show(m5.get("k4")))
+}

@@ -272,3 +272,48 @@ jobs:
             fuzz-borrow/false_reject/
           if-no-files-found: ignore
           retention-days: 30
+
+  # Data shapes combined with operations (#1194, tests/fuzz/shape_fuzz.py):
+  # programs from a first seed that moves with the run number, each built
+  # with every pipeline and run under valgrind. Failures are reduced and
+  # grouped by root cause; the job summary lists the distinct ones with
+  # their reproducers and the shape x operation coverage. A failure that is
+  # not of a known open issue fails the job and its programs are uploaded.
+  shapes:
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/toolchain
+
+      - name: Install dependencies
+        run: |
+          (sudo apt-get update -o Acquire::Retries=3 || true)
+          sudo apt-get install -y cmake ninja-build clang valgrind
+
+      - name: Build ironc (Release)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -G Ninja
+          cmake --build build --target ironc
+
+      - name: Generate, check and reduce 1500 programs
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          first=$((2000000 + RUN * 1500))
+          echo "seeds $first to $((first + 1499))"
+          python3 tests/fuzz/shape_fuzz.py run build/ironc fuzz-shapes "$first" 1500 -j4 --reduce
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-shapes-${{ github.run_id }}
+          path: |
+            fuzz-shapes/report.md
+            fuzz-shapes/report.json
+            fuzz-shapes/coverage.json
+            fuzz-shapes/fail/
+          if-no-files-found: ignore
+          retention-days: 30
