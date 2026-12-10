@@ -10,8 +10,8 @@
 // `iron check` and the editor need nothing beyond Iron. Building or running
 // a program that imports ml needs a backend package: the bridge in
 // src/ml/bridge compiled against a pinned LibTorch distribution, the CPU
-// build or a CUDA build (lib/ml/build_backend.sh in an installed Iron). See
-// docs/ml.md.
+// build or a CUDA build, which the first such build installs (`iron ml`).
+// See docs/ml.md.
 //
 // A Tensor owns one reference to a native tensor handle through a shared
 // MlTensorOwner, whose drop releases it: copying a Tensor (assignment, a

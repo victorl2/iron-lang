@@ -39,6 +39,13 @@ if [ "$MODE" = "--gpu" ] && [ -z "${IRON_ML_BACKEND:-}" ]; then
     fi
 fi
 
+# The suite never installs a backend (#1168): without a package the
+# build says so and the test is skipped. The CPU passes take the cpu
+# package, whatever `auto` would choose on a machine with a GPU.
+IRON_OFFLINE=1
+IRON_ML_BACKEND=${IRON_ML_BACKEND:-cpu}
+export IRON_OFFLINE IRON_ML_BACKEND
+
 # build NAME SOURCE: binary in $WORK/elsewhere/NAME, build output removed.
 build() {
     name=$1

@@ -1,7 +1,8 @@
 #!/bin/sh
 # check_without_backend.sh IRONC IRON SRC_DIR -- `import ml` needs no
-# LibTorch to check (issue #1100); building without a backend package stops
-# with a diagnostic that names the package and how to build it.
+# LibTorch to check (issue #1100); building against a package directory
+# that holds none stops with a diagnostic that names the package and how
+# to install one (a directory is never installed into).
 set -u
 IRONC=$1
 IRON=$2
@@ -24,7 +25,7 @@ if "$IRON" build "$HERE/acceptance.iron" -o "$WORK/acc" >"$WORK/build.log" 2>&1;
     fail "build succeeded without a backend"
 fi
 for want in "needs the ml backend package" "LibTorch" "bridge ABI" "$WORK/no-backend-here" \
-            "build_backend.sh" "iron check"; do
+            "iron ml install" "iron check"; do
     grep -qF "$want" "$WORK/build.log" || fail "build diagnostic lacks '$want'"
 done
 [ -e "$WORK/acc" ] && fail "an executable was written"

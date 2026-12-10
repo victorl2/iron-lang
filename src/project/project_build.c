@@ -1513,7 +1513,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--report-bounds-checks", "--warn-fusion-break",
         "--elide-checks", "--no-elide-checks", "--report-elided",
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--borrow-base=",
-        "--borrow-base", "--no-c-cache",
+        "--borrow-base", "--no-c-cache", "--offline", "--ml-backend=",
         "--borrow-audit", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
@@ -1522,7 +1522,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--report-bounds-checks", "--warn-fusion-break",
         "--elide-checks", "--no-elide-checks", "--report-elided",
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
-        "--borrow-audit", NULL };
+        "--offline", "--ml-backend=", "--borrow-audit", NULL };
     static const char *const allowed_debug[] = { "--verbose", "--gdb", "--lldb", NULL };
     if (reject_unknown_args(g_debug_session ? "debug" : run_after ? "run" : "build", argc, argv,
                             g_debug_session ? allowed_debug : run_after ? allowed_run : allowed_build,
@@ -2043,7 +2043,7 @@ static bool defines_main(const char *path) {
 static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
-        "--elide-checks", "--no-elide-checks", "--borrow-base=", NULL };
+        "--elide-checks", "--no-elide-checks", "--borrow-base=", "--offline", "--ml-backend=", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
@@ -2200,6 +2200,25 @@ static int cmd_test(int argc, char **argv) {
     return ret;
 }
 
+/* ── [ml] backend ───────────────────────────────────────────────────────── */
+
+void iron_project_ml_env(void) {
+    const char *env = getenv("IRON_ML_BACKEND");
+    if (env && *env) return;
+    char *toml_path = find_iron_toml();
+    if (!toml_path) return;
+    IronProject *proj = iron_toml_parse(toml_path);
+    if (proj && proj->ml_backend && !proj->error) {
+#ifdef _WIN32
+        _putenv_s("IRON_ML_BACKEND", proj->ml_backend);
+#else
+        setenv("IRON_ML_BACKEND", proj->ml_backend, 1);
+#endif
+    }
+    if (proj) iron_toml_free(proj);
+    free(toml_path);
+}
+
 /* ── cmd_project dispatcher ─────────────────────────────────────────────── */
 
 int cmd_project(const char *cmd, int argc, char **argv) {
@@ -2213,6 +2232,20 @@ int cmd_project(const char *cmd, int argc, char **argv) {
         setenv("IRON_NO_C_CACHE", "1", 1);
 #endif
     }
+    /* --offline and --ml-backend likewise (toolchain.h, ml_backend.h):
+     * the flag outranks the environment, which outranks [ml] backend. */
+    for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
+        const char *name = NULL, *value = NULL;
+        if (strcmp(argv[i], "--offline") == 0) name = "IRON_OFFLINE", value = "1";
+        else if (strncmp(argv[i], "--ml-backend=", 13) == 0) name = "IRON_ML_BACKEND", value = argv[i] + 13;
+        if (!name) continue;
+#ifdef _WIN32
+        _putenv_s(name, value);
+#else
+        setenv(name, value, 1);
+#endif
+    }
+    iron_project_ml_env();
     if (strcmp(cmd, "build") == 0) return cmd_build(false, argc, argv);
     if (strcmp(cmd, "run") == 0)   return cmd_build(true, argc, argv);
     if (strcmp(cmd, "debug") == 0) {

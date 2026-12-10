@@ -148,7 +148,12 @@ static const IronRtBundle *lookup(const IronCrossTarget *target, bool download, 
     snprintf(dir, sizeof(dir), "%s/.iron/rt/%s/%s", home, IRON_VERSION_STRING, target->name);
     native_separators(dir);
     r = probe(b, dir, target, false);
-    if (r == 0 && download) {
+    if (r == 0 && download && iron_downloads_offline()) {
+        fprintf(stderr, "error: the runtime bundle for %s (iron %s) is not installed, and downloads are "
+                        "off (--offline or IRON_OFFLINE); build once without them to fetch it\n",
+                target->name, IRON_VERSION_STRING);
+        r = -1;
+    } else if (r == 0 && download) {
         if (!target->available) {
             fprintf(stderr, "error: no runtime bundle is published for %s yet\n", target->name);
             s_state[slot] = -1;

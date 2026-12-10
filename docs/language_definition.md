@@ -6435,8 +6435,12 @@ backend or device is an `MlErrorKind.DeviceUnavailable` error.
 
 `iron check` and the editor need nothing besides the compiler. Building a
 program that imports `ml` needs a backend package (the C++ bridge and its
-LibTorch), built once by `lib/ml/build_backend.sh`; without one the build
-stops with a diagnostic that says how to build it.
+LibTorch), which the first such build installs into `~/.iron/ml`: the
+CPU or CUDA flavor (`[ml] backend` in `iron.toml`, `--ml-backend`,
+`IRON_ML_BACKEND`, or `auto`, which takes CUDA when an NVIDIA driver for
+it is present). `iron ml status`, `install` and `remove` manage the
+packages; with `--offline` or `IRON_OFFLINE=1` nothing is downloaded and a
+missing package is an error naming `iron ml install`.
 
 ### 9.12 `crypto` and `encoding` (import)
 

@@ -281,20 +281,21 @@ static int probe(IronToolchain *tc, const char *dir, IronToolchainSource source)
 
 /* ── Download and install ───────────────────────────────────────────────── */
 
+/* Streamed: a LibTorch archive is gigabytes. */
 static int sha256_file_hex(const char *path, char out_hex[65]) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
-    long len = ftell(f);
-    if (len < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return -1; }
-    uint8_t *buf = (uint8_t *)malloc((size_t)len ? (size_t)len : 1);
-    if (!buf) { fclose(f); return -1; }
-    if (fread(buf, 1, (size_t)len, f) != (size_t)len) { free(buf); fclose(f); return -1; }
+    IlspSha256Ctx ctx;
+    ilsp_sha256_init(&ctx);
+    static uint8_t buf[1 << 16];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) ilsp_sha256_update(&ctx, buf, n);
+    bool err = ferror(f) != 0;
     fclose(f);
+    if (err) return -1;
     uint8_t digest[32];
-    ilsp_sha256(buf, (size_t)len, digest);
+    ilsp_sha256_final(&ctx, digest);
     ilsp_sha256_hex(digest, out_hex);
-    free(buf);
     return 0;
 }
 
@@ -308,8 +309,147 @@ static void remove_tree(const char *dir) {
     iron_toolchain_run(argv);
 }
 
-/* Fetch, verify and unpack the bundle for this host into `dest`
- * (~/.iron/toolchain/<version>). */
+void iron_toolchain_remove_tree(const char *dir) { remove_tree(dir); }
+
+int iron_toolchain_sha256_file(const char *path, char out_hex[65]) {
+    return sha256_file_hex(path, out_hex);
+}
+
+static bool s_offline = false;
+
+void iron_downloads_set_offline(void) { s_offline = true; }
+
+bool iron_downloads_offline(void) {
+    if (s_offline) return true;
+    const char *e = getenv("IRON_OFFLINE");
+    return e && *e && strcmp(e, "0") != 0;
+}
+
+/* Fetch with curl (or wget), resuming `out` when `resume`. Returns the
+ * downloader's exit status, -1 when neither could be started; *missing is
+ * set when the server answered that there is no such file (an HTTP error,
+ * or a file:// path that does not exist). */
+static int fetch(const char *url, const char *out, bool resume, bool quiet, bool *missing) {
+    *missing = false;
+    char *curl[16];
+    int n = 0;
+    curl[n++] = "curl";
+    curl[n++] = quiet ? "-fsL" : "-fL";
+    curl[n++] = "--retry";
+    curl[n++] = "3";
+    if (!quiet) curl[n++] = "--progress-bar";
+    if (resume) { curl[n++] = "-C"; curl[n++] = "-"; }
+    curl[n++] = "-o";
+    curl[n++] = (char *)out;
+    curl[n++] = (char *)url;
+    curl[n] = NULL;
+    int rc = iron_toolchain_run(curl);
+    if (rc == 22 || rc == 37) *missing = true;   /* HTTP error; file:// not found */
+    if (rc >= 0) return rc;
+    /* No curl: wget is the other downloader found on minimal systems. */
+    char *wget[10];
+    n = 0;
+    wget[n++] = "wget";
+    wget[n++] = "-q";
+    if (!quiet) wget[n++] = "--show-progress";
+    if (resume) wget[n++] = "-c";
+    wget[n++] = "-O";
+    wget[n++] = (char *)out;
+    wget[n++] = (char *)url;
+    wget[n] = NULL;
+    rc = iron_toolchain_run(wget);
+    if (rc == 8) *missing = true;   /* the server answered with an error */
+    return rc;
+}
+
+/* The expected hash: `pinned_sha`, or the one in the .sha256 sidecar. */
+static int expected_sha(const char *pinned_sha, const char *sidecar_url, const char *file,
+                        const char *name, char expected[65]) {
+    expected[0] = '\0';
+    if (pinned_sha && *pinned_sha) {
+        snprintf(expected, 65, "%s", pinned_sha);
+    } else if (sidecar_url) {
+        char sidecar[4200];
+        snprintf(sidecar, sizeof(sidecar), "%s.sha256-%d", file, (int)getpid());
+        bool missing = false;
+        int rc = fetch(sidecar_url, sidecar, false, true, &missing);
+        FILE *f = rc == 0 ? fopen(sidecar, "r") : NULL;
+        if (f) {
+            if (fscanf(f, "%64s", expected) != 1) expected[0] = '\0';
+            fclose(f);
+        }
+        unlink(sidecar);
+        if (missing) return IRON_DOWNLOAD_MISSING;
+        if (!expected[0]) {
+            fprintf(stderr, "error: could not fetch the checksum for %s\n  %s\n", name, sidecar_url);
+            return 1;
+        }
+    }
+    for (char *q = expected; *q; q++) if (*q >= 'A' && *q <= 'F') *q = (char)(*q - 'A' + 'a');
+    return 0;
+}
+
+static const char *base_name(const char *path) {
+    const char *s = strrchr(path, '/');
+#ifdef _WIN32
+    const char *b = strrchr(path, '\\');
+    if (b > s) s = b;
+#endif
+    return s ? s + 1 : path;
+}
+
+int iron_toolchain_download(const char *url, const char *file, const char *pinned_sha,
+                            const char *sidecar_url, const char *label) {
+    const char *name = base_name(file);
+    char expected[65];
+    int rc = expected_sha(pinned_sha, sidecar_url, file, name, expected);
+    if (rc != 0) return rc;
+    char hex[65] = "";
+    /* Already downloaded and intact: nothing to fetch. */
+    if (expected[0] && is_file(file) && sha256_file_hex(file, hex) == 0 && strcmp(hex, expected) == 0)
+        return 0;
+    unlink(file);
+    char part[4200];
+    snprintf(part, sizeof(part), "%s.part", file);
+    native_separators(part);
+    /* A partial download is continued, once; a part that is already
+     * whole (the rename was interrupted) is taken as it is. */
+    bool resumed = is_file(part);
+    if (resumed && expected[0] && sha256_file_hex(part, hex) == 0 && strcmp(hex, expected) == 0) {
+        if (rename(part, file) == 0) return 0;
+    }
+    fprintf(stderr, "iron: downloading %s%s\n  %s\n", label, resumed ? " (resuming)" : "", url);
+    for (int attempt = 0; attempt < 2; attempt++) {
+        bool missing = false;
+        rc = fetch(url, part, resumed, false, &missing);
+        if (rc != 0) {
+            unlink(part);
+            if (missing) {
+                fprintf(stderr, "iron: %s is not published at %s\n", name, url);
+                return IRON_DOWNLOAD_MISSING;
+            }
+            if (resumed) { resumed = false; continue; }   /* the server may not resume */
+            fprintf(stderr, "error: download failed (%s); install curl or fetch %s by hand\n",
+                    rc < 0 ? "neither curl nor wget found" : "the download exited with an error", url);
+            return 1;
+        }
+        if (expected[0] && (sha256_file_hex(part, hex) != 0 || strcmp(hex, expected) != 0)) {
+            unlink(part);
+            if (resumed) { resumed = false; continue; }   /* a corrupt part: once more from the start */
+            fprintf(stderr, "error: checksum mismatch for %s\n  expected %s\n  got      %s\n", name, expected, hex);
+            return 1;
+        }
+        if (rename(part, file) != 0) {
+            fprintf(stderr, "error: cannot move %s to %s: %s\n", part, file, strerror(errno));
+            unlink(part);
+            return 1;
+        }
+        return 0;
+    }
+    fprintf(stderr, "error: could not download %s\n", url);
+    return 1;
+}
+
 /* Download an archive, verify it (against a pinned hash, or the hash in a
  * .sha256 sidecar published next to it) and unpack it into `dest` through
  * a staging directory next to dest, so a failed download never leaves a
@@ -334,15 +474,13 @@ int iron_toolchain_fetch_archive(const char *url, const char *archive_name,
 #endif
     if (!slash) return 1;
     *slash = '\0';
-    char staging[4096], archive[4096], sidecar[4096], stale[4096];
+    char staging[4096], archive[4096], stale[4096];
     int pid = (int)getpid();
     snprintf(staging, sizeof(staging), "%s/.staging-%d-%s", parent, pid, archive_name);
     snprintf(archive, sizeof(archive), "%s/.download-%d-%s", parent, pid, archive_name);
-    snprintf(sidecar, sizeof(sidecar), "%s/.download-%d-%s.sha256", parent, pid, archive_name);
     snprintf(stale, sizeof(stale), "%s.stale-%d", dest, pid);
     native_separators(staging);
     native_separators(archive);
-    native_separators(sidecar);
     native_separators(stale);
     /* Something already at dest when we start is an unusable install the
      * caller rejected; one that appears later is another process's. */
@@ -352,54 +490,13 @@ int iron_toolchain_fetch_archive(const char *url, const char *archive_name,
         fprintf(stderr, "error: cannot create %s: %s\n", staging, strerror(errno));
         return 1;
     }
-
-    fprintf(stderr, "iron: downloading %s\n  %s\n", label, url);
-    char *curl[] = { "curl", "-fL", "--retry", "3", "--progress-bar", "-o", archive, (char *)url, NULL };
-    int rc = iron_toolchain_run(curl);
-    bool have_curl = rc >= 0;
-    if (rc < 0) {   /* no curl: wget is the other downloader found on minimal systems */
-        char *wget[] = { "wget", "-q", "--show-progress", "-O", archive, (char *)url, NULL };
-        rc = iron_toolchain_run(wget);
-    }
-    if (rc != 0) {
-        fprintf(stderr, "error: download failed (%s); install curl or fetch the archive and unpack it into %s\n",
-                rc < 0 ? "neither curl nor wget found" : "the download exited with an error", dest);
-        unlink(archive);
-        remove_tree(staging);
-        return 1;
-    }
-
-    char expected[65] = {0};
-    if (pinned_sha && *pinned_sha) {
-        snprintf(expected, sizeof(expected), "%s", pinned_sha);
-    } else if (sidecar_url) {
-        char *scurl[] = { "curl", "-fsL", "--retry", "3", "-o", sidecar, (char *)sidecar_url, NULL };
-        char *swget[] = { "wget", "-q", "-O", sidecar, (char *)sidecar_url, NULL };
-        rc = iron_toolchain_run(have_curl ? scurl : swget);
-        FILE *f = rc == 0 ? fopen(sidecar, "r") : NULL;
-        if (f) {
-            if (fscanf(f, "%64s", expected) != 1) expected[0] = '\0';
-            fclose(f);
-        }
-        unlink(sidecar);
-        if (!expected[0]) {
-            fprintf(stderr, "error: could not fetch the checksum for %s\n  %s\n", archive_name, sidecar_url);
-            unlink(archive);
-            remove_tree(staging);
-            return 1;
-        }
-        for (char *q = expected; *q; q++) if (*q >= 'A' && *q <= 'F') *q = (char)(*q - 'A' + 'a');
-    }
-    char hex[65];
-    if (expected[0] && (sha256_file_hex(archive, hex) != 0 || strcmp(hex, expected) != 0)) {
-        fprintf(stderr, "error: checksum mismatch for %s\n  expected %s\n  got      %s\n", archive_name, expected, hex);
-        unlink(archive);
+    if (iron_toolchain_download(url, archive, pinned_sha, sidecar_url, label) != 0) {
         remove_tree(staging);
         return 1;
     }
 
     char *tar[] = { "tar", "-xzf", archive, "-C", staging, "--strip-components=1", NULL };
-    rc = iron_toolchain_run(tar);
+    int rc = iron_toolchain_run(tar);
     unlink(archive);
     if (rc != 0) {
         fprintf(stderr, "error: could not unpack %s (%s)\n", archive_name, rc < 0 ? "tar not found" : "tar failed");
@@ -462,7 +559,7 @@ static int resolve(bool download) {
     }
     int r = probe(&s_tc, dir, IRON_TOOLCHAIN_FROM_HOME);
     if (r != 0) return r;
-    if (!download) return 0;
+    if (!download || iron_downloads_offline()) return 0;
     if (install(dir) != 0) return -1;
     r = probe(&s_tc, dir, IRON_TOOLCHAIN_FROM_HOME);
     if (r != 1) {

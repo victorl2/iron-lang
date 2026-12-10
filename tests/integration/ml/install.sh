@@ -1,0 +1,266 @@
+#!/bin/sh
+# install.sh IRONC IRON SRC_DIR -- the ml backend is installed on first use
+# (issue #1168), here from a local mirror of fakes: a LibTorch archive and
+# bridge tarballs with the layout and manifests of the real ones, served
+# by file:// URLs, a libtorch.pin naming them, and a build_backend.sh that
+# stands in for the CMake build. Builds stop after the C (--emit-c), so
+# nothing is linked against the fake bridge.
+#
+# Covers: first use installs; the second use downloads nothing; a checksum
+# mismatch fails and leaves nothing behind; parallel builds install once;
+# a package of another ABI is reinstalled; offline mode fails with the
+# command to run; no prebuilt bridge, or one with other operators, builds
+# from source; `auto` with a new driver, an old one and none (a stub
+# libcuda); `[ml] backend` of iron.toml; `iron ml status/install/remove`.
+set -u
+IRONC=$1
+IRON=$2
+SRC=$3
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "ml_install SKIP: python3 makes the fake archives"
+    exit 77
+fi
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/iron-ml-install-XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+fails=0
+fail() { echo "FAIL $*"; fails=$((fails + 1)); }
+
+# The toolchain stays where it is; HOME, the caches and the lib directory
+# are the test's own.
+TC=$("$IRONC" toolchain path 2>/dev/null) || { echo "ml_install SKIP: no toolchain"; exit 77; }
+IRON_TOOLCHAIN=$TC
+HOME="$WORK/home"
+IRON_CACHE_DIR="$WORK/cache"
+export IRON_TOOLCHAIN HOME IRON_CACHE_DIR
+unset IRON_ML_BACKEND IRON_OFFLINE IRON_ML_URL
+mkdir -p "$HOME"
+host=$("$IRONC" toolchain info | sed -n 's/^host //p')
+version=$("$IRONC" --version | sed -n '1s/^ironc \([^ ]*\).*/\1/p')
+abi=$(sed -n 's/^#define IRON_ML_ABI_VERSION \([0-9]*\).*/\1/p' "$SRC/src/stdlib/iron_ml_abi.h")
+ops=$(sed -n 's/^#define IRON_ML_OPS_DIGEST "\(.*\)".*/\1/p' "$SRC/src/stdlib/iron_ml_ops_abi.h")
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
+
+LIB="$WORK/lib"
+mkdir -p "$LIB/ml"
+for e in "$SRC/src"/*; do
+    [ "$(basename "$e")" = ml ] || ln -s "$e" "$LIB/$(basename "$e")"
+done
+IRON_LIB_DIR=$LIB
+export IRON_LIB_DIR
+
+MIRROR="$WORK/mirror"
+mkdir -p "$MIRROR/torch" "$MIRROR/bridges" "$WORK/empty"
+# torch FLAVOR [EXTRA]: a LibTorch archive (EXTRA changes its bytes).
+torch() {
+    rm -rf "$WORK/t" && mkdir -p "$WORK/t/libtorch/lib" "$WORK/t/libtorch/include"
+    echo "2.15.0+$1" > "$WORK/t/libtorch/build-version"
+    echo "fake libtorch $1 ${2:-}" > "$WORK/t/libtorch/lib/libtorch_fake.so"
+    rm -f "$MIRROR/torch/libtorch-$1.zip"
+    (cd "$WORK/t" && python3 -m zipfile -c "$MIRROR/torch/libtorch-$1.zip" libtorch)
+}
+manifest() {  # manifest FLAVOR OPS
+    printf 'iron-ml-backend 1\nbridge-abi %s\nops-digest %s\nlibtorch 2.15.0+%s\nbackend cpu\nflavor %s\nhost %s\nbridge lib/libiron_ml_bridge.so\nlibtorch-lib libtorch/lib\n' \
+        "$abi" "$2" "$1" "$1" "$host"
+}
+# bridge FLAVOR [OPS]: the release asset and its .sha256.
+bridge() {
+    name="iron-ml-bridge-$version-$host-$1-abi$abi"
+    rm -rf "$WORK/b" && mkdir -p "$WORK/b/$name/lib"
+    manifest "$1" "${2:-$ops}" > "$WORK/b/$name/manifest.txt"
+    echo "fake bridge $1" > "$WORK/b/$name/lib/libiron_ml_bridge.so"
+    tar -czf "$MIRROR/bridges/$name.tar.gz" -C "$WORK/b" "$name"
+    sha "$MIRROR/bridges/$name.tar.gz" > "$MIRROR/bridges/$name.tar.gz.sha256"
+}
+torch cpu
+torch cu132
+bridge cpu
+bridge cu132 0000000000000000
+for f in cpu cu132; do
+    z="$MIRROR/torch/libtorch-$f.zip"
+    echo "$host $f 2.15.0 file://$z $(sha "$z") $(wc -c < "$z" | tr -d ' ')"
+done > "$LIB/ml/libtorch.pin"
+cat > "$LIB/ml/build_backend.sh" <<EOF
+#!/bin/sh
+# Stands in for the CMake build: a package from the archive and a manifest.
+echo "\$*" >> "$WORK/source-builds.log"
+while [ \$# -gt 0 ]; do
+    case "\$1" in --flavor) f=\$2; shift 2 ;; --archive) a=\$2; shift 2 ;; --prefix) p=\$2; shift 2 ;; *) shift ;; esac
+done
+mkdir -p "\$p/lib" && (cd "\$p" && python3 -m zipfile -e "\$a" .) || exit 1
+printf 'iron-ml-backend 1\nbridge-abi $abi\nops-digest $ops\nlibtorch 2.15.0+%s\nflavor %s\nhost $host\nbridge lib/libiron_ml_bridge.so\n' "\$f" "\$f" > "\$p/manifest.txt"
+echo built > "\$p/lib/libiron_ml_bridge.so"
+EOF
+IRON_ML_URL="file://$MIRROR/bridges/"
+export IRON_ML_URL
+
+mkdir -p "$WORK/prog"
+printf 'import ml\n\nfunc main() {\n    println("ml")\n}\n' > "$WORK/prog/p.iron"
+build() {  # build LOG [ironc flags]: --emit-c of the program
+    log=$1
+    shift
+    (cd "$WORK/prog" && "$IRONC" build --emit-c "$@" p.iron) > "$WORK/$log" 2>&1
+}
+PKG="$HOME/.iron/ml/libtorch-2.15.0-cpu-abi$abi"
+CU="$HOME/.iron/ml/libtorch-2.15.0-cu132-abi$abi"
+leftovers() {  # nothing half-done: staging, stale packages, partial downloads
+    ls -a "$HOME/.iron/ml" "$IRON_CACHE_DIR/downloads" 2>/dev/null | grep -E '^\.staging-|\.stale-|\.part$|\.sha256-'
+}
+
+# 1. First use installs: the bridge and LibTorch are downloaded, verified,
+#    unpacked, and the package says where it came from.
+IRON_ML_BACKEND=cpu
+export IRON_ML_BACKEND
+if build first.log; then
+    grep -q "downloading the ml bridge" "$WORK/first.log" || fail "first use: no bridge download"
+    grep -q "downloading LibTorch 2.15.0 cpu" "$WORK/first.log" || fail "first use: no LibTorch download"
+    grep -q "installed in $PKG (prebuilt bridge)" "$WORK/first.log" || fail "first use: no install line"
+    grep -q "^installed prebuilt file://" "$PKG/manifest.txt" || fail "first use: manifest has no source"
+    [ -f "$PKG/libtorch/lib/libtorch_fake.so" ] || fail "first use: LibTorch not unpacked"
+    [ -f "$PKG/lib/libiron_ml_bridge.so" ] || fail "first use: bridge not unpacked"
+    [ -f "$WORK/prog/.iron-build/p.c" ] || fail "first use: the build did not go on"
+else
+    fail "first use: build"
+fi
+[ -z "$(leftovers)" ] || fail "first use left $(leftovers)"
+cat "$WORK/first.log"
+
+# 2. The second use downloads nothing: the mirror is gone.
+mv "$MIRROR" "$MIRROR.off"
+build second.log || fail "second use: build"
+grep -q "downloading\|install" "$WORK/second.log" && fail "second use: $(cat "$WORK/second.log")"
+mv "$MIRROR.off" "$MIRROR"
+# Reinstalling a removed package takes the archives from the cache.
+rm -rf "$PKG"
+build cached.log && grep -q "installed in $PKG (prebuilt bridge)" "$WORK/cached.log" &&
+    ! grep -q "iron: downloading" "$WORK/cached.log" || { fail "cached archives"; cat "$WORK/cached.log"; }
+
+# 3. Checksum mismatch: the bridge (wrong sidecar), then LibTorch (other
+#    bytes than the pin): the build fails and nothing is left behind.
+IRON_ML_BACKEND=cu132
+cu_asset="$MIRROR/bridges/iron-ml-bridge-$version-$host-cu132-abi$abi.tar.gz"
+cp "$cu_asset.sha256" "$WORK/cu.sha256"
+echo 0000000000000000000000000000000000000000000000000000000000000000 > "$cu_asset.sha256"
+if build badbridge.log; then fail "bridge checksum: build succeeded"; fi
+grep -q "checksum mismatch for iron-ml-bridge" "$WORK/badbridge.log" || { fail "bridge checksum: message"; cat "$WORK/badbridge.log"; }
+cp "$WORK/cu.sha256" "$cu_asset.sha256"
+cp "$MIRROR/torch/libtorch-cu132.zip" "$WORK/cu132.zip"
+torch cu132 tampered
+if build badtorch.log; then fail "LibTorch checksum: build succeeded"; fi
+grep -q "checksum mismatch for libtorch-cu132.zip" "$WORK/badtorch.log" || { fail "LibTorch checksum: message"; cat "$WORK/badtorch.log"; }
+[ -e "$CU" ] && fail "checksum mismatch left $CU"
+[ -e "$IRON_CACHE_DIR/downloads/libtorch-cu132.zip" ] && fail "checksum mismatch left the archive in the cache"
+[ -z "$(leftovers)" ] || fail "checksum mismatch left $(leftovers)"
+cp "$WORK/cu132.zip" "$MIRROR/torch/libtorch-cu132.zip"
+
+# 4. A published bridge whose operators are not this compiler's (the
+#    cu132 asset): built from source instead.
+: > "$WORK/source-builds.log"
+if build ops.log; then
+    grep -q "other operator tables" "$WORK/ops.log" || fail "other operators: message"
+    grep -q -- "--flavor cu132" "$WORK/source-builds.log" || fail "other operators: no source build"
+    grep -q "^installed source" "$CU/manifest.txt" || fail "other operators: manifest"
+else
+    fail "other operators: build"
+    cat "$WORK/ops.log"
+fi
+
+# 5. No prebuilt bridge (a development build): built from source.
+IRON_ML_BACKEND=cpu
+rm -rf "$PKG"
+: > "$WORK/source-builds.log"
+if (IRON_ML_URL="file://$WORK/empty/"; export IRON_ML_URL; build nobridge.log); then
+    grep -q "no prebuilt ml bridge is published for iron $version" "$WORK/nobridge.log" || fail "no bridge: message"
+    grep -q -- "--flavor cpu --archive $IRON_CACHE_DIR/downloads/libtorch-cpu.zip" "$WORK/source-builds.log" ||
+        fail "no bridge: source build $(cat "$WORK/source-builds.log")"
+else
+    fail "no bridge: build"
+    cat "$WORK/nobridge.log"
+fi
+
+# 6. Another ABI in the package's place is replaced.
+sed "s/^bridge-abi .*/bridge-abi 999/" "$PKG/manifest.txt" > "$WORK/m" && cp "$WORK/m" "$PKG/manifest.txt"
+if build abi.log; then
+    grep -q "bridge ABI 999" "$WORK/abi.log" || fail "other ABI: message"
+    grep -q "^bridge-abi $abi\$" "$PKG/manifest.txt" || fail "other ABI: not reinstalled"
+else
+    fail "other ABI: build"
+    cat "$WORK/abi.log"
+fi
+
+# 7. Parallel builds install once.
+rm -rf "$PKG" "$IRON_CACHE_DIR/downloads"
+for i in 1 2 3 4; do build "par$i.log" & done
+wait
+n=0
+for i in 1 2 3 4; do
+    n=$((n + $(grep -c "installed in $PKG" "$WORK/par$i.log")))
+done
+[ "$n" = 1 ] || { fail "parallel builds installed $n times"; cat "$WORK"/par*.log; }
+[ -f "$PKG/manifest.txt" ] || fail "parallel builds: no package"
+[ -z "$(leftovers)" ] || fail "parallel builds left $(leftovers)"
+for i in 1 2 3 4; do
+    grep -q "^error" "$WORK/par$i.log" && { fail "parallel build $i"; cat "$WORK/par$i.log"; }
+done
+
+# 8. Offline: no download, the command to run instead.
+rm -rf "$PKG"
+for how in env flag; do
+    if [ $how = env ]; then (IRON_OFFLINE=1; export IRON_OFFLINE; build offline.log); else build offline.log --offline; fi &&
+        fail "offline ($how): build succeeded"
+    for want in "needs the ml backend package" "downloads are off" "iron ml install cpu"; do
+        grep -qF "$want" "$WORK/offline.log" || { fail "offline ($how): no '$want'"; cat "$WORK/offline.log"; }
+    done
+    [ -e "$PKG" ] && fail "offline ($how) installed"
+done
+
+# 9. The commands: install, status, remove.
+"$IRONC" ml install cpu > "$WORK/install.log" 2>&1 && [ -f "$PKG/manifest.txt" ] || { fail "ml install"; cat "$WORK/install.log"; }
+"$IRONC" ml install cpu > "$WORK/again.log" 2>&1 && grep -q "already installed" "$WORK/again.log" || fail "ml install again"
+"$IRONC" ml status > "$WORK/status.log" 2>&1 || fail "ml status"
+for want in "bridge ABI $abi" "selected: cpu (IRON_ML_BACKEND), installed" "cpu    $PKG (LibTorch 2.15.0+cpu, prebuilt bridge)" \
+            "cu132  $CU (LibTorch 2.15.0+cu132, bridge built from source)"; do
+    grep -qF "$want" "$WORK/status.log" || { fail "ml status: no '$want'"; cat "$WORK/status.log"; }
+done
+: > "$WORK/source-builds.log"
+"$IRONC" ml install cpu --from-source > "$WORK/fs.log" 2>&1 && grep -q -- "--flavor cpu" "$WORK/source-builds.log" ||
+    { fail "ml install --from-source"; cat "$WORK/fs.log"; }
+"$IRONC" ml install cuda > "$WORK/bad.log" 2>&1 && fail "ml install of an unknown flavor"
+"$IRONC" ml remove cu132 > "$WORK/rm.log" 2>&1 && [ ! -e "$CU" ] && [ -d "$PKG" ] &&
+    [ ! -e "$IRON_CACHE_DIR/downloads/libtorch-cu132.zip" ] || { fail "ml remove cu132"; cat "$WORK/rm.log"; }
+"$IRONC" ml remove > "$WORK/rmall.log" 2>&1 && [ ! -e "$PKG" ] || { fail "ml remove"; cat "$WORK/rmall.log"; }
+
+# 10. [ml] backend of iron.toml, under the environment and the flag.
+unset IRON_ML_BACKEND
+mkdir -p "$WORK/pkg/src"
+printf '[package]\nname = "p"\nversion = "0.1.0"\n\n[ml]\nbackend = "cu132"\n' > "$WORK/pkg/iron.toml"
+(cd "$WORK/pkg" && "$IRON" ml status) 2>&1 | grep -q "selected: cu132 (IRON_ML_BACKEND)" || fail "[ml] backend"
+(cd "$WORK/pkg" && IRON_ML_BACKEND=cpu "$IRON" ml status) 2>&1 | grep -q "selected: cpu" || fail "environment over [ml] backend"
+printf '[package]\nname = "p"\nversion = "0.1.0"\n\n[ml]\nbackend = "../x"\n' > "$WORK/pkg/iron.toml"
+printf 'func main() {\n}\n' > "$WORK/pkg/src/main.iron"
+(cd "$WORK/pkg" && "$IRON" build) > "$WORK/toml.log" 2>&1 && fail "[ml] backend with a path"
+grep -q "\[ml\] backend must be" "$WORK/toml.log" || { fail "[ml] backend error"; cat "$WORK/toml.log"; }
+
+# 11. auto, with a stub libcuda: a driver for CUDA 13.0 runs cu132, one
+#     for 12.4 does not, and a library that answers with an error is no
+#     driver. Linux only (no CUDA build for macOS).
+CC_=${CC:-cc}
+if [ "$(uname -s)" = Linux ] && command -v "$CC_" >/dev/null 2>&1; then
+    for v in 13000 12040 -1; do
+        mkdir -p "$WORK/cuda$v"
+        printf 'int cuDriverGetVersion(int *v) { if (%s < 0) return 3; *v = %s; return 0; }\n' "$v" "$v" > "$WORK/cuda$v/c.c"
+        "$CC_" -shared -fPIC -o "$WORK/cuda$v/libcuda.so.1" "$WORK/cuda$v/c.c"
+    done
+    LD_LIBRARY_PATH="$WORK/cuda13000" "$IRONC" ml status 2>&1 | grep -q "selected: cu132 (auto: the NVIDIA driver supports CUDA 13.0, which runs cu132)" ||
+        fail "auto with a CUDA 13.0 driver"
+    LD_LIBRARY_PATH="$WORK/cuda12040" "$IRONC" ml status 2>&1 | grep -q "selected: cpu (auto: the NVIDIA driver supports CUDA 12.4, older" ||
+        fail "auto with a CUDA 12.4 driver"
+    LD_LIBRARY_PATH="$WORK/cuda-1" "$IRONC" ml status 2>&1 | grep -q "selected: cpu (auto: no NVIDIA driver found)" ||
+        fail "auto with a driver that fails"
+    # First use under auto says what it chose and why.
+    (LD_LIBRARY_PATH="$WORK/cuda12040"; export LD_LIBRARY_PATH; build auto.log)
+    grep -q "ml backend cpu (auto: the NVIDIA driver supports CUDA 12.4" "$WORK/auto.log" || { fail "auto: choice not said"; cat "$WORK/auto.log"; }
+else
+    echo "skip auto (no Linux or C compiler)"
+fi
+
+[ $fails -eq 0 ] && echo "ml_install OK" || { echo "ml_install FAIL: $fails"; exit 1; }

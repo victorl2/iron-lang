@@ -85,4 +85,28 @@ int iron_toolchain_fetch_archive(const char *url, const char *archive_name,
                                  const char *pinned_sha, const char *sidecar_url,
                                  const char *dest, const char *label);
 
+/* Download `url` into the file `file` and verify it, as above. The bytes
+ * arrive in `file`.part, which a later call resumes; `file` appears only
+ * once its hash matches, and a `file` already there with the right hash
+ * is not fetched again. Returns 0, 1 after printing why it failed, or
+ * IRON_DOWNLOAD_MISSING when the server has no such file (or no sidecar
+ * for it). The ml backend keeps its archives in a download cache this
+ * way (ml_backend.h). */
+#define IRON_DOWNLOAD_MISSING 2
+int iron_toolchain_download(const char *url, const char *file, const char *pinned_sha,
+                            const char *sidecar_url, const char *label);
+
+/* SHA-256 of a file as 64 hex digits (streamed); 0 or -1. */
+int iron_toolchain_sha256_file(const char *path, char out_hex[65]);
+
+/* rm -rf */
+void iron_toolchain_remove_tree(const char *dir);
+
+/* Automatic downloads (the toolchain, runtime bundles, the ml backend)
+ * are off under --offline or IRON_OFFLINE=1 (anything but empty or 0);
+ * what would have been fetched is an error naming the command that
+ * installs it. The explicit install commands still download. */
+void iron_downloads_set_offline(void);
+bool iron_downloads_offline(void);
+
 #endif /* IRON_CLI_TOOLCHAIN_H */

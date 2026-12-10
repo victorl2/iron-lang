@@ -163,6 +163,8 @@ static char *get_iron_lib_dir(void) {
     return NULL;
 }
 
+char *iron_build_lib_dir(void) { return get_iron_lib_dir(); }
+
 /* ── Helper: read a file into a heap-allocated string ────────────────────── */
 
 static char *read_file(const char *path, long *out_size) {
@@ -2380,8 +2382,8 @@ int iron_build(const char *source_path, const char *output_path,
         iron_arena_free(&detect_arena);
     }
 
-    /* A program that imports ml links the backend package: without one
-     * the build stops here, naming the package and how to build it. */
+    /* A program that imports ml links the backend package, which is
+     * installed here when it is missing (ml_backend.h). */
     if (opts.use_ml) {
         int ml_rc = 0;
         if (opts.target != IRON_TARGET_NATIVE) {

@@ -664,7 +664,7 @@ endif()
 add_executable(ironc $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c)
 target_include_directories(ironc PRIVATE src)
 if(NOT WIN32)
-  target_link_libraries(ironc iron_compiler iron_runtime iron_stdlib m pthread)
+  target_link_libraries(ironc iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
 else()
   target_link_libraries(ironc iron_compiler iron_runtime iron_stdlib ws2_32 iphlpapi)
 endif()
@@ -677,7 +677,7 @@ if(NOT WIN32)
   add_executable(ironc_elide_measure $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c)
   target_include_directories(ironc_elide_measure PRIVATE src)
   target_compile_definitions(ironc_elide_measure PRIVATE IRON_ELIDE_MEASURE=1)
-  target_link_libraries(ironc_elide_measure iron_compiler iron_runtime iron_stdlib m pthread)
+  target_link_libraries(ironc_elide_measure iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
 endif()
 
 # ── ironls language server executable (Phase 2 M1 LSP Core) ──────────────────
@@ -1931,6 +1931,13 @@ if(NOT WIN32)
                      $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
     set_tests_properties(test_ml_check_without_backend PROPERTIES
         LABELS "integration;ml" PASS_REGULAR_EXPRESSION "ml_check OK" TIMEOUT 300)
+    # Installing the backend on first use (#1168), from a local mirror of
+    # fake archives: no network, no LibTorch, no CMake build.
+    add_test(NAME test_ml_install
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/install.sh
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_ml_install PROPERTIES
+        LABELS "integration;ml" PASS_REGULAR_EXPRESSION "ml_install OK" SKIP_RETURN_CODE 77 TIMEOUT 300)
     add_test(NAME test_ml_backend
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
@@ -3989,8 +3996,9 @@ install(DIRECTORY src/vendor/ DESTINATION lib/vendor COMPONENT iron)
 install(DIRECTORY src/stdlib/ DESTINATION lib/stdlib COMPONENT iron FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
 # Install stdlib .iron files
 install(DIRECTORY src/stdlib/ DESTINATION lib/stdlib COMPONENT iron FILES_MATCHING PATTERN "*.iron")
-# The ml backend's sources, LibTorch pin and build script (issue #1100):
-# ironc reads ml/libtorch.pin, and a missing backend is built from here.
+# The ml backend's sources, LibTorch pin and build script (issues #1100,
+# #1168): ironc reads ml/libtorch.pin, and builds the bridge from here when
+# no published one fits it (a development build, or --from-source).
 install(FILES src/ml/libtorch.pin DESTINATION lib/ml COMPONENT iron)
 install(PROGRAMS src/ml/build_backend.sh DESTINATION lib/ml COMPONENT iron)
 file(GLOB _ml_ops_sources ${CMAKE_SOURCE_DIR}/src/ml/bridge/iron_ml_ops_*.cpp)

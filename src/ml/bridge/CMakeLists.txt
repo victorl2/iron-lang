@@ -1,6 +1,7 @@
 # The ml backend bridge: a shared library compiled against one LibTorch
 # distribution with upstream's CMake package (find_package(Torch)).
-# Built by ../build_backend.sh, which passes:
+# Built by ../build_backend.sh (run by `iron ml install --from-source` and
+# by the release workflow), which passes:
 #   CMAKE_PREFIX_PATH    the unpacked LibTorch distribution
 #   IRON_ML_STDLIB_DIR   the directory holding iron_ml_abi.h
 #   IRON_ML_HOST         Iron's name for the host (linux-x86_64, macos-arm64)
@@ -23,6 +24,10 @@ endif()
 # The ABI version and LibTorch's own version go into the manifest.
 file(STRINGS "${IRON_ML_STDLIB_DIR}/iron_ml_abi.h" _abi_line REGEX "^#define IRON_ML_ABI_VERSION ")
 string(REGEX REPLACE "^#define IRON_ML_ABI_VERSION ([0-9]+).*" "\\1" IRON_ML_ABI "${_abi_line}")
+# The digest of the generated operator table, which ironc compares with
+# its own before using a package.
+file(STRINGS "${IRON_ML_STDLIB_DIR}/iron_ml_ops_abi.h" _ops_line REGEX "^#define IRON_ML_OPS_DIGEST ")
+string(REGEX REPLACE "^#define IRON_ML_OPS_DIGEST \"([0-9a-f]+)\".*" "\\1" IRON_ML_OPS_DIGEST "${_ops_line}")
 list(GET TORCH_INCLUDE_DIRS 0 _torch_inc)
 get_filename_component(_torch_root "${_torch_inc}" DIRECTORY)
 set(IRON_ML_LIBTORCH_VERSION "${Torch_VERSION}")
@@ -102,6 +107,7 @@ set(_lib "lib/${CMAKE_SHARED_LIBRARY_PREFIX}iron_ml_bridge${CMAKE_SHARED_LIBRARY
 string(CONCAT _manifest
   "iron-ml-backend 1\n"
   "bridge-abi ${IRON_ML_ABI}\n"
+  "ops-digest ${IRON_ML_OPS_DIGEST}\n"
   "libtorch ${IRON_ML_LIBTORCH_VERSION}\n"
   "libtorch-hash ${IRON_ML_LIBTORCH_HASH}\n"
   "backend ${IRON_ML_KIND}\n"
