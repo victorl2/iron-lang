@@ -1,0 +1,45 @@
+// Repeated creation and destruction: no handle survives its last Tensor.
+import ml
+
+func main() {
+    var total = 0.0
+    for i in range(20000) {
+        match Ml.from_floats([1.0, 2.0, 3.0, Float(i)], [2, 2], MlDevice.cpu()) {
+            MlResult.Ok(x) -> {
+                match x.transpose(0, 1) {
+                    MlResult.Ok(v) -> {
+                        match v.mul_tensor(x) {
+                            MlResult.Ok(p) -> {
+                                match p.sum() {
+                                    MlResult.Ok(s) -> {
+                                        match s.item() {
+                                            MlResult.Ok(f) -> total = total + f
+                                            MlResult.Err(e) -> println(e.to_string())
+                                        }
+                                    }
+                                    MlResult.Err(e) -> println(e.to_string())
+                                }
+                            }
+                            MlResult.Err(e) -> println(e.to_string())
+                        }
+                    }
+                    MlResult.Err(e) -> println(e.to_string())
+                }
+                // A failing call in the loop releases what it built.
+                match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {
+                    MlResult.Ok(w) -> {
+                        match x.matmul(w) {
+                            MlResult.Ok(bad) -> println("unexpected")
+                            MlResult.Err(e) -> {
+                            }
+                        }
+                    }
+                    MlResult.Err(e) -> println(e.to_string())
+                }
+            }
+            MlResult.Err(e) -> println(e.to_string())
+        }
+    }
+    println("total {total}")
+    println("live tensors: {Ml.live_tensors()}")
+}

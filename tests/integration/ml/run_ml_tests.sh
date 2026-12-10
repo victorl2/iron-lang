@@ -1,0 +1,167 @@
+#!/bin/sh
+# run_ml_tests.sh -- the ml module against a backend package (issue #1100).
+#
+#   run_ml_tests.sh IRON SRC_DIR            CPU acceptance programs
+#   run_ml_tests.sh IRON SRC_DIR --asan     the same under AddressSanitizer
+#   run_ml_tests.sh IRON SRC_DIR --gpu      GPU acceptance (CUDA package)
+#
+# Each program in tests/integration/ml is built with `iron build`, the
+# binary is copied to another directory, the build output is deleted, and
+# the copy is run from / and compared with <name>.out. acceptance.iron also
+# goes through `iron run`, and the package in project/ through `iron build`
+# and `iron run`. Exit 77 (skipped) when no backend package is installed,
+# or for --gpu when there is no CUDA package or device.
+set -u
+
+IRON=$1
+SRC=$2
+MODE=${3:-cpu}
+HERE="$SRC/tests/integration/ml"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/iron-ml-XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/build" "$WORK/elsewhere"
+fails=0
+
+if [ "$MODE" = "--gpu" ] && [ -z "${IRON_ML_BACKEND:-}" ]; then
+    # The first CUDA package installed in the default place.
+    for d in "${HOME:-/nonexistent}"/.iron/ml/libtorch-*-cu*-abi*; do
+        if [ -f "$d/manifest.txt" ]; then
+            IRON_ML_BACKEND=$d
+            export IRON_ML_BACKEND
+            break
+        fi
+    done
+    if [ -z "${IRON_ML_BACKEND:-}" ]; then
+        echo "ml SKIP: no CUDA backend package in ~/.iron/ml"
+        exit 77
+    fi
+fi
+
+# build NAME SOURCE: binary in $WORK/elsewhere/NAME, build output removed.
+build() {
+    name=$1
+    src=$2
+    out="$WORK/build/$name"
+    # The leak check applies to the program, not to the compiler (which
+    # may itself be built with sanitizers).
+    if ! ASAN_OPTIONS=detect_leaks=0 "$IRON" build "$src" -o "$out" >"$WORK/$name.build.log" 2>&1; then
+        if grep -q "needs the ml backend package" "$WORK/$name.build.log"; then
+            echo "ml SKIP: no ml backend package"
+            sed -n '1,3p' "$WORK/$name.build.log"
+            exit 77
+        fi
+        echo "FAIL $name: build"
+        cat "$WORK/$name.build.log"
+        fails=$((fails + 1))
+        return 1
+    fi
+    cp "$out" "$WORK/elsewhere/$name"
+    rm -f "$out"
+    return 0
+}
+
+# check NAME: run the copy from / and compare with NAME.out.
+check() {
+    name=$1
+    expected="$HERE/$name.out"
+    (cd / && ASAN_OPTIONS="${RUN_ASAN_OPTIONS:-${ASAN_OPTIONS:-}}" "$WORK/elsewhere/$name") \
+        >"$WORK/$name.actual" 2>"$WORK/$name.stderr"
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "FAIL $name: exit $rc"
+        cat "$WORK/$name.actual" "$WORK/$name.stderr"
+        fails=$((fails + 1))
+    elif ! diff -u "$expected" "$WORK/$name.actual"; then
+        echo "FAIL $name: output differs"
+        cat "$WORK/$name.stderr"
+        fails=$((fails + 1))
+    else
+        echo "ok $name"
+    fi
+}
+
+case "$MODE" in
+cpu)
+    for name in acceptance shape_error view_lifetime ownership loop; do
+        build "$name" "$HERE/$name.iron" && check "$name"
+    done
+    # `iron run` builds in a temporary directory and runs from there.
+    if (cd "$WORK" && "$IRON" run "$HERE/acceptance.iron") >"$WORK/run.actual" 2>"$WORK/run.stderr" &&
+       diff -u "$HERE/acceptance.out" "$WORK/run.actual"; then
+        echo "ok iron run"
+    else
+        echo "FAIL iron run"
+        cat "$WORK/run.stderr"
+        fails=$((fails + 1))
+    fi
+    # A package whose second file imports ml.
+    cp -R "$HERE/project" "$WORK/project"
+    rm -rf "$WORK/project/target"
+    if (cd "$WORK/project" && "$IRON" build) >"$WORK/project.log" 2>&1; then
+        bin=$(find "$WORK/project/target" -type f -name ml_project | head -1)
+        cp "$bin" "$WORK/elsewhere/project"
+        rm -rf "$WORK/project/target"
+        check project
+    else
+        echo "FAIL project: build"
+        cat "$WORK/project.log"
+        fails=$((fails + 1))
+    fi
+    ;;
+--asan)
+    IRON_CFLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
+    export IRON_CFLAGS
+    # Leak checking stays on for the create/destroy loop, which must free
+    # every handle. The other programs match on a returned MlResult whose
+    # payload is a list, and the compiler leaks such a temporary payload
+    # (not an ml leak); they run with detect_leaks=0.
+    for name in acceptance shape_error view_lifetime ownership; do
+        RUN_ASAN_OPTIONS=detect_leaks=0
+        build "$name" "$HERE/$name.iron" && check "$name"
+    done
+    RUN_ASAN_OPTIONS=detect_leaks=1
+    build loop "$HERE/loop.iron" && check loop
+    ;;
+--gpu)
+    build gpu "$HERE/gpu/gpu.iron" || exit 1
+    (cd / && "$WORK/elsewhere/gpu") >"$WORK/gpu.actual" 2>"$WORK/gpu.stderr"
+    rc=$?
+    cat "$WORK/gpu.actual"
+    if grep -q "^SKIP" "$WORK/gpu.actual"; then
+        echo "ml SKIP: no CUDA device"
+        exit 77
+    fi
+    # Every check prints `true`, nothing prints FAIL, no handle survives.
+    for want in "gpu sum of squares: 14" "gpu grad: \[2, 4, 6\]" "gpu grad on cuda:0" \
+                "matmul allclose(rtol 1e-4, atol 1e-3): true" \
+                "backward allclose(rtol 1e-9, atol 1e-9): true" \
+                "gpu faster than cpu: true" \
+                "host copy after the gpu owner is dropped: \[1.5, 2.5, 3.5, 4.5\]" \
+                "missing device: true" "to missing device: true" \
+                "name of missing device: true" "live tensors at exit: 0"; do
+        if ! grep -q "$want" "$WORK/gpu.actual"; then
+            echo "FAIL gpu: no line '$want'"
+            fails=$((fails + 1))
+        fi
+    done
+    if [ -n "${IRON_ML_EXPECT_GPU:-}" ] && ! grep -q "^device 0: .*$IRON_ML_EXPECT_GPU" "$WORK/gpu.actual"; then
+        echo "FAIL gpu: device 0 is not '$IRON_ML_EXPECT_GPU'"
+        fails=$((fails + 1))
+    fi
+    if grep -q "FAIL" "$WORK/gpu.actual" || [ $rc -ne 0 ]; then
+        echo "FAIL gpu: exit $rc"
+        cat "$WORK/gpu.stderr"
+        fails=$((fails + 1))
+    fi
+    ;;
+*)
+    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--gpu]" >&2
+    exit 2
+    ;;
+esac
+
+if [ $fails -ne 0 ]; then
+    echo "ml FAIL: $fails"
+    exit 1
+fi
+echo "ml OK ($MODE)"

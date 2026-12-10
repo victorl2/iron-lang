@@ -1,0 +1,12 @@
+// `iron check` of an `import ml` program needs no backend package.
+import ml
+
+func main() {
+    match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {
+        MlResult.Ok(x) -> {
+            val s = x.sizes()
+            println("{s.len()} {x.numel()}")
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}

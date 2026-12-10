@@ -1,0 +1,97 @@
+// Shape mismatches and other LibTorch errors come back as typed MlError
+// values; the program keeps running.
+import ml
+
+func kind_name(k: MlErrorKind) -> String {
+    match k {
+        MlErrorKind.Torch -> return "Torch"
+        MlErrorKind.Index -> return "Index"
+        MlErrorKind.Value -> return "Value"
+        MlErrorKind.Type -> return "Type"
+        MlErrorKind.NotImplemented -> return "NotImplemented"
+        MlErrorKind.OutOfMemory -> return "OutOfMemory"
+        MlErrorKind.InvalidArgument -> return "InvalidArgument"
+        MlErrorKind.Backend -> return "Backend"
+        MlErrorKind.DeviceUnavailable -> return "DeviceUnavailable"
+    }
+}
+
+// The first line of a LibTorch message: the rest may name source files.
+func first_line(s: String) -> String {
+    val lines = s.split("\n")
+    return lines[0]
+}
+
+func report(r: MlResult[Tensor]) {
+    match r {
+        MlResult.Ok(t) -> println("unexpected success, dim {t.dim()}")
+        MlResult.Err(e) -> println("{e.op} failed ({kind_name(e.kind)}): {first_line(e.message)}")
+    }
+}
+
+func make(values: [Float], sizes: [Int]) -> Tensor? {
+    match Ml.from_floats(values, sizes, MlDevice.cpu()) {
+        MlResult.Ok(t) -> return t
+        MlResult.Err(e) -> println("{e.op} failed ({kind_name(e.kind)}): {e.message}")
+    }
+    return null
+}
+
+func main() {
+    val a = make([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [2, 3])
+    val b = make([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [2, 3])
+    val c = make([1.0, 2.0], [2])
+    if a == null or b == null or c == null {
+        return
+    }
+    // [2, 3] @ [2, 3]: the inner sizes differ.
+    report(a.matmul(b))
+    // [2, 3] + [2]: not broadcastable.
+    report(a.add_tensor(c))
+    report(a.mul_tensor(c))
+    // A dimension past the last one.
+    report(a.transpose(0, 5))
+    // item() of a tensor with six elements.
+    match a.item() {
+        MlResult.Ok(v) -> println("unexpected item {v}")
+        MlResult.Err(e) -> println("{e.op} failed ({kind_name(e.kind)}): {first_line(e.message)}")
+    }
+    // backward() of a non-scalar that does not require a gradient.
+    val err = a.backward()
+    if err != null {
+        println("{err.op} failed ({kind_name(err.kind)}): {first_line(err.message)}")
+    }
+    // The bridge's own checks.
+    val bad = make([1.0, 2.0, 3.0], [2, 2])
+    val neg = make([1.0], [-1])
+    // A device that does not exist with this package.
+    match Ml.from_floats([1.0], [1], MlDevice.cuda(99)) {
+        MlResult.Ok(t) -> println("unexpected tensor on cuda:99")
+        MlResult.Err(e) -> println("{e.op} failed ({kind_name(e.kind)})")
+    }
+    match a.to(MlDevice.cuda(99)) {
+        MlResult.Ok(t) -> println("unexpected move to cuda:99")
+        MlResult.Err(e) -> println("{e.op} failed ({kind_name(e.kind)})")
+    }
+    // After all of that, the tensors still work.
+    match a.matmul(b) {
+        MlResult.Ok(t) -> println("unexpected")
+        MlResult.Err(e) -> {
+            match b.transpose(0, 1) {
+                MlResult.Ok(bt) -> {
+                    match a.matmul(bt) {
+                        MlResult.Ok(p) -> {
+                            match p.to_list() {
+                                MlResult.Ok(vs) -> println("a @ b^T has {vs.len()} values, first {vs[0]}, last {vs[3]}")
+                                MlResult.Err(e2) -> println(e2.to_string())
+                            }
+                        }
+                        MlResult.Err(e3) -> println(e3.to_string())
+                    }
+                }
+                MlResult.Err(e4) -> println(e4.to_string())
+            }
+        }
+    }
+    println("still running")
+}

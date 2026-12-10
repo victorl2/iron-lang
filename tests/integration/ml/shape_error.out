@@ -1,0 +1,12 @@
+Tensor.matmul failed (Torch): mm: mat1 and mat2 shapes cannot be multiplied (2x3 and 2x3)
+Tensor.add_tensor failed (Torch): The size of tensor a (3) must match the size of tensor b (2) at non-singleton dimension 1
+Tensor.mul_tensor failed (Torch): The size of tensor a (3) must match the size of tensor b (2) at non-singleton dimension 1
+Tensor.transpose failed (Index): Dimension out of range (expected to be in range of [-2, 1], but got 5)
+Tensor.item failed (Torch): a Tensor with 6 elements cannot be converted to Scalar
+Tensor.backward failed (Torch): element 0 of tensors does not require grad and does not have a grad_fn
+Ml.from_floats failed (InvalidArgument): sizes hold 4 elements but 3 values were given
+Ml.from_floats failed (InvalidArgument): size -1 of dimension 0 is negative
+Ml.from_floats failed (DeviceUnavailable)
+Tensor.to failed (DeviceUnavailable)
+a @ b^T has 4 values, first 14, last 77
+still running

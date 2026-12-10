@@ -1,0 +1,63 @@
+// The Tensor owner through assignment, list insertion, tuple return and
+// scope exit: Ml.live_tensors() counts the native handles alive.
+import ml
+
+func make(v: Float) -> Tensor? {
+    match Ml.from_floats([v], [1], MlDevice.cpu()) {
+        MlResult.Ok(t) -> return t
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    return null
+}
+
+func value(t: Tensor) -> Float {
+    match t.item() {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> println(e.to_string())
+    }
+    return -1.0
+}
+
+func pair(a: Float, b: Float) -> (Tensor?, Tensor?) {
+    return (make(a), make(b))
+}
+
+func main() {
+    println("start: {Ml.live_tensors()}")
+    {
+        val a = make(1.0)
+        if a != null {
+            // Assignment copies the Tensor and shares the handle.
+            val b = a
+            val c = b
+            println("one tensor, three names: {Ml.live_tensors()} {value(c)}")
+        }
+    }
+    println("after scope exit: {Ml.live_tensors()}")
+    {
+        var xs: [Tensor] = []
+        for i in range(5) {
+            val t = make(Float(i))
+            if t != null {
+                xs.push(t)
+                xs.push(t)
+            }
+        }
+        println("list of 10 entries, 5 tensors: {Ml.live_tensors()} sum {value(xs[0]) + value(xs[9])}")
+        val taken = xs.pop()
+        xs.clear()
+        println("after clear, one kept: {Ml.live_tensors()} {value(taken)}")
+    }
+    println("after the list scope: {Ml.live_tensors()}")
+    {
+        val (p, q) = pair(2.0, 3.0)
+        println("tuple return: {Ml.live_tensors()}")
+        if p != null and q != null {
+            match p.mul_tensor(q) {
+                MlResult.Ok(r) -> println("p * q = {value(r)} live {Ml.live_tensors()}")
+                MlResult.Err(e) -> println(e.to_string())
+            }
+        }
+    }
+    println("end: {Ml.live_tensors()}")
+}

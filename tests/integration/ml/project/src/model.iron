@@ -1,0 +1,42 @@
+import ml
+
+// sum(x * x) and its gradient, in a second file of the package.
+pub func sum_of_squares(values: [Float]) -> String {
+    match Ml.from_floats(values, [values.len()], MlDevice.cpu()) {
+        MlResult.Ok(x) -> {
+            match x.set_requires_grad(true) {
+                MlResult.Ok(leaf) -> {
+                }
+                MlResult.Err(e) -> return e.to_string()
+            }
+            match x.mul_tensor(x) {
+                MlResult.Ok(sq) -> {
+                    match sq.sum() {
+                        MlResult.Ok(total) -> {
+                            val err = total.backward()
+                            if err != null {
+                                return err.to_string()
+                            }
+                            match total.item() {
+                                MlResult.Ok(v) -> {
+                                    val g = x.grad()
+                                    if g == null {
+                                        return "no gradient"
+                                    }
+                                    match g.to_list() {
+                                        MlResult.Ok(gs) -> return "{v} [{gs[0]}, {gs[1]}, {gs[2]}]"
+                                        MlResult.Err(e1) -> return e1.to_string()
+                                    }
+                                }
+                                MlResult.Err(e2) -> return e2.to_string()
+                            }
+                        }
+                        MlResult.Err(e3) -> return e3.to_string()
+                    }
+                }
+                MlResult.Err(e4) -> return e4.to_string()
+            }
+        }
+        MlResult.Err(e5) -> return e5.to_string()
+    }
+}

@@ -1,0 +1,5 @@
+import model
+
+func main() {
+    println("project: {sum_of_squares([1.0, 2.0, 3.0])}")
+}
