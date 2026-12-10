@@ -26,10 +26,15 @@ Case lines:   NAME | ID | ARG=VALUE ... | FLAGS
               [f64[2],f64[2]] (tensor list), [x64[2],null] (Tensor?[])
   flags       backward: sum the first result and backpropagate, then
               print the gradient of every .g input
-Auto lines:   auto        cases for every declared overload whose required
-              arguments are all tensors (u64[3,3]; f64[3,3] for an
-              output, a list of two for a list output) or Scalars (float:0.5), except those an
-              `auto-skip PATTERN` line names.
+Auto lines:   auto        a case for every declared overload without a hand
+              case, except those an `auto-skip PATTERN` line names.
+              Each required argument gets a value by its type and name
+              (auto_value): tensors u64[3,3] (f64[3,3] for an output, a
+              list of two for a list output; x64[3] for an index, b8[3,3]
+              for a mask), Scalars float:0.5, optionals null, integers,
+              sizes and dims small valid values, Float 0.5, Bool false,
+              element types Float64. Most of them exercise the error path
+              of a shape check; the comparison is the same.
 """
 
 import fnmatch
@@ -78,6 +83,65 @@ def split_values(text: str) -> List[str]:
 # failed assertion ends the process) gets an accepted one.
 AUTO_TYPES = {"Tensor": "u64[3,3]", "MlScalar": "float:0.5", "[Tensor]": "[u64[3,3],u64[3,3]]"}
 
+# Index-like tensors hold 0, 1, 2 (valid indices into a 3x3 tensor) and
+# masks are booleans; integer arguments take a value by their name.
+AUTO_TENSOR_NAMES = {"index": "x64[3]", "indices": "x64[3]", "target": "x64[3]", "mask": "b8[3,3]"}
+AUTO_INT_NAMES = {"dim": "0", "dim0": "0", "dim1": "1", "groups": "1", "reduction": "1",
+                  "n": "3", "steps": "3", "window_length": "3", "high": "3", "num_layers": "1",
+                  "num_classes": "3", "start": "0", "end": "2", "length": "2", "k": "1",
+                  "num_samples": "2", "size": "3", "chunks": "1", "sections": "1", "offset": "0"}
+AUTO_INTS_NAMES = {"size": "[3,3]", "output_size": "[3,3]", "input_size": "[3,3]", "shape": "[3,3]",
+                   "padding": "[0]", "output_padding": "[0]", "dim": "[0]", "dims": "[0]",
+                   "kernel_size": "[1]", "stride": "[1]", "dilation": "[1]"}
+AUTO_SCALAR_NAMES = {"start": "int:0", "end": "int:3", "step": "int:1", "low": "int:0", "high": "int:3"}
+
+
+def auto_value(p) -> Optional[str]:
+    """The automatic case value of a required argument, or None when the
+    argument has no automatic value (the overload then gets no auto case)."""
+    ity = p.lo.iron_type
+    t = p.arg.type
+    name = p.arg.name
+    if t.mutable:
+        return "[f64[3,3],f64[3,3]]" if ity == "[Tensor]" else "f64[3,3]"
+    if ity.endswith("?") and not ity.startswith("[Tensor?]"):
+        return "gen:1" if ity == "MlGenerator?" else "null"
+    if ity == "Tensor":
+        return AUTO_TENSOR_NAMES.get(name, AUTO_TYPES["Tensor"])
+    if ity == "[Tensor]":
+        return AUTO_TYPES["[Tensor]"]
+    if ity == "[Tensor?]":
+        return "[x64[3]]" if name == "indices" else "[u64[3,3]]"
+    if ity == "MlScalar":
+        return AUTO_SCALAR_NAMES.get(name, AUTO_TYPES["MlScalar"])
+    if ity == "[MlScalar]":
+        return "[float:0.5]"
+    if ity == "Int":
+        return AUTO_INT_NAMES.get(name, "1")
+    if ity == "[Int]":
+        if t.size:
+            return "[" + ",".join(["1"] * t.size) + "]"
+        return AUTO_INTS_NAMES.get(name, "[1]")
+    if ity == "Float":
+        return "0.5"
+    if ity == "[Float]":
+        return "[0.5]"
+    if ity == "Bool":
+        return "false"
+    if ity == "[Bool]":
+        return "[" + ",".join(["true"] * (t.size or 3)) + "]"
+    if ity == "String":
+        return '"sum"' if name == "reduce" else '"none"'
+    if ity == "MlDtype":
+        return "Float64"
+    if ity == "MlLayout":
+        return "Strided"
+    if ity == "MlMemoryFormat":
+        return "Contiguous"
+    if ity == "MlDevice":
+        return "dev"
+    return None
+
 
 def read_cases(path: str, ops) -> List[Case]:
     by_id = {op.row["id"]: op for op in ops}
@@ -122,14 +186,9 @@ def read_cases(path: str, ops) -> List[Case]:
             if sid in manual or any(fnmatch.fnmatchcase(sid, p) for p in skips):
                 continue
             req = ([op.receiver] if op.receiver else []) + op.params
-            if not all(p.lo.iron_type in AUTO_TYPES for p in req):
+            kv = {p.arg.name: auto_value(p) for p in req}
+            if None in kv.values():
                 continue
-            kv = {}
-            for p in req:
-                v = AUTO_TYPES[p.lo.iron_type]
-                if p.arg.type.mutable:
-                    v = "[f64[3,3],f64[3,3]]" if p.lo.iron_type == "[Tensor]" else "f64[3,3]"
-                kv[p.arg.name] = v
             name = "auto_" + sid.replace(".", "_")
             cases.append(Case(name, sid, kv, set(), op))
     for i, c in enumerate(cases):
@@ -266,7 +325,10 @@ class Emitter:
                     self.cpp.append("    c10::List<std::optional<at::Tensor>> %s;" % var)
                     for cv in cvs:
                         self.cpp.append("    %s.push_back(%s);" % (var, "std::optional<at::Tensor>()" if cv == "std::nullopt" else "std::optional<at::Tensor>(%s)" % cv))
-                    return "[" + ", ".join(ivs) + "]", var
+                    # Through a typed binding: a list literal of plain
+                    # tensors is not converted to [Tensor?] as an argument.
+                    self.iron.append("    val %s: [Tensor?] = [%s]" % (var, ", ".join(ivs)))
+                    return var, var
                 self.cpp.append("    std::vector<at::Tensor> %s = {%s};" % (var, ", ".join(cvs)))
                 return "[" + ", ".join(ivs) + "]", var
             iv, cv = self.tensor(v, p.arg.name, var)

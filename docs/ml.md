@@ -274,8 +274,8 @@ variants, module, autograd formula and tags, and a status:
 
 | Status | Count | Meaning |
 | --- | --- | --- |
-| `verified` | 1495 | declared in Iron and compared with native C++ by a parity case |
-| `generated` | 755 | declared in Iron; the bridge compiles against the typed operator |
+| `verified` | 2192 | declared in Iron and compared with native C++ by a parity case |
+| `generated` | 58 | declared in Iron; the bridge compiles against the typed operator |
 | `handwritten` | 4 | bound by `ml.iron` (`dim`, `numel`, `storage_offset`, `is_contiguous`) |
 | `deferred` | 0 | every type maps and the bridge entry is compiled, but `policy.txt` leaves it undeclared (none now) |
 | `adapter` | 0 | a type the generator cannot map yet (none now) |
@@ -365,14 +365,19 @@ or on CUDA device 0, and requires every case to print the same lines: each
 result's sizes, strides, storage offset, element type, device,
 `requires_grad`, which inputs it aliases and the bits of every value; the
 inputs an in-place or out call changed; gradients after a backward pass;
-and the error kind and message of expected failures. 119 hand-written cases
+and the error kind and message of expected failures. 131 hand-written cases
 cover tensor and Scalar overloads, options, broadcasting, strided inputs,
 in-place and out forms, tuples and lists of results, optional tensors and
 `Tensor?[]` indices, factories with options and generators, views and
 aliasing, autograd and errors; generated cases add every other declared
-overload whose required arguments are all tensors or Scalars, except those
-`auto-skip` lines name (factories of uninitialized memory, and two calls
-that crash LibTorch 2.15 itself on CUDA with the automatic arguments). A verdict per
+overload, with a value for each required argument chosen by its type and
+name (`auto_value` in `ml_parity.py`: 3x3 tensors, indices 0 to 2, masks,
+small sizes and dims, `null` for optionals), except those `auto-skip`
+lines name: factories of uninitialized memory, the cuDNN and MIOpen
+kernels (the packages do not ship their libraries), and calls that crash
+LibTorch 2.15 itself with the automatic arguments. Many generated cases
+end in an error from a shape or type check; the comparison is the same,
+the error kind and message must agree. A verdict per
 case is written to `$IRON_ML_PARITY_EVIDENCE.<device>.txt`, and each covered overload is
 `verified` in the inventory, with its case names.
 

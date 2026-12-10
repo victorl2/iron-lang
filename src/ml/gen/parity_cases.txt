@@ -169,3 +169,9 @@ auto-skip empty* new_empty* empty_like* empty_strided* new_empty_strided*
 # cu132 archive does not ship (the bridge turns cuDNN off, the native side
 # does not).
 auto-skip range.out_ scaled_dot_product_attention
+# Crash LibTorch 2.15 itself (both sides) with the automatic arguments:
+# batch_norm_backward and native_batch_norm_backward dereference the null
+# running statistics on the CPU; the cuDNN and MIOpen kernels need libraries
+# the packages do not ship.
+auto-skip batch_norm_backward native_batch_norm_backward native_batch_norm_backward.out
+auto-skip cudnn_* miopen_*
