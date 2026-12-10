@@ -1,0 +1,108 @@
+-- B7 near misses of #1263: a binding that holds a new object on each turn
+-- (or a new `var` cell) does not share it with the task of an earlier
+-- turn; a handle the task gave a child is ended when the child is awaited
+-- inside the task.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+func make(v: Int) -> shared Cell {
+    return shared Cell(v)
+}
+
+//iron:borrow
+func main() {
+    -- A new object per turn, the tasks awaited after the loop.
+    var ts: [Task[Int]] = []
+    for i in range(3) {
+        val c = shared Cell(i)
+        val t = spawn("fresh") {
+            c.v = c.v + 10
+            return c.v
+        }
+        ts.push(t.take())
+    }
+    var sum = 0
+    for i in range(3) {
+        sum += await ts[i]
+    }
+    println("{sum}")
+
+    -- A factory call is a new object too.
+    var us: [Task[Int]] = []
+    for i in range(2) {
+        val c = make(i)
+        val t = spawn("made") {
+            c.v = c.v + 1
+            return c.v
+        }
+        us.push(t.take())
+    }
+    for i in range(2) {
+        sum += await us[i]
+    }
+    println("{sum}")
+
+    -- A new `var` cell per turn.
+    var vs: [Task[Int]] = []
+    for i in range(2) {
+        var n = i
+        val t = spawn("cell") {
+            n = n + 1
+            return n
+        }
+        vs.push(t.take())
+    }
+    for i in range(2) {
+        sum += await vs[i]
+    }
+    println("{sum}")
+
+    -- Handles from a list, each task awaited on its turn.
+    val cell = shared Cell(0)
+    val handles = [cell, cell]
+    for h in handles {
+        val t = spawn("each") {
+            h.v = h.v + 1
+            return 0
+        }
+        await t
+    }
+    println("{cell.v}")
+
+    -- A new object kept after its task is awaited.
+    var keep: [shared Cell] = []
+    for i in range(2) {
+        val c = shared Cell(i)
+        val t = spawn("kept") {
+            c.v = c.v * 2
+            return 0
+        }
+        await t
+        keep.push(c)
+    }
+    println("{keep[1].v}")
+
+    -- A child awaited inside its parent, directly and in a closure.
+    val outer = spawn("outer") {
+        val inner = spawn("inner") {
+            cell.v = cell.v + 1
+            return 0
+        }
+        await inner
+        val f = func() {
+            val t = spawn("again") {
+                cell.v = cell.v + 1
+                return 0
+            }
+            await t
+        }
+        f()
+        return 0
+    }
+    await outer
+    println("{cell.v}")
+}

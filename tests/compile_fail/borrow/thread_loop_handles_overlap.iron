@@ -1,0 +1,20 @@
+-- B7: a loop variable over a list of handles may name the same object on
+-- two turns (here it does), so two tasks that write it may overlap (#1263).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val handles = [cell, cell]
+    for h in handles {
+        spawn("w") {
+            h.v = 1
+            return 0
+        }
+    }
+}

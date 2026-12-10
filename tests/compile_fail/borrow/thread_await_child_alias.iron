@@ -1,0 +1,23 @@
+-- B7: the child task writes the object through a second handle; the
+-- await of its parent does not end it (#1263).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val alias = cell
+    val outer = spawn("outer") {
+        spawn("inner") {
+            alias.v = 1
+            return 0
+        }
+        return 0
+    }
+    await outer
+    println("{cell.v}")
+}

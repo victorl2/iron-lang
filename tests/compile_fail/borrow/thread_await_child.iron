@@ -1,0 +1,22 @@
+-- B7: `await outer` orders what `outer` did, which includes starting
+-- `inner` but not what `inner` does: the read races with its write (#1263).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val outer = spawn("outer") {
+        spawn("inner") {
+            cell.v = 1
+            return 0
+        }
+        return 0
+    }
+    await outer
+    println("{cell.v}")
+}

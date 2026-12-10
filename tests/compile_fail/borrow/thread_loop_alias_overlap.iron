@@ -1,0 +1,20 @@
+-- B7: the tasks of two turns write the same object through a handle copied
+-- on each turn: the second spawn runs while the first task may (#1263).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    for i in range(2) {
+        val alias = cell
+        spawn("w") {
+            alias.v = i
+            return 0
+        }
+    }
+}

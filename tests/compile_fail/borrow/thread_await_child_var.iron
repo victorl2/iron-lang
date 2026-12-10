@@ -1,0 +1,22 @@
+-- B7: a captured `var` written by a child task the awaited task left
+-- running (#1263).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    var n = 0
+    val outer = spawn("outer") {
+        spawn("inner") {
+            n = 1
+            return 0
+        }
+        return 0
+    }
+    await outer
+    println("{n}")
+}
