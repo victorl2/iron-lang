@@ -35,6 +35,9 @@ typedef struct {
     char function[256];    /* the function the audit named */
     char rule[32];         /* `B1`, `B1/B2` */
     char why_not[256];     /* why no run was made, when not attempted */
+    int  exit_code;        /* of the run (128 + a signal), -1: not started or killed */
+    char output[256];      /* the first line it printed, when it did not stop at a check
+                            * (why it could not start, when it could not) */
 } IronWitnessRun;
 
 /* What to build and run. */

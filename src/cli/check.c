@@ -448,7 +448,14 @@ static void witness_reason(const WitnessOf *of, char *buf, size_t size) {
     else if (run->stopped)
         snprintf(buf, size, "the run from %s stopped at a check of another rule or function",
                  of->via);
-    else snprintf(buf, size, "the run from %s did not stop at a run-time check", of->via);
+    else if (run->exit_code < 0)
+        snprintf(buf, size, "the run from %s did not stop at a run-time check (%s)", of->via,
+                 run->output[0] ? run->output : "it ran out of time");
+    else if (run->exit_code == 0)
+        snprintf(buf, size, "the run from %s did not stop at a run-time check", of->via);
+    else
+        snprintf(buf, size, "the run from %s did not stop at a run-time check (it exited with "
+                            "code %d)", of->via, run->exit_code);
 }
 
 static const char *witness_conservative(const Iron_Diagnostic *d, const Iron_BorrowResult *b) {

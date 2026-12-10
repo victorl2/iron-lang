@@ -554,7 +554,15 @@ static int run(char *const argv[], const char *log, const char *env, int seconds
     CloseHandle(in);
     free(cmd.buf);
     free(envb.buf);
-    if (!started) return -1;
+    if (!started) {
+        unsigned long err = (unsigned long)GetLastError();
+        FILE *f = fopen(log, "wb");
+        if (f) {
+            fprintf(f, "%s could not start (error %lu)\n", argv[0], err);
+            fclose(f);
+        }
+        return -1;
+    }
     int code = -1;
     if (WaitForSingleObject(pi.hProcess, (DWORD)seconds * 1000u) == WAIT_OBJECT_0) {
         DWORD ec = 0;
@@ -584,7 +592,14 @@ static int run(char *const argv[], const char *log, const char *env, int seconds
     int rc = posix_spawn(&pid, argv[0], &fa, NULL, argv, envp);
     posix_spawn_file_actions_destroy(&fa);
     free(envp);
-    if (rc != 0) return -1;
+    if (rc != 0) {
+        FILE *f = fopen(log, "wb");
+        if (f) {
+            fprintf(f, "%s could not start: %s\n", argv[0], strerror(rc));
+            fclose(f);
+        }
+        return -1;
+    }
     struct timespec tick = { 0, 20 * 1000 * 1000 };
     for (long waited = 0; waited < (long)seconds * 50; waited++) {
         int status;
@@ -703,8 +718,16 @@ void iron_witness_run(const IronWitnessProgram *prog, IronWitnessRun *out) {
         out->attempted = true;
         /* Once in JSON, for the audit's function and rule ... */
         int st = run(runv, log, "IRON_PANIC_FORMAT=json", WITNESS_RUN_SECONDS);
+        out->exit_code = st;
         char *json = slurp(log);
         const char *audit = json ? strstr(json, "{\"borrow_audit\":") : NULL;
+        if (json) {
+            size_t k = 0;
+            while (json[k] && json[k] != '\n' && json[k] != '\r' && k + 1 < sizeof(out->output))
+                k++;
+            memcpy(out->output, json, k);
+            out->output[k] = '\0';
+        }
         if (st > 0 && audit &&
             json_field(audit, "function", out->function, sizeof(out->function)) &&
             json_field(audit, "rule", out->rule, sizeof(out->rule))) {
@@ -720,6 +743,7 @@ void iron_witness_run(const IronWitnessProgram *prog, IronWitnessRun *out) {
                 memcpy(out->panic, line, k);
                 out->panic[k] = '\0';
                 out->stopped = true;
+                out->output[0] = '\0';
             }
             free(textlog);
         }
