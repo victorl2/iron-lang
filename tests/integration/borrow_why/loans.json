@@ -1,0 +1,310 @@
+[
+ {
+  "at": {
+   "col": 1,
+   "end_col": 2,
+   "end_line": 21,
+   "file": "loans.iron",
+   "line": 21
+  },
+  "diagnostics": [],
+  "function": "main",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "binding",
+    "created": {
+     "col": 5,
+     "end_col": 33,
+     "end_line": 21,
+     "file": "loans.iron",
+     "line": 21
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 33,
+     "end_line": 21,
+     "file": "loans.iron",
+     "line": 21
+    },
+    "live": "use",
+    "live_at": {
+     "col": 15,
+     "end_col": 19,
+     "end_line": 23,
+     "file": "loans.iron",
+     "line": 23
+    },
+    "name": "best",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 20,
+       "end_line": 19,
+       "file": "loans.iron",
+       "line": 19
+      },
+      "kind": "local",
+      "name": "base"
+     },
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 21,
+       "end_line": 20,
+       "file": "loans.iron",
+       "line": 20
+      },
+      "kind": "local",
+      "name": "other"
+     }
+    ],
+    "through": {
+     "callee": "pick",
+     "cause": {
+      "col": 5,
+      "end_col": 26,
+      "end_line": 14,
+      "file": "loans.iron",
+      "line": 14
+     },
+     "says": "`pick` returns a value that borrows from `b`, loans.iron:14"
+    }
+   }
+  ],
+  "version": 1
+ },
+ {
+  "at": {
+   "col": 1,
+   "end_col": 2,
+   "end_line": 22,
+   "file": "loans.iron",
+   "line": 22
+  },
+  "diagnostics": [],
+  "function": "main",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "binding",
+    "created": {
+     "col": 5,
+     "end_col": 33,
+     "end_line": 21,
+     "file": "loans.iron",
+     "line": 21
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 33,
+     "end_line": 21,
+     "file": "loans.iron",
+     "line": 21
+    },
+    "live": "use",
+    "live_at": {
+     "col": 15,
+     "end_col": 19,
+     "end_line": 23,
+     "file": "loans.iron",
+     "line": 23
+    },
+    "name": "best",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 20,
+       "end_line": 19,
+       "file": "loans.iron",
+       "line": 19
+      },
+      "kind": "local",
+      "name": "base"
+     },
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 21,
+       "end_line": 20,
+       "file": "loans.iron",
+       "line": 20
+      },
+      "kind": "local",
+      "name": "other"
+     }
+    ],
+    "through": {
+     "callee": "pick",
+     "cause": {
+      "col": 5,
+      "end_col": 26,
+      "end_line": 14,
+      "file": "loans.iron",
+      "line": 14
+     },
+     "says": "`pick` returns a value that borrows from `b`, loans.iron:14"
+    }
+   },
+   {
+    "carrier": "binding",
+    "created": {
+     "col": 5,
+     "end_col": 24,
+     "end_line": 22,
+     "file": "loans.iron",
+     "line": 22
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 24,
+     "end_line": 22,
+     "file": "loans.iron",
+     "line": 22
+    },
+    "live": "use",
+    "live_at": {
+     "col": 15,
+     "end_col": 19,
+     "end_line": 24,
+     "file": "loans.iron",
+     "line": 24
+    },
+    "name": "keep",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 20,
+       "end_line": 19,
+       "file": "loans.iron",
+       "line": 19
+      },
+      "kind": "local",
+      "name": "base"
+     }
+    ],
+    "through": null
+   }
+  ],
+  "version": 1
+ },
+ {
+  "at": {
+   "col": 1,
+   "end_col": 2,
+   "end_line": 24,
+   "file": "loans.iron",
+   "line": 24
+  },
+  "diagnostics": [],
+  "function": "main",
+  "incomplete": false,
+  "loans": [],
+  "version": 1
+ },
+ {
+  "declared": false,
+  "function": "pick",
+  "hint": null,
+  "items": [
+   {
+    "at": {
+     "col": 5,
+     "end_col": 26,
+     "end_line": 14,
+     "file": "loans.iron",
+     "line": 14
+    },
+    "depth": 0,
+    "fact": "result",
+    "function": "pick",
+    "param": "a",
+    "text": "a>result"
+   },
+   {
+    "at": {
+     "col": 5,
+     "end_col": 13,
+     "end_line": 10,
+     "file": "loans.iron",
+     "line": 10
+    },
+    "depth": 1,
+    "fact": "result",
+    "function": "stronger",
+    "param": "b",
+    "text": "b>result"
+   },
+   {
+    "at": {
+     "col": 5,
+     "end_col": 26,
+     "end_line": 14,
+     "file": "loans.iron",
+     "line": 14
+    },
+    "depth": 0,
+    "fact": "result",
+    "function": "pick",
+    "param": "b",
+    "text": "b>result"
+   },
+   {
+    "at": {
+     "col": 9,
+     "end_col": 17,
+     "end_line": 8,
+     "file": "loans.iron",
+     "line": 8
+    },
+    "depth": 1,
+    "fact": "result",
+    "function": "stronger",
+    "param": "a",
+    "text": "a>result"
+   }
+  ],
+  "summary": "a>result, b>result",
+  "version": 1
+ },
+ {
+  "declared": false,
+  "function": "stronger",
+  "hint": null,
+  "items": [
+   {
+    "at": {
+     "col": 9,
+     "end_col": 17,
+     "end_line": 8,
+     "file": "loans.iron",
+     "line": 8
+    },
+    "depth": 0,
+    "fact": "result",
+    "function": "stronger",
+    "param": "a",
+    "text": "a>result"
+   },
+   {
+    "at": {
+     "col": 5,
+     "end_col": 13,
+     "end_line": 10,
+     "file": "loans.iron",
+     "line": 10
+    },
+    "depth": 0,
+    "fact": "result",
+    "function": "stronger",
+    "param": "b",
+    "text": "b>result"
+   }
+  ],
+  "summary": "a>result, b>result",
+  "version": 1
+ }
+]

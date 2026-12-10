@@ -1,0 +1,35 @@
+-- --why: the values that can carry a loan: a binding, a field of a local
+-- object, a closure, a task.
+object P {
+    val hp: Int
+}
+
+object Holder {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+//iron:borrow
+func main() {
+    val a = P(1)
+    var h = Holder()
+    h.p = a
+    val ptr: *P = a
+    val read = func() -> Int { return ptr.hp }
+    val n = read()                 -- why
+    val q = h.p
+    if q != null {
+        println("{q.hp} {n} {read()}")
+    }
+}
+
+//iron:borrow
+func tasks() {
+    val n = P(4)
+    val ptr: *P = n
+    val t = spawn("w") { return ptr.hp }
+    println("waiting")             -- why
+    println("{await t}")
+}

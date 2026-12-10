@@ -625,6 +625,7 @@ static bool is_borrow_flag(const char *arg) {
            strncmp(arg, "--borrow-check=", 15) == 0 ||
            strcmp(arg, "--report-borrow") == 0 || strncmp(arg, "--report-borrow=", 16) == 0 ||
            strcmp(arg, "--format") == 0 || strncmp(arg, "--format=", 9) == 0 ||
+           strncmp(arg, "--why=", 6) == 0 || strncmp(arg, "--why-summary=", 14) == 0 ||
            strcmp(arg, "--no-borrow-cache") == 0;
 }
 
@@ -1703,8 +1704,15 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
-        "--report-borrow", "--report-borrow=", "--format", "--format=", NULL };
+        "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
+        "--why-summary", "--why-summary=", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
+    for (int i = 2; i < argc; i++)
+        if (strcmp(argv[i], "--why") == 0 || strcmp(argv[i], "--why-summary") == 0) {
+            fprintf(stderr, "error: %s takes a value: %s=%s\n", argv[i], argv[i],
+                    argv[i][5] ? "<func>" : "<file>:<line>[:<col>]");
+            return 1;
+        }
     bool colors = iron_color_init();
 
     char *toml_path = find_iron_toml();

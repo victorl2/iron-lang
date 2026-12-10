@@ -10,6 +10,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_fix.h"
+#include "analyzer/borrow_why.h"
 #include "analyzer/stdlib_prepend.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
@@ -194,6 +195,34 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     /* 4. Print all diagnostics (the excerpts follow the prelude's file
      * markers, as the lexer did) */
     iron_diag_set_user_start_line((uint32_t)stdlib_prepended_lines + 1);
+    if (opts && (opts->why_file || opts->why_summary)) {
+        /* Only what was asked: the diagnostics at the line go with it. */
+        Iron_Arena why_arena = iron_arena_create(64 * 1024);
+        bool found;
+        if (opts->why_file) {
+            Iron_BorrowWhy w;
+            found = iron_borrow_why(result.program, result.borrow, opts->why_file,
+                                    opts->why_line, opts->why_col, &why_arena, &w);
+            w.at.filename = opts->why_file;
+            if (json) iron_borrow_why_json(stdout, &w, &diags);
+            else iron_borrow_why_text(stdout, &w, &diags);
+        } else {
+            Iron_BorrowWhySummary w;
+            found = iron_borrow_why_summary(result.program, result.borrow, opts->why_summary,
+                                            &why_arena, &w);
+            if (!found)
+                fprintf(stderr, "error: no function `%s` in this program\n", opts->why_summary);
+            else if (json) iron_borrow_why_summary_json(stdout, &w);
+            else iron_borrow_why_summary_text(stdout, &w);
+        }
+        iron_arena_free(&why_arena);
+        iron_diaglist_free(&diags);
+        iron_arena_free(&arena);
+        free(source);
+        free(original);
+        free(base_dir);
+        return found ? 0 : 1;
+    }
     if (json && original) {
         Recheck r = { source_path, original, strlen(original),
                       iron_file_markers_packed_source(), base_dir, analysis_mode, target };

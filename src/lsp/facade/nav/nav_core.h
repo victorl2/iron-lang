@@ -156,6 +156,14 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
                         Iron_Arena              *arena,
                         IronLsp_HoverResult     *out);
 
+/* `workspace/executeCommand` `iron.borrowWhy` (func NULL: the live loans
+ * after 1-based `line`, up to byte column `col` when not 0) and
+ * `iron.borrowWhySummary` (the derivation of `func`'s summary): the JSON of
+ * `iron check --why` / `--why-summary` (analyzer/borrow_why.h), malloc'd.
+ * NULL when the document does not compile or there is no such function. */
+char *ilsp_facade_borrow_why(struct IronLsp_Document *doc, uint32_t line, uint32_t col,
+                             const char *func);
+
 /* ── SignatureHelp (Plan 04 Task 03, NAV-10, D-13) ───────────────── */
 
 typedef struct IronLsp_SigParam {

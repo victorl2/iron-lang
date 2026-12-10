@@ -35,6 +35,14 @@ void ilsp_handle_text_document_document_symbol(struct IronLsp_Server *s,
                                                  struct yyjson_doc     *doc,
                                                  Iron_Arena            *arena);
 
+/* workspace/executeCommand: `iron.borrowWhy` with arguments
+ * [uri, line, character] (LSP positions; the line is what counts) and
+ * `iron.borrowWhySummary` with [uri, function name]. The result is the JSON
+ * object of `iron check --why` / `--why-summary`; null when there is none. */
+void ilsp_handle_workspace_execute_command(struct IronLsp_Server *s,
+                                           struct yyjson_doc     *doc,
+                                           Iron_Arena            *arena);
+
 void ilsp_handle_workspace_symbol(struct IronLsp_Server *s,
                                     struct yyjson_doc     *doc,
                                     Iron_Arena            *arena);

@@ -1,0 +1,112 @@
+[
+ {
+  "at": {
+   "col": 1,
+   "end_col": 2,
+   "end_line": 28,
+   "file": "liveness.iron",
+   "line": 28
+  },
+  "diagnostics": [],
+  "function": "main",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "binding",
+    "created": {
+     "col": 5,
+     "end_col": 12,
+     "end_line": 27,
+     "file": "liveness.iron",
+     "line": 27
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 16,
+     "end_line": 26,
+     "file": "liveness.iron",
+     "line": 26
+    },
+    "live": "drop",
+    "live_at": {
+     "col": 1,
+     "end_col": 2,
+     "end_line": 29,
+     "file": "liveness.iron",
+     "line": 29
+    },
+    "name": "a",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 26,
+       "end_line": 25,
+       "file": "liveness.iron",
+       "line": 25
+      },
+      "kind": "local",
+      "name": "b"
+     }
+    ],
+    "through": null
+   }
+  ],
+  "version": 1
+ },
+ {
+  "at": {
+   "col": 1,
+   "end_col": 2,
+   "end_line": 36,
+   "file": "liveness.iron",
+   "line": 36
+  },
+  "diagnostics": [],
+  "function": "later",
+  "incomplete": false,
+  "loans": [
+   {
+    "carrier": "binding",
+    "created": {
+     "col": 5,
+     "end_col": 21,
+     "end_line": 34,
+     "file": "liveness.iron",
+     "line": 34
+    },
+    "decl": {
+     "col": 5,
+     "end_col": 21,
+     "end_line": 34,
+     "file": "liveness.iron",
+     "line": 34
+    },
+    "live": "defer",
+    "live_at": {
+     "col": 21,
+     "end_col": 25,
+     "end_line": 35,
+     "file": "liveness.iron",
+     "line": 35
+    },
+    "name": "view",
+    "origins": [
+     {
+      "decl": {
+       "col": 5,
+       "end_col": 26,
+       "end_line": 33,
+       "file": "liveness.iron",
+       "line": 33
+      },
+      "kind": "local",
+      "name": "b"
+     }
+    ],
+    "through": null
+   }
+  ],
+  "version": 1
+ }
+]

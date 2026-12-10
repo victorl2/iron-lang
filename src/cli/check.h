@@ -16,6 +16,12 @@ typedef struct {
     bool json;            /* --format=json: the diagnostics as JSON on stdout,
                              with the loan path and the verified fixes of every
                              borrow-check error (borrow_fix.h) */
+    /* --why <file>:<line>[:<col>]: the live loans after that line
+     * (borrow_why.h); why_file NULL when not asked. */
+    const char *why_file;
+    unsigned    why_line, why_col;
+    /* --why-summary <func>: how that function's summary is derived. */
+    const char *why_summary;
 } IronCheckOpts;
 
 int iron_check(const char *source_path, bool verbose, bool strict_v3,

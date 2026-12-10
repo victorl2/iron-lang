@@ -342,6 +342,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_builtins.c
     src/analyzer/borrow_cache.c
     src/analyzer/borrow_fix.c
+    src/analyzer/borrow_why.c
     src/analyzer/unused_var.c
     src/analyzer/effects.c
     src/analyzer/iface_collect.c
@@ -1757,6 +1758,17 @@ if(NOT WIN32)
     set_tests_properties(test_borrow_fixes PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_fixes OK"
         TIMEOUT 600
+    )
+    # `iron check --why` and `--why-summary` (#1129): the answers for the
+    # fixtures of tests/integration/borrow_why are pinned.
+    add_test(
+        NAME test_borrow_why
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_why.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_why PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_why OK"
+        TIMEOUT 300
     )
     # The C object cache (src/cli/cc_cache.h): reuse, keys, invalidation,
     # opting out, an unusable cache directory and parallel cold builds.

@@ -448,6 +448,44 @@ void ilsp_handle_text_document_hover(IronLsp_Server *s,
     iron_arena_free(&work_arena);
 }
 
+/* ── workspace/executeCommand: iron.borrowWhy, iron.borrowWhySummary ── */
+
+void ilsp_handle_workspace_execute_command(IronLsp_Server *s, struct yyjson_doc *doc,
+                                           Iron_Arena *arena) {
+    (void)arena;
+    if (!s || !doc) return;
+    yyjson_val *root   = yyjson_doc_get_root(doc);
+    yyjson_val *id_v   = yyjson_obj_get(root, "id");
+    yyjson_val *params = yyjson_obj_get(root, "params");
+    const char *command = yyjson_get_str(yyjson_obj_get(params, "command"));
+    yyjson_val *args = yyjson_obj_get(params, "arguments");
+    const char *uri = yyjson_get_str(yyjson_arr_get(args, 0));
+    yyjson_val *second = yyjson_arr_get(args, 1);
+
+    Iron_Arena body_arena = iron_arena_create(4 * 1024);
+    yyjson_alc alc = ilsp_json_alc(&body_arena);
+    yyjson_mut_doc *rd = yyjson_mut_doc_new(&alc);
+    if (!rd) { iron_arena_free(&body_arena); return; }
+
+    IronLsp_Document *d = uri ? lookup_doc(s, uri) : NULL;
+    char *json = NULL;
+    if (d && command && strcmp(command, "iron.borrowWhy") == 0 && yyjson_is_uint(second))
+        json = ilsp_facade_borrow_why(d, (uint32_t)yyjson_get_uint(second) + 1, 0, NULL);
+    else if (d && command && strcmp(command, "iron.borrowWhySummary") == 0 &&
+             yyjson_is_str(second))
+        json = ilsp_facade_borrow_why(d, 0, 0, yyjson_get_str(second));
+
+    yyjson_mut_val *result = NULL;
+    yyjson_doc *parsed = json ? yyjson_read(json, strlen(json), 0) : NULL;
+    if (parsed) result = yyjson_val_mut_copy(rd, yyjson_doc_get_root(parsed));
+    if (!result) result = yyjson_mut_null(rd);
+    enqueue_result(s, &body_arena, id_v, rd, result);
+    if (parsed) yyjson_doc_free(parsed);
+    free(json);
+    yyjson_mut_doc_free(rd);
+    iron_arena_free(&body_arena);
+}
+
 /* ── textDocument/signatureHelp (Plan 04 Task 03) ─────────────────── */
 
 void ilsp_handle_text_document_signature_help(IronLsp_Server *s,

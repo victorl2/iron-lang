@@ -56,6 +56,7 @@ void ilsp_handle_text_document_definition    (IronLsp_Server *s, yyjson_doc *doc
 void ilsp_handle_text_document_document_symbol(IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
 void ilsp_handle_text_document_type_definition(IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
 void ilsp_handle_workspace_symbol            (IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
+void ilsp_handle_workspace_execute_command   (IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
 
 /* Phase 3 Plan 04: hover + references + signatureHelp handlers (handlers_nav.c). */
 void ilsp_handle_text_document_hover         (IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
@@ -229,6 +230,8 @@ const IronLsp_HandlerEntry ilsp_handler_table[] = {
      * 'W' 0x57). A notification: no capability, no response. */
     { "workspace/didChangeConfiguration",  ilsp_handle_workspace_did_change_configuration, false, NULL                },
     { "workspace/didChangeWatchedFiles",   ilsp_handle_didChangeWatchedFiles,          false, NULL                    },
+    /* #1129: iron.borrowWhy and iron.borrowWhySummary. "didC" < "exec". */
+    { "workspace/executeCommand",          ilsp_handle_workspace_execute_command,      true,  "executeCommandProvider" },
     /* Plan 03 Task 03 (NAV-08): workspace/symbol. */
     { "workspace/symbol",                  ilsp_handle_workspace_symbol,               true,  "workspaceSymbolProvider"},
 };
