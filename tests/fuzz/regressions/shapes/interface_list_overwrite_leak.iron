@@ -1,0 +1,19 @@
+// #1242 (shape fuzzer seeds 700492, 702062, 702672): overwriting an
+// element of a split interface list with another implementor leaked 8
+// bytes of the list's storage (fixed by #1271).
+interface I1 {
+    readonly func n() -> Int
+}
+object I1m0 impl I1 {
+    val v: Int
+    readonly func n() -> Int { return self.v }
+}
+object I1m1 impl I1 {
+    val v: Bool
+    readonly func n() -> Int { return 1 }
+}
+func main() {
+    var xs: [I1] = [I1m0(42)]
+    xs[0] = I1m1(true)
+    println("{xs[0].n()}")
+}
