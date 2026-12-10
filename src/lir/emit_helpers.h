@@ -445,6 +445,10 @@ void emit_resolve_hash_calls(EmitCtx *ctx);
  * hir_to_lir emits as formats (func_ref.res_elem). */
 void emit_resolve_resource_calls(EmitCtx *ctx);
 void emit_ensure_object_list(EmitCtx *ctx, const Iron_Type *et);
+/* The prototypes of the lists of objects and enums nested in t (a table's
+ * key or value, an optional, a tuple component), declared now so that glue
+ * written before those lists' own definitions can call them. */
+void emit_early_list_decls(EmitCtx *ctx, const Iron_Type *t);
 
 /* Lifecycle statements for any type (emit_c.c): the copy fixup that runs
  * when the value at `lv` was duplicated, and a `void (*)(void *)` thunk

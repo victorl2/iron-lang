@@ -1018,6 +1018,8 @@ static void ensure_lists_in_type(EmitCtx *ctx, const Iron_Type *t, int depth) {
 /* The prototypes of a list of an ADT enum nested in t below its top level
  * (a Map's value, an optional, a tuple component), declared early with the
  * same "early:" key emit_enum_decl uses for direct list payloads. */
+static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td);
+
 static void early_nested_list_decls(EmitCtx *ctx, const Iron_Type *t, int depth) {
     if (!t || depth > 12) return;
     const Iron_Type *sub[2] = { NULL, NULL };
@@ -1055,6 +1057,25 @@ static void early_nested_list_decls(EmitCtx *ctx, const Iron_Type *t, int depth)
                     }
                 }
             }
+            /* A list of a plain enum: a plain enum depends on nothing, so
+             * the enum and its whole list are defined here (`Map[String,
+             * [E1]]` in a field named Iron_List_Iron_E1_free before
+             * declaring it). */
+            if (x->kind == IRON_TYPE_ARRAY && x->array.size < 0 && !x->array.is_bounded &&
+                x->array.elem && x->array.elem->kind == IRON_TYPE_ENUM &&
+                x->array.elem->enu.decl && !x->array.elem->enu.decl->has_payloads) {
+                IronLIR_Module *module = ctx->module;
+                for (int i = 0; module && i < module->type_decl_count; i++) {
+                    IronLIR_TypeDecl *td = module->type_decls[i];
+                    if (td && td->kind == IRON_LIR_TYPE_ENUM && td->type &&
+                        td->type->kind == IRON_TYPE_ENUM &&
+                        td->type->enu.decl == x->array.elem->enu.decl) {
+                        emit_enum_decl(ctx, td);
+                        break;
+                    }
+                }
+                emit_ensure_enum_list(ctx, x->array.elem);
+            }
             if (x->kind == IRON_TYPE_ARRAY && x->array.size < 0 && !x->array.is_bounded &&
                 x->array.elem && x->array.elem->kind == IRON_TYPE_ENUM &&
                 x->array.elem->enu.decl && x->array.elem->enu.decl->has_payloads &&
@@ -1078,6 +1099,10 @@ static void early_nested_list_decls(EmitCtx *ctx, const Iron_Type *t, int depth)
         }
         early_nested_list_decls(ctx, x, depth + 1);
     }
+}
+
+void emit_early_list_decls(EmitCtx *ctx, const Iron_Type *t) {
+    early_nested_list_decls(ctx, t, 0);
 }
 
 static void emit_mono_list_decls(EmitCtx *ctx) {
