@@ -127,7 +127,7 @@ is language syntax instead. The hints are:
 |------|----|---------|
 | `//iron:fusible` | a function or method, on the line above `func` | the function can run inside a fused list loop: no effects, no panics (sections 5.2 and 9.3.2) |
 | `//iron:borrow` | a function, a method or an object | borrow-check failures in it are errors, whatever the package default (section 6.9) |
-| `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it |
+| `//iron:noborrow` | a function, a method or an object | borrow-check failures in it are not reported: the author answers for it. `//iron:noborrow: <reason>` says why (section 6.9.18) |
 | `//iron:summary ITEMS` | a runtime function or method of the standard library, or a function or method of a library stub; anywhere else it is an error (`E0382`) | what the function may do with the pointers it is given, for the borrow check of its callers (section 6.9.9) |
 | `//iron:caps LIST` | a function, a method or an object; above an `extern func` it is an error (`E0385`) | the capabilities (`io`, `net`, `spawn`, `time`, `random`, `ffi`, `panic`, or `none`) the function, or each method of the object, may use; checked against what it calls (section 5.11) |
 | `//iron:stamp STAMP` | a function, a method or an object of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified; above an object, the name of a block (`drop`, `copy`, `hash`, `equals`) comes first (section 6.9.11) |
@@ -3176,15 +3176,27 @@ There are three switches, from the most to the least specific:
 |--------|-------|--------|
 | `//iron:borrow` | above a function, a method or an object | failures in it are errors |
 | `//iron:noborrow` | above a function, a method or an object | failures in it are not reported; the author vouches for it |
-| `--borrow-check`, `--borrow-check=strict`, `--no-borrow-check` | the command line of `iron build`, `run`, `check` and `test` | the default for the package's own code, for this invocation |
-| `borrow_check = "off" \| "on" \| "strict"` | `[package]` in `iron.toml` | the default for the package's own code |
+| `--borrow-check`, `--borrow-check=strict`, `--borrow-check=changed`, `--no-borrow-check` | the command line of `iron build`, `run`, `check` and `test` | the default for the package's own code, for this invocation |
+| `borrow_check = "off" \| "on" \| "strict" \| "changed"` | `[package]` in `iron.toml` | the default for the package's own code |
 
 The setting of one function is the first of these that applies: the hint on
 the function, the hint on its object (section 1.2), the command line, the
 manifest, and otherwise off. So a package can leave the checker off and
 mark new code `//iron:borrow`, or turn it on and mark the exceptions
 `//iron:noborrow`. Both hints on one declaration, and a `borrow_check`
-value other than the three above, are errors (`E0373`).
+value other than the four above, are errors (`E0373`).
+
+`"changed"` is `"on"` for the code that changed since a git revision and
+`"off"` for the rest of the package: a declaration is changed when one of
+its lines, from its first directive to the end of its body, differs from
+the revision, or its file is one git does not track yet (a method also
+when the header of the object it is written in changed). The revision is
+`HEAD` (so the changes not committed yet), or the one `--borrow-base=REV`
+gives to `iron build`, `iron check` or `iron test`; it is compared through
+the merge base with `HEAD`, so in a branch `--borrow-base=origin/main`
+checks everything the branch changed. Legacy code keeps building while
+every new or edited function is held to the rules. Outside a git
+repository, or with a revision git does not know, the build stops.
 
 `"strict"` checks what `"on"` checks and adds one thing: a call that
 leaves the package's strict code for code that is not verified is an error
@@ -3256,7 +3268,10 @@ Under a function follow, each on a line of its own, where they apply: the
 first failure of an `unverified` function, the summary when it is not the
 default, and, for a verified function that is not fully verified, the
 shortest chain of calls to a function that is not verified with that
-function's first failure. When several `var` parameters carry expired loans
+function's first failure, and for a vouched function the reason of its
+`//iron:noborrow` (`vouch: <reason>`, marked `(new)` when it was written
+since the base revision of 6.9.1, and followed by `not needed` when the
+checker finds nothing in the function, 6.9.18). When several `var` parameters carry expired loans
 at return, their declaration order determines which is reported first. Then come the totals for the package, the
 vendored code and the part of the standard library the program uses, how
 many of the verified functions of each are fully verified, and the foreign
@@ -3300,8 +3315,10 @@ loaded from the stored results (section 10.4).
 included, as JSON in a stable order, each with its `stamp`, its
 `enforcement`, its `summary` in the syntax of the hint (`none` for the
 default), the first failure, if any, `fully_verified`,
-`unverified_path` where there is one, and `foreign`, the names of the
-functions without an Iron body it calls itself; the totals and the two
+`unverified_path` where there is one, `foreign`, the names of the
+functions without an Iron body it calls itself, and for a vouched function
+`vouch`, with its `reason` (`null` for none), whether it is `needed` and
+whether it is `new`; the totals and the two
 counts follow as `totals`, `fully_verified` and `foreign_boundary`, then
 `elision`, the table of 6.9.16 (`rules`, each with `rule`, `title`,
 `eligible` and `blocked`, and `checks`, each with `check`, `rules` and
@@ -4864,6 +4881,52 @@ so is what B3 reads of the lists a callee changes (6.9.7). A library
 consumed through its stub is checked against the stub, which carries the
 same lines (6.9.11).
 
+#### 6.9.18 Ratchets and reasons
+
+Three settings of the `[borrow]` table in `iron.toml` make sure the
+verified part of a package only grows, and that every escape hatch is
+deliberate and visible:
+
+```toml
+[borrow]
+vouch_reasons = true        # or "issue"
+min_verified = 212
+min_fully_verified = 180
+```
+
+- **Reasons on vouches.** With `vouch_reasons = true` every
+  `//iron:noborrow` of the package's own code says why the checker cannot
+  verify the code, `//iron:noborrow: <reason>`; with `"issue"` the reason
+  also names the issue that tracks it, `#123` or a link. A vouch without
+  one is `E0393`, under every command. `--report-borrow` lists each vouch
+  with its reason (6.9.2).
+
+  ```text
+  error[E0393]: `//iron:noborrow` on `grow` gives no reason: this package asks every vouch to say why the checker cannot verify the code
+    --> src/main.iron:1:1
+      1 | //iron:noborrow
+        | ^
+      2 | func grow(var xs: [Int]) {
+        = help: write `//iron:noborrow: <why the checker cannot verify it>`
+  ```
+
+- **The ratchet.** `min_verified` and `min_fully_verified` are the least
+  numbers of verified and fully verified functions (6.9.10) of the
+  package's own code. Under `iron check`, fewer is `E0392` at the setting,
+  and more is a note offering `iron check --update-ratchet`, which writes
+  the current numbers into `iron.toml` (adding the settings when they are
+  not there) and never lowers one. The count holds whatever the
+  enforcement, so code with the checker off cannot lose a stamp unseen;
+  lowering a number is a change to `iron.toml` a reviewer sees.
+- **Unneeded vouches.** Under the ratchet a `//iron:noborrow` on code the
+  checker finds nothing in is `E0394`: removed, the code would count as
+  verified. A vouch on an object is needed when one of the methods it
+  covers has a finding.
+
+A vouch written since the base revision of `"changed"` (6.9.1), or of
+`--borrow-base`, is a note under `iron check`, with its reason, so that a
+reviewer sees each new one; `--report-borrow` marks it `new`.
+
 ## 7. Concurrency
 
 ### 7.1 `spawn` and `await`
@@ -6229,15 +6292,17 @@ version = "0.1.0"
 type = "bin"            # or "lib"
 description = "optional"
 iron = ">= 4.4.0"       # optional compiler version constraint
-borrow_check = "off"    # optional: "off" (the default), "on" or "strict"
+borrow_check = "off"    # optional: "off" (the default), "on", "strict" or "changed"
 elide_checks = "off"    # optional: "off" (the default) or "on"
 caps = "io net"         # optional: the capabilities its functions may use
 ```
 
 The optional `[borrow]` table holds the package's borrow-check settings:
 `contracts = "packages"` (the default) or `"files"`, which calls read the
-contracts in `iron.borrow` (section 6.9.17). An unknown key or value stops
-the build.
+contracts in `iron.borrow` (section 6.9.17); `vouch_reasons = true`,
+`false` (the default) or `"issue"`; and the ratchet, `min_verified` and
+`min_fully_verified`, whole numbers (section 6.9.18). An unknown key or
+value stops the build.
 
 Values are TOML basic strings (the escapes `\"`, `\\`, `\t`, `\n` and
 `\r`); a malformed string stops the build with its line. The `name` is the
@@ -6255,7 +6320,7 @@ version to install. There is no `[dependencies]` table: a manifest that
 declares one fails with a vendoring hint.
 
 `borrow_check` is the package's default for the borrow checker (section
-6.9): with `"on"` or `"strict"` a borrow-check failure in the package's own
+6.9): with `"on"` or `"strict"` (or `"changed"`, for the code changed since a git revision) a borrow-check failure in the package's own
 code (`src/` and its tests) is a compile error, with `"off"`, the default,
 it is not reported. Any other value stops the build (`E0373`). Hints on
 single functions and the command line come before it, and vendored code
@@ -6333,7 +6398,10 @@ of each function, and `--report-borrow=json` the same as JSON (section
 test` (whose builds keep every check), replace the package's
 `elide_checks`, and `--report-elided` lists the run-time checks a release
 build dropped and why the others stayed (section 6.9.16). `iron check --update-contracts` writes the package's `iron.borrow`
-(section 6.9.17).
+(section 6.9.17), and `iron check --update-ratchet` raises the ratchet in
+`iron.toml` (section 6.9.18). `--borrow-base=REV` gives `iron build`,
+`check` and `test` the git revision `borrow_check = "changed"` is measured
+from (section 6.9.1).
 In a package the borrow checker keeps each function's result in
 `target/.iron-cache/borrow/` and analyzes again only the functions an edit
 can affect: the one that changed, and those that call it when its stamp or
@@ -6535,7 +6603,7 @@ codes cited in this manual:
 | E0368 | invalid `//iron:align`, or over-aligned storage not supported yet |
 | E0369 | a view escapes its source or a returned view has no unique source parameter |
 | E0370 | a view source is not borrowable or is changed while the view is live |
-| E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, a `borrow_check` that is not `"off"`, `"on"` or `"strict"`, or an `elide_checks` that is not `"off"` or `"on"` |
+| E0373 | `//iron:borrow` and `//iron:noborrow` on one declaration, a `borrow_check` that is not `"off"`, `"on"`, `"strict"` or `"changed"`, or an `elide_checks` that is not `"off"` or `"on"` |
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
@@ -6550,6 +6618,9 @@ codes cited in this manual:
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
 | E0384 | a function can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
 | E0385 | a malformed `//iron:caps`, two on one declaration, one above a declaration it does not apply to, above an interface method or an `extern func`, `//iron:caps blocks` outside a library stub; a `caps` in `iron.toml` that is not a list of capabilities |
+| E0392 | under `iron check`, fewer verified or fully verified functions than the ratchet in `iron.toml` asks (6.9.18) |
+| E0393 | a `//iron:noborrow` without the reason, or the issue, the package asks for (6.9.18) |
+| E0394 | under the ratchet, a `//iron:noborrow` on code the checker finds nothing in (6.9.18) |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |

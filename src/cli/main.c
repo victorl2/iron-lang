@@ -14,6 +14,7 @@
 #include "analyzer/borrow_config.h"
 #include "analyzer/borrow_contract.h"
 #include "analyzer/caps.h"
+#include "analyzer/borrow_ratchet.h"
 #include "cli/target.h"
 #include "cli/check.h"
 #include "cli/fmt.h"
@@ -190,6 +191,7 @@ static int ironc_main(int argc, char **argv) {
     const char *witness_dir = NULL;
     bool update_contracts = false;   /* --update-contracts (borrow_contract.h) */
     int report_caps = 0;     /* --report-caps: 1 text, 2 json */
+    bool update_ratchet = false;     /* --update-ratchet (borrow_ratchet.h) */
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -394,8 +396,38 @@ static int ironc_main(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--borrow-check") == 0) {
             iron_borrow_config_set_default(IRON_BORROW_ON);
+            iron_borrow_config_set_changed_only(false);
         } else if (strcmp(argv[i], "--no-borrow-check") == 0) {
             iron_borrow_config_set_default(IRON_BORROW_OFF);
+            iron_borrow_config_set_changed_only(false);
+        } else if (strcmp(argv[i], "--borrow-base") == 0 ||
+                   strncmp(argv[i], "--borrow-base=", 14) == 0) {
+            /* `iron` reads the revision and passes the changed lines. */
+            fprintf(stderr, "error: --borrow-base compares a package with a git revision: run "
+                            "`iron check --borrow-base=REV` in the package\n");
+            return 1;
+        } else if (strcmp(argv[i], "--borrow-check=changed") == 0) {
+            /* On for what changed since the base revision, whose lines
+             * `--borrow-changed` gives (borrow_config.h). */
+            iron_borrow_config_set_default(IRON_BORROW_ON);
+            iron_borrow_config_set_changed_only(true);
+        } else if (strncmp(argv[i], "--borrow-changed=", 17) == 0) {
+            const char *why = NULL;
+            if (!iron_borrow_config_load_changed(argv[i] + 17, &why)) {
+                fprintf(stderr, "error: the changed lines in '%s' %s\n", argv[i] + 17, why);
+                return 1;
+            }
+        } else if (strncmp(argv[i], "--borrow-vouch-reasons=", 23) == 0) {
+            if (!iron_borrow_ratchet_config_set_reasons_arg(argv[i] + 23)) {
+                fprintf(stderr, "error: --borrow-vouch-reasons takes required or issue, not '%s'\n",
+                        argv[i] + 23);
+                return 1;
+            }
+        } else if (strncmp(argv[i], "--borrow-ratchet=", 17) == 0) {
+            /* Written by `iron check`: the iron.toml holding the ratchet. */
+            iron_borrow_ratchet_config_set_file(argv[i] + 17);
+        } else if (strcmp(argv[i], "--update-ratchet") == 0) {
+            update_ratchet = true;
         } else if (strncmp(argv[i], "--borrow-check=", 15) == 0) {
             Iron_BorrowMode borrow_mode;
             if (!iron_borrow_mode_parse(argv[i] + 15, &borrow_mode)) {
@@ -404,6 +436,7 @@ static int ironc_main(int argc, char **argv) {
                 return 1;
             }
             iron_borrow_config_set_default(borrow_mode);
+            iron_borrow_config_set_changed_only(false);
         } else if (strncmp(argv[i], "--borrow-cache-dir=", 19) == 0) {
             /* Written by `iron`: where the package keeps borrow-check results. */
             iron_borrow_cache_config_set_dir(argv[i] + 19);
@@ -539,6 +572,23 @@ static int ironc_main(int argc, char **argv) {
         }
         iron_borrow_contract_config_set_update(true);
     }
+    if (update_ratchet) {
+        if (strcmp(cmd, "check") != 0 || !iron_borrow_ratchet_config_file_set()) {
+            fprintf(stderr, "error: --update-ratchet raises the ratchet in a package's iron.toml: "
+                            "run `iron check --update-ratchet` in the package\n");
+            return 1;
+        }
+        iron_borrow_ratchet_config_set_update(true);
+    }
+    if (iron_borrow_config_changed_only() && !iron_borrow_config_changed_loaded()) {
+        fprintf(stderr, "error: --borrow-check=changed needs the changed lines: run `iron check` "
+                        "or `iron build` in a package kept in git\n");
+        return 1;
+    }
+    /* The ratchet and new vouches are for `check`, what CI runs. */
+    if (strcmp(cmd, "check") != 0) iron_borrow_ratchet_config_set_file(NULL);
+    iron_borrow_ratchet_config_set_report_new(strcmp(cmd, "check") == 0 &&
+                                              iron_borrow_config_changed_loaded());
     /* `check` is what CI runs: an out-of-date contract file fails it, and
      * only warns elsewhere. */
     iron_borrow_contract_config_set_stale_error(strcmp(cmd, "check") == 0);

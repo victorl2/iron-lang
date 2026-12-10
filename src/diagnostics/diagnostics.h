@@ -744,6 +744,9 @@ void iron_diag_set_user_start_line(uint32_t line);
 /* Checked capabilities (analyzer/caps.h, manual 5.11). */
 #define IRON_ERR_CAPS_EXCEEDED            384   /* a function may do more than its `//iron:caps` bound, its object's or the package's `caps` allows */
 #define IRON_ERR_CAPS_HINT                385   /* a malformed `//iron:caps`, one on a declaration it does not apply to, or a `caps` value of iron.toml that is not a capability list */
+#define IRON_ERR_BORROW_RATCHET           392   /* fewer verified or fully verified functions than `min_verified` / `min_fully_verified` in `[borrow]` */
+#define IRON_ERR_BORROW_VOUCH_REASON      393   /* `//iron:noborrow` without the reason (or issue) the package requires */
+#define IRON_ERR_BORROW_VOUCH_UNNEEDED    394   /* under the ratchet, `//iron:noborrow` on code the checker finds nothing in */
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
 #define IRON_ERR_NOT_STRINGABLE           334   /* `{x}` where x has no text form: not a number, Bool, String, enum, their nullable, or an object with to_string() */
 /* Static functions and `Self` in interfaces (#455). */

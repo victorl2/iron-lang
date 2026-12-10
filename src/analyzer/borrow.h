@@ -120,6 +120,15 @@ typedef struct {
      * `--report-borrow`. */
     bool                   elidable;
     const char            *elide_blocker;
+    /* For a function vouched by `//iron:noborrow` (its own or its
+     * object's): the reason the directive gives ("" for none), whether the
+     * checker found anything in the body (a vouch with nothing to cover is
+     * not needed), and whether the directive is on a line changed since the
+     * base revision (borrow_config.h). NULL and false otherwise
+     * (borrow_ratchet.c). */
+    const char            *vouch_reason;
+    bool                   vouch_needed;
+    bool                   vouch_new;
 } Iron_BorrowFunc;
 
 typedef struct Iron_BorrowResult {

@@ -339,6 +339,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_summary.c
     src/analyzer/borrow_stub.c
     src/analyzer/borrow_contract.c
+    src/analyzer/borrow_ratchet.c
     src/analyzer/borrow_infer.c
     src/analyzer/borrow_callorder.c
     src/analyzer/borrow_builtins.c
@@ -1935,6 +1936,14 @@ if(NOT WIN32)
     )
     set_tests_properties(test_borrow_contracts PROPERTIES
         PASS_REGULAR_EXPRESSION "borrow_contracts OK"
+        TIMEOUT 300
+    )
+    add_test(
+        NAME test_borrow_ratchet
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_ratchet.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_borrow_ratchet PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_ratchet OK"
         TIMEOUT 300
     )
     add_test(

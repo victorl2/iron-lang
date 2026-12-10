@@ -4,6 +4,7 @@
 #include "parser/ast.h"
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Borrow-check enforcement (docs/plans/2026-12-05-borrow-checker-design.md,
  * "Turning it on and off"). The analysis of a function does not depend on
@@ -45,6 +46,23 @@ bool iron_borrow_config_add_path_arg(const char *arg);
  * the package default. */
 Iron_BorrowMode iron_borrow_mode_for_file(const char *filename);
 
+/* `borrow_check = "changed"` (manual 6.9.2): the lines changed since a git
+ * revision, which `iron` reads from `git diff` and writes to a file, one
+ * `<file> <first> <last>` per range, or `<file> *` for a file git does not
+ * track yet. Loading it sets the ranges; `only` makes the package default
+ * apply to the declarations that touch a range and `off` to the others.
+ * Path rules (vendored code) are not affected. False with *error set when
+ * the file cannot be read or has a line of another shape. */
+bool iron_borrow_config_load_changed(const char *path, const char **error);
+void iron_borrow_config_set_changed_only(bool only);
+bool iron_borrow_config_changed_only(void);
+bool iron_borrow_config_changed_loaded(void);
+/* Whether lines first..last of `filename` touch a changed range. */
+bool iron_borrow_config_lines_changed(const char *filename, uint32_t first, uint32_t last);
+/* Whether the declaration, from its first directive to the end of its
+ * body, touches a changed range. False when no ranges are loaded. */
+bool iron_borrow_decl_changed(const Iron_Node *decl);
+
 typedef struct {
     Iron_BorrowMode mode;     /* off: a failure is not reported */
     bool            vouched;  /* `//iron:noborrow`, its own or its object's */
@@ -58,5 +76,17 @@ typedef struct {
  * declaration they are written in. */
 Iron_BorrowEnforcement iron_borrow_enforcement(const Iron_Program *program,
                                                const Iron_Node *decl);
+
+/* The `//iron:noborrow` directive that vouches for `decl`: its own, or
+ * the one on the object a method was declared in (*owner is then the
+ * object). NULL when the declaration is not vouched by a directive. */
+const Iron_Directive *iron_borrow_vouch_directive(const Iron_Program *program,
+                                                  const Iron_Node *decl,
+                                                  const Iron_Node **owner);
+
+/* The reason of a vouch directive, `//iron:noborrow: <reason>`, without
+ * the spaces around it; "" when it gives none. Arena-free: points into
+ * the directive's value. *len is its length. */
+const char *iron_borrow_vouch_reason(const Iron_Directive *d, size_t *len);
 
 #endif /* IRON_BORROW_CONFIG_H */

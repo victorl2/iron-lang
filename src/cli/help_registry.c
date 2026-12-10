@@ -43,7 +43,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "", "--verbose", NULL, "off", "Verbose output (show generated C, link line, etc.)" },
 
     /* ── iron check, iron test ──────────────────────────────────────────── */
-    { "check", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
+    { "check", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict, changed)" },
+    { "check", "--borrow-base=REV",    NULL, "HEAD",   "The git revision `borrow_check = \"changed\"` and new vouches are measured from" },
     { "check", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
     { "check", "--no-borrow-cache",    NULL, "off",    "Analyze every function again: ignore stored borrow-check results" },
     { "check", "--report-borrow[=json]", NULL, "off",  "List every function's borrow-check stamp, then totals" },
@@ -53,6 +54,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "check", "--emit-witness[=DIR]", NULL, "off",    "Run the program to confirm each borrow error; store confirmed ones as fixtures in DIR" },
     { "check", "--update-contracts",   NULL, "off",    "Write iron.borrow: the borrow-check contracts of the package's public functions" },
     { "check", "--report-caps[=json]", NULL, "off",    "List every function's capabilities (io, net, spawn, ...), then totals" },
+    { "check", "--update-ratchet",     NULL, "off",    "Raise min_verified and min_fully_verified in iron.toml to the current counts" },
     { "test", "--borrow-check[=MODE]", NULL, "off",   "Report borrow-check failures as errors (on, strict)" },
     { "test", "--no-borrow-check",    NULL, "off",    "Do not enforce the borrow checker, whatever iron.toml says" },
     { "test", "--no-borrow-cache",    NULL, "off",    "Analyze every function again: ignore stored borrow-check results" },
