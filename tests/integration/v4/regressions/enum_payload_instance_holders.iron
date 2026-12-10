@@ -1,0 +1,71 @@
+// An enum whose payload names a generic instance (a shared list, a generic
+// object) held in an object field, a tuple field, another enum or a
+// closure's result: each holder drops the payload with it (#1230).
+enum E1 {
+    V0(Bool, shared [Int]),
+}
+
+enum E0 {
+    W(shared [Int]),
+}
+
+enum E2 {
+    V(E0),
+}
+
+object Bx[T] {
+    val v: T
+}
+
+enum E3 {
+    B(Bx[String]),
+}
+
+object P1 {
+    val f0: E1
+}
+
+object P2 {
+    val f0: (E1, Int)
+}
+
+object P3 {
+    val f0: E2
+}
+
+object P4 {
+    val f0: func() -> E1
+}
+
+object P5 {
+    val f0: E3
+}
+
+func count(e: E1) -> Int {
+    match e {
+        E1.V0(b, xs) -> { return xs.len() }
+    }
+}
+
+func main() {
+    val p1 = P1(E1.V0(true, shared [2, 3]))
+    val p1s: shared P1 = shared P1(E1.V0(false, shared []))
+    val p2 = P2((E1.V0(true, shared [1]), 4))
+    val p3 = P3(E2.V(E0.W(shared [5, 6, 7])))
+    val p4 = P4(func() -> E1 { return E1.V0(false, shared [8]) })
+    val e = p4.f0()
+    val s = "ab"
+    val p5 = P5(E3.B(Bx[String](s + "cd")))
+    val (e2, n2) = p2.f0
+    println("{count(p1.f0)} {count(p1s.f0)} {count(e2)} {count(e)} {n2}")
+    match p3.f0 {
+        E2.V(inner) -> {
+            match inner {
+                E0.W(xs) -> { println("{xs.len()}") }
+            }
+        }
+    }
+    match p5.f0 {
+        E3.B(b) -> { println(b.v) }
+    }
+}

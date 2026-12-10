@@ -68,7 +68,6 @@ KNOWN = [
     # (a shared list nested in a tuple or a generic enum: rc_<list> on one
     # side, rc___RcList on the other)
     ('cc', r'_rc_(_\w+_|L\w+).*RcList|RcList.*_rc_(_\w+_|L\w+)', 1215),
-    ('memory', r'iron_rc_alloc_aligned', 1230),
     ('drops', r'^assign', 1234),
     ('cc', r"incomplete type 'Iron_\w+'", 1239),
     ('reject', r"unknown type 'Null'", 1240),
