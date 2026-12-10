@@ -4899,7 +4899,7 @@ made), with `stopped` (`panic`, `function`, `rule`) when a check of
 another rule or chain stopped the run.
 
 ```text
-witness: none for E0375 at consume_double_free.iron:10 (the run from main did not stop at a run-time check): the rejection may be conservative
+witness: none for E0375 at consume_double_free.iron:10 (the run from main did not stop at a run-time check (it exited with code 134)): the rejection may be conservative
   fix: Remove the second `free buf` on line 10
   or mark `main` with //iron:noborrow and keep the run-time checks as its safety net
 ```
