@@ -185,8 +185,9 @@ typedef struct {
     Via                 last_via;
     Via                 ending_by;
     bool                stores_global, calls_escaping, has_target;
-    const Iron_Node   **spawned;     /* stb_ds: the spawns that have a handle */
-    uint8_t            *spawn_seen;  /* stb_ds: 1 mentioned */
+    /* stb_ds, per spawn that has a handle: the spawn, the `val` holding
+     * its handle and the body it is written in (NULL: the function's). */
+    struct SpawnSite { const Iron_Node *spawn, *handle, *body; } *spawned;
     Iron_Node         **pending;     /* stb_ds: closures to analyze on their own */
     NodeSet            *changed_marks;
     int                *marks;       /* stb_ds: bindings that hold a save point */
@@ -4153,9 +4154,6 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     hmput(c->list_escapes, b.decl, 1);
                 }
             }
-            if (b.decl->kind == IRON_NODE_SPAWN)
-                for (int i = 0; i < (int)arrlen(c->spawned); i++)
-                    if (c->spawned[i] == b.decl) c->spawn_seen[i] = 1;
             if (!c->type[idx]) c->type[idx] = ((Iron_Ident *)n)->resolved_type;
             if (hmgeti(c->callee_ids, (const Iron_Node *)n) < 0) {
                 set(c->fn_used, idx);
@@ -4306,8 +4304,10 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             if (!((Iron_SpawnStmt *)n)->handle_name) {
                 own_flag(c, &c->own->detaches);
             } else {
-                arrput(c->spawned, (const Iron_Node *)n);
-                arrput(c->spawn_seen, 0);
+                struct SpawnSite site = {
+                    n, arrlen(c->parents) ? arrlast(c->parents) : NULL,
+                    arrlen(c->closures) ? arrlast(c->closures) : NULL };
+                arrput(c->spawned, site);
             }
             break;
         }
@@ -4494,7 +4494,6 @@ static void loans_free(Loans *c) {
     arrfree(c->col_slot);
     arrfree(c->col_addr);
     arrfree(c->spawned);
-    arrfree(c->spawn_seen);
     arrfree(c->parents);
     arrfree(c->arenas);
     arrfree(c->closures);
@@ -4789,8 +4788,13 @@ static void loans_run(Loans *c) {
         if (hmgeti(c->changed_marks, decl) >= 0) arrdelswap(c->marks, i);
     }
     if (c->infer) {
-        for (int i = 0; i < (int)arrlen(c->spawned); i++)
-            if (!c->spawn_seen[i]) own_flag(c, &c->own->detaches);
+        /* `detaches`: a task not awaited on every way out (6.9.9). */
+        for (int i = 0; i < (int)arrlen(c->spawned) && !c->own->detaches; i++) {
+            const struct SpawnSite *site = &c->spawned[i];
+            Iron_Node *body = (Iron_Node *)(site->body ? site->body : root);
+            if (!iron_borrow_task_awaited(body, site->spawn, site->handle, c->cancel))
+                own_flag(c, &c->own->detaches);
+        }
         param_columns(c);
         if (!flow_needed(c)) return;
     }

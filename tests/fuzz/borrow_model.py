@@ -28,7 +28,10 @@ The model is an abstract interpreter over may-sets (State):
   freed    the bindings that may have been freed, awaited or taken (B2)
   holds    `shared` handle -> the objects it may hold; an object is ended
            when its last local handle lets go of it
-  done     the tasks awaited on every path (for `detaches`)
+  running  the tasks that may be running and can still be awaited here
+  lost     the tasks that may be running and can no longer be awaited:
+           a spawn reached again while its earlier task may still run
+           (`running` and `lost` at a way out make `detaches`)
 
 An origin is storage that can end: a local (`('local', binding)`, ended
 with its block), a heap allocation (`('heap', line)`, ended by `free`), an
@@ -695,10 +698,9 @@ LIST_RESTRUCTURE = {'push', 'pop', 'remove', 'clear', 'insert'}
 
 class State:
     """What may be true at a point of a function (see the module comment).
-    Everything is a may-set, joined by union, except `done`, the tasks
-    awaited on every path (intersection)."""
+    Everything is a may-set, joined by union."""
     FIELDS = ('loans', 'holds', 'funcs', 'allocs', 'saves')
-    SETS = ('ended', 'freed', 'untracked', 'awaited_elems', 'started')
+    SETS = ('ended', 'freed', 'untracked', 'awaited_elems', 'running', 'lost')
 
     def __init__(self):
         self.loans = {}      # holder -> frozenset(origins)
@@ -710,21 +712,21 @@ class State:
         self.freed = frozenset()
         self.untracked = frozenset()
         self.awaited_elems = frozenset()
-        self.started = frozenset()
-        self.done = frozenset()
+        self.running = frozenset()
+        self.lost = frozenset()
         self.dead = False
 
     def copy(self):
         s = State()
         for f in self.FIELDS:
             setattr(s, f, dict(getattr(self, f)))
-        for f in self.SETS + ('done', 'dead'):
+        for f in self.SETS + ('dead',):
             setattr(s, f, getattr(self, f))
         return s
 
     def key(self):
         return tuple(tuple(sorted(getattr(self, f).items(), key=repr)) for f in self.FIELDS) + \
-            tuple(getattr(self, f) for f in self.SETS) + (self.done, self.dead)
+            tuple(getattr(self, f) for f in self.SETS) + (self.dead,)
 
     @staticmethod
     def join(a, b):
@@ -745,7 +747,6 @@ class State:
                 s.saves[k] = (ar, objs)
         for f in State.SETS:
             setattr(s, f, getattr(a, f) | getattr(b, f))
-        s.done = a.done & b.done
         # a handle that holds different objects on two paths: the object's
         # last holder is uncertain, and it is no longer followed (6.9.12)
         uncertain = set()
@@ -820,6 +821,16 @@ class FuncRef:
         return isinstance(other, FuncRef) and other.name == self.name
 
 
+def home_of(scope):
+    """The lambda or task body a scope is in, None for the function's."""
+    s = scope
+    while s:
+        if s.lam is not None:
+            return s.lam.node
+        s = s.parent
+    return None
+
+
 def names_in(node, out=None):
     """The names an expression or statement mentions."""
     if out is None:
@@ -870,6 +881,7 @@ class Analysis:
         self.uid = 0
         self.task_body = 0
         self.moved_tasks = False
+        self.task_home = {}      # task handle -> the body its spawn is written in
         self.held_at_return = set()
         self.weak_objs = set()
         owner = getattr(node, 'owner', None)
@@ -1069,6 +1081,10 @@ class Analysis:
                 raise Outside(f'unknown name {e.name}')
             if b.glob:
                 self.summary.read_global(b.name)
+            if b.kind == 'task':
+                # a task handle used other than by `await`: it may be passed
+                # on or kept, and the task outlive the call (6.9.9)
+                self.moved_tasks = True
             self.use(st, b, line, deref=deref)
             return st.loans.get(b.uid, frozenset())
         if k in ('int', 'bool', 'null'):
@@ -1565,7 +1581,11 @@ class Analysis:
             if b.uid in st.freed:
                 self.violate(line, B2, f'`{b.name}` was already awaited or taken')
             st.freed = st.freed | {b.uid}
-            st.done = st.done | {b.uid}
+            # an await ends the task where it is followed: in the body (of
+            # the function, a lambda or a task) the spawn is written in; one
+            # in a lambda runs at a time the checker does not follow
+            if self.task_home.get(b.uid, 0) is home_of(scope):
+                st.running = st.running - {b.uid}
             return
         if e.kind == 'index':
             b = self.root_bind(e.obj, scope)
@@ -1618,7 +1638,6 @@ class Analysis:
             st.loans = {k: (v - {o}) | {prev} if o in v else v for k, v in st.loans.items()}
             st.ended = (st.ended - {o}) | {prev}
         st.freed = st.freed - {uid}
-        st.done = st.done - {uid}
         st.loans.pop(uid, None)
         st.holds.pop(uid, None)
         st.funcs.pop(uid, None)
@@ -1684,7 +1703,15 @@ class Analysis:
                     st.saves[uid] = (ab.uid, st.allocs.get(ab.uid, frozenset()))
                 elif kind == 'task' and init.kind == 'spawn':
                     self.ev(init, st, scope)
-                    st.started = st.started | {uid}
+                    if s.mut:
+                        # a `var` handle may be given another task (6.9.9)
+                        self.moved_tasks = True
+                    # the task of an earlier turn, still running, has no
+                    # handle any more: nothing can await it
+                    if uid in st.running:
+                        st.lost = st.lost | {uid}
+                    st.running = st.running | {uid}
+                    self.task_home[uid] = home_of(scope)
                 elif kind == 'value' and init.kind == 'name' and \
                         getattr(self.bind_of(init, scope), 'kind', None) == 'heap':
                     self.ev(init, st, scope)
@@ -1701,6 +1728,9 @@ class Analysis:
             self.assign(s, st, scope)
             return
         if k == 'expr':
+            if s.expr.kind == 'spawn':
+                # a spawn statement has no handle: its task is never awaited
+                self.moved_tasks = True
             self.ev(s.expr, st, scope)
             return
         if k == 'block':
@@ -1937,12 +1967,13 @@ class Analysis:
         self.returns.append([])
         self.exec_block(self.node.body, st, scope, new=False)
         self.exit_scope(scope, st)
-        self.returns.pop()
+        rets = self.returns.pop()
         for b in self.held_at_return:
             if any(o[0] in ('local', 'elem') for o in st.loans.get(b.uid, ())):
                 self.violate(self.node.line, B1, f'the `var` parameter `{b.name}` still '
                              'borrows from a local when the function returns')
-        if st.started - st.done or self.moved_tasks:
+        # `detaches`: a task may still be running at some way out (6.9.9)
+        if self.moved_tasks or any(not r.dead and (r.running or r.lost) for r in rets + [st]):
             self.summary.detaches = True
         return self
 
@@ -1963,7 +1994,7 @@ def direct_store(fn):
 
 
 def assign(dst, src):
-    for f in State.FIELDS + State.SETS + ('done', 'dead'):
+    for f in State.FIELDS + State.SETS + ('dead',):
         setattr(dst, f, getattr(src, f))
 
 
@@ -2070,8 +2101,6 @@ def model(src):
 # the manual do not describe; docs/dev/BORROW-CHECK.md, "The reference
 # model", lists them with their issues.
 KNOWN = {
-    'spawn_detaches': 'every `spawn` makes its function `detaches`, also one whose task '
-                      'is awaited on every path (manual 6.9.9: a task it does not await)',
     'rc_list': 'a list that borrows from a `shared` object a weak handle was taken from '
                'is not followed when the object is released (pf_borrow.py rc_list)',
     'shared_len': '`len()` of a list that borrows from a released `shared` object is '
@@ -2107,11 +2136,7 @@ def compare(result, report):
                          f'model {violations[:3]}')
         theirs = f.get('summary')
         if theirs != summary:
-            plain = ', '.join(i for i in theirs.split(', ') if i != 'detaches') or 'none'
-            if 'detaches' in theirs.split(', ') and plain == summary:
-                known.add('spawn_detaches')
-            else:
-                diffs.append(f'{name}: summary `{theirs}`, model `{summary}`')
+            diffs.append(f'{name}: summary `{theirs}`, model `{summary}`')
     for name in result:
         if name not in seen:
             diffs.append(f'{name}: not in the report')

@@ -756,13 +756,18 @@ like a disagreement with the run time, and the counts are in
 - A global handed to a `var` parameter counts as written. A named
   function passed as a value contributes its globals, shared list types
   and tasks to the summary of the function that passes it.
+- `detaches`: a task handle is `running` from its spawn until an
+  `await` of it in the same body (the function's, a lambda's or a task's)
+  and `lost` when its spawn runs again while it may still be running.
+  Either one at a way out (the end or a `return`), a spawn statement, a
+  `var` handle, `take()` or any other use of the handle makes the
+  function `detaches` (#1140).
 
 **Known differences.** `KNOWN` in the model; each is set aside when it is
 the only difference:
 
 | Name | What the checker does | Where it is tracked |
 |---|---|---|
-| `spawn_detaches` | every `spawn` makes its function `detaches`, also when the task is awaited on every path | #1140 |
 | `rc_list` | a list that holds a pointer into a `shared` object a weak handle was taken from is not followed when the object is released | #1110, "a pointer into a `shared` object kept in a list" |
 | `shared_len` | `len()` of a list that borrows from a released `shared` object is not a use, while it is one after any other storage ended | #1110, same row |
 
@@ -778,6 +783,11 @@ two fixes) compared 3,145 `life`, `iter` and `consume` programs that
 compiled: 3,018 `agree`, 127 `known` (`spawn_detaches` 119, `shared_len`
 5, `rc_list` 3), 0 `outside` and 0 `disagree`. The run time agreed as
 well: no `disagree` and no `missed` among the 11,097.
+
+`spawn_detaches` is gone since #1140: the checker and the model both
+infer `detaches` only for a task that may still run at a way out (6.9.9).
+Seeds 1 to 1,500 then gave 411 `agree`, 0 `known`, 0 `outside` and 0
+`disagree`.
 
 ## Nothing set changes nothing
 

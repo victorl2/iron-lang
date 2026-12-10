@@ -1328,8 +1328,80 @@ void test_callback_order_includes_scope_exit(void) {
     TEST_ASSERT_EQUAL_STRING("calls(f: p)", find(res, "late")->summary);
 }
 
+/* `detaches` (6.9.9): a task the function does not await on every way out
+ * (#1140). The await must run in the body the spawn is written in. */
+void test_detaches_needs_a_task_not_awaited_on_some_way_out(void) {
+    Iron_BorrowResult *res = analyze(
+        "func awaited() {\n"
+        "    val t = spawn(\"a\") {\n        return 1\n    }\n"
+        "    val v = await t\n"
+        "}\n"
+        "func both(c: Bool) -> Int {\n"
+        "    val t = spawn(\"b\") {\n        return 1\n    }\n"
+        "    if c {\n        return await t\n    }\n"
+        "    return await t\n"
+        "}\n"
+        "func early(c: Bool) -> Int {\n"
+        "    val t = spawn(\"c\") {\n        return 1\n    }\n"
+        "    if c {\n        return 0\n    }\n"
+        "    return await t\n"
+        "}\n"
+        "func each() {\n"
+        "    for i in range(3) {\n"
+        "        val t = spawn(\"d\") {\n            return i\n        }\n"
+        "        val v = await t\n"
+        "    }\n"
+        "}\n"
+        "func skipped() {\n"
+        "    var i = 0\n"
+        "    while true {\n"
+        "        val t = spawn(\"e\") {\n            return 1\n        }\n"
+        "        i += 1\n"
+        "        if i == 1 {\n            continue\n        }\n"
+        "        val v = await t\n"
+        "        break\n"
+        "    }\n"
+        "}\n"
+        "func handed() -> Task[Int] {\n"
+        "    val t = spawn(\"f\") {\n        return 1\n    }\n"
+        "    return t.take()\n"
+        "}\n"
+        "func run(f: func() -> Int) -> Int {\n    return f()\n}\n"
+        "func later() -> Int {\n"
+        "    val t = spawn(\"g\") {\n        return 1\n    }\n"
+        "    return run(func() -> Int {\n        return await t\n    })\n"
+        "}\n"
+        "func inner() {\n"
+        "    val t = spawn(\"h\") {\n"
+        "        val u = spawn(\"i\") {\n            return 2\n        }\n"
+        "        return await u\n"
+        "    }\n"
+        "    val v = await t\n"
+        "}\n"
+        "func unbound() {\n"
+        "    spawn(\"j\") {\n        return 1\n    }\n"
+        "}\n"
+        "func calls_awaited() {\n    awaited()\n}\n"
+        "func calls_early() {\n    val n = early(true)\n}\n"
+        "func main() {}\n", "src/main.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_FALSE(summary(res, "awaited")->detaches);
+    TEST_ASSERT_FALSE(summary(res, "both")->detaches);
+    TEST_ASSERT_TRUE(summary(res, "early")->detaches);
+    TEST_ASSERT_FALSE(summary(res, "each")->detaches);
+    /* The task of the first turn lost its handle at `continue`. */
+    TEST_ASSERT_TRUE(summary(res, "skipped")->detaches);
+    TEST_ASSERT_TRUE(summary(res, "handed")->detaches);
+    TEST_ASSERT_TRUE(summary(res, "later")->detaches);
+    TEST_ASSERT_FALSE(summary(res, "inner")->detaches);
+    TEST_ASSERT_TRUE(summary(res, "unbound")->detaches);
+    TEST_ASSERT_FALSE(summary(res, "calls_awaited")->detaches);
+    TEST_ASSERT_TRUE(summary(res, "calls_early")->detaches);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_detaches_needs_a_task_not_awaited_on_some_way_out);
     RUN_TEST(test_literal_short_circuit_callback);
     RUN_TEST(test_high_callback_preserves_uses_of_slot_zero);
     RUN_TEST(test_alias_of_implicit_receiver_carries_its_loans);

@@ -401,3 +401,109 @@ void iron_borrow_task_calls(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *tab
     Iron_Visitor visitor = { &w, task_visit, NULL };
     iron_ast_walk((Iron_Node *)fn->decl, &visitor);
 }
+
+/* ── `detaches`: a task awaited on every way out ─────────────────────────── */
+
+/* Manual 6.9.9: a function `detaches` when it starts a task it does not
+ * await. A spawn with a `val` handle is awaited when, on every way out of
+ * the body it is written in (the function's, a lambda's or a task's),
+ * `await` of that handle has run since the spawn last ran. Everything
+ * else keeps the task: an `await` in a closure (it runs at a time this
+ * does not follow), any other use of the handle (`take()`, passing it,
+ * copying it, returning it), a `var` handle, and a spawn reached again
+ * while its earlier task may still run, whose handle is then gone. */
+typedef struct {
+    const Iron_Node *spawn;
+    const Iron_Node *handle;    /* the `val` that holds the handle */
+    const Iron_Node **awaited;  /* stb_ds: identifiers that are `await`ed */
+    bool other_use;
+    bool running_at_exit;
+} AwaitWalk;
+
+typedef struct {
+    bool running;   /* the task may be running, and its handle can await it */
+    bool lost;      /* a task of this spawn may be running with no handle left */
+} AwaitState;
+
+static bool is_handle(const AwaitWalk *w, const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_IDENT) return false;
+    const Iron_Node *d = iron_flow_ident_binding(n).decl;
+    return d && (d == w->handle || d == w->spawn);
+}
+
+static bool await_scan(Iron_Visitor *v, Iron_Node *n) {
+    AwaitWalk *w = v->ctx;
+    if (n->kind == IRON_NODE_AWAIT && is_handle(w, ((Iron_AwaitExpr *)n)->handle))
+        arrput(w->awaited, ((Iron_AwaitExpr *)n)->handle);
+    if (n->kind == IRON_NODE_IDENT && is_handle(w, n)) {
+        bool awaited = false;
+        for (ptrdiff_t i = 0; i < arrlen(w->awaited); i++)
+            if (w->awaited[i] == n) { awaited = true; break; }
+        if (!awaited) w->other_use = true;
+    }
+    return !w->other_use;
+}
+
+static void await_init(Iron_Flow *f, void *state) {
+    (void)f;
+    memset(state, 0, sizeof(AwaitState));
+}
+
+static void await_copy(Iron_Flow *f, void *dst, const void *src) {
+    (void)f;
+    memcpy(dst, src, sizeof(AwaitState));
+}
+
+static bool await_join(Iron_Flow *f, void *dst, const void *src) {
+    (void)f;
+    AwaitState *d = dst;
+    const AwaitState *s = src;
+    bool changed = (s->running && !d->running) || (s->lost && !d->lost);
+    d->running |= s->running;
+    d->lost |= s->lost;
+    return changed;
+}
+
+static void await_node(Iron_Flow *f, void *state, Iron_Node *n) {
+    AwaitWalk *w = iron_flow_ctx(f);
+    AwaitState *s = state;
+    if (n == w->spawn) {
+        if (s->running) s->lost = true;
+        s->running = true;
+    } else if (n->kind == IRON_NODE_AWAIT && is_handle(w, ((Iron_AwaitExpr *)n)->handle)) {
+        s->running = false;
+    }
+}
+
+static Iron_FlowClosureAction await_closure(Iron_Flow *f, void *state, Iron_Node *n,
+                                             Iron_FlowClosureKind kind) {
+    (void)f;
+    (void)state;
+    (void)n;
+    /* The turns of a parallel `for` are over at the statement after it. */
+    return kind == IRON_FLOW_CLOSURE_PARALLEL_FOR ? IRON_FLOW_CLOSURE_INLINE : IRON_FLOW_CLOSURE_SKIP;
+}
+
+static void await_exit(Iron_Flow *f, const void *state) {
+    AwaitWalk *w = iron_flow_ctx(f);
+    const AwaitState *s = state;
+    w->running_at_exit = s->running || s->lost;
+}
+
+bool iron_borrow_task_awaited(Iron_Node *root, const Iron_Node *spawn, const Iron_Node *handle,
+                              const _Atomic bool *cancel_flag) {
+    if (!root || !spawn || spawn->kind != IRON_NODE_SPAWN || !((const Iron_SpawnStmt *)spawn)->handle_name ||
+        !handle || handle->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)handle)->init != spawn)
+        return false;
+    AwaitWalk w = { .spawn = spawn, .handle = handle };
+    Iron_Visitor scan = { &w, await_scan, NULL };
+    iron_ast_walk(root, &scan);
+    arrfree(w.awaited);
+    if (w.other_use) return false;
+    Iron_FlowClient client = { &w, sizeof(AwaitState), await_init, await_copy, await_join,
+                               NULL, await_node, await_node, NULL, await_closure, await_exit };
+    Iron_Arena scratch = iron_arena_create(4096);
+    bool ok = iron_flow_run(&client, root, &scratch, cancel_flag);
+    iron_arena_free(&scratch);
+    return ok && !w.running_at_exit;
+}

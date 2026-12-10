@@ -4309,12 +4309,61 @@ given, and the caller is checked against that:
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
 | `calls(f)`, `calls(f: a b)` | it may call `f` in any parameter position and use `a` and `b` afterwards. These later uses are recorded for the first 64 slots, counting the receiver. |
 | `globals(guarded)` | it reaches a global that is a lock, a channel or an atomic |
-| `detaches` | it starts a task it does not await |
+| `detaches` | it starts a task that may still be running when it returns (below) |
 | `main-thread` | it must run on the main thread: a task may not call it (6.9.8) |
 | `none` | the default: it uses its arguments during the call and keeps nothing |
 
 Parameters are referred to by name, with `self` for the receiver and
 `result` for the returned value.
+
+A function `detaches` when a task it starts may outlive the call: a spawn
+statement (it has no handle), or a spawn bound to a `val` whose task is
+not awaited on every way out. The task counts as awaited when all of
+these hold:
+
+- on every way out of the body the spawn is written in (its end and each
+  `return`), an `await` of the handle has run since the spawn last ran;
+  deferred statements count where they run;
+- that `await` is in the same body as the spawn: the function's, a
+  lambda's or a task's. An `await` inside a closure runs at a time the
+  checker does not follow and does not count;
+- the handle is used for nothing but `await`. `take()`, passing the
+  handle to a function, copying it, storing it, returning it or naming it
+  in a closure hands the task on, and the function `detaches`;
+- the spawn is not reached again while the task of an earlier turn may
+  still run. A loop that skips the `await` with `continue` leaves that
+  task with no handle, and no later `await` ends it.
+
+A `var` handle always makes the function `detaches`. A spawn inside a
+lambda or a task is judged within that body. A call that ends the program
+(`OS.exit`, an `assert` that fails) is taken as a call that returns: the
+checker does not rely on the program stopping there. A call to a function
+that `detaches` makes its caller `detaches` too. Two cases are correct but
+still count as detaching: a handle passed to a function that awaits it,
+and a handle moved into a list with `take()` and awaited from there.
+
+```iron
+func both(c: Bool) -> Int {
+    val t = spawn("worker") {
+        return 1
+    }
+    if c {
+        return await t
+    }
+    return await t + 1
+}
+
+func main() {
+    println("{both(true)}")
+}
+```
+
+```output
+1
+```
+
+`both` does not detach. Without the first `await`, the early `return`
+would leave the task running, and `both` would detach.
 
 The summary of a function with an Iron body is **inferred** from the body,
 whatever its stamp, for the whole program at once: callees before callers,
