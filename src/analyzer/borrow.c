@@ -6,6 +6,7 @@
 #include "analyzer/borrow_ratchet.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/method_index.h"
 #include "hir/stdlib_origin.h"
 
 #include <stdlib.h>
@@ -269,6 +270,7 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     result->funcs = BORROW_ARRAY(arena, Iron_BorrowFunc, (size_t)units);
     Iron_BorrowLog *logs = BORROW_ARRAY(arena, Iron_BorrowLog, (size_t)units);
 
+    Iron_ObjectIndex *objects = iron_object_index_new(program->decls, total);
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         if (!decl_is_unit(d)) continue;
@@ -279,7 +281,7 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
         fn->file = d->span.filename ? d->span.filename : "";
         fn->line = d->span.line;
         fn->group = unit_group(d->span.filename);
-        fn->enforcement = iron_borrow_enforcement(program, d);
+        fn->enforcement = iron_borrow_enforcement(objects, d);
         fn->stamp = iron_borrow_decl_is_foreign(d)       ? IRON_BORROW_STAMP_FOREIGN
                   : fn->enforcement.vouched  ? IRON_BORROW_STAMP_VOUCHED
                                              : IRON_BORROW_STAMP_VERIFIED;
@@ -291,6 +293,7 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
         fn->log = &logs[result->count];
         result->count++;
     }
+    iron_object_index_free(objects);
 
     /* With a cache the functions are taken callees first, since a key
      * reads the stamps of what the function calls. No rule reads another

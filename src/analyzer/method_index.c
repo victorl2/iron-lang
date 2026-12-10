@@ -188,3 +188,53 @@ void iron_method_index_free(Iron_MethodIndex *index) {
     shfree(index->implementors);
     free(index);
 }
+
+/* ── Objects by name ─────────────────────────────────────────────────────── */
+
+typedef struct {
+    char            *key;
+    Iron_ObjectDecl *value;   /* the first one declared */
+} ObjectEntry;
+
+struct Iron_ObjectIndex {
+    ObjectEntry *by_name;
+    int          indexed;   /* decls[0..indexed) are in the map */
+};
+
+Iron_ObjectIndex *iron_object_index_new(Iron_Node **decls, int count) {
+    Iron_ObjectIndex *index = (Iron_ObjectIndex *)calloc(1, sizeof(*index));
+    if (!index) return NULL;
+    sh_new_strdup(index->by_name);
+    iron_object_index_sync(index, decls, count);
+    return index;
+}
+
+void iron_object_index_sync(Iron_ObjectIndex *index, Iron_Node **decls, int count) {
+    if (!index) return;
+    if (count < index->indexed) {
+        shfree(index->by_name);
+        sh_new_strdup(index->by_name);
+        index->indexed = 0;
+    }
+    for (int i = index->indexed; i < count; i++) {
+        Iron_Node *d = decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
+        if (od->is_patch || !od->name || shgeti(index->by_name, od->name) >= 0) continue;
+        shput(index->by_name, od->name, od);
+    }
+    if (count > index->indexed) index->indexed = count;
+}
+
+Iron_ObjectDecl *iron_object_index_find(const Iron_ObjectIndex *index, const char *name) {
+    if (!index || !name) return NULL;
+    ObjectEntry *map = index->by_name;
+    ObjectEntry *e = shgetp_null(map, name);
+    return e ? e->value : NULL;
+}
+
+void iron_object_index_free(Iron_ObjectIndex *index) {
+    if (!index) return;
+    shfree(index->by_name);
+    free(index);
+}

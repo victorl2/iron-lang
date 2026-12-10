@@ -2,6 +2,7 @@
  * (#1128). See borrow_ratchet.h. */
 #include "analyzer/borrow_ratchet.h"
 #include "analyzer/borrow_config.h"
+#include "analyzer/method_index.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -76,11 +77,15 @@ static void check_vouches(const Iron_Program *program, Iron_BorrowResult *result
     Vouch *vouches = NULL;
     int count = 0, cap = 0;
     bool changed = iron_borrow_config_changed_loaded();
+    Iron_ObjectIndex *objects = NULL;   /* built for the first vouched function */
     for (int u = 0; u < result->count; u++) {
         Iron_BorrowFunc *fn = &result->funcs[u];
         if (!fn->enforcement.vouched || fn->library) continue;
+        if (!objects)
+            objects = iron_object_index_new(program->decls,
+                                            program->decl_count + program->prelude_decl_count);
         const Iron_Node *owner = NULL;
-        const Iron_Directive *dir = iron_borrow_vouch_directive(program, fn->decl, &owner);
+        const Iron_Directive *dir = iron_borrow_vouch_directive(objects, fn->decl, &owner);
         if (!dir) continue;
         size_t len = 0;
         const char *reason = iron_borrow_vouch_reason(dir, &len);
@@ -151,6 +156,7 @@ static void check_vouches(const Iron_Program *program, Iron_BorrowResult *result
         }
     }
     free(vouches);
+    iron_object_index_free(objects);
 }
 
 /* ── The ratchet ─────────────────────────────────────────────────────────── */

@@ -54,4 +54,22 @@ Iron_ObjectDecl **iron_method_index_implementors(const Iron_MethodIndex *index,
 
 void iron_method_index_free(Iron_MethodIndex *index);
 
+/* Object declarations by name, for the passes that need the object a
+ * method or patch belongs to and not the methods (cheaper to build than a
+ * method index: only object declarations are added). */
+typedef struct Iron_ObjectIndex Iron_ObjectIndex;
+
+/* Index the object declarations of decls[0..count). */
+Iron_ObjectIndex *iron_object_index_new(Iron_Node **decls, int count);
+
+/* Bring the index up to date with decls[0..count), as
+ * iron_method_index_sync does. */
+void iron_object_index_sync(Iron_ObjectIndex *index, Iron_Node **decls, int count);
+
+/* The first object declaration named name that is not a `patch object`,
+ * or NULL. */
+Iron_ObjectDecl *iron_object_index_find(const Iron_ObjectIndex *index, const char *name);
+
+void iron_object_index_free(Iron_ObjectIndex *index);
+
 #endif

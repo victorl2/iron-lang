@@ -1,12 +1,13 @@
 /* The method index (#1158, #1165): lists in declaration order, appended
- * declarations picked up by sync, and a shorter list indexed again. */
+ * declarations picked up by sync, and a shorter list indexed again. The
+ * object index (#1172): the first object of a name, patches left out. */
 #include "unity.h"
 #include "analyzer/method_index.h"
 
 #include <string.h>
 
 static Iron_MethodDecl methods[8];
-static Iron_ObjectDecl objects[4];
+static Iron_ObjectDecl objects[6];
 static Iron_Node *decls[12];
 
 static Iron_MethodDecl *method(int i, const char *type_name, const char *name, bool is_init) {
@@ -104,9 +105,36 @@ static void test_sync_adds_appended_and_reindexes_shorter(void) {
     iron_method_index_free(ix);
 }
 
+static void test_object_index_first_object_not_patch(void) {
+    Iron_Node *ds[6];
+    ds[0] = (Iron_Node *)object(2, "B", "B", true, NULL, 0);   /* a patch of B first */
+    ds[1] = (Iron_Node *)method(0, "B", "f", false);
+    ds[2] = NULL;
+    ds[3] = (Iron_Node *)object(3, "B", NULL, false, NULL, 0);
+    ds[4] = (Iron_Node *)object(4, "B", NULL, false, NULL, 0);  /* a second B */
+    ds[5] = (Iron_Node *)object(5, "C", NULL, false, NULL, 0);
+
+    Iron_ObjectIndex *ix = iron_object_index_new(ds, 3);
+    TEST_ASSERT_NULL(iron_object_index_find(ix, "B"));
+    iron_object_index_sync(ix, ds, 5);
+    TEST_ASSERT_EQUAL_PTR(&objects[3], iron_object_index_find(ix, "B"));
+    TEST_ASSERT_NULL(iron_object_index_find(ix, "C"));
+    iron_object_index_sync(ix, ds, 6);
+    TEST_ASSERT_EQUAL_PTR(&objects[3], iron_object_index_find(ix, "B"));
+    TEST_ASSERT_EQUAL_PTR(&objects[5], iron_object_index_find(ix, "C"));
+    TEST_ASSERT_NULL(iron_object_index_find(ix, "f"));
+    TEST_ASSERT_NULL(iron_object_index_find(ix, NULL));
+
+    /* A shorter list is indexed again. */
+    iron_object_index_sync(ix, ds + 4, 2);
+    TEST_ASSERT_EQUAL_PTR(&objects[4], iron_object_index_find(ix, "B"));
+    iron_object_index_free(ix);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_lists_keep_declaration_order);
     RUN_TEST(test_sync_adds_appended_and_reindexes_shorter);
+    RUN_TEST(test_object_index_first_object_not_patch);
     return UNITY_END();
 }

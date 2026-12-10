@@ -1,4 +1,5 @@
 #include "analyzer/borrow_config.h"
+#include "analyzer/method_index.h"
 #include "hir/stdlib_origin.h"
 
 #include <stdio.h>
@@ -220,21 +221,13 @@ Iron_BorrowMode iron_borrow_mode_for_file(const char *filename) {
 /* The object declaration a method was written in. A method flattened out of
  * a `patch object` has none: a patch may come from another package than the
  * type it extends, so it does not take that type's hint. */
-static const Iron_ObjectDecl *method_object(const Iron_Program *program,
+static const Iron_ObjectDecl *method_object(const Iron_ObjectIndex *objects,
                                             const Iron_MethodDecl *md) {
-    if (!program || !md->type_name || md->is_patch_member) return NULL;
-    int total = program->decl_count + program->prelude_decl_count;
-    for (int i = 0; i < total; i++) {
-        const Iron_Node *d = program->decls[i];
-        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
-        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
-        if (od->is_patch || !od->name || strcmp(od->name, md->type_name) != 0) continue;
-        return od;
-    }
-    return NULL;
+    if (!objects || !md->type_name || md->is_patch_member) return NULL;
+    return iron_object_index_find(objects, md->type_name);
 }
 
-Iron_BorrowEnforcement iron_borrow_enforcement(const Iron_Program *program,
+Iron_BorrowEnforcement iron_borrow_enforcement(const Iron_ObjectIndex *objects,
                                                const Iron_Node *decl) {
     Iron_BorrowEnforcement e = { IRON_BORROW_OFF, false };
     if (!decl) return e;
@@ -246,7 +239,7 @@ Iron_BorrowEnforcement iron_borrow_enforcement(const Iron_Program *program,
     if (is_default && g_changed_only) {
         bool changed = iron_borrow_decl_changed(decl);
         if (!changed && decl->kind == IRON_NODE_METHOD_DECL) {
-            const Iron_ObjectDecl *od = method_object(program, (const Iron_MethodDecl *)decl);
+            const Iron_ObjectDecl *od = method_object(objects, (const Iron_MethodDecl *)decl);
             /* Only the object's own lines (its header and directives), not
              * its other methods: those are their own declarations. */
             if (od) {
@@ -268,7 +261,7 @@ Iron_BorrowEnforcement iron_borrow_enforcement(const Iron_Program *program,
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
         hints = md->hints;
         if (!(hints & (IRON_HINT_BORROW | IRON_HINT_NOBORROW))) {
-            const Iron_ObjectDecl *od = method_object(program, md);
+            const Iron_ObjectDecl *od = method_object(objects, md);
             if (od) hints = od->hints;
         }
     }
@@ -291,7 +284,7 @@ static bool is_vouch(const Iron_Directive *d) {
            strncmp(d->value, "noborrow", 8) == 0 && (d->value[8] == '\0' || d->value[8] == ':');
 }
 
-const Iron_Directive *iron_borrow_vouch_directive(const Iron_Program *program,
+const Iron_Directive *iron_borrow_vouch_directive(const Iron_ObjectIndex *objects,
                                                   const Iron_Node *decl,
                                                   const Iron_Node **owner) {
     *owner = NULL;
@@ -304,7 +297,7 @@ const Iron_Directive *iron_borrow_vouch_directive(const Iron_Program *program,
     const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
     /* The object's hint stands only when the method has none of its own. */
     if (md->hints & (IRON_HINT_BORROW | IRON_HINT_NOBORROW)) return NULL;
-    const Iron_ObjectDecl *od = method_object(program, md);
+    const Iron_ObjectDecl *od = method_object(objects, md);
     if (!od) return NULL;
     dirs = decl_directives((const Iron_Node *)od, &count);
     for (int i = 0; i < count; i++)

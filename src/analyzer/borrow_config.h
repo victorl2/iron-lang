@@ -73,14 +73,18 @@ typedef struct {
  * object's own body, not in a patch), then the file's mode. `//iron:borrow`
  * enforces at least `on` and keeps a `strict` package strict.
  * Lambdas, spawn bodies and parallel-for bodies take the answer of the
- * declaration they are written in. */
-Iron_BorrowEnforcement iron_borrow_enforcement(const Iron_Program *program,
+ * declaration they are written in. `objects` indexes the program's
+ * declarations decls[0 .. decl_count + prelude_decl_count), where a method's
+ * object is looked up. */
+struct Iron_ObjectIndex;
+Iron_BorrowEnforcement iron_borrow_enforcement(const struct Iron_ObjectIndex *objects,
                                                const Iron_Node *decl);
 
 /* The `//iron:noborrow` directive that vouches for `decl`: its own, or
  * the one on the object a method was declared in (*owner is then the
- * object). NULL when the declaration is not vouched by a directive. */
-const Iron_Directive *iron_borrow_vouch_directive(const Iron_Program *program,
+ * object). NULL when the declaration is not vouched by a directive.
+ * `objects` as for iron_borrow_enforcement. */
+const Iron_Directive *iron_borrow_vouch_directive(const struct Iron_ObjectIndex *objects,
                                                   const Iron_Node *decl,
                                                   const Iron_Node **owner);
 
