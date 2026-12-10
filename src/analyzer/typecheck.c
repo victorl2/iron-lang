@@ -10994,6 +10994,19 @@ static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
         (node->kind == IRON_NODE_ARRAY_LIT || node->kind == IRON_NODE_ENUM_CONSTRUCT ||
          (node->kind == IRON_NODE_RC && expected->nullable.inner->kind == IRON_TYPE_RC)))
         expected = expected->nullable.inner;
+    /* `weak null` takes the weak type expected of it (a return, an
+     * argument, a field, an element), as an annotated binding does: its
+     * own type has no referent. */
+    if (node && node->kind == IRON_NODE_WEAK_RC_NULL && expected &&
+        !((Iron_WeakRcNullExpr *)node)->is_alloc_form) {
+        Iron_Type *wt = expected->kind == IRON_TYPE_NULLABLE ? expected->nullable.inner
+                                                             : expected;
+        if (wt && wt->kind == IRON_TYPE_WEAK_RC) {
+            (void)check_expr(ctx, node);
+            ((Iron_WeakRcNullExpr *)node)->resolved_type = wt;
+            return wt;
+        }
+    }
     /* A generic enum construct whose payload leaves type arguments open
      * (`Maybe.Nothing`, `Result.Ok(1)`) takes them from the expected type
      * of a return, an argument or an assignment, as an annotated `val`

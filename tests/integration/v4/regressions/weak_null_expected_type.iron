@@ -1,0 +1,41 @@
+// `weak null` takes the weak type expected of it: a return, an argument,
+// a field of a construction and an element of a typed list (shape fuzzer).
+object Node {
+    val id: Int
+}
+
+object Holder {
+    val link: weak Node
+}
+
+func none() -> weak Node {
+    return weak null
+}
+
+func maybe(b: Bool, n: shared Node) -> weak Node {
+    if b {
+        return n.weak()
+    }
+    return weak null
+}
+
+func alive(w: weak Node) -> String {
+    val s = w.shared()
+    if s != null {
+        return "alive {s.id}"
+    }
+    return "dead"
+}
+
+func main() {
+    val n = shared Node(4)
+    println(alive(none()))
+    println(alive(maybe(true, n)) + " " + alive(maybe(false, n)))
+    println(alive(weak null))
+    val h = Holder(weak null)
+    println(alive(h.link))
+    val ws: [weak Node] = [weak null, n.weak()]
+    for w in ws {
+        println(alive(w))
+    }
+}
