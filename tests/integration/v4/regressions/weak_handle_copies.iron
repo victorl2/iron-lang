@@ -1,0 +1,32 @@
+// A weak handle copied out of a map (get, get_or, values), a filter, a
+// slice, fill and copy() holds its own weak count: each copy is released
+// once (shape fuzzer: `Map[String, weak T]` get ended in a weak count
+// underflow).
+object P {
+    val n: Int
+}
+
+func alive(w: weak P) -> String {
+    val s = w.shared()
+    if s != null {
+        return "alive {s.n}"
+    }
+    return "dead"
+}
+
+func main() {
+    val h = shared P(1)
+    var m = Map[String, weak P]()
+    m.put("k", h.weak())
+    m.put("z", weak null)
+    val w = m.get("k")
+    println(alive(w) + " " + alive(m.get_or("x", h.weak())) + " " + alive(m.get("z")))
+    println("{m.values().len()}")
+    val xs: [weak P] = [h.weak(), weak null, h.weak()]
+    val live = xs.filter(func(x: weak P) -> Bool { return x.shared() != null })
+    val tail = xs[1..]
+    val many = fill(3, h.weak())
+    val dup = xs.copy()
+    println("{live.len()} {tail.len()} {many.len()} {dup.len()}")
+    println(alive(live[0]) + " " + alive(tail[1]) + " " + alive(many[2]) + " " + alive(dup[0]))
+}
