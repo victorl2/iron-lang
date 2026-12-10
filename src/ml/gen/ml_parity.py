@@ -385,13 +385,7 @@ def emit_case(c: Case):
         e.iron.append("    var o = %s.defaults()" % op.options_type)
         for p in op.options:
             if p.arg.name in iron_vals:
-                if p.lo.iron_type.endswith("?") and not p.lo.iron_type.startswith("["):
-                    # Through a typed binding: assigning a plain object to a
-                    # nullable field of a var object miscompiles (ironc).
-                    e.iron.append("    val o_%s: %s = %s" % (p.name, p.lo.iron_type, iron_vals[p.arg.name]))
-                    e.iron.append("    o.%s = o_%s" % (p.name, p.name))
-                else:
-                    e.iron.append("    o.%s = %s" % (p.name, iron_vals[p.arg.name]))
+                e.iron.append("    o.%s = %s" % (p.name, iron_vals[p.arg.name]))
         if any(topt[k] for k in topt):
             vals = ", ".join(topt[k] or "null" for k in ("dtype", "layout", "device", "pin_memory"))
             if op.options_type == "MlTensorOptions":

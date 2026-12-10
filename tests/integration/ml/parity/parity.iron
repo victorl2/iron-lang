@@ -522,8 +522,7 @@ func case_20(dev: MlDevice) {
     P.begin(20, "sum_dtype", "sum")
     val a_self = P.t("i64", [6], 1, false, false, dev)
     var o = MlSumOptions.defaults()
-    val o_dtype: MlDtype? = MlDtype.Float32
-    o.dtype = o_dtype
+    o.dtype = MlDtype.Float32
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
     match a_self.sum_with(o) {
@@ -664,8 +663,7 @@ func case_29(dev: MlDevice) {
     P.begin(29, "argmax", "argmax")
     val a_self = P.t("f64", [3, 4], 1, false, false, dev)
     var o = MlArgmaxOptions.defaults()
-    val o_dim: Int? = 1
-    o.dim = o_dim
+    o.dim = 1
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
     match a_self.argmax_with(o) {
@@ -682,8 +680,7 @@ func case_30(dev: MlDevice) {
     val a_self = P.t("f64", [3, 4], 1, false, false, dev)
     var o = MlVarCorrectionOptions.defaults()
     o.dim = [1]
-    val o_correction: MlScalar? = MlScalar.int(0)
-    o.correction = o_correction
+    o.correction = MlScalar.int(0)
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
     match a_self.var_correction_with(o) {
@@ -729,8 +726,7 @@ func case_33(dev: MlDevice) {
     P.begin(33, "cumsum", "cumsum")
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     var o = MlCumsumOptions.defaults()
-    val o_dtype: MlDtype? = MlDtype.Float64
-    o.dtype = o_dtype
+    o.dtype = MlDtype.Float64
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
     match a_self.cumsum_with(1, o) {
@@ -1105,8 +1101,7 @@ func case_59(dev: MlDevice) {
     P.begin(59, "clone_preserve", "clone")
     val a_self = P.t("f64", [3, 2], 1, true, false, dev)
     var o = MlCloneOptions.defaults()
-    val o_memory_format: MlMemoryFormat? = MlMemoryFormat.Preserve
-    o.memory_format = o_memory_format
+    o.memory_format = MlMemoryFormat.Preserve
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
     match a_self.clone_with(o) {
@@ -1302,10 +1297,8 @@ func case_72(dev: MlDevice) {
     P.begin(72, "clamp_opt", "clamp")
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     var o = MlClampOptions.defaults()
-    val o_min: MlScalar? = MlScalar.float(-0.5)
-    o.min = o_min
-    val o_max: MlScalar? = null
-    o.max = o_max
+    o.min = MlScalar.float(-0.5)
+    o.max = null
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
     match a_self.clamp_with(o) {
@@ -1322,10 +1315,8 @@ func case_73(dev: MlDevice) {
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     val a_min = P.t("f64", [2, 3], 2, false, false, dev)
     var o = MlClampTensorOptions.defaults()
-    val o_min: Tensor? = a_min
-    o.min = o_min
-    val o_max: Tensor? = null
-    o.max = o_max
+    o.min = a_min
+    o.max = null
     val ins: [Tensor] = [a_self, a_min]
     val names: [String] = ["self", "min"]
     match a_self.clamp_tensor_with(o) {
@@ -1342,8 +1333,7 @@ func case_74(dev: MlDevice) {
     val a_self = P.t("f64", [3, 4], 1, false, true, dev)
     val a_target = P.t("x64", [3], 2, false, false, dev)
     var o = MlNllLossOptions.defaults()
-    val o_weight: Tensor? = null
-    o.weight = o_weight
+    o.weight = null
     o.reduction = 2
     val ins: [Tensor] = [a_self, a_target]
     val names: [String] = ["self", "target"]
@@ -1364,8 +1354,7 @@ func case_75(dev: MlDevice) {
     val a_weight = P.t("f64", [4, 3], 2, false, true, dev)
     val a_bias = P.t("f64", [4], 3, false, false, dev)
     var o = MlLinearOptions.defaults()
-    val o_bias: Tensor? = a_bias
-    o.bias = o_bias
+    o.bias = a_bias
     val ins: [Tensor] = [a_input, a_weight, a_bias]
     val names: [String] = ["input", "weight", "bias"]
     match Ml.linear_with(a_input, a_weight, o) {
@@ -1544,8 +1533,7 @@ func case_87(dev: MlDevice) {
     P.begin(87, "randint_generator", "randint.low_generator")
     val a_generator = P.gen(9, dev)
     var o = MlRandintLowGeneratorOptions.defaults()
-    val o_device: MlDevice? = dev
-    o.device = o_device
+    o.device = dev
     val ins: [Tensor] = []
     val names: [String] = []
     match Ml.randint_low_generator_with(0, 10, [5], a_generator, o) {
@@ -1560,8 +1548,7 @@ func case_87(dev: MlDevice) {
 func case_88(dev: MlDevice) {
     P.begin(88, "randperm", "randperm")
     var o = MlRandpermOptions.defaults()
-    val o_device: MlDevice? = dev
-    o.device = o_device
+    o.device = dev
     val ins: [Tensor] = []
     val names: [String] = []
     match Ml.randperm_with(6, o) {
@@ -1580,8 +1567,7 @@ func case_89(dev: MlDevice) {
     var o = MlNormalOptions.defaults()
     o.mean = 1.0
     o.std = 0.5
-    val o_generator: MlGenerator? = a_generator
-    o.generator = o_generator
+    o.generator = a_generator
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
     match a_self.normal_with_(o) {
@@ -1769,8 +1755,7 @@ func case_101(dev: MlDevice) {
     P.begin(101, "log_softmax", "log_softmax.int")
     val a_self = P.t("f64", [2, 3], 1, false, false, dev)
     var o = MlLogSoftmaxIntOptions.defaults()
-    val o_dtype: MlDtype? = MlDtype.Float32
-    o.dtype = o_dtype
+    o.dtype = MlDtype.Float32
     val ins: [Tensor] = [a_self]
     val names: [String] = ["self"]
     match a_self.log_softmax_int_with(1, o) {
@@ -1831,8 +1816,7 @@ func case_105(dev: MlDevice) {
     val a_input = P.t("f64", [1, 1, 4, 4], 1, false, true, dev)
     val a_weight = P.t("f64", [2, 1, 3, 3], 2, false, true, dev)
     var o = MlConv2dOptions.defaults()
-    val o_bias: Tensor? = null
-    o.bias = o_bias
+    o.bias = null
     o.padding = [1, 1]
     val ins: [Tensor] = [a_input, a_weight]
     val names: [String] = ["input", "weight"]
@@ -1882,10 +1866,8 @@ func case_108(dev: MlDevice) {
     P.begin(108, "layer_norm", "layer_norm")
     val a_input = P.t("f64", [2, 3], 1, false, true, dev)
     var o = MlLayerNormOptions.defaults()
-    val o_weight: Tensor? = null
-    o.weight = o_weight
-    val o_bias: Tensor? = null
-    o.bias = o_bias
+    o.weight = null
+    o.bias = null
     val ins: [Tensor] = [a_input]
     val names: [String] = ["input"]
     match Ml.layer_norm_with(a_input, [3], o) {

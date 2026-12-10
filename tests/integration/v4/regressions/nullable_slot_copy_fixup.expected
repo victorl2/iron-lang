@@ -1,0 +1,21 @@
+field 1
+field 2
+owner drop 2
+method 1
+owner drop 3
+path 1
+owner drop 4
+list field 0
+local 1
+narrowed 5
+owner drop 6
+elements 1 1
+construct 1
+copy 7
+copy 7
+copy hooks done
+drop 7
+drop 7
+owner drop 5
+drop 7
+owner drop 1
