@@ -10390,10 +10390,16 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_RcExpr *re = (Iron_RcExpr *)node;
             Iron_Type *inner = check_expr(ctx, re->inner);
             /* `rc [..]` (#174): the list moves into a shared wrapper,
-             * `__RcList[T](list)`; the next round sees the construction. */
+             * `__RcList[T](list)`; the next round sees the construction.
+             * Not while T has an undecided part (`shared [weak null]`,
+             * `shared [Mb.No]`, #1240): an `__RcList[weak Null]` instance
+             * cannot be checked. The literal takes T from the expected type
+             * once it is known (an annotation resolves a round later), and
+             * an unannotated binding of it is E0229 (#1208). */
             if (inner && inner->kind == IRON_TYPE_ARRAY && inner->array.size < 0 &&
                 !inner->array.is_bounded && inner->array.elem &&
-                inner->array.elem->kind != IRON_TYPE_ERROR) {
+                inner->array.elem->kind != IRON_TYPE_ERROR &&
+                !type_has_hole(inner->array.elem)) {
                 Iron_Type *rt = rc_list_type(ctx, inner->array.elem);
                 if (rt->kind == IRON_TYPE_RC) {
                     Iron_ConstructExpr *ce = ARENA_ALLOC(ctx->arena, Iron_ConstructExpr);

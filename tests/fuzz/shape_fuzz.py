@@ -65,7 +65,6 @@ KNOWN = [
     ('drops', r'^drop', 1242),
     ('cc', r"_error_", 1243),
     ('drops', r'^assign', 1234),
-    ('reject', r"unknown type 'Null'", 1240),
 ]
 
 
