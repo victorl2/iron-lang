@@ -1,0 +1,32 @@
+-- A cycle through a generic object instance and a generic enum (#1251).
+interface I {
+    readonly func n() -> Int
+}
+
+object A impl I {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+object Bx[T] {
+    val v: T
+}
+
+enum Mb[T] {
+    So(T),
+    No,
+}
+
+object B impl I {
+    val h: Bx[Mb[I]]
+    readonly func n() -> Int {
+        return 1
+    }
+}
+
+func main() {
+    val x: I = A(1)
+    println("{x.n()}")
+}

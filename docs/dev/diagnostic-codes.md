@@ -51,7 +51,7 @@ the invalid internal state being reported.
 | E0220 | `IRON_ERR_NO_SUCH_METHOD` | Type has no requested method. | Call `p.missing()`, or index a collection through a pointer. | emitted |
 | E0221 | `IRON_ERR_PRIVATE_ACCESS` | Legacy private-access diagnostic. | No current trigger; cross-file access uses E0320. | retired |
 | E0222 | `IRON_ERR_NUMERIC_CONVERSION` | Numeric kinds cannot be mixed implicitly. | Add an `Int` and a `Float`. | emitted |
-| E0223 | `IRON_ERR_CIRCULAR_TYPE` | By-value type recursively contains itself. | `object Node { val next: Node }` | emitted |
+| E0223 | `IRON_ERR_CIRCULAR_TYPE` | By-value type recursively contains itself: through fields, `T?`, tuples, fixed arrays, enum payloads (other than the enum itself) or an interface's implementors. The message names the cycle. | `object Node { val next: Node }`, `object B impl I { val inner: I }` | emitted |
 | E0224 | `IRON_ERR_NONEXHAUSTIVE_MATCH` | Match does not cover every variant. | Match one case of a two-case enum without `else`. | emitted |
 | E0225 | `IRON_ERR_PATTERN_ARITY` | Pattern payload count differs from the variant. | Match `Some(a, b)` when `Some` has one payload. | emitted |
 | E0226 | `IRON_ERR_UNREACHABLE_ARM` | Earlier match arm already covers this arm. | Put a variant arm after `else`. | emitted |

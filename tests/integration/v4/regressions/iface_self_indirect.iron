@@ -1,0 +1,81 @@
+-- An implementor may hold its own interface through shared or weak, and an
+-- object may hold itself or an interface through a list: those keep the
+-- value elsewhere (#1251).
+interface I {
+    readonly func n() -> Int
+}
+
+object A impl I {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+object S impl I {
+    val inner: shared I
+    readonly func n() -> Int {
+        return self.inner.n() + 1
+    }
+}
+
+object So impl I {
+    val inner: shared I?
+    readonly func n() -> Int {
+        if self.inner != null {
+            return self.inner.n() + 10
+        }
+        return 10
+    }
+}
+
+object Kids {
+    val n: Int
+    val kids: [Kids]
+    val ifaces: [I]
+}
+
+func total(k: Kids) -> Int {
+    var t = k.n
+    for c in k.kids {
+        t += total(c)
+    }
+    for x in k.ifaces {
+        t += x.n()
+    }
+    return t
+}
+
+object W impl I {
+    val w: weak I
+    readonly func n() -> Int {
+        return 100
+    }
+}
+
+enum Tree {
+    Leaf(Int),
+    Node(Tree, Tree),
+}
+
+func sum(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(v) -> return v
+        Tree.Node(a, b) -> return sum(a) + sum(b)
+    }
+}
+
+func sh(x: I) -> shared I {
+    return shared x
+}
+
+func main() {
+    val a = sh(A(1))
+    val s: I = S(a)
+    val two: I = S(sh(A(2)))
+    val so: I = So(shared two)
+    val k = Kids(1, [Kids(2, [], [A(3)]), Kids(4, [Kids(5, [], [])], [S(sh(A(6)))])], [])
+    val w: I = W(a.weak())
+    println("{s.n()} {so.n()} {total(k)} {w.n()}")
+    println("{sum(Tree.Node(Tree.Leaf(1), Tree.Node(Tree.Leaf(2), Tree.Leaf(3))))}")
+}

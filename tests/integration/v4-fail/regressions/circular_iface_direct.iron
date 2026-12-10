@@ -1,0 +1,23 @@
+-- An implementor holding its own interface by value has infinite size (#1251; ironc build overflowed the stack).
+interface I {
+    readonly func n() -> Int
+}
+
+object A impl I {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+object B impl I {
+    val inner: I
+    readonly func n() -> Int {
+        return self.inner.n() + 1
+    }
+}
+
+func main() {
+    val x: I = B(B(A(1)))
+    println("{x.n()}")
+}

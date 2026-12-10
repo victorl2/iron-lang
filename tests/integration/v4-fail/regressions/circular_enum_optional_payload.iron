@@ -1,0 +1,10 @@
+-- A payload of type E? holds the enum by value; only a payload that is
+-- the enum itself is kept in a heap cell (#1251; ironc build crashed).
+enum L {
+    Cons(Int, L?),
+}
+
+func main() {
+    val l = L.Cons(1, L.Cons(2, null))
+    println("ok")
+}

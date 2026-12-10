@@ -1,0 +1,34 @@
+-- A cycle through two interfaces: B holds J, whose implementor C holds I (#1251).
+interface I {
+    readonly func n() -> Int
+}
+
+object A impl I {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+interface J {
+    readonly func m() -> Int
+}
+
+object C impl J {
+    val i: I
+    readonly func m() -> Int {
+        return 1
+    }
+}
+
+object B impl I {
+    val j: J
+    readonly func n() -> Int {
+        return 1
+    }
+}
+
+func main() {
+    val x: I = A(1)
+    println("{x.n()}")
+}

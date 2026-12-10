@@ -1,0 +1,11 @@
+-- A generic enum whose payload is a tuple holding the enum, named only in
+-- a function body (#1251; ironc build crashed).
+enum L[T] {
+    Cons((T, L[T])),
+    Nil,
+}
+
+func main() {
+    val l: L[Int] = L.Nil
+    println("ok")
+}
