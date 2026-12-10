@@ -34,7 +34,7 @@ the invalid internal state being reported.
 | E0203 | `IRON_ERR_VAL_REASSIGN` | Immutable binding is reassigned. | `val n = 1` followed by `n = 2`. | emitted |
 | E0204 | `IRON_ERR_NULLABLE_ACCESS` | Nullable value is used without narrowing. | Read `p.x` where `p: Point?`. | emitted |
 | E0205 | `IRON_ERR_MISSING_IFACE_METHOD` | Interface implementation omits a required method. | `object P impl Printable` without `to_string`. | emitted |
-| E0206 | `IRON_ERR_GENERIC_CONSTRAINT` | Type argument does not satisfy its constraint; for an interface type, names the member that keeps it from covering the constraint. | Use a non-Hashable object as a map key. | emitted |
+| E0206 | `IRON_ERR_GENERIC_CONSTRAINT` | Type argument does not satisfy its constraint; for an object without `impl` and for an interface type, names the member that keeps it from covering the constraint. | Use a non-Hashable object as a map key. | emitted |
 | E0207 | `IRON_ERR_ESCAPE_NO_FREE` | Heap allocation escapes without explicit ownership action. | Return `heap P()` without `leak`. | emitted |
 | E0208 | `IRON_ERR_PARALLEL_MUTATION` | Parallel loop mutates an outer binding. | Increment an outer `var` in `for ... parallel`. | emitted |
 | E0209 | `IRON_ERR_IMPORT_NOT_FOUND` | Imported module or package path does not exist. | `import missing_module` | emitted |

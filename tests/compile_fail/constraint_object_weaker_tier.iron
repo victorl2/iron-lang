@@ -1,0 +1,17 @@
+-- An object's method must have a tier at least as strict as the
+-- constraint's (#1212): a mutating take does not cover a readonly one.
+interface Taker {
+    readonly func take() -> Int
+}
+object Counter {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func take() -> Int {
+        self.n = self.n + 1
+        return self.n
+    }
+}
+func one[T: Taker](x: T) -> Int { return x.take() }
+func main() {
+    println("{one(Counter(1))}")
+}

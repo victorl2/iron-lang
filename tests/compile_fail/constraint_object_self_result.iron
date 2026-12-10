@@ -1,0 +1,14 @@
+-- `Self` in the constraint stands for the object (#1212): a parse that
+-- returns another type does not cover `-> Self?`.
+interface Parse {
+    static func parse(text: String) -> Self?
+}
+object Num {
+    val v: Int
+    static func parse(text: String) -> Int? { return text.len() }
+}
+func read[T: Parse](text: String) -> T? { return T.parse(text) }
+func main() {
+    val n = read[Num]("abc")
+    if n != null { println("{n.v}") }
+}

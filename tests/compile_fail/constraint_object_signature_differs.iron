@@ -1,0 +1,15 @@
+-- An object without `impl` satisfies a constraint only when its methods
+-- have the constraint's parameters and result (#1212). A method of the
+-- same name and another signature is E0206 at the call, not an error
+-- inside the generic's body.
+interface Taker {
+    readonly func take() -> Int
+}
+object Cup {
+    val n: Int
+    readonly func take(k: Int) -> String { return "x" }
+}
+func one[T: Taker](x: T) -> Int { return x.take() }
+func main() {
+    println("{one(Cup(1))}")
+}

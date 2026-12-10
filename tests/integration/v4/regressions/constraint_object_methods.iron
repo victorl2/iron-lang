@@ -1,0 +1,71 @@
+-- An object without `impl` satisfies a constraint when its methods cover
+-- the constraint's, signatures and tiers included (#1212): a pure method
+-- covers a readonly one, `Self` stands for the object, a static function
+-- covers a static member, a default body the object has from an interface
+-- it implements counts, and a generic object's methods are compared with
+-- its type arguments in place.
+interface Taker {
+    readonly func take() -> Int
+}
+interface Labeled {
+    readonly func label() -> String {
+        return "labeled"
+    }
+}
+interface Parse {
+    static func parse(text: String) -> Self?
+    readonly func same(other: Self) -> Bool
+}
+interface Getter {
+    readonly func get() -> Int
+}
+interface Filler {
+    func fill(var xs: [Int])
+}
+object Cup {
+    val n: Int
+    pure func take() -> Int { return self.n }
+}
+object Mug impl Labeled {
+    val n: Int
+    readonly func take() -> Int { return self.n * 10 }
+}
+object Num {
+    val v: Int
+    static func parse(text: String) -> Num? {
+        if text.len() == 0 { return null }
+        return Num(text.len())
+    }
+    readonly func same(other: Num) -> Bool { return self.v == other.v }
+}
+object Holder[T] {
+    val v: T
+    readonly func get() -> T { return self.v }
+}
+object Pad {
+    val n: Int
+    func fill(var xs: [Int]) { xs.push(self.n) }
+}
+func one[T: Taker](x: T) -> Int { return x.take() }
+func name[T: Labeled](x: T) -> String { return x.label() }
+func read[T: Parse](text: String) -> T? { return T.parse(text) }
+func both[T: Parse](a: T, b: T) -> Bool { return a.same(b) }
+func got[T: Getter](x: T) -> Int { return x.get() }
+func run[T: Filler](var f: T) -> Int {
+    var xs = [1]
+    f.fill(xs)
+    return xs.len()
+}
+func main() {
+    println("{one(Cup(3))} {one(Mug(4))}")
+    println(name(Mug(1)))
+    val n = read[Num]("abc")
+    if n != null {
+        println("{n.v} {both(n, Num(3))} {both(n, Num(4))}")
+    }
+    val e = read[Num]("")
+    println("{e == null}")
+    println("{got(Holder[Int](9))}")
+    var pad = Pad(5)
+    println("{run(pad)}")
+}
