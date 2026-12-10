@@ -1082,30 +1082,29 @@ static const char *borrow_error_hover(Iron_Program *program, struct Iron_BorrowR
 /* The `iron.borrowWhy` and `iron.borrowWhySummary` commands: the JSON of
  * `iron check --why` / `--why-summary` for the document, as a malloc'd
  * string; NULL when the document does not compile or the function is not
- * found. */
+ * found. The analysis is the one kept for these commands while the text is
+ * unchanged (ilsp_facade_analysis_acquire): only the function asked about
+ * is analyzed again. */
 char *ilsp_facade_borrow_why(struct IronLsp_Document *doc, uint32_t line, uint32_t col,
                              const char *func) {
     if (!doc) return NULL;
+    IronLsp_Analysis an;
+    if (!ilsp_facade_analysis_acquire(doc, &an, NULL)) return NULL;
     Iron_Arena walk_arena = iron_arena_create(64 * 1024);
-    Iron_DiagList diags = iron_diaglist_create();
-    struct Iron_BorrowResult *borrow = NULL;
-    IronLsp_CompileRequest req = { .version = doc->version, .cancel_flag = NULL,
-                                   .borrow_out = &borrow };
-    Iron_Program *program = ilsp_facade_compile_for_nav(doc, &req, &walk_arena, &diags);
     char *json = NULL;
-    FILE *tmp = program && borrow ? tmpfile() : NULL;
+    FILE *tmp = an.program && an.borrow ? tmpfile() : NULL;
     if (tmp) {
         bool ok;
         if (func) {
             Iron_BorrowWhySummary w;
-            ok = iron_borrow_why_summary(program, borrow, func, &walk_arena, &w);
+            ok = iron_borrow_why_summary(an.program, an.borrow, func, &walk_arena, &w);
             if (ok) iron_borrow_why_summary_json(tmp, &w);
         } else {
             Iron_BorrowWhy w;
             /* The document's own functions: the prelude's have lines too. */
-            iron_borrow_why(program, borrow, doc->uri, line, col, &walk_arena, &w);
+            iron_borrow_why(an.program, an.borrow, doc->uri, line, col, &walk_arena, &w);
             w.at.filename = doc->uri;
-            iron_borrow_why_json(tmp, &w, &diags);
+            iron_borrow_why_json(tmp, &w, an.diags);
             ok = true;
         }
         long len = ok ? ftell(tmp) : -1;
@@ -1120,8 +1119,8 @@ char *ilsp_facade_borrow_why(struct IronLsp_Document *doc, uint32_t line, uint32
         }
         fclose(tmp);
     }
-    iron_diaglist_free(&diags);
     iron_arena_free(&walk_arena);
+    ilsp_facade_analysis_release();
     return json;
 }
 

@@ -101,6 +101,23 @@ Iron_Program *ilsp_facade_compile_for_nav(
     Iron_Arena                   *arena,
     Iron_DiagList                *diags);
 
+/* The analysis of a document kept for the borrow-check commands
+ * (`iron.borrowWhy`, `iron.borrowWhySummary`): reused while the document,
+ * its package's other files and the stdlib prelude are the same text byte
+ * for byte, made again otherwise. On true the analysis is locked for the
+ * caller until ilsp_facade_analysis_release; its pointers are valid until
+ * then. *reused says whether it was kept from an earlier request. */
+struct Iron_BorrowResult;
+typedef struct {
+    Iron_Program             *program;
+    struct Iron_BorrowResult *borrow;
+    const Iron_DiagList      *diags;
+} IronLsp_Analysis;
+
+bool ilsp_facade_analysis_acquire(struct IronLsp_Document *doc, IronLsp_Analysis *out,
+                                  bool *reused);
+void ilsp_facade_analysis_release(void);
+
 /* True when `uri_or_path` (a file:// URI or a path) names a file of the
  * stdlib the buffers are analyzed with: a declaration there is not the
  * user's to rename. */
