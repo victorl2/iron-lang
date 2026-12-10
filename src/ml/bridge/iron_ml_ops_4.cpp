@@ -15,6 +15,30 @@ using namespace iron_ml;
 
 extern "C" {
 
+IronMlStatus iron_ml_op_hspmm(const IronMlTensor *mat1, const IronMlTensor *mat2, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::hspmm::call(tensor_ref(mat1, "mat1"), tensor_ref(mat2, "mat2"))); });
+}
+
+IronMlStatus iron_ml_op_hspmm_out(const IronMlTensor *mat1, const IronMlTensor *mat2, const IronMlTensor *out_, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::hspmm_out::call(tensor_ref(mat1, "mat1"), tensor_ref(mat2, "mat2"), tensor_ref(out_, "out"))); });
+}
+
+IronMlStatus iron_ml_op_hstack(IronMlTensor *const *tensors, int64_t tensors_len, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::hstack::call(tensor_list(tensors, tensors_len))); });
+}
+
+IronMlStatus iron_ml_op_hstack_out(IronMlTensor *const *tensors, int64_t tensors_len, const IronMlTensor *out_, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::hstack_out::call(tensor_list(tensors, tensors_len), tensor_ref(out_, "out"))); });
+}
+
+IronMlStatus iron_ml_op_huber_loss(const IronMlTensor *self_, const IronMlTensor *target, int64_t reduction, double delta, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::huber_loss::call(tensor_ref(self_, "self"), tensor_ref(target, "target"), reduction, delta)); });
+}
+
+IronMlStatus iron_ml_op_huber_loss_out(const IronMlTensor *self_, const IronMlTensor *target, int64_t reduction, double delta, const IronMlTensor *out_, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::huber_loss_out::call(tensor_ref(self_, "self"), tensor_ref(target, "target"), reduction, delta, tensor_ref(out_, "out"))); });
+}
+
 IronMlStatus iron_ml_op_huber_loss_backward(const IronMlTensor *grad_output, const IronMlTensor *self_, const IronMlTensor *target, int64_t reduction, double delta, IronMlTensor **out, char **message) {
     return produce(out, message, [&] { return at::Tensor(at::_ops::huber_loss_backward::call(tensor_ref(grad_output, "grad_output"), tensor_ref(self_, "self"), tensor_ref(target, "target"), reduction, delta)); });
 }
@@ -220,63 +244,63 @@ IronMlStatus iron_ml_op_inverse_out(const IronMlTensor *self_, const IronMlTenso
 }
 
 IronMlStatus iron_ml_op_is_coalesced(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_coalesced::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_coalesced::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_complex(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_complex::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_complex::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_conj(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_conj::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_conj::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_contiguous_memory_format(const IronMlTensor *self_, int32_t memory_format, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_contiguous_memory_format::call(tensor_ref(self_, "self"), memory_format_of(memory_format)) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_contiguous_memory_format::call(tensor_ref(self_, "self"), memory_format_of(memory_format))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_distributed(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_distributed::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_distributed::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_floating_point(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_floating_point::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_floating_point::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_inference(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_inference::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_inference::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_leaf(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_leaf::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_leaf::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_neg(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_neg::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_neg::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_nonzero(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_nonzero::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_nonzero::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_pinned(const IronMlTensor *self_, int32_t device_has, int32_t device_type, int64_t device_index, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_pinned::call(tensor_ref(self_, "self"), opt_device(device_has, device_type, device_index)) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_pinned::call(tensor_ref(self_, "self"), opt_device(device_has, device_type, device_index))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_same_size(const IronMlTensor *self_, const IronMlTensor *other, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_same_size::call(tensor_ref(self_, "self"), tensor_ref(other, "other")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_same_size::call(tensor_ref(self_, "self"), tensor_ref(other, "other"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_set_to(const IronMlTensor *self_, const IronMlTensor *tensor, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_set_to::call(tensor_ref(self_, "self"), tensor_ref(tensor, "tensor")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_set_to::call(tensor_ref(self_, "self"), tensor_ref(tensor, "tensor"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_signed(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_signed::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_signed::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_is_vulkan_available(int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::is_vulkan_available::call() ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::is_vulkan_available::call()) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_isclose(const IronMlTensor *self_, const IronMlTensor *other, double rtol, double atol, int32_t equal_nan, IronMlTensor **out, char **message) {
@@ -789,30 +813,6 @@ IronMlStatus iron_ml_op_linalg_matrix_norm_str_ord_out(const IronMlTensor *self_
 
 IronMlStatus iron_ml_op_linalg_matrix_power(const IronMlTensor *self_, int64_t n, IronMlTensor **out, char **message) {
     return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_power::call(tensor_ref(self_, "self"), n)); });
-}
-
-IronMlStatus iron_ml_op_linalg_matrix_power_out(const IronMlTensor *self_, int64_t n, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_power_out::call(tensor_ref(self_, "self"), n, tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_linalg_matrix_rank(const IronMlTensor *self_, double tol, int32_t hermitian, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank::call(tensor_ref(self_, "self"), tol, (hermitian != 0))); });
-}
-
-IronMlStatus iron_ml_op_linalg_matrix_rank_atol_rtol_float(const IronMlTensor *self_, int32_t atol_has, double atol, int32_t rtol_has, double rtol, int32_t hermitian, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank_atol_rtol_float::call(tensor_ref(self_, "self"), opt_float(atol_has, atol), opt_float(rtol_has, rtol), (hermitian != 0))); });
-}
-
-IronMlStatus iron_ml_op_linalg_matrix_rank_atol_rtol_float_out(const IronMlTensor *self_, int32_t atol_has, double atol, int32_t rtol_has, double rtol, int32_t hermitian, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank_atol_rtol_float_out::call(tensor_ref(self_, "self"), opt_float(atol_has, atol), opt_float(rtol_has, rtol), (hermitian != 0), tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_linalg_matrix_rank_atol_rtol_tensor(const IronMlTensor *input, const IronMlTensor *atol, const IronMlTensor *rtol, int32_t hermitian, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank_atol_rtol_tensor::call(tensor_ref(input, "input"), opt_tensor(atol), opt_tensor(rtol), (hermitian != 0))); });
-}
-
-IronMlStatus iron_ml_op_linalg_matrix_rank_atol_rtol_tensor_out(const IronMlTensor *input, const IronMlTensor *atol, const IronMlTensor *rtol, int32_t hermitian, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank_atol_rtol_tensor_out::call(tensor_ref(input, "input"), opt_tensor(atol), opt_tensor(rtol), (hermitian != 0), tensor_ref(out_, "out"))); });
 }
 
 }  // extern "C"

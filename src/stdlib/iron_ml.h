@@ -34,6 +34,12 @@ typedef struct { bool v0; int64_t v1; Iron_String v2; } Iron_MlBoolResult;
 typedef struct { Iron_String v0; int64_t v1; Iron_String v2; } Iron_MlStringResult;
 typedef struct { int64_t v0; int64_t v1; double v2; int64_t v3; Iron_String v4; } Iron_MlScalarResult;
 typedef struct { int64_t v0; int64_t v1; bool v2; int64_t v3; Iron_String v4; } Iron_MlViewResult;
+/* ([Int] handles, [Int] sizes, [Float] floats, [Int] ints, Int code, String message):
+ * a tuple result mixing tensors, tensor lists and numbers (ml_ops.py). */
+typedef struct {
+    Iron_List_int64_t v0; Iron_List_int64_t v1; Iron_List_double v2; Iron_List_int64_t v3;
+    int64_t v4; Iron_String v5;
+} Iron_MlMixedResult;
 
 void                  Iron_mlnative_tensor_release(int64_t h);
 Iron_MlHandleResult   Iron_mlnative_from_floats(Iron_List_double values, Iron_List_int64_t sizes,

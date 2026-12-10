@@ -284,7 +284,7 @@ IronMlStatus iron_ml_op_all_out(const IronMlTensor *self_, int64_t dim, int32_t 
 }
 
 IronMlStatus iron_ml_op_allclose(const IronMlTensor *self_, const IronMlTensor *other, double rtol, double atol, int32_t equal_nan, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::allclose::call(tensor_ref(self_, "self"), tensor_ref(other, "other"), rtol, atol, (equal_nan != 0)) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::allclose::call(tensor_ref(self_, "self"), tensor_ref(other, "other"), rtol, atol, (equal_nan != 0))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_alpha_dropout(const IronMlTensor *input, double p, int32_t train, IronMlTensor **out, char **message) {

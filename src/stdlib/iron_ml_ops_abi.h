@@ -10,14 +10,18 @@
  * its typed C++ operator. Arguments follow the schema order. A tensor is
  * a handle (NULL for an absent optional one); a list is a pointer and a
  * length; an optional scalar is preceded by a has flag (0 = absent); a
- * Scalar is (kind, i, f) with kind IRON_ML_SCALAR_* or -1 for absent; a
- * device is (type, index). A tensor result is a new handle in *out; a
- * fixed tuple of n tensors fills out[0 .. n); a tensor list is an array
- * the bridge allocates (*out, *out_count), freed with
- * iron_ml_handles_free after its handles are taken. */
+ * Scalar is (kind, i, f) with kind IRON_ML_SCALAR_* or -1 for absent, and
+ * a Scalar list three parallel arrays of those and a length; a device is
+ * (type, index). A tensor result is a new handle in *out; a fixed tuple of
+ * n tensors fills out[0 .. n); a tensor list is an array the bridge
+ * allocates (*out, *out_count), freed with iron_ml_handles_free after its
+ * handles are taken. A tuple that mixes tensors, tensor lists and numbers
+ * returns all its tensors in such an array, element by element, and for
+ * each element k out_sizes[k] (the tensors it holds), out_floats[k] and
+ * out_ints[k] (its value when it is a number). A QScheme is its c10 code. */
 
-#define IRON_ML_OPS_COUNT 2240
-#define IRON_ML_OPS_DIGEST "8c97dc413e5f6a67"
+#define IRON_ML_OPS_COUNT 2250
+#define IRON_ML_OPS_DIGEST "9e06d923de88d3dd"
 
 /* aten::abs(Tensor self) -> Tensor */
 IRON_ML_API IronMlStatus iron_ml_op_abs(const IronMlTensor *self_, IronMlTensor **out, char **message);
@@ -1151,6 +1155,8 @@ IRON_ML_API IronMlStatus iron_ml_op_fbgemm_linear_fp16_weight_fp32_activation_ou
 IRON_ML_API IronMlStatus iron_ml_op_fbgemm_linear_int8_weight(const IronMlTensor *input, const IronMlTensor *weight, const IronMlTensor *packed, const IronMlTensor *col_offsets, int32_t weight_scale_kind, int64_t weight_scale_i, double weight_scale_f, int32_t weight_zero_point_kind, int64_t weight_zero_point_i, double weight_zero_point_f, const IronMlTensor *bias, IronMlTensor **out, char **message);
 /* aten::fbgemm_linear_int8_weight_fp32_activation(Tensor input, Tensor weight, Tensor packed, Tensor col_offsets, Scalar weight_scale, Scalar weight_zero_point, Tensor bias) -> Tensor */
 IRON_ML_API IronMlStatus iron_ml_op_fbgemm_linear_int8_weight_fp32_activation(const IronMlTensor *input, const IronMlTensor *weight, const IronMlTensor *packed, const IronMlTensor *col_offsets, int32_t weight_scale_kind, int64_t weight_scale_i, double weight_scale_f, int32_t weight_zero_point_kind, int64_t weight_zero_point_i, double weight_zero_point_f, const IronMlTensor *bias, IronMlTensor **out, char **message);
+/* aten::fbgemm_linear_quantize_weight(Tensor input) -> (Tensor, Tensor, float, int) */
+IRON_ML_API IronMlStatus iron_ml_op_fbgemm_linear_quantize_weight(const IronMlTensor *input, IronMlTensor ***out, int64_t *out_count, int64_t *out_sizes, double *out_floats, int64_t *out_ints, char **message);
 /* aten::fbgemm_pack_gemm_matrix_fp16(Tensor input) -> Tensor */
 IRON_ML_API IronMlStatus iron_ml_op_fbgemm_pack_gemm_matrix_fp16(const IronMlTensor *input, IronMlTensor **out, char **message);
 /* aten::fbgemm_pack_quantized_matrix(Tensor input) -> Tensor */
@@ -1451,6 +1457,10 @@ IRON_ML_API IronMlStatus iron_ml_op_gradient_array(const IronMlTensor *self_, co
 IRON_ML_API IronMlStatus iron_ml_op_gradient_scalararray(const IronMlTensor *self_, int32_t spacing_kind, int64_t spacing_i, double spacing_f, const int64_t *dim, int64_t dim_len, int64_t edge_order, IronMlTensor ***out, int64_t *out_count, char **message);
 /* aten::gradient.scalarint(Tensor self, *, Scalar? spacing=None, int? dim=None, int edge_order=1) -> Tensor[] */
 IRON_ML_API IronMlStatus iron_ml_op_gradient_scalarint(const IronMlTensor *self_, int32_t spacing_kind, int64_t spacing_i, double spacing_f, int32_t dim_has, int64_t dim, int64_t edge_order, IronMlTensor ***out, int64_t *out_count, char **message);
+/* aten::gradient.scalarrayarray(Tensor self, *, Scalar[] spacing, int[] dim, int edge_order=1) -> Tensor[] */
+IRON_ML_API IronMlStatus iron_ml_op_gradient_scalarrayarray(const IronMlTensor *self_, const int64_t *spacing_kind, const int64_t *spacing_i, const double *spacing_f, int64_t spacing_len, const int64_t *dim, int64_t dim_len, int64_t edge_order, IronMlTensor ***out, int64_t *out_count, char **message);
+/* aten::gradient.scalarrayint(Tensor self, *, Scalar[] spacing, int? dim=None, int edge_order=1) -> Tensor[] */
+IRON_ML_API IronMlStatus iron_ml_op_gradient_scalarrayint(const IronMlTensor *self_, const int64_t *spacing_kind, const int64_t *spacing_i, const double *spacing_f, int64_t spacing_len, int32_t dim_has, int64_t dim, int64_t edge_order, IronMlTensor ***out, int64_t *out_count, char **message);
 /* aten::gradient.tensorarray(Tensor self, *, Tensor[] spacing, int[] dim, int edge_order=1) -> Tensor[] */
 IRON_ML_API IronMlStatus iron_ml_op_gradient_tensorarray(const IronMlTensor *self_, IronMlTensor *const *spacing, int64_t spacing_len, const int64_t *dim, int64_t dim_len, int64_t edge_order, IronMlTensor ***out, int64_t *out_count, char **message);
 /* aten::gradient.tensorarrayint(Tensor self, *, Tensor[] spacing, int? dim=None, int edge_order=1) -> Tensor[] */
@@ -1603,6 +1613,12 @@ IRON_ML_API IronMlStatus iron_ml_op_histogram_bin_ct_out(const IronMlTensor *sel
 IRON_ML_API IronMlStatus iron_ml_op_histogram_bins_tensor(const IronMlTensor *self_, const IronMlTensor *bins, const IronMlTensor *weight, int32_t density, IronMlTensor **out, char **message);
 /* aten::histogram.bins_tensor_out(Tensor self, Tensor bins, *, Tensor? weight=None, bool density=False, Tensor(a!) hist, Tensor(b!) bin_edges) -> (Tensor(a!) hist, Tensor(b!) bin_edges) */
 IRON_ML_API IronMlStatus iron_ml_op_histogram_bins_tensor_out(const IronMlTensor *self_, const IronMlTensor *bins, const IronMlTensor *weight, int32_t density, const IronMlTensor *hist, const IronMlTensor *bin_edges, IronMlTensor **out, char **message);
+/* aten::histogramdd(Tensor self, int[] bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges) */
+IRON_ML_API IronMlStatus iron_ml_op_histogramdd(const IronMlTensor *self_, const int64_t *bins, int64_t bins_len, int32_t range_has, const double *range, int64_t range_len, const IronMlTensor *weight, int32_t density, IronMlTensor ***out, int64_t *out_count, int64_t *out_sizes, double *out_floats, int64_t *out_ints, char **message);
+/* aten::histogramdd.TensorList_bins(Tensor self, Tensor[] bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges) */
+IRON_ML_API IronMlStatus iron_ml_op_histogramdd_tensorlist_bins(const IronMlTensor *self_, IronMlTensor *const *bins, int64_t bins_len, int32_t range_has, const double *range, int64_t range_len, const IronMlTensor *weight, int32_t density, IronMlTensor ***out, int64_t *out_count, int64_t *out_sizes, double *out_floats, int64_t *out_ints, char **message);
+/* aten::histogramdd.int_bins(Tensor self, int bins, float[]? range=None, Tensor? weight=None, bool density=False) -> (Tensor hist, Tensor[] bin_edges) */
+IRON_ML_API IronMlStatus iron_ml_op_histogramdd_int_bins(const IronMlTensor *self_, int64_t bins, int32_t range_has, const double *range, int64_t range_len, const IronMlTensor *weight, int32_t density, IronMlTensor ***out, int64_t *out_count, int64_t *out_sizes, double *out_floats, int64_t *out_ints, char **message);
 /* aten::hsplit.array(Tensor(a -> *) self, int[] indices) -> Tensor(a)[] */
 IRON_ML_API IronMlStatus iron_ml_op_hsplit_array(const IronMlTensor *self_, const int64_t *indices, int64_t indices_len, IronMlTensor ***out, int64_t *out_count, char **message);
 /* aten::hsplit.int(Tensor(a -> *) self, int sections) -> Tensor(a)[] */
@@ -2251,6 +2267,8 @@ IRON_ML_API IronMlStatus iron_ml_op_lstm_data(const IronMlTensor *data, const Ir
 IRON_ML_API IronMlStatus iron_ml_op_lstm_input(const IronMlTensor *input, IronMlTensor *const *hx, int64_t hx_len, IronMlTensor *const *params, int64_t params_len, int32_t has_biases, int64_t num_layers, double dropout, int32_t train, int32_t bidirectional, int32_t batch_first, IronMlTensor **out, char **message);
 /* aten::lstm_cell(Tensor input, Tensor[] hx, Tensor w_ih, Tensor w_hh, Tensor? b_ih=None, Tensor? b_hh=None) -> (Tensor, Tensor) */
 IRON_ML_API IronMlStatus iron_ml_op_lstm_cell(const IronMlTensor *input, IronMlTensor *const *hx, int64_t hx_len, const IronMlTensor *w_ih, const IronMlTensor *w_hh, const IronMlTensor *b_ih, const IronMlTensor *b_hh, IronMlTensor **out, char **message);
+/* aten::lstm_mps_backward(Tensor? grad_y, Tensor? grad_hy, Tensor? grad_cy, Tensor z_state, Tensor cell_state_fwd, Tensor input, Tensor layersOutputs, Tensor[] hx, Tensor[] params, bool has_biases, int num_layers, float dropout, bool train, bool bidirectional, bool batch_first) -> (Tensor, Tensor[], Tensor[]) */
+IRON_ML_API IronMlStatus iron_ml_op_lstm_mps_backward(const IronMlTensor *grad_y, const IronMlTensor *grad_hy, const IronMlTensor *grad_cy, const IronMlTensor *z_state, const IronMlTensor *cell_state_fwd, const IronMlTensor *input, const IronMlTensor *layersOutputs, IronMlTensor *const *hx, int64_t hx_len, IronMlTensor *const *params, int64_t params_len, int32_t has_biases, int64_t num_layers, double dropout, int32_t train, int32_t bidirectional, int32_t batch_first, IronMlTensor ***out, int64_t *out_count, int64_t *out_sizes, double *out_floats, int64_t *out_ints, char **message);
 /* aten::lstm_mps_backward.out(Tensor? grad_y, Tensor? grad_hy, Tensor? grad_cy, Tensor z_state, Tensor cell_state_fwd, Tensor input, Tensor layersOutputs, Tensor[] hx, Tensor[] params, bool has_biases, int num_layers, float dropout, bool train, bool bidirectional, bool batch_first, *, Tensor(a!) out0, Tensor(b!)[] out1, Tensor(c!)[] out2) -> () */
 IRON_ML_API IronMlStatus iron_ml_op_lstm_mps_backward_out(const IronMlTensor *grad_y, const IronMlTensor *grad_hy, const IronMlTensor *grad_cy, const IronMlTensor *z_state, const IronMlTensor *cell_state_fwd, const IronMlTensor *input, const IronMlTensor *layersOutputs, IronMlTensor *const *hx, int64_t hx_len, IronMlTensor *const *params, int64_t params_len, int32_t has_biases, int64_t num_layers, double dropout, int32_t train, int32_t bidirectional, int32_t batch_first, const IronMlTensor *out0, IronMlTensor *const *out1, int64_t out1_len, IronMlTensor *const *out2, int64_t out2_len, char **message);
 /* aten::lt.Scalar(Tensor self, Scalar other) -> Tensor */
@@ -2445,6 +2463,8 @@ IRON_ML_API IronMlStatus iron_ml_op_miopen_depthwise_convolution_out(const IronM
 IRON_ML_API IronMlStatus iron_ml_op_miopen_rnn(const IronMlTensor *input, IronMlTensor *const *weight, int64_t weight_len, int64_t weight_stride0, const IronMlTensor *hx, const IronMlTensor *cx, int64_t mode, int64_t hidden_size, int64_t num_layers, int32_t batch_first, double dropout, int32_t train, int32_t bidirectional, const int64_t *batch_sizes, int64_t batch_sizes_len, const IronMlTensor *dropout_state, IronMlTensor **out, char **message);
 /* aten::miopen_rnn.out(Tensor input, Tensor[] weight, int weight_stride0, Tensor hx, Tensor? cx, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state, *, Tensor(a!) out0, Tensor(b!) out1, Tensor(c!) out2, Tensor(d!) out3, Tensor(e!) out4) -> (Tensor(a!), Tensor(b!), Tensor(c!), Tensor(d!), Tensor(e!)) */
 IRON_ML_API IronMlStatus iron_ml_op_miopen_rnn_out(const IronMlTensor *input, IronMlTensor *const *weight, int64_t weight_len, int64_t weight_stride0, const IronMlTensor *hx, const IronMlTensor *cx, int64_t mode, int64_t hidden_size, int64_t num_layers, int32_t batch_first, double dropout, int32_t train, int32_t bidirectional, const int64_t *batch_sizes, int64_t batch_sizes_len, const IronMlTensor *dropout_state, const IronMlTensor *out0, const IronMlTensor *out1, const IronMlTensor *out2, const IronMlTensor *out3, const IronMlTensor *out4, IronMlTensor **out, char **message);
+/* aten::miopen_rnn_backward(Tensor input, Tensor[] weight, int weight_stride0, Tensor weight_buf, Tensor hx, Tensor? cx, Tensor output, Tensor? grad_output, Tensor? grad_hy, Tensor? grad_cy, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state, Tensor reserve, bool[4] output_mask) -> (Tensor, Tensor, Tensor, Tensor[]) */
+IRON_ML_API IronMlStatus iron_ml_op_miopen_rnn_backward(const IronMlTensor *input, IronMlTensor *const *weight, int64_t weight_len, int64_t weight_stride0, const IronMlTensor *weight_buf, const IronMlTensor *hx, const IronMlTensor *cx, const IronMlTensor *output, const IronMlTensor *grad_output, const IronMlTensor *grad_hy, const IronMlTensor *grad_cy, int64_t mode, int64_t hidden_size, int64_t num_layers, int32_t batch_first, double dropout, int32_t train, int32_t bidirectional, const int64_t *batch_sizes, int64_t batch_sizes_len, const IronMlTensor *dropout_state, const IronMlTensor *reserve, const bool *output_mask, int64_t output_mask_len, IronMlTensor ***out, int64_t *out_count, int64_t *out_sizes, double *out_floats, int64_t *out_ints, char **message);
 /* aten::miopen_rnn_backward.out(Tensor input, Tensor[] weight, int weight_stride0, Tensor weight_buf, Tensor hx, Tensor? cx, Tensor output, Tensor? grad_output, Tensor? grad_hy, Tensor? grad_cy, int mode, int hidden_size, int num_layers, bool batch_first, float dropout, bool train, bool bidirectional, int[] batch_sizes, Tensor? dropout_state, Tensor reserve, bool[4] output_mask, *, Tensor(a!) out0, Tensor(b!) out1, Tensor(c!) out2, Tensor(d!)[] out3) -> () */
 IRON_ML_API IronMlStatus iron_ml_op_miopen_rnn_backward_out(const IronMlTensor *input, IronMlTensor *const *weight, int64_t weight_len, int64_t weight_stride0, const IronMlTensor *weight_buf, const IronMlTensor *hx, const IronMlTensor *cx, const IronMlTensor *output, const IronMlTensor *grad_output, const IronMlTensor *grad_hy, const IronMlTensor *grad_cy, int64_t mode, int64_t hidden_size, int64_t num_layers, int32_t batch_first, double dropout, int32_t train, int32_t bidirectional, const int64_t *batch_sizes, int64_t batch_sizes_len, const IronMlTensor *dropout_state, const IronMlTensor *reserve, const bool *output_mask, int64_t output_mask_len, const IronMlTensor *out0, const IronMlTensor *out1, const IronMlTensor *out2, IronMlTensor *const *out3, int64_t out3_len, char **message);
 /* aten::mish(Tensor self) -> Tensor */
@@ -2957,6 +2977,8 @@ IRON_ML_API IronMlStatus iron_ml_op_q_per_channel_zero_points_out(const IronMlTe
 IRON_ML_API IronMlStatus iron_ml_op_q_scale(const IronMlTensor *self_, double *out, char **message);
 /* aten::q_zero_point(Tensor self) -> int */
 IRON_ML_API IronMlStatus iron_ml_op_q_zero_point(const IronMlTensor *self_, int64_t *out, char **message);
+/* aten::qscheme(Tensor self) -> QScheme */
+IRON_ML_API IronMlStatus iron_ml_op_qscheme(const IronMlTensor *self_, int32_t *out, char **message);
 /* aten::quantile(Tensor self, Tensor q, int? dim=None, bool keepdim=False, *, str interpolation='linear') -> Tensor */
 IRON_ML_API IronMlStatus iron_ml_op_quantile(const IronMlTensor *self_, const IronMlTensor *q, int32_t dim_has, int64_t dim, int32_t keepdim, const char *interpolation, int64_t interpolation_len, IronMlTensor **out, char **message);
 /* aten::quantile.out(Tensor self, Tensor q, int? dim=None, bool keepdim=False, *, str interpolation='linear', Tensor(a!) out) -> Tensor(a!) */
@@ -4091,6 +4113,8 @@ IRON_ML_API IronMlStatus iron_ml_op_swapdims_(const IronMlTensor *self_, int64_t
 IRON_ML_API IronMlStatus iron_ml_op_sym_constrain_range(int32_t size_kind, int64_t size_i, double size_f, int32_t min_has, int64_t min, int32_t max_has, int64_t max, char **message);
 /* aten::sym_constrain_range_for_size(Scalar size, *, int? min=None, int? max=None) -> () */
 IRON_ML_API IronMlStatus iron_ml_op_sym_constrain_range_for_size(int32_t size_kind, int64_t size_i, double size_f, int32_t min_has, int64_t min, int32_t max_has, int64_t max, char **message);
+/* aten::sym_is_contiguous(Tensor self, MemoryFormat memory_format=contiguous_format) -> SymBool */
+IRON_ML_API IronMlStatus iron_ml_op_sym_is_contiguous(const IronMlTensor *self_, int32_t memory_format, int32_t *out, char **message);
 /* aten::sym_numel(Tensor self) -> SymInt */
 IRON_ML_API IronMlStatus iron_ml_op_sym_numel(const IronMlTensor *self_, int64_t *out, char **message);
 /* aten::sym_size.int(Tensor self, int dim) -> SymInt */

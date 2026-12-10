@@ -56,7 +56,7 @@ IronMlStatus iron_ml_op_cudnn_grid_sampler_backward_out(const IronMlTensor *self
 }
 
 IronMlStatus iron_ml_op_cudnn_is_acceptable(const IronMlTensor *self_, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::cudnn_is_acceptable::call(tensor_ref(self_, "self")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::cudnn_is_acceptable::call(tensor_ref(self_, "self"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_cummax(const IronMlTensor *self_, int64_t dim, IronMlTensor **out, char **message) {
@@ -500,7 +500,7 @@ IronMlStatus iron_ml_op_eq_tensor_(const IronMlTensor *self_, const IronMlTensor
 }
 
 IronMlStatus iron_ml_op_equal(const IronMlTensor *self_, const IronMlTensor *other, int32_t *out, char **message) {
-    return produce_value(out, message, [&] { return int32_t(at::_ops::equal::call(tensor_ref(self_, "self"), tensor_ref(other, "other")) ? 1 : 0); });
+    return produce_value(out, message, [&] { return int32_t(bool_value(at::_ops::equal::call(tensor_ref(self_, "self"), tensor_ref(other, "other"))) ? 1 : 0); });
 }
 
 IronMlStatus iron_ml_op_erf(const IronMlTensor *self_, IronMlTensor **out, char **message) {
@@ -679,6 +679,11 @@ IronMlStatus iron_ml_op_fbgemm_linear_int8_weight_fp32_activation(const IronMlTe
     return produce(out, message, [&] { return at::Tensor(at::_ops::fbgemm_linear_int8_weight_fp32_activation::call(tensor_ref(input, "input"), tensor_ref(weight, "weight"), tensor_ref(packed, "packed"), tensor_ref(col_offsets, "col_offsets"), scalar_arg(weight_scale_kind, weight_scale_i, weight_scale_f), scalar_arg(weight_zero_point_kind, weight_zero_point_i, weight_zero_point_f), tensor_ref(bias, "bias"))); });
 }
 
+IronMlStatus iron_ml_op_fbgemm_linear_quantize_weight(const IronMlTensor *input, IronMlTensor ***out, int64_t *out_count, int64_t *out_sizes, double *out_floats, int64_t *out_ints, char **message) {
+    return produce_mixed(out, out_count, out_sizes, out_floats, out_ints, message,
+                         [&] { return at::_ops::fbgemm_linear_quantize_weight::call(tensor_ref(input, "input")); });
+}
+
 IronMlStatus iron_ml_op_fbgemm_pack_gemm_matrix_fp16(const IronMlTensor *input, IronMlTensor **out, char **message) {
     return produce(out, message, [&] { return at::Tensor(at::_ops::fbgemm_pack_gemm_matrix_fp16::call(tensor_ref(input, "input"))); });
 }
@@ -809,10 +814,6 @@ IronMlStatus iron_ml_op_fft_ihfft2(const IronMlTensor *self_, int32_t s_has, con
 
 IronMlStatus iron_ml_op_fft_ihfft2_out(const IronMlTensor *self_, int32_t s_has, const int64_t *s, int64_t s_len, const int64_t *dim, int64_t dim_len, int32_t norm_has, const char *norm, int64_t norm_len, const IronMlTensor *out_, IronMlTensor **out, char **message) {
     return produce(out, message, [&] { return at::Tensor(at::_ops::fft_ihfft2_out::call(tensor_ref(self_, "self"), opt_symint_list(s_has, s, s_len), int_list(dim, dim_len), opt_string(norm_has, norm, norm_len), tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_fft_ihfftn(const IronMlTensor *self_, int32_t s_has, const int64_t *s, int64_t s_len, int32_t dim_has, const int64_t *dim, int64_t dim_len, int32_t norm_has, const char *norm, int64_t norm_len, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::fft_ihfftn::call(tensor_ref(self_, "self"), opt_symint_list(s_has, s, s_len), opt_int_list(dim_has, dim, dim_len), opt_string(norm_has, norm, norm_len))); });
 }
 
 }  // extern "C"

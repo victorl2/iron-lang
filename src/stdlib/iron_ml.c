@@ -88,6 +88,33 @@ static Iron_MlScalarResult scalar_result(IronMlStatus st, IronMlScalar v, char *
     return r;
 }
 
+/* A mixed tuple result: n handles (the list's afterwards) and k elements'
+ * sizes and number values. */
+static Iron_MlMixedResult mixed_result(IronMlStatus st, IronMlTensor *const *t, int64_t n,
+                                       const int64_t *sizes, const double *floats,
+                                       const int64_t *ints, int64_t k, char *message) {
+    Iron_MlMixedResult r;
+    r.v0 = Iron_List_int64_t_create_with_capacity(n > 0 ? n : 1);
+    if (st == IRON_ML_OK) {
+        for (int64_t i = 0; i < n; i++) r.v0.items[i] = HANDLE(t[i]);
+        r.v0.count = n;
+    }
+    r.v1 = Iron_List_int64_t_create_with_capacity(k);
+    r.v2 = Iron_List_double_create_with_capacity(k);
+    r.v3 = Iron_List_int64_t_create_with_capacity(k);
+    if (st == IRON_ML_OK) {
+        for (int64_t i = 0; i < k; i++) {
+            r.v1.items[i] = sizes[i];
+            r.v2.items[i] = floats[i];
+            r.v3.items[i] = ints[i];
+        }
+        r.v1.count = r.v2.count = r.v3.count = k;
+    }
+    r.v4 = st;
+    r.v5 = take_message(message);
+    return r;
+}
+
 /* A bridge of another ABI version, or one built from another generated
  * operator table: every value it returns may be misread, so nothing is
  * made with it. Checked before the first tensor or generator; every other

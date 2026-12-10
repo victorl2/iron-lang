@@ -3989,6 +3989,17 @@ Iron_MlHandleResult Iron_mlnative_op_fbgemm_linear_int8_weight_fp32_activation(i
     return handle_result(st, t, message);
 }
 
+Iron_MlMixedResult Iron_mlnative_op_fbgemm_linear_quantize_weight(int64_t input) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0, sizes[4] = {0}, ints[4] = {0};
+    double floats[4] = {0};
+    IronMlStatus st = iron_ml_op_fbgemm_linear_quantize_weight(AS_TENSOR(input), &t, &n, sizes, floats, ints, &message);
+    Iron_MlMixedResult r = mixed_result(st, t, n, sizes, floats, ints, 4, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
 Iron_MlHandleResult Iron_mlnative_op_fbgemm_pack_gemm_matrix_fp16(int64_t input) {
     char *message = NULL;
     IronMlTensor *t = NULL;
@@ -5048,6 +5059,26 @@ Iron_MlHandlesResult Iron_mlnative_op_gradient_scalarint(int64_t self_, int64_t 
     return r;
 }
 
+Iron_MlHandlesResult Iron_mlnative_op_gradient_scalarrayarray(int64_t self_, Iron_List_int64_t spacing_kind, Iron_List_int64_t spacing_i, Iron_List_double spacing_f, Iron_List_int64_t dim, int64_t edge_order) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_gradient_scalarrayarray(AS_TENSOR(self_), spacing_kind.items, spacing_i.items, spacing_f.items, spacing_kind.count, dim.items, dim.count, edge_order, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_op_gradient_scalarrayint(int64_t self_, Iron_List_int64_t spacing_kind, Iron_List_int64_t spacing_i, Iron_List_double spacing_f, bool dim_has, int64_t dim, int64_t edge_order) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_op_gradient_scalarrayint(AS_TENSOR(self_), spacing_kind.items, spacing_i.items, spacing_f.items, spacing_kind.count, dim_has, dim, edge_order, &t, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, t, n, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
 Iron_MlHandlesResult Iron_mlnative_op_gradient_tensorarray(int64_t self_, Iron_List_int64_t spacing, Iron_List_int64_t dim, int64_t edge_order) {
     char *message = NULL;
     IronMlTensor **t = NULL;
@@ -5584,6 +5615,39 @@ Iron_MlHandlesResult Iron_mlnative_op_histogram_bins_tensor_out(int64_t self_, i
     IronMlTensor *t[2] = {0};
     IronMlStatus st = iron_ml_op_histogram_bins_tensor_out(AS_TENSOR(self_), AS_TENSOR(bins), AS_TENSOR(weight), density, AS_TENSOR(hist), AS_TENSOR(bin_edges), t, &message);
     return handles_result(st, t, 2, message);
+}
+
+Iron_MlMixedResult Iron_mlnative_op_histogramdd(int64_t self_, Iron_List_int64_t bins, bool range_has, Iron_List_double range, int64_t weight, bool density) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0, sizes[2] = {0}, ints[2] = {0};
+    double floats[2] = {0};
+    IronMlStatus st = iron_ml_op_histogramdd(AS_TENSOR(self_), bins.items, bins.count, range_has, range.items, range.count, AS_TENSOR(weight), density, &t, &n, sizes, floats, ints, &message);
+    Iron_MlMixedResult r = mixed_result(st, t, n, sizes, floats, ints, 2, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlMixedResult Iron_mlnative_op_histogramdd_tensorlist_bins(int64_t self_, Iron_List_int64_t bins, bool range_has, Iron_List_double range, int64_t weight, bool density) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0, sizes[2] = {0}, ints[2] = {0};
+    double floats[2] = {0};
+    IronMlStatus st = iron_ml_op_histogramdd_tensorlist_bins(AS_TENSOR(self_), (IronMlTensor *const *)bins.items, bins.count, range_has, range.items, range.count, AS_TENSOR(weight), density, &t, &n, sizes, floats, ints, &message);
+    Iron_MlMixedResult r = mixed_result(st, t, n, sizes, floats, ints, 2, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
+Iron_MlMixedResult Iron_mlnative_op_histogramdd_int_bins(int64_t self_, int64_t bins, bool range_has, Iron_List_double range, int64_t weight, bool density) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0, sizes[2] = {0}, ints[2] = {0};
+    double floats[2] = {0};
+    IronMlStatus st = iron_ml_op_histogramdd_int_bins(AS_TENSOR(self_), bins, range_has, range.items, range.count, AS_TENSOR(weight), density, &t, &n, sizes, floats, ints, &message);
+    Iron_MlMixedResult r = mixed_result(st, t, n, sizes, floats, ints, 2, message);
+    iron_ml_handles_free(t);
+    return r;
 }
 
 Iron_MlHandlesResult Iron_mlnative_op_hsplit_array(int64_t self_, Iron_List_int64_t indices) {
@@ -7860,6 +7924,17 @@ Iron_MlHandlesResult Iron_mlnative_op_lstm_cell(int64_t input, Iron_List_int64_t
     return handles_result(st, t, 2, message);
 }
 
+Iron_MlMixedResult Iron_mlnative_op_lstm_mps_backward(int64_t grad_y, int64_t grad_hy, int64_t grad_cy, int64_t z_state, int64_t cell_state_fwd, int64_t input, int64_t layersOutputs, Iron_List_int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional, bool batch_first) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0, sizes[3] = {0}, ints[3] = {0};
+    double floats[3] = {0};
+    IronMlStatus st = iron_ml_op_lstm_mps_backward(AS_TENSOR(grad_y), AS_TENSOR(grad_hy), AS_TENSOR(grad_cy), AS_TENSOR(z_state), AS_TENSOR(cell_state_fwd), AS_TENSOR(input), AS_TENSOR(layersOutputs), (IronMlTensor *const *)hx.items, hx.count, (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, batch_first, &t, &n, sizes, floats, ints, &message);
+    Iron_MlMixedResult r = mixed_result(st, t, n, sizes, floats, ints, 3, message);
+    iron_ml_handles_free(t);
+    return r;
+}
+
 Iron_MlStatusResult Iron_mlnative_op_lstm_mps_backward_out(int64_t grad_y, int64_t grad_hy, int64_t grad_cy, int64_t z_state, int64_t cell_state_fwd, int64_t input, int64_t layersOutputs, Iron_List_int64_t hx, Iron_List_int64_t params, bool has_biases, int64_t num_layers, double dropout, bool train, bool bidirectional, bool batch_first, int64_t out0, Iron_List_int64_t out1, Iron_List_int64_t out2) {
     char *message = NULL;
     IronMlStatus st = iron_ml_op_lstm_mps_backward_out(AS_TENSOR(grad_y), AS_TENSOR(grad_hy), AS_TENSOR(grad_cy), AS_TENSOR(z_state), AS_TENSOR(cell_state_fwd), AS_TENSOR(input), AS_TENSOR(layersOutputs), (IronMlTensor *const *)hx.items, hx.count, (IronMlTensor *const *)params.items, params.count, has_biases, num_layers, dropout, train, bidirectional, batch_first, AS_TENSOR(out0), (IronMlTensor *const *)out1.items, out1.count, (IronMlTensor *const *)out2.items, out2.count, &message);
@@ -8542,6 +8617,17 @@ Iron_MlHandlesResult Iron_mlnative_op_miopen_rnn_out(int64_t input, Iron_List_in
     IronMlTensor *t[5] = {0};
     IronMlStatus st = iron_ml_op_miopen_rnn_out(AS_TENSOR(input), (IronMlTensor *const *)weight.items, weight.count, weight_stride0, AS_TENSOR(hx), AS_TENSOR(cx), mode, hidden_size, num_layers, batch_first, dropout, train, bidirectional, batch_sizes.items, batch_sizes.count, AS_TENSOR(dropout_state), AS_TENSOR(out0), AS_TENSOR(out1), AS_TENSOR(out2), AS_TENSOR(out3), AS_TENSOR(out4), t, &message);
     return handles_result(st, t, 5, message);
+}
+
+Iron_MlMixedResult Iron_mlnative_op_miopen_rnn_backward(int64_t input, Iron_List_int64_t weight, int64_t weight_stride0, int64_t weight_buf, int64_t hx, int64_t cx, int64_t output, int64_t grad_output, int64_t grad_hy, int64_t grad_cy, int64_t mode, int64_t hidden_size, int64_t num_layers, bool batch_first, double dropout, bool train, bool bidirectional, Iron_List_int64_t batch_sizes, int64_t dropout_state, int64_t reserve, Iron_List_bool output_mask) {
+    char *message = NULL;
+    IronMlTensor **t = NULL;
+    int64_t n = 0, sizes[4] = {0}, ints[4] = {0};
+    double floats[4] = {0};
+    IronMlStatus st = iron_ml_op_miopen_rnn_backward(AS_TENSOR(input), (IronMlTensor *const *)weight.items, weight.count, weight_stride0, AS_TENSOR(weight_buf), AS_TENSOR(hx), AS_TENSOR(cx), AS_TENSOR(output), AS_TENSOR(grad_output), AS_TENSOR(grad_hy), AS_TENSOR(grad_cy), mode, hidden_size, num_layers, batch_first, dropout, train, bidirectional, batch_sizes.items, batch_sizes.count, AS_TENSOR(dropout_state), AS_TENSOR(reserve), output_mask.items, output_mask.count, &t, &n, sizes, floats, ints, &message);
+    Iron_MlMixedResult r = mixed_result(st, t, n, sizes, floats, ints, 4, message);
+    iron_ml_handles_free(t);
+    return r;
 }
 
 Iron_MlStatusResult Iron_mlnative_op_miopen_rnn_backward_out(int64_t input, Iron_List_int64_t weight, int64_t weight_stride0, int64_t weight_buf, int64_t hx, int64_t cx, int64_t output, int64_t grad_output, int64_t grad_hy, int64_t grad_cy, int64_t mode, int64_t hidden_size, int64_t num_layers, bool batch_first, double dropout, bool train, bool bidirectional, Iron_List_int64_t batch_sizes, int64_t dropout_state, int64_t reserve, Iron_List_bool output_mask, int64_t out0, int64_t out1, int64_t out2, Iron_List_int64_t out3) {
@@ -10335,6 +10421,13 @@ Iron_MlHandleResult Iron_mlnative_op_q_zero_point(int64_t self_) {
     char *message = NULL;
     int64_t v = 0;
     IronMlStatus st = iron_ml_op_q_zero_point(AS_TENSOR(self_), &v, &message);
+    return int_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_op_qscheme(int64_t self_) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_qscheme(AS_TENSOR(self_), &v, &message);
     return int_result(st, v, message);
 }
 
@@ -14316,6 +14409,13 @@ Iron_MlStatusResult Iron_mlnative_op_sym_constrain_range_for_size(int64_t size_k
     char *message = NULL;
     IronMlStatus st = iron_ml_op_sym_constrain_range_for_size((int32_t)size_kind, size_i, size_f, min_has, min, max_has, max, &message);
     return status_result(st, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_op_sym_is_contiguous(int64_t self_, int64_t memory_format) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_op_sym_is_contiguous(AS_TENSOR(self_), (int32_t)memory_format, &v, &message);
+    return bool_result(st, v, message);
 }
 
 Iron_MlHandleResult Iron_mlnative_op_sym_numel(int64_t self_) {

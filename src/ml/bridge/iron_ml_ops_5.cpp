@@ -15,6 +15,30 @@ using namespace iron_ml;
 
 extern "C" {
 
+IronMlStatus iron_ml_op_linalg_matrix_power_out(const IronMlTensor *self_, int64_t n, const IronMlTensor *out_, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_power_out::call(tensor_ref(self_, "self"), n, tensor_ref(out_, "out"))); });
+}
+
+IronMlStatus iron_ml_op_linalg_matrix_rank(const IronMlTensor *self_, double tol, int32_t hermitian, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank::call(tensor_ref(self_, "self"), tol, (hermitian != 0))); });
+}
+
+IronMlStatus iron_ml_op_linalg_matrix_rank_atol_rtol_float(const IronMlTensor *self_, int32_t atol_has, double atol, int32_t rtol_has, double rtol, int32_t hermitian, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank_atol_rtol_float::call(tensor_ref(self_, "self"), opt_float(atol_has, atol), opt_float(rtol_has, rtol), (hermitian != 0))); });
+}
+
+IronMlStatus iron_ml_op_linalg_matrix_rank_atol_rtol_float_out(const IronMlTensor *self_, int32_t atol_has, double atol, int32_t rtol_has, double rtol, int32_t hermitian, const IronMlTensor *out_, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank_atol_rtol_float_out::call(tensor_ref(self_, "self"), opt_float(atol_has, atol), opt_float(rtol_has, rtol), (hermitian != 0), tensor_ref(out_, "out"))); });
+}
+
+IronMlStatus iron_ml_op_linalg_matrix_rank_atol_rtol_tensor(const IronMlTensor *input, const IronMlTensor *atol, const IronMlTensor *rtol, int32_t hermitian, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank_atol_rtol_tensor::call(tensor_ref(input, "input"), opt_tensor(atol), opt_tensor(rtol), (hermitian != 0))); });
+}
+
+IronMlStatus iron_ml_op_linalg_matrix_rank_atol_rtol_tensor_out(const IronMlTensor *input, const IronMlTensor *atol, const IronMlTensor *rtol, int32_t hermitian, const IronMlTensor *out_, IronMlTensor **out, char **message) {
+    return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank_atol_rtol_tensor_out::call(tensor_ref(input, "input"), opt_tensor(atol), opt_tensor(rtol), (hermitian != 0), tensor_ref(out_, "out"))); });
+}
+
 IronMlStatus iron_ml_op_linalg_matrix_rank_out(const IronMlTensor *self_, double tol, int32_t hermitian, const IronMlTensor *out_, IronMlTensor **out, char **message) {
     return produce(out, message, [&] { return at::Tensor(at::_ops::linalg_matrix_rank_out::call(tensor_ref(self_, "self"), tol, (hermitian != 0), tensor_ref(out_, "out"))); });
 }
@@ -479,6 +503,11 @@ IronMlStatus iron_ml_op_lstm_cell(const IronMlTensor *input, IronMlTensor *const
     return produce_tuple<2>(out, message, [&] { return at::_ops::lstm_cell::call(tensor_ref(input, "input"), tensor_list(hx, hx_len), tensor_ref(w_ih, "w_ih"), tensor_ref(w_hh, "w_hh"), opt_tensor(b_ih), opt_tensor(b_hh)); });
 }
 
+IronMlStatus iron_ml_op_lstm_mps_backward(const IronMlTensor *grad_y, const IronMlTensor *grad_hy, const IronMlTensor *grad_cy, const IronMlTensor *z_state, const IronMlTensor *cell_state_fwd, const IronMlTensor *input, const IronMlTensor *layersOutputs, IronMlTensor *const *hx, int64_t hx_len, IronMlTensor *const *params, int64_t params_len, int32_t has_biases, int64_t num_layers, double dropout, int32_t train, int32_t bidirectional, int32_t batch_first, IronMlTensor ***out, int64_t *out_count, int64_t *out_sizes, double *out_floats, int64_t *out_ints, char **message) {
+    return produce_mixed(out, out_count, out_sizes, out_floats, out_ints, message,
+                         [&] { return at::_ops::lstm_mps_backward::call(opt_tensor(grad_y), opt_tensor(grad_hy), opt_tensor(grad_cy), tensor_ref(z_state, "z_state"), tensor_ref(cell_state_fwd, "cell_state_fwd"), tensor_ref(input, "input"), tensor_ref(layersOutputs, "layersOutputs"), tensor_list(hx, hx_len), tensor_list(params, params_len), (has_biases != 0), num_layers, dropout, (train != 0), (bidirectional != 0), (batch_first != 0)); });
+}
+
 IronMlStatus iron_ml_op_lstm_mps_backward_out(const IronMlTensor *grad_y, const IronMlTensor *grad_hy, const IronMlTensor *grad_cy, const IronMlTensor *z_state, const IronMlTensor *cell_state_fwd, const IronMlTensor *input, const IronMlTensor *layersOutputs, IronMlTensor *const *hx, int64_t hx_len, IronMlTensor *const *params, int64_t params_len, int32_t has_biases, int64_t num_layers, double dropout, int32_t train, int32_t bidirectional, int32_t batch_first, const IronMlTensor *out0, IronMlTensor *const *out1, int64_t out1_len, IronMlTensor *const *out2, int64_t out2_len, char **message) {
     return checked(message, [&] { at::_ops::lstm_mps_backward_out::call(opt_tensor(grad_y), opt_tensor(grad_hy), opt_tensor(grad_cy), tensor_ref(z_state, "z_state"), tensor_ref(cell_state_fwd, "cell_state_fwd"), tensor_ref(input, "input"), tensor_ref(layersOutputs, "layersOutputs"), tensor_list(hx, hx_len), tensor_list(params, params_len), (has_biases != 0), num_layers, dropout, (train != 0), (bidirectional != 0), (batch_first != 0), tensor_ref(out0, "out0"), tensor_list(out1, out1_len), tensor_list(out2, out2_len)); });
 }
@@ -785,34 +814,6 @@ IronMlStatus iron_ml_op_min_other(const IronMlTensor *self_, const IronMlTensor 
 
 IronMlStatus iron_ml_op_min_out(const IronMlTensor *self_, const IronMlTensor *other, const IronMlTensor *out_, IronMlTensor **out, char **message) {
     return produce(out, message, [&] { return at::Tensor(at::_ops::min_out::call(tensor_ref(self_, "self"), tensor_ref(other, "other"), tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_min_unary_out(const IronMlTensor *self_, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::min_unary_out::call(tensor_ref(self_, "self"), tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_minimum(const IronMlTensor *self_, const IronMlTensor *other, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::minimum::call(tensor_ref(self_, "self"), tensor_ref(other, "other"))); });
-}
-
-IronMlStatus iron_ml_op_minimum_out(const IronMlTensor *self_, const IronMlTensor *other, const IronMlTensor *out_, IronMlTensor **out, char **message) {
-    return produce(out, message, [&] { return at::Tensor(at::_ops::minimum_out::call(tensor_ref(self_, "self"), tensor_ref(other, "other"), tensor_ref(out_, "out"))); });
-}
-
-IronMlStatus iron_ml_op_miopen_batch_norm(const IronMlTensor *input, const IronMlTensor *weight, const IronMlTensor *bias, const IronMlTensor *running_mean, const IronMlTensor *running_var, int32_t training, double exponential_average_factor, double epsilon, IronMlTensor **out, char **message) {
-    return produce_tuple<3>(out, message, [&] { return at::_ops::miopen_batch_norm::call(tensor_ref(input, "input"), tensor_ref(weight, "weight"), opt_tensor(bias), opt_tensor(running_mean), opt_tensor(running_var), (training != 0), exponential_average_factor, epsilon); });
-}
-
-IronMlStatus iron_ml_op_miopen_batch_norm_out(const IronMlTensor *input, const IronMlTensor *weight, const IronMlTensor *bias, const IronMlTensor *running_mean, const IronMlTensor *running_var, int32_t training, double exponential_average_factor, double epsilon, const IronMlTensor *out0, const IronMlTensor *out1, const IronMlTensor *out2, IronMlTensor **out, char **message) {
-    return produce_tuple<3>(out, message, [&] { return at::_ops::miopen_batch_norm_out::call(tensor_ref(input, "input"), tensor_ref(weight, "weight"), opt_tensor(bias), opt_tensor(running_mean), opt_tensor(running_var), (training != 0), exponential_average_factor, epsilon, tensor_ref(out0, "out0"), tensor_ref(out1, "out1"), tensor_ref(out2, "out2")); });
-}
-
-IronMlStatus iron_ml_op_miopen_batch_norm_backward(const IronMlTensor *input, const IronMlTensor *grad_output, const IronMlTensor *weight, const IronMlTensor *running_mean, const IronMlTensor *running_var, const IronMlTensor *save_mean, const IronMlTensor *save_var, double epsilon, IronMlTensor **out, char **message) {
-    return produce_tuple<3>(out, message, [&] { return at::_ops::miopen_batch_norm_backward::call(tensor_ref(input, "input"), tensor_ref(grad_output, "grad_output"), tensor_ref(weight, "weight"), opt_tensor(running_mean), opt_tensor(running_var), opt_tensor(save_mean), opt_tensor(save_var), epsilon); });
-}
-
-IronMlStatus iron_ml_op_miopen_batch_norm_backward_out(const IronMlTensor *input, const IronMlTensor *grad_output, const IronMlTensor *weight, const IronMlTensor *running_mean, const IronMlTensor *running_var, const IronMlTensor *save_mean, const IronMlTensor *save_var, double epsilon, const IronMlTensor *out0, const IronMlTensor *out1, const IronMlTensor *out2, IronMlTensor **out, char **message) {
-    return produce_tuple<3>(out, message, [&] { return at::_ops::miopen_batch_norm_backward_out::call(tensor_ref(input, "input"), tensor_ref(grad_output, "grad_output"), tensor_ref(weight, "weight"), opt_tensor(running_mean), opt_tensor(running_var), opt_tensor(save_mean), opt_tensor(save_var), epsilon, tensor_ref(out0, "out0"), tensor_ref(out1, "out1"), tensor_ref(out2, "out2")); });
 }
 
 }  // extern "C"

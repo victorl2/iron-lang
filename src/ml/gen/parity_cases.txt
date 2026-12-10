@@ -146,6 +146,21 @@ linalg_inv_error | linalg_inv | A=f64[2,3]
 # argument.
 # Operators whose result is not determined by their inputs are skipped:
 # uninitialized memory (empty*) and seeds read from the device.
+# Hand-written adapters (#1100): Scalar[] arguments, tuples that mix
+# tensors with tensor lists or numbers, SymBool and QScheme results.
+gradient_scalars | gradient.scalarrayarray | self=f64[4,5] spacing=[float:0.5,int:2] dim=[0,1]
+gradient_scalars_edge | gradient.scalarrayint | self=f64[6] spacing=[float:0.25] edge_order=2
+gradient_scalars_error | gradient.scalarrayarray | self=f64[4,5] spacing=[float:0.5] dim=[0,1]
+histogramdd_int_bins | histogramdd.int_bins | self=u64[10,2] bins=3
+histogramdd_bins_range | histogramdd | self=u64[10,2] bins=[2,3] range=[0.0,1.0,0.0,1.0] density=true
+histogramdd_weight | histogramdd | self=u64[8,3] bins=[2,2,2] weight=p64[8]
+histogramdd_tensor_bins_error | histogramdd.TensorList_bins | self=f64[10,2] bins=[x64[3],x64[4]]
+sym_is_contiguous | sym_is_contiguous | self=f64[2,3]
+sym_is_contiguous_strided | sym_is_contiguous | self=f64[3,2].t
+sym_is_contiguous_channels_last | sym_is_contiguous | self=f64[2,3,4,5] memory_format=ChannelsLast
+lstm_mps_backward_error | lstm_mps_backward | grad_y=null grad_hy=null grad_cy=null z_state=f64[2] cell_state_fwd=f64[2] input=f64[2] layersOutputs=f64[2] hx=[f64[2]] params=[f64[2]] has_biases=false num_layers=1 dropout=0.0 train=false bidirectional=false batch_first=false
+miopen_rnn_backward_error | miopen_rnn_backward | input=f64[2] weight=[f64[2]] weight_stride0=1 weight_buf=f64[2] hx=f64[2] cx=null output=f64[2] grad_output=null grad_hy=null grad_cy=null mode=1 hidden_size=2 num_layers=1 batch_first=false dropout=0.0 train=false bidirectional=false batch_sizes=[1] dropout_state=null reserve=f64[2] output_mask=[true,true,true,true]
+
 auto
 auto-skip empty* new_empty* empty_like* empty_strided* new_empty_strided*
 # Crash the process on CUDA in LibTorch 2.15 itself (the native side too):
