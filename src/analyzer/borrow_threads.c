@@ -407,6 +407,9 @@ typedef struct Window {
 
 typedef struct {
     bool active;
+    /* The spawn ran again while its earlier task might still run: that
+     * task has no handle left, and no later `await` ends it (#1198). */
+    bool lost;
     unsigned access;
     int captured;    /* object held at spawn, -1 when uncertain */
     unsigned char holders[];
@@ -424,6 +427,7 @@ static void window_init(Iron_Flow *f, void *state) {
     Window *w = iron_flow_ctx(f);
     WindowState *s = state;
     s->active = w->active_on_entry;
+    s->lost = false;
     s->captured = -1;
     s->access = 0;
     iron_rc_init(w->rc, s->holders);
@@ -445,8 +449,9 @@ static bool window_join(Iron_Flow *f, void *dst, const void *src) {
     /* The original window follows any possible overlap. Across bindings
      * require the same outstanding capture on both incoming paths. */
     int captured = d->active && s->active && d->captured == s->captured ? d->captured : -1;
-    changed |= (!d->active && s->active) || d->captured != captured;
+    changed |= (!d->active && s->active) || d->captured != captured || (!d->lost && s->lost);
     d->active |= s->active;
+    d->lost |= s->lost;
     d->captured = captured;
     return changed;
 }
@@ -528,6 +533,7 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
         iron_rc_bind(w->rc, s->holders, iron_flow_ident_binding(a->target).decl, a->value);
     }
     if (n == w->start) {
+        if (s->active) s->lost = true;
         s->active = true;
         if (w->rc) s->captured = iron_rc_identity(w->rc, s->holders, w->sym->decl_node);
         return;
@@ -535,8 +541,8 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     if (!s->active) return;
     if (n->kind == IRON_NODE_AWAIT && w->start && w->start->kind == IRON_NODE_SPAWN) {
         Iron_FlowBinding b = iron_flow_ident_binding(((Iron_AwaitExpr *)n)->handle);
-        if (b.decl == w->start || (b.decl && b.decl->kind == IRON_NODE_VAL_DECL &&
-            ((const Iron_ValDecl *)b.decl)->init == w->start)) s->active = false;
+        if ((b.decl == w->start || (b.decl && b.decl->kind == IRON_NODE_VAL_DECL &&
+            ((const Iron_ValDecl *)b.decl)->init == w->start)) && !s->lost) s->active = false;
     }
     if (!iron_flow_final(f) || !w->sym || w->found) return;
     if (!w->writes_only && n->kind == IRON_NODE_IDENT &&
@@ -562,7 +568,7 @@ static void window_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const 
     WindowState *s = state;
     iron_rc_bind(w->rc, s->holders, b.decl, init ? init : b.decl);
     /* A new cell on the next iteration belongs to another worker. */
-    if (w->start && w->sym && b.decl == w->sym->decl_node) s->active = false;
+    if (w->start && w->sym && b.decl == w->sym->decl_node) s->active = s->lost = false;
 }
 
 static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Node *n,

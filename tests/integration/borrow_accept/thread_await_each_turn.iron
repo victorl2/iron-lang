@@ -1,0 +1,28 @@
+-- B7: a task started and awaited in every turn of a loop: the window of
+-- each turn closes at its `await`, also when the loop goes round again.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    var n = 0
+    var i = 0
+    while i < 3 {
+        val t = spawn("w") {
+            cell.v = cell.v + 1
+            n = n + 10
+            return 0
+        }
+        i += 1
+        await t
+        if i == 2 {
+            continue
+        }
+        println("{cell.v} {n}")
+    }
+}

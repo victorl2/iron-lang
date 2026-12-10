@@ -1,0 +1,20 @@
+-- B7: a captured `var` written by the task of every turn; the first
+-- turn's task is never awaited, so reading the `var` after the second
+-- turn's `await` races with it (#1198).
+//iron:borrow
+func main() {
+    var n = 0
+    var i = 0
+    while i < 3 {
+        val t = spawn("w") {
+            n = 7
+            return 0
+        }
+        i += 1
+        if i == 1 {
+            continue
+        }
+        await t
+        println("{n}")
+    }
+}

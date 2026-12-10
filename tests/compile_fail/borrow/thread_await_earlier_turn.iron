@@ -1,0 +1,27 @@
+-- B7: the task of the first turn is never awaited (`continue` drops its
+-- handle); the second turn's `await` ends only its own task, so the read
+-- after it races with the first one (#1198).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    var i = 0
+    while i < 3 {
+        val t = spawn("w") {
+            cell.v = cell.v + 1
+            return 0
+        }
+        i += 1
+        if i == 1 {
+            continue
+        }
+        await t
+        println("{cell.v}")
+    }
+}
