@@ -16,10 +16,10 @@
 --
 -- PRIMITIVE CARVE-OUT: the built-in hashable primitives (Int, the sized
 -- Int/UInt family, Bool, and String) satisfy Hashable WITHOUT an explicit
--- `implements Hashable` — they are recognized directly in
+-- `impl Hashable` — they are recognized directly in
 -- type_satisfies_constraint (the "minimal built-in constraint set" decision in
--- CONTEXT GA1). User objects satisfy Hashable the normal way: by declaring
--- `implements Hashable` or by structurally providing the method surface below.
+-- CONTEXT GA1). User objects satisfy Hashable only by declaring
+-- `impl Hashable` (#1224); the methods below alone are not enough.
 --
 -- SCOPE: this is the minimal container-key constraint, NOT a general
 -- user-defined trait/where-clause algebra (explicitly deferred in CONTEXT).

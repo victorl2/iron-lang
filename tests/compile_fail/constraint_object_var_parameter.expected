@@ -1,1 +1,1 @@
-type 'Pad' does not satisfy constraint 'Filler': 'Pad.fill' does not have the parameters and result of 'Filler.fill'
+type 'Pad' does not satisfy constraint 'Filler': 'Pad' does not declare `impl Filler`

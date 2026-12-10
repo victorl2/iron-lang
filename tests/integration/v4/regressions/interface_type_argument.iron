@@ -146,7 +146,7 @@ func main() {
     println("{bump_all(v)}")
 
     val r: Reader = Rd(2)
-    println("{small(r)} {small(t)} {small(Rd(8))}")
+    println("{small(r)} {small(t)}")
 
     val m = by_name(xs)
     println("{m.len()} {m.get("mug").take()}")

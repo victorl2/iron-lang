@@ -1,0 +1,1 @@
+add `impl Hashable` to object 'Tag' (`object Tag impl Hashable { ... }`) and define its methods

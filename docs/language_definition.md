@@ -845,15 +845,13 @@ constraint also provides its static functions, called on the parameter
 itself: `T.parse(text)` in `func read[T: Parse](text: String) -> T?`
 (section 5.5).
 
-An object satisfies a constraint when it implements the interface, or
-when its methods cover the constraint's without declaring `impl`: every
-member of the constraint is a method of the object, static where the
-member is static, with the same parameters (types and `var`), the same
-result and a tier at least as strict, `Self` standing for the object. A
-default body in the constraint does not count for an object that does not
-implement it. Otherwise the call that instantiates the generic is
-`E0206`, which names the member, rather than an error inside the
-generic's body.
+An object satisfies a constraint only when it declares `impl` for the
+interface (section 5.5), which checks its methods against the interface's.
+Methods with the interface's names and signatures are not enough without
+`impl`, and implementing another interface whose methods cover the
+constraint's is not either. Otherwise the call that instantiates the
+generic is `E0206`, whose help says to add `impl`. A `Map` or `Set` key
+object therefore declares `impl Hashable`.
 
 An interface type satisfies a constraint when its methods cover the
 constraint's: every method of the constraint is a method of the interface
@@ -2241,6 +2239,10 @@ circle 3
 `Hashable` is the one interface the standard library defines
 (`pure func hash() -> Int` and `pure func equals(other: Hashable) -> Bool`);
 the integer types, `Bool` and `String` satisfy it without declaring `impl`.
+An object used as a `Map` or `Set` key declares `impl Hashable` like any
+other implementor: one with `hash` and `equals` but no `impl` is `E0206`
+(section 2.8). `Map` and `Set` call its `hash` and pass the other key to
+its `equals` as a `Hashable` value, which `other is Key` narrows.
 
 ### 5.6 Enums
 

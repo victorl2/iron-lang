@@ -1,4 +1,6 @@
--- A `var` parameter is part of the signature (#1212).
+-- An object conforms to an interface only by declaring `impl` (#1224):
+-- an object whose method lacks the constraint's `var` parameter
+-- is E0206 at the call, which says it does not declare `impl`.
 interface Filler {
     func fill(xs: [Int])
 }

@@ -1,9 +1,8 @@
--- An object without `impl` satisfies a constraint when its methods cover
--- the constraint's, signatures and tiers included (#1212): a pure method
--- covers a readonly one, `Self` stands for the object, a static function
--- covers a static member, a default body the object has from an interface
--- it implements counts, and a generic object's methods are compared with
--- its type arguments in place.
+-- An object satisfies a constraint by declaring `impl` (#1224), with the
+-- methods the impl check requires: a pure method for a readonly member,
+-- `Self` standing for the object, a static function for a static member, a
+-- default body inherited from the interface, a generic object, and a `var`
+-- parameter.
 interface Taker {
     readonly func take() -> Int
 }
@@ -22,15 +21,15 @@ interface Getter {
 interface Filler {
     func fill(var xs: [Int])
 }
-object Cup {
+object Cup impl Taker {
     val n: Int
     pure func take() -> Int { return self.n }
 }
-object Mug impl Labeled {
+object Mug impl Labeled, Taker {
     val n: Int
     readonly func take() -> Int { return self.n * 10 }
 }
-object Num {
+object Num impl Parse {
     val v: Int
     static func parse(text: String) -> Num? {
         if text.len() == 0 { return null }
@@ -38,11 +37,12 @@ object Num {
     }
     readonly func same(other: Num) -> Bool { return self.v == other.v }
 }
-object Holder[T] {
+object Holder[T] impl Getter {
     val v: T
-    readonly func get() -> T { return self.v }
+    val n: Int
+    readonly func get() -> Int { return self.n }
 }
-object Pad {
+object Pad impl Filler {
     val n: Int
     func fill(var xs: [Int]) { xs.push(self.n) }
 }
@@ -65,7 +65,7 @@ func main() {
     }
     val e = read[Num]("")
     println("{e == null}")
-    println("{got(Holder[Int](9))}")
+    println("{got(Holder[String]("x", 9))}")
     var pad = Pad(5)
     println("{run(pad)}")
 }

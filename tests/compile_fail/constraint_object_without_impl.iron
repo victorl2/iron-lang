@@ -1,0 +1,14 @@
+-- An object conforms to an interface only by declaring `impl` (#1224):
+-- methods with the constraint's names, parameters, results and tiers do
+-- not make an object without `impl Taker` satisfy `[T: Taker]`.
+interface Taker {
+    readonly func take() -> Int
+}
+object Cup {
+    val n: Int
+    readonly func take() -> Int { return self.n }
+}
+func one[T: Taker](x: T) -> Int { return x.take() }
+func main() {
+    println("{one(Cup(1))}")
+}

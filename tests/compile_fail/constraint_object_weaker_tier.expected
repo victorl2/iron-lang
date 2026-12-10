@@ -1,1 +1,1 @@
-type 'Counter' does not satisfy constraint 'Taker': 'Counter.take' is mutating but 'Taker.take' is readonly
+type 'Counter' does not satisfy constraint 'Taker': 'Counter' does not declare `impl Taker`

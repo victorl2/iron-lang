@@ -14119,9 +14119,14 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                     char *impl_lower = (char *)iron_arena_alloc(ctx->arena, 5 + tnl + 1, 1);
                     if (!impl_lower) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_impl_lower");
                     memcpy(impl_lower, "Iron_", 5);
+                    /* Up to the first `_`, as hir_to_lir.c names methods:
+                     * an instance of a generic implementor keeps its type
+                     * arguments (`Iron_tagged__String_hash`). */
+                    bool impl_low = true;
                     for (size_t ci = 0; ci < tnl; ci++) {
                         char ch = impl->type_name[ci];
-                        impl_lower[5 + ci] = (ch >= 'A' && ch <= 'Z')
+                        if (ch == '_') impl_low = false;
+                        impl_lower[5 + ci] = (impl_low && ch >= 'A' && ch <= 'Z')
                             ? (char)(ch + ('a' - 'A')) : ch;
                     }
                     impl_lower[5 + tnl] = '\0';

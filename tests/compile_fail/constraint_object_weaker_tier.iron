@@ -1,5 +1,6 @@
--- An object's method must have a tier at least as strict as the
--- constraint's (#1212): a mutating take does not cover a readonly one.
+-- An object conforms to an interface only by declaring `impl` (#1224):
+-- an object whose method is mutating where the constraint's is readonly
+-- is E0206 at the call, which says it does not declare `impl`.
 interface Taker {
     readonly func take() -> Int
 }

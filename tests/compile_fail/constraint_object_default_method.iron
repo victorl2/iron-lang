@@ -1,5 +1,6 @@
--- A default body in the constraint does not count for an object that does
--- not implement the interface (#1212): it must declare the method.
+-- An object conforms to an interface only by declaring `impl` (#1224):
+-- an object that lacks a method the constraint gives a default body
+-- is E0206 at the call, which says it does not declare `impl`.
 interface Taker {
     readonly func take() -> Int
     readonly func label() -> String {

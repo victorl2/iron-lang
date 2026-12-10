@@ -1,0 +1,13 @@
+-- A key object that declares `impl Hashable` must define `equals` with
+-- Hashable's parameter (#1224): `equals(other: Key)` is rejected at the
+-- declaration.
+object Key impl Hashable {
+    val k: Int
+    pure func hash() -> Int { return self.k }
+    pure func equals(other: Key) -> Bool { return self.k == other.k }
+}
+func main() {
+    var s: Set[Key] = Set()
+    s.add(Key(1))
+    println("{s.len()}")
+}
