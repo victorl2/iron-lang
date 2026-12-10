@@ -1,0 +1,88 @@
+-- A lambda passed directly to a parameter of function type takes the
+-- parameter and return types it leaves out from that parameter (3.7), for
+-- every kind of callee (#1179): a method, a static function, a generic
+-- method, a method of a generic object, a chained receiver, an interface
+-- method, a named init, a generic function and the list methods. A type
+-- argument only the lambda decides (`gen_u`, `map`) comes from the return
+-- type it writes.
+interface Op {
+    readonly func run(f: func(Int) -> Int, x: Int) -> Int
+}
+object C impl Op {
+    val k: Int
+    readonly func apply(f: func(Int) -> Int, x: Int) -> Int { return f(x) + self.k }
+    readonly func run(f: func(Int) -> Int, x: Int) -> Int { return f(x) - self.k }
+    readonly func both(f: func(Int, String) -> String) -> String { return f(self.k, "k") }
+    readonly func gen[U](f: func(Int) -> U) -> U { return f(self.k) }
+    readonly func pred(f: func(Int) -> Bool) -> Bool { return f(self.k) }
+    readonly func opt_f(f: func(Int) -> Int?) -> Int? { return f(self.k) }
+    func self_ref() -> C { return C(self.k + 1) }
+    static func st(f: func(Int) -> Int) -> Int { return f(10) }
+}
+object Bag[T] {
+    val item: T
+    readonly func map_it(f: func(T) -> T) -> T { return f(self.item) }
+}
+object Holder {
+    val f: func(Int) -> Int
+    val n: Int
+    init(f: func(Int) -> Int, n: Int) {
+        self.f = f
+        self.n = n
+    }
+    init with_n(n: Int, g: func(Int) -> Int) {
+        self.f = g
+        self.n = n
+    }
+}
+object Plain {
+    val f: func(Int) -> Int
+}
+func ap[T](f: func(T) -> T, x: T) -> T { return f(x) }
+func gen_u[U](f: func(Int) -> U) -> U { return f(3) }
+func apply_free(f: func(Int) -> Int, x: Int) -> Int { return f(x) }
+func make() -> C { return C(2) }
+object P {
+    val x: Int
+    val name: String
+}
+func list_methods() {
+    val xs = [1, 2, 3]
+    val ys = xs.map(func(x) -> Int { return x * 2 })
+    val zs = xs.filter(func(x) { return x > 1 })
+    val s = xs.reduce(0, func(a, x) { return a + x })
+    val names = xs.reduce("", func(a, x) { return a + "{x}" })
+    xs.forEach(func(x) { println("{x}") })
+    val ps = [P(1, "a"), P(2, "b")]
+    val big = ps.filter(func(p) { return p.x > 1 })
+    val strs = ps.map(func(p) -> String { return p.name })
+    val chained = xs.map(func(x) -> Int { return x + 1 }).filter(func(x) { return x % 2 == 0 })
+    println("{ys.len()} {zs.len()} {s} {names} {big.len()} {strs[1]} {chained.len()}")
+}
+
+func main() {
+    println("free {apply_free(func(x) { return x * 2 }, 5)}")
+    val c = C(1)
+    println("method {c.apply(func(x) { return x * 2 }, 5)}")
+    println("two params {c.both(func(n, s) { return "{s}{n}" })}")
+    println("static {C.st(func(x) { return x + 1 })}")
+    println("chained {make().self_ref().apply(func(x) { return x * 3 }, 2)}")
+    val o: Op = c
+    println("iface {o.run(func(x) { return x * 10 }, 2)}")
+    println("generic method {c.gen(func(x) -> Int { return x + 100 })}")
+    println("generic object {Bag[Int](4).map_it(func(x) { return x * x })}")
+    val b = Bag(7)
+    println("generic inferred {b.map_it(func(x) { return x - 1 })}")
+    println("bool {c.pred(func(x) { return x > 0 })}")
+    println("opt {c.opt_f(func(x) { return null }) == null}")
+    val h = Holder(func(x) { return x + 5 }, 1)
+    val h2 = Holder.with_n(2, func(x) { return x * 7 })
+    val p = Plain(func(x) { return x - 9 })
+    println("ctor {h.f(1)} {h2.f(1)} {p.f(1)}")
+    val captured = 40
+    println("capture {c.apply(func(x) { return x + captured }, 2)}")
+    println("nested {c.apply(func(x) { return c.apply(func(y) { return y * x }, 3) }, 2)}")
+    println("generic free {ap(func(x) { return x + 1 }, 3)} {ap(func(s) { return s + "!" }, "hi")}")
+    println("generic free return {gen_u(func(x) -> String { return "n{x}" })}")
+    list_methods()
+}

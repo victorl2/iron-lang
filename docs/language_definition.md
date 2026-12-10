@@ -1087,10 +1087,18 @@ with `match` (section 4.7).
 ### 3.7 Lambdas and closures
 
 `func(params) [-> T] { body }` in expression position is a lambda. When
-the lambda is passed directly to a parameter of function type, its
-parameter and return types are taken from that parameter and may be
-omitted; everywhere else the parameter types must be written (`E0324`) and
-a lambda without `-> T` returns nothing, whatever its body does. A lambda
+the lambda is passed directly to a parameter of function type (of a
+function, a method, a static function, an interface method, an init, or a
+list method such as `filter` and `reduce`), its parameter and return types
+are taken from that parameter and may be omitted; everywhere else the
+parameter types must be written (`E0324`) and a lambda without `-> T`
+returns nothing, whatever its body does. Where the parameter's type names
+a type parameter of a generic callee, the other arguments decide it
+(`apply(func(x) { return x + 1 }, 3)` for `func apply[T](f: func(T) -> T,
+x: T)`); a type only the lambda could decide, such as the result type of
+`map[U]`, is taken from what the lambda writes
+(`xs.map(func(x) -> Int { return x * 2 })`; `E0324` when it is left
+out). A lambda
 may refer to bindings of the enclosing function. A
 `val` binding is captured by value. A `var` binding that a lambda
 captures moves into a reference counted cell shared by the enclosing
@@ -1142,7 +1150,7 @@ func main() {
     println("{local}")
     val xs = [1, 2, 3]
     val ys = [2]
-    val common = xs.filter(func(x: Int) -> Bool { return ys.contains(x) })
+    val common = xs.filter(func(x) { return ys.contains(x) })
     println("{common.len()}")
 }
 ```
