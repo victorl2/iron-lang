@@ -32,10 +32,12 @@ static bool is_file(const char *p) {
     return stat(p, &st) == 0 && S_ISREG(st.st_mode);
 }
 
-static inline bool is_dir(const char *p) {
+#ifndef _WIN32  /* only the installer uses it, and Windows has none yet */
+static bool is_dir(const char *p) {
     struct stat st;
     return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
 }
+#endif
 
 static void trim(char *s) {
     size_t n = strlen(s);
