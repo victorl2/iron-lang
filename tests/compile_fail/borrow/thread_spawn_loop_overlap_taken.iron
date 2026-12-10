@@ -1,0 +1,25 @@
+-- B7: the tasks of one spawn in a loop are kept in a list and awaited
+-- after the loop: they all run at once and write the object they share
+-- (#1199).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    var ts: [Task[Int]] = []
+    for i in range(4) {
+        val t = spawn("w") {
+            cell.v = i
+            return 0
+        }
+        ts.push(t.take())
+    }
+    for i in range(4) {
+        await ts[i]
+    }
+}

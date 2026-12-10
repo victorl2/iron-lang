@@ -1,0 +1,16 @@
+-- B7: the tasks of one spawn in a loop write a captured `var`; the task
+-- of a turn whose `await` is skipped races with the next one (#1199).
+//iron:borrow
+func main() {
+    var n = 0
+    for i in range(4) {
+        val t = spawn("w") {
+            n = n + i
+            return 0
+        }
+        if i == 1 {
+            continue
+        }
+        await t
+    }
+}

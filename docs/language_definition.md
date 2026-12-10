@@ -4124,15 +4124,20 @@ stores to a field or implementations of an interface requires a written
   anywhere after a spawn that has none. A spawn in a loop reached again
   while the task of an earlier turn may still run (its `await` was
   skipped) leaves that task with no handle, and no later `await` ends it.
-  The same holds for a captured `var` below. For direct local strong
-  handles, the checker follows copies and
+  The same holds for a captured `var` below. The task of an earlier turn
+  is another thread too: a spawn in a loop whose task writes the object
+  may not be reached again while that task may still run, unless it was
+  awaited first. For direct local strong handles, the checker follows
+  copies and
   reassignments. A write through a handle in the task conflicts with an
   access through another local that still holds that object. Assigning the
   local a different object before the access ends that alias.
 - **Captured `var`s.** A captured `var` is one cell both threads see. The
   task may not write it while the code around it may use it, and that code
   may not write it while the task may read it. A task that writes it and is
-  awaited before anyone looks is allowed. In a borrow-checked function this
+  awaited before anyone looks is allowed. Two tasks of one spawn in a loop
+  that writes it may not overlap: each must be awaited before the spawn
+  runs again. In a borrow-checked function this
   replaces the warning `W0604`.
 - **Channels.** A value sent on a channel may not hold a checked pointer or
   a view, and a `shared` handle to an object that can be written may not be
