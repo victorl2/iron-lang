@@ -64,7 +64,6 @@ KNOWN = [
     ('cc', r"no member named '(count|items)' in 'Iron_SplitList", 1221),
     ('drops', r'^drop', 1242),
     ('cc', r"_error_", 1243),
-    ('drops', r'^assign', 1234),
 ]
 
 

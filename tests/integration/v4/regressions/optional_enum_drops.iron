@@ -1,0 +1,128 @@
+// A value of an optional enum type whose payload has a drop block (or
+// another owned value) is dropped like any other: held in a field, a list,
+// a map, a tuple, a generic object, a capture, or returned (#1234).
+var made = 0
+var dropped = 0
+
+object D2 {
+    var f0: String
+    init(a0: String) {
+        self.f0 = a0
+        made += 1
+    }
+    copy {
+        made += 1
+    }
+    drop {
+        dropped += 1
+    }
+}
+
+enum Mb[T] {
+    So(T),
+}
+
+enum E {
+    A(D2),
+    N,
+}
+
+enum L {
+    V(shared [Int]),
+}
+
+object Hd {
+    var f: Mb[D2]?
+    init(f: Mb[D2]?) {
+        self.f = f
+    }
+}
+
+object T1 {
+    val t: (Int, E?)
+}
+
+object G[T] {
+    var v: T?
+    init(v: T?) {
+        self.v = v
+    }
+}
+
+object Ls {
+    val l: L?
+}
+
+func fields() {
+    var h = Hd(null)
+    h.f = Mb.So(D2("a"))
+    h.f = Mb.So(D2("b"))
+    var hs = [Hd(null), Hd(Mb.So(D2("c")))]
+    hs[0].f = Mb.So(D2("d"))
+    hs[1].f = null
+    val g = h
+}
+
+func locals() {
+    var k: Mb[D2]? = Mb.So(D2("e"))
+    k = Mb.So(D2("f"))
+    val k2 = k
+    var ks: [Mb[D2]?] = [null, Mb.So(D2("g"))]
+    ks[0] = Mb.So(D2("h"))
+    ks[1] = null
+    val l: L? = L.V(shared [1, 2])
+    val ls = Ls(L.V(shared [3]))
+    val ls2 = ls
+}
+
+func containers() {
+    var m = Map[String, Mb[D2]?]()
+    m.put("a", Mb.So(D2("i")))
+    m.put("b", null)
+    m.put("a", Mb.So(D2("j")))
+    val got = m.get("a")
+    val x = T1((1, E.A(D2("k"))))
+    val y = x
+    var gv = G[E](E.A(D2("l")))
+    gv.v = E.A(D2("m"))
+    val gw = gv
+}
+
+func capture() {
+    val e: E? = E.A(D2("n"))
+    val f = func() -> Int {
+        if e != null {
+            return 1
+        }
+        return 0
+    }
+    println("{f()}")
+}
+
+func mk(n: Int) -> E? {
+    if n > 0 {
+        return E.A(D2("o"))
+    }
+    return null
+}
+
+func take(e: E?) -> Int {
+    return 1
+}
+
+func calls() {
+    val a = mk(1)
+    mk(2)
+    println("{take(mk(3))}")
+    var b = mk(0)
+    b = mk(4)
+}
+
+func main() {
+    fields()
+    locals()
+    containers()
+    capture()
+    calls()
+    println("made {made}, live {made - dropped}")
+}

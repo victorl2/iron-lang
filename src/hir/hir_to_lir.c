@@ -154,12 +154,13 @@ static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
         }
         return false;
     }
-    /* `T?` of an owning T (object, interface, vector, closure, list) needs
-     * T's glue on its value; String? and rc T? have their own paths. */
+    /* `T?` of an owning T (object, interface, enum, vector, closure, list)
+     * needs T's glue on its value; String? and rc T? have their own paths. */
     if (t && t->kind == IRON_TYPE_NULLABLE && t->nullable.inner && depth <= 16) {
         Iron_Type *in = t->nullable.inner;
         if (in->kind == IRON_TYPE_FUNC || type_is_owned_list(in)) return true;
         if (in->kind == IRON_TYPE_OBJECT || in->kind == IRON_TYPE_INTERFACE ||
+            in->kind == IRON_TYPE_ENUM ||
             (in->kind == IRON_TYPE_ARRAY && in->array.is_bounded))
             return type_lifecycle_rec(in, program, want_copy, depth + 1);
         return false;
