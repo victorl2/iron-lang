@@ -384,12 +384,14 @@ if(NOT WIN32)
         COMMAND ${CMAKE_SOURCE_DIR}/tests/mysql/run.sh ${CMAKE_BINARY_DIR}/ironc
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(test_mysql_integration PROPERTIES
-        LABELS "integration;networking;mysql" TIMEOUT 1800 SKIP_RETURN_CODE 77)
+        LABELS "integration;networking;mysql" TIMEOUT 1800 SKIP_RETURN_CODE 77
+        RESOURCE_LOCK mysql_server)
     add_test(NAME test_mysql_differential
         COMMAND ${CMAKE_SOURCE_DIR}/tests/mysql/differential.py ${CMAKE_BINARY_DIR}/ironc
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(test_mysql_differential PROPERTIES
-        LABELS "integration;networking;mysql;differential" TIMEOUT 600 SKIP_RETURN_CODE 77)
+        LABELS "integration;networking;mysql;differential" TIMEOUT 600 SKIP_RETURN_CODE 77
+        RESOURCE_LOCK mysql_server)
 
     # apps/inventory, a complete service (HTTP server, upstream API client,
     # MySQL), built and driven by its integration suite against the same
@@ -404,7 +406,8 @@ if(NOT WIN32)
     endif()
     set_tests_properties(test_inventory_service PROPERTIES
         LABELS "integration;networking;mysql" TIMEOUT 1200 SKIP_RETURN_CODE 77
-        ENVIRONMENT "${_inventory_env}")
+        ENVIRONMENT "${_inventory_env}"
+        RESOURCE_LOCK mysql_server)
 
     # A sustained mixed workload must settle after warmup. RSS is a Linux
     # interface, and sanitizer allocators deliberately retain quarantine
@@ -414,7 +417,8 @@ if(NOT WIN32)
             COMMAND ${CMAKE_SOURCE_DIR}/apps/inventory/bench/memory_bound.sh ${CMAKE_BINARY_DIR}/iron
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_inventory_memory_bound PROPERTIES
-            LABELS "integration;networking;mysql;memory" TIMEOUT 300 SKIP_RETURN_CODE 77)
+            LABELS "integration;networking;mysql;memory" TIMEOUT 300 SKIP_RETURN_CODE 77
+            RESOURCE_LOCK mysql_server)
     endif()
 endif()
 

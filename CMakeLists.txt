@@ -1966,12 +1966,20 @@ if(UNIX)
     # (#959). The limits are wide: they catch a rule that stops scaling,
     # not a loaded machine. The measured numbers are in
     # docs/dev/BORROW-CHECK.md.
+    # The absolute time limit holds for an uninstrumented compiler only: a
+    # sanitizer build is several times slower, so it keeps the ratio checks.
+    set(_borrow_cost_abs --max-pass-ms 250)
+    if(IRON_ENABLE_SANITIZERS)
+        set(_borrow_cost_abs "")
+    endif()
     add_test(NAME test_borrow_cost
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/scripts/bench_borrow_check.py
-            $<TARGET_FILE:ironc> --runs 3 --max-share 0.5 --max-pass-ms 250
+            $<TARGET_FILE:ironc> --runs 3 --max-share 0.5 ${_borrow_cost_abs}
             --max-warm-ratio 1.25 --max-cold-ratio 1.75)
+    # Timings: run alone, so the rest of the suite does not skew them.
     set_tests_properties(test_borrow_cost PROPERTIES
+        RUN_SERIAL TRUE
         LABELS "integration;borrow" TIMEOUT 300
         PASS_REGULAR_EXPRESSION "total: check off"
         FAIL_REGULAR_EXPRESSION "FAIL:")
