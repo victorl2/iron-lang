@@ -3191,6 +3191,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
             f->takes_local_addr = fd->takes_local_addr;
             f->hints = fd->hints;
             f->public_api = fd->is_pub;
+            f->from_stdlib = iron_stdlib_origin_classify(fd->span.filename) == 1;
             f->target_features = fd->target_features;
             f->multiversion = fd->multiversion;
             f->is_user_func = !fd->is_extern &&
@@ -3471,6 +3472,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
             IronHIR_Func *f = iron_hir_func_create(mod, mname, params,
                                                      total_params, ret_ty);
             f->is_runtime_stub = is_stub;
+            f->from_stdlib = iron_stdlib_origin_classify(md->span.filename) == 1;
             if (md->is_fusible && !is_stub &&
                 iron_stdlib_origin_classify(md->span.filename) == 0) {
                 f->is_fusible_hint   = true;

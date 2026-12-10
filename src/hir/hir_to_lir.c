@@ -6534,6 +6534,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     lir_func->takes_local_addr = hir_func->takes_local_addr;
     lir_func->hints = hir_func->hints;
     lir_func->public_api = hir_func->public_api;
+    lir_func->from_stdlib = hir_func->from_stdlib;
     lir_func->target_features = hir_func->target_features;
     lir_func->multiversion = hir_func->multiversion;
     /* Phase 22 READ-08: pure pass-through propagation HIR -> LIR.

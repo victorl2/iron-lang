@@ -1624,6 +1624,16 @@ returns nothing. Argument count and types must match exactly (`E0216`,
 or named arguments. Type parameters are written after the name (section
 2.8).
 
+A function or method that nothing in the program can call is checked like
+any other but is not compiled into the binary. Reachability starts at
+`main` (the `test` blocks in a test build), follows calls, function values,
+lambdas and tasks, and always keeps a type's `drop`, `copy`, `clone`,
+`hash`, `equals` and `to_string` methods and every method named like a
+method of an interface. A library archive (`iron build` of a `lib`
+package) keeps every function of the package and drops only the unused
+ones of the standard library. Importing a large module such as `ml`
+therefore costs build time only for what the program uses.
+
 ```iron
 object Point {
     var x: Int

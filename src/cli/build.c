@@ -44,6 +44,7 @@
 #include "analyzer/capture.h"
 #include "hir/hir_lower.h"
 #include "hir/hir_to_lir.h"
+#include "lir/lir_reach.h"
 #include "lir/emit_c.h"
 #include "lir/emit_web.h"
 #include "lir/lir_optimize.h"
@@ -2616,6 +2617,17 @@ int iron_build(const char *source_path, const char *output_path,
     /* W0618: `//iron:fusible` on a function that cannot be fused. Checked
      * before optimization so the answer is the same in every build mode. */
     iron_lir_check_fusible_hints(ir_module, &diags, &arena);
+
+    /* 7a'. Drop the functions nothing can call (#1123): every function of
+     * the prelude and the imported modules was otherwise optimized, emitted
+     * and compiled by clang. */
+    {
+        IronLIR_ReachOptions reach = { .archive = opts.emit_archive,
+                                       .ifaces = &analysis.iface_registry };
+        int pruned = iron_lir_prune_unreachable(ir_module, &reach);
+        if (opts.verbose)
+            fprintf(stderr, "note: %d unreachable functions not emitted\n", pruned);
+    }
 
     /* 7a. IR optimization passes */
     IronLIR_OptimizeInfo optimize_info;

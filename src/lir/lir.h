@@ -720,6 +720,7 @@ struct IronLIR_Func {
     /* IRON_HINT_* (parser/ast.h): `//iron:inline` emits always_inline,
      * `noinline` noinline (and keeps the LIR inliner away), `cold` cold. */
     bool               public_api;
+    bool               from_stdlib;   /* IronHIR_Func.from_stdlib */
     uint8_t            target_features;
     uint8_t            multiversion;
     uint8_t            hints;
@@ -849,6 +850,8 @@ struct IronLIR_Module {
 
 IronLIR_Module *iron_lir_module_create(Iron_Arena *ir_arena, const char *name);
 void           iron_lir_module_destroy(IronLIR_Module *mod);
+/* Free a function's own stb_ds arrays (its memory is the module arena's). */
+void           iron_lir_func_destroy(IronLIR_Func *fn);
 
 IronLIR_Func   *iron_lir_func_create(IronLIR_Module *mod, const char *name,
                                     IronLIR_Param *params, int param_count,

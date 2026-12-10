@@ -209,6 +209,25 @@ The LIR is a mid-level SSA-form IR with basic blocks and a flat instruction set.
 
 ---
 
+## Unreachable functions
+
+**Files:** `src/lir/lir_reach.h`, `src/lir/lir_reach.c`
+
+Before optimization, `iron_lir_prune_unreachable` removes every function the
+program cannot call (#1123): the prelude and imported modules (`ml` declares
+thousands of operators) were otherwise optimized, emitted with external
+linkage and compiled by clang. Roots are `main`, the test functions,
+lifted functions (closures, task and parallel-for bodies, module init and
+deinit), extern functions and runtime stubs, the methods the emitter calls by
+name (`drop`, `copy`, `clone`, `hash`, `equals`, `to_string`, and any method
+named like an interface method, for the dispatchers), and in a library
+archive every function that is not the standard library's. Edges are the
+function names instructions carry (direct calls, FUNC_REF, MAKE_CLOSURE,
+SPAWN, PARALLEL_FOR), compared case-insensitively without the `Iron_` prefix,
+so a mismatch keeps a function rather than dropping one.
+
+---
+
 ## Stage 7: LIR Optimization
 
 **Directory:** `src/lir/`

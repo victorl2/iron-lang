@@ -56,8 +56,9 @@ if checked != native_functions:
 
 # --report-bounds-checks excludes stdlib modules. Check emitted subscripts
 # directly so an unchanged importing application cannot accidentally pass.
+# Only functions the program reaches are emitted (#1123).
 functions = (
-    ("json", ("ascii_run", "ascii_stop", "utf8_run", "utf8_width", "string_end",
+    ("json", ("ascii_stop", "utf8_run", "utf8_width", "string_end",
               "simple_string_tail", "object_string_tail", "plain_hex_quad", "validate_blocks", "validate_blocks_impl", "validate_inline_containers",
               "validate_string_bytes", "reuse_strategy", "validated_match",
               "object_strings_worthwhile", "string_object_depth", "complete_word_atoms", "matching_prefix",

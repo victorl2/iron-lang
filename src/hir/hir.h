@@ -611,6 +611,10 @@ struct IronHIR_Func {
     bool               takes_local_addr;
     /* IRON_HINT_* (parser/ast.h) from `//iron:inline` / `noinline` / `cold`. */
     bool               public_api;
+    /* Declared in a prepended standard library file (or a library stub):
+     * a library archive drops it when nothing in the package calls it
+     * (lir/lir_reach.h). */
+    bool               from_stdlib;
     uint8_t            target_features;
     uint8_t            multiversion;
     uint8_t            hints;
