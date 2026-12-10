@@ -9287,14 +9287,21 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                method_help(ctx, type_name_mc, mc->method));
                     result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 }
-            } else if (obj_type_mc && obj_type_mc->kind == IRON_TYPE_INTERFACE &&
-                       obj_type_mc->interface.decl) {
+            } else if (obj_type_mc &&
+                       ((obj_type_mc->kind == IRON_TYPE_INTERFACE && obj_type_mc->interface.decl) ||
+                        (obj_type_mc->kind == IRON_TYPE_RC && obj_type_mc->rc.inner &&
+                         obj_type_mc->rc.inner->kind == IRON_TYPE_INTERFACE &&
+                         obj_type_mc->rc.inner->interface.decl))) {
                 /* Non-ident receiver of interface type (a field access such as
                  * `self.game.score()`, or a chained call): resolve the return
                  * type from the interface signature, mirroring the ident arm.
                  * Without this the call kept the VOID default, so the emitted
-                 * C never declared the result variable. */
-                Iron_InterfaceDecl *iface_ni = obj_type_mc->interface.decl;
+                 * C never declared the result variable. A `shared` handle to
+                 * an interface value (`xs[0].take()` with xs: [shared Taker])
+                 * dispatches the same way (#1202). */
+                Iron_InterfaceDecl *iface_ni = obj_type_mc->kind == IRON_TYPE_RC
+                    ? obj_type_mc->rc.inner->interface.decl
+                    : obj_type_mc->interface.decl;
                 bool found_ni = false;
                 for (int mi = 0; mi < iface_ni->method_count; mi++) {
                     Iron_Node *msig = iface_ni->method_sigs[mi];
