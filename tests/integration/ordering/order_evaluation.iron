@@ -1,0 +1,54 @@
+// The order of evaluation within one thread (manual 7.5.1): operands and
+// arguments from left to right, receiver first, the value of an assignment
+// before its place, the place of a compound assignment first.
+object Acc {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func add(k: Int) -> Int {
+        self.n += k
+        return self.n
+    }
+}
+
+object Pair {
+    val a: Int
+    val b: Int
+}
+
+func tag(s: String, v: Int) -> Int {
+    println(s)
+    return v
+}
+
+func mk(s: String) -> Acc {
+    println(s)
+    return Acc(0)
+}
+
+func two(a: Int, b: Int) -> Int {
+    return a * 10 + b
+}
+
+func main() {
+    println("{two(tag("arg1", 1), tag("arg2", 2))}")
+    val x = tag("op1", 3) + tag("op2", 4) * tag("op3", 5)
+    println("{x}")
+    println("{two(tag("outer", two(tag("inner1", 1), tag("inner2", 2))), tag("last", 0))}")
+    val ok = tag("and1", 0) == 1 and tag("and2", 1) == 1
+    val either = tag("or1", 1) == 1 or tag("or2", 1) == 1
+    println("{ok} {either}")
+    val xs = [tag("elem1", 1), tag("elem2", 2)]
+    println("{xs[tag("index", 0)] + tag("after", 7)}")
+    println("{mk("receiver").add(tag("method arg", 2))}")
+    val p = Pair(tag("field1", 1), tag("field2", 2))
+    println("{p.a + p.b}")
+    println("interp {tag("i1", 1)} {tag("i2", 2)} {tag("i3", 3)}")
+    var ys = [0, 0, 0]
+    ys[tag("place", 1)] = tag("value", 5)
+    ys[tag("compound place", 2)] += tag("compound value", 6)
+    println("{ys[1]} {ys[2]}")
+    val cmp = tag("lt1", 1) < tag("lt2", 2)
+    println("{cmp}")
+}

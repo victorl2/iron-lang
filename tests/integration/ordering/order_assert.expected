@@ -1,0 +1,6 @@
+before
+condition
+between
+second condition
+assertion failed: order_assert.iron:12
+exit: 134

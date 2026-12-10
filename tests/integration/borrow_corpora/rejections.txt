@@ -12,6 +12,8 @@
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
+tests/integration/ordering/calls_order.iron | E0374 | raw-memory
+tests/integration/ordering/litmus_atomic.iron | E0379 | over-rejection
 tests/integration/v3-archive/extern_basic.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_extern_call.iron | E0374 | raw-memory
 tests/integration/v3-archive/hir_extern_strlen.iron | E0374 | raw-memory
@@ -40,8 +42,8 @@ tests/integration/v4/regressions/extern_string_result.iron | E0374 | raw-memory
 tests/integration/v4/regressions/http_poller_keep_alive.iron | E0379 | correct-rejection
 tests/integration/v4/regressions/nocopy_capture_stdlib.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ownership_leaks.iron | E0374 | raw-memory
-tests/integration/v4/regressions/ptr_offset_diff.iron | E0374 | raw-memory
 tests/integration/v4/regressions/ptr_of_storage.iron | E0374 | raw-memory
+tests/integration/v4/regressions/ptr_offset_diff.iron | E0374 | raw-memory
 tests/integration/v4/regressions/spawn_var_after_await.iron | E0379 | correct-rejection
 tests/integration/v4/regressions/spawn_var_outlives_block.iron | E0379 | correct-rejection
 tests/integration/v4/regressions/string_method_through_pointer.iron | E0374 | raw-memory

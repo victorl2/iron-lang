@@ -24,6 +24,7 @@ on:
       - 'tests/lsp/tsan/**'
       - 'tests/integration/borrow_tsan.sh'
       - 'tests/integration/borrow_accept/thread_*.iron'
+      - 'tests/integration/ordering/**'
       - 'CMakeLists.txt'
       - '.github/workflows/tsan.yml'
       - '.github/workflows/ci-scope.yml'
@@ -90,6 +91,14 @@ jobs:
           cmake --build build-tsan -j4 --target ironc
           tests/integration/borrow_tsan.sh build-tsan/ironc tests | tee borrow-tsan.log
           grep -q '^borrow_tsan OK' borrow-tsan.log
+
+      - name: Happens-before litmus tests, under TSAN
+        # Manual 7.5.2 (#1162): spawn, await, channels, Mutex, RWLock,
+        # atomics, parallel for and pool tasks, each round checked by the
+        # program and the sanitizer. "SKIP" is an error here, as above.
+        run: |
+          tests/integration/ordering/run_ordering.sh --tsan build-tsan/ironc | tee ordering-tsan.log
+          grep -q '^ordering OK' ordering-tsan.log
 
       - name: Run 2-worker mini-soak under TSAN
         env:

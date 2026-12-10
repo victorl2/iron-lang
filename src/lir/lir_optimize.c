@@ -2666,6 +2666,21 @@ static bool instr_mutates_memory(IronLIR_InstrKind kind) {
     }
 }
 
+/* Can evaluating the instruction stop the program: a run-time check of its
+ * own (iron_lir_instr_may_trap), a generation check, a slice, or a call,
+ * whose callee may have checks of its own even when it is pure. */
+static bool instr_may_stop(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (iron_lir_instr_may_trap(fn, in)) return true;
+    switch ((int)in->kind) {
+    case IRON_LIR_CALL:
+    case IRON_LIR_GENCHECK:
+    case IRON_LIR_SLICE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                                       IronLIR_OptimizeInfo *info) {
     /* Build exclusion sets for values that must NOT be inlined:
@@ -2849,12 +2864,27 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
         }
     }
 
+    /* Values whose evaluation can stop the program, counting the operands
+     * folded into them: an inlined value is evaluated where it is used, so
+     * it carries its operands' checks there. Filled in program order, so an
+     * operand is decided before its user. */
+    struct { IronLIR_ValueId key; bool value; } *stops = NULL;
+
     /* Pass 2: mark eligible instructions */
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
             if (in->id == IRON_LIR_VALUE_INVALID) continue;
+            bool may_stop = instr_may_stop(fn, in);
+            if (!may_stop) {
+                IronLIR_Operands ops = iron_lir_operands(in);
+                IronLIR_ValueId op;
+                while (iron_lir_next_operand(&ops, &op))
+                    if (hmgeti(stops, op) >= 0 && hmgeti(info->inline_eligible, op) >= 0)
+                        may_stop = true;
+            }
+            if (may_stop) hmput(stops, in->id, true);
 
             /* Must have exactly one use */
             ptrdiff_t uc_idx = hmgeti(info->use_counts, in->id);
@@ -2910,14 +2940,23 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
 
             /* Skip ordering hazard: if any memory-mutating instruction exists
              * between this value's definition (ii) and its use site within the
-             * same block, inlining would read memory after mutation. */
+             * same block, inlining would read memory after mutation. A value
+             * that can stop the program is not moved past another one that
+             * can either: which check fires first is observable (manual
+             * 7.5), so `val q = a / z; val v = xs[i]; f(v + q)` must report
+             * the division, not the index. */
             {
                 ptrdiff_t up_idx = hmgeti(use_site_pos, in->id);
                 if (up_idx >= 0) {
                     int use_pos = use_site_pos[up_idx].value;
                     bool hazard = false;
                     for (int ki = ii + 1; ki < use_pos && !hazard; ki++) {
-                        if (instr_mutates_memory(blk->instrs[ki]->kind)) {
+                        IronLIR_Instr *k = blk->instrs[ki];
+                        if (instr_mutates_memory(k->kind)) {
+                            hazard = true;
+                        } else if (may_stop &&
+                                   (instr_may_stop(fn, k) ||
+                                    (k->id != IRON_LIR_VALUE_INVALID && hmgeti(stops, k->id) >= 0))) {
                             hazard = true;
                         }
                     }
@@ -3003,6 +3042,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
     hmfree(use_site_block);
     hmfree(use_site_pos);
     hmfree(excluded);
+    hmfree(stops);
 }
 
 /* ── Strength reduction pass (Phase 17-02) ───────────────────────────────── */

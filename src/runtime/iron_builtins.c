@@ -11,9 +11,21 @@ void Iron_print(Iron_String s) {
     fwrite(iron_string_cstr(&s), 1, iron_string_byte_len(&s), stdout);
 }
 
+/* The text and its line break in one locked write, so a line printed by one
+ * task is never split by another task's output (manual 7.5). */
 void Iron_println(Iron_String s) {
+#ifdef _WIN32
+    _lock_file(stdout);
+#else
+    flockfile(stdout);
+#endif
     fwrite(iron_string_cstr(&s), 1, iron_string_byte_len(&s), stdout);
     fputc('\n', stdout);
+#ifdef _WIN32
+    _unlock_file(stdout);
+#else
+    funlockfile(stdout);
+#endif
 }
 
 /* ── len ─────────────────────────────────────────────────────────────────── */

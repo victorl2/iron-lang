@@ -1,0 +1,54 @@
+// What runs when a block ends (manual 7.5.1): its deferred statements in
+// reverse order of registration, then its locals in reverse order of
+// declaration. A `return` computes its value first.
+object Noisy {
+    val id: Int
+    drop {
+        println("drop {self.id}")
+    }
+}
+
+func tag(s: String, v: Int) -> Int {
+    println(s)
+    return v
+}
+
+func get() -> Int {
+    defer println("defer in get")
+    val n = Noisy(9)
+    return tag("return value", 4)
+}
+
+func early(flag: Bool) -> Int {
+    val a = Noisy(20)
+    defer println("defer early")
+    if flag {
+        val b = Noisy(21)
+        return tag("early return", 1)
+    }
+    return tag("late return", 2)
+}
+
+func main() {
+    println("{get()}")
+    {
+        val n1 = Noisy(1)
+        defer println("defer 1")
+        val n2 = Noisy(2)
+        defer {
+            println("defer 2")
+        }
+        println("body")
+    }
+    var i = 0
+    while i < 2 {
+        val n = Noisy(10 + i)
+        defer println("end of iteration {i}")
+        i += 1
+    }
+    println("{early(true)}")
+    println("{early(false)}")
+    val first = Noisy(30)
+    val second = Noisy(31)
+    println("end of main")
+}

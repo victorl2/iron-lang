@@ -1,0 +1,18 @@
+// A call that stops the program is not moved past a check that comes
+// before it (manual 7.5.1): the index fires, not the division in `div`
+// that the next line calls.
+func div(a: Int, b: Int) -> Int {
+    return a / b
+}
+
+func main() {
+    val xs = [1, 2, 3]
+    var n = 0
+    if len(xs) > 10 {
+        n = 5
+    }
+    val v = xs[n + 99]
+    val q = div(10, n)
+    val s = q + v
+    println("{s}")
+}

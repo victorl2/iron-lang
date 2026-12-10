@@ -1,0 +1,27 @@
+// What a program printed before a run-time check stops it is written
+// first; deferred statements and `drop` blocks do not run after a panic
+// (manual 7.5.1).
+object Noisy {
+    val id: Int
+    drop {
+        println("drop {self.id}")
+    }
+}
+
+func log(s: String) -> Int {
+    println(s)
+    return len(s)
+}
+
+func main() {
+    val n = Noisy(1)
+    defer println("deferred")
+    var total = 0
+    val xs = [1, 2, 3]
+    for i in range(5) {
+        total += log("step {i}")
+        print("partial line ")
+        total += xs[i]
+    }
+    println("{total}")
+}

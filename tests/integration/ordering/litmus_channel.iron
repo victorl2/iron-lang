@@ -1,0 +1,33 @@
+// Litmus: a `send` happens before the `recv` that takes its value (manual
+// 7.5.2), and one sender's values arrive in the order they were sent. The
+// producer writes the fields of each object before it sends it.
+object Cell {
+    var v: Int
+    var w: Int
+    init(v: Int, w: Int) {
+        self.v = v
+        self.w = w
+    }
+}
+
+func main() {
+    val count = 20000
+    val ch = Channel[shared Cell](16)
+    val producer = spawn("producer") {
+        for i in range(count) {
+            val c = shared Cell(0, 0)
+            c.v = i
+            c.w = i * 2
+            ch.send(c)
+        }
+        return 0
+    }
+    var next = 0
+    for i in range(count) {
+        val c: shared Cell = ch.recv()
+        assert(c.v == next and c.w == next * 2)
+        next += 1
+    }
+    await producer
+    println("channel: {next} messages in order")
+}

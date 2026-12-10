@@ -982,7 +982,7 @@ Binary operators are left associative. From lowest to highest precedence:
 `is` binds loosest of all: `not s is Circle` parses as `(not s) is Circle`
 and is a type error; write `not (s is Circle)`. Comparison binds tighter
 than equality, so `1 <= 2 == true` is `(1 <= 2) == true`. `and` and `or`
-short-circuit.
+short-circuit. Operands are evaluated from left to right (section 7.5.1).
 
 ```iron
 func main() {
@@ -1049,7 +1049,9 @@ Iron: 3 0.75 abc true true
 allowed. `x.field` reads a field, `x.method(args)` calls a method,
 `Type.method(args)` calls a named init, a static function (section 5.3) or
 a standard library function, and
-`Type(args)` constructs an object (section 5.3). `xs[i]` indexes a list,
+`Type(args)` constructs an object (section 5.3). Arguments are evaluated
+from left to right, after the receiver of a method call (section 7.5.1).
+`xs[i]` indexes a list,
 array or string (a string index yields a one-character string), and
 `xs[a..b]` takes the characters `a` (inclusive) to `b` (exclusive) of a
 string; `xs[a..]` runs to the end. On a list, `xs[a..b]` and `xs[a..]`
@@ -1251,7 +1253,9 @@ of a `var` parameter, an element `xs[i]` of a `var` list, or a field
 reached through a pointer, `shared` handle or `heap` binding. The compound
 forms `+= -= *= /= &= |= ^= <<= >>=` compute `target op expr` and store
 it; they are statements, not expressions, and are only defined for numeric
-operands. Assignment to a `val` parameter is an error (`E0266`); declare
+operands. A plain assignment evaluates `expr` before the index or receiver
+inside `target`; a compound one evaluates those first, once (section
+7.5.1). Assignment to a `val` parameter is an error (`E0266`); declare
 the parameter `var` to mutate it (section 5.2).
 
 ### 4.4 `if`
@@ -1513,8 +1517,12 @@ leave fields unassigned (`E0250`).
 `defer statement` and `defer { block }` schedule the statement to run when
 the enclosing block exits, whether by falling off its end or by `return`.
 Deferred statements run in reverse order of registration, after the
-block's own statements and before its stack values are destroyed. Inside a
-loop body, deferred statements run at the end of each iteration. The most
+block's own statements and before its stack values are destroyed. A
+deferred statement evaluates its expressions when it runs, not when it is
+registered. Inside a
+loop body, deferred statements run at the end of each iteration. When the
+program stops (a failed check, `assert`, `OS.exit`), deferred statements do
+not run (section 7.5.1). The most
 common form is `defer free x` for a heap value (section 6.2). A deferred
 body runs while its block exits and cannot leave it: `return` inside it is
 an error (`E0336`), as are `break` and `continue` (`E0335`). A lambda
@@ -3148,7 +3156,8 @@ turned on, such a mistake is a compile error instead of a panic.
 It changes nothing about how a program runs. No syntax is added, there are
 no lifetime annotations, and the run-time checks of sections 6.2 to 6.8
 stay in every build. A program that is accepted with the checker on
-behaves the same with it off. A release build can ask to drop the checks
+behaves the same with it off: the same observable behaviour, in the same
+order (section 7.5). A release build can ask to drop the checks
 the checker has proven cannot fail (`elide_checks`, 6.9.16); no rule
 allows that yet, so every check still runs.
 
@@ -3968,6 +3977,10 @@ func main() {
 
 #### 6.9.8 A task shares only what is safe to share
 
+This rule keeps a borrow-checked program free of data races (section
+7.5.3): what threads share, they share through the happens-before edges of
+section 7.5.2.
+
 A deferred access takes place when its scope exits. In a string
 interpolation the expressions run from left to right, so a read before an
 await can overlap the task. A channel created and used only inside one
@@ -4750,7 +4763,8 @@ note: --report-elided: 0 checks dropped in 0 functions, 3 kept in 2 functions; n
 
 A program built with checks dropped behaves as the same program built
 with every check, as long as the claims above hold: the checks it drops
-would not have failed. If one of them were wrong, the program would not
+would not have failed, and a check that cannot fail is not observable
+(section 7.5.1). If one of them were wrong, the program would not
 stop with the check's message where it should, and would go on with memory
 that is gone. That is the trade the setting makes, and why it is off by
 default and narrow.
@@ -4935,6 +4949,9 @@ reviewer sees each new one; `--report-borrow` marks it `new`.
 
 ## 7. Concurrency
 
+Section 7.5 says which effects of one thread another thread sees, and in
+which order.
+
 ### 7.1 `spawn` and `await`
 
 `spawn("name") { body }` runs the body concurrently and evaluates to a
@@ -4971,9 +4988,11 @@ without copying or dropping it (`E0286`, 6.7). For a `nocopy` value the
 await must be sure: a later statement of the same block that always runs,
 with no `return`, `break` or `continue` before it that could leave the
 block; to hand one to a thread that may outlive the block, make it `shared`
-(and guard it with a `Mutex` when both threads use it). Writing a captured
-`var` from a thread is a data race and warns (`W0604`; an error, `E0379`,
-in a borrow-checked function, 6.9.8). A thread keeps what
+(and guard it with a `Mutex` when both threads use it). A thread that
+writes a captured `var`, or an object through a captured binding, races
+with the code that started it unless that code reads it only after the
+`await` (section 7.5): the write warns (`W0604`), and in a borrow-checked
+function a racing one is an error (`E0379`, 6.9.8). A thread keeps what
 it captured alive until it finishes, even when the block that declared it
 ends first (always possible for a spawn that is never awaited): it holds its
 own reference to each captured `Mutex`, `Channel`, `RWLock`, `Arena`, `shared`
@@ -5162,6 +5181,183 @@ func main() {
 ```output
 28
 ```
+
+### 7.5 Order of execution
+
+This section is the one place that says in which order a program's
+effects happen. Iron's optimizer, the C compiler, the dropping of run-time
+checks (`elide_checks`, 6.9.16), the borrow checker (6.9) and the fixes it
+offers (6.9.14) all rely on it.
+
+#### 7.5.1 Within one thread: as if in program order
+
+A thread may be executed in any order that has the same *observable
+behaviour* as running it in program order. The observable behaviour of a
+program is:
+
+- its input and output: standard input, output and error, files and
+  directories, the environment, processes, the network, the window and
+  devices;
+- where it stops: a run-time check that fails (6.2 to 6.8), `assert`,
+  `assert_eq`, `assert_ne` and `OS.exit`, including which of them stops the
+  program first and what it printed before, and its exit status;
+- calls into foreign code (`extern func`, 5.8);
+- reading a clock and drawing random numbers;
+- starting a task and every synchronizing operation of 7.5.2;
+- what another thread can see: a write to memory that another thread
+  reads after a synchronizing operation.
+
+The capabilities of 5.11 (`io`, `net`, `spawn`, `time`, `random`, `ffi`,
+`panic`) name these effects for each function; a run-time check is
+observable too, although no capability counts it. Everything else is not
+observable: computation, allocation, reads and writes of memory no other
+thread sees, and how long anything takes. The optimizer may compute
+values earlier or later, merge them or leave them out, and may remove a
+run-time check it proves cannot fail, but it moves no observable effect
+past another, and no run-time check past another check or an effect.
+
+*Program order* is the order of the statements, and within a statement:
+
+- the operands of a binary operator from left to right (`and` and `or`
+  evaluate the right operand only when it decides the result);
+- a call's arguments from left to right, then the call; a method call's
+  receiver first, then its arguments; the arguments of a construction
+  (`T(a, b)`), the elements of a list or tuple literal and the parts of a
+  string interpolation from left to right;
+- `xs[i]`: the list, then the index, then the bounds check;
+- `place = value`: the value first, then the expressions inside the place
+  (the receiver, the index), then the store; `place op= value`: the place's
+  expressions first, once, then the value;
+- `return e`: `e` first, then the exit of each block it leaves.
+
+When a block exits (falling off its end, `return`, `break`, `continue`) its
+deferred statements run in reverse order of registration, each evaluating
+its expressions when it runs, not when it was registered; then its locals
+are destroyed in reverse order of declaration, running their `drop` blocks
+(6.7); an inner block exits before the block around it. The temporaries of
+a full expression are destroyed when it ends, in reverse order of creation
+(7.3).
+
+```iron
+func tag(s: String, v: Int) -> Int {
+    println(s)
+    return v
+}
+
+func pair(a: Int, b: Int) -> Int {
+    return a * 10 + b
+}
+
+func main() {
+    println("{pair(tag("first", 1), tag("second", 2))}")
+    var xs = [0, 0]
+    xs[tag("place", 1)] = tag("value", 7)
+    xs[tag("compound place", 0)] += tag("compound value", 3)
+    println("{xs[0]} {xs[1]}")
+    var i = 0
+    while i < 2 {
+        defer println("deferred sees {i}")
+        i += 1
+    }
+}
+```
+
+```output
+first
+second
+12
+value
+place
+compound place
+compound value
+3 7
+deferred sees 1
+deferred sees 2
+```
+
+**Stopping.** A run-time check that fails, an assertion that fails or a
+panic on any thread stops the whole program at once: the standard output
+written so far is flushed, the message goes to standard error and the
+process aborts (exit status 134 on Linux and macOS). Deferred statements, `drop` blocks and other
+tasks do not run after it. `OS.exit(code)` flushes standard output and
+ends the process with `code`, also without running them (9.6.1). Of two
+checks that can fail, the one that comes first in program order stops the
+program, at every optimization level: `val q = a / z` followed by
+`val v = xs[i]` reports the division when both would fail.
+
+#### 7.5.2 Between threads: happens-before
+
+Threads are ordered only where they synchronize. An operation *happens
+before* another when it comes first in one thread's program order, when a
+synchronizing edge below links them, or through a chain of the two. A read
+sees the last write to the same place that happens before it. The edges:
+
+| Edge | Guarantee |
+|------|-----------|
+| `spawn` | everything before the `spawn` (or the parallel `for`) happens before the first statement of the task's body; for a spawn statement on a pool (7.1) as for a bound spawn |
+| `await` | everything the task's body did happens before `await` returns; every iteration of a parallel `for` happens before the statement after the loop |
+| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns |
+| `Mutex` | releasing a guard (when it leaves scope, 7.3) happens before the next `lock()` of the same mutex returns |
+| `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
+| `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
+| `shared`, `weak` | the release of the last strong handle, which runs the `drop` block, happens after everything every holder did with the object |
+| program end | `main` returning ends the program; a task still running is stopped where it is (7.1) |
+
+A `threadsafe` promise (5.3.1) is a check on types and adds no
+synchronization. A single `print` or `println` call writes its text, and
+`println` its line break, without output of another thread in between;
+the order of two threads' lines is the order their calls happen in. A line
+of `log` (9.7) is the same.
+
+```iron
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+func main() {
+    val ch = Channel[shared Cell](2)
+    val t = spawn("producer") {
+        for i in range(3) {
+            val c = shared Cell(0)
+            c.v = i * 10
+            ch.send(c)
+        }
+        return 0
+    }
+    for i in range(3) {
+        val c: shared Cell = ch.recv()
+        println("{c.v}")
+    }
+    await t
+}
+```
+
+```output
+0
+10
+20
+```
+
+#### 7.5.3 Data races
+
+Two accesses to the same place from different threads, at least one of
+them a write, that no happens-before edge orders are a *data race*. In a
+borrow-checked function (6.9.1) the thread rule B7 rejects them: a task
+that writes a captured `var` or a writable `shared` object while the code
+that started it may use it (`E0379`), and a task that writes a global, or
+reads one that a function writes, without a lock (`E0380`) (6.9.8).
+Elsewhere a task that writes a captured binding, or an object through
+one, warns (`W0604`), and the compiler does not look further. What a racing program does is not
+defined: a read may see an older or a newer value, or, for a value larger
+than a machine word (a string, a list, an object with several fields),
+part of each; a loop may never see a change another thread makes; and a
+string, list or `shared` count written by two threads at once may be left
+broken, after which the program may crash. The run-time checks do not
+detect races (6.4). Share values through a channel, a lock or an atomic
+type instead.
 
 ---
 
@@ -5887,7 +6083,8 @@ argument) refer to the same value, freed with the last copy. `get()`,
 `set(v)`, `swap(v)` (returns the previous value) and
 `compare_and_set(expected, desired)` (whether it stored) work on both;
 `AtomicInt.add(d)` adds and returns the new value. Every operation is
-sequentially consistent.
+sequentially consistent, and orders the plain memory around it (section
+7.5.2).
 
 ```iron
 import atomic

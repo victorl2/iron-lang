@@ -1,0 +1,11 @@
+stack: 3
+heap: 30
+visit 0
+total 7
+visit 1
+total 18
+visit 2
+iron: index out of bounds
+  site: order_checks.iron:29
+  index: 2 bound: 2
+exit: 134
