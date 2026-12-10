@@ -1,0 +1,26 @@
+-- B7: a spawn in a loop sends on the channel once per turn: a `recv` may
+-- take the value of another turn's task.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val done = Channel[Int](4)
+    val cell = shared Cell(0)
+    for i in range(2) {
+        val t = spawn("w") {
+            cell.v = i
+            done.send(0)
+            return 0
+        }
+        done.recv()
+        println("{cell.v}")
+        await t
+    }
+}

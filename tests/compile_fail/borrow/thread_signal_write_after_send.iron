@@ -1,0 +1,24 @@
+-- B7: the task writes the object after its send, so the `recv` does not
+-- order that write.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val done = Channel[Int](1)
+    val cell = shared Cell(0)
+    val t = spawn("w") {
+        done.send(0)
+        cell.v = 7
+        return 0
+    }
+    done.recv()
+    println("{cell.v}")
+    await t
+}

@@ -1,0 +1,24 @@
+-- B7: the channel orders the task's write only before the `recv` that
+-- takes its value; this read comes before it.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val done = Channel[Int](1)
+    val cell = shared Cell(0)
+    val t = spawn("w") {
+        cell.v = 7
+        done.send(0)
+        return 0
+    }
+    println("{cell.v}")
+    done.recv()
+    await t
+}

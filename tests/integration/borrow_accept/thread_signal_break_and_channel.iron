@@ -1,0 +1,61 @@
+-- B7 (#1264): a task that writes a `shared` object and then signals is
+-- ordered before the code that waits for the signal: a `while true` loop
+-- left by `break` once the flag holds the stored value, or the `recv` that
+-- takes the task's one send on a channel.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val ready = AtomicBool.new(false)
+    val a = shared Cell(0)
+    val ta = spawn("flag") {
+        a.v = 7
+        ready.set(true)
+        return 0
+    }
+    while true {
+        if ready.get() {
+            break
+        }
+    }
+    a.v = a.v + 1
+    println("{a.v}")
+    await ta
+
+    val stage = AtomicInt.new(0)
+    val b = shared Cell(0)
+    val tb = spawn("stage") {
+        b.v = 20
+        stage.set(2)
+        return 0
+    }
+    while true {
+        if stage.get() != 2 {
+            continue
+        } else {
+            break
+        }
+    }
+    println("{b.v}")
+    await tb
+
+    val done = Channel[Int](1)
+    val c = shared Cell(0)
+    val tc = spawn("channel") {
+        c.v = 30
+        c.v = c.v + 3
+        done.send(1)
+        return 0
+    }
+    val got = done.recv()
+    c.v = c.v + got
+    println("{c.v}")
+    await tc
+}
