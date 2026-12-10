@@ -74,7 +74,7 @@ if(NOT WIN32)
     add_test(
         NAME test_elide_parity
         COMMAND ${CMAKE_SOURCE_DIR}/tests/oracles/elide_parity.sh
-                ${CMAKE_BINARY_DIR}/ironc_elide_measure
+                ${IRON_ORACLE_ELIDE}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_elide_parity PROPERTIES

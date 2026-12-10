@@ -497,21 +497,24 @@ endfunction()
 
 # The corpus oracles whose subject is the generated program or a result
 # parity, not the compiler's own memory safety (leak_check, freestanding,
-# opt_parity and the borrow result-cache parity over the corpora), run the
-# iron/ironc found in IRON_ORACLE_BIN_DIR when it is set: a build of the
-# same sources without sanitizers. The macOS sanitizer job uses it because a
+# opt_parity, elide_parity and the borrow result-cache parity over the
+# corpora), run the iron, ironc and ironc_elide_measure found in
+# IRON_ORACLE_BIN_DIR when it is set: a build of the same sources without
+# sanitizers. The macOS sanitizer job uses it because a
 # sanitized compiler process costs ten to twenty times more there than on
 # Linux; the Linux sanitizer job leaves it empty, so these oracles still run
 # a sanitized compiler in CI, and every other row (the v4 acceptance shards,
 # the per-fixture rows, the fuzzers) keeps the compiler of this build.
 set(IRON_ORACLE_BIN_DIR "" CACHE PATH
-    "Directory holding the iron and ironc the corpus oracles run (default: this build)")
+    "Directory holding the iron, ironc and ironc_elide_measure the corpus oracles run (default: this build)")
 if(IRON_ORACLE_BIN_DIR STREQUAL "")
     set(IRON_ORACLE_IRON "${CMAKE_BINARY_DIR}/iron")
     set(IRON_ORACLE_IRONC "$<TARGET_FILE:ironc>")
+    set(IRON_ORACLE_ELIDE "${CMAKE_BINARY_DIR}/ironc_elide_measure")
 else()
     set(IRON_ORACLE_IRON "${IRON_ORACLE_BIN_DIR}/iron")
     set(IRON_ORACLE_IRONC "${IRON_ORACLE_BIN_DIR}/ironc")
+    set(IRON_ORACLE_ELIDE "${IRON_ORACLE_BIN_DIR}/ironc_elide_measure")
     message(STATUS "Iron: corpus oracles run the compiler in ${IRON_ORACLE_BIN_DIR}")
 endif()
 

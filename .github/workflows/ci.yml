@@ -118,10 +118,11 @@ jobs:
         # A sanitized iron or ironc process costs 10 to 25 times a plain one
         # on the 3-core hosted Mac (about 70 ms of sanitizer start-up alone,
         # against 35 ms on Linux), and the corpus oracles start several
-        # thousand of them. leak_check, freestanding, opt_parity and the
-        # borrow result-cache parity check the generated programs or a
-        # result parity, so here they run this unsanitized build of the same
-        # sources (IRON_ORACLE_BIN_DIR in CMakeLists.txt). The sanitized
+        # thousand of them. leak_check, freestanding, opt_parity,
+        # elide_parity and the borrow result-cache parity check the
+        # generated programs or a result parity, so here they run this
+        # unsanitized build of the same sources (IRON_ORACLE_BIN_DIR in
+        # CMakeLists.txt). The sanitized
         # compiler still builds the whole corpus on macOS in the v4
         # acceptance shards, and the Linux leg of this job runs these
         # oracles with the sanitized compiler.
@@ -131,7 +132,7 @@ jobs:
             -DCMAKE_C_COMPILER=clang \
             -DOPENSSL_ROOT_DIR="${OPENSSL_ROOT_DIR:-/usr}" \
             -G Ninja
-          cmake --build build-oracle --target iron ironc
+          cmake --build build-oracle --target iron ironc ironc_elide_measure
           echo "IRON_ORACLE_BIN_DIR=$PWD/build-oracle" >> "$GITHUB_ENV"
 
       - name: Configure (Debug with ASan/UBSan)

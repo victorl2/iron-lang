@@ -46,8 +46,10 @@ done
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/iron_elide.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 WATCHDOG=$(command -v timeout || command -v gtimeout || true)
-if [ -z "$WATCHDOG" ]; then
-    echo "elide_parity: a timeout command is required to enforce fixture deadlines" >&2
+# macOS has no timeout(1); the deadline then comes from the same Python
+# watchdog opt_parity.sh uses.
+if [ -z "$WATCHDOG" ] && ! command -v python3 >/dev/null; then
+    echo "elide_parity: a timeout command or python3 is required to enforce fixture deadlines" >&2
     exit 2
 fi
 
@@ -64,7 +66,12 @@ fi
 run_with_timeout() {
     local seconds=$1 output=$2 binary=$3 rc
     local command=(sh -c '"$1"; printf "%s\n" "$?" > "$2"' sh "$binary" "$output.exit")
-    "$WATCHDOG" -k 1 "$seconds" "${command[@]}" >"$output" 2>&1
+    if [ -n "$WATCHDOG" ]; then
+        "$WATCHDOG" -k 1 "$seconds" "${command[@]}" >"$output" 2>&1
+    else
+        python3 "$REPO/tests/benchmarks/benchmark_process.py" --timeout "$seconds" \
+            --output "$output" -- "${command[@]}"
+    fi
     rc=$?
     if [ "$rc" -eq 0 ] && [ -s "$output.exit" ]; then
         cat "$output.exit"
