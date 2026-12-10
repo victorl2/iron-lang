@@ -54,6 +54,22 @@ def witnesses(out):
     return got
 
 
+def direct_run(ironc, single):
+    """What the harness run printed, built and run by hand: for a failure."""
+    prog = os.path.join(single, "direct.iron")
+    with open(prog, "w") as f:
+        f.write(SINGLE.replace("//iron:borrow", "").replace("func main() {}",
+                "func main() {\n    unused(true)\n}"))
+    exe = os.path.join(single, "direct" + (".exe" if os.name == "nt" else ""))
+    b = subprocess.run([ironc, "build", "--borrow-audit", "--no-borrow-check", prog, "-o", exe],
+                       cwd=single, capture_output=True, text=True, timeout=300)
+    if b.returncode != 0:
+        return f"the harness by hand does not build: {b.stdout[-600:]} {b.stderr[-600:]}"
+    env = dict(os.environ, IRON_PANIC_FORMAT="json")
+    r = subprocess.run([exe], cwd=single, capture_output=True, text=True, timeout=60, env=env)
+    return f"the harness by hand: exit {r.returncode}, stderr: {r.stderr[-1200:]}"
+
+
 def run(cmd, cwd):
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=900)
     try:
@@ -104,6 +120,7 @@ def main():
             w = got.get("unused")
             if not w or w["status"] != "confirmed" or w.get("via") != "a harness that calls `unused`":
                 bad.append(f"single file: `unused` is not confirmed by the harness: {w}")
+                bad.append(direct_run(ironc, single))
             w = got.get("opaque")
             if not w or w["status"] != "none" or not w["reason"].startswith("not reachable"):
                 bad.append(f"single file: `opaque` has a witness or another reason: {w}")
