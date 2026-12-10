@@ -1,0 +1,26 @@
+// #1266: a call through an interface with a list literal argument holding
+// a Map[String, shared [String]] named Iron_unknown_take.
+object D1 {
+    var f0: Map[String, shared [String]]
+    init(a0: Map[String, shared [String]]) {
+        self.f0 = a0.copy()
+    }
+}
+
+interface I1 {
+    readonly func cnt(xs: [D1]) -> Int
+}
+
+object A impl I1 {
+    val v: Int
+    readonly func cnt(xs: [D1]) -> Int {
+        return len(xs)
+    }
+}
+
+func main() {
+    val s: I1 = A(1)
+    var m4 = Map[String, shared [String]]()
+    m4.put("k5", shared [])
+    println("{s.cnt([D1(m4.take())])}")
+}

@@ -15185,6 +15185,20 @@ static bool holds_waiting_lambda(const Iron_Node *n) {
 static bool forget_waiting_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
     (void)v;
     if (n && holds_waiting_lambda(n)) ((Iron_ExprNode *)n)->resolved_type = NULL;
+    /* A method call argument that waits for its parameter type (a plain
+     * list literal, `shared [..]`, `weak null`) is checked only while it
+     * has no type: kept from the previous round, what it holds was not
+     * checked again, and a value typed before a generic instance existed
+     * (`s.cnt([D1(m.take())])` with m: Map[String, shared [String]])
+     * stayed unresolved and the C called Iron_unknown_take (#1266). */
+    if (n && n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        for (int i = 0; i < mc->arg_count; i++) {
+            Iron_Node *a = mc->args[i];
+            if (is_plain_list_literal(a) || shared_list_or_weak_null(a))
+                ((Iron_ExprNode *)a)->resolved_type = NULL;
+        }
+    }
     return true;
 }
 
@@ -15194,8 +15208,9 @@ static bool forget_waiting_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
  * kept from the previous round, its body was not checked again, so a
  * generic call in it (`xs[1].visit(func() { change(xs) })`) never named
  * the instance cloned after that round and the C called the template
- * (#1200). Forget those types so every round checks the lambda as the
- * first one did. */
+ * (#1200). The same holds for the other method arguments that wait for
+ * their parameter type. Forget those types so every round checks them as
+ * the first one did. */
 static void forget_waiting_lambda_types(Iron_Program *program) {
     Iron_Visitor vis = { .ctx = NULL, .visit_node = forget_waiting_lambda_visit,
                          .post_visit = NULL };
