@@ -530,9 +530,20 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         /* Global bindings are visible throughout the file, before their
          * declaration too (manual 5): define them here, not when Pass 2
          * reaches them. Pass 2 resolves the initializer and keeps this
-         * symbol. A destructuring `val (a, b)` is not a module global. */
+         * symbol. A destructuring `val (a, b) = e` defines one global per
+         * name. */
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)node;
+            for (int i = 0; i < vd->binding_count; i++) {
+                const char *bn = vd->binding_names[i];
+                if (!bn) continue;  /* wildcard */
+                define_sym(ctx, bn, IRON_SYM_VARIABLE, node, vd->span,
+                           /*is_mutable=*/false, /*is_private=*/false);
+                if (vd->is_pub) {
+                    Iron_Symbol *ds = iron_scope_lookup_local(ctx->global_scope, bn);
+                    if (ds && ds->decl_node == node) ds->is_pub = true;
+                }
+            }
             if (vd->name && vd->binding_count == 0) {
                 define_sym(ctx, vd->name, IRON_SYM_VARIABLE, node, vd->span,
                            /*is_mutable=*/false, /*is_private=*/false);
@@ -961,7 +972,8 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
             /* Phase 59 01d: destructure binding defines multiple symbols. */
             if (vd->binding_count > 0) {
                 for (int i = 0; i < vd->binding_count; i++) {
-                    if (vd->binding_names[i]) {  /* skip wildcards */
+                    if (vd->binding_names[i] &&  /* skip wildcards */
+                        !global_predefined(ctx, vd->binding_names[i], node)) {
                         define_sym(ctx, vd->binding_names[i], IRON_SYM_VARIABLE,
                                    node, vd->span,
                                    /*is_mutable=*/false, /*is_private=*/false);
@@ -1881,8 +1893,8 @@ static void order_global_inits(Iron_Program *program) {
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *d = program->decls[i];
         if (!d) continue;
-        if ((d->kind == IRON_NODE_VAL_DECL && ((Iron_ValDecl *)d)->name &&
-             ((Iron_ValDecl *)d)->binding_count == 0) ||
+        if ((d->kind == IRON_NODE_VAL_DECL && (((Iron_ValDecl *)d)->name ||
+                                               ((Iron_ValDecl *)d)->binding_count > 0)) ||
             (d->kind == IRON_NODE_VAR_DECL && ((Iron_VarDecl *)d)->name)) {
             hmput(g.gidx, d, (int)arrlen(slots));
             arrput(slots, i);

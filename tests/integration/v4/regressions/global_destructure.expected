@@ -1,0 +1,9 @@
+drop wild
+1 xy 1 8
+m2 7 1 kept
+s1
+true 2 true
+8 2 3
+ab 1 ab! 2
+ab 1
+drop kept

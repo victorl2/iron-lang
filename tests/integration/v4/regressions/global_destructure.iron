@@ -1,0 +1,40 @@
+// A destructuring `val (a, b) = e` at the top level declares one global per
+// name (#1188). It passed the checker but the lowering skipped it, so the
+// generated C named undeclared identifiers. The initializer runs once, in
+// the order of what it reads, and the elements move into the globals: a
+// list in a tuple literal or a call's result is freed once, at exit; an
+// object with a drop block is dropped once; a wildcard's element is dropped
+// when the initializer has run.
+object Res {
+    val name: String
+    drop { println("drop {self.name}") }
+}
+
+func make() -> ([String], Int) { return (["m" + "1", "m" + "2"], 7) }
+func total() -> Int { return gn + cnt }
+
+// Reads globals declared below it, through a function too.
+val t = total()
+val (ga, gn) = (["x" + "y"], 1)
+val (ms, cnt) = make()
+// A written type: the literal's elements take their components.
+val (s, _): (String?, Res) = ("s" + "1", Res("wild"))
+val (opt, nums): (Int?, [Int?]) = (null, [1, null])
+val (r, k) = (Res("kept"), ga.len())
+val (fs, fn2) = (ms.copy(), 3)
+// From another global's tuple: copied, the tuple keeps its elements.
+val gt = ("a" + "b", 1)
+val (x, y) = gt
+val (p, q) = (x + "!", y + 1)
+
+func main() {
+    println("{ga.len()} {ga[0]} {gn} {t}")
+    println("{ms[1]} {cnt} {k} {r.name}")
+    if s != null { println("{s}") }
+    println("{opt == null} {nums.len()} {nums[1] == null}")
+    val f = func() -> Int { return gn + cnt }
+    println("{f()} {fs.len()} {fn2}")
+    println("{x} {y} {p} {q}")
+    val (l1, l2) = gt
+    println("{l1} {l2}")
+}

@@ -21,7 +21,7 @@ static bool is_global_decl(Iron_Node *d) {
     if (d->kind == IRON_NODE_VAR_DECL) return ((Iron_VarDecl *)d)->name != NULL;
     if (d->kind == IRON_NODE_VAL_DECL) {
         Iron_ValDecl *vd = (Iron_ValDecl *)d;
-        return vd->name != NULL && vd->binding_count == 0;
+        return vd->name != NULL || vd->binding_count > 0;
     }
     return false;
 }
@@ -31,9 +31,14 @@ static Iron_Node *global_init(Iron_Node *d) {
     return ((Iron_ValDecl *)d)->init;
 }
 
+/* The name a diagnostic gives a global: the first name a destructuring
+ * `val (a, b) = e` binds. */
 static const char *global_name(Iron_Node *d) {
     if (d->kind == IRON_NODE_VAR_DECL) return ((Iron_VarDecl *)d)->name;
-    return ((Iron_ValDecl *)d)->name;
+    Iron_ValDecl *vd = (Iron_ValDecl *)d;
+    for (int i = 0; !vd->name && i < vd->binding_count; i++)
+        if (vd->binding_names[i]) return vd->binding_names[i];
+    return vd->name ? vd->name : "_";
 }
 
 static void queue_body(GoWalk *w, Iron_Node *decl) {

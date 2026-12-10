@@ -1,0 +1,6 @@
+// The type written after a top-level destructuring pattern is checked
+// against the initializer, as for a local one (#1188, #1189).
+val (a, b): (Int, Int) = ("x", 1)
+func main() {
+    println("{a} {b}")
+}

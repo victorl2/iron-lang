@@ -293,12 +293,27 @@ static IronHIR_Expr *make_global_ident(IronHIR_LowerCtx *ctx, const char *name,
 }
 
 /* Resolved-type fallback for a global reference: prefer the reference site's
- * typecheck annotation, else the declaration's resolved type. */
-static Iron_Type *global_decl_type(Iron_Node *decl) {
+ * typecheck annotation, else the declaration's resolved type. A name bound
+ * by a destructuring `val (a, b) = e` has its component of the tuple. */
+static Iron_Type *global_decl_type(Iron_Node *decl, const char *name) {
     if (!decl) return NULL;
     /* Iron_ValDecl and Iron_VarDecl share the {span, kind, name, type_ann,
      * init, declared_type} prefix — cast through Iron_ValDecl. */
-    return ((Iron_ValDecl *)decl)->declared_type;
+    Iron_ValDecl *vd = (Iron_ValDecl *)decl;
+    if (decl->kind == IRON_NODE_VAL_DECL && vd->binding_count > 0) {
+        Iron_Type *t = vd->declared_type;
+        for (int i = 0; name && i < vd->binding_count; i++)
+            if (vd->binding_names[i] && strcmp(vd->binding_names[i], name) == 0)
+                return t && t->kind == IRON_TYPE_TUPLE && i < t->tuple.elem_count
+                           ? t->tuple.elem_types[i] : NULL;
+        return NULL;
+    }
+    return vd->declared_type;
+}
+
+static bool global_is_destructure(Iron_Node *decl) {
+    return decl && decl->kind == IRON_NODE_VAL_DECL &&
+           ((Iron_ValDecl *)decl)->binding_count > 0;
 }
 
 static Iron_Node *global_decl_init(Iron_Node *decl) {
@@ -1141,6 +1156,107 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
     iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, id, type, init, mutable, span));
 }
 
+/* A tuple destructure `val (a, b, ...) = init`, desugared into
+ *   let __tuple_tmp_N = init
+ *   let <name_i>      = __tuple_tmp_N.v<i>  (per position)
+ * appended to the current block. For a destructure at the top level
+ * (`global`, lowered inside __iron_module_init) each name is a module
+ * global, assigned instead of declared. */
+static void lower_destructure_hir(IronHIR_LowerCtx *ctx, Iron_ValDecl *vd,
+                                  bool global, Iron_Span span) {
+    IronHIR_Module *mod = ctx->module;
+    IronHIR_Block  *blk = ctx->current_block;
+    IronHIR_Expr *init_expr = vd->init
+        ? lower_expr_hir(ctx, vd->init)
+        : NULL;
+    /* Resolved tuple type: prefer the declared_type set by the
+     * typechecker (authoritative); fall back to the lowered
+     * expression's type. */
+    Iron_Type *tuple_ty = vd->declared_type
+        ? vd->declared_type
+        : (init_expr ? init_expr->type : NULL);
+    if (!tuple_ty || tuple_ty->kind != IRON_TYPE_TUPLE) {
+        /* Typechecker should have caught this; emit a stub let so
+         * downstream passes have something to chew on and return. */
+        iron_hir_block_add_stmt(blk,
+            iron_hir_stmt_let(mod, iron_hir_alloc_var(mod, "__bad_tuple",
+                                                        iron_type_make_primitive(IRON_TYPE_ERROR),
+                                                        false),
+                              iron_type_make_primitive(IRON_TYPE_ERROR),
+                              init_expr, false, span));
+        return;
+    }
+
+    /* Create tmp var for the tuple init. A tuple that is not a
+     * place (a tuple literal, a call's or an await's result, a
+     * field of a temporary) belongs to nothing else, so its
+     * elements move into the bindings (`__tuple_mv_`, see
+     * hir_to_lir.c). A tuple binding (`val (a, b) = t`), field or
+     * element keeps its elements: they are copied, or
+     * destructuring `t` twice freed them twice. A tuple literal
+     * was copied too, and the temporary then freed what the
+     * bindings held: a list in it was freed twice (#1184). */
+    bool moves = init_expr && !iron_hir_expr_is_place(init_expr);
+    char tmp_name[64];
+    snprintf(tmp_name, sizeof(tmp_name), "%s%d",
+             moves ? "__tuple_mv_" : "__tuple_tmp_",
+             ctx->lift_counter++);
+    /* The identifiers below keep a pointer to the name, so it must
+     * outlive this frame (it pointed into tmp_name). */
+    const char *tmp_name_kept = iron_arena_strdup(ctx->module->arena, tmp_name,
+                                                  strlen(tmp_name));
+    if (!tmp_name_kept) iron_oom_abort("hir_lower.c:tuple temporary name");
+    IronHIR_VarId tmp_id = iron_hir_alloc_var(mod, tmp_name,
+                                               tuple_ty, false);
+    iron_hir_block_add_stmt(blk,
+        iron_hir_stmt_let(mod, tmp_id, tuple_ty, init_expr,
+                          false, span));
+
+    /* One let (or global assignment) per position. A wildcard gets a
+     * hidden binding: each element is moved out of the temporary, and
+     * the binding's scope exit drops what the program does not keep. */
+    for (int i = 0; i < vd->binding_count; i++) {
+        const char *binding = vd->binding_names[i];
+        bool hidden_binding = !binding;
+        char hidden[32];
+        if (!binding) {
+            snprintf(hidden, sizeof(hidden), "__tuple_skip_%d_%d", ctx->lift_counter++, i);
+            binding = iron_arena_strdup(ctx->module->arena, hidden, strlen(hidden));
+            if (!binding) iron_oom_abort("hir_lower.c:tuple wildcard");
+        }
+        Iron_Type *elem_ty = (i < tuple_ty->tuple.elem_count)
+            ? tuple_ty->tuple.elem_types[i]
+            : iron_type_make_primitive(IRON_TYPE_ERROR);
+
+        char field_name[12];
+        snprintf(field_name, sizeof(field_name), "v%d", i);
+        const char *fname_arena = (const char *)iron_arena_alloc(
+            ctx->module->arena, strlen(field_name) + 1, 1);
+        if (!fname_arena) iron_oom_abort("hir_lower.c:lower_destructure_hir fname");
+        memcpy((char *)fname_arena, field_name, strlen(field_name) + 1);
+
+        IronHIR_Expr *tmp_ref = iron_hir_expr_ident(mod, tmp_id,
+                                                     tmp_name_kept,
+                                                     tuple_ty, span);
+        IronHIR_Expr *elem_expr = iron_hir_expr_field_access(mod,
+                                                              tmp_ref,
+                                                              fname_arena,
+                                                              elem_ty,
+                                                              span);
+        if (global && !hidden_binding) {
+            IronHIR_Expr *target = make_global_ident(ctx, binding, elem_ty, span);
+            iron_hir_block_add_stmt(blk, iron_hir_stmt_assign(mod, target, elem_expr, span));
+            continue;
+        }
+        IronHIR_VarId bind_id = iron_hir_alloc_var(mod, hir_local_name(ctx, binding),
+                                                    elem_ty, false);
+        declare_var(ctx, binding, bind_id);
+        iron_hir_block_add_stmt(blk,
+            iron_hir_stmt_let(mod, bind_id, elem_ty, elem_expr,
+                              false, span));
+    }
+}
+
 static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     if (!node) return NULL;
     IronHIR_Module *mod  = ctx->module;
@@ -1155,94 +1271,8 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         Iron_Type    *ty = vd->declared_type;
         if (!ty) ty = resolve_type_ann(ctx, vd->type_ann);
 
-        /* Phase 59 01d: destructure binding — desugar into
-         *   let __tuple_tmp_N = init
-         *   let <name_i>      = __tuple_tmp_N.v<i>  (per binding)
-         * Wildcard bindings are skipped. Zero new HIR node kinds. */
         if (vd->binding_count > 0) {
-            IronHIR_Expr *init_expr = vd->init
-                ? lower_expr_hir(ctx, vd->init)
-                : NULL;
-            /* Resolved tuple type: prefer the declared_type set by the
-             * typechecker (authoritative); fall back to the lowered
-             * expression's type. */
-            Iron_Type *tuple_ty = vd->declared_type
-                ? vd->declared_type
-                : (init_expr ? init_expr->type : NULL);
-            if (!tuple_ty || tuple_ty->kind != IRON_TYPE_TUPLE) {
-                /* Typechecker should have caught this; emit a stub let so
-                 * downstream passes have something to chew on and return. */
-                iron_hir_block_add_stmt(blk,
-                    iron_hir_stmt_let(mod, iron_hir_alloc_var(mod, "__bad_tuple",
-                                                                iron_type_make_primitive(IRON_TYPE_ERROR),
-                                                                false),
-                                      iron_type_make_primitive(IRON_TYPE_ERROR),
-                                      init_expr, false, span));
-                return NULL;
-            }
-
-            /* Create tmp var for the tuple init. A tuple that is not a
-             * place (a tuple literal, a call's or an await's result, a
-             * field of a temporary) belongs to nothing else, so its
-             * elements move into the bindings (`__tuple_mv_`, see
-             * hir_to_lir.c). A tuple binding (`val (a, b) = t`), field or
-             * element keeps its elements: they are copied, or
-             * destructuring `t` twice freed them twice. A tuple literal
-             * was copied too, and the temporary then freed what the
-             * bindings held: a list in it was freed twice (#1184). */
-            bool moves = init_expr && !iron_hir_expr_is_place(init_expr);
-            char tmp_name[64];
-            snprintf(tmp_name, sizeof(tmp_name), "%s%d",
-                     moves ? "__tuple_mv_" : "__tuple_tmp_",
-                     ctx->lift_counter++);
-            /* The identifiers below keep a pointer to the name, so it must
-             * outlive this frame (it pointed into tmp_name). */
-            const char *tmp_name_kept = iron_arena_strdup(ctx->module->arena, tmp_name,
-                                                          strlen(tmp_name));
-            if (!tmp_name_kept) iron_oom_abort("hir_lower.c:tuple temporary name");
-            IronHIR_VarId tmp_id = iron_hir_alloc_var(mod, tmp_name,
-                                                       tuple_ty, false);
-            iron_hir_block_add_stmt(blk,
-                iron_hir_stmt_let(mod, tmp_id, tuple_ty, init_expr,
-                                  false, span));
-
-            /* Emit one let per position. A wildcard gets a hidden binding:
-             * each element is moved out of the temporary, and the binding's
-             * scope exit drops what the program does not keep. */
-            for (int i = 0; i < vd->binding_count; i++) {
-                const char *binding = vd->binding_names[i];
-                char hidden[32];
-                if (!binding) {
-                    snprintf(hidden, sizeof(hidden), "__tuple_skip_%d_%d", ctx->lift_counter++, i);
-                    binding = iron_arena_strdup(ctx->module->arena, hidden, strlen(hidden));
-                    if (!binding) iron_oom_abort("hir_lower.c:tuple wildcard");
-                }
-                Iron_Type *elem_ty = (i < tuple_ty->tuple.elem_count)
-                    ? tuple_ty->tuple.elem_types[i]
-                    : iron_type_make_primitive(IRON_TYPE_ERROR);
-                IronHIR_VarId bind_id = iron_hir_alloc_var(mod, hir_local_name(ctx, binding),
-                                                            elem_ty, false);
-                declare_var(ctx, binding, bind_id);
-
-                char field_name[12];
-                snprintf(field_name, sizeof(field_name), "v%d", i);
-                const char *fname_arena = (const char *)iron_arena_alloc(
-                    ctx->module->arena, strlen(field_name) + 1, 1);
-                if (!fname_arena) iron_oom_abort("hir_lower.c:lower_stmt_hir tuple_destructure fname");
-                memcpy((char *)fname_arena, field_name, strlen(field_name) + 1);
-
-                IronHIR_Expr *tmp_ref = iron_hir_expr_ident(mod, tmp_id,
-                                                             tmp_name_kept,
-                                                             tuple_ty, span);
-                IronHIR_Expr *elem_expr = iron_hir_expr_field_access(mod,
-                                                                      tmp_ref,
-                                                                      fname_arena,
-                                                                      elem_ty,
-                                                                      span);
-                iron_hir_block_add_stmt(blk,
-                    iron_hir_stmt_let(mod, bind_id, elem_ty, elem_expr,
-                                      false, span));
-            }
+            lower_destructure_hir(ctx, vd, false, span);
             return NULL;
         }
 
@@ -2350,7 +2380,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             ptrdiff_t cidx = shgeti(ctx->global_decls_map, id->name);
             if (cidx >= 0) {
                 Iron_Type *ty = id->resolved_type;
-                if (!ty) ty = global_decl_type(ctx->global_decls_map[cidx].value);
+                if (!ty) ty = global_decl_type(ctx->global_decls_map[cidx].value, id->name);
                 return make_global_ident(ctx, id->name, ty, span);
             }
         }
@@ -3534,8 +3564,16 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
 
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)decl;
-            /* Tuple-destructure at top level (binding_count > 0) has no
-             * single name — not supported as a module global; skip. */
+            /* A destructuring `val (a, b) = e` registers each name; all
+             * map to the one declaration, whose initializer runs once. */
+            for (int bi = 0; bi < vd->binding_count; bi++) {
+                const char *bn = vd->binding_names[bi];
+                if (!bn || shgeti(ctx->global_decls_map, bn) >= 0) continue;
+                shput(ctx->global_decls_map, (char *)bn, decl);
+                arrput(ctx->global_decl_order, bn);
+                if (vd->init && iron_stdlib_origin_classify(vd->span.filename) == 0)
+                    activate_global(ctx, bn);
+            }
             if (vd->name && vd->binding_count == 0 &&
                 shgeti(ctx->global_decls_map, vd->name) < 0) {
                 shput(ctx->global_decls_map, (char *)vd->name, decl);
@@ -4137,21 +4175,43 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
             Iron_Node *decl     = ctx->global_decls_map[mi].value;
             Iron_Node *init_ast = global_decl_init(decl);
             if (!init_ast) continue;  /* bare decl — static stays zero */
-            Iron_Type *gtype    = global_decl_type(decl);
+            Iron_Type *gtype    = global_decl_type(decl, nm);
             Iron_Span  gspan    = ((Iron_ValDecl *)decl)->span;
+
+            IronHIR_Stmt *as = NULL;
+            if (global_is_destructure(decl)) {
+                /* `val (a, b) = e`: the initializer runs once and its
+                 * elements move into every name's global (in a block, so
+                 * a wildcard's hidden binding is dropped at its end). */
+                Iron_ValDecl *dv = (Iron_ValDecl *)decl;
+                for (int bi = 0; bi < dv->binding_count; bi++) {
+                    if (!dv->binding_names[bi]) continue;
+                    activate_global(ctx, dv->binding_names[bi]);
+                    shput(emitted, (char *)dv->binding_names[bi], 1);
+                }
+                IronHIR_Block *dblk = iron_hir_block_create(mod);
+                IronHIR_Block *outer = ctx->current_block;
+                ctx->current_block = dblk;
+                push_scope(ctx);
+                lower_destructure_hir(ctx, dv, true, gspan);
+                pop_scope(ctx);
+                ctx->current_block = outer;
+                as = iron_hir_stmt_block(mod, dblk, gspan);
+            }
 
             /* May activate more globals (fixed point) and queue lambda
              * lifts (processed by pass 3, which runs after this). */
-            IronHIR_Expr *init_e = lower_expr_hir(ctx, init_ast);
+            IronHIR_Expr *init_e = as ? NULL : lower_expr_hir(ctx, init_ast);
             /* Constant data: initialized statically, no assignment (so it
              * also holds its value before __iron_module_init runs). */
-            if (decl->kind == IRON_NODE_VAL_DECL && global_init_is_const(init_e, gtype)) {
+            if (!as && decl->kind == IRON_NODE_VAL_DECL && global_init_is_const(init_e, gtype)) {
                 shput(const_inits, (char *)nm, init_e);
                 continue;
             }
-            IronHIR_Expr *target = make_global_ident(ctx, nm, gtype, gspan);
-            IronHIR_Stmt *as     = iron_hir_stmt_assign(mod, target, init_e,
-                                                        gspan);
+            if (!as) {
+                IronHIR_Expr *target = make_global_ident(ctx, nm, gtype, gspan);
+                as = iron_hir_stmt_assign(mod, target, init_e, gspan);
+            }
 
             /* Declaration-order insertion position. */
             int pos = 0;
@@ -4197,8 +4257,8 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
         if (mi < 0) continue;
         Iron_Node    *decl = ctx->global_decls_map[mi].value;
         Iron_ValDecl *vd   = (Iron_ValDecl *)decl;  /* shared prefix */
-        globals[gi].name       = vd->name;
-        globals[gi].type       = vd->declared_type;
+        globals[gi].name       = nm;
+        globals[gi].type       = global_decl_type(decl, nm);
         globals[gi].is_mutable = (decl->kind == IRON_NODE_VAR_DECL);
         globals[gi].has_init   = (vd->init != NULL);
         globals[gi].span       = vd->span;
@@ -4252,6 +4312,15 @@ IronHIR_Module *iron_hir_lower(Iron_Program *program, Iron_Scope *global_scope,
         iron_global_init_order(program, NULL, NULL, &order);
         const char **names = NULL;
         for (ptrdiff_t i = 0; i < arrlen(order); i++) {
+            if (global_is_destructure(order[i])) {
+                Iron_ValDecl *dv = (Iron_ValDecl *)order[i];
+                for (int bi = 0; bi < dv->binding_count; bi++) {
+                    const char *bn = dv->binding_names[bi];
+                    ptrdiff_t mi = bn ? shgeti(ctx.global_decls_map, bn) : -1;
+                    if (mi >= 0 && ctx.global_decls_map[mi].value == order[i]) arrput(names, bn);
+                }
+                continue;
+            }
             const char *nm = order[i]->kind == IRON_NODE_VAR_DECL
                                  ? ((Iron_VarDecl *)order[i])->name
                                  : ((Iron_ValDecl *)order[i])->name;
