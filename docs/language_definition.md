@@ -4547,10 +4547,48 @@ borrow-check error also has:
   copy of one element or a change in when something runs (a call computed
   earlier, a task awaited earlier), then a copy of a list (more when the
   copy is made in a loop), and marking the function `//iron:noborrow` (the
-  raw memory of 6.9.3 only) last. Each fix has a `kind` (`move`, `remove`,
-  `scope`, `copy`, `bind`, `await`, `vouch`), a `title`, an `effect` that
-  says what it changes ("copies `xs` once each time the loop starts"), and
-  its `edits`.
+  raw memory of 6.9.3 only) last. Of two fixes of the same cost, one that
+  keeps the program's behaviour comes first. Each fix has a `kind` (`move`,
+  `remove`, `scope`, `copy`, `bind`, `await`, `vouch`), a `title`, an
+  `effect` that says what it changes ("copies `xs` once each time the loop
+  starts"), its `behaviour` and `order` (below), and its `edits`.
+
+A fix's `behaviour` says what it does to what the program can be seen to do
+(7.5.1):
+
+| `behaviour` | Meaning |
+|-------------|---------|
+| `keeps-behaviour` | The checker proved that the program prints, reads, stops and synchronizes as before, in the same order. The one difference allowed is the run-time check the error is about (6.9.13): the program before the fix may stop at it, and the fixed one runs past it. |
+| `changes-effect-order` | Some of the program's effects may run in another order. `order` names them: ``"`println(x)` (io) now runs after `log.flush()` (io)"``. |
+| `vouch` | The fix marks the function `//iron:noborrow`: the checker no longer checks it. |
+
+`order` is `null` unless the label is `changes-effect-order`. The checker
+proves a fix keeps the behaviour from the code the fix runs at another time
+(the statement it moves, the expression it computes earlier) and the code
+that one is moved past:
+
+- Neither side may synchronize with another thread: `spawn`, `await`, a
+  parallel `for`, a method of `Channel`, `Mutex`, `RWLock`, an atomic or a
+  `Pool`, or a lock's guard, whose end releases the lock. Awaiting a task
+  earlier, or later, always changes the order of the task's effects.
+- Neither side may write a binding the other reads; a closure called on one
+  side may read any binding it captured, and a pointer used on one side may
+  point into a value the other side overwrites in place.
+- One of the two sides must do nothing observable: no capability (5.11)
+  used by it or by what it calls, or by the `drop` and `copy` blocks it
+  runs; no run-time check that may stop the program (an index, an integer
+  `/`, `%`, `<<` or `>>` by a value that is not a literal, a call to a
+  function whose body has one), no call to code whose effects are not known
+  (a function value, an interface method), no `while` loop, and no write
+  to a global or through a pointer, a `shared` handle or a `heap` value.
+
+A copy (`copy`, `bind`) keeps the behaviour when the `copy` blocks of what
+it copies use no capability and the call it is given to does not change it
+(a method that is not `readonly` or `pure` called on it, a `var` parameter):
+otherwise the call changes the copy, not the original. Removing a `free`
+that a `defer free` repeats keeps the behaviour. Lifting a block's
+statements into the enclosing block keeps it when the `drop` of none of its
+locals, and none of its deferred statements, has an effect.
 
 The candidates come from the events of the path, not from a list of known
 programs. When two events sit in different statements of one block, the
@@ -4573,7 +4611,8 @@ and the language server look for fixes; a plain `iron check` does not.
 Lines and columns are 1-based and count bytes; the end of a span or an edit
 is exclusive, and an insertion has its end equal to its start. The document
 ends with the error and warning counts and `fixes`, how many candidate
-fixes were tried and how many passed.
+fixes were tried, how many passed, and how many of those keep the
+program's behaviour (`keeps_behaviour`).
 
 ```json
 {"severity": "error", "code": "E0376", "rule": "B1", "function": "main",
@@ -4587,14 +4626,19 @@ fixes were tried and how many passed.
  "fixes": [
    {"kind": "move", "title": "Move `a.restore(mark)` after line 14", "cost": 0,
     "effect": "`a.restore(mark)` runs after the use on line 14 instead of before it",
+    "behaviour": "keeps-behaviour", "order": null,
     "edits": [
       {"file": "main.iron", "line": 13, "col": 1, "end_line": 14, "end_col": 1, "new_text": ""},
       {"file": "main.iron", "line": 15, "col": 1, "end_line": 15, "end_col": 1,
        "new_text": "    a.restore(mark)\n"}]}]}
 ```
 
-The language server offers the same fixes as quick fixes on the error,
-the cheapest one preferred.
+The language server offers the same fixes as quick fixes on the error, in
+the same order, each title ending with its label (`[keeps-behaviour]`,
+`[changes-effect-order: ...]` with the effects named, `[vouch]`). The first
+fix is preferred, so an editor may apply it on its own, only when it keeps
+the program's behaviour. `--emit-witness` prints the label after each fix
+and, for a fix that changes the order, an `order:` line.
 
 #### 6.9.15 Asking the checker why: `--why` and `--why-summary`
 
@@ -5215,6 +5259,9 @@ thread sees, and how long anything takes. The optimizer may compute
 values earlier or later, merge them or leave them out, and may remove a
 run-time check it proves cannot fail, but it moves no observable effect
 past another, and no run-time check past another check or an effect.
+The fixes the borrow checker offers are labelled by the same rules: a fix
+labelled `keeps-behaviour` leaves the observable behaviour as it was,
+apart from the check the error is about (6.9.14).
 
 *Program order* is the order of the statements, and within a statement:
 

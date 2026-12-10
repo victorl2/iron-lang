@@ -1782,6 +1782,22 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_fixes OK"
         TIMEOUT 600
     )
+    # The behaviour label of each fix (#1163): every fix that keeps the
+    # program's behaviour is run before and after, with the check off, and
+    # prints the same.
+    if(NOT WIN32)
+        add_test(
+            NAME test_borrow_fix_behaviour
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_fix_behaviour.py
+                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_fix_behaviour PROPERTIES
+            PASS_REGULAR_EXPRESSION "borrow_fix_behaviour OK"
+            LABELS "borrow;ordering"
+            TIMEOUT 900
+            PROCESSORS 4
+        )
+    endif()
     # `iron check --why` and `--why-summary` (#1129): the answers for the
     # fixtures of tests/integration/borrow_why are pinned.
     add_test(
