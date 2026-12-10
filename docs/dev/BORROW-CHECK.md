@@ -1015,3 +1015,20 @@ The language server uses both for the hover of a borrow error and for the
 `iron.borrowWhy` and `iron.borrowWhySummary` commands
 (`workspace/executeCommand`). `tests/integration/borrow_why.py` pins the
 JSON answers for the fixtures of `tests/integration/borrow_why/`.
+
+## Witnesses: `--emit-witness`
+
+`cli/borrow_witness.c` builds a single file with the hints that enable the
+checker blanked out and `--borrow-audit` on, runs it once with
+`IRON_PANIC_FORMAT=json` and reads the `borrow_audit` line (function and
+rule, `runtime/iron_panic.c`), then once in text for the panic message.
+`check.c` marks confirmed the first borrow-check error of that rule in that
+function, or failing that one whose function reaches the stopping function
+through calls (or is reached by it, four calls deep at most; `iron_borrow_
+callee_of`) or names the type of a stopping `T.drop`, and with a directory stores the trap, its `.expected` and the
+runnable sibling under `witness/` (`run_tests.sh` skips `witness/` in
+`compile_fail`). `tests/integration/borrow_witness.py`
+(`test_borrow_witness`) checks every trap of `tests/compile_fail/borrow`,
+records the confirmed ones in `tests/integration/borrow_witness/
+confirmed.txt` (none may be lost), runs the stored runnable witnesses, and
+checks that `--emit-witness=DIR` stores all three files.

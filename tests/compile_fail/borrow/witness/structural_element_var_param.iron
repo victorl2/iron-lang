@@ -1,0 +1,16 @@
+-- @expect-panic: iron: list changed while a pointer to one of its elements is in use
+-- The run that confirms structural_element_var_param.iron: `iron check --emit-witness` stored it.
+-- B3: an element passed by reference is borrowed for the entire call.
+func touch(var x: Int, f: func()) {
+    f()
+    x += 1
+}
+
+//           
+func main() {
+    var xs = [1, 2, 3]
+    touch(xs[0], func() {
+        xs.pop()
+    })
+    println("{xs.len()}")
+}

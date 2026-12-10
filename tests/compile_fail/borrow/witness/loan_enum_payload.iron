@@ -1,0 +1,27 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_enum_payload.iron: `iron check --emit-witness` stored it.
+-- B1: an enum payload holding a pointer to a block local, matched later.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+enum R {
+    Some(*P),
+    Nothing
+}
+
+//           
+func main() {
+    var r = R.Nothing
+    {
+        val x = P(8)
+        r = R.Some(x)
+    }
+    match r {
+        R.Some(p) -> println("{p.hp}")
+        R.Nothing -> println("none")
+    }
+}

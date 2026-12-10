@@ -1,0 +1,17 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms consume_pass_after_free.iron: `iron check --emit-witness` stored it.
+-- B2: passed to a function after `free`.
+object Buffer {
+    val id: Int
+}
+
+func read(b: Buffer) -> Int {
+    return b.id
+}
+
+//           
+func main() {
+    val buf = heap Buffer(99)
+    free buf
+    println("{read(buf)}")
+}

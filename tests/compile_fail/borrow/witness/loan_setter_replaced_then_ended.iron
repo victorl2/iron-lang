@@ -1,0 +1,32 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_setter_replaced_then_ended.iron: `iron check --emit-witness` stored it.
+-- B1: a setter that replaces what the receiver held makes it borrow from
+-- its new argument alone, and that one ends first.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Slot {
+    var p: *P
+    init(p: *P) {
+        self.p = p
+    }
+    func set(p: *P) {
+        self.p = p
+    }
+}
+
+//           
+func main() {
+    val outer = P(1)
+    var s = Slot(outer)
+    if true {
+        val inner = P(2)
+        s.set(outer)
+        s.set(inner)
+    }
+    println("{s.p.hp}")
+}

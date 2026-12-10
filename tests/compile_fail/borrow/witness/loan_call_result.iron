@@ -1,0 +1,25 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_call_result.iron: `iron check --emit-witness` stored it.
+-- B1: the callee returns what it was given, so the result borrows from the
+-- caller's local.
+object P {
+    val hp: Int
+}
+
+func stronger(a: *P, b: *P) -> *P {
+    if a.hp > b.hp {
+        return a
+    }
+    return b
+}
+
+//           
+func main() {
+    val base = P(1)
+    var best: *P = base
+    {
+        val challenger = P(9)
+        best = stronger(base, challenger)
+    }
+    println("{best.hp}")
+}

@@ -1,0 +1,42 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_element_left_through_call.iron: `iron check --emit-witness` stored it.
+-- B1: the function that leaves the stale element pointer is two calls
+-- away, and the receiver is what holds it.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func handle() -> *Int {
+        return self.x
+    }
+}
+
+object Team {
+    var members: [P]
+    var best: ?*Int
+    init() {
+        self.members = [P(1), P(2)]
+        self.best = null
+    }
+    func choose() {
+        self.best = self.members[1].handle()
+    }
+    func show() {
+        val q = self.best
+        if q != null {
+            println("{q}")
+        }
+    }
+}
+
+func relay(var t: Team) {
+    t.choose()
+}
+
+//           
+func main() {
+    var t = Team()
+    relay(t)
+    t.show()
+}

@@ -1,0 +1,28 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_rc_enum_released.iron: `iron check --emit-witness` stored it.
+// B1: a pointer into a `shared` object kept in an enum payload, read after
+// the only handle was replaced.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+enum Ref {
+    Some(*Cell),
+    None,
+}
+
+//           
+func main() {
+    var h: Ref = Ref.None
+    var s = shared Pair(Cell(40))
+    h = Ref.Some(s.c)
+    s = shared Pair(Cell(0))
+    match h {
+        Ref.Some(p) -> println("{p.v}")
+        Ref.None -> println("none")
+    }
+}

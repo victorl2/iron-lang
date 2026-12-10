@@ -1,0 +1,22 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_object_returned.iron: `iron check --emit-witness` stored it.
+-- B1: an object holding a pointer to a local is returned.
+object P {
+    val hp: Int
+}
+
+object V {
+    val p: *P
+}
+
+//           
+func mk() -> V {
+    val x = P(5)
+    val v = V(x)
+    return v
+}
+
+func main() {
+    val v = mk()
+    println("{v.p.hp}")
+}

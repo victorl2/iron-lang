@@ -1,0 +1,21 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_rwlock_write_guard_var.iron: `iron check --emit-witness` stored it.
+-- B1: a write guard kept in a `var` stands for its RWLock: the pointer it
+-- stores is read back through a read guard after `inner` is gone.
+object P {
+    val hp: Int
+}
+
+//           
+func main() {
+    val first = P(1)
+    val lk = RWLock[*P](first)
+    {
+        val inner = P(8)
+        var w = lk.write()
+        w.set(inner)
+    }
+    val r = lk.read()
+    val back: *P = r.get()
+    println("{back.hp}")
+}

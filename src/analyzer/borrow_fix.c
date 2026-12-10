@@ -1091,8 +1091,8 @@ void iron_borrow_fix_json(FILE *out, const Iron_BorrowFix *fix) {
     fputs("]}", out);
 }
 
-void iron_diag_json(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult *borrow,
-                    const Iron_BorrowFix *fixes, int fix_count) {
+void iron_diag_json_open(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult *borrow,
+                         const Iron_BorrowFix *fixes, int fix_count) {
     const char *severity = d->level == IRON_DIAG_ERROR ? "error"
                          : d->level == IRON_DIAG_WARNING ? "warning" : "note";
     char code[16];
@@ -1145,5 +1145,10 @@ void iron_diag_json(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult
         }
         fputc(']', out);
     }
+}
+
+void iron_diag_json(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult *borrow,
+                    const Iron_BorrowFix *fixes, int fix_count) {
+    iron_diag_json_open(out, d, borrow, fixes, fix_count);
     fputc('}', out);
 }

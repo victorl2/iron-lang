@@ -1,0 +1,34 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_call_kept.iron: `iron check --emit-witness` stored it.
+-- B1: the callee keeps one argument in another; found through a second
+-- function that only forwards.
+object P {
+    val hp: Int
+}
+
+object Slot {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+    func set(x: *P) {
+        self.p = x
+    }
+}
+
+func store(var slot: Slot, x: *P) {
+    slot.set(x)
+}
+
+//           
+func main() {
+    var slot = Slot()
+    {
+        val inner = P(8)
+        store(slot, inner)
+    }
+    val q = slot.p
+    if q != null {
+        println("{q.hp}")
+    }
+}

@@ -1,0 +1,22 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_mutex_guard_var.iron: `iron check --emit-witness` stored it.
+-- B1: a guard kept in a `var` that only ever holds guards of one lock
+-- stands for that lock, as a `val` guard does: what it stores, the lock
+-- holds, and the next guard reads it back after `inner` is gone.
+object P {
+    val hp: Int
+}
+
+//           
+func main() {
+    val first = P(1)
+    val m = Mutex[*P](first)
+    {
+        val inner = P(8)
+        var g = m.lock()
+        g.set(inner)
+    }
+    val g2 = m.lock()
+    val back: *P = g2.get()
+    println("{back.hp}")
+}

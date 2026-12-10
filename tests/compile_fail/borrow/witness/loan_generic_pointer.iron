@@ -1,0 +1,22 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_generic_pointer.iron: `iron check --emit-witness` stored it.
+-- B1: a pointer given to a generic parameter is the value itself; what the
+-- function returns of it points where the pointer does.
+object P {
+    val hp: Int
+}
+
+func same[T](x: T) -> T {
+    return x
+}
+
+//           
+func pick() -> *P {
+    val p = P(1)
+    val address: *P = p
+    return same(address)
+}
+
+func main() {
+    println("{pick().hp}")
+}

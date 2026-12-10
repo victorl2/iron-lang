@@ -1,0 +1,25 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_rc_tuple_released.iron: `iron check --emit-witness` stored it.
+// B1: a pointer into a `shared` object kept in a tuple and in an enum
+// payload, read after the only handle was replaced. A tuple with one part
+// that can hold a pointer, and an enum with at most one such payload per
+// variant, hold one pointer: their rows keep the object's loans.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+val gcell = Cell(0)
+
+//           
+func main() {
+    var h: (*Cell, Int) = (gcell, 0)
+    var s = shared Pair(Cell(40))
+    h = (s.c, 1)
+    s = shared Pair(Cell(0))
+    val (p, n) = h
+    println("{p.v + n}")
+}

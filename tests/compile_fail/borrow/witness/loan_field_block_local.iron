@@ -1,0 +1,29 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_field_block_local.iron: `iron check --emit-witness` stored it.
+-- B1: a pointer to a block local kept in a field of an outer object.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object V {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+//           
+func main() {
+    var v = V()
+    {
+        val x = P(5)
+        v.p = x
+    }
+    val q = v.p
+    if q != null {
+        println("{q.hp}")
+    }
+}

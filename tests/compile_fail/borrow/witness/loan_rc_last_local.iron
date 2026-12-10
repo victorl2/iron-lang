@@ -1,0 +1,26 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_rc_last_local.iron: `iron check --emit-witness` stored it.
+object Point {
+    val x: Int
+}
+object BoxedPoint {
+    val point: Point
+}
+object ViewPoint {
+    val p: *Point
+}
+
+func read(a: shared BoxedPoint) -> Int {
+    return a.point.x
+}
+
+//           
+func main() {
+    var first = shared BoxedPoint(Point(1))
+    var last = first
+    val view = ViewPoint(last.point)
+    val n = read(last)
+    first = shared BoxedPoint(Point(2))
+    last = first
+    println("{view.p.x + n}")
+}

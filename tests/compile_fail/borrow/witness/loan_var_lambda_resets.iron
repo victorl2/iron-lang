@@ -1,0 +1,21 @@
+-- @expect-panic: iron: stale pointer dereference (arena)
+-- The run that confirms loan_var_lambda_resets.iron: `iron check --emit-witness` stored it.
+-- B1: a lambda held by a `var` that is never assigned again and only ever
+-- called is followed like one held by a `val`.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//           
+func main() {
+    val a = Arena(4096)
+    val h = heap(in: a) P(3)
+    var wipe = func() {
+        a.reset()
+    }
+    wipe()
+    println("{h.hp}")
+}

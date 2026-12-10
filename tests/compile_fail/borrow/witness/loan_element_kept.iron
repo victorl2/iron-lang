@@ -1,0 +1,43 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_element_kept.iron: `iron check --emit-witness` stored it.
+-- B1: a pointer to a list element is lent for one call (manual 6.4); the
+-- callee keeps it in another argument, which is read after the call.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+    func handle() -> *Int {
+        return self.x
+    }
+}
+
+object Hub {
+    var q: ?*Int
+    init() {
+        self.q = null
+    }
+}
+
+func keep(var h: Hub, q: *Int) {
+    h.q = q
+}
+
+func pass(q: *Int) -> *Int {
+    return q
+}
+
+func show(q: *Int) {
+    println("{q}")
+}
+
+//           
+func main() {
+    var ps: [P] = [P(7), P(8)]
+    var hub = Hub()
+    keep(hub, ps[0].x)
+    val q = hub.q
+    if q != null {
+        println("{q}")
+    }
+}

@@ -1,0 +1,15 @@
+-- @expect-panic: iron: dangling stack pointer to frame
+-- The run that confirms loan_heap_copy_block.iron: `iron check --emit-witness` stored it.
+object Cell { val v: Int }
+
+//           
+func main() {
+    val owner = heap Cell(7)
+    var p: ?*Cell = null
+    {
+        val local = owner
+        p = local
+    }
+    if p != null { println("{p.v}") }
+    free owner
+}

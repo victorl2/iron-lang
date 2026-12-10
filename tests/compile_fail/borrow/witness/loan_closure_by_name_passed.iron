@@ -1,0 +1,24 @@
+-- @expect-panic: iron: stale pointer dereference (arena)
+-- The run that confirms loan_closure_by_name_passed.iron: `iron check --emit-witness` stored it.
+-- B1: a lambda held by a `val` is passed by name to a callee that runs it
+-- and then reads through its pointer argument.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+func rd(p: *P, f: func()) -> Int {
+    f()
+    return p.hp
+}
+
+//           
+func main() {
+    val a = Arena(4096)
+    val h = heap(in: a) P(3)
+    val wipe = func() {
+        a.reset()
+    }
+    println("{rd(h, wipe)}")
+}

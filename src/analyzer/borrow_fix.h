@@ -115,5 +115,8 @@ void iron_borrow_fix_json(FILE *out, const Iron_BorrowFix *fix);
  * leave the key out). */
 void iron_diag_json(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult *borrow,
                     const Iron_BorrowFix *fixes, int fix_count);
+/* The same without the closing brace, for a caller that adds fields. */
+void iron_diag_json_open(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult *borrow,
+                         const Iron_BorrowFix *fixes, int fix_count);
 
 #endif /* IRON_BORROW_FIX_H */

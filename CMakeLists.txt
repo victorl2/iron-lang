@@ -622,6 +622,7 @@ add_library(ironc_cli OBJECT
     src/cli/debug_locations.c
     src/cli/build_web.c
     src/cli/check.c
+    src/cli/borrow_witness.c
     src/cli/fmt.c
     src/cli/test_runner.c
     src/cli/toml.c
@@ -1797,6 +1798,20 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "elide_checks_smoke OK"
         TIMEOUT 300
     )
+    # Failing runs for borrow-check rejections (#1125): the traps with a
+    # confirmed witness, the stored runnable witnesses, and storing them.
+    if(NOT WIN32)
+        add_test(
+            NAME test_borrow_witness
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_witness.py
+                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_witness PROPERTIES
+            PASS_REGULAR_EXPRESSION "borrow_witness OK"
+            TIMEOUT 1200
+            PROCESSORS 4
+        )
+    endif()
     # The C object cache (src/cli/cc_cache.h): reuse, keys, invalidation,
     # opting out, an unusable cache directory and parallel cold builds.
     add_test(

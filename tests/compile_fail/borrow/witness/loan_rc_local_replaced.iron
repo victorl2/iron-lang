@@ -1,0 +1,22 @@
+-- @expect-panic: iron: stale pointer dereference
+-- The run that confirms loan_rc_local_replaced.iron: `iron check --emit-witness` stored it.
+-- B1: a local is the only handle to a `shared` object; assigning it frees the
+-- object under the pointer.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+//           
+func main() {
+    var a = shared P(3)
+    val v = V(a.hp)
+    a = shared P(4)
+    println("{v.p}")
+}
