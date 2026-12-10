@@ -63,6 +63,15 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install gh
+        run: |
+          # The self-hosted runner image has no gh; fetch a pinned release.
+          if ! command -v gh >/dev/null 2>&1; then
+            curl -fsSL https://github.com/cli/cli/releases/download/v2.63.2/gh_2.63.2_linux_amd64.tar.gz \
+              | tar -xz -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/gh_2.63.2_linux_amd64/bin" >> "$GITHUB_PATH"
+          fi
+
       - name: Sync CHANGELOG and CMakeLists
         id: sync
         env:
