@@ -503,8 +503,11 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "move it directly above the `func` it is for");
             continue;
         }
+        /* `//iron:noborrow: <reason>`: the reason stays in the directive,
+         * where the borrow checker reads it (borrow_config.h). */
         uint8_t bhint = (vl == 6 && memcmp(v, "borrow", 6) == 0) ? IRON_HINT_BORROW
-                      : (vl == 8 && memcmp(v, "noborrow", 8) == 0) ? IRON_HINT_NOBORROW : 0;
+                      : ((vl == 8 || (vl > 8 && v[8] == ':')) && memcmp(v, "noborrow", 8) == 0)
+                            ? IRON_HINT_NOBORROW : 0;
         if (bhint) {
             /* On a patch the hint would be ambiguous: its methods are
              * flattened next to the target's, so each takes its own. */

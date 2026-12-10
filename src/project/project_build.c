@@ -9,6 +9,7 @@
  * project's vendor/ directory and compiled together with the project.
  */
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -629,7 +630,115 @@ static bool is_borrow_flag(const char *arg) {
            strcmp(arg, "--emit-witness") == 0 || strncmp(arg, "--emit-witness=", 15) == 0 ||
            strcmp(arg, "--report-caps") == 0 || strncmp(arg, "--report-caps=", 14) == 0 ||
            strcmp(arg, "--no-borrow-cache") == 0 || strcmp(arg, "--update-contracts") == 0 ||
-           strcmp(arg, "--elide-checks") == 0 || strcmp(arg, "--no-elide-checks") == 0;
+           strcmp(arg, "--elide-checks") == 0 || strcmp(arg, "--no-elide-checks") == 0 ||
+           strcmp(arg, "--update-ratchet") == 0;
+}
+
+/* ── Lines changed since a git revision (`borrow_check = "changed"`) ─────── */
+
+/* A revision as git takes it, and nothing a shell would read. */
+static bool safe_revision(const char *rev) {
+    if (!rev || !rev[0] || rev[0] == '-') return false;
+    for (const char *c = rev; *c; c++)
+        if (!isalnum((unsigned char)*c) && !strchr("._/~^@{}-+", *c)) return false;
+    return true;
+}
+
+#ifdef _WIN32
+#define GIT_QUIET " 2>NUL"
+#else
+#define GIT_QUIET " 2>/dev/null"
+#endif
+
+/* Runs a git command in `dir` and appends each line of its output to
+ * `lines`. False when git cannot run or fails. */
+static bool git_lines(const char *dir, const char *args, PathList *lines) {
+    char cmd[8600];
+    snprintf(cmd, sizeof(cmd), "git -C \"%s\" %s" GIT_QUIET, dir, args);
+#ifdef _WIN32
+    char line_cmd[8700];   /* cmd.exe strips the outer quotes of the line */
+    snprintf(line_cmd, sizeof(line_cmd), "\"%s\"", cmd);
+    FILE *p = popen(line_cmd, "r");
+#else
+    FILE *p = popen(cmd, "r");
+#endif
+    if (!p) return false;
+    char line[4400];
+    while (fgets(line, sizeof(line), p)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        path_list_add(lines, line);
+    }
+    return pclose(p) == 0;
+}
+
+/* Writes the lines of the package that differ from the merge base of `base`
+ * and HEAD (the working tree, committed or not, and files git does not
+ * track) to target/borrow-changed, in the form borrow_config.h reads, and
+ * the file's path to `out`. */
+static bool write_changed_lines(const char *proj_dir, const char *base, char *out, size_t size,
+                                bool colors) {
+    char msg[4600];
+    if (!safe_revision(base)) {
+        snprintf(msg, sizeof(msg), "--borrow-base: '%.200s' is not a git revision", base);
+        iron_print_error(colors, msg);
+        return false;
+    }
+    PathList mb = {0}, diff = {0}, untracked = {0};
+    char args[600];
+    snprintf(args, sizeof(args), "merge-base %s HEAD", base);
+    bool ok = git_lines(proj_dir, args, &mb) && mb.count == 1;
+    if (ok) {
+        snprintf(args, sizeof(args),
+                 "diff -U0 --no-color --no-ext-diff --no-renames --relative %s -- .", mb.items[0]);
+        ok = git_lines(proj_dir, args, &diff) &&
+             git_lines(proj_dir, "ls-files --others --exclude-standard -- .", &untracked);
+    }
+    if (!ok) {
+        snprintf(msg, sizeof(msg),
+                 "the borrow checker compares with git revision '%.200s', and git could not: "
+                 "is the package in a git repository with that revision?", base);
+        iron_print_error(colors, msg);
+        path_list_free(&mb); path_list_free(&diff); path_list_free(&untracked);
+        return false;
+    }
+    char target_dir[4200];
+    snprintf(target_dir, sizeof(target_dir), "%s/target", proj_dir);
+#ifdef _WIN32
+    _mkdir(target_dir);
+#else
+    mkdir(target_dir, 0755);
+#endif
+    snprintf(out, size, "%s/borrow-changed", target_dir);
+    FILE *f = fopen(out, "w");
+    if (!f) {
+        snprintf(msg, sizeof(msg), "cannot write %.4000s", out);
+        iron_print_error(colors, msg);
+        path_list_free(&mb); path_list_free(&diff); path_list_free(&untracked);
+        return false;
+    }
+    const char *file = NULL;
+    for (int i = 0; i < diff.count; i++) {
+        const char *l = diff.items[i];
+        if (strncmp(l, "+++ ", 4) == 0) {
+            file = strncmp(l + 4, "b/", 2) == 0 ? l + 6 : NULL;   /* NULL: /dev/null */
+            continue;
+        }
+        if (!file || strncmp(l, "@@ ", 3) != 0) continue;
+        const char *plus = strstr(l, " +");
+        if (!plus) continue;
+        char *end = NULL;
+        unsigned long start = strtoul(plus + 2, &end, 10), count = 1;
+        if (end && *end == ',') count = strtoul(end + 1, NULL, 10);
+        /* Lines only removed: the declaration around the place they were. */
+        unsigned long first = start ? start : 1;
+        unsigned long last = count ? start + count - 1 : start + 1;
+        if (last < first) last = first;
+        fprintf(f, "%s %lu %lu\n", file, first, last);
+    }
+    for (int i = 0; i < untracked.count; i++) fprintf(f, "%s *\n", untracked.items[i]);
+    fclose(f);
+    path_list_free(&mb); path_list_free(&diff); path_list_free(&untracked);
+    return true;
 }
 
 /* The vendored packages (a directory with an iron.toml and a src/, as
@@ -706,7 +815,7 @@ static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, bool contra
  * otherwise. A hint on a declaration outranks all of this. */
 static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
                             int argc, char **argv, bool forward_flags, bool contracts,
-                            PathList *args, bool colors) {
+                            bool check, PathList *args, bool colors) {
     if (proj->borrow_check) {
         char def[64];
         snprintf(def, sizeof(def), "--borrow-check=%s", proj->borrow_check);
@@ -724,6 +833,44 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
         snprintf(def, sizeof(def), "--caps=%s", proj->caps);
         path_list_add(args, def);
         path_list_add(args, "--caps-path=tests/=all");
+    }
+    /* `borrow_check = "changed"`, unless a flag says otherwise (the last
+     * one wins), and `--borrow-base`: the lines changed since the base. */
+    bool changed = proj->borrow_check && strcmp(proj->borrow_check, "changed") == 0;
+    const char *base = NULL;
+    bool updating_ratchet = false;
+    for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
+        if (strcmp(argv[i], "--borrow-check") == 0 || strcmp(argv[i], "--no-borrow-check") == 0)
+            changed = false;
+        else if (strncmp(argv[i], "--borrow-check=", 15) == 0)
+            changed = strcmp(argv[i] + 15, "changed") == 0;
+        else if (strncmp(argv[i], "--borrow-base=", 14) == 0)
+            base = argv[i] + 14;
+        else if (strcmp(argv[i], "--borrow-base") == 0 && i + 1 < argc)
+            base = argv[++i];
+        else if (strcmp(argv[i], "--update-ratchet") == 0)
+            updating_ratchet = true;
+    }
+    if (changed || base) {
+        char file[4300];
+        if (!write_changed_lines(proj_dir, base ? base : "HEAD", file, sizeof(file), colors))
+            return false;
+        char arg[4400];
+        snprintf(arg, sizeof(arg), "--borrow-changed=%s", file);
+        path_list_add(args, arg);
+    }
+    /* Reasons on vouches, and under `iron check` the ratchet (manual
+     * 6.9.18). */
+    if (proj->borrow_vouch_reasons) {
+        char arg[96];
+        snprintf(arg, sizeof(arg), "--borrow-vouch-reasons=%s", proj->borrow_vouch_reasons);
+        path_list_add(args, arg);
+    }
+    if (check && (updating_ratchet || proj->borrow_min_verified >= 0 ||
+                  proj->borrow_min_fully_verified >= 0)) {
+        char arg[4300];
+        snprintf(arg, sizeof(arg), "--borrow-ratchet=%s/iron.toml", proj_dir);
+        path_list_add(args, arg);
     }
     /* Results of the borrow checker are kept with the package's other
      * build products; `--no-borrow-cache` makes ironc ignore the directory. */
@@ -781,7 +928,7 @@ static int reject_unknown_args(const char *cmd, int argc, char **argv,
         }
         bool takes_value = strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0 ||
                            strcmp(argv[i], "--target") == 0 || strcmp(argv[i], "--target-cpu") == 0 ||
-                           strcmp(argv[i], "--simd") == 0;
+                           strcmp(argv[i], "--simd") == 0 || strcmp(argv[i], "--borrow-base") == 0;
         bool ok = false;
         for (int k = 0; allowed[k]; k++) {
             size_t al = strlen(allowed[k]);
@@ -1365,7 +1512,8 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
         "--elide-checks", "--no-elide-checks", "--report-elided",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--borrow-base=",
+        "--borrow-base", "--no-c-cache",
         "--borrow-audit", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
@@ -1401,10 +1549,13 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         } else if (strcmp(argv[i], "--target") == 0) {
             target = argv[++i];
             if (strcmp(target, "native") == 0) target = NULL;
+        } else if (strcmp(argv[i], "--borrow-base") == 0) {
+            i++;   /* add_borrow_args reads it */
         } else if (argv[i][0] == '-' && argv[i][1] == '-' && strcmp(argv[i], "--") != 0 &&
                    strcmp(argv[i], "--verbose") != 0 && strcmp(argv[i], "--release") != 0 &&
                    strcmp(argv[i], "--debug") != 0 && strcmp(argv[i], "--gdb") != 0 &&
-                   strcmp(argv[i], "--lldb") != 0 && strncmp(argv[i], "--target=", 9) != 0) {
+                   strcmp(argv[i], "--lldb") != 0 && strncmp(argv[i], "--target=", 9) != 0 &&
+                   strncmp(argv[i], "--borrow-base=", 14) != 0) {
             if (passthrough_count < (int)(sizeof(passthrough) / sizeof(passthrough[0])))
                 passthrough[passthrough_count++] = argv[i];
         } else if (strcmp(argv[i], "--verbose") == 0) {
@@ -1666,7 +1817,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         path_list_add(&args, "--simd");
         path_list_add(&args, simd_mode);
     }
-    if (!add_borrow_args(proj, proj_dir, argc, argv, false, true, &args, colors)) {
+    if (!add_borrow_args(proj, proj_dir, argc, argv, false, true, false, &args, colors)) {
         path_list_free(&args);
         free(ironc); free(proj_dir); free(toml_path); iron_toml_free(proj);
         return 1;
@@ -1763,7 +1914,8 @@ static int cmd_check(int argc, char **argv) {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
         "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
-        "--report-caps", "--report-caps=", NULL };
+        "--report-caps", "--report-caps=", "--update-ratchet", "--borrow-base=", "--borrow-base",
+        NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;
     for (int i = 2; i < argc; i++)
         if (strcmp(argv[i], "--why") == 0 || strcmp(argv[i], "--why-summary") == 0) {
@@ -1830,7 +1982,7 @@ static int cmd_check(int argc, char **argv) {
     bool check_packed = strcmp(check_source, entry_path) != 0;
     PathList borrow_args = {0};
     int ret = 1;
-    if (add_borrow_args(proj, proj_dir, argc, argv, true, true, &borrow_args, colors)) {
+    if (add_borrow_args(proj, proj_dir, argc, argv, true, true, true, &borrow_args, colors)) {
         char *spawn_argv[8 + 80];
         int n = 0;
         spawn_argv[n++] = ironc;
@@ -1891,7 +2043,7 @@ static bool defines_main(const char *path) {
 static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
-        "--elide-checks", "--no-elide-checks", NULL };
+        "--elide-checks", "--no-elide-checks", "--borrow-base=", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
@@ -2002,7 +2154,7 @@ static int cmd_test(int argc, char **argv) {
     if (ret == 0) {
         char *ironc = find_ironc();
         PathList borrow_args = {0};
-        if (!add_borrow_args(proj, proj_dir, argc, argv, true, false, &borrow_args, colors)) {
+        if (!add_borrow_args(proj, proj_dir, argc, argv, true, false, false, &borrow_args, colors)) {
             ret = 1;
         } else {
             /* Both test runners get the package policy, including every

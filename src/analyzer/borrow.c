@@ -3,6 +3,7 @@
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_elide.h"
 #include "analyzer/borrow_contract.h"
+#include "analyzer/borrow_ratchet.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "hir/stdlib_origin.h"
@@ -339,8 +340,11 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     }
     clock_t reach_started = trace ? clock() : 0;
     iron_borrow_reach(program, result, arena, diags, cancel_flag);
-    if (!cancel_requested(cancel_flag))
+    if (!cancel_requested(cancel_flag)) {
         iron_borrow_contracts_check(program, result, arena, diags, clean);
+        /* Reasons on vouches and the ratchet (borrow_ratchet.h). */
+        iron_borrow_ratchet_check(program, result, arena, diags, clean);
+    }
 
     if (trace) {
 #define BORROW_MS(a, b) ((double)((b) - (a)) * 1000.0 / (double)CLOCKS_PER_SEC)
@@ -532,6 +536,13 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
             }
             if (f->incomplete) fputs(", \"incomplete\": true", out);
             fprintf(out, ", \"fully_verified\": %s", f->fully_verified ? "true" : "false");
+            if (f->vouch_reason) {
+                fputs(", \"vouch\": {\"reason\": ", out);
+                if (f->vouch_reason[0]) json_string(out, f->vouch_reason);
+                else fputs("null", out);
+                fprintf(out, ", \"needed\": %s, \"new\": %s}", f->vouch_needed ? "true" : "false",
+                        f->vouch_new ? "true" : "false");
+            }
             if (f->unverified_path) {
                 fputs(", \"unverified_path\": ", out);
                 json_string(out, f->unverified_path);
@@ -612,6 +623,10 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                 fprintf(out, "            note: %s `%s` reaches a task (line %u)\n",
                         fact->kind == IRON_TASK_FIELD ? "field" : "interface", fact->name, fact->at.line);
         }
+        if (f->vouch_reason)
+            fprintf(out, "            vouch%s: %s%s\n", f->vouch_new ? " (new)" : "",
+                    f->vouch_reason[0] ? f->vouch_reason : "no reason given",
+                    f->vouch_needed ? "" : "; not needed: the checker finds nothing in it");
         if (f->reason_code && f->stamp == IRON_BORROW_STAMP_UNVERIFIED)
             fprintf(out, "            E%04d at line %u: %s\n", f->reason_code,
                     (unsigned)f->reason_span.line, f->reason_message ? f->reason_message : "");

@@ -109,7 +109,7 @@ expect_fail "unknown flag '--borrow-chek'" "${IRON}" check --borrow-chek
 expect_fail "takes off, on or strict" "${IRON}" check --borrow-check=maybe
 
 manifest 'borrow_check = "yes"'
-expect_fail 'line 4: borrow_check must be "off", "on" or "strict" \(E0373\)' "${IRON}" check
+expect_fail 'line 4: borrow_check must be "off", "on", "strict" or "changed" \(E0373\)' "${IRON}" check
 expect_fail 'E0373' "${IRON}" build
 expect_fail 'E0373' "${IRON}" test
 manifest 'borrow_check = "on"'

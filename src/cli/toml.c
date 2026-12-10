@@ -251,6 +251,8 @@ IronProject *iron_toml_parse(const char *path) {
         fclose(f);
         return NULL;
     }
+    proj->borrow_min_verified = -1;
+    proj->borrow_min_fully_verified = -1;
 
     /* Phase 5 Plan 05-01 (D-02, FMT-05): seed [fmt] defaults so that an
      * iron.toml without a [fmt] section yields the v1-locked defaults
@@ -411,10 +413,11 @@ IronProject *iron_toml_parse(const char *path) {
                 proj->borrow_check = extract_value(val_str);
                 const char *b = proj->borrow_check;
                 if (!proj->error && (!b || (strcmp(b, "off") != 0 && strcmp(b, "on") != 0 &&
-                                            strcmp(b, "strict") != 0))) {
+                                            strcmp(b, "strict") != 0 && strcmp(b, "changed") != 0))) {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
-                             "line %d: borrow_check must be \"off\", \"on\" or \"strict\" (E0373)",
+                             "line %d: borrow_check must be \"off\", \"on\", \"strict\" or "
+                             "\"changed\" (E0373)",
                              lineno);
                     proj->error = strdup(msg);
                 }
@@ -441,6 +444,34 @@ IronProject *iron_toml_parse(const char *path) {
                              "line %d: [borrow] contracts must be \"packages\" or \"files\"", lineno);
                     proj->error = strdup(msg);
                 }
+            } else if (strcmp(key, "vouch_reasons") == 0) {
+                char *v = extract_value(val_str);
+                free(proj->borrow_vouch_reasons);
+                proj->borrow_vouch_reasons = NULL;
+                if (v && strcmp(v, "true") == 0) proj->borrow_vouch_reasons = strdup("required");
+                else if (v && strcmp(v, "issue") == 0) proj->borrow_vouch_reasons = strdup("issue");
+                else if (!(v && strcmp(v, "false") == 0) && !proj->error) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "line %d: [borrow] vouch_reasons must be true, false or \"issue\"", lineno);
+                    proj->error = strdup(msg);
+                }
+                free(v);
+            } else if (strcmp(key, "min_verified") == 0 || strcmp(key, "min_fully_verified") == 0) {
+                char *v = extract_value(val_str);
+                char *end = NULL;
+                long n = v && v[0] ? strtol(v, &end, 10) : -1;
+                if ((!end || *end || n < 0) && !proj->error) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "line %d: [borrow] %s must be a whole number, 0 or more", lineno, key);
+                    proj->error = strdup(msg);
+                } else if (strcmp(key, "min_verified") == 0) {
+                    proj->borrow_min_verified = n;
+                } else {
+                    proj->borrow_min_fully_verified = n;
+                }
+                free(v);
             } else if (!proj->error) {
                 char msg[320];
                 snprintf(msg, sizeof(msg), "line %d: unknown [borrow] key '%.200s'", lineno, key);
@@ -585,6 +616,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->elide_checks);
     free(proj->borrow_contracts);
     free(proj->caps);
+    free(proj->borrow_vouch_reasons);
     free(proj->target_cpu);
     free(proj->simd);
     free(proj->legacy_dep_name);

@@ -347,6 +347,28 @@ changed. `contracts = "files"` under `[borrow]` in `iron.toml` applies the
 contracts to calls between the files of the package too. See section
 6.9.17 of the manual.
 
+## Keep verified code growing
+
+For a package with legacy code, `borrow_check = "changed"` holds new and
+edited functions to the rules and leaves the rest alone: what changed
+since `HEAD`, or since `--borrow-base=origin/main` in CI. Three `[borrow]`
+settings keep the verified share from shrinking:
+
+```toml
+[borrow]
+vouch_reasons = true
+min_verified = 212
+min_fully_verified = 180
+```
+
+`vouch_reasons` makes every `//iron:noborrow` say why
+(`//iron:noborrow: <reason>`, or `"issue"` to require `#123` or a link),
+and `--report-borrow` lists them. `iron check` fails when the counts drop
+below the minimums (`E0392`), offers to raise them when they grow (`iron
+check --update-ratchet`), and treats a vouch the checker finds nothing in
+as an error (`E0394`). With a base revision, each new vouch is pointed out
+in a note. See section 6.9.18 of the manual.
+
 ## What a green build means
 
 A function that passes is `verified`: the rules found nothing in its body.

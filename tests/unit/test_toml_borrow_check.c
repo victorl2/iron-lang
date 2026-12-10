@@ -44,10 +44,11 @@ static void expect_value(const char *value) {
     unlink(g_tmp_path);
 }
 
-void test_the_three_values(void) {
+void test_the_four_values(void) {
     expect_value("off");
     expect_value("on");
     expect_value("strict");
+    expect_value("changed");
 }
 
 static void expect_error(const char *line) {
@@ -109,10 +110,52 @@ void test_elide_checks_values(void) {
     }
 }
 
+/* [borrow]: reasons on vouches and the ratchet (#1128). */
+void test_the_borrow_table(void) {
+    IronProject *p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n");
+    TEST_ASSERT_NULL(p->borrow_vouch_reasons);
+    TEST_ASSERT_EQUAL_INT(-1, (int)p->borrow_min_verified);
+    TEST_ASSERT_EQUAL_INT(-1, (int)p->borrow_min_fully_verified);
+    iron_toml_free(p);
+    unlink(g_tmp_path);
+    p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n[borrow]\n"
+                       "vouch_reasons = true\nmin_verified = 12\nmin_fully_verified = 0\n");
+    TEST_ASSERT_NULL(p->error);
+    TEST_ASSERT_EQUAL_STRING("required", p->borrow_vouch_reasons);
+    TEST_ASSERT_EQUAL_INT(12, (int)p->borrow_min_verified);
+    TEST_ASSERT_EQUAL_INT(0, (int)p->borrow_min_fully_verified);
+    iron_toml_free(p);
+    unlink(g_tmp_path);
+    p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n[borrow]\n"
+                       "vouch_reasons = \"issue\"\n");
+    TEST_ASSERT_EQUAL_STRING("issue", p->borrow_vouch_reasons);
+    iron_toml_free(p);
+    unlink(g_tmp_path);
+    p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n[borrow]\n"
+                       "vouch_reasons = false\n");
+    TEST_ASSERT_NULL(p->error);
+    TEST_ASSERT_NULL(p->borrow_vouch_reasons);
+    iron_toml_free(p);
+    unlink(g_tmp_path);
+    static const char *const bad[] = { "vouch_reasons = 1", "min_verified = -1",
+                                       "min_verified = 3x", "min_fully_verified = \"\"" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char src[256];
+        snprintf(src, sizeof(src), "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[borrow]\n%s\n",
+                 bad[i]);
+        p = parse_manifest(src);
+        TEST_ASSERT_NOT_NULL_MESSAGE(p->error, bad[i]);
+        TEST_ASSERT_NOT_NULL(strstr(p->error, "line 5"));
+        iron_toml_free(p);
+        unlink(g_tmp_path);
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_absent_is_null);
-    RUN_TEST(test_the_three_values);
+    RUN_TEST(test_the_four_values);
+    RUN_TEST(test_the_borrow_table);
     RUN_TEST(test_other_values_are_errors_with_the_line);
     RUN_TEST(test_key_outside_package_is_ignored);
     RUN_TEST(test_elide_checks_values);

@@ -19,9 +19,9 @@ typedef struct {
      * the field is absent (no constraint = no check). Heap-owned; freed
      * in iron_toml_free. */
     char *iron_constraint;
-    /* [package].borrow_check: "off", "on" or "strict", forwarded to ironc as
-     * the package's borrow-check default. NULL when absent (off). A value
-     * that is none of the three sets `error`. */
+    /* [package].borrow_check: "off", "on", "strict" or "changed", forwarded
+     * to ironc as the package's borrow-check default. NULL when absent
+     * (off). Any other value sets `error`. */
     char *borrow_check;
     /* [package].elide_checks: "off" or "on" (#1133). "on" lets a release
      * build drop the run-time checks that eligible rules prove cannot fail
@@ -38,6 +38,13 @@ typedef struct {
      * caps_invalid. */
     char *caps;
     bool  caps_invalid;
+    /* [borrow].vouch_reasons: "required" (`true`) or "issue"; NULL when
+     * absent or `false`. */
+    char *borrow_vouch_reasons;
+    /* [borrow].min_verified / min_fully_verified, the ratchet: -1 when
+     * absent. ironc reads them again from the file, which it may update. */
+    long  borrow_min_verified;
+    long  borrow_min_fully_verified;
     char *target_cpu;   /* [build] settings forwarded to ironc */
     char *simd;
 
