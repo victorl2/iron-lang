@@ -4043,7 +4043,11 @@ stores to a field or implementations of an interface requires a written
   that object can be written (it has a `var` field, or it is a list, a map
   or a set), the code that started the task may not use the same binding
   while the task may run: between the `spawn` and its sure `await`, or
-  anywhere after a spawn that has none. For direct local strong handles, the checker follows copies and
+  anywhere after a spawn that has none. A spawn in a loop reached again
+  while the task of an earlier turn may still run (its `await` was
+  skipped) leaves that task with no handle, and no later `await` ends it.
+  The same holds for a captured `var` below. For direct local strong
+  handles, the checker follows copies and
   reassignments. A write through a handle in the task conflicts with an
   access through another local that still holds that object. Assigning the
   local a different object before the access ends that alias.

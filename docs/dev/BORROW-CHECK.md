@@ -116,6 +116,18 @@ at spawn and checks it at the competing access. An alias report requires
 a task access common to its exits. A conditional write or a callee summary
 that only says a method may write cannot establish that fact.
 
+B7 kept one bit per spawn for "its task may be running": set at the
+spawn, cleared at the `await` of its handle. A spawn in a loop whose
+`await` was skipped on one turn (`continue`) left that turn's task
+running with no handle, and the next turn's `await` cleared the bit all
+the same, so a use after it raced with the earlier task (#1198, found
+while working on `detaches`). The window now also keeps a `lost` bit,
+set when the spawn runs while the bit is still set; a lost task is never
+ended by an `await`. A new binding of a captured `var` or handle on the
+next turn clears both, since the earlier task holds the old one.
+`thread_await_earlier_turn*.iron` in `tests/compile_fail/borrow` hold
+both shapes.
+
 ### Regressions found by the randomized differential test
 
 The borrow area of `tests/fuzz/prog_fuzz.py` ("The randomized differential
