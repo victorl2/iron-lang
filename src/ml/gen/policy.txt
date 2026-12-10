@@ -21,27 +21,7 @@ handwritten is_contiguous Tensor.is_contiguous
 rename var variance
 rename copy copy_from
 
-# What ml_ops.iron declares. Every overload whose types map has a bridge
-# entry (compiled, so its signature is checked); declaring it in Iron adds
-# about 10 ms to the build of every program that imports ml, as ironc has
-# no dead-function elimination yet. The declared set is upstream's Core
-# ATen operators (tag core) and their in-place and out forms, plus the
-# common composite operators below.
-enable-tag core
-enable-family matmul mm bmm dot outer einsum square transpose t reshape view flatten
-enable-family squeeze unsqueeze permute expand cat stack split chunk narrow select
-enable-family zeros ones zeros_like ones_like full full_like empty empty_like eye
-enable-family arange linspace rand randn randint randperm rand_like randn_like
-enable-family item allclose equal contiguous requires_grad clone detach to copy
-enable-family where masked_fill index_select gather scatter topk sort argmax argmin
-enable-family max min mean sum prod var std norm cumsum softmax log_softmax
-enable-family relu gelu silu sigmoid tanh exp log sqrt rsqrt pow clamp abs neg sign
-enable-family floor ceil round sin cos linear dropout conv2d max_pool2d batch_norm
-enable-family layer_norm group_norm embedding cross_entropy_loss nll_loss mse_loss
-enable-family binary_cross_entropy binary_cross_entropy_with_logits smooth_l1_loss
-enable-family linalg_inv linalg_det linalg_solve linalg_norm linalg_vector_norm
-enable-family linalg_matrix_norm linalg_svd linalg_eigh linalg_qr linalg_cholesky
-enable-family add sub mul div fmod remainder maximum minimum eq ne lt le gt ge
-enable-family logical_and logical_or logical_not isnan isinf nonzero unique unique_dim
-enable-family unbind normal uniform bernoulli multinomial
-disable *_backward *_backward.*
+# What ml_ops.iron declares: every overload whose types map. A program
+# pays only for the operators it calls, since ironc drops the functions
+# nothing reaches (#1123).
+enable *

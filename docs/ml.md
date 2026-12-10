@@ -262,22 +262,20 @@ variants, module, autograd formula and tags, and a status:
 
 | Status | Count | Meaning |
 | --- | --- | --- |
-| `verified` | 467 | declared in Iron and compared with native C++ by a parity case |
-| `generated` | 177 | declared in Iron; the bridge compiles against the typed operator |
+| `verified` | 1485 | declared in Iron and compared with native C++ by a parity case |
+| `generated` | 755 | declared in Iron; the bridge compiles against the typed operator |
 | `handwritten` | 4 | bound by `ml.iron` (`dim`, `numel`, `storage_offset`, `is_contiguous`) |
-| `deferred` | 1596 | every type maps; the bridge entry is generated and compiled, but there is no Iron declaration yet |
+| `deferred` | 0 | every type maps and the bridge entry is compiled, but `policy.txt` leaves it undeclared (none now) |
 | `adapter` | 17 | needs an adapter the generator does not write: `Storage`, `Stream`, `QScheme`, `SymBool`, `Scalar[]` and some nested list results |
 | `skipped` | 849 | outside the public C++ API (names starting with `_`) |
 
-The declared set is chosen in `src/ml/gen/policy.txt`: every overload tagged
-`core` upstream plus named families (arithmetic, comparisons, reductions,
-shapes and views, indexing, factories and random sampling, activations,
-losses, normalisation, convolution and pooling, linear algebra). It is not
-everything because each declaration currently adds to the build time of
-every program that imports `ml`: the compiler does not yet drop unused
-functions, and declaring all 2240 mappable overloads made a small program
-take about 26 s to build instead of about 6 s. Enabling a deferred overload
-is one policy line.
+The declared set is chosen in `src/ml/gen/policy.txt`, which now declares
+every overload whose types map (`enable *`). Declaring them costs a program
+nothing for the operators it does not call: the compiler drops functions
+nothing reaches (#1123). What remains is the front end reading the
+declarations: the ml acceptance program builds in about 3.2 s with all
+2240 overloads declared, against 0.5 s with the earlier subset of 644 and
+13.4 s for all of them before unused functions were dropped.
 
 ### Regenerating
 
@@ -360,7 +358,9 @@ cover tensor and Scalar overloads, options, broadcasting, strided inputs,
 in-place and out forms, tuples and lists of results, optional tensors and
 `Tensor?[]` indices, factories with options and generators, views and
 aliasing, autograd and errors; generated cases add every other declared
-overload whose required arguments are all tensors or Scalars. A verdict per
+overload whose required arguments are all tensors or Scalars, except those
+`auto-skip` lines name (factories of uninitialized memory, and two calls
+that crash LibTorch 2.15 itself on CUDA with the automatic arguments). A verdict per
 case is written to `$IRON_ML_PARITY_EVIDENCE.<device>.txt`, and each covered overload is
 `verified` in the inventory, with its case names.
 
