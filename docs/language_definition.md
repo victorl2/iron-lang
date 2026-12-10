@@ -4668,7 +4668,7 @@ is still live: a later read (`use`), a deferred statement that reads it
 (`drop`). The diagnostics on that line follow, with their loan path. A
 loan that nothing reads after the line is over and is not listed.
 
-```
+```text
 $ iron check --why=src/loans.iron:21
 loans.iron:21, in `main`: 1 live loan after this line
   binding `best` (line 21) borrows from local `base`, local `other`
@@ -4683,7 +4683,7 @@ callee's own summary, the same for the callee, indented one step further,
 down to the statement that does it. Here `pick(a, b)` returns
 `stronger(b, a)`, and `stronger` returns either of its parameters.
 
-```
+```text
 $ iron check --why-summary=pick
 `pick`: a>result, b>result
   a>result: loans.iron:14
@@ -4829,7 +4829,7 @@ names confirms it too. A run stops at its first failing check, so it
 confirms one error at most. A panic of another kind, an exit code or a run
 that does not stop confirms nothing.
 
-```
+```text
 $ iron check --emit-witness loan_call_result.iron
 error[E0376]: `best` is used after `challenger`, which it borrows from, went out of scope
 ...
@@ -4846,7 +4846,7 @@ object: `{"status": "confirmed", "panic", "function", "rule", "fixture"}`
 "note"}`, with `stopped` (`panic`, `function`, `rule`) when a check of
 another rule or chain stopped the run.
 
-```
+```text
 witness: none for E0375 at consume_double_free.iron:10 (the run did not stop at a run-time check): the rejection may be conservative
   fix: Remove the second `free buf` on line 10
   or mark `main` with //iron:noborrow and keep the run-time checks as its safety net
