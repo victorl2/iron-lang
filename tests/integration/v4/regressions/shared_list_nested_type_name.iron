@@ -1,0 +1,71 @@
+// A `shared [T]` inside a tuple or a generic type argument names one C type
+// (#1215). The mangled name of a shared list was spelled `rc [T]` once the
+// wrapper instance had its fields and `rc __RcList__T` before, so a tuple or
+// a generic instance made at each point got two C types, or two instances.
+
+object H {
+    val f: (Int, shared [String])
+}
+
+object K {
+    var f: (Int, shared [String])
+    init(f: (Int, shared [String])) {
+        self.f = f
+    }
+}
+
+object Gb[T] {
+    val v: T
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func mk() -> Mb[shared [Int]] {
+    return Mb.So(shared [1, 2, 3])
+}
+
+func pass(t: (shared [Bool], String)) -> Int {
+    val (a, b) = t
+    return a.len() + b.len()
+}
+
+func wrap(xs: shared [Int]) -> Gb[shared [Int]] {
+    return Gb(xs)
+}
+
+func pair() -> (shared [Int], Mb[shared [Int]]) {
+    val xs = shared [4, 5]
+    return (xs, Mb.So(xs))
+}
+
+func main() {
+    val o = H((1, shared ["xyz"]))
+    val (p, l) = o.f
+    println("{p} {l.len()}")
+
+    val k = K((2, shared ["a", "b"]))
+    val (q, m) = k.f
+    println("{q} {m.len()}")
+
+    val e: Mb[shared [Int]] = mk()
+    match e {
+        Mb.So(xs) -> println("so {xs.len()}")
+        Mb.No -> println("no")
+    }
+
+    println("{pass((shared [true], "ab"))}")
+
+    val g = wrap(shared [7])
+    g.v.push(8)
+    println("{g.v.len()}")
+
+    val (a, b) = pair()
+    a.push(6)
+    match b {
+        Mb.So(ys) -> println("shared {ys.len()}")
+        Mb.No -> println("no")
+    }
+}

@@ -65,9 +65,6 @@ KNOWN = [
     ('cc', r"assigning to 'Iron_List_\w+' .*from incompatible type '\w+\[\d+\]'", 1241),
     ('drops', r'^drop', 1242),
     ('cc', r"_error_", 1243),
-    # (a shared list nested in a tuple or a generic enum: rc_<list> on one
-    # side, rc___RcList on the other)
-    ('cc', r'_rc_(_\w+_|L\w+).*RcList|RcList.*_rc_(_\w+_|L\w+)', 1215),
     ('drops', r'^assign', 1234),
     ('cc', r"incomplete type 'Iron_\w+'", 1239),
     ('reject', r"unknown type 'Null'", 1240),

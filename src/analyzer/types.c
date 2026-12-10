@@ -546,8 +546,12 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
 
         case IRON_TYPE_RC: {
             const char *prefix = abi ? "rc" : "shared";
-            /* `shared [T]` is spelled as written, not as its wrapper object. */
-            if (t->rc.inner && t->rc.inner->kind == IRON_TYPE_OBJECT &&
+            /* `shared [T]` is spelled as written, not as its wrapper object.
+             * Not in mangled names (#1215): the wrapper's `items` field has
+             * a type only once the instance is materialized, so a name built
+             * before that and one built after named the same type twice. The
+             * wrapper's name is fixed when it is requested. */
+            if (!abi && t->rc.inner && t->rc.inner->kind == IRON_TYPE_OBJECT &&
                 t->rc.inner->object.decl && t->rc.inner->object.decl->name &&
                 strncmp(t->rc.inner->object.decl->name, "__RcList__", 10) == 0 &&
                 t->rc.inner->object.decl->field_count > 0) {
