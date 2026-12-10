@@ -12,7 +12,7 @@
   "incomplete": false,
   "loans": [
    {
-    "carrier": "binding",
+    "carrier": "field",
     "created": {
      "col": 5,
      "end_col": 12,
@@ -35,7 +35,7 @@
      "file": "carriers.iron",
      "line": 22
     },
-    "name": "h",
+    "name": "h.p",
     "origins": [
      {
       "decl": {
@@ -49,7 +49,8 @@
       "name": "a"
      }
     ],
-    "through": null
+    "through": null,
+    "whole": false
    },
    {
     "carrier": "closure",
@@ -89,7 +90,8 @@
       "name": "a"
      }
     ],
-    "through": null
+    "through": null,
+    "whole": false
    }
   ],
   "version": 1
@@ -144,7 +146,8 @@
       "name": "n"
      }
     ],
-    "through": null
+    "through": null,
+    "whole": false
    }
   ],
   "version": 1

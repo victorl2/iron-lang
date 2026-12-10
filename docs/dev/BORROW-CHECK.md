@@ -1026,7 +1026,18 @@ loans (`probe_set`, on a declaration and an assignment). Rows with loans
 that are in scope and read later (an identifier after the line, a `defer`
 registered before it, a `drop` block at the end of the block) are the live
 loans; closures and tasks add the locals they capture by reference and the
-loans of what they copy. Every other function's summary and result come
+loans of what they copy. A loan is named by the place its row stands for
+(`place_of`): a field row is `t.p` (and a report on it says `t.p` too,
+`row_name`); a binding whose type can hold a pointer in one slot only is
+that slot (`sole_slot`, `h.p`), as `ambiguous_fields` reads a projection
+from it; a binding with field rows is listed field by field, and as a whole
+only for loans none of its fields holds; any other binding that can hold
+pointers in several slots is marked `whole`. B1's creation step says the
+same (`note_path`). With a column, `why_point` moves the probe to the end
+of the innermost call or statement under it, and the closure is the one
+that holds the column itself; the language server's `iron.borrowWhy` takes
+the cursor's character as a third argument and turns it into that byte
+column. Every other function's summary and result come
 from the finished check, so on a warm package only that one function is
 analyzed again. `iron_borrow_why_summary` (`borrow_why.c`) walks a
 summary's facts to their `cause` statements and, when the statement is a

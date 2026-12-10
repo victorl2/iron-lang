@@ -251,6 +251,7 @@ void iron_borrow_why_json(FILE *out, const Iron_BorrowWhy *w, const Iron_DiagLis
         iron_json_string(out, l->carrier);
         fputs(", \"name\": ", out);
         iron_json_string(out, l->name);
+        fprintf(out, ", \"whole\": %s", l->whole ? "true" : "false");
         fputs(", \"decl\": ", out);
         span_or_null(out, l->decl);
         fputs(", \"created\": ", out);
@@ -311,8 +312,8 @@ void iron_borrow_why_text(FILE *out, const Iron_BorrowWhy *w, const Iron_DiagLis
             w->incomplete ? " (the analysis did not finish: there may be more)" : "");
     for (int i = 0; i < w->count; i++) {
         const Iron_WhyLoan *l = &w->loans[i];
-        fprintf(out, "  %s `%s` (line %u) borrows from", l->carrier, l->name,
-                (unsigned)l->decl.line);
+        fprintf(out, "  %s `%s` (line %u%s) borrows from", l->carrier, l->name,
+                (unsigned)l->decl.line, l->whole ? ", followed as a whole" : "");
         for (int k = 0; k < l->origin_count; k++)
             fprintf(out, "%s %s `%s`%s", k ? "," : "", l->origins[k].kind,
                     l->origins[k].name ? l->origins[k].name : "?",

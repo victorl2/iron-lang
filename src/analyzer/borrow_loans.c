@@ -220,7 +220,7 @@ typedef struct {
      * what that field held. */
     int                 frow_base;   /* the first field row; == rows when there are none */
     int                *frow_first;  /* per binding: its first field row, or -1 */
-    struct FieldRow { int owner; const char *field; const Iron_Type *type; } *frows;   /* stb_ds */
+    struct FieldRow { int owner; const char *field; const Iron_Type *type; const char *place; } *frows;   /* stb_ds; place: `h.p` */
     NodeIndex          *field_of;    /* the `x` of `x.f` -> the row of the field */
     bool                ending_swapped;
     /* `iron check --why` (borrow_why.h): the state at a line. */
@@ -1199,8 +1199,92 @@ static void loans_of(Loans *c, void *state, const Iron_Node *e, uint64_t *out, i
 static const char *row_name(const Loans *c, int row) {
     if (row < c->n) return iron_flow_binding_at(c->table, row).name;
     if (row == c->n) return "the returned value";
-    if (is_frow(c, row)) return iron_flow_binding_at(c->table, c->frows[row - c->frow_base].owner).name;
+    if (is_frow(c, row)) return c->frows[row - c->frow_base].place;
     return row == c->self_row ? "self" : "what a parameter points to";
+}
+
+/* The place a row stands for, as far as the checker tells it apart: a
+ * field row is `h.p`; a binding whose type can hold a pointer in one place
+ * only is that place (`h.p`, `pair.0.p`), which is how a projection from
+ * it is read too (ambiguous_fields); a binding that holds pointers in more
+ * than one field or element is followed as a whole (`whole`). */
+typedef struct {
+    const char *name;
+    bool        whole;
+    bool        field;   /* the name is a field path */
+} Place;
+
+static bool rc_aggregate(const Iron_Type *t, int depth);
+
+static bool append_part(char *buf, size_t size, const char *sep, const char *part) {
+    size_t used = strlen(buf);
+    int n = snprintf(buf + used, size - used, "%s%s", sep, part);
+    return n >= 0 && (size_t)n < size - used;
+}
+
+/* Follows the one slot of `t` that can hold a pointer, appending `.f` for
+ * each field or tuple element on the way. False when more than one slot
+ * can (fields, the elements of a container, payloads of several shapes):
+ * the checker does not tell those apart. */
+static bool sole_slot(const Iron_Type *t, char *buf, size_t size, int depth) {
+    t = strip(t);
+    if (!t || depth >= 6) return true;
+    if (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_FUNC || t->kind == IRON_TYPE_VIEW ||
+        !can_carry(t, depth))
+        return true;
+    if (t->kind == IRON_TYPE_ARRAY) return false;
+    if (t->kind == IRON_TYPE_OBJECT) {
+        if (t->object.elem || t->object.elem2) return false;
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || is_arena_type(t)) return true;
+        const Iron_Field *only = NULL;
+        const Iron_Type *only_t = NULL;
+        for (int k = 0; k < od->field_count; k++) {
+            const Iron_Field *fd = (const Iron_Field *)od->fields[k];
+            if (!fd || fd->kind != IRON_NODE_FIELD) continue;
+            const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
+            if (ft && !can_carry(ft, depth + 1)) continue;
+            if (only || !ft || !fd->name) return false;
+            only = fd;
+            only_t = ft;
+        }
+        if (!only) return true;
+        return append_part(buf, size, ".", only->name) && sole_slot(only_t, buf, size, depth + 1);
+    }
+    if (t->kind == IRON_TYPE_TUPLE) {
+        int only = -1;
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            if (!can_carry(t->tuple.elem_types[i], depth + 1)) continue;
+            if (only >= 0) return false;
+            only = i;
+        }
+        if (only < 0) return true;
+        char num[16];
+        snprintf(num, sizeof(num), "%d", only);
+        return append_part(buf, size, ".", num) &&
+               sole_slot(t->tuple.elem_types[only], buf, size, depth + 1);
+    }
+    if (t->kind == IRON_TYPE_ENUM) return !rc_aggregate(t, depth);
+    return true;
+}
+
+static Place place_of(Loans *c, int row) {
+    Place p = { row_name(c, row), false, is_frow(c, row) };
+    const Iron_Type *t = is_frow(c, row) ? c->frows[row - c->frow_base].type
+                       : row < c->n     ? c->type[row]
+                                        : NULL;
+    /* A binding with field rows is read field by field: its own row is
+     * only what they hold between them. */
+    if (!t || (row < c->n && c->frow_first && c->frow_first[row] >= 0)) return p;
+    char buf[256];
+    snprintf(buf, sizeof(buf), "%s", p.name ? p.name : "?");
+    size_t base = strlen(buf);
+    p.whole = !sole_slot(t, buf, sizeof(buf), 0);
+    if (strlen(buf) > base) {
+        p.name = iron_arena_strdup(c->arena, buf, strlen(buf));
+        p.field = true;
+    }
+    return p;
 }
 
 static const char *decl_name(Loans *c, const Iron_Node *d) {
@@ -1281,14 +1365,23 @@ static void emit(Loans *c, Iron_Span at, const char *msg, const char *caret, Iro
  * borrow is declared, and the binding whose storage ended. */
 static void note_path(Loans *c, int row, const Dangle *d) {
     if (c->infer) return;
-    char buf[200];
-    if (row < c->n) {
-        Iron_FlowBinding b = iron_flow_binding_at(c->table, row);
-        if (b.decl) {
-            snprintf(buf, sizeof(buf), "`%s` takes the borrow here", b.name ? b.name : "?");
+    char buf[400];
+    int idx = is_frow(c, row) ? c->frows[row - c->frow_base].owner : row;
+    if (idx >= 0 && idx < c->n) {
+        Iron_FlowBinding b = iron_flow_binding_at(c->table, idx);
+        Place pl = place_of(c, row);
+        const char *bn = b.name ? b.name : "?";
+        if (pl.field)
+            snprintf(buf, sizeof(buf), "`%s` takes the borrow; `%s` is declared here", pl.name, bn);
+        else if (pl.whole)
+            snprintf(buf, sizeof(buf),
+                     "`%s` takes the borrow here (the checker follows `%s` as a whole, not "
+                     "each field or element)", bn, bn);
+        else
+            snprintf(buf, sizeof(buf), "`%s` takes the borrow here", bn);
+        if (b.decl)
             iron_borrow_note_step(c->fn, "creation", b.decl->span,
                                   iron_arena_strdup(c->arena, buf, strlen(buf)));
-        }
     }
     int col = d->col1 - 1;
     if (col >= 0 && col < (int)arrlen(c->col_owner)) {
@@ -2488,6 +2581,8 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
                 c->via[row] = (Via){ k.decl, p->cause[IRON_BORROW_FACT_TO_PARAM],
                                      IRON_BORROW_FACT_TO_PARAM, p->name,
                                      iron_borrow_summary_param(k.s, to)->name };
+                if (fr >= 0) c->via[fr] = c->via[row];
+                probe_set(c, f, fr >= 0 ? fr : row, e->span);
             }
             /* A guard stands for its lock: the lock holds the value too. */
             const Iron_Node *lock = lent_from(c, state, y);
@@ -2847,8 +2942,11 @@ static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
     }
     ls_stmt_inner(f, state, n);
     if (c->probe && n->kind == IRON_NODE_ASSIGN) {
-        int row = plain_root(c, ((const Iron_AssignStmt *)n)->target);
-        if (row >= 0) probe_set(c, f, row, n->span);
+        const Iron_Node *target = ((const Iron_AssignStmt *)n)->target;
+        int row = plain_root(c, target);
+        /* `t.p = x` gives its loans to the field's row only. */
+        int fr = row >= 0 && row < c->n ? projected_row(c, target, row) : -1;
+        if (row >= 0) probe_set(c, f, fr >= 0 && is_frow(c, fr) ? fr : row, n->span);
     }
     forget_aggregate_rc(c, state);
     const Iron_Node *value = n->kind == IRON_NODE_ASSIGN   ? ((Iron_AssignStmt *)n)->value
@@ -4553,7 +4651,9 @@ static void plan_field_rows(Loans *c) {
             const Iron_Field *fd = (const Iron_Field *)fn;
             const Iron_Type *ft = fd->resolved_type ? fd->resolved_type : fd->field_type_cached;
             if (!can_carry(ft, 1)) continue;
-            struct FieldRow fr = { i, fd->name, ft };
+            char place[256];
+            snprintf(place, sizeof(place), "%s.%s", b.name ? b.name : "?", fd->name);
+            struct FieldRow fr = { i, fd->name, ft, iron_arena_strdup(c->arena, place, strlen(place)) };
             arrput(c->frows, fr);
         }
     }
@@ -4951,6 +5051,7 @@ bool iron_borrow_loans_infer(const Iron_Node *decl, Iron_Program *program,
  * the last event before it. */
 typedef struct Probe {
     uint32_t         line, col;     /* col 0: the whole line */
+    uint32_t         at_line, at_col;   /* the position asked about (the closure it is in) */
     const Iron_Node *closure;       /* the innermost closure holding the line, or NULL */
     bool             active, started;
     const Iron_Node **outside;      /* stb_ds: blocks that do not contain the line */
@@ -4979,7 +5080,9 @@ static bool probe_visit(Iron_Visitor *v, Iron_Node *n) {
     ProbeScan *ps = (ProbeScan *)v->ctx;
     bool holds = span_has_line(n->span, ps->p->line, ps->p->col);
     if (n->kind == IRON_NODE_BLOCK && !holds) arrput(ps->p->outside, n);
-    if ((n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) && holds) ps->closure = n;
+    if ((n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) &&
+        span_has_line(n->span, ps->p->at_line, ps->p->at_col))
+        ps->closure = n;
     return true;
 }
 
@@ -5175,17 +5278,31 @@ static void probe_collect(Loans *c, Iron_BorrowWhy *out) {
         if (idx < 0 || idx >= c->n) continue;
         Iron_WhyLoan w;
         memset(&w, 0, sizeof(w));
+        /* A binding with field rows: its row is what the fields hold
+         * between them, listed field by field. What none of them holds
+         * came with a value assigned to it whole. */
+        bool whole = false;
+        if (row < c->n && c->frow_first && c->frow_first[row] >= 0) {
+            bool covered = true;
+            for (int col = 0; col < c->cols && covered; col++) {
+                if (!test(l, col)) continue;
+                bool held = false;
+                for (int r = c->frow_first[row];
+                     r < c->rows && c->frows[r - c->frow_base].owner == row && !held; r++)
+                    held = test(row_loans(c, (void *)state, r), col);
+                covered = held;
+            }
+            if (covered) continue;
+            whole = true;
+        }
         if (!live_after(c, idx, &w)) continue;
         const Iron_Node *decl = iron_flow_binding_at(c->table, idx).decl;
         set(listed, idx);
-        w.carrier = carrier_of(c, row);
-        const char *name = row_name(c, row);
-        if (is_frow(c, row)) {
-            char buf[256];
-            snprintf(buf, sizeof(buf), "%s.%s", name, c->frows[row - c->frow_base].field);
-            name = iron_arena_strdup(c->arena, buf, strlen(buf));
-        }
-        w.name = name;
+        Place pl = place_of(c, row);
+        w.carrier = pl.field && strcmp(carrier_of(c, row), "binding") == 0 ? "field"
+                                                                           : carrier_of(c, row);
+        w.name = pl.name;
+        w.whole = pl.whole || whole;
         w.decl = decl->span;
         w.created = set_at[row].line ? set_at[row] : decl->span;
         if (c->via[row].callee) {
@@ -5257,6 +5374,49 @@ static bool same_file(const char *a, const char *b) {
     return strcmp(sa ? sa + 1 : a, sb ? sb + 1 : b) == 0;
 }
 
+/* `--why=file:line:col`: the expression under the column is the innermost
+ * call that holds it (a call, a method call, a construction), or failing
+ * that the innermost statement; the state asked about is the one right
+ * after it, so the probe stops at its last column. */
+typedef struct {
+    uint32_t         line, col;
+    const Iron_Node *call, *stmt;
+} AtScan;
+
+static bool is_stmt_kind(Iron_NodeKind k) {
+    return k == IRON_NODE_VAL_DECL || k == IRON_NODE_VAR_DECL || k == IRON_NODE_ASSIGN ||
+           k == IRON_NODE_RETURN || k == IRON_NODE_DEFER || k == IRON_NODE_FREE ||
+           k == IRON_NODE_LEAK || k == IRON_NODE_BREAK || k == IRON_NODE_CONTINUE;
+}
+
+static bool at_visit(Iron_Visitor *v, Iron_Node *n) {
+    AtScan *a = (AtScan *)v->ctx;
+    Iron_Span s = n->span;
+    uint32_t el = s.end_line ? s.end_line : s.line;
+    if (!s.line || !pos_le(s.line, s.col, a->line, a->col) ||
+        pos_le(el, s.end_col ? s.end_col : s.col, a->line, a->col))
+        return true;
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+        n->kind == IRON_NODE_CONSTRUCT) {
+        if (!a->call || inside(n, a->call)) a->call = n;
+    } else if (is_stmt_kind(n->kind)) {
+        if (!a->stmt || inside(n, a->stmt)) a->stmt = n;
+    }
+    return true;
+}
+
+static void why_point(Iron_Node *fn, uint32_t *line, uint32_t *col) {
+    AtScan a = { *line, *col, NULL, NULL };
+    Iron_Visitor v = { &a, at_visit, NULL };
+    iron_ast_walk(fn, &v);
+    const Iron_Node *at = a.call ? a.call : a.stmt;
+    if (!at) return;
+    uint32_t el = at->span.end_line ? at->span.end_line : at->span.line;
+    uint32_t ec = at->span.end_col > 1 ? at->span.end_col - 1 : 1;
+    *line = el;
+    *col = ec;
+}
+
 bool iron_borrow_why(Iron_Program *program, Iron_BorrowResult *result, const char *file,
                      uint32_t line, uint32_t col, Iron_Arena *arena, Iron_BorrowWhy *out) {
     memset(out, 0, sizeof(*out));
@@ -5281,6 +5441,9 @@ bool iron_borrow_why(Iron_Program *program, Iron_BorrowResult *result, const cha
     Iron_DiagList scratch = iron_diaglist_create();
     Probe probe;
     memset(&probe, 0, sizeof(probe));
+    probe.at_line = line;
+    probe.at_col = col;
+    if (col) why_point((Iron_Node *)fn->decl, &line, &col);
     probe.line = line;
     probe.col = col;
     Loans c;

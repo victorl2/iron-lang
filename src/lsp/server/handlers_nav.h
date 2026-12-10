@@ -36,7 +36,8 @@ void ilsp_handle_text_document_document_symbol(struct IronLsp_Server *s,
                                                  Iron_Arena            *arena);
 
 /* workspace/executeCommand: `iron.borrowWhy` with arguments
- * [uri, line, character] (LSP positions; the line is what counts) and
+ * [uri, line, character] (LSP positions; the character, optional, picks
+ * the call or statement under the cursor as `--why=file:line:col` does) and
  * `iron.borrowWhySummary` with [uri, function name]. The result is the JSON
  * object of `iron check --why` / `--why-summary`; null when there is none. */
 void ilsp_handle_workspace_execute_command(struct IronLsp_Server *s,

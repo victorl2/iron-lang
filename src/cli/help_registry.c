@@ -48,7 +48,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "check", "--no-borrow-cache",    NULL, "off",    "Analyze every function again: ignore stored borrow-check results" },
     { "check", "--report-borrow[=json]", NULL, "off",  "List every function's borrow-check stamp, then totals" },
     { "check", "--format=json",        NULL, "text",   "Print the diagnostics as JSON, with each borrow error's loan path and verified fixes" },
-    { "check", "--why=<file>:<line>[:<col>]", NULL, NULL, "List the loans live after that line: what holds them, from what, and why still live" },
+    { "check", "--why=<file>:<line>[:<col>]", NULL, NULL, "List the loans live after that line, or after the call under the column: what holds them (`h.p`), from what, and why still live" },
     { "check", "--why-summary=<func>", NULL, NULL,     "Show how a function's borrow summary is derived, down to the statement adding each fact" },
     { "check", "--emit-witness[=DIR]", NULL, "off",    "Run the program to confirm each borrow error; store confirmed ones as fixtures in DIR" },
     { "check", "--update-contracts",   NULL, "off",    "Write iron.borrow: the borrow-check contracts of the package's public functions" },

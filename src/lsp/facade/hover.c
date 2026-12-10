@@ -1056,7 +1056,8 @@ static const char *borrow_error_hover(Iron_Program *program, struct Iron_BorrowR
         sb_append(&sb, buf);
         for (int i = 0; i < w.count; i++) {
             const Iron_WhyLoan *l = &w.loans[i];
-            snprintf(buf, sizeof(buf), "\n- %s `%s` borrows from", l->carrier, l->name);
+            snprintf(buf, sizeof(buf), "\n- %s `%s`%s borrows from", l->carrier, l->name,
+                     l->whole ? " (followed as a whole)" : "");
             sb_append(&sb, buf);
             for (int k = 0; k < l->origin_count; k++) {
                 snprintf(buf, sizeof(buf), "%s %s `%s`", k ? "," : "", l->origins[k].kind,

@@ -30,7 +30,11 @@ typedef struct {
 /* A value that holds a loan at the line. */
 typedef struct {
     const char     *carrier;     /* "binding", "field", "closure", "task" */
-    const char     *name;        /* `view`, `s.items` */
+    const char     *name;        /* the place: `view`, `h.p` (a field row, or the one field
+                                    of `h` that can hold a pointer) */
+    /* The checker follows the binding as a whole: the loan is in one of
+     * its fields or elements, and the checker does not tell which. */
+    bool            whole;
     Iron_Span       decl;
     Iron_Span       created;     /* the last statement that gave it its loans */
     /* The loans came through a call: the callee, and the line of it its
