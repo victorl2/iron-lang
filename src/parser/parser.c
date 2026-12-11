@@ -7795,6 +7795,11 @@ Iron_Node *iron_parse(Iron_Parser *p) {
             i--;  /* recheck this index after shift */
         }
     }
+    /* The array ends where the count does: a pass appending with arrput
+     * (interface default bodies) would otherwise append after the stale
+     * tail the drops left, and the count would take in that tail (the
+     * last declaration again) instead of what was appended. */
+    if (decls) arrsetlen(decls, decl_count);
 
     Iron_Program *prog  = ARENA_ALLOC(p->arena, Iron_Program);
     if (!prog) { /* HARD-09 REPLACE (iron_parse Program) */ p->in_error_recovery = true; return iron_make_error(p); }

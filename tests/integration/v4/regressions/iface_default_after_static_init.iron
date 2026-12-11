@@ -1,0 +1,28 @@
+// #1368: an object with a `static func init` made the parser drop the
+// object's synthesized init without shrinking its declaration array; the
+// interface default body appended next was lost and the last declaration
+// (main) counted twice: E0201 "duplicate function declaration".
+interface Named {
+    readonly func name() -> String
+    readonly func greet() -> String {
+        return "hello {self.name()}"
+    }
+}
+
+object Crate impl Named {
+    val n: Int
+
+    readonly func name() -> String {
+        return "crate {self.n}"
+    }
+}
+
+object Factory {
+    static func init(n: Int) -> Crate {
+        return Crate(n)
+    }
+}
+
+func main() {
+    println(Factory.init(3).greet())
+}
