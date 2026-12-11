@@ -40,7 +40,6 @@
 #include "fmt/layout.h"
 #include "lsp/facade/types.h"
 #include "lsp/store/document.h"
-#include "lsp/store/workspace_index.h"
 #include "parser/ast.h"
 #include "parser/printer.h"
 #include "util/arena.h"
@@ -139,7 +138,6 @@ static char *with_crlf(char *text, Iron_Arena *arena) {
 
 IronLsp_TextEditList ilsp_facade_format_range(
     const struct IronLsp_Document       *doc,
-    const struct IronLsp_WorkspaceIndex *ws,
     IronLsp_Range                        range,
     const IronFmtOptions                *opts_in,
     Iron_Arena                          *arena,
@@ -161,9 +159,7 @@ IronLsp_TextEditList ilsp_facade_format_range(
     }
 
     /* Resolve options: explicit > workspace cache > defaults. */
-    IronFmtOptions opts = iron_fmt_options_default();
-    if (opts_in)      opts = *opts_in;
-    else if (ws)      opts = ws->fmt_opts;
+    IronFmtOptions opts = opts_in ? *opts_in : iron_fmt_options_default();
 
     /* Per-request diaglist (HARD-06). */
     Iron_DiagList diags = iron_diaglist_create();

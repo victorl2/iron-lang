@@ -57,7 +57,6 @@ static void harness_init(Harness *h) {
     h->server.dyn_reg           = ilsp_dyn_register_create();
     h->server.position_encoding = ILSP_ENC_UTF16;
     h->server.documents         = NULL;
-    h->server.workspace_root    = NULL;
     atomic_store(&h->server.next_request_id, 1);
 }
 
@@ -75,7 +74,6 @@ static void harness_destroy(Harness *h) {
         }
         shfree(h->server.documents);
     }
-    if (h->server.workspace_root) free(h->server.workspace_root);
     iron_arena_free(&h->arena);
 }
 

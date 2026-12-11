@@ -58,7 +58,7 @@ static void test_on_type_top_level_fn_block_emits_indent_edits(void) {
     IronFmtOptions opts = iron_fmt_options_default();   /* indent_width=2 */
 
     IronLsp_TextEditList list = ilsp_facade_format_on_type(
-        d, NULL, pos, '}', &opts, &arena, NULL);
+        d, pos, '}', &opts, &arena, NULL);
 
     TEST_ASSERT_EQUAL_INT(1, (int)list.count);
     TEST_ASSERT_EQUAL_UINT32(1, list.edits[0].range.start.line);
@@ -87,7 +87,7 @@ static void test_on_type_already_correct_indent_returns_empty(void) {
 
     IronFmtOptions opts = iron_fmt_options_default();
     IronLsp_TextEditList list = ilsp_facade_format_on_type(
-        d, NULL, pos, '}', &opts, &arena, NULL);
+        d, pos, '}', &opts, &arena, NULL);
 
     /* Minimal edits contract: no edit emitted when line already matches
      * the canonical indent. */
@@ -133,7 +133,7 @@ static void test_on_type_inside_string_literal_returns_empty(void) {
 
     IronFmtOptions opts = iron_fmt_options_default();
     IronLsp_TextEditList list = ilsp_facade_format_on_type(
-        d, NULL, pos, '}', &opts, &arena, NULL);
+        d, pos, '}', &opts, &arena, NULL);
 
     /* Surrounding source is already canonical; no edits emitted. */
     TEST_ASSERT_EQUAL_INT(0, (int)list.count);
@@ -157,7 +157,7 @@ static void test_on_type_parse_error_returns_empty(void) {
 
     IronFmtOptions opts = iron_fmt_options_default();
     IronLsp_TextEditList list = ilsp_facade_format_on_type(
-        d, NULL, pos, '}', &opts, &arena, NULL);
+        d, pos, '}', &opts, &arena, NULL);
 
     TEST_ASSERT_EQUAL_INT(0, (int)list.count);
 
@@ -184,7 +184,7 @@ static void test_on_type_non_brace_trigger_returns_empty(void) {
      * is misindented, a non-`}` trigger must be rejected upfront with
      * an empty TextEdit[] -- defense against stale client state. */
     IronLsp_TextEditList list = ilsp_facade_format_on_type(
-        d, NULL, pos, ';', &opts, &arena, NULL);
+        d, pos, ';', &opts, &arena, NULL);
 
     TEST_ASSERT_EQUAL_INT(0, (int)list.count);
 

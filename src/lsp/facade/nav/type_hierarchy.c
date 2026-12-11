@@ -354,12 +354,10 @@ static const char *build_patch_detail(const Iron_ObjectDecl   *patch_od,
     const char *od_path = (patch_od && patch_od->span.filename)
         ? patch_od->span.filename : "<unknown>";
     const char *rel = od_path;
-    if (wi && wi->workspace_root && *wi->workspace_root) {
-        size_t root_len = strlen(wi->workspace_root);
-        if (root_len > 0 && strncmp(od_path, wi->workspace_root, root_len) == 0) {
-            rel = od_path + root_len;
-            if (*rel == '/') rel++;
-        }
+    const IronLsp_WorkspaceFolder *folder = ilsp_workspace_folder_for(wi, od_path);
+    if (folder) {
+        rel = od_path + strlen(folder->path);
+        if (*rel == '/') rel++;
     }
     size_t need = strlen("[patch from ") + strlen(rel) + 2;  /* ']' + NUL */
     char *buf = (char *)iron_arena_alloc(arena, need, 1);

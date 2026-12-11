@@ -1,0 +1,48 @@
+"""Exercise startup, removal and re-addition with distinct package format settings."""
+from pathlib import Path
+import sys
+import tempfile
+
+from package_files import Client
+
+
+def main(binary):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        folders = []
+        for name, width in [('first', 2), ('second', 6)]:
+            folder = root / name
+            folder.mkdir()
+            (folder / 'iron.toml').write_text(
+                f'[package]\nname = "{name}"\nversion = "0.1.0"\n[fmt]\nindent_width = {width}\n')
+            (folder / 'main.iron').write_text(f'pub func {name}_symbol() {{\nprintln(1)\n}}\n')
+            folders.append({'name': name, 'uri': folder.as_uri()})
+        client = Client(binary, root)
+        try:
+            response = client.request('initialize', {'rootUri': folders[0]['uri'],
+                                      'workspaceFolders': folders, 'capabilities': {}})
+            assert response['capabilities']['workspace']['workspaceFolders']['supported']
+            client.notify('initialized', {})
+
+            def symbols():
+                return {item['name'] for item in client.request('workspace/symbol', {'query': 'symbol'})}
+
+            assert symbols() == {'first_symbol', 'second_symbol'}
+            for folder, width in zip(folders, [2, 6]):
+                path = folder['name'] + '/main.iron'
+                client.open(path)
+                edits = client.request('textDocument/formatting', {
+                    'textDocument': {'uri': client.uri(path)}, 'options': {'tabSize': 4, 'insertSpaces': True}})
+                assert '\n' + ' ' * width + 'println' in edits[0]['newText'], edits
+            for added, removed in [([], [folders[1]]), ([folders[1]], [])]:
+                client.notify('workspace/didChangeWorkspaceFolders', {'event': {'added': added, 'removed': removed}})
+                assert symbols() == ({'first_symbol', 'second_symbol'} if added else {'first_symbol'})
+            client.request('shutdown', None)
+            client.notify('exit', None)
+        finally:
+            client.proc.kill()
+            client.proc.wait()
+
+
+if __name__ == '__main__':
+    main(sys.argv[1])

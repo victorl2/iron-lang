@@ -45,20 +45,15 @@ typedef struct IronLsp_TextEditList {
 } IronLsp_TextEditList;
 
 struct IronLsp_Document;
-struct IronLsp_WorkspaceIndex;
 
 /* Full-document formatting (FMT-02). Returns an empty list on:
  *   - parse error (D-03 refusal -- caller emits window/logMessage Info)
  *   - cancel observed at any of the 4 stage boundaries
  *   - NULL doc / NULL arena
  *
- * Option resolution priority: explicit `opts_in` > `ws->fmt_opts` cached
- * snapshot > built-in defaults. Workspace cache may be NULL (no
- * iron.toml) and `opts_in` may be NULL (handler did not pre-resolve);
- * the facade quietly falls through to defaults. */
+ * A NULL options pointer selects the built-in defaults. */
 IronLsp_TextEditList ilsp_facade_format_full(
     const struct IronLsp_Document       *doc,
-    const struct IronLsp_WorkspaceIndex *ws,
     const IronFmtOptions                *opts_in,    /* may be NULL */
     Iron_Arena                          *arena,
     const _Atomic bool                  *cancel,
@@ -84,11 +79,9 @@ IronLsp_TextEditList ilsp_facade_format_full(
  *   - NULL doc / NULL arena / inverted range
  *   - cancel observed at any stage boundary (4 polls + per-decl poll)
  *
- * Option resolution priority: explicit `opts_in` > `ws->fmt_opts`
- * cached snapshot > built-in defaults. */
+ * A NULL options pointer selects the built-in defaults. */
 IronLsp_TextEditList ilsp_facade_format_range(
     const struct IronLsp_Document       *doc,
-    const struct IronLsp_WorkspaceIndex *ws,
     IronLsp_Range                        range,    /* LSP coords, 0-based */
     const IronFmtOptions                *opts_in,  /* may be NULL */
     Iron_Arena                          *arena,
@@ -115,15 +108,13 @@ IronLsp_TextEditList ilsp_facade_format_range(
  *   - NULL doc / NULL arena
  *   - cancel observed at any stage / per-line boundary (D-12 / D-17)
  *
- * Option resolution priority: explicit `opts_in` > `ws->fmt_opts` cached
- * snapshot > built-in defaults.
+ * A NULL options pointer selects the built-in defaults.
  *
  * Single-call-site preservation (D-10): this entry uses the
  * ilsp_facade_fmt_lex_parse helper from format_internal.h -- it does
  * NOT call iron_format_source. The grep invariant stays at 1. */
 IronLsp_TextEditList ilsp_facade_format_on_type(
     const struct IronLsp_Document       *doc,
-    const struct IronLsp_WorkspaceIndex *ws,
     IronLsp_Position                     pos,
     char                                 trigger_char,
     const IronFmtOptions                *opts_in,  /* may be NULL */

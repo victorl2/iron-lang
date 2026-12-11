@@ -60,13 +60,7 @@ typedef struct IronLsp_Server {
      * lock discipline. */
     struct { char *key; IronLsp_Document *value; } *documents;
 
-    /* Plan 04: discovered workspace root (malloc'd path to the directory
-     * containing iron.toml). NULL if not yet discovered (no
-     * workspaceFolders in the initialize params, or no iron.toml found
-     * up the tree). */
-    char                     *workspace_root;
     uint32_t                  next_document_generation;
-    char                     *workspace_uri;  /* original editor URI */
 
     /* Plan 05: optional per-document worker pool abstraction. main.c may
      * manage per-doc workers directly via the `documents` map's

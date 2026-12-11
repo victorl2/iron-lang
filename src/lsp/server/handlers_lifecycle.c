@@ -19,6 +19,9 @@
  * safe) and the cancel registry (thread-safe). */
 
 #include "lsp/server/server.h"
+#include "lsp/server/handlers_workspace_diag.h"
+#include "lsp/store/document.h"
+#include "vendor/stb_ds.h"
 #include "lsp/server/dispatch.h"
 #include "lsp/server/lifecycle.h"
 #include "lsp/server/capabilities.h"
@@ -88,6 +91,39 @@ static void enqueue_response(IronLsp_Server *s,
 
 /* ── initialize (request) ───────────────────────────────────────────────── */
 
+static void add_folder(IronLsp_Server *s, const char *uri, bool seed) {
+    char *path = ilsp_workspace_path_from_uri(uri);
+    if (path) ilsp_workspace_add_folder(s->workspace_index, path, uri, seed);
+    free(path);
+}
+
+void ilsp_handle_workspace_folders(IronLsp_Server *s, yyjson_doc *request, Iron_Arena *arena) {
+    yyjson_val *params = yyjson_obj_get(yyjson_doc_get_root(request), "params");
+    yyjson_val *event = yyjson_obj_get(params, "event");
+    size_t i, n;
+    yyjson_val *folder;
+    yyjson_val *removed = yyjson_obj_get(event, "removed");
+    yyjson_arr_foreach(removed, i, n, folder) {
+        char *path = ilsp_workspace_path_from_uri(yyjson_get_str(yyjson_obj_get(folder, "uri")));
+        char *key = ilsp_workspace_canonical_path(path);
+        ilsp_workspace_remove_folder(s->workspace_index, key);
+        free(key);
+        free(path);
+    }
+    yyjson_val *added = yyjson_obj_get(event, "added");
+    yyjson_arr_foreach(added, i, n, folder)
+        add_folder(s, yyjson_get_str(yyjson_obj_get(folder, "uri")), true);
+    /* A seed can encounter an open buffer through overlapping roots. */
+    for (ptrdiff_t j = 0; s->documents && j < shlen(s->documents); j++) {
+        IronLsp_Document *doc = s->documents[j].value;
+        char *path = ilsp_workspace_path_from_uri(doc->uri);
+        if (path) ilsp_workspace_index_update_buffer(s->workspace_index, path, doc->text, doc->text_len);
+        free(path);
+    }
+    ilsp_send_workspace_diagnostic_refresh(s);
+    (void)arena;
+}
+
 void ilsp_handle_initialize(IronLsp_Server    *s,
                             struct yyjson_doc *doc,
                             Iron_Arena        *arena) {
@@ -153,48 +189,15 @@ void ilsp_handle_initialize(IronLsp_Server    *s,
         }
     }
 
-    /* Phase 5 Plan 05-02 (D-13): resolve workspace root from initialize
-     * params (workspaceFolders[0].uri preferred; rootUri fallback) and
-     * stand up the workspace index so [fmt] options can be cached for
-     * the formatting endpoints. The index is created here even when a
-     * prior phase did not populate it; existing handlers (handlers_document
-     * iron.toml watcher, nav handlers) defensively guard against NULL,
-     * so creating it strictly improves their fidelity.  */
-    if (params && !s->workspace_root) {
-        const char *root_uri = NULL;
-        yyjson_val *folders = yyjson_obj_get(params, "workspaceFolders");
-        if (folders && yyjson_is_arr(folders) && yyjson_arr_size(folders) > 0) {
-            yyjson_val *first = yyjson_arr_get(folders, 0);
-            if (first && yyjson_is_obj(first)) {
-                root_uri = yyjson_get_str(yyjson_obj_get(first, "uri"));
-            }
-        }
-        if (!root_uri) {
-            root_uri = yyjson_get_str(yyjson_obj_get(params, "rootUri"));
-        }
-        if (root_uri) {
-            char *path = ilsp_workspace_path_from_uri(root_uri);
-            if (path) {
-                s->workspace_root = ilsp_workspace_canonical_path(path);
-                free(path);
-                s->workspace_uri = strdup(root_uri);
-                if (!s->workspace_index) {
-                    s->workspace_index =
-                        ilsp_workspace_index_create(s->workspace_root);
-                }
-            }
-        }
-    }
-    /* Loose files opened without a workspace still participate in navigation. */
-    if (!s->workspace_index)
-        s->workspace_index = ilsp_workspace_index_create(NULL);
-
-    /* Phase 5 Plan 05-02 (D-13): load [fmt] from workspace iron.toml.
-     * No-op when workspace_index is NULL (no rootUri / no workspace
-     * folder) -- fmt facade falls back to defaults in that case. */
-    if (s->workspace_index) {
-        ilsp_workspace_fmt_opts_load(s->workspace_index,
-                                      s->workspace_root);
+    if (!s->workspace_index) s->workspace_index = ilsp_workspace_index_create(NULL);
+    yyjson_val *folders = yyjson_obj_get(params, "workspaceFolders");
+    if (yyjson_is_arr(folders)) {
+        size_t i, n;
+        yyjson_val *folder;
+        yyjson_arr_foreach(folders, i, n, folder)
+            add_folder(s, yyjson_get_str(yyjson_obj_get(folder, "uri")), false);
+    } else {
+        add_folder(s, yyjson_get_str(yyjson_obj_get(params, "rootUri")), false);
     }
 
     /* Build response doc: { jsonrpc: "2.0", id, result: { capabilities, serverInfo } }. */

@@ -45,7 +45,6 @@
 #include "lsp/facade/types.h"
 #include "lsp/store/document.h"
 #include "lsp/store/line_index.h"
-#include "lsp/store/workspace_index.h"
 #include "parser/ast.h"
 #include "util/arena.h"
 #include "vendor/stb_ds.h"
@@ -157,7 +156,6 @@ static int cmp_edit_line_desc(const void *a, const void *b) {
 
 IronLsp_TextEditList ilsp_facade_format_on_type(
     const struct IronLsp_Document       *doc,
-    const struct IronLsp_WorkspaceIndex *ws,
     IronLsp_Position                     pos,
     char                                 trigger_char,
     const IronFmtOptions                *opts_in,
@@ -176,9 +174,7 @@ IronLsp_TextEditList ilsp_facade_format_on_type(
     if (trigger_char != '}') return empty;
 
     /* Resolve options: explicit > workspace cache > defaults. */
-    IronFmtOptions opts = iron_fmt_options_default();
-    if (opts_in)      opts = *opts_in;
-    else if (ws)      opts = ws->fmt_opts;
+    IronFmtOptions opts = opts_in ? *opts_in : iron_fmt_options_default();
 
     Iron_DiagList diags = iron_diaglist_create();
 

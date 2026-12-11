@@ -60,6 +60,25 @@ suite('Iron editor providers', () => {
     assert.ok(edits.get(uri).length >= 2);
   });
 
+  test('indexes workspace folders and applies the owning folder formatting options', async () => {
+    const second = vscode.workspace.workspaceFolders![1];
+    const find = () => command<vscode.SymbolInformation[]>('vscode.executeWorkspaceSymbolProvider', 'second_folder_symbol');
+    const [symbol] = await until('symbol in second folder', find, items => items.length === 1);
+    const other = vscode.Uri.joinPath(second.uri, 'another.iron');
+    assert.equal(symbol.location.uri.toString(), other.toString());
+    await vscode.workspace.openTextDocument(other);
+    const edits = await command<vscode.TextEdit[]>('vscode.executeFormatDocumentProvider', other,
+      { insertSpaces: true, tabSize: 4 });
+    assert.match(edits[0].newText, /\n  println/);
+    assert.ok(vscode.workspace.updateWorkspaceFolders(1, 1));
+    try {
+      await until('removed folder leaves workspace symbols', find, items => items.length === 0);
+    } finally {
+      assert.ok(vscode.workspace.updateWorkspaceFolders(1, 0, { uri: second.uri, name: second.name }));
+      await until('added folder returns to workspace symbols', find, items => items.length === 1);
+    }
+  });
+
   test('hover, signature help and completion resolve', async () => {
     const hover = await command<vscode.Hover[]>('vscode.executeHoverProvider', uri, pos(8, 'twice'));
     assert.ok(hover.some(h => h.contents.some(c => typeof c === 'string' ? c.includes('twice') : c.value.includes('twice'))));

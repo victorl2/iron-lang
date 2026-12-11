@@ -94,8 +94,14 @@ typedef struct IronLsp_IndexEntry {
  * keyed on the 64-bit triple hash (uint64_t -> span array). */
 struct IronLsp_RefsMapEntry;
 
+typedef struct IronLsp_WorkspaceFolder {
+    char *path;
+    char *uri;
+    IronFmtOptions fmt_opts;
+} IronLsp_WorkspaceFolder;
+
 typedef struct IronLsp_WorkspaceIndex {
-    char                       *workspace_root;   /* absolute realpath */
+    IronLsp_WorkspaceFolder    *folders;  /* canonical roots and their editor URIs */
     /* stb_ds shmap -- key = canonical_path (sh_new_strdup); value = heap-alloc entry. */
     struct { char *key; IronLsp_IndexEntry *value; } *entries;
     int                         analyzed_count;   /* for LRU cap */
@@ -127,15 +133,6 @@ typedef struct IronLsp_WorkspaceIndex {
      * _create, destroyed in _destroy. */
     struct IronLsp_IfaceWorkspace *iface_ws;
 
-    /* Phase 5 Plan 05-02 (FMT-05, D-13): cached [fmt] options loaded
-     * at `initialize` from the workspace root's iron.toml. Invalidated
-     * (re-read) on workspace/didChangeWatchedFiles for iron.toml.
-     * fmt_opts_version is bumped on each reload so concurrent reads
-     * may detect a stale snapshot if needed (current handlers take a
-     * pointer-snapshot at entry; one-format lag is tolerated per the
-     * threat-register T-05-02-05 mitigation). */
-    IronFmtOptions       fmt_opts;
-    _Atomic int_least64_t fmt_opts_version;
 } IronLsp_WorkspaceIndex;
 
 /* Tuning knobs: exposed so tests can override via a separate helper. */
@@ -236,18 +233,14 @@ void                    ilsp_workspace_index_bulk_analyze_for_refs(
 struct IronLsp_IfaceWorkspace *ilsp_workspace_index_iface_ws(
     IronLsp_WorkspaceIndex *wi);
 
-/* Phase 5 Plan 05-02 (D-13) -- load [fmt] options from the workspace
- * root's iron.toml (if present) into wi->fmt_opts; bumps fmt_opts_version.
- * If workspace_root is NULL or no iron.toml is found, populates with
- * iron_fmt_options_default(). Idempotent. Safe from the dispatcher
- * thread; no locking required because the caller is the only mutator. */
-void ilsp_workspace_fmt_opts_load(IronLsp_WorkspaceIndex *wi,
-                                   const char             *workspace_root);
-
-/* Phase 5 Plan 05-02 (D-13) -- re-load [fmt] from wi->workspace_root.
- * Called from the workspace/didChangeWatchedFiles handler when an
- * iron.toml change event fires. */
-void ilsp_workspace_fmt_opts_reload(IronLsp_WorkspaceIndex *wi);
+/* Each folder owns its cached iron.toml formatting options. */
+bool ilsp_workspace_add_folder(IronLsp_WorkspaceIndex *wi, const char *path,
+                               const char *uri, bool seed);
+void ilsp_workspace_remove_folder(IronLsp_WorkspaceIndex *wi, const char *path);
+const IronLsp_WorkspaceFolder *ilsp_workspace_folder_for(const IronLsp_WorkspaceIndex *wi,
+                                                        const char *path);
+void ilsp_workspace_reload_manifest(IronLsp_WorkspaceIndex *wi, const char *path);
+IronFmtOptions ilsp_workspace_format_options(const IronLsp_WorkspaceIndex *wi, const char *uri);
 
 #ifdef __cplusplus
 }
