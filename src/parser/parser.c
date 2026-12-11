@@ -2008,6 +2008,25 @@ static bool iron_elem_is_nullable_tuple_type(Iron_Parser *p) {
  * expected. In the brackets of a postfix (`X[...]`) nothing indexes by a
  * handle, so `shared` and `weak` always start a type there, except the
  * expression `weak null`. */
+/* `[T; <=N]` starting at token j: a bounded vector type. No expression
+ * has `; <=` directly inside its brackets, so this is a type wherever an
+ * element may be one: a type argument of a construction
+ * (`Map[String, [String; <=3]]()`, #1314), a tuple or list element. */
+static bool iron_bracket_is_bounded_vector(Iron_Parser *p, int j) {
+    int depth = 0;
+    for (int m = j; m < p->token_count; m++) {
+        Iron_TokenKind k = p->tokens[m].kind;
+        if (k == IRON_TOK_EOF || k == IRON_TOK_LBRACE) return false;
+        if (k == IRON_TOK_LBRACKET || k == IRON_TOK_LPAREN) depth++;
+        else if (k == IRON_TOK_RBRACKET || k == IRON_TOK_RPAREN) {
+            if (--depth <= 0) return false;
+        } else if (depth == 1 && k == IRON_TOK_SEMICOLON) {
+            return m + 1 < p->token_count && p->tokens[m + 1].kind == IRON_TOK_LESS_EQ;
+        }
+    }
+    return false;
+}
+
 static bool iron_elem_is_type(Iron_Parser *p, bool postfix) {
     int j = p->pos;
     if (j >= p->token_count) return false;
@@ -2027,6 +2046,8 @@ static bool iron_elem_is_type(Iron_Parser *p, bool postfix) {
         if (km == IRON_TOK_FUNC) return iron_func_is_type_at(p, m);
         return iron_elem_is_nullable_type(p);
     }
+    if (k == IRON_TOK_LBRACKET && iron_bracket_is_bounded_vector(p, j))
+        return true;
     if (k == IRON_TOK_IDENTIFIER || k == IRON_TOK_LBRACKET)
         return iron_elem_is_nullable_type(p);
     return false;
