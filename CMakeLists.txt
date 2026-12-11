@@ -2028,6 +2028,15 @@ if(NOT WIN32)
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_inventory.sh ${CMAKE_SOURCE_DIR} --pin)
     set_tests_properties(test_ml_ops_generated test_ml_inventory_pin PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "ml_ops check OK" TIMEOUT 300)
+    # The C++ frontend inventory (src/ml/frontend_inventory.tsv): its names
+    # are declared, its verified rows name tests that use them, and with a
+    # backend package its module and optimizer lists match the headers.
+    add_test(NAME test_ml_frontend_inventory
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_frontend_inventory.sh ${CMAKE_SOURCE_DIR})
+    add_test(NAME test_ml_frontend_inventory_pin
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_frontend_inventory.sh ${CMAKE_SOURCE_DIR} --pin)
+    set_tests_properties(test_ml_frontend_inventory test_ml_frontend_inventory_pin PROPERTIES
+        LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "frontend_inventory OK" TIMEOUT 120)
     add_test(NAME test_ml_parity
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/parity/run_parity.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
