@@ -1,0 +1,29 @@
+// `sibling_element` in borrow_accept/rc_local_handles.iron reads the live
+// element of this list; this one reads the element that points into the
+// released object (#1110): E0376.
+object Point {
+    val x: Int
+}
+
+object BoxedPoint {
+    val point: Point
+}
+
+object ViewPoint {
+    val p: *Point
+}
+
+//iron:borrow
+func stale_element() -> Int {
+    val safe = Point(19)
+    var a = shared BoxedPoint(Point(1))
+    var b = a
+    val views = [ViewPoint(b.point), ViewPoint(safe)]
+    a = shared BoxedPoint(Point(2))
+    b = a
+    return views[0].p.x
+}
+
+func main() {
+    println("{stale_element()}")
+}

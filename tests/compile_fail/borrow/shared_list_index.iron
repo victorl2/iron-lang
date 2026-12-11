@@ -1,0 +1,27 @@
+// A list of pointers into two `shared` objects, appended one at a time and
+// read at a constant index (#1110). The element read was taken from the
+// object whose only handle is then assigned: E0376. Reading the other
+// element is accepted (borrow_accept/shared_list_places.iron).
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+//iron:borrow
+func main() {
+    val safe = shared Pair(Cell(19))
+    var s = shared Pair(Cell(74))
+    var ps: [*Cell] = []
+    ps.push(ptr(safe.c))
+    ps.push(ptr(s.c))
+    s = shared Pair(Cell(0))
+    val index = 1
+    println("{ps[index].v}")
+}

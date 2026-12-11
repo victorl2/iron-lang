@@ -1,0 +1,57 @@
+// Near misses of compile_fail/borrow/map_drop_entry.iron and
+// map_drop_overwrite.iron (#1110): each entry of a confined local map is
+// followed on its own, and its destructor runs where the map destroys it.
+object Target {
+    val n: Int
+}
+
+object Reader {
+    val p: *Target
+    drop {
+        println("drop {self.p.n}")
+    }
+}
+
+// Replaced and removed while `t` lives; cleared after.
+func replaced() {
+    val safe = Target(1)
+    var m = Map[Int, Reader]()
+    {
+        val t = Target(42)
+        m.put(4, Reader(t))
+        m.put(7, Reader(t))
+        val key = 7
+        m.remove(key)
+        m.put(4, Reader(safe))
+    }
+    m.clear()
+}
+
+// Cleared while `t` lives.
+func cleared() {
+    var m = Map[Int, Reader]()
+    {
+        val t = Target(5)
+        m.put(1, Reader(t))
+        m.put(2, Reader(t))
+        m.clear()
+    }
+    println("cleared")
+}
+
+// One key named by a parameter for every operation.
+func by_key(k: Int) {
+    var m = Map[Int, Reader]()
+    {
+        val t = Target(6)
+        m.put(k, Reader(t))
+        m.remove(k)
+    }
+    println("by key")
+}
+
+func main() {
+    replaced()
+    cleared()
+    by_key(3)
+}

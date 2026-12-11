@@ -2672,7 +2672,7 @@ static Window run_window(Window w, Iron_Node *root) {
         root = arrlen(c->scopes) ? c->scopes[arrlen(c->scopes) - 1] : (Iron_Node *)c->fn->decl;
     w.root = root;
     Iron_Arena scratch = iron_arena_create(8192);
-    if (w.local_handles) w.rc = iron_rc_locals(root, w.start, c->summaries, &scratch);
+    if (w.local_handles) w.rc = iron_rc_locals(root, w.start, c->summaries, NULL, &scratch);
     size_t bytes = iron_rc_bytes(w.rc);
     if (bytes > SIZE_MAX - sizeof(WindowState)) iron_oom_abort("borrow task handle sets");
     Iron_FlowClient client = { &w, sizeof(WindowState) + bytes, window_init,

@@ -66,6 +66,7 @@
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_rc.h"
+#include "analyzer/borrow_places.h"
 #include "analyzer/borrow_why.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -149,6 +150,10 @@ typedef struct {
     Iron_RcLocals      *rc_locals;
     int                *rc_aggregates; /* rows with no single identifiable pointer slot */
     int                 rc_first;    /* first column of the direct local handles */
+    /* The parts of confined local aggregates (borrow_places.c), and per
+     * place the row that holds what it borrows, or -1. */
+    Iron_LocalPlaces   *agg_places;
+    int                *place_row;
     size_t              rc_offset;   /* their holder sets follow the loan state */
     /* The conditions an `if` tests whose value cannot change between two
      * tests (path_conditions). Literal 2i is "conds[i] held", 2i + 1 "it
@@ -1076,6 +1081,17 @@ static bool holds_handle(const Iron_Type *t, int depth);
 
 static int rc_handle_col(const Loans *c, void *state, const Iron_Node *handle) {
     if (!c->rc_col || !handle) return -1;
+    /* A handle kept in a place of a local aggregate, gone through. */
+    Iron_PlaceEvent ev = iron_place_event(c->agg_places, handle);
+    if (ev.use == IRON_PLACE_THROUGH && ev.top == handle &&
+        iron_rc_holder(c->rc_locals, iron_place_at(c->agg_places, ev.slot)->store)) {
+        const Iron_Type *t = strip(expr_type(handle));
+        if (!t || t->kind != IRON_TYPE_RC || !t->rc.inner ||
+            t->rc.inner->kind != IRON_TYPE_OBJECT || holds_handle(t->rc.inner, 0)) return -1;
+        int site = iron_rc_identity(c->rc_locals, rc_sets(c, state),
+                                    iron_place_at(c->agg_places, ev.slot)->store);
+        return site >= 0 ? c->rc_first + site : -1;
+    }
     if (handle->kind == IRON_NODE_IDENT) {
         const Iron_Type *t = strip(expr_type(handle));
         if (!t || t->kind != IRON_TYPE_RC || !t->rc.inner ||
@@ -1324,6 +1340,16 @@ static void loans_of(Loans *c, void *state, const Iron_Node *e, uint64_t *out, i
              * borrow may hold any of them. A part read through a pointer
              * is a part of what the pointer points to. */
             if (!can_carry(expr_type(e), 0)) break;
+            /* A copy of a place with a row of its own (#1110) also holds
+             * the `shared` object the row says it points into. */
+            for (const Iron_Node *x = e; x && c->place_row;
+                 x = x->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)x)->object : NULL) {
+                Iron_PlaceEvent ev = iron_place_event(c->agg_places, x);
+                if (ev.use == IRON_PLACE_COPY && ev.top == e && ev.slot >= 0 && c->place_row[ev.slot] >= 0) {
+                    or_into(c, out, row_loans(c, state, c->place_row[ev.slot]));
+                    break;
+                }
+            }
             bool through, aggregates;
             int idx = place_root(c, e, &through, &aggregates);
             if (idx < 0) break;
@@ -2287,6 +2313,8 @@ static void forget_aggregate_rc(Loans *c, void *state) {
 static void probe_event(Loans *c, Iron_Flow *f, const void *state, const Iron_Node *n);
 static void probe_set(Loans *c, Iron_Flow *f, int row, Iron_Span at);
 
+static void place_declare(Loans *c, void *state, const Iron_Node *decl);
+
 static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron_Node *init) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     int idx = iron_flow_binding_index(c->table, b);
@@ -2340,6 +2368,7 @@ static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
     refine_fields(c, state, idx, from);
     forget_aggregate_rc(c, state);
     if (from) settle_elements(c, state, from->span);
+    place_declare(c, state, b.decl);
 }
 
 /* The root of `place` when every step to it stays inside the root's own
@@ -3110,6 +3139,305 @@ static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *
     }
 }
 
+/* ── Places of local aggregates (#1110) ──────────────────────────────────── */
+
+/* An element of a confined local list (borrow_places.c) has a row of its
+ * own when it holds one pointer: what it borrows from a `shared` object
+ * is kept there, where the list's own row forgets it. An entry of a
+ * confined map whose value has a `drop` has a row with everything its
+ * value borrows: the entry's destructor runs at a `put` over it, at its
+ * `remove`, at `clear` and when the map goes out of scope. A handle stored
+ * in an element or a field is a holder of its object (borrow_rc.c). */
+
+static bool type_has_drop(Loans *c, const Iron_Type *t, int depth);
+static int *minus_ones(Iron_Arena *arena, int count);
+
+/* The parts B1 keeps state for: an element that holds a pointer or a
+ * handle, a field that holds a handle, an entry whose value has a `drop`
+ * and can borrow (plan_place_rows). */
+static bool place_wanted(Iron_PlaceKind kind, const Iron_Type *t, void *ctx) {
+    Loans *c = ctx;
+    t = strip(t);
+    if (!t) return false;
+    if (t->kind == IRON_TYPE_RC) return kind != IRON_PLACE_ENTRY;
+    switch (kind) {
+        case IRON_PLACE_ELEMENT:
+            return t->kind == IRON_TYPE_PTR ||
+                   (t->kind == IRON_TYPE_OBJECT && can_carry(t, 0) && !rc_aggregate(t, 0));
+        case IRON_PLACE_FIELD:   return false;
+        case IRON_PLACE_ENTRY:   return can_carry(t, 0) && type_has_drop(c, t, 0);
+    }
+    return false;
+}
+
+/* Does a value of this type hold a `shared` handle in place (not behind a
+ * pointer)? */
+static bool holds_rc_in_place(const Iron_Type *t, int depth) {
+    t = strip(t);
+    if (!t || depth > 6) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_RC:
+            return true;
+        case IRON_TYPE_ARRAY:
+            return holds_rc_in_place(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (holds_rc_in_place(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT:
+            if (!t->object.decl || t->object.elem || t->object.elem2) return false;
+            for (int i = 0; i < t->object.decl->field_count; i++) {
+                const Iron_Field *fd = (const Iron_Field *)t->object.decl->fields[i];
+                if (fd && fd->kind == IRON_NODE_FIELD && holds_rc_in_place(fd->resolved_type, depth + 1))
+                    return true;
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
+/* Could a place row of this function ever hold anything? Element rows and
+ * holders keep the columns of `shared` objects, which only local handles
+ * and objects holding one supply; entry rows need a map of `drop` values.
+ * Without either, the places are not looked for. */
+static bool places_matter(Loans *c) {
+    for (int i = 0; i < c->n; i++) {
+        const Iron_Node *d = iron_flow_binding_at(c->table, i).decl;
+        const Iron_Type *t = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->declared_type
+                           : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->declared_type
+                           : d->kind == IRON_NODE_PARAM    ? ((const Iron_Param *)d)->resolved_type
+                                                           : NULL;
+        t = strip(t);
+        if (!t) continue;
+        if (holds_rc_in_place(t, 0)) return true;
+        if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+            strcmp(t->object.decl->name, "Map") == 0 && t->object.elem2 &&
+            can_carry(t->object.elem2, 0) && type_has_drop(c, t->object.elem2, 0))
+            return true;
+    }
+    return false;
+}
+
+static void plan_place_rows(Loans *c) {
+    int count = iron_place_count(c->agg_places);
+    if (!count) return;
+    c->place_row = minus_ones(c->arena, count);
+    if (!c->place_row) return;
+    for (int i = 0; i < count; i++) {
+        const Iron_Place *p = iron_place_at(c->agg_places, i);
+        const Iron_Type *t = strip(p->type);
+        bool row = p->kind == IRON_PLACE_ENTRY
+                       ? can_carry(t, 0) && type_has_drop(c, t, 0)
+                       : p->kind == IRON_PLACE_ELEMENT && t && t->kind != IRON_TYPE_RC &&
+                             can_carry(t, 0) && !rc_aggregate(t, 0);
+        if (!row) continue;
+        int owner = iron_flow_binding_index(c->table, (Iron_FlowBinding){ p->owner, p->owner_name });
+        if (owner < 0) continue;
+        c->place_row[i] = c->frow_base + (int)arrlen(c->frows);
+        struct FieldRow fr = { owner, "", p->type, p->name };
+        arrput(c->frows, fr);
+    }
+}
+
+/* The `shared` object a pointer stored in a place surely points into, as
+ * its column, or -1. A pointer a helper may return besides, or one of
+ * several in a value, is not sure: the row of a place holds a column only
+ * for the pointer it holds on every path through the store. */
+static int definite_rc(Loans *c, void *state, const Iron_Node *e, int depth) {
+    if (!e || depth > 8 || !c->rc_locals) return -1;
+    if (e->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
+        /* `&h.c.d`: inside the object, through fields held in place. */
+        const Iron_Node *x = ((const Iron_UnaryExpr *)e)->operand;
+        while (x && x->kind == IRON_NODE_FIELD_ACCESS) {
+            const Iron_Node *obj = ((const Iron_FieldAccess *)x)->object;
+            const Iron_Type *t = obj ? strip(expr_type(obj)) : NULL;
+            if (!t) return -1;
+            if (t->kind == IRON_TYPE_RC) return rc_handle_col(c, state, obj);
+            if (t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_TUPLE) return -1;
+            x = obj;
+        }
+        return -1;
+    }
+    Iron_Node **args;
+    int argc;
+    if (e->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *call = (const Iron_CallExpr *)e;
+        if (call->desugared) return -1;
+        const Iron_BorrowSummary *sum =
+            iron_borrow_summary_of(c->summaries, iron_borrow_callee_of(c->summaries, e));
+        if (sum && sum->returns_pointer_arg && call->arg_count == 1)
+            return definite_rc(c, state, call->args[0], depth + 1);
+        args = call->args;
+        argc = call->arg_count;
+    } else if (e->kind == IRON_NODE_CONSTRUCT) {
+        args = ((const Iron_ConstructExpr *)e)->args;
+        argc = ((const Iron_ConstructExpr *)e)->arg_count;
+    } else {
+        return -1;
+    }
+    /* A value whose one field that can hold a borrow is a pointer: the
+     * pointer it is built with. */
+    if (!is_positional_construction(c, e)) return -1;
+    const Iron_Type *t = strip(expr_type(e));
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || t->object.elem ||
+        t->object.elem2 || t->object.decl->field_count != argc)
+        return -1;
+    int at = -1;
+    for (int i = 0; i < argc; i++) {
+        const Iron_Field *fd = (const Iron_Field *)t->object.decl->fields[i];
+        if (!fd || fd->kind != IRON_NODE_FIELD) return -1;
+        const Iron_Type *ft = strip(fd->resolved_type ? fd->resolved_type : fd->field_type_cached);
+        if (!ft) return -1;
+        if (!can_carry(ft, 1)) continue;
+        if (at >= 0 || ft->kind != IRON_TYPE_PTR) return -1;
+        at = i;
+    }
+    return at >= 0 ? definite_rc(c, state, args[at], depth + 1) : -1;
+}
+
+/* Is `store` written in the declaration of its aggregate (an element of
+ * the literal, an argument of the construction)? */
+static bool stored_by_declaration(const Iron_Node *decl, const Iron_Node *store) {
+    const Iron_Node *init = decl->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)decl)->init
+                          : decl->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)decl)->init
+                                                             : NULL;
+    Iron_Node **parts = NULL;
+    int count = 0;
+    if (!init || !store) return false;
+    if (init->kind == IRON_NODE_ARRAY_LIT) {
+        parts = ((const Iron_ArrayLit *)init)->elements;
+        count = ((const Iron_ArrayLit *)init)->element_count;
+    } else if (init->kind == IRON_NODE_CONSTRUCT) {
+        parts = ((const Iron_ConstructExpr *)init)->args;
+        count = ((const Iron_ConstructExpr *)init)->arg_count;
+    } else if (init->kind == IRON_NODE_CALL) {
+        parts = ((const Iron_CallExpr *)init)->args;
+        count = ((const Iron_CallExpr *)init)->arg_count;
+    }
+    for (int i = 0; i < count; i++)
+        if (parts[i] == store) return true;
+    return false;
+}
+
+/* A new instance of the aggregate: what it holds is what its declaration
+ * stored, which ls_expr has just put in the rows. */
+static void place_declare(Loans *c, void *state, const Iron_Node *decl) {
+    if (!c->place_row || !iron_place_owner(c->agg_places, decl)) return;
+    for (int i = 0; i < iron_place_count(c->agg_places); i++) {
+        const Iron_Place *p = iron_place_at(c->agg_places, i);
+        if (p->owner != decl || c->place_row[i] < 0 || stored_by_declaration(decl, p->store)) continue;
+        uint64_t *none = scratch(c);
+        if (none) rebind(c, state, c->place_row[i], none);
+    }
+}
+
+/* The destructor of an entry runs: it reads what the entry borrows. Then
+ * the entry holds `value`, or nothing. */
+static void drop_entry(Loans *c, Iron_Flow *f, void *state, int slot, const Iron_Node *value,
+                       Iron_Span at) {
+    int row = c->place_row ? c->place_row[slot] : -1;
+    if (row < 0) return;
+    /* Whatever ended what it borrows: a scope, a `free`, an arena reset. */
+    if (iron_flow_final(f) && (test(dang_some(c, state), row) || test(dang_all(c, state), row)))
+        report_use(c, state, row, at, c->dangle[row].why == IRON_LOAN_END_SCOPE);
+    uint64_t *loans = scratch(c);
+    if (!loans) return;
+    if (value) loans_of(c, state, value, loans, 0);
+    rebind(c, state, row, loans);
+}
+
+static bool map_with_entry_rows(const Loans *c, const Iron_Node *decl) {
+    if (!c->place_row || !iron_place_owner(c->agg_places, decl)) return false;
+    for (int i = 0; i < iron_place_count(c->agg_places); i++) {
+        const Iron_Place *p = iron_place_at(c->agg_places, i);
+        if (p->owner == decl && p->kind == IRON_PLACE_ENTRY && c->place_row[i] >= 0) return true;
+    }
+    return false;
+}
+
+static void place_expr(Loans *c, Iron_Flow *f, void *state, Iron_Node *e) {
+    int slot = iron_place_store(c->agg_places, e);
+    if (slot >= 0) {
+        const Iron_Place *p = iron_place_at(c->agg_places, slot);
+        int row = c->place_row ? c->place_row[slot] : -1;
+        if (p->kind != IRON_PLACE_ENTRY && row >= 0) {
+            uint64_t *loans = scratch(c);
+            int col = definite_rc(c, state, e, 0);
+            if (loans && col >= 0) set(loans, col);
+            if (loans) rebind(c, state, row, loans);
+        }
+        if (iron_rc_holder(c->rc_locals, e)) iron_rc_bind(c->rc_locals, rc_sets(c, state), e, e);
+    }
+    Iron_PlaceEvent ev = iron_place_event(c->agg_places, e);
+    if (ev.use == IRON_PLACE_NO_USE) return;
+    /* The aggregate's own row is reported where its name is used. */
+    int owner = -1;
+    for (int i = 0; i < iron_place_count(c->agg_places) && owner < 0; i++)
+        if (iron_place_at(c->agg_places, i)->owner == ev.owner)
+            owner = iron_flow_binding_index(c->table, (Iron_FlowBinding){ ev.owner,
+                                                    iron_place_at(c->agg_places, i)->owner_name });
+    bool reported = owner >= 0 && (test(dang_some(c, state), owner) || test(dang_all(c, state), owner));
+    switch (ev.use) {
+        case IRON_PLACE_THROUGH:
+        case IRON_PLACE_CALL:
+        case IRON_PLACE_COPY: {
+            int row = c->place_row ? c->place_row[ev.slot] : -1;
+            /* What is read holds the pointer: reading a plain field of an
+             * element reads none. */
+            if (row >= 0 && !reported && (ev.use != IRON_PLACE_COPY || can_carry(expr_type(ev.top), 0)))
+                use(f, state, row, e);
+            break;
+        }
+        case IRON_PLACE_EVERY:
+            for (int i = 0; c->place_row && i < iron_place_count(c->agg_places) && !reported; i++)
+                if (iron_place_at(c->agg_places, i)->owner == ev.owner && c->place_row[i] >= 0 &&
+                    (test(dang_some(c, state), c->place_row[i]) || test(dang_all(c, state), c->place_row[i]))) {
+                    use(f, state, c->place_row[i], e);
+                    break;
+                }
+            break;
+        case IRON_PLACE_PUT:
+            drop_entry(c, f, state, ev.slot, ((const Iron_MethodCallExpr *)e)->args[1], e->span);
+            break;
+        case IRON_PLACE_REMOVE:
+            drop_entry(c, f, state, ev.slot, NULL, e->span);
+            break;
+        case IRON_PLACE_CLEAR:
+            for (int i = 0; i < iron_place_count(c->agg_places); i++)
+                if (iron_place_at(c->agg_places, i)->owner == ev.owner) drop_entry(c, f, state, i, NULL, e->span);
+            break;
+        case IRON_PLACE_NO_USE:
+        case IRON_PLACE_USE_COUNT:
+            break;
+    }
+}
+
+/* The aggregate `decl` is destroyed: its entries' destructors run, and the
+ * handles it holds are released. */
+static void place_scope_exit(Loans *c, Iron_Flow *f, void *state, const Iron_Node *decl,
+                             Iron_Span at, bool returning) {
+    if (!iron_place_owner(c->agg_places, decl)) return;
+    for (int i = 0; i < iron_place_count(c->agg_places); i++) {
+        const Iron_Place *p = iron_place_at(c->agg_places, i);
+        if (p->owner != decl) continue;
+        if (p->kind == IRON_PLACE_ENTRY) {
+            drop_entry(c, f, state, i, NULL, decl->span);
+            continue;
+        }
+        if (!iron_rc_holder(c->rc_locals, p->store)) continue;
+        int released = iron_rc_bind(c->rc_locals, rc_sets(c, state), p->store, NULL);
+        if (released < 0) continue;
+        int col = c->rc_first + released;
+        /* The result points into the object the aggregate held last. */
+        bool returned = returning && iron_flow_final(f) && test(row_loans(c, state, c->n), col);
+        end_named_origin(c, state, col, at, IRON_LOAN_END_SCOPE, p->name);
+        int owner = iron_flow_binding_index(c->table, (Iron_FlowBinding){ decl, p->owner_name });
+        if (returned && owner >= 0) report_return(c, owner, IRON_LOAN_END_SCOPE, at);
+    }
+}
+
 static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     probe_event(c, f, state, e);
@@ -3138,6 +3466,7 @@ static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
         rc_released_by_call(c, f, state, e);
     }
     ls_expr_inner(f, state, e);
+    if (c->agg_places) place_expr(c, f, state, e);
     if (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL) {
         forget_aggregate_rc(c, state);
         settle_elements(c, state, e->span);
@@ -3147,6 +3476,9 @@ static void ls_expr(Iron_Flow *f, void *state, Iron_Node *e) {
 static void ls_expr_inner(Iron_Flow *f, void *state, Iron_Node *e) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     if (e->kind == IRON_NODE_IDENT) {
+        /* A map whose entries are followed one by one is read only by
+         * their destructors (place_expr). */
+        if (map_with_entry_rows(c, iron_flow_ident_binding(e).decl)) return;
         use(f, state, binding_of(c, e), e);
         return;
     }
@@ -3422,6 +3754,8 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
     for (int k = 0; k < count; k++) {
         int idx = iron_flow_binding_index(c->table, locals[k]);
         if (idx < 0) continue;
+        if (c->agg_places)
+            place_scope_exit(c, f, state, locals[k].decl, end_of(scope), kind == IRON_FLOW_EXIT_RETURN);
         /* Its `drop` block runs now and may read what it holds. */
         if (final && (test(dang_some(c, state), idx) || test(dang_all(c, state), idx)) &&
             c->kind[idx] == KIND_STACK &&
@@ -3966,7 +4300,8 @@ static bool confined(Loans *c, const Iron_Node *closure, int depth) {
 
 /* ── Lambdas kept in a local list or object ──────────────────────────────── */
 
-static bool func_part(const Iron_Type *t, void *ctx) {
+static bool func_part(Iron_PlaceKind kind, const Iron_Type *t, void *ctx) {
+    (void)kind;
     (void)ctx;
     return t && t->kind == IRON_TYPE_FUNC;
 }
@@ -5073,10 +5408,17 @@ static void loans_run(Loans *c) {
     }
 
     uint64_t row_count = (uint64_t)c->n + 1 + (c->infer ? (uint64_t)param_count + 1 : 0);
-    if (row_count > (uint64_t)INT_MAX - FIELD_ROWS_MAX) iron_oom_abort("borrow loan rows");
+    if (row_count > (uint64_t)INT_MAX - FIELD_ROWS_MAX - IRON_PLACE_LIMIT)
+        iron_oom_abort("borrow loan rows");
     c->rows = (int)row_count;
     c->frow_base = c->rows;
-    if (!c->infer) plan_field_rows(c);
+    if (!c->infer) {
+        plan_field_rows(c);
+        if ((!c->fn || !iron_places_generic(c->fn->decl)) && places_matter(c))
+            c->agg_places = iron_local_places(root, c->table, c->program, c->summaries, place_wanted,
+                                          c, arena);
+        plan_place_rows(c);
+    }
     c->rows = c->frow_base + (int)arrlen(c->frows);
     c->row_words = c->rows / 64 + (c->rows % 64 != 0);
     size_t rows = (size_t)c->rows;
@@ -5141,7 +5483,7 @@ static void loans_run(Loans *c) {
         arrput(c->col_addr, 0);
     }
     if (!c->infer && c->has_rc_alloc) {
-        c->rc_locals = iron_rc_locals(root, NULL, c->summaries, arena);
+        c->rc_locals = iron_rc_locals(root, NULL, c->summaries, c->agg_places, arena);
         c->rc_first = (int)arrlen(c->col_owner);
         for (int i = 0; i < iron_rc_sites(c->rc_locals); i++) {
             const Iron_Node *d = iron_rc_owner(c->rc_locals, i);

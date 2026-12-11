@@ -1,0 +1,20 @@
+// An element of a list of pointers copied out before the only handle to
+// its object is assigned, then read through (#1110): the copy borrows what
+// the element did, E0376.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+//iron:borrow
+func main() {
+    val safe = shared Pair(Cell(19))
+    var s = shared Pair(Cell(74))
+    val ps: [*Cell] = [safe.c, s.c]
+    val p = ps[1]
+    s = shared Pair(Cell(0))
+    println("{p.v} {ps.len()}")
+}

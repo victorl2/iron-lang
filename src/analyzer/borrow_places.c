@@ -192,7 +192,7 @@ static void candidate(Scan *s, const Iron_Node *d, const Iron_Program *program,
         if (init->kind != IRON_NODE_ARRAY_LIT || ((const Iron_ArrayLit *)init)->size) return;
         const Iron_ArrayLit *lit = (const Iron_ArrayLit *)init;
         if (!type->array.elem || lit->element_count > IRON_PLACE_LIMIT) return;
-        if (want && !want(type->array.elem, ctx)) return;
+        if (want && !want(IRON_PLACE_ELEMENT, type->array.elem, ctx)) return;
         o.kind = OWNER_LIST;
         o.part = type->array.elem;
         for (int i = 0; i < lit->element_count; i++) arrput(o.stores, lit->elements[i]);
@@ -201,7 +201,7 @@ static void candidate(Scan *s, const Iron_Node *d, const Iron_Program *program,
         if (!type->object.elem || type->object.elem->kind != IRON_TYPE_INT || !type->object.elem2 ||
             !empty_map(init))
             return;
-        if (want && !want(type->object.elem2, ctx)) return;
+        if (want && !want(IRON_PLACE_ENTRY, type->object.elem2, ctx)) return;
         o.kind = OWNER_MAP;
         o.part = type->object.elem2;
     } else if (type->kind == IRON_TYPE_OBJECT && type->object.decl && type->object.decl->name &&
@@ -217,7 +217,7 @@ static void candidate(Scan *s, const Iron_Node *d, const Iron_Program *program,
             if (!fn || fn->kind != IRON_NODE_FIELD) return;
             const Iron_Field *fd = (const Iron_Field *)fn;
             if (!fd->name || !fd->resolved_type) return;
-            if (!want || want(fd->resolved_type, ctx)) wanted = true;
+            if (!want || want(IRON_PLACE_FIELD, fd->resolved_type, ctx)) wanted = true;
         }
         if (!wanted || has_blocks(program, od->name)) return;
         o.kind = OWNER_OBJECT;
@@ -428,6 +428,31 @@ static void map_use(Scan *s, Owner *o, const Iron_Node *id) {
 
 static void list_use(Scan *s, Owner *o, const Iron_Node *id) {
     const Iron_Node *p = above(s, 0);
+    /* Given whole to a helper the summaries describe: `append(xs, v)`, one
+     * `push` of v; `total(xs)`, a read through each element. */
+    int depth = 0;
+    const Iron_Node *arg = id;
+    if (p && p->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)p)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
+        arg = p;
+        depth = 1;
+    }
+    const Iron_Node *call = above(s, depth);
+    if (call && call->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+        const Iron_BorrowSummary *sum =
+            ce->desugared ? NULL
+                          : iron_borrow_summary_of(s->summaries, iron_borrow_callee_of(s->summaries, call));
+        if (sum && ce->arg_count == 2 && ce->args[0] == arg && sum->appends_element &&
+            once(s, arrlen(s->parents) - 2 - depth, o) && arrlen(o->stores) < IRON_PLACE_LIMIT) {
+            arrput(o->stores, ce->args[1]);
+            return;
+        }
+        if (sum && ce->arg_count == 1 && ce->args[0] == arg && sum->reads_elements) {
+            access(s, o, call, IRON_PLACE_EVERY, -1, NULL, call);
+            return;
+        }
+    }
     if (p && p->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)p)->object == id) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)p;
         if (!mc->method || iron_borrow_method_decl(s->summaries, "__Array", mc->method)) {
@@ -491,7 +516,9 @@ static void object_use(Scan *s, Owner *o, const Iron_Node *id) {
 
 static bool visit(Iron_Visitor *v, Iron_Node *n) {
     Scan *s = v->ctx;
-    ptrdiff_t at = hmgeti(s->owners, (const Iron_Node *)n);
+    /* An owner is a `val` or `var` declaration. */
+    ptrdiff_t at = n->kind == IRON_NODE_VAL_DECL || n->kind == IRON_NODE_VAR_DECL
+                       ? hmgeti(s->owners, (const Iron_Node *)n) : -1;
     if (at >= 0) {
         Owner *o = &s->owners[at];
         o->seen = true;
@@ -590,7 +617,8 @@ Iron_LocalPlaces *iron_local_places(Iron_Node *root, const Iron_FlowBindings *bi
             bool full = false;
             for (ptrdiff_t a = 0; a < arrlen(s.accesses) && !full; a++) {
                 const Access *ac = &s.accesses[a];
-                if (ac->owner != o->key || ac->use == IRON_PLACE_CLEAR) continue;
+                if (ac->owner != o->key || ac->use == IRON_PLACE_CLEAR || ac->use == IRON_PLACE_EVERY)
+                    continue;
                 int count = (int)arrlen(p->places) - first;
                 if (slot_of(p, first, count, ac) >= 0) continue;
                 if (arrlen(p->places) >= IRON_PLACE_LIMIT) { full = true; break; }
@@ -612,7 +640,7 @@ Iron_LocalPlaces *iron_local_places(Iron_Node *root, const Iron_FlowBindings *bi
             const Access *ac = &s.accesses[a];
             if (ac->owner != o->key) continue;
             Iron_PlaceEvent ev = { ac->use, -1, o->key, ac->top };
-            if (ac->use != IRON_PLACE_CLEAR) {
+            if (ac->use != IRON_PLACE_CLEAR && ac->use != IRON_PLACE_EVERY) {
                 ev.slot = slot_of(p, first, count, ac);
                 if (ev.slot < 0) continue;
             }
@@ -626,7 +654,8 @@ Iron_LocalPlaces *iron_local_places(Iron_Node *root, const Iron_FlowBindings *bi
     hmfree(s.owners);
     arrfree(s.accesses);
     arrfree(s.parents);
-    return p;
+    /* Nothing followed: the rule keeps no state for it. */
+    return arrlen(p->places) ? p : NULL;
 }
 
 /* A generic body is checked once per instance on the same tree: the types

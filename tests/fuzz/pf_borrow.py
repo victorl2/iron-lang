@@ -153,6 +153,7 @@ class BorrowGen:
         self.tags = []      # the choices that shaped the program, to group findings
         # no path of the program breaks a rule: a rejection of it is a false one
         self.safe = False
+        self.storage = None
         self.any_output = True
         self.leaks_ok = True
 
@@ -268,6 +269,10 @@ class BorrowGen:
         if h == 'clo':
             return self.pick('f()', f'{self.need("callf")}(f)')
         if h == 'list':
+            # an element read at its index (#1110); a loop turn reads the
+            # list before its first element is appended
+            if self.storage != 'loop' and self.chance(0.4):
+                return 'ps[0].v'
             return self.pick(f'{self.need("readl")}(ps)', 'ps.len()')
         if h == 'ghub':
             return 'gh.get()'
@@ -297,6 +302,7 @@ class BorrowGen:
         rng = self.rng
         storage = self.pick('block', 'block', 'frame', 'heap', 'heap', 'arena', 'arena',
                             'shared', 'elem', 'loop')
+        self.storage = storage
         h = self.holder()
         b = Body()
         self.tag(storage, h)

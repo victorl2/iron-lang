@@ -78,12 +78,16 @@ typedef enum {
     IRON_PLACE_REMOVE,
     /* `m.clear()`: every entry of the map is destroyed now. No slot. */
     IRON_PLACE_CLEAR,
+    /* `total(xs)`, a callee whose summary says it reads through each
+     * element of the list it is given: every element is gone through.
+     * No slot. */
+    IRON_PLACE_EVERY,
     IRON_PLACE_USE_COUNT
 } Iron_PlaceUse;
 
 typedef struct {
     Iron_PlaceUse    use;
-    int              slot;    /* -1 for IRON_PLACE_CLEAR */
+    int              slot;    /* -1 for IRON_PLACE_CLEAR and IRON_PLACE_EVERY */
     const Iron_Node *owner;
     /* An access: the outermost expression still inside the part, which is
      * what is gone through, called or copied (`xs[0].p` in `xs[0].p.v`).
@@ -93,11 +97,11 @@ typedef struct {
 
 typedef struct Iron_LocalPlaces Iron_LocalPlaces;
 
-/* Which aggregates the client follows, by the type of their parts (the
- * element type, a field type, the map's value type). An object local is
- * kept when any of its fields is wanted, and then has a place per field.
+/* Which aggregates the client follows, by the kind and type of their parts
+ * (the element type, a field type, the map's value type). An object local
+ * is kept when any of its fields is wanted, and then has a place per field.
  * NULL wants every type. */
-typedef bool (*Iron_PlaceWant)(const Iron_Type *part, void *ctx);
+typedef bool (*Iron_PlaceWant)(Iron_PlaceKind kind, const Iron_Type *part, void *ctx);
 
 /* The places of the locals declared under `root`, which is the root a
  * flow runs on. Locals declared inside a closure nested in `root` are not

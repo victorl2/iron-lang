@@ -1,0 +1,29 @@
+// The same as shared_element_last.iron with the handle kept in a field of
+// a local object (#1110): E0376.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+object Saved {
+    val handle: shared Pair
+}
+
+object View {
+    val p: *Cell
+}
+
+//iron:borrow
+func main() {
+    var s = shared Pair(Cell(42))
+    var view = View(s.c)
+    {
+        val saved = Saved(s)
+        s = shared Pair(Cell(0))
+        view = View(saved.handle.c)
+    }
+    println("{view.p.v}")
+}
