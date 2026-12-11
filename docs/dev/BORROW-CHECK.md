@@ -160,7 +160,19 @@ when measuring the task (`window_closure`) and in the holder sets
 object is matched as the task itself is. Fixtures:
 `thread_loop_*.iron`, `thread_await_child*.iron`,
 `thread_await_task_sends.iron`, `thread_publish_child.iron`, and
-`borrow_accept/thread_loop_new_objects.iron` for the near misses. A second
+`borrow_accept/thread_loop_new_objects.iron` for the near misses. Two
+correct shapes were then rejected (#1264): `leaves_visit` walked every
+lambda in the task, so a closure that holds a spawn and is never called
+kept the window open, and it counted every send of a handle, also one on
+a channel the task declares and uses alone. A lambda held by a local
+`val` that is used only as a callee (`lambda_only_called`) is now walked
+only at its calls; any other lambda is still walked where it is written.
+A send on a channel for which `channel_stays_local` holds is no handoff;
+`decl_home`, which that test reads, is now filled for the whole function
+before the first task is checked (it was filled during the walk, after
+the task's await question had been asked). Fixtures:
+`thread_await_child_lambda_passed.iron` and
+`borrow_accept/thread_await_ends_task.iron`. A second
 holder reached through a field, an element, a tuple part, a weak upgrade
 or a channel receive was closed afterwards (#1268, below).
 

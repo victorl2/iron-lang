@@ -4312,9 +4312,14 @@ stores to a field or implementations of an interface requires a written
   has a `val` handle awaited on every way out of the body it is written
   in and used for nothing else (a `take()`, a copy or passing it on keeps
   the task), no function it calls `detaches` (6.9.9), and it calls no function
-  value whose body is not in view. A task that sends a `shared` or `weak`
+  value whose body is not in view. A closure counts where it may run: one
+  held by a local `val` that is only called is followed at its calls (and
+  starts nothing when it is never called), any other closure in the body
+  counts as if it ran. A task that sends a `shared` or `weak`
   handle on a channel hands the object to some other thread, so its
-  `await` does not end the window either. The same applies to the
+  `await` does not end the window either, unless the channel stays in
+  the task: declared in it and used there only as the receiver of its
+  methods, outside closures and nested tasks. The same applies to the
   atomic publication below and to captured `var`s.
 - **Captured `var`s.** A captured `var` is one cell both threads see. The
   task may not write it while the code around it may use it, and that code
