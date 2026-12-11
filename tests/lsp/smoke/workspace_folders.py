@@ -37,6 +37,24 @@ def main(binary):
             for added, removed in [([], [folders[1]]), ([folders[1]], [])]:
                 client.notify('workspace/didChangeWorkspaceFolders', {'event': {'added': added, 'removed': removed}})
                 assert symbols() == ({'first_symbol', 'second_symbol'} if added else {'first_symbol'})
+            # Re-adding a folder starts a fresh disk parse. A subsequent deletion
+            # must win even when the parser still owns an older copy of the file.
+            second = root / 'second'
+            closed = second / 'closed.iron'
+            closed.write_text('pub func closed_symbol() {}\n')
+            def update(added, removed):
+                client.notify('workspace/didChangeWorkspaceFolders',
+                              {'event': {'added': added, 'removed': removed}})
+
+            update([], [folders[1]])
+            update([folders[1]], [])
+            assert 'closed_symbol' in symbols()
+            update([], [folders[1]])
+            update([folders[1]], [])
+            closed.unlink()
+            client.notify('workspace/didChangeWatchedFiles',
+                          {'changes': [{'uri': closed.as_uri(), 'type': 3}]})
+            assert symbols() == {'first_symbol', 'second_symbol'}
             client.request('shutdown', None)
             client.notify('exit', None)
         finally:
