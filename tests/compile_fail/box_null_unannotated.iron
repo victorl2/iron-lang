@@ -1,0 +1,5 @@
+-- Box.null() takes its element type from where it is used; a binding with
+-- no annotation gives it none.
+func main() {
+    val b = Box.null()
+}

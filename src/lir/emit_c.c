@@ -877,6 +877,25 @@ static void emit_iface_wrap_operand(Iron_StrBuf *sb, IronLIR_ValueId vid, IronLI
     emit_expr_to_buf(sb, vid, fn, ctx, use_block_id, depth);
 }
 
+/* A value stored into an element of type `elem` held inline (a fixed or
+ * bounded vector's data): an implementor is wrapped into the interface's
+ * union. */
+static void emit_inline_elem_value(Iron_StrBuf *sb, const Iron_Type *elem, IronLIR_ValueId vid,
+                                   IronLIR_Func *fn, EmitCtx *ctx,
+                                   IronLIR_BlockId use_block_id) {
+    Iron_Type *vt = emit_get_value_type(fn, vid);
+    if (elem && elem->kind == IRON_TYPE_INTERFACE && elem->interface.decl &&
+        vt && vt->kind == IRON_TYPE_OBJECT && vt->object.decl && vt->object.decl->name) {
+        iron_strbuf_appendf(sb, "%s_from_%s(",
+                            emit_mangle_name(elem->interface.decl->name, ctx->arena),
+                            emit_c_user_identifier(vt->object.decl->name, ctx->arena));
+        emit_iface_wrap_operand(sb, vid, fn, ctx, use_block_id, 0);
+        iron_strbuf_appendf(sb, ")");
+        return;
+    }
+    emit_expr_to_buf(sb, vid, fn, ctx, use_block_id, 0);
+}
+
 /* ── Arena handle helpers (Phase 28 arena codegen fix) ────────────────────── */
 
 /* Emit an `Iron_Arena_RT *` handle expression for `arena_val`.
@@ -2422,7 +2441,8 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_appendf(sb, ";\n");
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "%s _bx = ", elem_c);
-        emit_expr_to_buf(sb, instr->call.args[2], fn, ctx, ctx->current_block_id, 0);
+        emit_inline_elem_value(sb, bt->array.elem, instr->call.args[2], fn, ctx,
+                               ctx->current_block_id);
         iron_strbuf_appendf(sb, ";\n");
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb,
@@ -6054,7 +6074,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                     iron_strbuf_appendf(sb, "] = ");
                 }
-                emit_expr_to_buf(sb, instr->index.value, fn, ctx, ctx->current_block_id, 0);
+                emit_inline_elem_value(sb, arr_t->array.elem, instr->index.value, fn, ctx,
+                                       ctx->current_block_id);
                 iron_strbuf_appendf(sb, ";\n");
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "}\n");
@@ -6319,6 +6340,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_receiver_addr(sb, fn, ctx, ga, ctx->current_block_id);
                         iron_strbuf_appendf(sb, ");\n");
                     }
+                    break;
+                }
+                /* A Box cell (an element a list write replaced): freed with
+                 * its contents. */
+                if (is_drop && gt && gt->kind == IRON_TYPE_OBJECT && gt->object.decl &&
+                    gt->object.decl->name && gt->object.elem &&
+                    strcmp(gt->object.decl->name, "Box") == 0) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s_free(", emit_type_to_c(gt, ctx));
+                    emit_receiver_addr(sb, fn, ctx, ga, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
                     break;
                 }
                 if (gt && gt->kind == IRON_TYPE_OBJECT && gt->object.decl) {
@@ -7301,8 +7333,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 " (int64_t)_bv->len, (int64_t)%d);\n", N, N);
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "_bv->data[_bv->len] = ");
-                            emit_expr_to_buf(sb, instr->call.args[1], fn, ctx,
-                                             ctx->current_block_id, 0);
+                            emit_inline_elem_value(sb, recv_t->array.elem, instr->call.args[1],
+                                                   fn, ctx, ctx->current_block_id);
                             iron_strbuf_appendf(sb, ";\n");
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "_bv->len += 1;\n");
@@ -9054,10 +9086,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
             if (instr->array_lit.element_count > 0) {
                 iron_strbuf_appendf(sb, ", .data = { ");
+                /* (an implementor in a vector of an interface is wrapped
+                 * into the interface's union) */
                 for (int i = 0; i < instr->array_lit.element_count; i++) {
                     if (i > 0) iron_strbuf_appendf(sb, ", ");
-                    emit_expr_to_buf(sb, instr->array_lit.elements[i], fn, ctx,
-                                     ctx->current_block_id, 0);
+                    emit_inline_elem_value(sb, instr->type->array.elem,
+                                           instr->array_lit.elements[i], fn, ctx,
+                                           ctx->current_block_id);
                 }
                 iron_strbuf_appendf(sb, " }");
             }
@@ -12659,6 +12694,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in2 = blk->instrs[ii];
                 if (in2->kind == IRON_LIR_ARRAY_LIT &&
+                    !(in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
+                      in2->type->array.size >= 0) &&
                     in2->array_lit.elem_type &&
                     in2->array_lit.elem_type->kind == IRON_TYPE_INTERFACE &&
                     in2->array_lit.elem_type->interface.decl) {
@@ -12678,7 +12715,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                      in2->kind == IRON_LIR_LOAD || in2->kind == IRON_LIR_GET_INDEX) &&
                     in2->id != IRON_LIR_VALUE_INVALID &&
                     in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
-                    in2->type->array.elem &&
+                    in2->type->array.size < 0 && in2->type->array.elem &&
                     in2->type->array.elem->kind == IRON_TYPE_INTERFACE &&
                     in2->type->array.elem->interface.decl) {
                     const char *im = emit_mangle_name(
@@ -12692,7 +12729,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         /* [Iface] parameters arrive as Iron_SplitList values. */
         for (int pi = 0; pi < fn->param_count; pi++) {
             Iron_Type *pt = fn->params[pi].type;
-            if (pt && pt->kind == IRON_TYPE_ARRAY && pt->array.elem &&
+            if (pt && pt->kind == IRON_TYPE_ARRAY && pt->array.size < 0 && pt->array.elem &&
                 pt->array.elem->kind == IRON_TYPE_INTERFACE &&
                 pt->array.elem->interface.decl) {
                 const char *im = emit_mangle_name(
@@ -13557,6 +13594,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in2 = blk->instrs[ii];
                 if (in2->kind == IRON_LIR_ARRAY_LIT &&
+                    !(in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
+                      in2->type->array.size >= 0) &&
                     in2->array_lit.elem_type &&
                     in2->array_lit.elem_type->kind == IRON_TYPE_INTERFACE &&
                     in2->array_lit.elem_type->interface.decl) {
@@ -13574,7 +13613,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                      in2->kind == IRON_LIR_LOAD || in2->kind == IRON_LIR_GET_INDEX) &&
                     in2->id != IRON_LIR_VALUE_INVALID &&
                     in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
-                    in2->type->array.elem &&
+                    in2->type->array.size < 0 && in2->type->array.elem &&
                     in2->type->array.elem->kind == IRON_TYPE_INTERFACE &&
                     in2->type->array.elem->interface.decl) {
                     const char *im = emit_mangle_name(

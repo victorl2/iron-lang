@@ -331,6 +331,9 @@ void emit_ensure_optional(EmitCtx *ctx, const Iron_Type *inner);
  * Dedupes via ctx->emitted_tuples. Nested tuples recurse so inner
  * typedefs land first. No-op for non-tuple input. */
 void emit_ensure_tuple(EmitCtx *ctx, const Iron_Type *tuple_ty);
+/* The list of a fixed or bounded vector type: its struct, prototypes and
+ * functions, once per vector type. */
+void emit_ensure_bvec_list(EmitCtx *ctx, const Iron_Type *bvec_ty);
 
 /* Phase 23 VEC-01: synthesize a C typedef for a bounded vector type on demand.
  * Emits `typedef struct { uint32_t len; T data[N]; } Iron_BVec_T_N;` into

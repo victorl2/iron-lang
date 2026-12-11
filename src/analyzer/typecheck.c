@@ -498,6 +498,10 @@ static bool type_hole_scan(const Iron_Type *t, int depth, bool *err) {
             return hole;
         }
         case IRON_TYPE_OBJECT: {
+            /* `Box.null()` with nothing to give it its element type */
+            if (!t->object.elem && t->object.decl && t->object.decl->name &&
+                strcmp(t->object.decl->name, "Box") == 0)
+                return true;
             bool hole = false;
             if (t->object.elem) hole |= type_hole_scan(t->object.elem, depth + 1, err);
             if (t->object.elem2) hole |= type_hole_scan(t->object.elem2, depth + 1, err);
@@ -5652,6 +5656,15 @@ static const char *ctor_desugar_method(const char *type_name) {
 
 static Iron_Node *type_ann_from_expr(TypeCtx *ctx, Iron_Node *n);
 
+/* `Box.null()`: its element type comes only from where it is used. */
+static bool is_box_null_call(const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    return mc->method && strcmp(mc->method, "null") == 0 && mc->object &&
+           mc->object->kind == IRON_NODE_IDENT && ((Iron_Ident *)mc->object)->name &&
+           strcmp(((Iron_Ident *)mc->object)->name, "Box") == 0;
+}
+
 /* The expected type recorded for `node` by check_expr_with_expected, or
  * NULL. Read once: nested calls never see their parent's. */
 static Iron_Type *take_expected(TypeCtx *ctx, Iron_Node *node) {
@@ -8490,6 +8503,13 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                                 box_sym->type->object.decl)
                         : iron_type_make_object(ctx->arena, NULL);
                     if (!box_t) box_t = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    /* In a typed position (a return, a tuple component, an
+                     * argument) the element comes from the expected type:
+                     * an elem-less Box was emitted as an undeclared
+                     * Iron_Box. */
+                    Iron_Type *box_expd = expected_container(take_expected(ctx, node), "Box");
+                    if (box_expd && box_t->kind == IRON_TYPE_OBJECT)
+                        box_t->object.elem = box_expd->object.elem;
                     result = box_t;
                     mc->resolved_type = result;
                     break;
@@ -11479,7 +11499,8 @@ static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
     /* A generic construction or call takes the type arguments it leaves
      * open from the expected type (#626); under `rc`, from the handle's
      * pointee. */
-    if (node && expected && (node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_CONSTRUCT)) {
+    if (node && expected && (node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_CONSTRUCT ||
+                             is_box_null_call(node))) {
         ctx->expected_node = node;
         ctx->expected_type = expected;
         Iron_Type *t = check_expr(ctx, node);

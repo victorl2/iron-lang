@@ -1,0 +1,152 @@
+-- Shapes the shape fuzzer found with Box and vector values:
+-- a fixed or bounded vector of an interface was taken for a split list and
+-- its literal, push, insert and element writes stored the implementor
+-- unwrapped; a list of vectors or of Box cells named in a field, a
+-- parameter or a `shared` list was never declared; `Box.null()` in a
+-- return, an argument or a tuple took no element type; an optional vector
+-- of objects in a field came before the objects' structs; a Box element a
+-- list or field write replaced was never freed; and a fixed vector of a generic
+-- type did not parse as a type argument.
+interface Shape {
+    readonly func n() -> Int
+}
+
+object Sq impl Shape {
+    val side: Int
+    readonly func n() -> Int {
+        return self.side * self.side
+    }
+}
+
+object Tag impl Shape {
+    val name: String
+    readonly func n() -> Int {
+        return self.name.len()
+    }
+}
+
+object Gb[T] {
+    val v: T
+}
+
+object P {
+    val a: Int
+    val s: String
+}
+
+object Hold {
+    val f: [Shape; 2]?
+    val ps: [P; 2]?
+    val grid: [[Int; 2]]
+    val cells: [Box[P]]
+    val rows: [[P; <=2]]
+}
+
+interface Counter {
+    readonly func cells(xs: [Box[Bool]]) -> Int
+    readonly func rows(xs: [[P; <=2]]) -> Int
+}
+
+object Count impl Counter {
+    val base: Int
+    readonly func cells(xs: [Box[Bool]]) -> Int {
+        return xs.len() + self.base
+    }
+    readonly func rows(xs: [[P; <=2]]) -> Int {
+        return xs.len() + self.base
+    }
+}
+
+func ident[T](x: T) -> T {
+    return x
+}
+
+func total(xs: [Shape; <=3]) -> Int {
+    var t = 0
+    for e in xs {
+        t += e.n()
+    }
+    return t
+}
+
+func pair() -> [Shape; 2] {
+    return [Tag("abc"), Sq(3)]
+}
+
+func nested() -> (String, [[Shape; 2]; 2]) {
+    return ("n", [[Sq(1), Tag("xy")], [Sq(2), Sq(4)]])
+}
+
+func empty_cell() -> (Int, Box[P]) {
+    return (1, Box.null())
+}
+
+func no_cell() -> Box[P] {
+    return Box.null()
+}
+
+func is_empty(b: Box[P]) -> Bool {
+    return b.is_null()
+}
+
+object Cell {
+    var cell: Box[Int]
+    init(value: Int) {
+        self.cell = Box(value)
+    }
+    func refill(value: Int) {
+        self.cell = Box(value)
+    }
+}
+
+//iron:noborrow
+func main() {
+    var v: [Shape; 2] = [Sq(2), Tag("ab")]
+    println("fixed {v[0].n()} {v[1].n()} {v.len()}")
+    v[0] = Tag("abcde")
+    var b: [Shape; <=3] = [Sq(1)]
+    b[0] = Sq(5)
+    b.push(Tag("zz"))
+    b.insert(0, Sq(10))
+    println("bounded {b[0].n()} {b[1].n()} {b[2].n()} {total(b)} {v[0].n()}")
+    val (_, g) = nested()
+    println("nested {g[0][1].n()} {g[1][1].n()} {pair()[0].n()}")
+    val maybe: [Shape?; 2] = [Sq(3), null]
+    var m = 0
+    for e in maybe {
+        if e != null {
+            m += e.n()
+        }
+    }
+    println("optional {m}")
+
+    val h = Hold(pair(), [P(5, "e"), P(6, "f")], [[1, 2], [3, 4]], [Box[P](P(7, "c"))], [[P(8, "r")], []])
+    if h.f != null {
+        println("hold {h.f[1].n()} {h.grid[1][0]} {h.cells[0].unwrap().s} {h.rows[0][0].a}")
+    }
+    if h.ps != null {
+        println("inline {h.ps[1].s}")
+    }
+    val c: Counter = Count(10)
+    println("params {c.cells([Box[Bool](true)])} {c.rows([[P(1, "q")]])}")
+    val grids: shared [[Int; 2]] = shared [[5, 6]]
+    val boxes: shared [Box[P]] = shared [Box[P](P(9, "z"))]
+    println("shared {grids.len()} {boxes.len()}")
+
+    val (one, cell) = empty_cell()
+    val none = no_cell()
+    println("null {one} {cell.is_null()} {none.is_null()} {is_empty(Box.null())}")
+
+    var cells: [Box[P]] = [Box[P](P(1, "a")), Box.null()]
+    cells[0] = Box[P](P(2, "b"))
+    cells[1] = Box[P](P(3, "c"))
+    cells[0] = Box.null()
+    println("replaced {cells[0].is_null()} {cells[1].unwrap().s}")
+    var holder = Cell(1)
+    holder.refill(2)
+    holder.refill(3)
+    println("refilled {holder.cell.unwrap()}")
+
+    val gs = ident[[Gb[Int]; 2]]([Gb[Int](3), Gb[Int](4)])
+    println("generic {gs[1].v}")
+}
