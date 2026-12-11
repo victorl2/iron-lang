@@ -1,0 +1,18 @@
+// Misspelled ml names, for prune_parity.sh: the help must be the same
+// whether the generated operators are pruned to those the program names
+// or all there (#1250).
+import ml
+
+func main() {
+    match Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()) {
+        MlResult.Ok(x) -> {
+            val a = x.add_tensr(x)
+            val b = x.absolut()
+            val c = x.zzqqxxyy()
+            val o = MlAddTensorOption.defaults()
+            val d = Ml.cudnn_convolutio(x)
+            val e = MlNative.op_abss(1)
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}

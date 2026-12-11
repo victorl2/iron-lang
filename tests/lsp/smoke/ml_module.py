@@ -9,6 +9,9 @@ Drives ironls over stdio (plain Python, the Client of package_files.py):
   - a program that imports ml has no error diagnostics
   - completing a member of `Ml.` offers from_floats, and hover on
     from_floats shows its signature
+  - the completion also offers a generated operator the program does not
+    name (cudnn_convolution): the server analyzes the whole operator file,
+    which `ironc check` prunes to what a program names (#1250)
 """
 import os
 from pathlib import Path
@@ -79,6 +82,9 @@ def main():
             got_cu = labels(c.request("textDocument/completion", c.at("prog.iron", "Ml.cuda_device_count", 5)))
             check("from_floats" in got and "cuda_is_available" in got_cu,
                   "`Ml.` completes its functions (%s, %s)" % (sorted(got)[:12], sorted(got_cu)[:12]))
+            check("cudnn_convolution" in got_cu,
+                  "`Ml.cu` completes generated operators the program does not name (%s)"
+                  % sorted(g for g in got_cu if g.startswith("cudnn"))[:6])
 
             h = c.request("textDocument/hover", c.at("prog.iron", "from_floats", 2))
             text = h["contents"]["value"] if h else ""

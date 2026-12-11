@@ -258,6 +258,15 @@ bridge sources `src/ml/bridge/iron_ml_ops_*.cpp` and their C declarations.
 Each bridge entry calls LibTorch's typed operator (`at::_ops::add_Tensor`),
 so compiling the bridge checks every signature against the headers.
 
+`ironc check` and `ironc build` compile only the generated declarations a
+program can reach: those whose name appears in the program (or in
+`stdlib/ml.iron`), and what they name in turn. The rest of
+`ml_ops.iron` is left out, line breaks kept, so sites and diagnostics
+point where they would with the whole file, and a misspelled operator
+gets the same "did you mean" help (`src/analyzer/ml_prune.c`). The
+language server keeps the whole file for completion, hover and go to
+definition.
+
 ### Names
 
 Iron has no overloading and no default arguments, so each upstream overload
@@ -433,6 +442,14 @@ label `ml`:
   `cuda:0`, CPU and GPU results within tolerance, GPU faster than CPU on a
   4096 x 4096 matmul, a host copy outliving its GPU owner, a missing device
   index). Set `IRON_ML_EXPECT_GPU` to require a device name;
+- `test_ml_prune_parity`: every `import ml` program in the repository
+  gives the same diagnostics and the same C (but for the unused
+  declarations of left-out operators) with the generated operators it
+  names as with all of them, and with a backend package the programs
+  with a `.out` print and exit the same both ways;
+- `test_ml_check_budget`: `ironc check` on `check_only.iron` stays within
+  800 million instructions (callgrind; 3,170 million when the whole
+  operator file was checked);
 - `test_ml_ops_generated`: regenerating the operator layer gives no diff;
 - `test_ml_inventory_pin`: the inventory lists exactly the overloads of the
   installed package's LibTorch (the `ml` workflow also checks it against

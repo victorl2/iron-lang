@@ -312,6 +312,7 @@ add_library(iron_compiler STATIC
     src/analyzer/typecheck.c
     src/analyzer/typo_candidate.c
     src/analyzer/stdlib_prepend.c
+    src/analyzer/ml_prune.c
     src/cli/iron_import_detect.c
     src/analyzer/escape.c
     src/analyzer/capture.c
@@ -1959,6 +1960,26 @@ if(NOT WIN32)
                      $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
     set_tests_properties(test_ml_check_without_backend PROPERTIES
         LABELS "integration;ml" PASS_REGULAR_EXPRESSION "ml_check OK" TIMEOUT 300)
+    # `import ml` checks and builds the generated operators the program
+    # names (#1250): the diagnostics, the C and, with a backend package,
+    # the programs' output are those of the whole operator file
+    # (IRON_ML_NO_PRUNE=1), and the check stays within an instruction
+    # budget (3,170 million instructions before; about 410 million after,
+    # Debug). The budget is not measured on a sanitizer build.
+    add_test(NAME test_ml_prune_parity
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/prune_parity.sh
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_ml_prune_parity PROPERTIES
+        LABELS "integration;ml" PASS_REGULAR_EXPRESSION "ml_prune_parity OK"
+        TIMEOUT 1200 PROCESSORS 2)
+    if(NOT IRON_ENABLE_SANITIZERS)
+        add_test(NAME test_ml_check_budget
+                 COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_budget.sh
+                         $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} 800)
+        set_tests_properties(test_ml_check_budget PROPERTIES
+            LABELS "integration;ml" PASS_REGULAR_EXPRESSION "check_budget OK"
+            SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endif()
     # Installing the backend on first use (#1168), from a local mirror of
     # fake archives: no network, no LibTorch, no CMake build.
     add_test(NAME test_ml_install

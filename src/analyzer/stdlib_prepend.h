@@ -18,8 +18,16 @@ int iron_stdlib_prepend(char **source_io, const char *source_path, const char *b
  * (each giving its length with `@lines:`, see diagnostics/diagnostics.h)
  * when `packed`: the marker for the user's file then says `@packed`, and
  * the lexer honors the markers between those files. iron_stdlib_prepend
- * passes what --packed-source set. */
+ * passes what --packed-source set. Prunes the ml operators as
+ * iron_stdlib_prepend does. */
 int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
                                const char *base_dir, bool packed);
+
+/* As iron_stdlib_prepend_packed. `import ml` brings the generated
+ * operators the program can reach (analyzer/ml_prune.h), or all of them
+ * when whole_ml: the language server keeps them all for completion,
+ * hover and go to definition. */
+int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
+                             const char *base_dir, bool packed, bool whole_ml);
 
 #endif /* IRON_STDLIB_PREPEND_H */

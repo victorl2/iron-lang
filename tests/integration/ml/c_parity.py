@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""c_parity.py WHOLE.c PRUNED.c -- the C of a program checked against the
+whole ml operator file and against the operators it names (#1250).
+
+The emitter writes a declaration for every type the program declares, so
+the whole file brings thousands of declarations nothing uses. The C is
+compared declaration by declaration (top-level chunks, order aside):
+
+  - every declaration of the pruned C is in the whole C, byte for byte;
+  - every declaration only in the whole C names something the pruned C
+    never mentions (a type or function of a pruned operator).
+
+A type tag's value (`#define IRON_TAG_T n`) is its place among the
+program's types, which moves with the types before it; it is compared
+without the number (the C uses the macro). A string literal's id
+(`_iron_lit_n`) is likewise its place among the literals; it is replaced
+by one derived from the literal's text. Block labels carry a counter
+that runs over the whole program; they are numbered within each
+declaration.
+
+Exit 0 when both hold, else print the offending declarations and exit 1.
+"""
+import hashlib
+import re
+import sys
+
+IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# A type's tag is its place among the program's types: the C names it by
+# the macro, whose value moves with the types before it.
+TAG = re.compile(r"^(#define IRON_TAG_\w+) \d+$", re.M)
+
+
+LIT_DEF = re.compile(r'_iron_lit_(\d+)_get\(void\) \{.*?iron_string_from_literal\(("(?:[^"\\]|\\.)*"), (\d+)\)', re.S)
+LIT_USE = re.compile(r"\b_iron_lit_(\d+)(?![0-9])")
+
+
+def canon_literals(text):
+    """A string literal's id is its place among the program's literals;
+    name each by its content instead."""
+    names = {}
+    for m in LIT_DEF.finditer(text):
+        names[m.group(1)] = "L" + hashlib.sha1((m.group(2) + m.group(3)).encode()).hexdigest()[:12]
+    return LIT_USE.sub(lambda m: "_iron_lit_" + names.get(m.group(1), m.group(1)), text)
+
+
+LABEL = re.compile(r"\b([a-z][a-z_]*?)_(\d+)_b(\d+)\b")
+
+
+def canon_labels(chunk):
+    """Block labels (`if_then_567_b2`) carry a counter that runs over the
+    whole program; number them by first use within the declaration."""
+    ids = {}
+
+    def sub(m):
+        k = ids.setdefault(m.group(2), str(len(ids)))
+        return "%s_%s_b%s" % (m.group(1), k, m.group(3))
+    return LABEL.sub(sub, chunk)
+
+
+def chunks(path):
+    out, cur, depth = [], [], 0
+    with open(path, errors="replace") as f:
+        text = canon_literals(f.read())
+        for line in text.splitlines(keepends=True):
+            cur.append(line)
+            depth += line.count("{") - line.count("}")
+            s = line.rstrip()
+            if depth <= 0 and (s.endswith(";") or s.endswith("}") or s == "" or s.startswith("#")):
+                text = canon_labels(TAG.sub(r"\1 N", "".join(cur)))
+                if text.strip():
+                    out.append(text)
+                cur, depth = [], 0
+    if cur and "".join(cur).strip():
+        out.append("".join(cur))
+    return out
+
+
+def main():
+    whole, pruned = chunks(sys.argv[1]), chunks(sys.argv[2])
+    # Sets: a declaration repeated (a prototype before each helper that
+    # calls it) says nothing more the second time.
+    ws, ps = set(whole), set(pruned)
+    bad = 0
+    for c in sorted(ps - ws):
+        bad += 1
+        print("only in the pruned C:\n" + c[:1500])
+    known = set()
+    for c in ps:
+        known.update(IDENT.findall(c))
+    for c in sorted(ws - ps):
+        if not set(IDENT.findall(c)) - known:
+            bad += 1
+            print("only in the whole C, naming nothing pruned:\n" + c[:1500])
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

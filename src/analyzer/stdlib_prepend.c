@@ -10,6 +10,7 @@
  * imported module as undefined). Moved from src/cli/check.c. */
 
 #include "analyzer/stdlib_prepend.h"
+#include "analyzer/ml_prune.h"
 #include "hir/stdlib_origin.h"
 #include "diagnostics/diagnostics.h"
 #include "lexer/lexer.h"
@@ -245,13 +246,11 @@ static bool prelude_imports(const Prelude *pre, const char *name) {
 /* Read base_dir/rel and add it above what the prelude holds (marker line
  * first when `markers`). Returns physical lines added (marker + content +
  * separator), or 0 on read/alloc failure (nothing added — legacy skip). */
-static int prelude_add(Prelude *pre, const char *base_dir, const char *rel, bool markers) {
-    char *path = check_make_path(base_dir, rel);
-    if (!path) return 0;
-    long sz = 0;
-    char *src = check_read_stdlib(path, &sz);
-    if (!src) { free(path); return 0; }
-
+/* Add src (sz bytes, read from path) above what the prelude holds
+ * (marker line first when `markers`). Returns physical lines added (marker +
+ * content + separator), or 0 on alloc failure (nothing added). */
+static int prelude_add_text(Prelude *pre, const char *path, const char *src, size_t sz,
+                            bool markers) {
     char marker[4224];
     size_t mlen = 0;
     if (markers && check_path_marker_safe(path)) {
@@ -263,19 +262,62 @@ static int prelude_add(Prelude *pre, const char *base_dir, const char *rel, bool
     if (mlen > 0) iron_stdlib_origin_add(path);
     else iron_stdlib_origin_mark_unknown();
 
-    size_t len = mlen + strlen(src) + 1;
+    size_t len = mlen + sz + 1;
     char *part = (char *)malloc(len + 1);
     int added = 0;
     if (part) {
         if (mlen > 0) memcpy(part, marker, mlen);
-        memcpy(part + mlen, src, len - mlen - 1);
+        memcpy(part + mlen, src, sz);
         part[len - 1] = '\n';
         part[len] = '\0';
         arrput(pre->parts, part);
         arrput(pre->lens, len);
         prelude_scan(pre, part, len);
-        added = (mlen > 0 ? 1 : 0) + check_count_newlines(src, (size_t)sz) + 1;
+        added = (mlen > 0 ? 1 : 0) + check_count_newlines(src, sz) + 1;
     }
+    return added;
+}
+
+/* Read base_dir/rel and add it above what the prelude holds. Returns
+ * physical lines added, or 0 on read/alloc failure (nothing added — legacy
+ * skip). */
+static int prelude_add(Prelude *pre, const char *base_dir, const char *rel, bool markers) {
+    char *path = check_make_path(base_dir, rel);
+    if (!path) return 0;
+    long sz = 0;
+    char *src = check_read_stdlib(path, &sz);
+    if (!src) { free(path); return 0; }
+    int added = prelude_add_text(pre, path, src, strlen(src), markers);
+    free(src);
+    free(path);
+    return added;
+}
+
+/* stdlib/ml_ops.iron, pruned against the source and the files the
+ * prelude holds so far (ml.iron among them) unless whole_ml. */
+static int prelude_add_ml_ops(Prelude *pre, const char *base_dir, const char *source,
+                              bool markers, bool whole_ml) {
+    if (whole_ml) return prelude_add(pre, base_dir, "stdlib/ml_ops.iron", markers);
+    char *path = check_make_path(base_dir, "stdlib/ml_ops.iron");
+    if (!path) return 0;
+    long sz = 0;
+    char *src = check_read_stdlib(path, &sz);
+    if (!src) { free(path); return 0; }
+    const char **roots = NULL;
+    size_t *root_lens = NULL;
+    arrput(roots, source);
+    arrput(root_lens, strlen(source));
+    for (ptrdiff_t i = 0; i < arrlen(pre->parts); i++) {
+        arrput(roots, pre->parts[i]);
+        arrput(root_lens, pre->lens[i]);
+    }
+    size_t plen = 0;
+    char *pruned = iron_ml_ops_prune(src, strlen(src), path, roots, root_lens,
+                                     (int)arrlen(roots), &plen);
+    arrfree(roots);
+    arrfree(root_lens);
+    int added = pruned ? prelude_add_text(pre, path, pruned, plen, markers) : 0;
+    free(pruned);
     free(src);
     free(path);
     return added;
@@ -309,6 +351,11 @@ int iron_stdlib_prepend(char **source_io, const char *source_path, const char *b
 
 int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
                                const char *base_dir, bool packed) {
+    return iron_stdlib_prepend_mode(source_io, source_path, base_dir, packed, false);
+}
+
+int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
+                             const char *base_dir, bool packed, bool whole_ml) {
     /* Detect stdlib imports and prepend .iron wrappers (same as build.c).
      * Use a temporary arena for the token-level import detection. */
     Iron_Arena detect_arena = iron_arena_create(32 * 1024);
@@ -316,6 +363,7 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
     /* A long-lived process (the language server) prepends once per
      * analysis; forget the previous prelude's files. */
     iron_stdlib_origin_reset();
+    iron_ml_pruned_reset();
 
     /* Phase 93 VIS-03 stdlib carve-out: total lines added to the prefix by
      * all stdlib prepends. Mirrors build.c. */
@@ -435,10 +483,10 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/ml.iron",
                                       line_markers);
-        /* The generated operators (src/ml/gen/ml_ops.py). */
+        /* The generated operators (src/ml/gen/ml_ops.py), those the
+         * program and the files above it can reach (ml_prune.h). */
         stdlib_prepended_lines +=
-            prelude_add(&pre, base_dir, "stdlib/ml_ops.iron",
-                                      line_markers);
+            prelude_add_ml_ops(&pre, base_dir, *source_io, line_markers, whole_ml);
     }
 
     /* Phase 59 05: detect "import url" and prepend url.iron (pure Iron,

@@ -7,11 +7,12 @@
  * broken ones included, with the stdlib prelude. Per input this target:
  *
  *   1. analyzes the source as `ironc check` does: stdlib prelude
- *      (iron_stdlib_prepend), strict CLI mode, error-recovery
- *      suppression on;
- *   2. analyzes it as the language server does: the same prelude, LSP
- *      mode (every recovery diagnostic, the partial tree kept and
- *      analyzed);
+ *      (iron_stdlib_prepend, the ml operators pruned to those the
+ *      program names), strict CLI mode, error-recovery suppression on;
+ *   2. analyzes it as the language server does: the same prelude (the
+ *      server keeps every ml operator; this pass prunes them as step 1
+ *      does, for time), LSP mode (every recovery diagnostic, the partial
+ *      tree kept and analyzed);
  *   3. formats it (iron_format_source); when the formatter accepts the
  *      file, formatting the result must give it back unchanged, and the
  *      formatter must accept only files the parser accepts. A violation
@@ -66,6 +67,11 @@ static void analyze(const char *src, size_t len, IronAnalysisMode mode,
     if (!buf) return;
     memcpy(buf, src, len);
     buf[len] = '\0';
+    /* `import ml` brings the ml operators the program can reach, as
+     * `ironc check` does (#1250), in both modes. The language server
+     * itself analyzes the whole operator file (its own tests cover that);
+     * here the 31,000 generated lines under ASan took the input past the
+     * fuzzer's time limit. */
     int prepended = iron_stdlib_prepend(&buf, "fuzz.iron", g_lib_dir);
     Iron_Arena    arena = iron_arena_create(IRON_ARENA_CHUNK_SIZE);
     Iron_DiagList diags = iron_diaglist_create();
