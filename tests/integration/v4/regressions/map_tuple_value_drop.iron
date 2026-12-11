@@ -1,0 +1,100 @@
+-- A table drops and copies each value through the value type's glue. A
+-- tuple value had none: the table's value drop was empty, so the list in a
+-- `([Int], Int)` leaked when the value was overwritten, removed, cleared or
+-- dropped with the table (#1290). The same thunk drops the value in a
+-- mutable capture cell and in a Box, which leaked a tuple as well. A Box
+-- value replaced by put leaked its cell, and a `[String; 2]` value named
+-- its copy glue before declaring it (the C did not compile).
+enum E1 {
+    A,
+    B,
+}
+
+object K impl Hashable {
+    val s: String
+    pure func hash() -> Int {
+        return self.s.len()
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is K {
+            return self.s == other.s
+        }
+        return false
+    }
+}
+
+func pair(n: Int) -> ([Int], Int) {
+    return ([n, n + 1], n)
+}
+
+func tuple_values() {
+    var tm = Map[String, ([Int], Int)]()
+    tm.put("t", ([1], 2))
+    tm.put("u", pair(3))
+    tm.put("t", pair(5))
+    val r = tm.remove("u")
+    var copied = tm.copy()
+    copied.put("v", ([9, 9, 9], 9))
+    var seen = 0
+    for (k, v) in copied {
+        seen += 1
+    }
+    var moved = copied.take()
+    println("tuple map {tm.len()} {r} {seen} {copied.len()} {moved.len()}")
+    moved.clear()
+    moved.put("w", pair(7))
+}
+
+func enum_lists() {
+    var em = Map[String, ([E1], Int)]()
+    em.put("e", ([E1.A, E1.B], 1))
+    em.put("e", ([E1.B], 2))
+    println("enum list map {em.len()}")
+}
+
+func nested_shapes() {
+    var nm = Map[Int, ((Int, [String]), String)]()
+    nm.put(1, ((1, ["a{1}", "b"]), "c{2}"))
+    nm.put(1, ((2, ["d"]), "e"))
+    var om = Map[String, ([Int]?, Int)]()
+    om.put("o", ([1, 2], 3))
+    om.put("p", (null, 4))
+    om.put("o", (null, 5))
+    var sm = Map[String, (shared [Int], Int)]()
+    sm.put("s", (shared [1, 2], 3))
+    sm.put("s", (shared [4], 5))
+    var km = Map[K, (Int, [String])]()
+    km.put(K("k{1}"), (1, ["x"]))
+    km.put(K("k{1}"), (2, ["y", "z"]))
+    println("nested {nm.len()} {om.len()} {sm.len()} {km.len()}")
+}
+
+func boxes_and_vectors() {
+    var bm = Map[String, Box[Int]]()
+    bm.put("a", Box(5))
+    bm.put("a", Box(6))
+    var fm = Map[String, [String; 2]]()
+    fm.put("f", ["g{1}", "h"])
+    fm.put("f", ["i", "j{2}"])
+    val f2 = fm.copy()
+    println("box {bm.len()} vector {fm.len()} {f2.len()}")
+}
+
+func cells() {
+    var t = ([1, 2], 3)
+    val f = func() -> Int {
+        t = ([4], 5)
+        return 1
+    }
+    println("cell {f()}")
+    val b = Box(([7], 8))
+    println("boxed tuple")
+}
+
+func main() {
+    tuple_values()
+    enum_lists()
+    nested_shapes()
+    boxes_and_vectors()
+    cells()
+}

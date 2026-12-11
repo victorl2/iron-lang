@@ -3045,6 +3045,15 @@ static void hash_elem_protos(EmitCtx *ctx, const Iron_Type *t, Iron_StrBuf *prot
         if (optional_needs_glue(ctx, t, false))
             iron_strbuf_appendf(protos, "static void %s_drop(%s *self);\n", tc, tc);
     }
+    /* A vector value (`Map[String, [String; 2]]`): its glue is emitted with
+     * the lifted functions as well. */
+    if (emit_type_is_bvec(t)) {
+        const char *tc = emit_type_to_c(t, ctx);
+        if (bvec_needs_glue(ctx, t, true))
+            iron_strbuf_appendf(protos, "static void %s_copied(%s *self);\n", tc, tc);
+        if (bvec_needs_glue(ctx, t, false))
+            iron_strbuf_appendf(protos, "static void %s_drop(%s *self);\n", tc, tc);
+    }
     /* A tuple value (#450): its glue is emitted with the lifted functions
      * as well (`Map[String, (Int, func(Int) -> Int)]`). */
     if (t->kind == IRON_TYPE_TUPLE) {

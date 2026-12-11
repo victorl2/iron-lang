@@ -2592,6 +2592,18 @@ const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
         snprintf(body, sizeof(body), "%s_drop((%s *)p);", tc, tc);
     } else if (t->kind == IRON_TYPE_ENUM && enum_needs_glue(ctx, t, false)) {
         snprintf(body, sizeof(body), "%s_drop((%s *)p);", tc, tc);
+    } else if (t->kind == IRON_TYPE_TUPLE && tuple_needs_glue(ctx, t, false)) {
+        /* A tuple that owns something: a map's value `([Int], Int)` (the
+         * table dropped it as plain bytes and leaked the list). */
+        emit_ensure_tuple_glue(ctx, t, true);
+        snprintf(proto, sizeof(proto), "static void %s_drop(%s *self);\n", tc, tc);
+        snprintf(body, sizeof(body), "%s_drop((%s *)p);", tc, tc);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+               strcmp(t->object.decl->name, "Box") == 0 && t->object.elem) {
+        /* A Box owns its heap cell: a map value overwritten by put. */
+        emit_ensure_box(ctx, t->object.elem);
+        snprintf(proto, sizeof(proto), "static void %s_free(%s *box);\n", tc, tc);
+        snprintf(body, sizeof(body), "%s_free((%s *)p);", tc, tc);
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl &&
                od_needs_drop(ctx, t->object.decl)) {
         emit_ensure_drop(ctx, tc, t->object.decl);

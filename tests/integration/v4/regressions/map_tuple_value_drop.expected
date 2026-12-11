@@ -1,0 +1,6 @@
+tuple map 1 true 2 0 2
+enum list map 1
+nested 1 2 1 1
+box 1 vector 1 1
+cell 1
+boxed tuple
