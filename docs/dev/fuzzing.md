@@ -282,7 +282,9 @@ well-typed programs from a type grammar. The shapes are lists, maps,
 optionals, tuples, plain objects, objects with `copy` and `drop` blocks,
 enums with payloads, interfaces with several implementors, closures,
 `shared`, `weak`, `shared [T]`, a generic object and a generic enum,
-nested up to depth 3. Each program has a few probes, each a function of
+`Box[T]` cells (of an `Int`, a `Bool` or an object, sometimes null),
+fixed `[T; 2]` and bounded `[T; <=3]` vectors, nested up to depth 3.
+Each program has a few probes, each a function of
 its own. A probe applies one operation to values of a random type: a
 literal, destructuring, `match`, interface dispatch, copy, move (`take`),
 drop (pop, remove, clear, overwrite, reassignment, scope exit), push and

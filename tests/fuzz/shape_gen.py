@@ -3,9 +3,10 @@
 A program is a list of probes. Each probe picks a value type from a type
 grammar (lists, maps, optionals, tuples, plain objects, objects with copy
 and drop blocks, enums with payloads, interfaces, closures, `shared`,
-`weak`, `shared [T]`, a generic object and a generic enum, nested up to a
-small depth), then runs one operation on values of that type (a literal,
-destructuring, match, interface dispatch, copy, move, drop, push and put,
+`weak`, `shared [T]`, a generic object and a generic enum, `Box[T]`, fixed
+`[T; 2]` and bounded `[T; <=3]` vectors, nested up to a small depth), then
+runs one operation on values of that type (a literal, destructuring,
+match, interface dispatch, copy, move, drop, push and put,
 a return, a capture, defer, a field assignment) and prints them with a
 show function the program declares per type. The expected text comes from
 a model of the same values.
@@ -38,7 +39,8 @@ STRS = ['', 'a', 'bc', 'xyz', 'q r', 'Z9']
 
 # shape names, as the coverage report shows them
 SHAPES = ('scalar', 'list', 'map', 'opt', 'tuple', 'object', 'dropobj', 'enum', 'iface',
-          'closure', 'shared', 'weak', 'sharedlist', 'generic', 'hkey')
+          'closure', 'shared', 'weak', 'sharedlist', 'generic', 'hkey', 'box', 'vec',
+          'bvec')
 OPS = ('literal', 'destructure', 'match', 'dispatch', 'copy', 'move', 'drop', 'push',
        'return', 'capture', 'defer', 'assign')
 
@@ -127,7 +129,7 @@ class Gen:
             return (r.choice(BASE),)
         k = prefer or r.choice(['list', 'list', 'map', 'opt', 'opt', 'tup', 'obj', 'dobj', 'dobj',
                                 'enum', 'enum', 'iface', 'iface', 'fn', 'shared', 'weak',
-                                'slist', 'gbox', 'genum'])
+                                'slist', 'gbox', 'genum', 'box', 'vec', 'bvec'])
         if k == 'tup' and no_tup:
             k = 'dobj'
         if k == 'opt' and no_opt:
@@ -136,6 +138,21 @@ class Gen:
             k = 'enum'
         if k in ('list', 'map') and listless:
             k = 'slist' if k == 'list' else 'enum'
+        if k == 'box' and listless:
+            k = 'vec'
+        if k == 'box':
+            # an Int, a Bool or an object in the cell: show() reads it
+            # through the cell's pointer (a scalar in an interpolation, an
+            # object field by field), and a pointer is not a value of T (nor
+            # a `*unchecked String` one to interpolate, E0334)
+            if r.random() < 0.5:
+                return ('Box', (r.choice(('Int', 'Bool')),))
+            kind = 'drop' if r.random() < 0.5 else 'plain'
+            return ('Box', ('Obj', self.rand_obj(kind, depth, listless=True)))
+        if k in ('vec', 'bvec'):
+            # (vectors are values: their elements own no list, map or Box)
+            return ('Vec' if k == 'vec' else 'BVec',
+                    self.rand_type(depth + 1, no_tup=True, listless=True))
         if k == 'list':
             return ('List', self.rand_type(depth + 1, no_tup=True))
         if k == 'map':
@@ -232,7 +249,7 @@ class Gen:
         """A value of t owns a list or map: it cannot be duplicated
         implicitly (E0328)."""
         k = t[0]
-        if k in ('List', 'Map'):
+        if k in ('List', 'Map', 'Box'):
             return True
         if k in BASE or k in ('Fn', 'Shared', 'Weak', 'SList'):
             return False
@@ -251,13 +268,16 @@ class Gen:
         return any(self.holds_list(x, seen) for x in t[1:])
 
     def consumable(self, t):
-        return not self.holds_list(t) or t[0] in ('List', 'Map', 'Obj', 'Gb')
+        # (a Box is nocopy: nothing holding one has copy())
+        return not self.holds_list(t) or (t[0] in ('List', 'Map', 'Obj', 'Gb') and
+                                          not self.has(t, 'Box'))
 
     def shapes_of(self, t, out, seen):
         k = t[0]
         m = {'List': 'list', 'Map': 'map', 'Opt': 'opt', 'Tup': 'tuple', 'Enum': 'enum',
              'Iface': 'iface', 'Fn': 'closure', 'Shared': 'shared', 'Weak': 'weak',
-             'SList': 'sharedlist', 'Gb': 'generic', 'Mb': 'generic', 'HMap': 'hkey'}
+             'SList': 'sharedlist', 'Gb': 'generic', 'Mb': 'generic', 'HMap': 'hkey',
+             'Box': 'box', 'Vec': 'vec', 'BVec': 'bvec'}
         if k in BASE:
             out.add('scalar')
             return
@@ -309,6 +329,12 @@ class Gen:
             return f'Gb[{self.syn(t[1])}]'
         if k == 'Mb':
             return f'Mb[{self.syn(t[1])}]'
+        if k == 'Box':
+            return f'Box[{self.syn(t[1])}]'
+        if k == 'Vec':
+            return f'[{self.syn(t[1])}; 2]'
+        if k == 'BVec':
+            return f'[{self.syn(t[1])}; <=3]'
         if k == 'Fn':
             return 'func() -> String'
         if k == 'Shared':
@@ -328,7 +354,7 @@ class Gen:
         if k in ('Shared', 'Weak'):
             return ('H' if k == 'Shared' else 'W') + t[1] + '_'
         return {'List': 'L', 'Map': 'M', 'Opt': 'O', 'Tup': 'T', 'Gb': 'G', 'Mb': 'Q',
-                'SList': 'Z'}[k] + ''.join(self.mang(x) for x in t[1:]) + '_'
+                'SList': 'Z', 'Box': 'X', 'Vec': 'V', 'BVec': 'U'}[k] + ''.join(self.mang(x) for x in t[1:]) + '_'
 
     # -------------------------------------------------------- declarations
 
@@ -377,7 +403,7 @@ class Gen:
         """An expression that gives a new owner the value of binding `name`."""
         if not self.holds_list(t):
             return name
-        if t[0] in ('List', 'Map', 'Obj', 'Gb'):
+        if t[0] in ('List', 'Map', 'Obj', 'Gb') and not self.has(t, 'Box'):
             return f'{name}.copy()'
         raise Bail('cannot copy ' + self.syn(t))
 
@@ -394,6 +420,23 @@ class Gen:
             body = ['    return "{x}"']
         elif k == 'String':
             body = ['    return "\'" + x + "\'"']
+        elif k == 'Box':
+            body = ['    if x.is_null() {', '        return "B-"', '    }']
+            it = t[1]
+            if it[0] in BASE:
+                body.append('    return "B({x.unwrap()})"')
+            else:
+                o = self.objs[it[1]]
+                parts = ' + "," + '.join(f'{self.show_fn(ft)}(x.unwrap().f{i})'
+                                         for i, (_, ft) in enumerate(o['fields']))
+                body.append(f'    return "B({it[1]}(" + {parts} + "))"')
+            # (reading through the cell's unchecked pointer)
+            self.need('show ' + name, f'//iron:noborrow\nfunc {name}(x: {ts}) -> String {{\n'
+                      + '\n'.join(body) + '\n}')
+            return name
+        elif k in ('Vec', 'BVec'):
+            body = ['    var s = "' + ('V[' if k == 'Vec' else 'U[') + '"', '    for e in x {',
+                    f'        s = s + {self.show_fn(t[1])}(e) + ","', '    }', '    return s + "]"']
         elif k in ('List', 'SList'):
             body = ['    var s = "' + ('[' if k == 'List' else '&[') + '"', '    for e in x {',
                     f'        s = s + {self.show_fn(t[1])}(e) + ","', '    }', '    return s + "]"']
@@ -465,6 +508,11 @@ class Gen:
             return '(' + ','.join(self.show(x, y) for x, y in zip(t[1:], v[1])) + ')'
         if k == 'Gb':
             return 'Gb(' + self.show(t[1], v[1]) + ')'
+        if k == 'Box':
+            return 'B-' if v[1] is None else 'B(' + self.show(t[1], v[1]) + ')'
+        if k in ('Vec', 'BVec'):
+            return ('V[' if k == 'Vec' else 'U[') + ''.join(
+                self.show(t[1], e) + ',' for e in v[1]) + ']'
         if k == 'Mb':
             return 'No' if v[0] == 'No' else 'So(' + self.show(t[1], v[1]) + ')'
         if k == 'Fn':
@@ -509,6 +557,12 @@ class Gen:
             return ('T', [self.rand_val(x, depth + 1) for x in t[1:]])
         if k == 'Gb':
             return ('Gb', self.rand_val(t[1], depth + 1))
+        if k == 'Box':
+            return ('B', None if r.random() < 0.15 else self.rand_val(t[1], depth + 1))
+        if k == 'Vec':
+            return ('V', [self.rand_val(t[1], depth + 1) for _ in range(2)])
+        if k == 'BVec':
+            return ('U', [self.rand_val(t[1], depth + 1) for _ in range(r.randint(0, 3))])
         if k == 'Mb':
             return ('No',) if r.random() < 0.3 else ('So', self.rand_val(t[1], depth + 1))
         if k == 'Fn':
@@ -555,6 +609,12 @@ class Gen:
             return '(' + ', '.join(self.expr(x, y, pre) for x, y in zip(t[1:], v[1])) + ')'
         if k == 'Gb':
             return f'Gb[{self.syn(t[1])}](' + self.expr(t[1], v[1], pre) + ')'
+        if k == 'Box':
+            if v[1] is None:
+                return 'Box.null()'
+            return f'Box[{self.syn(t[1])}](' + self.expr(t[1], v[1], pre) + ')'
+        if k in ('Vec', 'BVec'):
+            return '[' + ', '.join(self.expr(t[1], e, pre) for e in v[1]) + ']'
         if k == 'Mb':
             return 'Mb.No' if v[0] == 'No' else 'Mb.So(' + self.expr(t[1], v[1], pre) + ')'
         if k == 'Fn':
@@ -608,8 +668,11 @@ class Gen:
         k = t[0]
         if k in BASE or k in ('Fn', 'Map', 'Gb', 'Obj', 'Shared', 'Enum'):
             return True
-        if k in ('Opt', 'Iface', 'Weak'):
+        if k in ('Opt', 'Iface', 'Weak', 'Vec', 'BVec'):
+            # (a vector literal without its type is a list)
             return False
+        if k == 'Box':
+            return v[1] is not None
         if k in ('List', 'SList'):
             return bool(v[1]) and all(self.self_typed(t[1], e) for e in v[1])
         if k == 'Tup':
@@ -634,8 +697,10 @@ class Gen:
             return v[0] == 'No' or self.holed(t[1], v[1])
         if k == 'Tup':
             return any(self.holed(x, y) for x, y in zip(t[1:], v[1]))
-        if k in ('List', 'SList'):
+        if k in ('List', 'SList', 'BVec', 'Vec'):
             return all(self.holed(t[1], e) for e in v[1])
+        if k == 'Box':
+            return v[1] is None
         return False
 
     def esc(self, t, v):
@@ -656,6 +721,10 @@ class Gen:
             return ('T', [self.esc(x, y) for x, y in zip(t[1:], v[1])])
         if k == 'Gb':
             return ('Gb', self.esc(t[1], v[1]))
+        if k == 'Box':
+            return v if v[1] is None else ('B', self.esc(t[1], v[1]))
+        if k in ('Vec', 'BVec'):
+            return (v[0], [self.esc(t[1], e) for e in v[1]])
         if k == 'Mb':
             return v if v[0] == 'No' else ('So', self.esc(t[1], v[1]))
         if k in ('Obj', 'Shared'):
@@ -715,6 +784,20 @@ class Gen:
         if k == 'Gb':
             inner = self.mutate(t[1], None, True)
             return ('Gb', inner) if inner else None
+        if k == 'Box':
+            # (Box.null() takes the type the annotation gives)
+            if v is not None and v[1] is None and not explicit:
+                return None
+            inner = self.mutate(t[1], None, True)
+            return ('Box', inner) if inner else None
+        if k in ('Vec', 'BVec'):
+            if explicit:
+                inner = self.mutate(t[1], None, True)
+                return (k, inner) if inner else None
+            if not v[1]:
+                return None
+            inner = self.mutate(t[1], v[1][0])
+            return (k, inner) if inner else None
         if k == 'Mb':
             if not explicit and (v is None or v[0] == 'No'):
                 return None
@@ -990,7 +1073,7 @@ class Gen:
         code = pre + [f'val {x}: {self.syn(t)} = {e}']
         k = t[0]
         out = []
-        if k == 'List' and self.chance(0.6):
+        if k == 'List' and not self.has(t, 'Box') and self.chance(0.6):
             v2 = self.rand_val(t[1])
             code.append(f'var {y} = {x}.copy()')
             code.append(f'{y}.push({self.expr(t[1], v2, code)})')
@@ -1265,6 +1348,10 @@ class Gen:
         v, v2 = self.esc(t, self.rand_val(t)), self.esc(t, self.rand_val(t))
         how = r.choice(['plain', 'local', 'branch', 'generic', 'match'])
         if how == 'generic' and self.holds_list(t):
+            how = 'plain'
+        if how == 'local' and self.has(t, 'Box'):
+            # (returning a binding gives its nocopy value a second owner,
+            # E0286)
             how = 'plain'
         f = self.fresh('mk')
         ts = self.syn(t)
