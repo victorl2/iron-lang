@@ -82,7 +82,7 @@ patch object Tensor {
                     return MlNative.tensor_retain(r.owner.raw)
                 }
                 MlResult.Err(e) -> {
-                    return MlAutogradSupport.fail(e)
+                    return MlCallbackSupport.fail(e)
                 }
             }
         })
@@ -154,35 +154,35 @@ patch object Ml {
         val (hs, code, message) = MlNative.function_apply(func(c: Int) -> Int {
             val (ins, icode, imessage) = MlNative.call_inputs(c)
             if icode != 0 {
-                return MlAutogradSupport.fail(MlSupport.error(icode, "MlFunction.forward", imessage))
+                return MlCallbackSupport.fail(MlSupport.error(icode, "MlFunction.forward", imessage))
             }
-            match MlAutogradSupport.held(kept).forward(MlAutogradContext(c), MlAutogradSupport.adopt_all(ins)) {
+            match MlCallbackSupport.held(kept).forward(MlAutogradContext(c), MlCallbackSupport.adopt_all(ins)) {
                 MlResult.Ok(outs) -> {
                     val (rcode, rmessage) = MlNative.call_set_results(c, MlSupport.handles(outs))
                     if rcode != 0 {
-                        return MlAutogradSupport.fail(MlSupport.error(rcode, "MlFunction.forward", rmessage))
+                        return MlCallbackSupport.fail(MlSupport.error(rcode, "MlFunction.forward", rmessage))
                     }
                     return 0
                 }
                 MlResult.Err(e) -> {
-                    return MlAutogradSupport.fail(e)
+                    return MlCallbackSupport.fail(e)
                 }
             }
         }, func(c: Int) -> Int {
             val (gs, gcode, gmessage) = MlNative.call_inputs(c)
             if gcode != 0 {
-                return MlAutogradSupport.fail(MlSupport.error(gcode, "MlFunction.backward", gmessage))
+                return MlCallbackSupport.fail(MlSupport.error(gcode, "MlFunction.backward", gmessage))
             }
-            match MlAutogradSupport.held(kept).backward(MlAutogradContext(c), MlAutogradSupport.adopt_optional(gs)) {
+            match MlCallbackSupport.held(kept).backward(MlAutogradContext(c), MlCallbackSupport.adopt_optional(gs)) {
                 MlResult.Ok(grads) -> {
                     val (rcode, rmessage) = MlNative.call_set_results(c, MlSupport.opt_handles(grads))
                     if rcode != 0 {
-                        return MlAutogradSupport.fail(MlSupport.error(rcode, "MlFunction.backward", rmessage))
+                        return MlCallbackSupport.fail(MlSupport.error(rcode, "MlFunction.backward", rmessage))
                     }
                     return 0
                 }
                 MlResult.Err(e) -> {
-                    return MlAutogradSupport.fail(e)
+                    return MlCallbackSupport.fail(e)
                 }
             }
         }, MlSupport.handles(inputs))
@@ -279,20 +279,20 @@ nocopy object MlAutogradContext {
     // Values for backward under a key (upstream saved_data). A getter
     // returns null for a missing key or a value of another type.
     readonly func set_int(key: String, v: Int) -> MlError? {
-        return MlAutogradSupport.set_data(self.raw, key, 1, v, 0.0, "")
+        return MlCallbackSupport.set_data(self.raw, key, 1, v, 0.0, "")
     }
     readonly func set_float(key: String, v: Float) -> MlError? {
-        return MlAutogradSupport.set_data(self.raw, key, 2, 0, v, "")
+        return MlCallbackSupport.set_data(self.raw, key, 2, 0, v, "")
     }
     readonly func set_bool(key: String, v: Bool) -> MlError? {
         var i = 0
         if v {
             i = 1
         }
-        return MlAutogradSupport.set_data(self.raw, key, 3, i, 0.0, "")
+        return MlCallbackSupport.set_data(self.raw, key, 3, i, 0.0, "")
     }
     readonly func set_string(key: String, v: String) -> MlError? {
-        return MlAutogradSupport.set_data(self.raw, key, 4, 0, 0.0, v)
+        return MlCallbackSupport.set_data(self.raw, key, 4, 0, 0.0, v)
     }
     readonly func int(key: String) -> Int? {
         val (i, f, s, code, message) = MlNative.call_data(self.raw, key, 1)
@@ -386,12 +386,6 @@ nocopy object MlAnomalyGuard {
 // Not part of the API.
 //iron:caps none
 object MlAutogradSupport {
-    // The function a node keeps, for one call of it.
-    static func held(kept: shared Mutex[MlFunction]) -> MlFunction {
-        val g = kept.lock()
-        return g.get().copy()
-    }
-
     // A Bool? as -1 (absent), 0 or 1.
     static func tristate(v: Bool?) -> Int {
         if v != null {
@@ -402,12 +396,26 @@ object MlAutogradSupport {
         }
         return -1
     }
+}
+
+// Not part of the API. Apart from MlAutogradSupport, which Ml.grad and
+// Tensor.backward_with keep: the ml prune keeps an object whole when any
+// of its names is used, and these name MlFunction and the callback
+// entries, which a program without hooks or custom functions should not
+// check (test_ml_check_budget).
+//iron:caps none
+object MlCallbackSupport {
+    // The function a node keeps, for one call of it.
+    static func held(kept: shared Mutex[MlFunction]) -> MlFunction {
+        val g = kept.lock()
+        return g.get().copy()
+    }
 
     // A callback's error, reported to the bridge; -1 is what the callback
     // then returns. The kind becomes the failed operation's; the message
     // keeps the callback's operation name.
     static func fail(e: MlError) -> Int {
-        MlNative.callback_fail(MlAutogradSupport.code(e.kind), e.to_string())
+        MlNative.callback_fail(MlCallbackSupport.code(e.kind), e.to_string())
         return -1
     }
 
