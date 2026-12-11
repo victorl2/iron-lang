@@ -1,4 +1,5 @@
 #include "lsp/facade/nav/call_hierarchy.h"
+#include "lsp/facade/compile.h"
 #include "lsp/facade/nav/nav_common.h"
 #include "lsp/facade/nav/node_at.h"
 #include "lsp/server/document_uri.h"
@@ -20,6 +21,7 @@ typedef struct {
     yyjson_mut_val *result;
     Iron_Arena *arena;
     IronLsp_IndexEntry *source;
+    Iron_Program *program;
     IronLsp_Document document;
     Iron_Node *selected;
     const char *selected_name;
@@ -58,7 +60,7 @@ static bool same_decl(const Iron_Node *a, const Iron_Node *b) {
 
 static Iron_Node *resolved_callee(CallQuery *q, Iron_Node *node) {
     if (node->kind == IRON_NODE_METHOD_CALL)
-        return ilsp_nav_member_decl(q->source->program, node, q->arena);
+        return ilsp_nav_member_decl(q->program, node, q->arena);
     if (node->kind == IRON_NODE_CALL) node = ((Iron_CallExpr *)node)->callee;
     if (!node || node->kind != IRON_NODE_IDENT) return NULL;
     Iron_Symbol *sym = ((Iron_Ident *)node)->resolved_sym;
@@ -111,13 +113,13 @@ static void set_source(CallQuery *q, IronLsp_IndexEntry *e) {
     q->document.line_idx = e->line_idx;
 }
 
-static Iron_Node *item_declaration(IronLsp_IndexEntry *entry, yyjson_val *item) {
+static Iron_Node *item_declaration(IronLsp_IndexEntry *entry, Iron_Program *program, yyjson_val *item) {
     const char *name = yyjson_get_str(yyjson_obj_get(item, "name"));
     yyjson_val *data = yyjson_obj_get(item, "data");
     uint64_t line = yyjson_get_uint(yyjson_obj_get(data, "line"));
     uint64_t col = yyjson_get_uint(yyjson_obj_get(data, "column"));
-    for (int i = 0; name && i < entry->program->decl_count; i++) {
-        Iron_Node *decl = entry->program->decls[i];
+    for (int i = 0; name && i < program->decl_count; i++) {
+        Iron_Node *decl = program->decls[i];
         const char *candidate = callable_name(decl);
         if (candidate && decl->span.line == line && decl->span.col == col &&
             decl->span.filename && strcmp(decl->span.filename, entry->canonical_path) == 0 &&
@@ -141,21 +143,26 @@ yyjson_mut_val *ilsp_call_hierarchy(IronLsp_Server *server, const char *method, 
         if (!ilsp_nav_parse_position(params, &pos)) return q.result;
         Iron_Node *decl = ilsp_nav_node_at(&q.document, entry->program, pos, server->position_encoding);
         if (decl && !callable_name(decl)) {
-            if (!ilsp_workspace_index_analyze_lazy(wi, entry, cancel)) return q.result;
-            decl = ilsp_nav_node_at(&q.document, entry->program, pos, server->position_encoding);
+            q.program = ilsp_facade_checked_program(server, entry->canonical_path, entry->source_bytes,
+                                                    entry->source_len, cancel, arena);
+            if (!q.program) return q.result;
+            decl = ilsp_nav_node_at(&q.document, q.program, pos, server->position_encoding);
             if (decl) decl = resolved_callee(&q, decl);
         }
         yyjson_mut_val *prepared = call_item(&q, decl);
         if (prepared) yyjson_mut_arr_append(q.result, prepared);
         return q.result;
     }
-    if (!ilsp_workspace_index_analyze_lazy(wi, entry, cancel)) return q.result;
-    q.selected = item_declaration(entry, item);
+    q.program = ilsp_facade_checked_program(server, entry->canonical_path, entry->source_bytes,
+                                            entry->source_len, cancel, arena);
+    if (!q.program) return q.result;
+    q.selected = item_declaration(entry, q.program, item);
     if (!q.selected) return q.result;
     q.selected_name = callable_name(q.selected);
     Iron_Visitor visitor = { .ctx = &q, .visit_node = visit_call };
     q.incoming = strcmp(method, "callHierarchy/incomingCalls") == 0;
     if (q.incoming) {
+        Iron_Program *selected_program = q.program;
         size_t n = 0;
         char **paths = ilsp_workspace_index_snapshot_paths(wi, &n);
         for (size_t i = 0; i < n; i++) {
@@ -163,15 +170,20 @@ yyjson_mut_val *ilsp_call_hierarchy(IronLsp_Server *server, const char *method, 
             free(paths[i]);
             if (!e || (cancel && atomic_load(cancel)) ||
                 !strstr(e->source_bytes, q.selected_name)) continue;
-            Iron_Program *p = ilsp_workspace_index_analyze_lazy(wi, e, cancel);
-            if (!p) continue;
+            Iron_Arena candidate = iron_arena_create(1024);
+            Iron_Program *p = e == entry ? selected_program :
+                ilsp_facade_checked_program(server, e->canonical_path, e->source_bytes,
+                                            e->source_len, cancel, &candidate);
+            q.program = p;
             set_source(&q, e);
-            for (int j = 0; j < p->decl_count; j++) {
+            for (int j = 0; p && j < p->decl_count; j++) {
                 q.caller = p->decls[j];
                 if (callable_name(q.caller) && q.caller->span.filename &&
                     strcmp(q.caller->span.filename, e->canonical_path) == 0)
                     iron_ast_walk(q.caller, &visitor);
             }
+            hmfree(q.groups);
+            iron_arena_free(&candidate);
         }
         free(paths);
     } else {

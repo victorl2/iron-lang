@@ -80,6 +80,8 @@ typedef struct IronLsp_Server {
      * `initialize` once workspace_root is known; warm-seeded on a
      * detached thread after `initialized`; destroyed in main.c teardown.
      * NULL until `initialize` resolves a workspace root. */
+    struct IronLsp_CheckedFile *checked_file; /* protected by the facade cache lock */
+    uint64_t                  checked_revision;
     IronLsp_WorkspaceIndex   *workspace_index;
 
     /* Phase 3 Plan 06 (NAV-12, D-12): workspace/diagnostic per-file cache.

@@ -548,6 +548,106 @@ Iron_Program *ilsp_facade_compile_for_nav(struct IronLsp_Document      *doc,
     return facade_analyze(doc, req, arena, diags);
 }
 
+/* The dispatcher and diagnostic workers share one complete checked file.
+ * No compiler arena is copied. Readers pin the file while its replacement
+ * is analyzed without holding the lock. Watched edits to package siblings
+ * invalidate the slot even if this document's bytes have not changed. */
+typedef struct IronLsp_CheckedFile {
+    _Atomic unsigned refs;
+    char *path;
+    char *text;
+    size_t len;
+    Iron_Arena arena;
+    Iron_DiagList diags;
+    Iron_Program *program;
+} IronLsp_CheckedFile;
+
+static pthread_mutex_t checked_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void release_checked(void *ptr) {
+    IronLsp_CheckedFile *file = ptr;
+    if (!file || atomic_fetch_sub(&file->refs, 1) != 1) return;
+    iron_diaglist_free(&file->diags);
+    iron_arena_free(&file->arena);
+    free(file->path);
+    free(file->text);
+    free(file);
+}
+
+void ilsp_facade_invalidate_checked(IronLsp_Server *server) {
+    pthread_mutex_lock(&checked_lock);
+    IronLsp_CheckedFile *old = server->checked_file;
+    server->checked_file = NULL;
+    server->checked_revision++;
+    pthread_mutex_unlock(&checked_lock);
+    release_checked(old);
+}
+
+static IronLsp_CheckedFile *check_file(IronLsp_Server *server, const char *path,
+                                       const char *text, size_t len,
+                                       const IronLsp_CompileRequest *req, bool allow_hit) {
+    pthread_mutex_lock(&checked_lock);
+    uint64_t revision = server->checked_revision;
+    IronLsp_CheckedFile *file = server->checked_file;
+    if (allow_hit && file && file->len == len && strcmp(file->path, path) == 0 &&
+        memcmp(file->text, text, len) == 0) {
+        atomic_fetch_add(&file->refs, 1);
+        pthread_mutex_unlock(&checked_lock);
+        return file;
+    }
+    pthread_mutex_unlock(&checked_lock);
+
+    file = calloc(1, sizeof(*file));
+    if (!file) return NULL;
+    atomic_init(&file->refs, 1);
+    file->arena = iron_arena_create(64 * 1024);
+    file->diags = iron_diaglist_create();
+    file->path = strdup(path);
+    file->text = malloc(len + 1);
+    if (!file->path || !file->text) {
+        release_checked(file);
+        return NULL;
+    }
+    memcpy(file->text, text, len);
+    file->text[len] = 0;
+    file->len = len;
+    IronLsp_Document input = { .uri = file->path, .text = file->text, .text_len = len };
+    file->program = facade_analyze(&input, req, &file->arena, &file->diags);
+
+    IronLsp_CheckedFile *old = NULL;
+    pthread_mutex_lock(&checked_lock);
+    if (file->program && server->checked_revision == revision &&
+        !(req && req->cancel_flag && atomic_load(req->cancel_flag))) {
+        atomic_fetch_add(&file->refs, 1);
+        old = server->checked_file;
+        server->checked_file = file;
+    }
+    pthread_mutex_unlock(&checked_lock);
+    release_checked(old);
+    return file;
+}
+
+Iron_Program *ilsp_facade_checked_program(IronLsp_Server *server, const char *path,
+                                          const char *text, size_t len, _Atomic bool *cancel,
+                                          Iron_Arena *lifetime) {
+    IronLsp_CompileRequest req = { .cancel_flag = cancel };
+    IronLsp_CheckedFile *file = check_file(server, path, text, len, &req, true);
+    if (!file) return NULL;
+    if (!iron_arena_on_free(lifetime, release_checked, file)) {
+        release_checked(file);
+        return NULL;
+    }
+    return file->program;
+}
+
+static IronLsp_CheckedFile *check_for_diagnostics(IronLsp_Server *server, IronLsp_Document *doc,
+                                                   const IronLsp_CompileRequest *req) {
+    char path[PATH_MAX];
+    const char *name = doc->uri ? doc->uri : "<buffer>";
+    if (doc_fs_path(name, path, sizeof(path))) name = path;
+    return check_file(server, name, doc->text ? doc->text : "", doc->text_len, req, false);
+}
+
 void ilsp_facade_compile(struct IronLsp_Server   *server,
                           struct IronLsp_Document *doc,
                           const IronLsp_CompileRequest *req) {
@@ -558,10 +658,8 @@ void ilsp_facade_compile(struct IronLsp_Server   *server,
      * push, so skip it. */
     if (server->client_pulls_diagnostics) return;
 
-    Iron_Arena    arena = iron_arena_create(64 * 1024);
-    Iron_DiagList diags = iron_diaglist_create();
-
-    ilsp_facade_compile_pure(doc, req, &arena, &diags);
+    IronLsp_CheckedFile *file = check_for_diagnostics(server, doc, req);
+    if (!file) return;
 
     /* Cancellation check: if the atomic was tripped (HARD-05), drop the
      * payload silently. The client's next edit will schedule a fresh
@@ -569,15 +667,14 @@ void ilsp_facade_compile(struct IronLsp_Server   *server,
     bool cancelled = (req && req->cancel_flag
                        && atomic_load(req->cancel_flag));
     if (cancelled) {
-        iron_diaglist_free(&diags);
-        iron_arena_free(&arena);
+        release_checked(file);
         return;
     }
 
     /* Build + enqueue textDocument/publishDiagnostics. */
     Iron_Arena build_arena = iron_arena_create(8 * 1024);
     yyjson_mut_doc *mdoc = ilsp_build_publish_diagnostics(
-        &diags, doc, server->position_encoding, &build_arena);
+        &file->diags, doc, server->position_encoding, &build_arena);
     if (mdoc) {
         size_t body_len = 0;
         char *body = ilsp_json_write_mut(mdoc, &build_arena, &body_len);
@@ -586,8 +683,7 @@ void ilsp_facade_compile(struct IronLsp_Server   *server,
     }
 
     iron_arena_free(&build_arena);
-    iron_diaglist_free(&diags);
-    iron_arena_free(&arena);
+    release_checked(file);
 }
 
 void ilsp_facade_publish_cleared(struct IronLsp_Server *server,
@@ -633,20 +729,19 @@ void ilsp_facade_pull_diagnostic(struct IronLsp_Server   *server,
                                   const char              *request_id) {
     if (!server || !doc || !request_id) return;
 
-    Iron_Arena    arena = iron_arena_create(64 * 1024);
-    Iron_DiagList diags = iron_diaglist_create();
+    IronLsp_CheckedFile *file = NULL;
 
     /* Quarantined doc: return an empty-items report with the current
      * version's resultId. */
     if (!atomic_load(&doc->quarantined)) {
         IronLsp_CompileRequest req = { .version = doc->version,
                                         .cancel_flag = NULL };
-        ilsp_facade_compile_pure(doc, &req, &arena, &diags);
+        file = check_for_diagnostics(server, doc, &req);
     }
 
     Iron_Arena build_arena = iron_arena_create(8 * 1024);
     yyjson_mut_doc *mdoc = ilsp_build_pull_diagnostic_report(
-        &diags, doc, server->position_encoding, request_id, &build_arena);
+        file ? &file->diags : NULL, doc, server->position_encoding, request_id, &build_arena);
     if (mdoc) {
         size_t body_len = 0;
         char *body = ilsp_json_write_mut(mdoc, &build_arena, &body_len);
@@ -655,6 +750,5 @@ void ilsp_facade_pull_diagnostic(struct IronLsp_Server   *server,
     }
 
     iron_arena_free(&build_arena);
-    iron_diaglist_free(&diags);
-    iron_arena_free(&arena);
+    release_checked(file);
 }
