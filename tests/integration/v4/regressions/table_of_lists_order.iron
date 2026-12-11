@@ -1,0 +1,74 @@
+// #1265: a table whose key or value holds a list of an object or an enum
+// freed and cloned the list through functions declared only after it.
+object Gb[T] {
+    val v: T
+}
+
+enum E1 {
+    V0,
+    V1,
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+object Hd5 {
+    var f: Map[String, [E1]]
+    var n: Int
+    init(f: Map[String, [E1]]) {
+        self.f = f.copy()
+        self.n = 0
+    }
+}
+
+object Hd6 {
+    val g: Map[Int, [Gb[Int]]]
+}
+
+func size(xs: [Map[String, [Gb[Bool]]]]) -> Int {
+    var total = 0
+    for m in xs {
+        total += m.len()
+    }
+    return total
+}
+
+func main() {
+    var xs: [Map[String, [Gb[Bool]]]] = []
+    var m = Map[String, [Gb[Bool]]]()
+    m.put("a", [Gb[Bool](true), Gb[Bool](false)])
+    xs.push(m.copy())
+    xs.push(m.take())
+    println("{xs.len()} {size(xs)}")
+    var ys = xs.copy()
+    val first = ys.pop()
+    println("{first.len()} {ys.len()}")
+
+    var e = Map[String, [E1]]()
+    e.put("k", [E1.V0, E1.V1])
+    val h = Hd5(e)
+    println("{h.f.len()} {e.len()}")
+    var es: [Map[String, [E1]]] = [e.copy(), h.f.copy()]
+    println("{es.len()}")
+
+    var ms: [Map[String, [Mb[Gb[Int]]]]] = []
+    var mm = Map[String, [Mb[Gb[Int]]]]()
+    mm.put("x", [Mb.So(Gb[Int](3)), Mb.No])
+    ms.push(mm.take())
+    println("{ms.len()} {ms[0].len()}")
+
+    var nested: [Map[String, [[Gb[String]]]]] = []
+    var nm = Map[String, [[Gb[String]]]]()
+    nm.put("n", [[Gb[String]("s")], []])
+    nested.push(nm.take())
+    println("{nested.len()}")
+
+    var mapmap = Map[String, Map[Int, [Gb[Int]]]]()
+    var inner = Map[Int, [Gb[Int]]]()
+    inner.put(1, [Gb[Int](1)])
+    mapmap.put("i", inner.copy())
+    val hd = Hd6(inner.take())
+    println("{mapmap.len()} {hd.g.len()}")
+}

@@ -3080,6 +3080,11 @@ const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t) {
         if (strcmp(ctx->emitted_hashes[i], name) == 0) return name;
     arrput(ctx->emitted_hashes, (char *)name);
 
+    /* The glue below frees and clones a list key or value (`Map[String,
+     * [Gb[Bool]]]` in a list, a local or a field) through its _free and
+     * _clone, which must be declared before it. */
+    emit_early_list_decls(ctx, t);
+
     /* The drop thunks of the element types. */
     const char *k_drop = emit_cell_drop_fn(ctx, (Iron_Type *)K);
     const char *v_drop = V ? emit_cell_drop_fn(ctx, (Iron_Type *)V) : "NULL";

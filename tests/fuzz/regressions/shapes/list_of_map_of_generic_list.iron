@@ -1,0 +1,10 @@
+// #1265: the drop of a list of Map[String, [Gb[Bool]]] freed the inner
+// lists through Iron_List_Iron_Gb__Bool_free before declaring it.
+object Gb[T] {
+    val v: T
+}
+
+func main() {
+    var xs: [Map[String, [Gb[Bool]]]] = []
+    println("{xs.len()}")
+}
