@@ -220,9 +220,9 @@ class Channel:
                 raise RuntimeError("unexpected release after promotion")
             print(f"Published release {public['id']} at {datetime.datetime.now(datetime.timezone.utc)}; "
                   f"handoff API operations took {time.monotonic() - start:.3f}s", flush=True)
-            if previous:
-                self.remove(previous)
-            self.clean_refs()
+            # Validate the public winner before removing every older generation,
+            # including remnants of a previously interrupted cleanup.
+            self.recover()
         except BaseException:
             # Read after ambiguous writes. The independent recovery workflow
             # uses this same routine when a runner dies before reaching here.

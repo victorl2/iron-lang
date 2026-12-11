@@ -113,6 +113,13 @@ class DevelopmentPublicationTest(unittest.TestCase):
                 self.c.recover()
                 self.assert_public(expected)
 
+    def test_replacement_cleans_a_damaged_public_release_and_rollback(self):
+        self.c.add(1, self.c.name, False, None)
+        self.c.add(3, self.c.backup, False, None)
+        with patch.object(publisher, "upload", self.upload):
+            self.c.promote(self.out, "1.0.0", self.new["commit"], "2026-12-11")
+        self.assert_public(self.new)
+
     def test_incomplete_draft_cannot_be_published(self):
         self.c.items.clear()
         self.c.add(2, self.c.pending, True, None)
