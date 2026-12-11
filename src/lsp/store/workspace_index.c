@@ -197,8 +197,10 @@ static void invalidate_path_locked(IronLsp_WorkspaceIndex *wi,
      * contributions before freeing its arena. */
     if (e && wi->iface_ws) ilsp_iface_ws_drop_for_entry(wi->iface_ws, e);
     shdel(wi->entries, canonical_path);
-    if (e && e->loading) e->discarded = true;  /* parser owns it until completion */
-    else free_entry(e);
+    if (e && e->loading) {
+        e->discarded = true;  /* parser owns it until completion */
+        IRON_COND_BROADCAST(wi->parse_changed);
+    } else free_entry(e);
     if (was_analyzed && wi->analyzed_count > 0) wi->analyzed_count--;
 }
 
@@ -483,7 +485,7 @@ void ilsp_workspace_index_warm_seed(IronLsp_WorkspaceIndex *wi,
 
 IronLsp_IndexEntry *ilsp_workspace_index_lookup(IronLsp_WorkspaceIndex *wi,
                                                  const char *path_or_uri) {
-    if (!wi || !path_or_uri || !wi->entries) return NULL;
+    if (!wi || !path_or_uri) return NULL;
     char *owned;
     IRON_MUTEX_LOCK(wi->lock);
     const char *key = lookup_key(wi, path_or_uri, &owned);
@@ -491,9 +493,12 @@ IronLsp_IndexEntry *ilsp_workspace_index_lookup(IronLsp_WorkspaceIndex *wi,
         IRON_MUTEX_UNLOCK(wi->lock);
         return NULL;
     }
-    ptrdiff_t idx = shgeti(wi->entries, key);
-    IronLsp_IndexEntry *e = (idx >= 0) ? wi->entries[idx].value : NULL;
-    while (e && e->loading) IRON_COND_WAIT(wi->parse_changed, wi->lock);
+    IronLsp_IndexEntry *e;
+    for (;;) {
+        e = shget(wi->entries, key);
+        if (!e || !e->loading) break;
+        IRON_COND_WAIT(wi->parse_changed, wi->lock);
+    }
     if (e && !e->program) e = NULL;
     if (e) {
         e->last_used_tick = atomic_fetch_add(&wi->tick, 1);
@@ -549,7 +554,7 @@ void ilsp_workspace_index_refresh_path(IronLsp_WorkspaceIndex *wi,
 
 void ilsp_workspace_index_invalidate_dep(IronLsp_WorkspaceIndex *wi,
                                           const char *dep_name) {
-    if (!wi || !wi->entries) return;
+    if (!wi) return;
     /* Collect victim paths first so we can mutate the map safely. */
     char **victims = NULL;
     IRON_MUTEX_LOCK(wi->lock);
@@ -648,19 +653,26 @@ Iron_Program *ilsp_workspace_index_analyze_lazy(IronLsp_WorkspaceIndex *wi,
     return entry->program;
 }
 
-int ilsp_workspace_index_analyzed_count(const IronLsp_WorkspaceIndex *wi) {
-    return wi ? wi->analyzed_count : 0;
+int ilsp_workspace_index_analyzed_count(IronLsp_WorkspaceIndex *wi) {
+    if (!wi) return 0;
+    IRON_MUTEX_LOCK(wi->lock);
+    int n = wi->analyzed_count;
+    IRON_MUTEX_UNLOCK(wi->lock);
+    return n;
 }
 
-size_t ilsp_workspace_index_entry_count(const IronLsp_WorkspaceIndex *wi) {
-    if (!wi || !wi->entries) return 0;
-    return (size_t)shlen(wi->entries);
+size_t ilsp_workspace_index_entry_count(IronLsp_WorkspaceIndex *wi) {
+    if (!wi) return 0;
+    IRON_MUTEX_LOCK(wi->lock);
+    size_t n = (size_t)shlenu(wi->entries);
+    IRON_MUTEX_UNLOCK(wi->lock);
+    return n;
 }
 
 char **ilsp_workspace_index_snapshot_paths(IronLsp_WorkspaceIndex *wi,
                                              size_t                 *out_n) {
     if (out_n) *out_n = 0;
-    if (!wi || !wi->entries) return NULL;
+    if (!wi) return NULL;
     IRON_MUTEX_LOCK(wi->lock);
     ptrdiff_t n = shlen(wi->entries);
     char **paths = NULL;

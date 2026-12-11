@@ -212,8 +212,8 @@ Iron_Program           *ilsp_workspace_index_analyze_lazy(IronLsp_WorkspaceIndex
                                                            _Atomic bool *cancel);
 
 /* Introspection for tests. */
-int                     ilsp_workspace_index_analyzed_count(const IronLsp_WorkspaceIndex *wi);
-size_t                  ilsp_workspace_index_entry_count  (const IronLsp_WorkspaceIndex *wi);
+int                     ilsp_workspace_index_analyzed_count(IronLsp_WorkspaceIndex *wi);
+size_t                  ilsp_workspace_index_entry_count  (IronLsp_WorkspaceIndex *wi);
 
 /* Phase 3 Plan 04 Task 01 -- snapshot every entry's canonical_path
  * under the mutex, returning a freshly malloc'd array of malloc'd
