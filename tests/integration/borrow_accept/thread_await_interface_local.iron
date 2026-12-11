@@ -1,0 +1,36 @@
+-- B7: a value of an interface type sent on a channel that stays in the
+-- task is handed to no other thread, and the task's await ends it (#1296).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+interface Work {
+    func run()
+}
+
+object Job impl Work {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func run() {
+        self.c.v += 1
+    }
+}
+
+func main() {
+    val cell = shared Cell(0)
+    val outer = spawn("outer") {
+        val ch = Channel[Work](4)
+        val job: Work = Job(cell)
+        ch.send(job)
+        var back = ch.recv()
+        back.run()
+        return 0
+    }
+    await outer
+    println("{cell.v}")
+}
