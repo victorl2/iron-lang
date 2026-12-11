@@ -5,6 +5,7 @@
 #include "analyzer/capture.h"
 #include "analyzer/thread_safety.h"
 #include "analyzer/iface_defaults.h"
+#include "analyzer/stdlib_reach.h"
 #include "analyzer/generics.h"
 #include "analyzer/expand.h"
 #include "analyzer/init_check.h"
@@ -26,6 +27,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdatomic.h>
 
 /* Mark functions that need a generation counter for addressed stack storage. */
@@ -183,6 +185,7 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
      * interface method into every implementor that does not define it, so
      * the resolver and every later pass see an ordinary patch method. */
     iron_iface_synthesize_defaults(program, arena, diags);
+    iron_stdlib_elide_unreached(program, arena);
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
     /* Steps 2-3: name resolution and type checking, repeated while type
@@ -427,7 +430,7 @@ Iron_AnalyzeResult iron_analyze_buffer(const char         *source,
 
 /* As iron_analyze_buffer, for a build target: `ironc check --target web`
  * runs the web-only passes (E0501 for `await`), which it skipped. */
-Iron_AnalyzeResult iron_analyze_buffer_for_target(const char         *source,
+static Iron_AnalyzeResult analyze_buffer_once(const char         *source,
                                                   size_t              len,
                                                   const char         *filename,
                                                   IronAnalysisMode    mode,
@@ -501,5 +504,42 @@ Iron_AnalyzeResult iron_analyze_buffer_for_target(const char         *source,
         split_prelude_decls((Iron_Program *)ast, filename, arena);
     }
     (void)len;
+    return result;
+}
+
+/* As iron_analyze_buffer, for a build target: `ironc check --target web`
+ * runs the web-only passes (E0501 for `await`), which it skipped.
+ *
+ * When the caller asked for it (stdlib_reach.h), the standard library
+ * bodies the program cannot reach are set aside. If a kept function turns
+ * out to reach one, that analysis is dropped, its diagnostics with it, and
+ * the buffer is analyzed again whole. */
+Iron_AnalyzeResult iron_analyze_buffer_for_target(const char         *source,
+                                                  size_t              len,
+                                                  const char         *filename,
+                                                  IronAnalysisMode    mode,
+                                                  Iron_Arena         *arena,
+                                                  Iron_DiagList      *diags,
+                                                  const _Atomic bool *cancel_flag,
+                                                  int                 user_source_start_line,
+                                                  IronBuildTarget     target) {
+    int mark = diags->count;
+    iron_stdlib_elide_begin();
+    Iron_AnalyzeResult result = analyze_buffer_once(source, len, filename, mode, arena, diags,
+                                                    cancel_flag, user_source_start_line, target);
+    if (!iron_stdlib_elide_void() || iron_cancel_requested(cancel_flag)) {
+        iron_stdlib_elide_begin();
+        return result;
+    }
+    iron_diaglist_truncate(diags, mark);
+    bool requested = iron_stdlib_elide_requested();
+    iron_stdlib_elide_request(false);
+    iron_stdlib_elide_begin();
+    iron_stdlib_elide_fell_back();
+    if (getenv("IRON_STDLIB_TRACE"))
+        fprintf(stderr, "stdlib-elide: fall-back %d\n", iron_stdlib_elide_fallbacks());
+    result = analyze_buffer_once(source, len, filename, mode, arena, diags, cancel_flag,
+                                 user_source_start_line, target);
+    iron_stdlib_elide_request(requested);
     return result;
 }

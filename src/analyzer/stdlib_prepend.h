@@ -25,8 +25,8 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
 
 /* As iron_stdlib_prepend_packed. `import ml` brings the generated
  * operators the program can reach (analyzer/ml_prune.h), or all of them
- * when whole_ml: the language server keeps them all for completion,
- * hover and go to definition. */
+ * when whole_ml. Every caller prunes now, the language server too
+ * (#1284). */
 int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                              const char *base_dir, bool packed, bool whole_ml);
 

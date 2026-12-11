@@ -47,6 +47,24 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         PASS_REGULAR_EXPRESSION "ml_module OK"
         TIMEOUT 300)
 
+    # What one edit costs (#1284, #1288): an `import ml` document and one
+    # importing several modules, in instructions (callgrind), not time:
+    # 2,839 and 470 million before, 130 and 194 million after (Debug).
+    # Not measured on a sanitizer build.
+    if(NOT IRON_ENABLE_SANITIZERS)
+        add_test(
+            NAME lsp_edit_budget
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/edit_budget.py
+                $<TARGET_FILE:ironls>
+                ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_only.iron=300
+                ${CMAKE_SOURCE_DIR}/tests/lsp/fixtures/edit_budget_modules.iron=450)
+        set_tests_properties(lsp_edit_budget PROPERTIES
+            LABELS "smoke;lsp_smoke;ml"
+            PASS_REGULAR_EXPRESSION "edit_budget OK"
+            SKIP_RETURN_CODE 77
+            TIMEOUT 1800)
+    endif()
+
     # Probe whether pytest-lsp is importable. If not, register a SKIP
     # test that documents the missing dependency.
     execute_process(

@@ -23,6 +23,8 @@ races (happens-before, manual 7.5.2). The results:
             run did not show the race. A failure in `suite`.
   other     the program does not check for another reason (a generator
             fault); a failure in `suite` when it is more than a few.
+  ELIDE     the check with the unreached standard library bodies left out
+            (the default) differs from the whole one. Always a failure.
 """
 import os
 import random
@@ -455,9 +457,16 @@ CASES = {
 # ---------------------------------------------------------------- oracle
 
 def check(ironc, path):
-    """'accept', 'reject' or 'other', and the first error line."""
+    """'accept', 'reject', 'other' or 'ELIDE', and the first error line.
+    'ELIDE': the check with the standard library bodies the program cannot
+    reach left out (the default, #1288) says other than the whole one."""
     p = subprocess.run([ironc, 'check', '--borrow-check', path], capture_output=True,
                        text=True, timeout=120)
+    whole = subprocess.run([ironc, 'check', '--borrow-check', path], capture_output=True,
+                           text=True, timeout=120,
+                           env=dict(os.environ, IRON_STDLIB_WHOLE='1'))
+    if (whole.returncode, whole.stdout, whole.stderr) != (p.returncode, p.stdout, p.stderr):
+        return 'ELIDE', (p.stdout + p.stderr)[:300]
     text = p.stdout + p.stderr
     errs = [ln for ln in text.split('\n') if ln.startswith('error')]
     if any('E0379' in e or 'E0380' in e for e in errs):
@@ -480,8 +489,8 @@ def classify(ironc, outdir, name, prog):
     said, said_why = tm.verdict(prog, lines)
     res = {'path': path, 'checker': got, 'why': why, 'races': racy, 'model': said,
            'model_why': said_why}
-    if got == 'other':
-        res['status'] = 'other'
+    if got in ('other', 'ELIDE'):
+        res['status'] = got
     elif got == 'accept' and racy:
         # the documented rule accepts it too: a gap the manual lists
         res['status'] = 'gap' if said == 'accept' else 'MISSED'
@@ -552,19 +561,19 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False):
     groups = {}
     for r in results:
         tot[r['status']] = tot.get(r['status'], 0) + 1
-        if r['status'] in ('MISSED', 'strict', 'loose', 'other', 'gap'):
+        if r['status'] in ('MISSED', 'ELIDE', 'strict', 'loose', 'other', 'gap'):
             import re
             sig = (r['status'], ', '.join(sorted({h for _, _, h in r.get('races', [])}))
                    or re.sub(r' at line \d+', '', r.get('model_why', ''))
                    or re.sub(r'`[^`]*`', '`_`', r.get('why', ''))[:150])
             groups.setdefault(sig, []).append(r['seed'])
-        if r['status'] not in ('MISSED', 'other'):
+        if r['status'] not in ('MISSED', 'ELIDE', 'other'):
             if r.get('path') and os.path.exists(r['path']):
                 os.remove(r['path'])
         elif r['status'] == 'MISSED' and reduce:
             shrink(ironc, outdir, f"t{r['seed']}", generate(r['seed']), 'MISSED')
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
-        if status != 'MISSED' and quiet:
+        if status not in ('MISSED', 'ELIDE') and quiet:
             continue
         print(f'{status} x{len(seeds)} (seeds {", ".join(map(str, seeds[:4]))}): {sig}',
               flush=True)
@@ -616,13 +625,13 @@ def main(argv):
     if mode == 'suite':
         bad = cases(ironc, outdir)
         _, tot = run(ironc, outdir, range(1, 401), jobs)
-        if tot.get('MISSED') or tot.get('loose') or tot.get('other', 0) > 20:
+        if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
             bad += 1
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv)
-        return 1 if tot.get('MISSED') else 0
+        return 1 if tot.get('MISSED') or tot.get('ELIDE') else 0
     print(__doc__)
     return 2
 

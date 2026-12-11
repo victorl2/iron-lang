@@ -54,7 +54,9 @@ def many_methods(n, path):
 
 
 def functions(ironc, path):
-    env = dict(os.environ, IRON_BORROW_TRACE="1")
+    # Every function the program declares, the standard library bodies it
+    # cannot reach included (`ironc check` leaves those out, #1288).
+    env = dict(os.environ, IRON_BORROW_TRACE="1", IRON_STDLIB_WHOLE="1")
     p = subprocess.run([ironc, "check", "--borrow-check=on", "--no-borrow-cache", str(path)],
                        capture_output=True, text=True, env=env)
     m = TRACE.search(p.stderr)

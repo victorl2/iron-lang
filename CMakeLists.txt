@@ -313,6 +313,7 @@ add_library(iron_compiler STATIC
     src/analyzer/typo_candidate.c
     src/analyzer/stdlib_prepend.c
     src/analyzer/ml_prune.c
+    src/analyzer/stdlib_reach.c
     src/cli/iron_import_detect.c
     src/analyzer/escape.c
     src/analyzer/capture.c
@@ -1976,6 +1977,8 @@ if(NOT WIN32)
     # the programs' output are those of the whole operator file
     # (IRON_ML_NO_PRUNE=1), and the check stays within an instruction
     # budget (3,170 million instructions before; about 410 million after,
+    # 127 million once the file is scanned rather than lexed and the
+    # standard library bodies the program cannot reach are left out, #1288;
     # Debug). The budget is not measured on a sanitizer build.
     add_test(NAME test_ml_prune_parity
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/prune_parity.sh
@@ -1986,7 +1989,7 @@ if(NOT WIN32)
     if(NOT IRON_ENABLE_SANITIZERS)
         add_test(NAME test_ml_check_budget
                  COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_budget.sh
-                         $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} 800)
+                         $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} 300)
         set_tests_properties(test_ml_check_budget PROPERTIES
             LABELS "integration;ml" PASS_REGULAR_EXPRESSION "check_budget OK"
             SKIP_RETURN_CODE 77 TIMEOUT 600)
@@ -2195,6 +2198,21 @@ if(WIN32)
     find_package(Python3 COMPONENTS Interpreter QUIET)
 else()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+endif()
+if(Python3_FOUND)
+    # The standard library bodies a program cannot reach are left out of
+    # `ironc check` and the language server (#1288, stdlib_reach.h): over
+    # every program under tests/, examples/ and apps/, the diagnostics, the
+    # borrow stamps and summaries of what the program reaches are those of
+    # the whole analysis; the library checked whole is clean; a forced
+    # fall-back gives the whole analysis.
+    add_test(NAME test_stdlib_elide_parity
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/stdlib_elide_parity.py
+                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4)
+    set_tests_properties(test_stdlib_elide_parity PROPERTIES
+        LABELS "integration" PASS_REGULAR_EXPRESSION "stdlib_elide_parity OK"
+        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
 endif()
 # Where a witness run starts (#1156): `main`, a test, a harness; a
 # package and a single file, Windows included.

@@ -445,6 +445,10 @@ typedef struct {
      * which tokens are the declaration's. The borrow checker's result cache
      * keys on it (analyzer/borrow_cache.h). */
     uint64_t           token_hash;
+    /* A standard library function the program cannot reach: its body was
+     * set aside for this analysis and `body` is an empty block
+     * (analyzer/stdlib_reach.h). Its facts must never be read. */
+    bool               body_elided;
     /* Checked capabilities (analyzer/caps.h): what the function may do,
      * as the effects pass inferred it (caps_known), for the stub writer. */
     uint8_t            caps;
@@ -541,6 +545,7 @@ typedef struct {
      * params[] holds only the declared parameters, there is no `self`. */
     bool               is_static;
     uint64_t           token_hash;   /* as Iron_FuncDecl.token_hash */
+    bool               body_elided;  /* as Iron_FuncDecl.body_elided */
     uint8_t            caps;         /* as Iron_FuncDecl.caps */
     bool               caps_known;
 } Iron_MethodDecl;

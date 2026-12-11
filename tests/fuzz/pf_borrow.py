@@ -743,6 +743,16 @@ def package_stamps(report):
     return sorted(out)
 
 
+def package_summaries(report):
+    """Every field the report gives the package's functions, by line."""
+    try:
+        data = json.loads(report)
+    except ValueError:
+        return None
+    return sorted(json.dumps(f, sort_keys=True) for f in data.get('functions', [])
+                  if f.get('group') == 'package')
+
+
 def enclosing(stamps, line):
     """The function whose body holds `line`: the last one declared above it
     (a lambda belongs to the function it is written in)."""
@@ -753,10 +763,10 @@ def enclosing(stamps, line):
     return best
 
 
-def run_cmd(cmd, timeout=120, cwd=None):
+def run_cmd(cmd, timeout=120, cwd=None, env=None):
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8',
-                           errors='replace', timeout=timeout, cwd=cwd)
+                           errors='replace', timeout=timeout, cwd=cwd, env=env)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
         return None, '', 'timeout'
@@ -794,6 +804,15 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
     res['rules'] = rules_of(unverified)
     res['verified'] = sum(1 for f in stamps if f[2] == 'verified')
     res['all_verified'] = not unverified
+    # the same stamps and summaries with the standard library bodies the
+    # program cannot reach left out, as `ironc check` analyzes by default
+    # (#1288, stdlib_reach.h): the report itself analyzes the library whole
+    rce, oute, erre = run_cmd([ironc, 'check', '--report-borrow=json', src],
+                              env=dict(os.environ, IRON_STDLIB_ELIDE_REPORT='1'))
+    if rce != rc or erre != err or package_summaries(oute) != package_summaries(out):
+        res.update(status='elide', detail=f'whole rc={rc}, elided rc={rce}: ' +
+                   (erre if erre != err else oute)[:600])
+        return res
     # the switch: with the checker on, exactly the unverified functions fail
     rc2, _, err2 = run_cmd([ironc, 'check', '--borrow-check', src])
     codes2 = set(re.findall(r'error\[(E03[78]\d)\]', err2))
@@ -879,7 +898,7 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
 
 
 # statuses that fail the run; the others are counted
-FAILING = ('disagree', 'switch', 'cfail', 'ironc_crash', 'timeout', 'missed')
+FAILING = ('disagree', 'switch', 'elide', 'cfail', 'ironc_crash', 'timeout', 'missed')
 
 # Choices that lead to a disagreement the checker does not follow by design
 # (docs/dev/BORROW-CHECK.md, "Not followed"); such a program is counted as

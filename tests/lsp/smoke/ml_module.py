@@ -10,8 +10,9 @@ Drives ironls over stdio (plain Python, the Client of package_files.py):
   - completing a member of `Ml.` offers from_floats, and hover on
     from_floats shows its signature
   - the completion also offers a generated operator the program does not
-    name (cudnn_convolution): the server analyzes the whole operator file,
-    which `ironc check` prunes to what a program names (#1250)
+    name (cudnn_convolution): the server analyzes only the operators the
+    program names, as `ironc check` does (#1250, #1284), and completion
+    offers the others from the list of what was pruned
 """
 import os
 from pathlib import Path
