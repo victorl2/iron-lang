@@ -2,6 +2,11 @@ name: Select CI suites
 
 on:
   workflow_call:
+    inputs:
+      full_release:
+        description: Build every release platform regardless of changed paths
+        type: boolean
+        default: false
     outputs:
       suites:
         description: JSON array of suites selected by the changed files
@@ -12,7 +17,7 @@ permissions:
 
 jobs:
   classify:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.full_release && 'ubuntu-latest' || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     outputs:
       suites: ${{ steps.plan.outputs.suites }}
     steps:
@@ -24,4 +29,10 @@ jobs:
         id: plan
         env:
           PUSH_BEFORE: ${{ github.event.before }}
-        run: python3 scripts/ci/ci_scope.py
+          FULL_RELEASE: ${{ inputs.full_release }}
+        run: |
+          if [[ $FULL_RELEASE == true ]]; then
+            echo 'suites=["release"]' >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/ci/ci_scope.py
+          fi

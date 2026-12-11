@@ -10,10 +10,27 @@ the C compiler is the toolchain Iron pins, which the build instructions
 below download. The Iron runtime is linked into compiled programs; applications
 may still depend on system or external libraries they use.
 
-Run `iron --version`, `ironc --version` or `ironls --version` to see the
-installed version. Add `--json` for the release base, first-parent commit
-distance, commit ID and UTC build date. Full version history is described
-in the [release runbook](docs/dev/release-runbook.md#versions).
+## Development builds
+
+The installers default to the latest numbered release. To select the
+rolling development channel on Linux or macOS (requires Python 3), run
+
+```sh
+curl -fsSL https://ironlang.dev/install.sh | sh -s -- --dev
+```
+
+On Windows, download `https://ironlang.dev/install.ps1` and run
+`.\install.ps1 -Dev`. Check the installed build with `iron --version`
+or `iron --version --json`. The dev installer verifies the selected
+archive against the SHA-256 in the channel manifest.
+
+For a standalone language server, find the `ironls` archive for your
+platform in the [development manifest](https://github.com/victorl2/iron-lang/releases/download/dev/manifest.json).
+Check its digest before extracting it. Development macOS servers are
+ad-hoc signed after stripping. A command-line download and extraction
+that do not set the quarantine attribute normally need no approval.
+For a quarantined download, use the macOS Privacy & Security approval
+after verifying the digest.
 
 ## Requirements
 

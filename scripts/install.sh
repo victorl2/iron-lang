@@ -10,9 +10,10 @@ usage() {
     cat <<EOF
 Iron installer.
 
-Usage: install.sh [--version VERSION]
+Usage: install.sh [--dev | --version VERSION]
 
 Options:
+  --dev               Install the rolling main build (requires python3).
   --version VERSION   Install a specific release tag (e.g. v4.0.0-alpha or
                       4.0.0-alpha). Default: the latest release.
   -h, --help          Show this help and exit.
@@ -21,8 +22,10 @@ EOF
 
 main() {
     REQUESTED_VERSION=""
+    DEV=false
     while [ $# -gt 0 ]; do
         case "$1" in
+            --dev) DEV=true; shift ;;
             --version)
                 shift
                 if [ $# -eq 0 ]; then
@@ -79,7 +82,28 @@ main() {
     # Resolve version. Explicit --version wins; otherwise read the latest tag
     # from the GitHub releases API. Strip an optional leading "v" so the rest
     # of the script can compose URLs from "${VERSION}" and "v${VERSION}".
-    if [ -n "$REQUESTED_VERSION" ]; then
+    TMPDIR="$(mktemp -d)"
+    trap 'rm -rf "$TMPDIR"' EXIT
+    if [ "$DEV" = true ]; then
+        [ -z "$REQUESTED_VERSION" ] || { echo "--dev and --version are mutually exclusive" >&2; exit 1; }
+        command -v python3 >/dev/null || { echo "--dev requires python3" >&2; exit 1; }
+        curl -fsSL "https://github.com/${REPO}/releases/download/dev/manifest.json" -o "$TMPDIR/manifest.json"
+        python3 - "$TMPDIR/manifest.json" "$TARGET" > "$TMPDIR/selection" <<'PY'
+import json, re, sys
+with open(sys.argv[1]) as f:
+    manifest = json.load(f)
+version = manifest["version"]
+if not re.fullmatch(r"[0-9A-Za-z.+-]+", version):
+    sys.exit("Invalid version in dev manifest")
+name = "iron-" + version.replace("+", ".") + "-" + sys.argv[2] + ".tar.gz"
+asset, = (a for a in manifest["assets"] if a["name"] == name)
+if not re.fullmatch(r"[a-f0-9]{64}", asset["sha256"]):
+    sys.exit("Invalid digest in dev manifest")
+print(version, name, asset["sha256"])
+PY
+        read -r VERSION ARCHIVE EXPECTED < "$TMPDIR/selection"
+        URL="https://github.com/${REPO}/releases/download/dev/${ARCHIVE}"
+    elif [ -n "$REQUESTED_VERSION" ]; then
         VERSION="${REQUESTED_VERSION#v}"
     else
         VERSION="$(curl -sSf "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name"' | sed 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/')"
@@ -90,8 +114,10 @@ main() {
         exit 1
     fi
 
-    ARCHIVE="iron-${VERSION}-${TARGET}.tar.gz"
-    URL="https://github.com/${REPO}/releases/download/v${VERSION}/${ARCHIVE}"
+    if [ "$DEV" = false ]; then
+        ARCHIVE="iron-${VERSION}-${TARGET}.tar.gz"
+        URL="https://github.com/${REPO}/releases/download/v${VERSION}/${ARCHIVE}"
+    fi
 
     echo "Installing iron ${VERSION} for ${TARGET}..."
 
@@ -99,15 +125,13 @@ main() {
     mkdir -p "$IRON_HOME/bin" "$IRON_HOME/lib"
 
     # Download and extract
-    TMPDIR="$(mktemp -d)"
-    trap 'rm -rf "$TMPDIR"' EXIT
 
     echo "Downloading ${URL}..."
     curl -sSfL "$URL" -o "${TMPDIR}/${ARCHIVE}"
     # Verify against the release's SHA-256 sidecar when it has one (releases
     # from v4.8.0-alpha on; older ones only had HTTPS to go on).
-    if curl -sSfL "${URL}.sha256" -o "${TMPDIR}/${ARCHIVE}.sha256" 2>/dev/null; then
-        EXPECTED="$(tr -d ' \r\n' < "${TMPDIR}/${ARCHIVE}.sha256" | cut -c1-64)"
+    if [ "$DEV" = true ] || curl -sSfL "${URL}.sha256" -o "${TMPDIR}/${ARCHIVE}.sha256" 2>/dev/null; then
+        [ "$DEV" = true ] || EXPECTED="$(tr -d ' \r\n' < "${TMPDIR}/${ARCHIVE}.sha256" | cut -c1-64)"
         if command -v sha256sum > /dev/null 2>&1; then
             ACTUAL="$(sha256sum "${TMPDIR}/${ARCHIVE}" | awk '{print $1}')"
         else

@@ -1,0 +1,34 @@
+name: Package development extension
+description: Bundle the language server built by this release job
+inputs:
+  server:
+    required: true
+    description: Language server relative to the repository root
+  platform:
+    required: true
+    description: Release platform identifier
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: editors/vscode/package-lock.json
+    - name: Bundle and verify the native server
+      shell: bash
+      working-directory: editors/vscode
+      env:
+        SERVER: ${{ inputs.server }}
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        npm ci
+        export IRONLS_PATH="$GITHUB_WORKSPACE/$SERVER"
+        npm run package
+        python3 - <<'PY'
+        import os, pathlib, zipfile
+        server = pathlib.Path(os.environ["IRONLS_PATH"])
+        with zipfile.ZipFile("iron-lsp.vsix") as package:
+            assert package.read("extension/server/bin/" + server.name) == server.read_bytes()
+        PY
+        mv iron-lsp.vsix "$GITHUB_WORKSPACE/iron-lsp-$PLATFORM.vsix"
