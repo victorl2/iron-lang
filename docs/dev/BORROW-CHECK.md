@@ -1603,12 +1603,18 @@ the reasons, row by row:
   files. With the `shapes` library from `tests/integration/borrow_stub.sh`,
   three strict consumers each construct one object. With a format 1 header
   and no block stamps, all three get E0381 for missing block information.
-  With the rebuilt format 5 stub, `P` (no block) and `Clean` (fully verified
-  `drop`) check successfully. `Res` still gets E0381 because its `drop`
-  reaches `broken`. Formats 2, 3 and 4 give the same three verdicts as 5.
-  Rebuilding removes the missing-block diagnostic for those first two
-  programs. It cannot separate a private field type's block from its public
-  container's stamp, or distinguish individual uses of that container.
+  With the rebuilt format 6 stub (the current writer), `P` (no block) and
+  `Clean` (fully verified `drop`) check successfully. `Res` still gets E0381
+  because its `drop` reaches `broken`. Formats 2 through 5 give the same
+  three verdicts as 6. Rebuilding removes the missing-block diagnostic for
+  those first two programs. It cannot separate a private field type's block
+  from its public container's stamp, or distinguish individual uses of that
+  container. A further over-count remains in every format from 2 to 6: a
+  public object whose only field is a null `?*T`, with `T`'s `drop` or
+  `copy` reaching `broken`, gets E0381 in a consumer that only constructs
+  it, because both the writer (`type_blocks`) and the consumer
+  (`type_units` in `borrow_reach.c`) follow a pointer to its pointee's
+  blocks (#1445).
 - *Foreign code.* Unchanged.
 
 A guard kept in a field is no longer a gap: a guard may only be held by a
