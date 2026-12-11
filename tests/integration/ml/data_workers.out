@@ -1,0 +1,17 @@
+workers 0 in order: 0 1 | 2 3 | error: example 5 fails | 6 7 | 8
+workers 0 again: 0 1 | 2 3 | error: example 5 fails | 6 7 | 8
+workers 0 first batch: 0 1
+workers 0 after reset: 0 1 | 2 3 | error: example 5 fails | 6 7 | 8
+workers 2 in order: 0 1 | 2 3 | error: example 5 fails | 6 7 | 8
+workers 2 again: 0 1 | 2 3 | error: example 5 fails | 6 7 | 8
+workers 2 first batch: 0 1
+workers 2 after reset: 0 1 | 2 3 | error: example 5 fails | 6 7 | 8
+any order, drop_last: 0 1 | 2 3 | 6 7 | error: example 5 fails
+any order: a batch
+any order after reset: 0 1 | 2 3 | 6 7 | error: example 5 fails
+early return, workers 0: 0 1 | 2 3
+early return, workers 2: 0 1 | 2 3
+busy: 0 1
+full: 0 1
+idle: dropped
+after the drops: 0 live tensors

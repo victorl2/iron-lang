@@ -28,6 +28,8 @@ import sys
 
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The value helpers the emitter writes for a type when some code uses them.
+# A list type's declaration, written when some code uses the list type.
+LIST_DECL = re.compile(r"^IRON_LIST_DECL\((\w+),")
 TYPE_HELPER = re.compile(r"^(?:static )?(?:inline )?[\w ]+?\*? ?(Iron_(?:Optional|List)_\w+_(?:copied|drop|free|clone))\(")
 # A type's tag is its place among the program's types: the C names it by
 # the macro, whose value moves with the types before it.
@@ -48,17 +50,36 @@ def canon_literals(text):
 
 
 TASK = re.compile(r"\b__(spawn|lambda)_(\d+)(?![0-9])")
+TASK_DEF = re.compile(r"\b__(spawn|lambda)_(\d+)\([^;{]*\) \{\n")
+SITE = re.compile(r'#define IRON_SITE ("(?:[^"\\]|\\.)*", \d+)')
 
 
 def canon_tasks(text):
     """A spawned block's or lambda's function (`__spawn_86`) is numbered
-    among all of the program's, the library's included; number them by
-    first use in the file instead."""
+    among all of the program's, the library's included. Name each by the
+    source line its body starts at instead (the first IRON_SITE of its
+    definition), so that a library lambda the whole file keeps and the
+    pruned one does not leaves the others' names alone; one without a
+    site is numbered by first use in the file."""
     ids = {}
+    seen = {}
+    for m in TASK_DEF.finditer(text):
+        key = (m.group(1), m.group(2))
+        if key in ids:
+            continue
+        site = SITE.search(text, m.end())
+        if not site:
+            continue
+        h = hashlib.sha1(site.group(1).encode()).hexdigest()[:12]
+        n = seen.get((m.group(1), h), 0)
+        seen[(m.group(1), h)] = n + 1
+        ids[key] = "S%s_%d" % (h, n)
 
     def sub(m):
-        k = ids.setdefault((m.group(1), m.group(2)), str(len(ids)))
-        return "__%s_T%s" % (m.group(1), k)
+        key = (m.group(1), m.group(2))
+        if key not in ids:
+            ids[key] = "T%d" % len(ids)
+        return "__%s_%s" % (m.group(1), ids[key])
     return TASK.sub(sub, text)
 
 
@@ -109,6 +130,9 @@ def main():
     for c in sorted(ws - ps):
         h = TYPE_HELPER.match(c.strip())
         if h and h.group(1).rsplit("_", 1)[0] in known:
+            continue
+        ld = LIST_DECL.match(c.strip())
+        if ld and ld.group(1) in known:
             continue
         if not set(IDENT.findall(c)) - known:
             bad += 1

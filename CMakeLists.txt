@@ -2009,10 +2009,13 @@ if(NOT WIN32)
     add_test(NAME test_ml_backend_asan
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --asan)
+    add_test(NAME test_ml_backend_tsan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --tsan)
     add_test(NAME test_ml_gpu
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
-    set_tests_properties(test_ml_backend test_ml_backend_asan test_ml_gpu PROPERTIES
+    set_tests_properties(test_ml_backend test_ml_backend_asan test_ml_backend_tsan test_ml_gpu PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 TIMEOUT 1200 PROCESSORS 2)
     # The generated operators (src/ml/gen): regenerating gives no diff, and
     # the inventory lists exactly the pinned LibTorch's overloads; the
@@ -4135,6 +4138,7 @@ install(PROGRAMS src/ml/build_backend.sh DESTINATION lib/ml COMPONENT iron)
 file(GLOB _ml_ops_sources ${CMAKE_SOURCE_DIR}/src/ml/bridge/iron_ml_ops_*.cpp)
 install(FILES src/ml/bridge/CMakeLists.txt src/ml/bridge/iron_ml_bridge.cpp src/ml/bridge/iron_ml_frontend.cpp
               src/ml/bridge/iron_ml_module.cpp src/ml/bridge/iron_ml_layers.cpp src/ml/bridge/iron_ml_optim.cpp
+              src/ml/bridge/iron_ml_data.cpp
               src/ml/bridge/iron_ml_bridge_internal.h src/ml/bridge/iron_ml_module_internal.h ${_ml_ops_sources}
         DESTINATION lib/ml/bridge COMPONENT iron)
 # #312, #347: `iron dap`, the debug adapter editors run, driven by a DAP

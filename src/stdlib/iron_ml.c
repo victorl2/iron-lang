@@ -865,3 +865,79 @@ Iron_MlStatusResult Iron_mlnative_scheduler_step(int64_t s, bool has_metric, dou
 }
 
 #include "iron_ml_ops_glue.h"
+
+/* ── ml_data.iron ────────────────────────────────────────────────────── */
+
+#define AS_SAMPLER(h) ((IronMlSampler *)(intptr_t)(h))
+
+Iron_MlHandleResult Iron_mlnative_sampler_new(int64_t kind, int64_t size, int64_t replicas, int64_t rank,
+                                              bool allow_duplicates) {
+    char *message = NULL;
+    if (!abi_matches(&message)) {
+        Iron_MlHandleResult r = { 0, IRON_ML_ERR_BACKEND, str_c(message) };
+        free(message);
+        return r;
+    }
+    IronMlSampler *s = NULL;
+    IronMlStatus st = iron_ml_sampler_new((int32_t)kind, size, replicas, rank, allow_duplicates ? 1 : 0, &s,
+                                          &message);
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? HANDLE(s) : 0;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+void Iron_mlnative_sampler_release(int64_t s) { iron_ml_sampler_release(AS_SAMPLER(s)); }
+
+Iron_MlStatusResult Iron_mlnative_sampler_reset(int64_t s, bool has_size, int64_t size) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_sampler_reset(AS_SAMPLER(s), has_size ? 1 : 0, size, &message);
+    return status_result(st, message);
+}
+
+/* The next batch of indices; an empty list at the end of the epoch. */
+Iron_MlIntsResult Iron_mlnative_sampler_next(int64_t s, int64_t batch_size) {
+    char *message = NULL;
+    Iron_MlIntsResult r;
+    int64_t cap = batch_size > 0 ? batch_size : 1;
+    r.v0 = Iron_List_int64_t_create_with_capacity(cap);
+    int64_t count = 0;
+    IronMlStatus st = iron_ml_sampler_next(AS_SAMPLER(s), batch_size, r.v0.items, cap, &count, &message);
+    r.v0.count = st == IRON_ML_OK ? count : 0;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_sampler_set_epoch(int64_t s, int64_t epoch) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_sampler_set_epoch(AS_SAMPLER(s), epoch, &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_sampler_save(int64_t s, int64_t a) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_sampler_save(AS_SAMPLER(s), AS_OUT_ARC(a), &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_sampler_load(int64_t s, int64_t a) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_sampler_load(AS_SAMPLER(s), AS_IN_ARC(a), &message);
+    return status_result(st, message);
+}
+
+/* [images, targets] of upstream's MNIST reader. */
+Iron_MlHandlesResult Iron_mlnative_mnist_load(Iron_String root, bool train) {
+    char *message = NULL;
+    if (!abi_matches(&message)) {
+        Iron_MlHandlesResult r = handles_result(IRON_ML_ERR_BACKEND, NULL, 0, NULL);
+        r.v2 = str_c(message);
+        free(message);
+        return r;
+    }
+    IronMlTensor *pair[2] = { NULL, NULL };
+    IronMlStatus st = iron_ml_mnist_load(STR_ARG(root), train ? 1 : 0, &pair[0], &pair[1], &message);
+    return handles_result(st, pair, 2, message);
+}

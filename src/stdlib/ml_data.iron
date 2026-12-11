@@ -1,0 +1,674 @@
+// ml_data.iron -- datasets, samplers, transforms and the data loader of
+// the ml module (#1100), after upstream's torch::data. The samplers are
+// upstream's own (in the bridge), so they draw the same indices as a C++
+// program; the loader is Iron code whose workers are Iron tasks. Prepended
+// with ml.iron and pruned like ml_ops.iron. See docs/ml.md#data.
+
+// An example: an input and its target (upstream torch::data::Example<>).
+object MlExample {
+    val data: Tensor
+    val target: Tensor
+
+    // Collate a batch: the data stacked along a new first dimension, and
+    // the targets likewise (upstream transforms::Stack<Example<>>).
+    static func stack(batch: [MlExample]) -> MlResult[MlExample] {
+        var data: [Tensor] = []
+        var targets: [Tensor] = []
+        for e in batch {
+            data.push(e.data)
+            targets.push(e.target)
+        }
+        match Ml.stack(data) {
+            MlResult.Ok(d) -> {
+                match Ml.stack(targets) {
+                    MlResult.Ok(t) -> {
+                        val ok: MlResult[MlExample] = MlResult.Ok(MlExample(d, t))
+                        return ok
+                    }
+                    MlResult.Err(e) -> {
+                        val err: MlResult[MlExample] = MlResult.Err(e)
+                        return err
+                    }
+                }
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[MlExample] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+}
+
+// A dataset (upstream torch::data::datasets::Dataset): example `index`,
+// and the number of examples, or null when it is not known. With workers
+// (MlDataLoaderOptions.workers > 0) the loader calls get and get_batch on
+// its worker tasks, several at a time, so a dataset is threadsafe: its
+// fields hold only thread-safe values (5.3.1), and an object that does
+// not is E0840 where it declares `impl MlDataset`.
+threadsafe interface MlDataset {
+    readonly func get(index: Int) -> MlResult[MlExample]
+    readonly func size() -> Int?
+
+    // The examples at indices, in order (upstream's get_batch of a
+    // Dataset); the first error is the result.
+    readonly func get_batch(indices: [Int]) -> MlResult[[MlExample]] {
+        var out: [MlExample] = []
+        for i in indices {
+            match self.get(i) {
+                MlResult.Ok(e) -> {
+                    out.push(e)
+                }
+                MlResult.Err(e) -> {
+                    val err: MlResult[[MlExample]] = MlResult.Err(e)
+                    return err
+                }
+            }
+        }
+        val ok: MlResult[[MlExample]] = MlResult.Ok(out.take())
+        return ok
+    }
+}
+
+// Example i is (data[i], target[i]), the first dimension of each indexing
+// the examples (upstream TensorDataset, which has no target; this form
+// takes one, and there is no form without).
+threadsafe object MlTensorDataset impl MlDataset {
+    val data: Tensor
+    val target: Tensor
+
+    readonly func get(index: Int) -> MlResult[MlExample] {
+        match self.data.select_int(0, index) {
+            MlResult.Ok(d) -> {
+                match self.target.select_int(0, index) {
+                    MlResult.Ok(t) -> {
+                        val ok: MlResult[MlExample] = MlResult.Ok(MlExample(d, t))
+                        return ok
+                    }
+                    MlResult.Err(e) -> {
+                        val err: MlResult[MlExample] = MlResult.Err(e)
+                        return err
+                    }
+                }
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[MlExample] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func size() -> Int? {
+        val s = self.data.sizes()
+        if s.len() == 0 {
+            return 0
+        }
+        return s[0]
+    }
+}
+
+// The MNIST digits (upstream datasets::MNIST): the train or test set read
+// from the idx files in root, images as Float32 [N, 1, 28, 28] scaled to
+// [0, 1] and targets as Int64 [N].
+threadsafe object MlMnist impl MlDataset {
+    val images: Tensor
+    val targets: Tensor
+
+    static func load(root: String, train: Bool) -> MlResult[MlMnist] {
+        val (hs, code, message) = MlNative.mnist_load(root, train)
+        match MlSupport.tensor_list(hs, code, message, "MlMnist.load") {
+            MlResult.Ok(ts) -> {
+                val ok: MlResult[MlMnist] = MlResult.Ok(MlMnist(ts[0], ts[1]))
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[MlMnist] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func get(index: Int) -> MlResult[MlExample] {
+        return MlTensorDataset(self.images, self.targets).get(index)
+    }
+
+    readonly func size() -> Int? {
+        return MlTensorDataset(self.images, self.targets).size()
+    }
+}
+
+// A dataset whose examples are those of inner passed through transform
+// (upstream Dataset::map): MlMapDataset.new(inner, transform). The
+// transform runs where get runs, on the loader's workers too, so it is a
+// threadsafe function.
+threadsafe object MlMapDataset impl MlDataset {
+    // One dataset: held in a list, as a dataset cannot hold another by
+    // value.
+    val inner: [MlDataset]
+    val transform: threadsafe func(MlExample) -> MlResult[MlExample]
+
+    static func new(inner: MlDataset, transform: threadsafe func(MlExample) -> MlResult[MlExample]) -> MlMapDataset {
+        return MlMapDataset([inner], transform)
+    }
+
+    readonly func get(index: Int) -> MlResult[MlExample] {
+        match self.inner[0].get(index) {
+            MlResult.Ok(e) -> {
+                val f = self.transform
+                return f(e)
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[MlExample] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func size() -> Int? {
+        return self.inner[0].size()
+    }
+}
+
+// Transforms for MlMapDataset (upstream torch::data::transforms).
+//iron:caps none
+object MlTransforms {
+    // (data - mean) / stddev per channel, the first dimension of the
+    // data (upstream Normalize: Float32 tensors of shape [C, 1, 1]). The
+    // target is kept.
+    static func normalize(mean: [Float], stddev: [Float]) -> threadsafe func(MlExample) -> MlResult[MlExample] {
+        val m = MlDataSupport.per_channel(mean)
+        val s = MlDataSupport.per_channel(stddev)
+        // Returned through a field: a lambda returned as a threadsafe func
+        // directly does not compile yet (#1402).
+        val holder = MlDataTransform(func(e: MlExample) -> MlResult[MlExample] {
+            return MlDataSupport.normalize(e, m, s)
+        })
+        return holder.apply
+    }
+}
+
+nocopy object MlSamplerOwner {
+    val raw: Int
+
+    drop {
+        MlNative.sampler_release(self.raw)
+    }
+}
+
+// The order in which a loader visits a dataset (upstream
+// torch::data::samplers): copies share it. A sampler is used by one
+// thread at a time; the loader uses it only on the thread calling next.
+object MlSampler {
+    val owner: shared MlSamplerOwner
+
+    // 0, 1, ..., size - 1.
+    static func sequential(size: Int) -> MlResult[MlSampler] {
+        return MlDataSupport.sampler(0, size, 1, 0, true, "MlSampler.sequential")
+    }
+
+    // A permutation of 0 .. size - 1 drawn from the default generator
+    // (Ml.manual_seed) at each reset.
+    static func random(size: Int) -> MlResult[MlSampler] {
+        return MlDataSupport.sampler(1, size, 1, 0, true, "MlSampler.random")
+    }
+
+    // The share of replica `rank` of a permutation that depends only on
+    // the epoch (set_epoch), so every replica draws the same one. With
+    // allow_duplicates each replica gets ceil(size / replicas) indices,
+    // some repeated; without, floor(size / replicas).
+    static func distributed_random(size: Int, replicas: Int, rank: Int, allow_duplicates: Bool) -> MlResult[MlSampler] {
+        return MlDataSupport.sampler(2, size, replicas, rank, allow_duplicates, "MlSampler.distributed_random")
+    }
+
+    // The share of replica `rank` of 0 .. size - 1, in order.
+    static func distributed_sequential(size: Int, replicas: Int, rank: Int, allow_duplicates: Bool) -> MlResult[MlSampler] {
+        return MlDataSupport.sampler(3, size, replicas, rank, allow_duplicates, "MlSampler.distributed_sequential")
+    }
+
+    // Start over, over `size` examples, or as many as before when null.
+    readonly func reset(size: Int?) -> MlError? {
+        var has = false
+        var n = 0
+        if size != null {
+            has = true
+            n = size
+        }
+        val (code, message) = MlNative.sampler_reset(self.owner.raw, has, n)
+        return MlSupport.status(code, message, "MlSampler.reset")
+    }
+
+    // The next at most batch_size indices, or null at the end of the
+    // epoch.
+    readonly func next(batch_size: Int) -> MlResult[[Int]?] {
+        val (idx, code, message) = MlNative.sampler_next(self.owner.raw, batch_size)
+        if code != 0 {
+            val err: MlResult[[Int]?] = MlResult.Err(MlSupport.error(code, "MlSampler.next", message))
+            return err
+        }
+        if idx.len() == 0 {
+            val end: MlResult[[Int]?] = MlResult.Ok(null)
+            return end
+        }
+        val ok: MlResult[[Int]?] = MlResult.Ok(idx.copy())
+        return ok
+    }
+
+    // The epoch of a distributed sampler, which seeds its permutation.
+    readonly func set_epoch(epoch: Int) -> MlError? {
+        val (code, message) = MlNative.sampler_set_epoch(self.owner.raw, epoch)
+        return MlSupport.status(code, message, "MlSampler.set_epoch")
+    }
+
+    // Write where the sampler is in its epoch into archive (upstream
+    // Sampler::save), to resume there with load.
+    readonly func save(archive: MlOutputArchive) -> MlError? {
+        val (code, message) = MlNative.sampler_save(self.owner.raw, archive.owner.raw)
+        return MlSupport.status(code, message, "MlSampler.save")
+    }
+
+    readonly func load(archive: MlInputArchive) -> MlError? {
+        val (code, message) = MlNative.sampler_load(self.owner.raw, archive.owner.raw)
+        return MlSupport.status(code, message, "MlSampler.load")
+    }
+
+    readonly func save_to(path: String) -> MlError? {
+        val a = MlOutputArchive.new()
+        val e = self.save(a)
+        if e != null {
+            return e
+        }
+        return a.save_to(path)
+    }
+
+    readonly func load_from(path: String) -> MlError? {
+        match MlInputArchive.load_from(path) {
+            MlResult.Ok(a) -> {
+                return self.load(a)
+            }
+            MlResult.Err(e) -> {
+                return e
+            }
+        }
+    }
+}
+
+// Options of MlDataLoader.new (upstream DataLoaderOptions; its timeout is
+// not offered: Iron's Channel has no timed receive, #1401). max_jobs, the
+// batches requested ahead, is 2 * workers when null.
+object MlDataLoaderOptions {
+    var batch_size: Int
+    var workers: Int
+    var max_jobs: Int?
+    var enforce_ordering: Bool
+    var drop_last: Bool
+
+    init(batch_size: Int, workers: Int, max_jobs: Int?, enforce_ordering: Bool, drop_last: Bool) {
+        self.batch_size = batch_size
+        self.workers = workers
+        self.max_jobs = max_jobs
+        self.enforce_ordering = enforce_ordering
+        self.drop_last = drop_last
+    }
+
+    static func of(batch_size: Int) -> MlDataLoaderOptions {
+        return MlDataLoaderOptions(batch_size, 0, null, true, false)
+    }
+
+    static func defaults() -> MlDataLoaderOptions {
+        return MlDataLoaderOptions.of(1)
+    }
+}
+
+// What the loader asks a worker for: batch `seq` of epoch `epoch`, or to
+// stop. Not part of the API.
+object MlDataJob {
+    val seq: Int
+    val epoch: Int
+    val indices: [Int]
+    val quit: Bool
+}
+
+object MlDataDone {
+    val seq: Int
+    val epoch: Int
+    val batch: MlResult[[MlExample]]
+}
+
+// The channels between the loader and its workers. A channel is held in
+// an object so the workers can share it: the borrow checker counts a
+// `shared Channel[T]` given to a task as a value both sides write
+// (#1407); remove these when that is fixed.
+nocopy object MlDataJobQueue {
+    val ch: Channel[MlDataJob]
+}
+
+nocopy object MlDataDoneQueue {
+    val ch: Channel[MlDataDone]
+}
+
+// Batches of a dataset in the order of a sampler (upstream
+// make_data_loader with a stateless dataset). next returns the batches of
+// an epoch, then null; reset ends an epoch early. The first next after
+// new, after that null or after reset starts an epoch, as upstream's
+// begin() does at the start of each loop: it resets the sampler to the
+// dataset's size and requests the first batches. A batch is
+// the examples (MlExample.stack collates them); an error of the dataset
+// is that batch's result, and the batches after it still come.
+//
+// With workers > 0 the loader starts that many tasks, which call the
+// dataset's get_batch while next waits; up to max_jobs batches are
+// requested ahead. With enforce_ordering the batches come in the
+// sampler's order, otherwise as they are ready. Dropping the loader stops
+// the workers and waits for them; batches requested and not yet returned
+// are discarded. A panic in the dataset stops the program (7.5).
+nocopy object MlDataLoader {
+    val dataset: MlDataset
+    val sampler: MlSampler
+    val options: MlDataLoaderOptions
+    val jobs: shared MlDataJobQueue
+    val done: shared MlDataDoneQueue
+    var tasks: [Task[Int]]
+    var error: MlError?
+    var epoch: Int
+    var sent: Int
+    var returned: Int
+    var in_flight: Int
+    var exhausted: Bool
+    var started: Bool
+    var ready: [MlDataDone]
+
+    init(dataset: MlDataset, sampler: MlSampler, options: MlDataLoaderOptions, jobs: shared MlDataJobQueue, done: shared MlDataDoneQueue, var tasks: [Task[Int]], error: MlError?) {
+        self.dataset = dataset
+        self.sampler = sampler
+        self.options = options
+        self.jobs = jobs
+        self.done = done
+        self.tasks = tasks.take()
+        self.error = error
+        self.epoch = 0
+        self.sent = 0
+        self.returned = 0
+        self.in_flight = 0
+        self.exhausted = false
+        self.started = false
+        self.ready = []
+    }
+
+    static func new(dataset: MlDataset, sampler: MlSampler, options: MlDataLoaderOptions) -> MlDataLoader {
+        var error: MlError? = null
+        if options.batch_size <= 0 {
+            error = MlError(MlErrorKind.InvalidArgument, "MlDataLoader.new", "the batch size must be positive")
+        } elif options.workers < 0 {
+            error = MlError(MlErrorKind.InvalidArgument, "MlDataLoader.new", "the number of workers must not be negative")
+        }
+        val jobs_n = MlDataSupport.max_jobs(options)
+        if jobs_n <= 0 and options.workers > 0 {
+            error = MlError(MlErrorKind.InvalidArgument, "MlDataLoader.new", "max_jobs must be positive")
+        }
+        var workers = options.workers
+        if error != null {
+            workers = 0
+        }
+        val jobs = shared MlDataJobQueue(Channel[MlDataJob](jobs_n + workers + 1))
+        val done = shared MlDataDoneQueue(Channel[MlDataDone](jobs_n + 1))
+        var tasks: [Task[Int]] = []
+        for w in range(workers) {
+            val h = MlDataSupport.worker(dataset, jobs, done)
+            tasks.push(h.take())
+        }
+        return MlDataLoader(dataset, sampler, options, jobs, done, tasks, error)
+    }
+
+    // End the epoch early: the next call of next starts another. Batches
+    // requested and not returned are discarded.
+    func reset() {
+        self.started = false
+    }
+
+    // Start an epoch (upstream DataLoader::begin): the sampler is reset to
+    // the dataset's size and the workers are given the first batches.
+    func begin() {
+        self.started = true
+        if self.error != null {
+            return
+        }
+        // Wait for what the workers still have of the last epoch: they
+        // finish every job they were given, and the results are dropped.
+        while self.in_flight > 0 {
+            val d: MlDataDone = self.done.ch.recv()
+            self.in_flight -= 1
+        }
+        self.ready = []
+        self.epoch += 1
+        self.sent = 0
+        self.returned = 0
+        self.exhausted = false
+        val e = self.sampler.reset(self.dataset.size())
+        if e != null {
+            self.error = e
+            return
+        }
+        if self.tasks.len() > 0 {
+            self.prefetch(MlDataSupport.max_jobs(self.options))
+        }
+    }
+
+    // The next batch of the epoch, or null after its last.
+    func next() -> MlResult[[MlExample]]? {
+        if not self.started {
+            self.begin()
+        }
+        val failed = self.error
+        if failed != null {
+            val err: MlResult[[MlExample]] = MlResult.Err(failed)
+            self.error = null
+            self.exhausted = true
+            return err
+        }
+        if self.tasks.len() == 0 {
+            if self.exhausted {
+                self.started = false
+                return null
+            }
+            match self.request() {
+                MlResult.Ok(idx) -> {
+                    if idx == null {
+                        self.exhausted = true
+                        self.started = false
+                        return null
+                    }
+                    return self.dataset.get_batch(idx)
+                }
+                MlResult.Err(e) -> {
+                    self.exhausted = true
+                    val err: MlResult[[MlExample]] = MlResult.Err(e)
+                    return err
+                }
+            }
+        }
+        if self.options.enforce_ordering {
+            // A batch that came early waits in ready for its turn.
+            for i in range(self.ready.len()) {
+                if self.ready[i].seq == self.returned {
+                    val d = self.ready.remove(i)
+                    return self.deliver(d.batch)
+                }
+            }
+        }
+        while self.in_flight > 0 {
+            val d: MlDataDone = self.done.ch.recv()
+            self.in_flight -= 1
+            if d.epoch == self.epoch {
+                if not self.options.enforce_ordering or d.seq == self.returned {
+                    return self.deliver(d.batch)
+                }
+                self.ready.push(d)
+            }
+        }
+        self.started = false
+        return null
+    }
+
+    func deliver(batch: MlResult[[MlExample]]) -> MlResult[[MlExample]]? {
+        self.returned += 1
+        self.prefetch(1)
+        return batch
+    }
+
+    // Ask the workers for up to n more batches of the epoch.
+    func prefetch(n: Int) {
+        for k in range(n) {
+            if self.exhausted {
+                return
+            }
+            match self.request() {
+                MlResult.Ok(idx) -> {
+                    if idx == null {
+                        self.exhausted = true
+                        return
+                    }
+                    self.jobs.ch.send(MlDataJob(self.sent, self.epoch, idx.copy(), false))
+                    self.sent += 1
+                    self.in_flight += 1
+                }
+                MlResult.Err(e) -> {
+                    self.exhausted = true
+                    self.error = e
+                    return
+                }
+            }
+        }
+    }
+
+    // The sampler's next batch of indices, null at the end (also for a
+    // short last batch with drop_last).
+    readonly func request() -> MlResult[[Int]?] {
+        match self.sampler.next(self.options.batch_size) {
+            MlResult.Ok(idx) -> {
+                if idx == null or (idx.len() < self.options.batch_size and self.options.drop_last) {
+                    val end: MlResult[[Int]?] = MlResult.Ok(null)
+                    return end
+                }
+                val ok: MlResult[[Int]?] = MlResult.Ok(idx.copy())
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[[Int]?] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    drop {
+        // At most max_jobs jobs are unanswered and the results channel
+        // holds that many, so no worker is stuck sending: each reaches
+        // its quit, and the jobs channel has room for them.
+        for i in range(self.tasks.len()) {
+            self.jobs.ch.send(MlDataJob(0, 0, [], true))
+        }
+        for i in range(self.tasks.len()) {
+            val n = await self.tasks.pop()
+        }
+    }
+}
+
+// Not part of the API.
+object MlDataTransform {
+    val apply: threadsafe func(MlExample) -> MlResult[MlExample]
+}
+
+// Not part of the API.
+//iron:caps none
+object MlDataSupport {
+    static func sampler(kind: Int, size: Int, replicas: Int, rank: Int, allow_duplicates: Bool, op: String) -> MlResult[MlSampler] {
+        val (h, code, message) = MlNative.sampler_new(kind, size, replicas, rank, allow_duplicates)
+        if code != 0 {
+            val err: MlResult[MlSampler] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[MlSampler] = MlResult.Ok(MlSampler(shared MlSamplerOwner(h)))
+        return ok
+    }
+
+    static func max_jobs(options: MlDataLoaderOptions) -> Int {
+        val m = options.max_jobs
+        if m != null {
+            return m
+        }
+        return 2 * options.workers
+    }
+
+    // A worker: batches for the jobs it receives, until it receives quit.
+    static func worker(dataset: MlDataset, jobs: shared MlDataJobQueue, done: shared MlDataDoneQueue) -> Task[Int] {
+        val h = spawn("ml-data-worker") {
+            var served = 0
+            while true {
+                val job: MlDataJob = jobs.ch.recv()
+                if job.quit {
+                    break
+                }
+                done.ch.send(MlDataDone(job.seq, job.epoch, dataset.get_batch(job.indices)))
+                served += 1
+            }
+            return served
+        }
+        return h.take()
+    }
+
+    // A Float32 tensor [C, 1, 1] of values (upstream Normalize's mean and
+    // stddev).
+    static func per_channel(values: [Float]) -> MlResult[Tensor] {
+        var v: [Float32] = []
+        for x in values {
+            v.push(Float32(x))
+        }
+        return Ml.from_float32s(v, [values.len(), 1, 1], MlDevice.cpu())
+    }
+
+    static func normalize(e: MlExample, mean: MlResult[Tensor], stddev: MlResult[Tensor]) -> MlResult[MlExample] {
+        match mean {
+            MlResult.Ok(m) -> {
+                match stddev {
+                    MlResult.Ok(s) -> {
+                        match e.data.sub_tensor(m) {
+                            MlResult.Ok(c) -> {
+                                match c.div_tensor(s) {
+                                    MlResult.Ok(d) -> {
+                                        val ok: MlResult[MlExample] = MlResult.Ok(MlExample(d, e.target))
+                                        return ok
+                                    }
+                                    MlResult.Err(x) -> {
+                                        val err: MlResult[MlExample] = MlResult.Err(x)
+                                        return err
+                                    }
+                                }
+                            }
+                            MlResult.Err(x) -> {
+                                val err: MlResult[MlExample] = MlResult.Err(x)
+                                return err
+                            }
+                        }
+                    }
+                    MlResult.Err(x) -> {
+                        val err: MlResult[MlExample] = MlResult.Err(x)
+                        return err
+                    }
+                }
+            }
+            MlResult.Err(x) -> {
+                val err: MlResult[MlExample] = MlResult.Err(x)
+                return err
+            }
+        }
+    }
+}
+
+patch object MlNative {
+    static func sampler_new(kind: Int, size: Int, replicas: Int, rank: Int, allow_duplicates: Bool) -> (Int, Int, String) {}
+    static func sampler_release(s: Int) {}
+    static func sampler_reset(s: Int, has_size: Bool, size: Int) -> (Int, String) {}
+    static func sampler_next(s: Int, batch_size: Int) -> ([Int], Int, String) {}
+    static func sampler_set_epoch(s: Int, epoch: Int) -> (Int, String) {}
+    static func sampler_save(s: Int, a: Int) -> (Int, String) {}
+    static func sampler_load(s: Int, a: Int) -> (Int, String) {}
+    static func mnist_load(root: String, train: Bool) -> ([Int], Int, String) {}
+}

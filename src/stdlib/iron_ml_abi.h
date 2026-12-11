@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 6
+#define IRON_ML_ABI_VERSION 7
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -554,6 +554,38 @@ IRON_ML_API IronMlStatus iron_ml_plateau_new(IronMlOptimizer *o, int32_t max_mod
 IRON_ML_API void iron_ml_scheduler_release(IronMlScheduler *s);
 IRON_ML_API IronMlStatus iron_ml_scheduler_step(IronMlScheduler *s, int32_t has_metric,
                                                 double metric, char **message);
+
+/* ── Data (stdlib/ml_data.iron) ──────────────────────────────────────────────
+ * upstream's torch::data samplers and MNIST reader. The data loader is
+ * Iron code; the bridge only draws indices and reads files. */
+typedef struct IronMlSampler IronMlSampler;
+
+enum {
+    IRON_ML_SAMPLER_SEQUENTIAL = 0,
+    IRON_ML_SAMPLER_RANDOM = 1,
+    IRON_ML_SAMPLER_DISTRIBUTED_RANDOM = 2,
+    IRON_ML_SAMPLER_DISTRIBUTED_SEQUENTIAL = 3
+};
+
+/* replicas, rank and allow_duplicates apply to the distributed kinds. */
+IRON_ML_API IronMlStatus iron_ml_sampler_new(int32_t kind, int64_t size, int64_t replicas, int64_t rank,
+                                             int32_t allow_duplicates, IronMlSampler **out,
+                                             char **message);
+IRON_ML_API void iron_ml_sampler_release(IronMlSampler *s);
+IRON_ML_API IronMlStatus iron_ml_sampler_reset(IronMlSampler *s, int32_t has_size, int64_t size,
+                                               char **message);
+/* The next batch of at most batch_size indices into out (cap entries);
+ * *count is 0 at the end of the epoch. */
+IRON_ML_API IronMlStatus iron_ml_sampler_next(IronMlSampler *s, int64_t batch_size, int64_t *out,
+                                              int64_t cap, int64_t *count, char **message);
+IRON_ML_API IronMlStatus iron_ml_sampler_set_epoch(IronMlSampler *s, int64_t epoch, char **message);
+IRON_ML_API IronMlStatus iron_ml_sampler_save(IronMlSampler *s, IronMlOutputArchive *a, char **message);
+IRON_ML_API IronMlStatus iron_ml_sampler_load(IronMlSampler *s, IronMlInputArchive *a, char **message);
+/* upstream datasets::MNIST(root, train ? kTrain : kTest): its images and
+ * targets tensors. */
+IRON_ML_API IronMlStatus iron_ml_mnist_load(const char *root, int64_t root_len, int32_t train,
+                                            IronMlTensor **images, IronMlTensor **targets,
+                                            char **message);
 
 #include "iron_ml_ops_abi.h"
 

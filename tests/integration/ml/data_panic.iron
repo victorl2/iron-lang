@@ -1,0 +1,44 @@
+// A panic in a dataset's get on a loader worker, run by run_ml_tests.sh:
+// it stops the program as any panic does (language definition 7.5), with
+// the standard output written so far flushed, the message on standard
+// error and exit status 134.
+import ml
+
+threadsafe object Broken impl MlDataset {
+    val n: Int
+
+    readonly func get(index: Int) -> MlResult[MlExample] {
+        assert(index != 3, "the dataset panics")
+        match Ml.from_floats([Float(index)], [1], MlDevice.cpu()) {
+            MlResult.Ok(x) -> {
+                val ok: MlResult[MlExample] = MlResult.Ok(MlExample(x, x))
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[MlExample] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func size() -> Int? {
+        return self.n
+    }
+}
+
+func main() {
+    println("before the epoch")
+    match MlSampler.sequential(8) {
+        MlResult.Ok(s) -> {
+            var loader = MlDataLoader.new(Broken(8), s, MlDataLoaderOptions(2, 2, null, true, false))
+            while true {
+                val b = loader.next()
+                if b == null {
+                    break
+                }
+            }
+            println("after the epoch")
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}

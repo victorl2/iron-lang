@@ -48,12 +48,12 @@ use: the first `iron build`, `iron run` or `iron test` of such a program
 downloads it, and later builds use it.
 
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 6); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 7); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 6.1.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi6 (prebuilt bridge)
+iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi7 (prebuilt bridge)
 ```
 
 Two downloads make a package, each checked before it is used:
@@ -127,7 +127,7 @@ runtime bundles as well. A missing package is then an error that names the
 command to run:
 
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 6, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi6; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 7, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi7; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
 ```
 
@@ -537,6 +537,91 @@ definition); no C++ exception crosses the closure, since every ml call
 it makes reports failures as values. The result is the loss of the first
 evaluation.
 
+## Data
+
+`src/stdlib/ml_data.iron` follows upstream's `torch::data`. The samplers
+are upstream's own classes, so they draw the same indices as a C++ program
+and save their position in the same archive format. The data loader is
+Iron code, and its workers are Iron tasks.
+
+| Iron | Upstream |
+| --- | --- |
+| `MlExample(data, target)`, `MlExample.stack(batch)` | `Example<>`, `transforms::Stack<>` |
+| `interface MlDataset`: `get(index)`, `size()`, `get_batch(indices)` | `datasets::Dataset` |
+| `MlTensorDataset(data, target)` | `datasets::TensorDataset`, with a target |
+| `MlMnist.load(root, train)` | `datasets::MNIST` |
+| `MlMapDataset.new(dataset, transform)` | `Dataset::map` |
+| `MlTransforms.normalize(mean, stddev)` | `transforms::Normalize<>` |
+| `MlSampler.sequential(size)`, `random(size)` | `SequentialSampler`, `RandomSampler` |
+| `MlSampler.distributed_random(size, replicas, rank, allow_duplicates)`, `distributed_sequential(...)`, `set_epoch(epoch)` | `DistributedRandomSampler`, `DistributedSequentialSampler` |
+| `reset(size)`, `next(batch_size)`, `save`, `load`, `save_to`, `load_from` | `Sampler::reset`, `next`, `save`, `load` |
+| `MlDataLoaderOptions(batch_size, workers, max_jobs, enforce_ordering, drop_last)`, `of(batch_size)` | `DataLoaderOptions` |
+| `MlDataLoader.new(dataset, sampler, options)`, `next()`, `reset()` | `make_data_loader`, iteration, `begin()` |
+
+The examples a dataset returns are `MlExample`, a data tensor and a target
+tensor. Upstream's `TensorDataset` has no target; `MlTensorDataset` takes
+one, and there is no form without a target. An Iron dataset implements
+`MlDataset`. Its `get_batch` defaults to calling `get` for each index, as
+upstream's does. `MlMnist.load` reads the idx files of the train or test
+set with upstream's reader; `MlMnist` is a dataset of its images and
+targets.
+
+A loader returns the batches of an epoch from `next()`, which is
+`MlResult[[MlExample]]?`, then null. The first `next()` after `new`, after
+that null or after `reset()` starts an epoch, as upstream's `begin()` does
+at the start of each loop: it resets the sampler to the dataset's size and
+requests the first batches. A batch is a list of examples, and
+`MlExample.stack` collates it. An error from the dataset becomes the
+result of the batch it belongs to, and later batches still come:
+
+```iron
+var loader = MlDataLoader.new(dataset, sampler, MlDataLoaderOptions(32, 2, null, true, false))
+while true {
+    val b = loader.next()
+    if b == null {
+        break
+    }
+    match b {
+        MlResult.Ok(examples) -> train_on(examples)
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}
+```
+
+**Workers.** With `workers` 0, `next()` calls the dataset on the calling
+thread. With `workers` > 0 the loader starts that many tasks, and they call
+`get_batch`, and so `get`, while `next()` waits. Several run at once. Up to
+`max_jobs` batches are requested ahead (`2 * workers` when null). With
+`enforce_ordering` the batches arrive in the sampler's order; without it
+they arrive as they are ready.
+
+Because of this, `MlDataset` is a `threadsafe interface` (section 5.3.1 of
+the language definition): an object that implements it must hold only
+thread-safe values, such as scalars, strings, tensors, lists of these,
+other datasets, and `threadsafe` functions. Its `get` is `readonly`, so it
+changes nothing in the dataset. A `MlMapDataset` transform is
+`threadsafe func(MlExample) -> MlResult[MlExample]`. A dataset that shares
+an object it could write is rejected where it declares `impl MlDataset`:
+
+```text
+error[E0840]: `Counting` implements `threadsafe interface MlDataset`, but its field `tally` is a `shared Tally`, which has the `var` field `count`
+```
+
+A `shared Mutex` field is rejected the same way for now (#1403), so a
+dataset keeps no mutable state.
+
+Dropping a loader stops its workers and waits for them. Batches that were
+requested and not yet returned are discarded. A worker is never stuck in
+a send when this happens, because the result queue holds `max_jobs`
+batches. `reset()` in the middle of an epoch waits for the batches the
+workers are still making and discards them. A panic in the dataset stops
+the program, as any panic does (section 7.5).
+
+The sampler is used only by the thread that calls `next()`. Upstream's
+`timeout` option is not offered: Iron's `Channel` has no timed receive
+(#1401). Upstream's chunk, stateful, stream and shared-batch datasets are
+not bound yet. The inventory lists all of these as missing.
+
 ## Ownership
 
 `Tensor` holds a `shared` reference to a `nocopy` owner of one native
@@ -558,7 +643,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 4) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 7) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -608,6 +693,9 @@ label `ml`:
   tensor, generators, Scalar results and factory options;
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
+- `test_ml_backend_tsan`: `data_workers.iron` under ThreadSanitizer. The
+  Iron side is instrumented (the loader, its worker tasks and the channels
+  between them); LibTorch is not;
 - `test_ml_gpu`: the CUDA package on a GPU (device name, autograd on
   `cuda:0`, CPU and GPU results within tolerance, GPU faster than CPU on a
   4096 x 4096 matmul, a host copy outliving its GPU owner, a missing device
@@ -636,7 +724,11 @@ label `ml`:
   and the built-in layers from the same seed as its C++ twin (same
   parameters, outputs, gradients, clipped gradients, initializations),
   saves the model, and loads each side's checkpoint into a model made from
-  another seed with both.
+  another seed with both. `data` compares the samplers' orders, loaders
+  with Normalize and Stack (two workers, and the calling thread) over two
+  epochs from the same seed, an Iron-defined dataset with workers in any
+  order, MNIST read from idx files, and a sampler saved mid-epoch and
+  resumed in a second process.
 
 The parity cases (`src/ml/gen/parity_cases.txt`) call generated overloads
 twice: through `import ml` (`tests/integration/ml/parity/parity.iron`) and
