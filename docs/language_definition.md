@@ -4452,6 +4452,10 @@ stores to a field or implementations of an interface requires a written
   captured. The lock `l` must be named the same way at both accesses: by
   a `val`, a parameter or a chain of `val` fields of one. A write through
   what a read guard hands out is not ordered against the other readers.
+  Between the tasks of one spawn in a loop the name must also stand for
+  one lock on every turn: a lock declared in the loop, in a closure
+  around the spawn or in the task itself is another lock each time, and
+  orders the tasks of two turns with nothing.
   **A handle taken from a guard ends before the guard.** When what a lock
   holds has a `shared` or `weak` handle in it, `get()` hands out a copy
   of the handle, and a copy that outlives the guard reaches the object
@@ -4536,6 +4540,31 @@ stores to a field or implementations of an interface requires a written
   reached through and then sent is handed over: nothing of the sender
   reaches it afterwards. A channel that stays a local of one thread is
   exempt.
+- **Handles to locks, channels and atomics.** A `shared` or `weak`
+  handle to a `Mutex`, an `RWLock`, a `Channel`, an atomic, an `Arena`
+  or a `Pool` is that object under one more name. Every operation on it
+  synchronizes whichever handle it is reached through, so the handle is
+  thread-safe exactly when the object is: a channel and an atomic always,
+  a lock when what it holds may be shared under it (no checked pointer
+  and no view in it). A task may capture the handle, copy it, keep it in
+  a `val` field, hand it to a function and send it on a channel, and the
+  code that started the task may go on using its own; an object holding
+  such handles in `val` fields is thread-safe too. Nothing else changes.
+  What a lock holds is reached under its guards, and a handle taken from
+  a guard ends before the guard, as above. `l.lock()` on a `val` handle,
+  a parameter or a chain of `val` fields names one lock, and so does a
+  local `val` copy of such a handle (`val l2 = l`); a handle reached any
+  other way (received from a channel, read from a list, made from a
+  `weak` one) is a lock with no name, whose guards are not known to be
+  those of any other. A value sent on a channel held through a handle is
+  handed over as on any channel, and that channel stays a local of one
+  thread only when the handle is a local `val` made with it
+  (`shared Channel[T](n)`), never copied and never turned into a `weak`
+  one. A global `val` holding a handle to a lock is a lock global. A
+  guard and a task handle are not shared this way: `shared` around one
+  is `E0386` or stays a part that cannot cross threads. A `var` that
+  holds a handle is a captured `var`: assigning it in a task is a write
+  of the variable, whatever it holds.
 
 **Publishing through an atomic flag.** An atomic store happens before
 the load that reads its value (7.5.2), so a task can hand a `shared`
@@ -4546,7 +4575,8 @@ checker follows this one shape, and in it the window of the task closes
 as at an `await`:
 
 - the flag is a local `val` of the function, `AtomicInt.new(i)` or
-  `AtomicBool.new(i)` with a literal `i`. Anywhere in the function,
+  `AtomicBool.new(i)` with a literal `i` (or a handle made with it,
+  `shared AtomicBool.new(i)`). Anywhere in the function,
   closures and tasks included, it is used only by `get()` and by one
   `set(v)`, with a literal `v` other than `i`. So the flag holds `i` until
   that store and `v` after it, and a load that returns `v` read that
@@ -4672,7 +4702,32 @@ func main() {
 A handle to an object whose fields are all `val`, a `Mutex`, `RWLock`,
 `Channel`, `Arena`, `Pool` and the atomic types are shared freely, and
 what a `Mutex` or `RWLock` holds is guarded by it, with everything
-reached from it through `shared` and `weak` handles.
+reached from it through `shared` and `weak` handles. A `shared` or `weak`
+handle to one of them is shared as freely as the object:
+
+```iron
+object Job {
+    val seq: Int
+}
+
+//iron:borrow
+func main() {
+    val jobs = shared Channel[Job](4)
+    val done = shared Mutex(0)
+    val t = spawn("worker") {
+        val j = jobs.recv()
+        done.lock().set(j.seq)
+        return 0
+    }
+    jobs.send(Job(7))
+    await t
+    println("{done.lock().get()}")
+}
+```
+
+```output
+7
+```
 
 <!-- doctest-expect-error: E0379 -->
 ```iron
@@ -5152,6 +5207,12 @@ body. It is not a proof about the program, for these reasons:
     it is given is checked in that function: a handle it takes from a
     guard cannot outlive the guard, 6.9.8. A function compiled without
     the borrow checker is not held to that.)
+  - In the thread rule, a lock reached through a handle that has no
+    name: one received from a channel, read from a list or a `var` field,
+    or made from a `weak` handle (`w.shared()`). Its guards are not known
+    to be those of the lock another thread names, so two accesses that
+    one lock does order are rejected when the object in it can be
+    written; give both threads a `val` handle to the lock (6.9.8).
   - In the thread rule, a lock the program takes by convention around an
     object that is not inside it (`val g = STATE.lock()` and then a write
     of an unrelated `shared` object). The checker sees the write and no
@@ -6136,6 +6197,10 @@ sees the last write to the same place that happens before it. The edges:
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
 | `shared`, `weak` | the release of the last strong handle, which runs the `drop` block, happens after everything every holder did with the object |
 | program end | `main` returning ends the program; a task still running is stopped where it is (7.1) |
+
+A lock, a channel or an atomic reached through a `shared` or `weak`
+handle is the same object, and these edges are those of the object,
+whichever handle each thread names it by.
 
 A `threadsafe` promise (5.3.1) is a check on types and adds no
 synchronization. A single `print` or `println` call writes its text, and

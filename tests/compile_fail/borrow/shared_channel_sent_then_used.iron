@@ -1,0 +1,28 @@
+-- A handle sent on a channel a task captures by handle is handed over: the
+-- sender may not go on using its own (#1405, #1328).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val ch = shared Channel[shared Cell](1)
+    val c = shared Cell(1)
+    val t = spawn("worker") {
+        val got = ch.recv()
+        got.bump()
+        return 0
+    }
+    ch.send(c)
+    c.bump()
+    await t
+}

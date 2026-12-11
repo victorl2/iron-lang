@@ -149,6 +149,8 @@ static void report_type(Ctx *c, Iron_Span span, const Iron_Type *t) {
 static const Iron_Node *lock_place(const Iron_Node *n) {
     const Iron_Type *t = n ? ((const Iron_ExprNode *)n)->resolved_type : NULL;
     if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    /* A `val` handle names one lock as long as it lives (#1405). */
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
     if (!is_named(t, "Mutex") && !is_named(t, "RWLock")) return NULL;
     for (const Iron_Node *x = n; x;) {
         if (x->kind == IRON_NODE_FIELD_ACCESS) {
@@ -160,7 +162,17 @@ static const Iron_Node *lock_place(const Iron_Node *n) {
         if (x->kind != IRON_NODE_IDENT || !((const Iron_Ident *)x)->resolved_sym) return NULL;
         const Iron_Node *d = ((const Iron_Ident *)x)->resolved_sym->decl_node;
         if (!d) return NULL;
-        if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0) return n;
+        if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0) {
+            /* `val m2 = m`, a copy of a handle to a lock, names the lock
+             * `m` does (#1405). */
+            const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+            const Iron_Type *it = x == n && vd->init ? ((const Iron_ExprNode *)vd->init)->resolved_type : NULL;
+            const Iron_Node *from = it && it->kind == IRON_TYPE_RC && !vd->is_global &&
+                                    (vd->init->kind == IRON_NODE_IDENT ||
+                                     vd->init->kind == IRON_NODE_FIELD_ACCESS)
+                                        ? lock_place(vd->init) : NULL;
+            return from ? from : n;
+        }
         if (d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var) return n;
         return NULL;
     }

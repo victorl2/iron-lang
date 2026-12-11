@@ -112,7 +112,15 @@ typedef struct {
     const char *holder_starter; /* how the starter reached it, when that is the unknown side */
 } Ctx;
 
+/* A `shared` handle to a lock, a channel or an atomic names that object:
+ * its methods are the object's, called through the handle (#1405). */
+static const Iron_Type *through_sync_handle(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_RC && iron_sync_handle_target(t->rc.inner)) return t->rc.inner;
+    return t;
+}
+
 static bool is_named_object(const Iron_Type *t, const char *name) {
+    t = through_sync_handle(t);
     return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
            strcmp(t->object.decl->name, name) == 0;
 }
@@ -379,7 +387,7 @@ static bool global_is_guarded(const Iron_Node *g) {
     const Iron_Type *t = NULL;
     if (g->kind == IRON_NODE_VAL_DECL) t = ((const Iron_ValDecl *)g)->declared_type;
     else if (g->kind == IRON_NODE_VAR_DECL) t = ((const Iron_VarDecl *)g)->declared_type;
-    return iron_sync_type(t);
+    return iron_sync_type(through_sync_handle(t));
 }
 
 bool iron_borrow_global_is_guarded(const Iron_Node *global_decl) {
@@ -812,7 +820,10 @@ static void reach_types_in(const Iron_Type *t, const void ***out, const void ***
         case IRON_TYPE_WEAK_RC: {
             const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
             Iron_ThreadPart part;
-            if (!in || !iron_thread_unsafe_type(t, false, false, &part)) return;
+            if (!in) return;
+            /* A handle to a lock is sendable, and what the lock holds is
+             * still reached through it. */
+            if (!iron_sync_handle_target(in) && !iron_thread_unsafe_type(t, false, false, &part)) return;
             if (in->kind == IRON_TYPE_OBJECT && in->object.decl && !iron_sync_type(in)) {
                 for (ptrdiff_t i = 0; i < arrlen(*out); i++)
                     if ((*out)[i] == (const void *)in->object.decl) return;
@@ -877,7 +888,17 @@ static const Iron_Node *lock_place(const Iron_Node *n) {
         if (x->kind != IRON_NODE_IDENT || !((const Iron_Ident *)x)->resolved_sym) return NULL;
         const Iron_Node *d = ((const Iron_Ident *)x)->resolved_sym->decl_node;
         if (!d) return NULL;
-        if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0) return n;
+        if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0) {
+            /* `val m2 = m`, a copy of a handle to a lock, names the lock
+             * `m` does (#1405). */
+            const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+            const Iron_Type *it = x == n && vd->init ? ((const Iron_ExprNode *)vd->init)->resolved_type : NULL;
+            const Iron_Node *from = it && it->kind == IRON_TYPE_RC && !vd->is_global &&
+                                    (vd->init->kind == IRON_NODE_IDENT ||
+                                     vd->init->kind == IRON_NODE_FIELD_ACCESS)
+                                        ? lock_place(vd->init) : NULL;
+            return from ? from : n;
+        }
         if (d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var) return n;
         return NULL;
     }
@@ -904,6 +925,58 @@ static bool same_place(const Iron_Node *a, const Iron_Node *b) {
     const Iron_FieldAccess *fa = (const Iron_FieldAccess *)a, *fb = (const Iron_FieldAccess *)b;
     return fa->field && fb->field && strcmp(fa->field, fb->field) == 0 &&
            same_place(fa->object, fb->object);
+}
+
+/* Is the lock a place names the same lock on every turn that starts the
+ * task `spawn`? Not when it is declared in a loop or a closure the spawn
+ * is in too, or in the task itself: then each task has a lock of its own,
+ * which orders it with no other. */
+typedef struct {
+    const Iron_Node *decl, *spawn;
+    const Iron_Node **open;       /* stb_ds: the loops, closures and tasks around the walk */
+    const Iron_Node **of_decl;    /* stb_ds */
+    const Iron_Node **of_spawn;   /* stb_ds */
+} TurnLock;
+
+static bool turn_scope(const Iron_Node *n) {
+    return n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_LAMBDA ||
+           n->kind == IRON_NODE_SPAWN;
+}
+
+static bool turn_lock_visit(Iron_Visitor *v, Iron_Node *n) {
+    TurnLock *k = v->ctx;
+    if (turn_scope(n)) arrput(k->open, (const Iron_Node *)n);
+    if (n == k->decl)
+        for (ptrdiff_t i = 0; i < arrlen(k->open); i++) arrput(k->of_decl, k->open[i]);
+    if (n == k->spawn)
+        for (ptrdiff_t i = 0; i < arrlen(k->open); i++) arrput(k->of_spawn, k->open[i]);
+    return true;
+}
+
+static void turn_lock_post(Iron_Visitor *v, Iron_Node *n) {
+    TurnLock *k = v->ctx;
+    if (turn_scope(n) && arrlen(k->open) && arrlast(k->open) == n) (void)arrpop(k->open);
+}
+
+static bool lock_same_each_turn(const Ctx *c, const Iron_Node *place, const Iron_Node *spawn) {
+    while (place && place->kind == IRON_NODE_FIELD_ACCESS) place = ((const Iron_FieldAccess *)place)->object;
+    if (!place) return false;
+    const Iron_Node *d = place;
+    if (place->kind == IRON_NODE_IDENT)
+        d = ((const Iron_Ident *)place)->resolved_sym ? ((const Iron_Ident *)place)->resolved_sym->decl_node : NULL;
+    if (!d || !c->fn || !c->fn->decl) return false;
+    if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) return true;
+    TurnLock k = { .decl = d, .spawn = spawn };
+    Iron_Visitor v = { &k, turn_lock_visit, turn_lock_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    bool shared_scope = false;
+    for (ptrdiff_t i = 0; !shared_scope && i < arrlen(k.of_decl); i++)
+        for (ptrdiff_t j = 0; !shared_scope && j < arrlen(k.of_spawn); j++)
+            shared_scope = k.of_decl[i] == k.of_spawn[j];
+    arrfree(k.open);
+    arrfree(k.of_decl);
+    arrfree(k.of_spawn);
+    return !shared_scope;
 }
 
 /* A task access the starter's access of `type` conflicts with: one of the
@@ -1052,7 +1125,7 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
         const Iron_Type *rt = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
         if (rt && rt->kind == IRON_TYPE_NULLABLE) rt = rt->nullable.inner;
-        if (iron_sync_type(rt)) return;
+        if (iron_sync_type(through_sync_handle(rt))) return;
         bool type_name = mc->object && mc->object->kind == IRON_NODE_IDENT &&
                          ((const Iron_Ident *)mc->object)->resolved_sym &&
                          ((const Iron_Ident *)mc->object)->resolved_sym->sym_kind == IRON_SYM_TYPE;
@@ -1249,7 +1322,9 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
             for (ptrdiff_t j = i; !w->found && j < arrlen(w->holders->uses); j++) {
                 const HolderUse *a = &w->holders->uses[i], *b = &w->holders->uses[j];
                 if (a->type != b->type || !(a->write || b->write) || !(a->how || b->how)) continue;
-                if (a->lock && b->lock && same_place(a->lock, b->lock)) continue;
+                if (a->lock && b->lock && same_place(a->lock, b->lock) &&
+                    lock_same_each_turn(w->c, a->lock, n))
+                    continue;
                 w->found = n;
                 w->c->holder_hit = a->how ? a : b;
                 w->c->holder_starter = NULL;
@@ -1504,18 +1579,26 @@ static bool literal_of(const Iron_Node *n, long long *out) {
 }
 
 /* The `val` a flag identifier names, with its initial value. */
+/* `shared X(...)` makes the object and the first handle to it at once: the
+ * `X(...)` in it, and any other value as it is (#1405). */
+static const Iron_Node *new_behind_handle(const Iron_Node *init) {
+    return init->kind == IRON_NODE_RC && ((const Iron_RcExpr *)init)->inner
+               ? ((const Iron_RcExpr *)init)->inner : init;
+}
+
 static const Iron_Node *flag_decl(const Iron_Node *id, long long *initial, bool *is_bool) {
     if (!id || id->kind != IRON_NODE_IDENT || !((const Iron_Ident *)id)->resolved_sym) return NULL;
     const Iron_Node *d = ((const Iron_Ident *)id)->resolved_sym->decl_node;
     if (!d || d->kind != IRON_NODE_VAL_DECL) return NULL;
     const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
-    if (vd->is_global || vd->binding_count > 0 || !vd->init || vd->init->kind != IRON_NODE_METHOD_CALL)
+    const Iron_Node *made = vd->init ? new_behind_handle(vd->init) : NULL;
+    if (vd->is_global || vd->binding_count > 0 || !made || made->kind != IRON_NODE_METHOD_CALL)
         return NULL;
     const Iron_Type *t = vd->declared_type ? vd->declared_type : ((const Iron_Ident *)id)->resolved_type;
-    if (!iron_sync_type(t)) return NULL;
+    if (!iron_sync_type(through_sync_handle(t))) return NULL;
     bool b = is_named_object(t, "AtomicBool");
     if (!b && !is_named_object(t, "AtomicInt")) return NULL;
-    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)vd->init;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)made;
     if (!mc->method || strcmp(mc->method, "new") != 0 || mc->arg_count != 1 || !mc->object ||
         mc->object->kind != IRON_NODE_IDENT || !((const Iron_Ident *)mc->object)->name ||
         strcmp(((const Iron_Ident *)mc->object)->name, b ? "AtomicBool" : "AtomicInt") != 0)
@@ -1534,10 +1617,11 @@ static const Iron_Node *channel_decl(const Iron_Node *id) {
     const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
     if (vd->is_global || vd->binding_count > 0 || !vd->init) return NULL;
     /* A new channel, not one taken from another place. */
-    int k = (int)vd->init->kind;
+    const Iron_Node *made = new_behind_handle(vd->init);
+    int k = (int)made->kind;
     if (k != IRON_NODE_CONSTRUCT && k != IRON_NODE_CALL && k != IRON_NODE_METHOD_CALL) return NULL;
     if (k != IRON_NODE_CONSTRUCT) {
-        const Iron_Node *callee = k == IRON_NODE_CALL ? ((const Iron_CallExpr *)vd->init)->callee : NULL;
+        const Iron_Node *callee = k == IRON_NODE_CALL ? ((const Iron_CallExpr *)made)->callee : NULL;
         if (k == IRON_NODE_METHOD_CALL || !callee ||
             (callee->kind != IRON_NODE_INDEX && callee->kind != IRON_NODE_IDENT))
             return NULL;
@@ -3059,8 +3143,12 @@ static bool channel_scan_visit(Iron_Visitor *v, Iron_Node *node) {
     ChannelScan *s = (ChannelScan *)v->ctx;
     if (s->shared) return false;
     if (is_thread_scope(node)) s->task_depth++;
-    if (node->kind == IRON_NODE_METHOD_CALL)
-        s->receiver = ((const Iron_MethodCallExpr *)node)->object;
+    if (node->kind == IRON_NODE_METHOD_CALL) {
+        /* `ch.weak()` makes another handle to the channel: that is a copy
+         * of it, not a use (#1405). */
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
+        s->receiver = mc->method && strcmp(mc->method, "weak") == 0 ? NULL : mc->object;
+    }
     if (node->kind == IRON_NODE_IDENT && ((const Iron_Ident *)node)->resolved_sym == s->sym &&
         (s->task_depth > 0 || node != s->receiver))
         s->shared = true;
@@ -3080,6 +3168,16 @@ static bool channel_stays_local(Ctx *c, const Iron_Node *receiver) {
     const Iron_Symbol *sym = ((const Iron_Ident *)receiver)->resolved_sym;
     if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !sym->decl_node) return false;
     if (global_of((const Iron_Ident *)receiver)) return false;
+    /* A handle names a channel made here, with it, and not one a copy of
+     * the handle came from (#1405). */
+    const Iron_Type *rt = ((const Iron_ExprNode *)receiver)->resolved_type;
+    if (rt && rt->kind != IRON_TYPE_OBJECT) {
+        const Iron_Node *d = sym->decl_node;
+        const Iron_Node *init = d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->binding_count
+                                    ? ((const Iron_ValDecl *)d)->init : NULL;
+        const Iron_Node *made = init && init->kind == IRON_NODE_RC ? ((const Iron_RcExpr *)init)->inner : NULL;
+        if (!made || (made->kind != IRON_NODE_CONSTRUCT && made->kind != IRON_NODE_CALL)) return false;
+    }
     ChannelScan s = { sym, false, 0, NULL };
     /* A channel declared in a task is local to that task: the tasks and
      * closures that count are the ones inside it. */
@@ -3570,6 +3668,9 @@ static bool only_read_at(const Iron_BorrowSummaries *table, const Iron_Node *dec
     const Iron_Param *pm = (const Iron_Param *)param;
     const Iron_Type *t = pm->resolved_type;
     if (pm->is_var || !t || t->kind != IRON_TYPE_RC || iron_borrow_decl_is_foreign(decl)) return false;
+    /* A handle to a lock or a channel: its methods hand out what it holds,
+     * which the function may then write (#1405). */
+    if (iron_sync_handle_target(t->rc.inner)) return false;
     const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
                           : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body
                           : NULL;

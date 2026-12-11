@@ -11,7 +11,6 @@
 #   correct-rejection      the program has the error the checker reports
 #   over-rejection         the program is correct: a precision gap in the checker
 #   needs-summaries        correct, and accepted once summaries cover the call
-tests/fuzz/regressions/shapes/shared_resource_methods.iron | E0379 | over-rejection
 tests/integration/debug/panic_null.iron | E0374 | raw-memory
 tests/integration/ordering/calls_order.iron | E0374 | raw-memory
 tests/integration/v3-archive/extern_basic.iron | E0374 | raw-memory

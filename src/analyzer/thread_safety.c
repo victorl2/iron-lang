@@ -103,6 +103,17 @@ static bool handle_is_frozen(Ctx *c, const Iron_Type *inner) {
            !inner->object.elem && frozen(c, inner, 0);
 }
 
+/* A handle to a lock, a channel, an atomic, an arena or a pool is that
+ * object under one more name. Every operation on it synchronizes, whoever
+ * holds the handle, so the handle is judged as the object is: a channel
+ * goes anywhere, and a lock goes where what it guards may go (#1405). A
+ * guard and a task belong to the thread that made them, and stay parts. */
+bool iron_sync_handle_target(const Iron_Type *inner) {
+    if (!iron_sync_type(inner)) return false;
+    return !is_named_object(inner, "MutexGuard") && !is_named_object(inner, "RWReadGuard") &&
+           !is_named_object(inner, "RWWriteGuard") && !is_named_object(inner, "Task");
+}
+
 static bool part_leaf(Iron_ThreadPart *out, Iron_ThreadPartKind kind, const Iron_Type *t) {
     out->kind = kind;
     out->type = t;
@@ -162,10 +173,12 @@ static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth)
             return part_leaf(out, IRON_THREAD_PART_POINTER, t);
         case IRON_TYPE_VIEW:     return part_leaf(out, IRON_THREAD_PART_VIEW, t);
         case IRON_TYPE_RC:
-            if (c->in_lock) return part_of(c, t->rc.inner, out, depth + 1);
+            if (c->in_lock || iron_sync_handle_target(t->rc.inner))
+                return part_of(c, t->rc.inner, out, depth + 1);
             return handle_is_frozen(c, t->rc.inner) ? false : part_leaf(out, IRON_THREAD_PART_RC, t);
         case IRON_TYPE_WEAK_RC:
-            if (c->in_lock) return part_of(c, t->weak_rc.inner, out, depth + 1);
+            if (c->in_lock || iron_sync_handle_target(t->weak_rc.inner))
+                return part_of(c, t->weak_rc.inner, out, depth + 1);
             return handle_is_frozen(c, t->weak_rc.inner) ? false : part_leaf(out, IRON_THREAD_PART_WEAK, t);
         case IRON_TYPE_NULLABLE: return part_of(c, t->nullable.inner, out, depth + 1);
         case IRON_TYPE_ARRAY:    return part_of(c, t->array.elem, out, depth + 1);

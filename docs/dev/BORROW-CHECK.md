@@ -1241,6 +1241,87 @@ fact still reports at the call when the argument cannot cross threads.
 No rule changed; the manual and the comments in borrow_threads.c that
 called this a gap were wrong.
 
+### Handles to synchronization objects (#1405)
+
+`handle_is_frozen` (thread_safety.c) asked whether the object behind a
+`shared` or `weak` handle could be written, and answered yes for anything
+with an element type: a `shared Channel[Job]` or a `shared Mutex[T]`
+captured by a task was `E0379`, though the manual says these types are
+shared freely. Methods through such handles only type-checked since #1400,
+so nothing had exercised the thread rule through them.
+
+**The rule.** A handle to a lock, a channel, an atomic, an arena or a
+pool (`iron_sync_handle_target`; a guard and a task are left out, they
+belong to one thread) is the object under one more name. `part_of` judges
+it as it judges the object: `shared Channel[T]` and the atomics are
+sendable, `shared Mutex[T]` and `shared RWLock[T]` when `T` is sendable
+under a lock (`in_lock`: handles allowed, pointers and views not). The
+same answer holds for a field (`frozen` already let a sync field
+through), for the `ThreadSafe` bound and for a `task(parameter)` fact.
+
+**What had to see through the handle** (borrow_threads.c, guard_rules.c),
+each found by a probe or by the model:
+
+- `is_named_object` strips a handle to a sync object, so every site that
+  recognises `l.lock()`, `ch.send(x)`, `ch.recv()`, a lock given to a call
+  and a lock global does so through the handle. `global_is_guarded` and
+  `call_accesses` do the same for `iron_sync_type`. Before this a global
+  `val M = shared Mutex(cell)` was not a lock global, and a function using
+  it beside an outer handle to `cell` was accepted with a race
+  (`shared_lock_global_twin.iron`).
+- `reach_types_in` goes on into a lock behind a handle: the handle is
+  sendable, what the lock holds is still reached.
+- `lock_place` (both files) names a lock through a `val` handle and
+  follows `val l2 = l` to `l`, so the two guards order each other
+  (`thread_shared_sync_handles.iron`) and `E0387` sees the second `lock()`
+  (`lock_twice_shared.iron`, `lock_twice_shared_copy.iron`).
+- `only_read_at` no longer calls a function "read only" through a
+  `shared Mutex[...]` parameter: `m.lock()` is not a field write, and what
+  the guard hands out the function may write. The model found this one
+  (case `1211_lock_call_twin` in its second writing: accepted with a race).
+- `channel_stays_local` asks, for a handle, that it be a local `val` made
+  with the channel (`shared Channel[T](n)`), and `channel_scan_visit`
+  counts `ch.weak()` as a copy. A copy of a handle a task holds is that
+  task's channel (`shared_channel_copy_sent.iron`,
+  `shared_channel_weak_sent.iron`).
+- `flag_decl` and `channel_decl` take the signal made behind a handle
+  (`shared AtomicBool.new(false)`, `shared Channel[Int](4)`), so the
+  publication shapes of 6.9.8 are the same in both writings.
+
+**A lock per turn** (`lock_same_each_turn`). Two tasks of one spawn in a
+loop were taken as ordered when both used guards of one lock place. A
+place whose root is declared in a loop or a closure around the spawn, or
+in the task, is another lock on each turn: `val m = Mutex(c)` in the loop
+with a bare `spawn` under it was accepted with a race, with or without a
+handle (`lock_each_turn.iron`, `shared_lock_each_turn.iron`, stored case
+`1405_lock_each_turn`). The model now keys a lock by its declaration and
+the turn it was reached in.
+
+**The model.** Every program has a second writing (`Prog.handles`,
+`thread_fuzz.py --handles`): each lock, channel and flag is made behind a
+`shared` handle and helpers take the handle. `races` and `verdict` read
+the tree as before, so both writings must get the same answers. `suite`
+and `cases` run both. Seeds 1 to 6,000, on main before and with the
+change:
+
+| | accept | reject | accepted with a race | rejected without a race |
+|---|---|---|---|---|
+| first writing, before | 1,635 | 4,365 | 0 | 1,163 |
+| first writing, now | 1,635 | 4,365 | 0 | 1,163 |
+| handles, before | 1,479 | 4,521 | 0 | 1,319 |
+| handles, now | 1,635 | 4,365 | 0 | 1,163 |
+
+No verdict of the first writing changed. In the second, 201 race-free
+programs are newly accepted, and 45 that main accepted are rejected: all
+45 take a lock twice in one expression (`E0387`, which did not see the
+lock through the handle) and would stop at run time. With the change the
+two writings get the same verdict on every seed.
+
+**Not followed.** A lock handle with no name (from a `recv`, a list, a
+`var` field, `w.shared()`): its guards order nothing against another
+name's, so a correct program is rejected when the object in the lock can
+be written (manual 6.9.12).
+
 ### Identity for what a local reaches (#1324)
 
 Three correct shapes of #1318 were rejected because an object reached

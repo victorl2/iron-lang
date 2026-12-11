@@ -1,0 +1,10 @@
+channel 41
+mutex 2
+rwlock 8
+copy 2
+weak 6
+given 7 2
+fields 9 2
+workers 6 4
+handoff 2
+parallel 8

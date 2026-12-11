@@ -1,0 +1,26 @@
+-- The guard of `m.lock().get()` is released at the end of the declaration,
+-- through a `shared` handle too (#1405, #1329).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val m = shared Mutex(shared Cell(0))
+    val t = spawn("worker") {
+        m.lock().get().bump()
+        return 0
+    }
+    val x: shared Cell = m.lock().get()
+    x.bump()
+    await t
+}

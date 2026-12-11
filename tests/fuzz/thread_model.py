@@ -49,6 +49,12 @@ that holds it), or a call; captured `var`s; tasks
 (named and awaited, or not), nested tasks, tasks started by a callee;
 `for` loops with bindings declared again on each turn; atomic flags and
 channels used as signals, with accesses before and after the signal.
+
+Every program has a second writing (`Prog.handles`), in which each lock,
+channel and flag is made behind a `shared` handle and tasks capture the
+handle. A handle to a synchronization object is that object under one more
+name, so both statements of the rule read the tree as before and must give
+the answers they give for the first writing (#1405).
 """
 
 PRELUDE = '''import atomic
@@ -164,9 +170,16 @@ WRITE_ONLY = {'hmethod', 'touch', 'locked', 'slip', 'detach'}
 
 
 class Prog:
-    def __init__(self, body, note=''):
+    """`handles`: every lock, channel and flag of the program is made
+    behind a `shared` handle (`shared Mutex(...)`), and a function given
+    one takes the handle. The handle is the object under one more name, so
+    nothing else changes: the run, its races and the documented verdict are
+    those of the program without handles (#1405)."""
+
+    def __init__(self, body, note='', handles=False):
         self.body = body
         self.note = note
+        self.handles = handles
 
 
 def _acc_lines(form, name, rw, uid):
@@ -226,7 +239,12 @@ def _acc_lines(form, name, rw, uid):
     raise ValueError(form)
 
 
-def _decl_line(how, name, of):
+# What a `shared` handle may name on any thread (manual 6.9.8).
+SYNC_DECLS = {'flag', 'chan', 'mutex', 'mutexof', 'mutexh', 'rwlock', 'hchan', 'wchan'}
+
+
+def _decl_line(how, name, of, handles=False):
+    h = 'shared ' if handles and how in SYNC_DECLS else ''
     return {
         'new': f'val {name} = shared Cell(0)',
         'alias': f'val {name} = {of}',
@@ -236,16 +254,16 @@ def _decl_line(how, name, of):
         'tuple': f'val {name} = ({of}, 1)',
         'weak': f'val {name} = {of}.weak()',
         'var': f'var {name} = 0',
-        'flag': f'val {name} = AtomicBool.new(false)',
-        'chan': f'val {name} = Channel[Int](4)',
-        'mutex': f'val {name} = Mutex(shared Cell(0))',
-        'mutexof': f'val {name} = Mutex({of})',
-        'mutexh': f'val {name} = Mutex(Holder({of}))',
-        'rwlock': f'val {name} = RWLock(shared Cell(0))',
-        'hchan': f'val {name} = Channel[shared Cell](4)',
+        'flag': f'val {name} = {h}AtomicBool.new(false)',
+        'chan': f'val {name} = {h}Channel[Int](4)',
+        'mutex': f'val {name} = {h}Mutex(shared Cell(0))',
+        'mutexof': f'val {name} = {h}Mutex({of})',
+        'mutexh': f'val {name} = {h}Mutex(Holder({of}))',
+        'rwlock': f'val {name} = {h}RWLock(shared Cell(0))',
+        'hchan': f'val {name} = {h}Channel[shared Cell](4)',
         # an interface value whose object holds the handle, and its channel
         'work': f'val {name}: Work = Job({of})',
-        'wchan': f'val {name} = Channel[Work](4)',
+        'wchan': f'val {name} = {h}Channel[Work](4)',
     }[how]
 
 
@@ -267,7 +285,12 @@ def render(prog):
             elif s[0] in ('loop', 'if0'):
                 yield from helpers(s[1])
     for h in sorted(set(helpers(prog.body))):
-        out += HELPERS[h].split('\n')
+        text = HELPERS[h]
+        if prog.handles:
+            # the parameter is the handle
+            text = text.replace('(m: Mutex[', '(m: shared Mutex[').replace('(ch: Channel[',
+                                                                           '(ch: shared Channel[')
+        out += text.split('\n')
     out += ['//iron:borrow', 'func main() {']
     uid = [0]
     lines = {}
@@ -278,7 +301,7 @@ def render(prog):
             lines[id(s)] = len(out) + 1
             k = s[0]
             if k == 'decl':
-                out.append(pad + _decl_line(s[1], s[2], s[3]))
+                out.append(pad + _decl_line(s[1], s[2], s[3], prog.handles))
             elif k == 'acc':
                 uid[0] += 1
                 out.extend(pad + ln for ln in _acc_lines(s[1], s[2], s[3], uid[0]))
@@ -948,7 +971,11 @@ def verdict(prog, lines=None):
                 elif how == 'alias':
                     env[name] = env[of]
                 elif how in ('mutex', 'mutexof', 'mutexh', 'rwlock'):
-                    env[name] = ('lock', id(s), env[of][1] if how in ('mutexof', 'mutexh') else None)
+                    # one lock for each time the declaration is reached: a
+                    # lock declared in a loop orders the tasks of one turn
+                    # and not those of two (#1405)
+                    env[name] = ('lock', (id(s), turn),
+                                 env[of][1] if how in ('mutexof', 'mutexh') else None)
                 elif how == 'var':
                     env[name] = ('var', fresh())
                 elif how in ('flag', 'chan', 'hchan', 'wchan'):

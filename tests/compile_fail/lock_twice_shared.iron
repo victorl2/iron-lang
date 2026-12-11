@@ -1,0 +1,12 @@
+-- The lock is taken again through its `shared` handle while a named guard
+-- of it is in scope (#1405, #1343).
+object Job {
+    val seq: Int
+}
+
+func main() {
+    val m = shared Mutex(Job(1))
+    val g = m.lock()
+    val h = m.lock()
+    println("{g.get().seq + h.get().seq}")
+}

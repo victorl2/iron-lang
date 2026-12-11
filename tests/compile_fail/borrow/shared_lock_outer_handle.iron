@@ -1,0 +1,26 @@
+-- The object in the lock is also held outside it: a guard of the lock a
+-- task captures by handle orders nothing with that use (#1405).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val c = shared Cell(0)
+    val m = shared Mutex(c)
+    val t = spawn("worker") {
+        m.lock().get().bump()
+        return 0
+    }
+    c.bump()
+    await t
+}

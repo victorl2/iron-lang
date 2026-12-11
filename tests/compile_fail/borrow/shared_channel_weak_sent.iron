@@ -1,0 +1,32 @@
+-- A `weak` handle made from a channel's handle lets a task take what is
+-- sent on it (#1405).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val ch = shared Channel[shared Cell](4)
+    val w = ch.weak()
+    val c = shared Cell(0)
+    val t = spawn("worker") {
+        val s = w.shared()
+        if s != null {
+            val got = s.recv()
+            got.bump()
+        }
+        return 0
+    }
+    ch.send(c)
+    c.bump()
+    await t
+}

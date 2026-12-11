@@ -1,0 +1,35 @@
+-- A global handle to a lock is a lock global: a function that uses it
+-- writes what the lock holds, which is also held outside it here (#1405).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+val M = shared Mutex(shared Cell(0))
+
+func poke() {
+    M.lock().get().bump()
+}
+
+//iron:borrow
+func main() {
+    val c = shared Cell(5)
+    if true {
+        val g = M.lock()
+        g.set(c)
+    }
+    val t = spawn("worker") {
+        poke()
+        return 0
+    }
+    c.bump()
+    await t
+}
