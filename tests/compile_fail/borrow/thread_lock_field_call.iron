@@ -1,0 +1,34 @@
+-- B7: a function given an object that holds a lock reaches what the lock
+-- holds; a handle to the same object is used outside the lock (#1318).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    readonly func read() -> Int {
+        return self.v
+    }
+}
+
+object Vault {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) {
+        self.m = Mutex(c)
+    }
+}
+
+func work(b: Vault) {
+    b.m.lock().get().v += 1
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val b = Vault(cell)
+    val t = spawn("t") {
+        work(b)
+        return 0
+    }
+    cell.v = 3
+    await t
+}

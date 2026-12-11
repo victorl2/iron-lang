@@ -332,6 +332,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->writes_globals && !dst->writes_globals) { dst->writes_globals = true; changed = true; }
     if (src->detaches && !dst->detaches) { dst->detaches = true; changed = true; }
     if (src->touches_guarded && !dst->touches_guarded) { dst->touches_guarded = true; changed = true; }
+    if (src->handle_lock && !dst->handle_lock) { dst->handle_lock = true; changed = true; }
     if (src->main_thread && !dst->main_thread) { dst->main_thread = src->main_thread; changed = true; }
     return changed;
 }

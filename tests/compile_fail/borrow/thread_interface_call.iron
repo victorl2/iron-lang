@@ -1,0 +1,37 @@
+-- B7: a method called on an interface value writes what the objects that
+-- implement the interface reach (#1318).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+interface Work {
+    readonly func run()
+}
+
+object Worker impl Work {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    readonly func run() {
+        self.c.bump()
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val work: Work = Worker(cell)
+    val t = spawn("t") {
+        work.run()
+        return 0
+    }
+    cell.v += 1
+    await t
+}

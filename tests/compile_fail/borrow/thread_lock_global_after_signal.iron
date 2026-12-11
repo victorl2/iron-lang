@@ -1,0 +1,34 @@
+-- B7: after its completion signal the task calls a function that writes
+-- what a lock global holds: the signal does not end the task's use of the
+-- object (#1318).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    readonly func read() -> Int {
+        return self.v
+    }
+}
+
+val store = Mutex(shared Cell(0))
+
+func late_write() {
+    store.lock().get().v = 2
+}
+
+//iron:borrow
+func main() {
+    val done = Channel[Int](1)
+    val cell = shared Cell(0)
+    store.lock().set(cell)
+    val t = spawn("t") {
+        cell.v = 1
+        done.send(0)
+        late_write()
+        return 0
+    }
+    done.recv()
+    cell.v = 3
+    await t
+}

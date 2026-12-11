@@ -1,0 +1,29 @@
+-- B7: calling a function value writes what the captures of the program's
+-- lambdas of that signature reach (#1318).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+func make(c: shared Cell) -> func() -> Int {
+    return func() -> Int {
+        c.bump()
+        return 0
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val f = make(cell)
+    val t = spawn("t") {
+        return f()
+    }
+    cell.v += 1
+    await t
+}

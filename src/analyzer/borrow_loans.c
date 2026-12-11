@@ -3415,6 +3415,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->writes_globals) own_flag(c, &c->own->writes_globals);
         if (k.s->detaches) own_flag(c, &c->own->detaches);
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
+        if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
         /* A call in a closure or a task of the function's own is not made
          * by whoever calls the function: the closure may be handed to the
          * main thread, and the task is reported where it is started. */
@@ -4101,6 +4102,7 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl) {
     if (s->writes_globals) own_flag(c, &c->own->writes_globals);
     if (s->detaches) own_flag(c, &c->own->detaches);
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
+    if (s->handle_lock) own_flag(c, &c->own->handle_lock);
     if (iron_borrow_summary_join_globals(c->own, s, c->keep)) c->own_changed = true;
     for (int i = 0; i < s->shared_type_count; i++)
         if (iron_borrow_summary_add_shared(c->own, s->shared_types[i], c->keep))
@@ -4118,6 +4120,9 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (c->infer && sym && sym->is_mutable && is_global_var(c, n) &&
                     hmgeti(c->nonuse, (const Iron_Node *)n) < 0)
                     own_global(c, n, false);
+                if (c->infer && c->own && sym && is_global_var(c, n) &&
+                    iron_borrow_global_holds_handle(sym->decl_node))
+                    own_flag(c, &c->own->handle_lock);
                 if (c->infer && sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node &&
                     hmgeti(c->callee_ids, (const Iron_Node *)n) < 0)
                     fn_value_effects(c, sym->decl_node);
