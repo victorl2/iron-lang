@@ -1086,7 +1086,7 @@ Iron_Mutex *Iron_mutex_create(void *initial_value, size_t size) {
     }
     IRON_MUTEX_INIT(m->lock);
     IRON_ATOMIC_U64_INIT(m->refs, 1);
-    IRON_ATOMIC_U64_INIT(m->holder, 0);
+    m->holder = 0;
     return m;
 }
 
@@ -1109,16 +1109,16 @@ void *Iron_mutex_lock(Iron_Mutex *m) {
     /* Only the holder stores its own id, so finding ours means this thread
      * holds the lock: waiting would never end. */
     uint64_t self = iron_thread_os_id();
-    if (atomic_load_explicit(&m->holder, memory_order_relaxed) == self)
+    if (__atomic_load_n(&m->holder, __ATOMIC_RELAXED) == self)
         iron_panic_lock_reentry("Mutex");
     IRON_MUTEX_LOCK(m->lock);
-    atomic_store_explicit(&m->holder, self, memory_order_relaxed);
+    __atomic_store_n(&m->holder, self, __ATOMIC_RELAXED);
     return m->value;
 }
 
 void Iron_mutex_unlock(Iron_Mutex *m) {
     if (!m) return;
-    atomic_store_explicit(&m->holder, 0, memory_order_relaxed);
+    __atomic_store_n(&m->holder, 0, __ATOMIC_RELAXED);
     IRON_MUTEX_UNLOCK(m->lock);
 }
 

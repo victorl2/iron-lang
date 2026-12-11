@@ -1756,8 +1756,10 @@ typedef struct {
     iron_atomic_u64 refs;       /* the owner's and each spawned task's */
     /* The OS id of the thread holding the lock, 0 when free: stored by its
      * holder while it holds it, read by Iron_mutex_lock to turn a lock the
-     * thread already holds into a panic, and by debuggers (src/debug). */
-    iron_atomic_u64 holder;
+     * thread already holds into a panic, and by debuggers (src/debug).
+     * Accessed with __atomic builtins rather than declared _Atomic: as an
+     * _Atomic member, lldb on Windows read it as 0 (debug_dap_regress). */
+    uint64_t holder;
 } Iron_Mutex;
 
 /* Mutex API */
