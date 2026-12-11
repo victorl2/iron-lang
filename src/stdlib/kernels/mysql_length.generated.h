@@ -379,8 +379,6 @@ while_exit_54_b21:;
 }
 
 bool Iron_mysql_kernel_text_row(Iron_View_uint8_t _v1, uint32_t _v2, Iron_View_uint32_t _v3) {
-    uint64_t _iron_fg = iron_stack_gen; (void)_iron_fg;
-    uint64_t _iron_ss2 = 0, _iron_sg2 = 0; (void)_iron_sg2;
 entry_b1:;
     int64_t _v82;
     int64_t _v83;
@@ -414,15 +412,12 @@ entry_b1:;
 while_header_56_b2:;
     if (_v14 < _v13) goto while_body_57_b3; else goto while_exit_58_b4;
 while_body_57_b3:;
-    _iron_ss2 = iron_stack_enter(); _iron_sg2 = iron_stack_gen;
 #undef IRON_SITE
 #define IRON_SITE "mysql_length.iron", 58
     _v18 = ((uint64_t)0LL);
 #undef IRON_SITE
 #define IRON_SITE "mysql_length.iron", 59
-    const uint64_t _vgen22[3] = {[2] = _iron_sg2, }; iron_stk.var_gens = _vgen22;
     int64_t _v22 = Iron_mysql_kernel_read_length(_v1, _v7, &_v18);
-    iron_stk.var_gens = NULL;
 #undef IRON_SITE
 #define IRON_SITE "mysql_length.iron", 60
     if (_v22 == ((int64_t)0LL)) goto if_then_60_b6; else goto if_merge_61_b7;
@@ -456,7 +451,6 @@ return_exit_62_b8:;
 drop_cleanup_63_b9:;
     goto drop_cleanup_64_b10;
 drop_cleanup_64_b10:;
-    iron_stack_leave(_iron_ss2);
     goto drop_cleanup_65_b11;
 drop_cleanup_65_b11:;
     goto return_exit_62_b8;
@@ -476,10 +470,9 @@ if_then_66_b12:;
 #define IRON_SITE "mysql_length.iron", 61
     goto if_merge_67_b13;
 if_merge_67_b13:;
+    int64_t _v77 = _v82;
 #undef IRON_SITE
 #define IRON_SITE "mysql_length.iron", 57
-    int64_t _v77 = _v82;
-    iron_stack_leave(_iron_ss2);
     goto while_step_59_b5;
 if_else_68_b14:;
 #undef IRON_SITE
@@ -520,7 +513,6 @@ drop_cleanup_72_b18:;
 drop_cleanup_73_b19:;
     goto drop_cleanup_74_b20;
 drop_cleanup_74_b20:;
-    iron_stack_leave(_iron_ss2);
     goto drop_cleanup_75_b21;
 drop_cleanup_75_b21:;
     goto return_exit_71_b17;

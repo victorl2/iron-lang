@@ -7590,12 +7590,105 @@ static void prune_iter_pins(IronLIR_Module *module) {
     if (summaries) iron_lir_func_summaries_free(summaries);
 }
 
+/* ── Var parameter generations ────────────────────────────────────────────
+ * A call hands the callee the generation of each place it passes to a
+ * `var` parameter (iron_stk.var_gens). The callee reads it only where it
+ * makes a pointer from that parameter: an address taken of (a field or
+ * inline element of) it, a pointer-receiver method that needs its
+ * receiver's generation called on it, or the parameter passed on to a
+ * `var` parameter whose callee reads it. A parameter none of these reach
+ * needs no generation, and a call whose callee needs none for an argument
+ * hands none over; the caller's block then needs no runtime scope for that
+ * argument. Computed to the least fixpoint, like the escape summaries. */
+
+/* The var parameter (its reference slot) place `v` is in, or INVALID. Follows
+ * every projection emit_place_gen follows, and more. */
+static IronLIR_ValueId var_param_root(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
+    for (; depth < 32; depth++) {
+        if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table)) break;
+        IronLIR_Instr *d = fn->value_table[v];
+        if (!d) break;
+        switch ((int)d->kind) {
+        case IRON_LIR_ALLOCA:
+            return d->alloca.reference_param ? v : IRON_LIR_VALUE_INVALID;
+        case IRON_LIR_LOAD:      v = d->load.ptr; break;
+        case IRON_LIR_GET_FIELD: v = d->field.object; break;
+        case IRON_LIR_GET_INDEX: v = d->index.array; break;
+        case IRON_LIR_CAST:      v = d->cast.value; break;
+        default:                 return IRON_LIR_VALUE_INVALID;
+        }
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+/* The callee whose var parameters a call's summary may describe: a known
+ * function of the module with a body. NULL for an indirect, interface or
+ * external callee, which may read any generation. */
+static IronLIR_Func *var_gen_callee(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in) {
+    IronLIR_Func *cf = esc_callee(module, fn, in);
+    if (!cf || cf->is_extern || cf->block_count == 0 || !cf->name) return NULL;
+    return cf;
+}
+
+/* Marks the var parameter of fn that place v is in as needing its
+ * generation; true when that changed the summary. */
+static bool var_gen_mark(IronLIR_Func *fn, bool *need, IronLIR_ValueId v) {
+    IronLIR_ValueId r = var_param_root(fn, v, 0);
+    if (r == IRON_LIR_VALUE_INVALID) return false;
+    int k = (int)fn->value_table[r]->alloca.reference_param - 1;
+    if (k < 0 || k >= fn->param_count || need[k]) return false;
+    need[k] = true;
+    return true;
+}
+
+static EscSummary *var_gen_summaries(IronLIR_Module *module) {
+    EscSummary *sums = NULL;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0 || !fn->name) continue;
+        bool *v = (bool *)calloc((size_t)(fn->param_count > 0 ? fn->param_count : 1), sizeof(bool));
+        if (!v) iron_oom_abort("lir_optimize.c:var_gen_summaries");
+        shput(sums, (char *)fn->name, v);
+    }
+    for (bool changed = true; changed; ) {
+        changed = false;
+        for (int fi = 0; fi < module->func_count; fi++) {
+            IronLIR_Func *fn = module->funcs[fi];
+            if (fn->is_extern || fn->block_count == 0 || !fn->name || !fn->param_is_var) continue;
+            bool *need = shget(sums, (char *)fn->name);
+            for (int bi = 0; bi < fn->block_count; bi++) {
+                IronLIR_Block *blk = fn->blocks[bi];
+                for (int ii = 0; ii < blk->instr_count; ii++) {
+                    IronLIR_Instr *in = blk->instrs[ii];
+                    if (in->kind == IRON_LIR_ADDR_OF) {
+                        changed |= var_gen_mark(fn, need, in->addr_of.target);
+                        continue;
+                    }
+                    if (in->kind != IRON_LIR_CALL) continue;
+                    if (in->call.pass_self_gen && in->call.arg_count > 0)
+                        changed |= var_gen_mark(fn, need, in->call.args[0]);
+                    if (!in->call.var_scopes) continue;
+                    IronLIR_Func *cf = var_gen_callee(module, fn, in);
+                    bool *cneed = cf ? shget(sums, (char *)cf->name) : NULL;
+                    for (int ai = 0; ai < in->call.arg_count; ai++) {
+                        if (in->call.var_scopes[ai] < 0) continue;
+                        if (cneed && ai < cf->param_count && ai < 64 && !cneed[ai]) continue;
+                        changed |= var_gen_mark(fn, need, in->call.args[ai]);
+                    }
+                }
+            }
+        }
+    }
+    return sums;
+}
+
 void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
     if (!module) return;
     prune_iter_pins(module);
     mark_self_gen(module);
     mark_pinned_receivers(module);
     EscSummary *esc_sums = esc_param_summaries(module);
+    EscSummary *var_sums = var_gen_summaries(module);
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -7607,10 +7700,17 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
                 IronLIR_Instr *in = blk->instrs[ii];
                 if (in->kind == IRON_LIR_SCOPE_ENTER) any_scope = true;
                 if (in->kind == IRON_LIR_CALL && in->call.var_scopes) {
+                    IronLIR_Func *cf = var_gen_callee(module, fn, in);
+                    bool *cneed = cf ? shget(var_sums, (char *)cf->name) : NULL;
+                    in->call.var_nogen_mask = 0;
                     for (int i = 0; i < in->call.arg_count; i++) {
                         if (in->call.var_scopes[i] < 0) continue;
                         int sid = scope_of_place(fn, in->call.args[i]);
                         in->call.var_scopes[i] = sid;
+                        if (cneed && i < cf->param_count && i < 64 && !cneed[i]) {
+                            in->call.var_nogen_mask |= 1ULL << i;
+                            continue;
+                        }
                         fn->has_addr_of = true;
                         if (sid > 0) hmput(used, sid, true);
                         else any_addr = true;
@@ -7659,6 +7759,7 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
         hmfree(used);
     }
     esc_summaries_free(esc_sums);
+    esc_summaries_free(var_sums);
 }
 
 bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,

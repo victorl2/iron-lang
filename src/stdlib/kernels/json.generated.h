@@ -8392,11 +8392,7 @@ if_merge_331_b11:;
 #undef _v6
 
 __attribute__((always_inline)) int64_t Iron_json_record_decimal(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, int64_t *_v4, bool *_v5, bool *_v6) {
-    uint64_t _iron_stack_saved = iron_stack_enter();
-    uint64_t _iron_sg0 = iron_stack_gen;
-    (void)_iron_sg0;
     const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
-    uint64_t _iron_ss4 = 0, _iron_sg4 = 0; (void)_iron_sg4;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 542
@@ -8524,7 +8520,6 @@ if_merge_335_b5:;
 return_exit_336_b6:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 491
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v19);
 drop_cleanup_337_b7:;
     goto return_exit_336_b6;
@@ -8539,9 +8534,7 @@ if_merge_339_b9:;
     _v36 = ((uint64_t)0LL);
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 496
-    const uint64_t _vgen40[3] = {[2] = _iron_sg0, }; iron_stk.var_gens = _vgen40;
     int64_t _v40 = Iron_json_record_digits(_v1, _v25, &_v36);
-    iron_stk.var_gens = NULL;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 497
     bool _v42 = _v40 == ((int64_t)0LL);
@@ -8550,7 +8543,6 @@ if_merge_339_b9:;
 return_exit_340_b10:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 494
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v33);
 drop_cleanup_341_b11:;
     goto return_exit_340_b10;
@@ -8592,12 +8584,10 @@ if_merge_347_b17:;
 return_exit_348_b18:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 497
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v53);
 drop_cleanup_349_b19:;
     goto return_exit_348_b18;
 if_then_350_b20:;
-    _iron_ss4 = iron_stack_enter(); _iron_sg4 = iron_stack_gen;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 502
     if ((_v13 - _v25) < ((int64_t)18LL)) goto if_then_352_b22; else goto if_merge_353_b23;
@@ -8625,9 +8615,7 @@ if_merge_353_b23:;
     _v75 = ((uint64_t)0LL);
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 505
-    const uint64_t _vgen79[3] = {[2] = _iron_sg4, }; iron_stk.var_gens = _vgen79;
     int64_t _v79 = Iron_json_record_digits(_v1, _v74, &_v75);
-    iron_stk.var_gens = NULL;
     _v58 = _v79;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 506
@@ -8637,12 +8625,10 @@ if_merge_353_b23:;
 return_exit_354_b24:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 502
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v69);
 drop_cleanup_355_b25:;
     goto drop_cleanup_356_b26;
 drop_cleanup_356_b26:;
-    iron_stack_leave(_iron_ss4);
     goto return_exit_354_b24;
 or_rhs_357_b27:;
 #undef IRON_SITE
@@ -8674,12 +8660,10 @@ if_merge_360_b30:;
 return_exit_361_b31:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 506
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v89);
 drop_cleanup_362_b32:;
     goto drop_cleanup_363_b33;
 drop_cleanup_363_b33:;
-    iron_stack_leave(_iron_ss4);
     goto return_exit_361_b31;
 if_then_364_b34:;
     _v274 = _v79;
@@ -8751,7 +8735,6 @@ if_merge_374_b44:;
 return_exit_375_b45:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 513
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v122);
 drop_cleanup_376_b46:;
     goto drop_cleanup_377_b47;
@@ -8760,7 +8743,6 @@ drop_cleanup_377_b47:;
 drop_cleanup_378_b48:;
     goto drop_cleanup_379_b49;
 drop_cleanup_379_b49:;
-    iron_stack_leave(_iron_ss4);
     goto return_exit_375_b45;
 if_then_380_b50:;
 #undef IRON_SITE
@@ -8768,20 +8750,17 @@ if_then_380_b50:;
     int8_t _v140 = (int64_t)0LL;
     goto drop_cleanup_383_b53;
 if_merge_381_b51:;
+    _v270 = _v256;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 501
-    iron_stack_leave(_iron_ss4);
-    _v270 = _v256;
     goto if_merge_351_b21;
 return_exit_382_b52:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 519
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v140);
 drop_cleanup_383_b53:;
     goto drop_cleanup_384_b54;
 drop_cleanup_384_b54:;
-    iron_stack_leave(_iron_ss4);
     goto return_exit_382_b52;
 if_then_385_b55:;
 #undef IRON_SITE
@@ -8820,7 +8799,6 @@ if_merge_388_b58:;
 return_exit_389_b59:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 525
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v158);
 drop_cleanup_390_b60:;
     goto drop_cleanup_391_b61;
@@ -8905,7 +8883,6 @@ if_merge_404_b74:;
 return_exit_405_b75:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 533
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v190);
 drop_cleanup_406_b76:;
     goto drop_cleanup_407_b77;
@@ -8930,7 +8907,6 @@ if_merge_412_b82:;
 return_exit_413_b83:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 537
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v209);
 drop_cleanup_414_b84:;
     goto drop_cleanup_415_b85;
@@ -9009,12 +8985,10 @@ if_merge_432_b102:;
     _v10 = _v143;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 546
-    iron_stack_leave(_iron_stack_saved);
     return _v25;
 return_exit_433_b103:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 543
-    iron_stack_leave(_iron_stack_saved);
     return ((int64_t)_v246);
 drop_cleanup_434_b104:;
     goto return_exit_433_b103;

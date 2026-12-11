@@ -1,0 +1,46 @@
+-- @expect-panic: dangling stack pointer to frame
+-- A var parameter passed on to a callee that keeps a pointer to it: the
+-- pointer still names the caller's block, which has ended when it is read.
+-- Calls hand generations only to callees that may need them, so this must
+-- follow the parameter through the forwarding function.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+func keep(var x: P, var hub: Hub) {
+    x.hp += 100
+    hub.p = x
+}
+
+func pass_on(var x: P, var hub: Hub) {
+    keep(x, hub)
+}
+
+func clobber() -> Int {
+    val y = P(9)
+    val z = P(10)
+    return y.hp + z.hp
+}
+
+func main() {
+    var hub = Hub()
+    for i in range(3) {
+        var p = P(i)
+        pass_on(p, hub)
+    }
+    println("{clobber()}")
+    val q = hub.p
+    if q != null {
+        println("{q.hp}")
+    }
+}

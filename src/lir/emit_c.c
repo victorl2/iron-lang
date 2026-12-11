@@ -2047,6 +2047,17 @@ static IronLIR_ValueId emit_place_holder(IronLIR_Func *fn, IronLIR_ValueId v, in
 
 static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                            IronLIR_ValueId vid, int depth);
+/* Whether a call hands generations to its callee's var parameters: some
+ * var argument whose callee may read it (var_nogen_mask). A call that hands
+ * none leaves iron_stk.var_gens NULL, which every callee prologue clears. */
+static bool emit_call_hands_var_gens(const IronLIR_Instr *instr) {
+    if (!instr->call.var_scopes) return false;
+    for (int i = 0; i < instr->call.arg_count; i++) {
+        if (instr->call.var_scopes[i] < 0) continue;
+        if (i >= 64 || !((instr->call.var_nogen_mask >> i) & 1)) return true;
+    }
+    return false;
+}
 /* The scope stamped on the ADDR_OF being emitted (addr_of.scope_id). */
 static int g_addr_scope;
 
@@ -7522,11 +7533,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
             iron_strbuf_appendf(sb, "); iron_rc_retain(_rcpin%u);\n", (unsigned)instr->id);
         }
-        if (instr->call.var_scopes) {
+        if (emit_call_hands_var_gens(instr)) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "const uint64_t _vgen%u[%d] = {", (unsigned)instr->id, instr->call.arg_count);
             for (int i = 0; i < instr->call.arg_count; i++) {
                 if (instr->call.var_scopes[i] < 0) continue;
+                if (i < 64 && (instr->call.var_nogen_mask >> i) & 1) continue;
                 g_addr_scope = instr->call.var_scopes[i];
                 iron_strbuf_appendf(sb, "[%d] = ", i);
                 if (lpinned[i]) iron_strbuf_appendf(sb, "_lpg%u_%d", (unsigned)instr->id, i);
@@ -8180,7 +8192,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_appendf(sb, ")");
         emit_debug_list_check(sb, &dbg_list, instr->call.arg_count);
         iron_strbuf_appendf(sb, ";\n");
-        if (instr->call.var_scopes) iron_strbuf_appendf(sb, "    iron_stk.var_gens = NULL;\n");
+        if (emit_call_hands_var_gens(instr)) iron_strbuf_appendf(sb, "    iron_stk.var_gens = NULL;\n");
         if (c_optional_ptr) {
             unsigned id = (unsigned)instr->id;
             const char *type = emit_type_to_c(instr->type, ctx);
