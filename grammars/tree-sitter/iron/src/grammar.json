@@ -2907,6 +2907,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "function_list_type"
+        },
+        {
+          "type": "SYMBOL",
           "name": "unary_expression"
         },
         {
@@ -3909,6 +3913,23 @@
               "type": "BLANK"
             }
           ]
+        },
+        {
+          "type": "STRING",
+          "value": "]"
+        }
+      ]
+    },
+    "function_list_type": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "["
+        },
+        {
+          "type": "SYMBOL",
+          "name": "function_type"
         },
         {
           "type": "STRING",
@@ -5680,6 +5701,10 @@
     [
       "parameter_list",
       "function_type"
+    ],
+    [
+      "function_list_type",
+      "_type"
     ]
   ],
   "precedences": [],

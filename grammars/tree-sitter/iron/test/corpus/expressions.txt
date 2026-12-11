@@ -179,6 +179,29 @@ func main() { val fs: [func() -> Int] = [func() -> Int { return 1 }] }
                 value: (integer_literal)))))))))
 
 ==========
+empty list of functions constructed from its type
+==========
+
+func main() { val k = [func(Int) -> Int]() }
+
+---
+
+(source_file
+  (func_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (val_declaration
+        binding: (identifier)
+        value: (call_expression
+          function: (function_list_type
+            (function_type
+              (type_identifier
+                (identifier))
+              (type_identifier
+                (identifier)))))))))
+
+==========
 heap prefix expression
 ==========
 
