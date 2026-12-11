@@ -1254,7 +1254,7 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
             esc);
     }
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static %s Iron_MutexGuard_%s_lock(Iron_Mutex **m) {\n"
+        "static %s Iron_MutexGuard_%s_lock(Iron_Mutex *const *m) {\n"
         "    %s guard; guard.owner = *m; Iron_mutex_retain(*m);\n"
         "    guard.valptr = (%s *)Iron_mutex_lock(*m);\n"
         "    return guard;\n"

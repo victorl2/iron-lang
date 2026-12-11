@@ -434,7 +434,7 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type);
 /* Phase 33 STDLIB-07 (Plan 33-05): synthesize the per-T Mutex glue.
  *   - Iron_Mutex_<T>_new(T v)            -> Iron_Mutex* (Iron_mutex_create)
  *   - typedef struct { Iron_Mutex *owner; T *valptr; } Iron_MutexGuard_<T>;
- *   - Iron_MutexGuard_<T>_lock(Iron_Mutex *m)  -> guard (Iron_mutex_lock)
+ *   - Iron_MutexGuard_<T>_lock(Iron_Mutex *const *m) -> guard (Iron_mutex_lock)
  *   - Iron_MutexGuard_<T>_get(guard*)    -> T   (*valptr)
  *   - Iron_MutexGuard_<T>_set(guard*, T) -> void (*valptr = v)
  *   - Iron_Mutex_<T>_destroy(Iron_Mutex**) / Iron_MutexGuard_<T>_unlock(guard*)

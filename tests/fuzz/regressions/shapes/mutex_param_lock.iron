@@ -1,0 +1,37 @@
+// #1321, #1307: locking a Mutex parameter, and a Mutex parameter a task
+// captures, passed the parameter's const slot to the lock helper (a C
+// warning).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+func bump(m: Mutex[Int]) {
+    val g = m.lock()
+    g.set(g.get() + 1)
+}
+
+func through_param(m: Mutex[shared Cell]) {
+    val t = spawn("param") {
+        val g = m.lock()
+        g.get().v += 1
+        return 0
+    }
+    if true {
+        val g2 = m.lock()
+        g2.get().v += 1
+    }
+    await t
+}
+
+func main() {
+    val m = Mutex(0)
+    bump(m)
+    bump(m)
+    println("{m.lock().get()}")
+    val c = Mutex(shared Cell(0))
+    through_param(c)
+    println("{c.lock().get().v}")
+}
