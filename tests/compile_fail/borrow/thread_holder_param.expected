@@ -1,0 +1,1 @@
+error[E0379]: task `w` reaches a `shared Cell` through a field, so the checker cannot tell it from the `Cell` used here while the task may run

@@ -1,0 +1,28 @@
+-- B7: the handle received on the channel is `cell` again (#1268).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val ch = Channel[shared Cell](1)
+    ch.send(cell)
+    val t = spawn("w") {
+        cell.v = 1
+        return 0
+    }
+    val h = ch.recv()
+    println("{h.v}")
+    await t
+}

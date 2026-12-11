@@ -1,0 +1,26 @@
+-- B7: the task only reads the object through a field, but the code that
+-- started it writes it while the task may run (#1268).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val b = shared Holder(cell)
+    val t = spawn("w") {
+        return b.c.v
+    }
+    cell.v = 5
+    println("{await t}")
+}

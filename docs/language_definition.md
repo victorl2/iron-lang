@@ -4250,6 +4250,29 @@ stores to a field or implementations of an interface requires a written
   reassignments. A write through a handle in the task conflicts with an
   access through another local that still holds that object. Assigning the
   local a different object before the access ends that alias.
+- **Objects reached another way.** The checker knows which object a
+  local strong handle holds, and follows copies of it by name. An object
+  reached any other way has no identity it can follow: through a field
+  (`b.c`), a list element (`l[0]`), a part of a tuple taken apart, a
+  handle made from a `weak` one (`w.shared()`), a handle received on a
+  channel, a parameter, or a binding initialized from one of these. When
+  the task reaches a `shared T` that way, any access to an object of type
+  `T` by the code that started it, while the task may run, may be the
+  same object; and when that code reaches a `T` that way, so may any `T`
+  the task uses. Either is `E0379` when one of the two writes (an
+  assignment to a field, or a method call, which may write `self`). A
+  local that holds a new object (`shared T(...)`, a constructor or a call
+  as above, or a copy of such a local), never copied, stored, passed on to
+  be kept or captured, cannot be the object the task reaches through a
+  field, and is let through. Neither side counts an object the task keeps
+  to itself (a capture or a `val` of the task holding a new object that
+  is only reached through, or that the task hands over on a channel), or
+  one taken from a lock with `guard.get()`. The message says which way the object was
+  reached; `await` the task first, share the object as `Mutex[T]`, or give
+  the task a copy of what it needs. Three correct shapes are rejected:
+  the task writes `b.c.v` while the code around it writes an unrelated
+  `T` that comes from a parameter, a list element or a field of another
+  object, since the checker cannot show the two are different objects.
 - **Tasks a task leaves running.** `await t` orders what `t` did, and
   starting another task is one of those things, but what that task does
   is not. An `await` ends the window of a task only when the task's body,
@@ -4860,14 +4883,6 @@ body. It is not a proof about the program, for these reasons:
     shutdown and the lifetime of each sound, stream and callback environment.
     Text formatting and conversion, path queries, file digests and the data,
     image, wave and mesh code exporters use per-call storage.
-  - In the thread rule, a second holder of the object a task uses whose
-    handle identity is unknown: the checker follows direct local strong
-    handles and copies of them by name, not an object reached through a
-    field of another object (`holder.c.v` in the task, `cell.v` outside),
-    an element of a list (`list[0].v`), a part of a tuple taken apart in
-    the task, a strong handle made from a `weak` one (`w.shared()`), or a
-    handle received on a channel. A race through one of these is not
-    reported.
   - In the thread rule, an atomic that orders accesses in any other shape
     than the publication of 6.9.8: a flag stored with a value that changes
     from turn to turn (`flag.set(i + 1)`), a flag reused by several tasks,

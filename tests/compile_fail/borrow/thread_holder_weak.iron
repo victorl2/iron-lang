@@ -1,0 +1,30 @@
+-- B7: the task upgrades a weak handle and writes through the strong one
+-- (#1268).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val weak_cell = cell.weak()
+    val t = spawn("w") {
+        val s = weak_cell.shared()
+        if s != null {
+            s.v = 1
+        }
+        return 0
+    }
+    println("{cell.v}")
+    await t
+}
