@@ -1,0 +1,34 @@
+// A function that takes a task out of a list parameter after other
+// statements, or binds the taken task and returns it later, still moves the
+// caller's element at the call.
+func start(n: Int) -> Task[Int] {
+    val h = spawn("worker") { return n }
+    return h.take()
+}
+func get(var jobs: [Task[Int]], index: Int) -> Task[Int] {
+    println("taking {index}")
+    return jobs[index].take()
+}
+func get_bound(var jobs: [Task[Int]]) -> Task[Int] {
+    val t = jobs[1].take()
+    println("took one")
+    return t.take()
+}
+//iron:borrow
+func logged() {
+    var jobs = [start(2), start(3)]
+    val a = await get(jobs, 0)
+    val b = await jobs[0]
+    println("{a} {b}")
+}
+//iron:borrow
+func bound() {
+    var jobs = [start(2), start(3)]
+    val a = await get_bound(jobs)
+    val b = await jobs[1]
+    println("{a} {b}")
+}
+func main() {
+    logged()
+    bound()
+}
