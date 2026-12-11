@@ -1,0 +1,110 @@
+// switches_gpu.iron -- the switches on a CUDA device (#1449), run by
+// run_ml_tests.sh --gpu with CUBLAS_WORKSPACE_CONFIG unset.
+//
+//   switches_gpu early   the cuBLAS setting before any CUDA work takes; the
+//                        same value again is accepted after it, another
+//                        is an error; a CUDA generator gives the same
+//                        numbers from the same seed; autocast on cuda:0
+//   switches_gpu late    CUDA work first: the cuBLAS setting is an error,
+//                        and enable_full_determinism applies the rest and
+//                        names what it could not
+import ml
+import os
+
+func ok(r: MlResult[Tensor]) -> Tensor {
+    match r {
+        MlResult.Ok(t) -> return t
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return ok(r)
+}
+
+func status(label: String, e: MlError?) {
+    if e == null {
+        println("{label}: ok")
+    } else {
+        println("{label}: {e.kind} {e.message}")
+    }
+}
+
+func cuda_work() {
+    val x = ok(Ml.from_floats([1.0, 2.0], [2], MlDevice.cuda(0)))
+    val y = ok(x.mul_tensor(x))
+    println("cuda work done: {y.device().to_string()}, started {Ml.cuda_work_started()}")
+}
+
+func gen(seed: Int) -> MlGenerator {
+    match MlGenerator.new(MlDevice.cuda(0), seed) {
+        MlResult.Ok(g) -> return g
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return gen(seed)
+}
+
+func generators() {
+    val opts = MlTensorOptions.of(MlDtype.Float32, MlDevice.cuda(0))
+    val a = ok(Ml.randn_generator_with([1000], gen(7), opts))
+    val b = ok(Ml.randn_generator_with([1000], gen(7), opts))
+    val c = ok(Ml.randn_generator_with([1000], gen(8), opts))
+    println("cuda generator on {a.device().to_string()}")
+    match a.equal(b) {
+        MlResult.Ok(same) -> println("cuda generator, same seed, same numbers: {same}")
+        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+    }
+    match a.equal(c) {
+        MlResult.Ok(same) -> println("cuda generator, another seed, same numbers: {same}")
+        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+    }
+    // The default CUDA generator follows Ml.manual_seed.
+    Ml.manual_seed(11)
+    val d = ok(Ml.randn_with([1000], opts))
+    Ml.manual_seed(11)
+    val e = ok(Ml.randn_with([1000], opts))
+    match d.equal(e) {
+        MlResult.Ok(same) -> println("manual_seed on cuda, same numbers: {same}")
+        MlResult.Err(err) -> println("FAIL {err.to_string()}")
+    }
+}
+
+func autocast() {
+    val dev = MlDevice.cuda(0)
+    val a = ok(Ml.randn_with([8, 8], MlTensorOptions.of(MlDtype.Float32, dev)))
+    match MlAutocastGuard.new(dev, MlDtype.Float16) {
+        MlResult.Ok(g) -> {
+            println("autocast on cuda:0: matmul {ok(a.matmul(a)).dtype_name()}, cpu autocast {Ml.is_autocast_enabled(MlDevice.cpu())}")
+        }
+        MlResult.Err(e) -> println("FAIL {e.to_string()}")
+    }
+    println("after the region: matmul {ok(a.matmul(a)).dtype_name()}, autocast {Ml.is_autocast_enabled(dev)}")
+}
+
+func main(args: [String]) {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    val mode = args.len() > 0 and args[0] == "late"
+    println("cuda work started at the start: {Ml.cuda_work_started()}")
+    if not mode {
+        status("cublas before cuda work", Ml.set_cublas_workspace_config(":4096:8"))
+        cuda_work()
+        status("same cublas value after", Ml.set_cublas_workspace_config(":4096:8"))
+        status("other cublas value after", Ml.set_cublas_workspace_config(":16:8"))
+        status("full determinism", Ml.enable_full_determinism(5))
+        generators()
+        autocast()
+    } else {
+        cuda_work()
+        status("cublas after cuda work", Ml.set_cublas_workspace_config(":4096:8"))
+        status("full determinism after cuda work", Ml.enable_full_determinism(5))
+        println("applied anyway: deterministic {Ml.are_deterministic_algorithms_enabled()} cudnn deterministic {Ml.cudnn_deterministic()} benchmark {Ml.cudnn_benchmark()} matmul tf32 {Ml.cuda_matmul_allow_tf32()} cudnn tf32 {Ml.cudnn_allow_tf32()}")
+    }
+    println("cudnn available {Ml.cudnn_is_available()}")
+    println("live tensors: {Ml.live_tensors()}")
+}

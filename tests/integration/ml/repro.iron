@@ -1,0 +1,328 @@
+// repro.iron -- reproducible training and inference (#1449), run by
+// run_ml_tests.sh on the CPU and, with --gpu, on cuda:0.
+//
+//   repro train DIR DEVICE THREADS   Ml.enable_full_determinism, then 20
+//                                    Adam steps of a small sequence model
+//                                    (embedding, conv1d, batch norm, LSTM,
+//                                    scaled dot-product attention, dropout,
+//                                    linear) fed by a loader with 2 workers
+//                                    and a random sampler; a checkpoint
+//                                    after step 10 and after step 20
+//   repro resume DIR DEVICE THREADS  steps 11-20 again from the step-10
+//                                    checkpoint, in a fresh process
+//   repro infer DIR DEVICE THREADS   the step-20 model in a fresh process,
+//                                    in eval mode under no-grad, on fixed
+//                                    inputs
+//
+//   repro compare CPUDIR CUDADIR     the CPU-trained model's predictions on
+//                                    the CPU and on cuda:0 (one forward
+//                                    pass), and the CPU- and GPU-trained
+//                                    models' (20 steps apart): the largest
+//                                    difference and the largest value
+//
+// DEVICE is cpu or cuda; THREADS the intra-op thread count, 0 for
+// LibTorch's default. Each line carries a hash of the exact bits (the
+// loss, every parameter and buffer, the predictions), so two runs agree
+// line for line only when they agree bit for bit. Dropout and the
+// sampler's shuffle draw from the default generator, reseeded at each
+// epoch and step, so a restart needs no generator state.
+import io
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+// A forward pass is readonly, so it cannot print: a failure asserts.
+func ok[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> assert(false, e.to_string())
+    }
+    return ok(r)
+}
+
+// Two polynomial hashes (mod 1000000007 and 998244353) of a tensor's
+// values' bits, in order, after its sizes.
+object Bits {
+    var a: Int
+    var b: Int
+
+    init(a: Int, b: Int) {
+        self.a = a
+        self.b = b
+    }
+
+    static func new() -> Bits {
+        return Bits(17, 31)
+    }
+
+    func add(v: Int) {
+        var x = v % 1000000007
+        if x < 0 {
+            x += 1000000007
+        }
+        var y = v % 998244353
+        if y < 0 {
+            y += 998244353
+        }
+        self.a = (self.a * 1000003 + x) % 1000000007
+        self.b = (self.b * 1000033 + y) % 998244353
+    }
+
+    func tensor(t: Tensor) {
+        for s in t.sizes() {
+            self.add(s)
+        }
+        val host = must(must(must(t.to(MlDevice.cpu())).to_dtype(MlDtype.Float64)).contiguous())
+        match host.to_floats() {
+            MlResult.Ok(vs) -> {
+                for v in vs {
+                    val b = v.to_bits()
+                    self.add(Int(b / UInt64(4294967296)))
+                    self.add(Int(b % UInt64(4294967296)))
+                }
+            }
+            MlResult.Err(e) -> {
+                println("FAIL {e.to_string()}")
+                OS.exit(1)
+            }
+        }
+    }
+
+    func text() -> String {
+        return "{self.a}:{self.b}"
+    }
+}
+
+func hash_of(ts: [Tensor]) -> String {
+    var h = Bits.new()
+    for t in ts {
+        h.tensor(t)
+    }
+    return h.text()
+}
+
+object Model impl MlLayer {
+    val core: MlModule
+    val emb: MlEmbedding
+    val conv: MlConv1d
+    val bn: MlBatchNorm1d
+    val lstm: MlLSTM
+    val dropout: MlDropout
+    val head: MlLinear
+
+    static func new() -> Model {
+        val core = MlModule.new("Model")
+        val emb = must(MlEmbedding.new(2, 4))
+        val conv = must(MlConv1d.new_with(MlConv1dOptions(4, 8, [3], [1], [1], [1], 1, true, MlPaddingMode.Zeros)))
+        val bn = must(MlBatchNorm1d.new(8))
+        val lstm = must(MlLSTM.new_with(MlLSTMOptions(8, 16, 1, true, true, 0.0, false)))
+        val dropout = must(MlDropout.new_with(MlDropoutOptions(0.2)))
+        val head = must(MlLinear.new(20, 1))
+        expect_ok(core.register_module("emb", emb.module()))
+        expect_ok(core.register_module("conv", conv.module()))
+        expect_ok(core.register_module("bn", bn.module()))
+        expect_ok(core.register_module("lstm", lstm.module()))
+        expect_ok(core.register_module("drop", dropout.module()))
+        expect_ok(core.register_module("head", head.module()))
+        return Model(core, emb, conv, bn, lstm, dropout, head)
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    // x: [B, 12, 4]. The symbol of a row is whether its first value is
+    // positive.
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        val first = ok(ok(x.select_int(1, 0)).select_int(1, 0))
+        val symbol = ok(ok(first.gt_scalar(MlScalar.float(0.0))).to_dtype(MlDtype.Int64))
+        val e = ok(self.emb.forward(symbol))
+        val c = ok(self.conv.forward(ok(x.permute([0, 2, 1]))))
+        val n = ok(self.bn.forward(c))
+        val seq = ok(self.lstm.forward(ok(n.permute([0, 2, 1]))))
+        val att = ok(Ml.scaled_dot_product_attention(seq.output, seq.output, seq.output))
+        val pooled = ok(att.mean_dim([1]))
+        val d: Tensor = ok(self.dropout.forward(pooled))
+        return self.head.forward(ok(Ml.cat_with([d, e], MlCatOpOptions(1))))
+    }
+}
+
+func device_of(name: String) -> MlDevice {
+    if name == "cuda" {
+        return MlDevice.cuda(0)
+    }
+    return MlDevice.cpu()
+}
+
+func state(m: Model) -> [Tensor] {
+    var ts: [Tensor] = []
+    for p in m.module().named_parameters() {
+        ts.push(p.tensor)
+    }
+    for b in m.module().named_buffers() {
+        ts.push(b.tensor)
+    }
+    return ts
+}
+
+func dataset() -> MlTensorDataset {
+    Ml.manual_seed(1449)
+    val x = must(Ml.randn_with([40, 12, 4], MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())))
+    val y = must(Ml.randn_with([40, 1], MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())))
+    return MlTensorDataset(x, y)
+}
+
+func fixed_inputs(device: MlDevice, rows: Int) -> Tensor {
+    Ml.manual_seed(77)
+    val x = must(Ml.randn_with([rows, 12, 4], MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())))
+    return must(x.to(device))
+}
+
+func infer(m: Model, device: MlDevice, rows: Int) -> String {
+    expect_ok(m.eval())
+    val g = MlNoGradGuard.new()
+    val out = must(m.forward(fixed_inputs(device, rows)))
+    expect_ok(m.train())
+    return hash_of([out])
+}
+
+// Epochs first..3 of 5 steps each; a checkpoint after epochs 1 and 3.
+func train(m: Model, opt: MlOptimizer, device: MlDevice, dir: String, first: Int) {
+    var loader = MlDataLoader.new(dataset(), must(MlSampler.random(40)), MlDataLoaderOptions(8, 2, null, true, false))
+    for i in range(4 - first) {
+        val epoch = first + i
+        Ml.manual_seed(1000 + epoch)
+        loader.reset()
+        var k = 0
+        while true {
+            val b = loader.next()
+            if b == null {
+                break
+            }
+            var examples: [MlExample] = []
+            match b {
+                MlResult.Ok(es) -> examples = es.copy()
+                MlResult.Err(e) -> {
+                    println("FAIL {e.to_string()}")
+                    OS.exit(1)
+                }
+            }
+            val step = epoch * 5 + k + 1
+            Ml.manual_seed(2000 + step)
+            val batch = must(MlExample.stack(examples))
+            expect_ok(opt.zero_grad())
+            val loss = must(Ml.mse_loss(must(m.forward(must(batch.data.to(device)))), must(batch.target.to(device))))
+            expect_ok(loss.backward())
+            expect_ok(opt.step())
+            println("step {step} loss {hash_of([loss])} state {hash_of(state(m))}")
+            k += 1
+        }
+        if epoch == 1 or epoch == 3 {
+            expect_ok(m.save_to(IO.join_path(dir, "repro_model_{epoch}.pt")))
+            expect_ok(opt.save_to(IO.join_path(dir, "repro_opt_{epoch}.pt")))
+        }
+    }
+}
+
+func loaded(dir: String, device: MlDevice) -> Model {
+    val m = Model.new()
+    expect_ok(m.to(device))
+    expect_ok(m.module().load(must(MlInputArchive.load_from_to(IO.join_path(dir, "repro_model_3.pt"), device))))
+    expect_ok(m.eval())
+    return m
+}
+
+func predictions(m: Model, device: MlDevice) -> Tensor {
+    val g = MlNoGradGuard.new()
+    return must(must(m.forward(fixed_inputs(device, 4096))).to(MlDevice.cpu()))
+}
+
+func largest(t: Tensor) -> Float {
+    match must(must(t.abs()).max()).to_floats() {
+        MlResult.Ok(vs) -> return vs[0]
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return 0.0
+}
+
+func compare(cpu_dir: String, cuda_dir: String) {
+    val cpu = MlDevice.cpu()
+    val gpu = MlDevice.cuda(0)
+    val on_cpu = predictions(loaded(cpu_dir, cpu), cpu)
+    val on_gpu = predictions(loaded(cpu_dir, gpu), gpu)
+    val trained_gpu = predictions(loaded(cuda_dir, cpu), cpu)
+    println("forward, cpu model on cpu and cuda:0: max difference {largest(must(on_cpu.sub_tensor(on_gpu)))}, max value {largest(on_cpu)}")
+    println("20 steps on cpu and on cuda:0: max difference {largest(must(on_cpu.sub_tensor(trained_gpu)))}, max value {largest(on_cpu)}")
+}
+
+func main(args: [String]) {
+    if args.len() == 3 and args[0] == "compare" {
+        if not Ml.cuda_is_available() {
+            println("SKIP: no CUDA device")
+            return
+        }
+        expect_ok(Ml.enable_full_determinism(1449))
+        compare(args[1], args[2])
+        println("live tensors: {Ml.live_tensors()}")
+        return
+    }
+    if args.len() < 4 {
+        println("usage: repro train|resume|infer DIR cpu|cuda THREADS")
+        OS.exit(2)
+    }
+    val mode = args[0]
+    val dir = args[1]
+    val device = device_of(args[2])
+    val threads = args[3].to_int()
+    if args[2] == "cuda" and not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    expect_ok(Ml.enable_full_determinism(1449))
+    if threads > 0 {
+        expect_ok(Ml.set_num_threads(threads))
+    }
+    var cublas = "unset"
+    val config = Ml.cublas_workspace_config()
+    if config != null {
+        cublas = config
+    }
+    println("deterministic {Ml.are_deterministic_algorithms_enabled()} cudnn deterministic {Ml.cudnn_deterministic()} benchmark {Ml.cudnn_benchmark()} tf32 {Ml.cuda_matmul_allow_tf32()} {Ml.cudnn_allow_tf32()} cublas {cublas}")
+
+    val m = Model.new()
+    expect_ok(m.to(device))
+    val opt = must(MlOptimizer.adam(m.parameters(), MlAdamOptions.defaults()))
+    if mode == "train" {
+        train(m, opt, device, dir, 0)
+        println("inference {infer(m, device, 16)} large {infer(m, device, 4096)}")
+    } elif mode == "resume" {
+        expect_ok(m.module().load(must(MlInputArchive.load_from_to(IO.join_path(dir, "repro_model_1.pt"), device))))
+        expect_ok(opt.load(must(MlInputArchive.load_from_to(IO.join_path(dir, "repro_opt_1.pt"), device))))
+        train(m, opt, device, dir, 2)
+        println("inference {infer(m, device, 16)} large {infer(m, device, 4096)}")
+    } elif mode == "infer" {
+        expect_ok(m.module().load(must(MlInputArchive.load_from_to(IO.join_path(dir, "repro_model_3.pt"), device))))
+        println("inference {infer(m, device, 16)} large {infer(m, device, 4096)}")
+    }
+    println("live tensors: {Ml.live_tensors()}")
+}

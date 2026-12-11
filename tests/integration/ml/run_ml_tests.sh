@@ -91,6 +91,52 @@ check() {
     fi
 }
 
+# same LABEL A B: files A and B are identical.
+same() {
+    if cmp -s "$2" "$3"; then
+        echo "ok $1"
+    else
+        echo "FAIL $1"
+        diff -u "$2" "$3"
+        fails=$((fails + 1))
+    fi
+}
+
+# repro_run NAME ARGS...: run the repro copy from / with ARGS; output in
+# $WORK/NAME.actual.
+repro_run() {
+    name=$1
+    shift
+    (cd / && env -u CUBLAS_WORKSPACE_CONFIG "$WORK/elsewhere/repro" "$@") \
+        >"$WORK/$name.actual" 2>"$WORK/$name.stderr"
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "FAIL repro $name: exit $rc"
+        cat "$WORK/$name.actual" "$WORK/$name.stderr"
+        fails=$((fails + 1))
+    fi
+}
+
+# repro_checks DEVICE THREADS: two training runs agree bit for bit, a
+# restart from the step-10 checkpoint repeats steps 11-20 and the
+# inference, and a fresh process gives the same inference.
+repro_checks() {
+    dev=$1
+    threads=$2
+    mkdir -p "$WORK/r1-$dev" "$WORK/r2-$dev"
+    repro_run "train1-$dev" train "$WORK/r1-$dev" "$dev" "$threads"
+    repro_run "train2-$dev" train "$WORK/r2-$dev" "$dev" "$threads"
+    same "repro $dev: two runs" "$WORK/train1-$dev.actual" "$WORK/train2-$dev.actual"
+    repro_run "resume-$dev" resume "$WORK/r1-$dev" "$dev" "$threads"
+    grep -E '^step (1[1-9]|20) |^inference' "$WORK/train1-$dev.actual" >"$WORK/tail1-$dev"
+    grep -E '^step |^inference' "$WORK/resume-$dev.actual" >"$WORK/tail2-$dev"
+    same "repro $dev: restart from step 10" "$WORK/tail1-$dev" "$WORK/tail2-$dev"
+    repro_run "infer-$dev" infer "$WORK/r1-$dev" "$dev" "$threads"
+    grep '^inference' "$WORK/train1-$dev.actual" >"$WORK/inf1-$dev"
+    grep '^inference' "$WORK/infer-$dev.actual" >"$WORK/inf2-$dev"
+    same "repro $dev: inference in a fresh process" "$WORK/inf1-$dev" "$WORK/inf2-$dev"
+}
+
 # check_panic NAME ARGS MESSAGE: the program, run with ARGS, prints its
 # .out, exits 134 and names MESSAGE on standard error.
 check_panic() {
@@ -112,6 +158,54 @@ cpu)
                 hooks hook_threads; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
+    # An archive native C++ wrote against an older package still loads.
+    if build archive_fixture "$HERE/archive_fixture.iron"; then
+        (cd / && "$WORK/elsewhere/archive_fixture" "$HERE/fixtures/archive_2_15.pt") \
+            >"$WORK/archive_fixture.actual" 2>"$WORK/archive_fixture.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "$HERE/archive_fixture.out" "$WORK/archive_fixture.actual"; then
+            echo "ok archive_fixture"
+        else
+            echo "FAIL archive_fixture: exit $rc"
+            cat "$WORK/archive_fixture.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
+    # Switches round-trip and fail where LibTorch fails.
+    build switches "$HERE/switches.iron" && check switches
+    # Reproducible training and inference (#1449).
+    if build repro "$HERE/repro.iron"; then
+        # LibTorch's default thread count: two runs, a restart and a fresh
+        # inference agree with each other.
+        repro_checks cpu 0
+        # The golden: the bits of the 20 steps and of the inference, on
+        # one thread, with the CPU kernels pinned to AVX2 (ATen's
+        # dispatch, MKL's code path and oneDNN's ISA each change the
+        # bits). repro_cpu.out is expected to change only when the
+        # LibTorch version or the bridge ABI's numeric behaviour changes,
+        # and such a change goes in the release notes. Checked on x86-64
+        # machines with AVX2; elsewhere only the checks above apply.
+        if [ "$(uname -m)" = x86_64 ] && grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
+            mkdir -p "$WORK/golden"
+            (cd / && env -u CUBLAS_WORKSPACE_CONFIG ATEN_CPU_CAPABILITY=avx2 MKL_CBWR=AVX2,STRICT \
+                ONEDNN_MAX_CPU_ISA=AVX2 "$WORK/elsewhere/repro" train "$WORK/golden" cpu 1) \
+                >"$WORK/golden.actual" 2>"$WORK/golden.stderr"
+            same "repro cpu: golden bits" "$HERE/repro_cpu.out" "$WORK/golden.actual"
+            # Inference does not depend on the thread count: the golden
+            # model in a fresh process, on 1 and on 4 threads.
+            for t in 1 4; do
+                (cd / && env -u CUBLAS_WORKSPACE_CONFIG ATEN_CPU_CAPABILITY=avx2 MKL_CBWR=AVX2,STRICT \
+                    ONEDNN_MAX_CPU_ISA=AVX2 "$WORK/elsewhere/repro" infer "$WORK/golden" cpu $t) \
+                    >"$WORK/golden-infer$t.actual" 2>"$WORK/golden.stderr"
+                grep '^inference' "$WORK/golden-infer$t.actual" >"$WORK/golden-inf$t"
+            done
+            grep '^inference' "$HERE/repro_cpu.out" >"$WORK/golden-inf"
+            same "repro cpu: inference on 1 thread" "$WORK/golden-inf" "$WORK/golden-inf1"
+            same "repro cpu: inference on 4 threads" "$WORK/golden-inf" "$WORK/golden-inf4"
+        else
+            echo "ok repro cpu: golden bits skipped (not an x86-64 machine with AVX2)"
+        fi
+    fi
     # `iron run` builds in a temporary directory and runs from there.
     if (cd "$WORK" && "$IRON" run "$HERE/acceptance.iron") >"$WORK/run.actual" 2>"$WORK/run.stderr" &&
        diff -u "$HERE/acceptance.out" "$WORK/run.actual"; then
@@ -271,6 +365,60 @@ cpu)
         if grep -q "FAIL" "$WORK/gpu_hooks.actual" || [ $rc -ne 0 ]; then
             echo "FAIL gpu_hooks: exit $rc"
             cat "$WORK/gpu_hooks.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
+    # Reproducibility on cuda:0 (#1449). The bits depend on the GPU, the
+    # driver and the toolkit, so there is no golden: two runs, a restart
+    # and a fresh inference agree, and the versions are printed.
+    echo "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | head -1)," \
+         "$(sed -n 's/^cuda /cuda runtime /p; s/^libtorch /libtorch /p' "$IRON_ML_BACKEND/manifest.txt" | tr '\n' ' ')"
+    if build repro "$HERE/repro.iron"; then
+        repro_checks cuda 0
+        # CPU against GPU: the bound docs/ml.md quotes, on the measured
+        # numbers (printed).
+        repro_checks cpu 1
+        (cd / && "$WORK/elsewhere/repro" compare "$WORK/r1-cpu" "$WORK/r1-cuda") \
+            >"$WORK/compare.actual" 2>"$WORK/compare.stderr"
+        cat "$WORK/compare.actual"
+        # Measured on an RTX 4080: 1.2e-7 for one forward pass, 7.7e-3
+        # after 20 Adam steps, against values up to 0.68.
+        if ! awk '/^forward.*max difference/ { d = $(NF-3); sub(",", "", d); if (d + 0 > 1e-5) bad = 1; n++ }
+                  /^20 steps.*max difference/ { d = $(NF-3); sub(",", "", d); if (d + 0 > 5e-2) bad = 1; n++ }
+                  END { exit (bad || n != 2) }' "$WORK/compare.actual"; then
+            echo "FAIL repro: cpu and cuda:0 differ by more than 1e-5 (forward) or 5e-2 (20 steps)"
+            cat "$WORK/compare.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
+    # The switches on the GPU, with CUBLAS_WORKSPACE_CONFIG unset: before
+    # and after the first CUDA work, the CUDA generator, autocast.
+    if build switches_gpu "$HERE/gpu/switches_gpu.iron"; then
+        for mode in early late; do
+            (cd / && env -u CUBLAS_WORKSPACE_CONFIG "$WORK/elsewhere/switches_gpu" $mode) \
+                >"$WORK/switches_gpu_$mode.actual" 2>"$WORK/switches_gpu.stderr"
+            rc=$?
+            if [ $rc -eq 0 ] && diff -u "$HERE/gpu/switches_gpu_$mode.out" "$WORK/switches_gpu_$mode.actual"; then
+                echo "ok switches_gpu $mode"
+            else
+                echo "FAIL switches_gpu $mode: exit $rc"
+                cat "$WORK/switches_gpu.stderr"
+                fails=$((fails + 1))
+            fi
+        done
+    fi
+    # Which CUDA operations raise or repeat under deterministic
+    # algorithms, the table docs/ml.md gives; each one, and every entry
+    # point that would pick cuDNN by its own switch, runs on cuda:0.
+    if build determinism "$HERE/gpu/determinism.iron"; then
+        (cd / && env -u CUBLAS_WORKSPACE_CONFIG "$WORK/elsewhere/determinism" on) \
+            >"$WORK/determinism.actual" 2>"$WORK/determinism.stderr"
+        rc=$?
+        if [ $rc -eq 0 ] && diff -u "$HERE/gpu/determinism.out" "$WORK/determinism.actual"; then
+            echo "ok determinism"
+        else
+            echo "FAIL determinism: exit $rc"
+            cat "$WORK/determinism.stderr"
             fails=$((fails + 1))
         fi
     fi

@@ -119,6 +119,14 @@ enum MlDtype {
     Other,
 }
 
+// The internal precision of Float32 matrix products
+// (upstream torch.set_float32_matmul_precision).
+enum MlMatmulPrecision {
+    Highest,
+    High,
+    Medium,
+}
+
 // Tensor layouts (upstream c10::Layout); Sparse is the COO layout.
 enum MlLayout {
     Strided,
@@ -404,6 +412,24 @@ object MlSupport {
     }
 
     // IRON_ML_DTYPE_* of iron_ml_abi.h.
+    static func matmul_precision_code(p: MlMatmulPrecision) -> Int {
+        match p {
+            MlMatmulPrecision.Highest -> return 0
+            MlMatmulPrecision.High -> return 1
+            MlMatmulPrecision.Medium -> return 2
+        }
+        return 0
+    }
+
+    // Sets switch `flag` (iron_ml_abi.h IRON_ML_FLAG_*): "" or the failure.
+    static func set_switch(flag: Int, on: Bool) -> String {
+        val (code, message) = MlNative.flag_set(flag, on)
+        if code != 0 {
+            return message
+        }
+        return ""
+    }
+
     static func dtype_code(dtype: MlDtype) -> Int {
         match dtype {
             MlDtype.Float32 -> return 0
@@ -1021,6 +1047,176 @@ object Ml {
         MlNative.manual_seed(seed)
     }
 
+    // Everything a run needs to repeat bit for bit on the same machine and
+    // device (after transformers' enable_full_determinism): seeds every
+    // generator, sets CUBLAS_WORKSPACE_CONFIG to ":4096:8" when it is unset,
+    // turns deterministic algorithms on, cuDNN deterministic on and its
+    // benchmark off, and TF32 off for cuBLAS and cuDNN. Call it first in
+    // main, before any CUDA work. Every switch is applied that can be;
+    // the error names the ones that could not. The thread counts are left
+    // as they are: see set_num_threads.
+    //iron:caps random
+    static func enable_full_determinism(seed: Int) -> MlError? {
+        MlNative.manual_seed(seed)
+        var failed: [String] = []
+        if MlNative.cublas_workspace_config() == "" {
+            val e = Ml.set_cublas_workspace_config(":4096:8")
+            if e != null {
+                failed.push(e.message)
+            }
+        }
+        val d = Ml.use_deterministic_algorithms(true, false)
+        if d != null {
+            failed.push(d.message)
+        }
+        for flag in range(4) {
+            // cuDNN deterministic on; its benchmark and both TF32 switches off.
+            val m = MlSupport.set_switch(flag, flag == 0)
+            if m != "" {
+                failed.push(m)
+            }
+        }
+        if failed.len() > 0 {
+            return MlError(MlErrorKind.InvalidArgument, "Ml.enable_full_determinism", "not applied: " + "; ".join(failed))
+        }
+        return null
+    }
+
+    // Deterministic algorithms (upstream torch.use_deterministic_algorithms):
+    // an operation without a deterministic implementation then fails (or,
+    // with warn_only, warns) instead of running. docs/ml.md lists the
+    // operations that fail on CUDA.
+    static func use_deterministic_algorithms(on: Bool, warn_only: Bool) -> MlError? {
+        val (code, message) = MlNative.set_deterministic_algorithms(on, warn_only)
+        return MlSupport.status(code, message, "Ml.use_deterministic_algorithms")
+    }
+
+    static func are_deterministic_algorithms_enabled() -> Bool {
+        return MlNative.deterministic_algorithms()
+    }
+
+    static func is_deterministic_algorithms_warn_only_enabled() -> Bool {
+        return MlNative.deterministic_algorithms_warn_only()
+    }
+
+    // cuDNN switches (upstream torch.backends.cudnn.deterministic and
+    // .benchmark): deterministic convolution algorithms, and choosing the
+    // fastest algorithm per shape at run time (default off). They matter
+    // only where cuDNN runs (cudnn_is_available).
+    static func set_cudnn_deterministic(on: Bool) {
+        MlNative.flag_set(0, on)
+    }
+
+    static func cudnn_deterministic() -> Bool {
+        return MlNative.flag(0) == 1
+    }
+
+    static func set_cudnn_benchmark(on: Bool) {
+        MlNative.flag_set(1, on)
+    }
+
+    static func cudnn_benchmark() -> Bool {
+        return MlNative.flag(1) == 1
+    }
+
+    // TF32 on Ampere and later GPUs (upstream
+    // torch.backends.cuda.matmul.allow_tf32 and torch.backends.cudnn.allow_tf32):
+    // Float32 matrix products and convolutions computed with a 10-bit
+    // mantissa. LibTorch's defaults: off for cuBLAS, on for cuDNN.
+    static func set_cuda_matmul_allow_tf32(on: Bool) {
+        MlNative.flag_set(2, on)
+    }
+
+    static func cuda_matmul_allow_tf32() -> Bool {
+        return MlNative.flag(2) == 1
+    }
+
+    static func set_cudnn_allow_tf32(on: Bool) {
+        MlNative.flag_set(3, on)
+    }
+
+    static func cudnn_allow_tf32() -> Bool {
+        return MlNative.flag(3) == 1
+    }
+
+    // The internal precision of Float32 matrix products (upstream
+    // torch.set_float32_matmul_precision): Highest (the default) keeps
+    // Float32; High and Medium allow TF32 or BFloat16 where supported.
+    static func set_float32_matmul_precision(precision: MlMatmulPrecision) -> MlError? {
+        val (code, message) = MlNative.set_float32_matmul_precision(MlSupport.matmul_precision_code(precision))
+        return MlSupport.status(code, message, "Ml.set_float32_matmul_precision")
+    }
+
+    static func float32_matmul_precision() -> MlMatmulPrecision {
+        val p = MlNative.float32_matmul_precision()
+        if p == 1 {
+            return MlMatmulPrecision.High
+        } elif p == 2 {
+            return MlMatmulPrecision.Medium
+        }
+        return MlMatmulPrecision.Highest
+    }
+
+    // Threads of one operation on the CPU (upstream torch.set_num_threads).
+    // Some CPU reductions split their work by this count, so results can
+    // depend on it: fix it where the bits must match across machines.
+    static func set_num_threads(n: Int) -> MlError? {
+        val (code, message) = MlNative.set_num_threads(n)
+        return MlSupport.status(code, message, "Ml.set_num_threads")
+    }
+
+    static func num_threads() -> Int {
+        return MlNative.num_threads()
+    }
+
+    // Threads running independent operations at once (upstream
+    // torch.set_num_interop_threads). It can be set once, before any
+    // inter-op work; later it is an error.
+    static func set_num_interop_threads(n: Int) -> MlError? {
+        val (code, message) = MlNative.set_num_interop_threads(n)
+        return MlSupport.status(code, message, "Ml.set_num_interop_threads")
+    }
+
+    static func num_interop_threads() -> Int {
+        return MlNative.num_interop_threads()
+    }
+
+    // Sets CUBLAS_WORKSPACE_CONFIG (":SIZE:COUNT", such as ":4096:8") in
+    // this process: cuBLAS's workspace per stream, which NVIDIA documents
+    // as needed for bitwise reproducibility when work runs on more than one
+    // stream. cuBLAS reads it at the first CUDA work, so after that a
+    // different value is an error: call it first in main.
+    static func set_cublas_workspace_config(config: String) -> MlError? {
+        val (code, message) = MlNative.set_cublas_workspace_config(config)
+        return MlSupport.status(code, message, "Ml.set_cublas_workspace_config")
+    }
+
+    // The value of CUBLAS_WORKSPACE_CONFIG, or null when it is unset.
+    static func cublas_workspace_config() -> String? {
+        val v = MlNative.cublas_workspace_config()
+        if v == "" {
+            return null
+        }
+        return v
+    }
+
+    // Whether CUDA work has run in this process (a CUDA context exists).
+    static func cuda_work_started() -> Bool {
+        return MlNative.cuda_work_started()
+    }
+
+    // Whether cuDNN runs (upstream torch::cuda::cudnn_is_available): false
+    // with the CPU package and where cuDNN's engine libraries are missing.
+    static func cudnn_is_available() -> Bool {
+        return MlNative.cudnn_is_available()
+    }
+
+    // Whether an autocast region is open on this thread for the device's
+    // type (upstream torch.is_autocast_enabled).
+    static func is_autocast_enabled(device: MlDevice) -> Bool {
+        return MlNative.autocast_enabled(MlSupport.device_type(device))
+    }
+
     // True when the backend is a CUDA package and a CUDA driver and device
     // are present. Always false with the CPU package.
     static func cuda_is_available() -> Bool {
@@ -1127,4 +1323,21 @@ patch object MlNative {
     static func backend_version() -> String {}
     static func abi_version() -> Int {}
     static func live_tensors() -> Int {}
+    static func cuda_work_started() -> Bool {}
+    static func cudnn_is_available() -> Bool {}
+    static func set_deterministic_algorithms(on: Bool, warn_only: Bool) -> (Int, String) {}
+    static func deterministic_algorithms() -> Bool {}
+    static func deterministic_algorithms_warn_only() -> Bool {}
+    static func flag_set(flag: Int, on: Bool) -> (Int, String) {}
+    static func flag(flag: Int) -> Int {}
+    static func set_float32_matmul_precision(precision: Int) -> (Int, String) {}
+    static func float32_matmul_precision() -> Int {}
+    static func set_num_threads(n: Int) -> (Int, String) {}
+    static func num_threads() -> Int {}
+    static func set_num_interop_threads(n: Int) -> (Int, String) {}
+    static func num_interop_threads() -> Int {}
+    static func set_cublas_workspace_config(config: String) -> (Int, String) {}
+    static func cublas_workspace_config() -> String {}
+    static func autocast_guard_new(device_type: Int, dtype: Int) -> (Int, Int, String) {}
+    static func autocast_enabled(device_type: Int) -> Bool {}
 }

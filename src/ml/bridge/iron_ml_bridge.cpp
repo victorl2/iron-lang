@@ -11,6 +11,11 @@
 #if defined(__linux__) || defined(__APPLE__)
 #include <dlfcn.h>
 #endif
+#if defined(__linux__) && defined(IRON_ML_CUDA_BUILD)
+#include <ATen/native/transformers/attention.h>
+#include <ATen/native/transformers/cuda/sdp_utils.h>
+#include <ATen/native/transformers/sdp_utils_cpp.h>
+#endif
 
 namespace iron_ml {
 
@@ -57,9 +62,34 @@ bool defined(const IronMlTensor *t) { return t && t->tensor.defined(); }
 // LibTorch's CUDA archives ship libcudnn.so.9, the front of cuDNN, without
 // the libraries it loads on first use (libcudnn_graph.so.9 and the
 // engines, which PyTorch gets from the nvidia-cudnn wheel). Without them
-// the first cuDNN call, a convolution on a GPU for example, aborts the
-// process. When the front is loaded but cannot find them, cuDNN is turned
-// off and LibTorch uses its own CUDA kernels instead.
+// the first cuDNN call, a convolution or scaled dot-product attention on a
+// GPU for example, aborts the process. When the front is loaded but cannot
+// find them, cuDNN is turned off and LibTorch uses its own CUDA kernels
+// instead.
+#if defined(IRON_ML_CUDA_BUILD)
+// Scaled dot-product attention on CUDA picks its kernel in
+// sdp::select_sdp_backend, which asks cuDNN for its version before it
+// looks at any switch, so it aborts even with every cuDNN switch off. With
+// cuDNN missing the choice is made here instead, in LibTorch's own order
+// without cuDNN: flash attention, then memory-efficient attention, then
+// the math kernel, each only when its switch is on and it accepts the
+// inputs.
+int64_t sdp_choice_without_cudnn(const at::Tensor &query, const at::Tensor &key, const at::Tensor &value,
+                                 const std::optional<at::Tensor> &attn_mask, double dropout_p, bool is_causal,
+                                 std::optional<double> /*scale*/, bool enable_gqa) {
+    auto &ctx = at::globalContext();
+    sdp::sdp_params params{query, key, value, attn_mask, dropout_p, is_causal, enable_gqa};
+    params = sdp::normalize_unbatched_input(params);
+    if (ctx.userEnabledFlashSDP() && sdp::can_use_flash_attention(params, false))
+        return static_cast<int64_t>(sdp::SDPBackend::flash_attention);
+    if (ctx.userEnabledMemEfficientSDP() && sdp::can_use_mem_efficient_attention(params, false))
+        return static_cast<int64_t>(sdp::SDPBackend::efficient_attention);
+    TORCH_CHECK(ctx.userEnabledMathSDP(),
+                "no scaled dot-product attention kernel is enabled for these inputs (cuDNN is not installed)");
+    return static_cast<int64_t>(sdp::SDPBackend::math);
+}
+#endif
+
 struct CudnnCheck {
     CudnnCheck() {
         void *front = dlopen("libcudnn.so.9", RTLD_LAZY | RTLD_NOLOAD);
@@ -69,6 +99,11 @@ struct CudnnCheck {
             dlclose(graph);
         } else {
             at::globalContext().setUserEnabledCuDNN(false);
+            // Scaled dot-product attention has its own cuDNN switch.
+            at::globalContext().setSDPUseCuDNN(false);
+#if defined(IRON_ML_CUDA_BUILD)
+            at::native::_fused_sdp_choice_stub.set_cuda_dispatch_ptr(&sdp_choice_without_cudnn);
+#endif
         }
         dlclose(front);
     }

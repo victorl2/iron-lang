@@ -6,7 +6,21 @@
 #include "iron_ml_bridge_internal.h"
 #include "iron_ml_module_internal.h"
 
+#include <ATen/Parallel.h>
+#include <ATen/autocast_mode.h>
+#include <ATen/detail/CUDAHooksInterface.h>
+
+#include <cstdlib>
+#include <mutex>
 #include <thread>
+
+// An autocast region (upstream torch.autocast): the state it replaced on
+// its thread, restored when it ends.
+struct IronMlAutocast {
+    c10::DeviceType device;
+    bool was_enabled;
+    c10::ScalarType was_dtype;
+};
 
 struct IronMlGuard {
     std::thread::id thread;
@@ -15,6 +29,7 @@ struct IronMlGuard {
     std::unique_ptr<torch::AutoGradMode> grad;
     std::unique_ptr<c10::InferenceMode> inference;
     std::unique_ptr<torch::autograd::DetectAnomalyGuard> anomaly;
+    std::unique_ptr<IronMlAutocast> autocast;
 };
 
 namespace iron_ml {
@@ -169,6 +184,13 @@ void iron_ml_guard_release(IronMlGuard *g) {
         (void)g->grad.release();
         (void)g->inference.release();
         (void)g->anomaly.release();
+    } else if (g->autocast) {
+        try {
+            if (at::autocast::decrement_nesting() == 0) at::autocast::clear_cache();
+            at::autocast::set_autocast_enabled(g->autocast->device, g->autocast->was_enabled);
+            at::autocast::set_autocast_dtype(g->autocast->device, g->autocast->was_dtype);
+        } catch (...) {
+        }
     }
     delete g;
 }
@@ -370,3 +392,223 @@ IronMlStatus iron_ml_load_tensors(const char *path, int64_t path_len, IronMlTens
 }
 
 }  // extern "C"
+
+// ── Autocast ────────────────────────────────────────────────────────────────
+
+namespace {
+
+c10::DeviceType autocast_device(int32_t type) {
+    if (type == IRON_ML_DEVICE_CPU) return c10::DeviceType::CPU;
+    if (type == IRON_ML_DEVICE_CUDA) return c10::DeviceType::CUDA;
+    throw iron_ml::ArgumentError{"unknown device type " + std::to_string(type)};
+}
+
+}  // namespace
+
+IronMlStatus iron_ml_autocast_guard_new(int32_t device_type, int32_t dtype, IronMlGuard **out,
+                                        char **message) {
+    using namespace iron_ml;
+    if (out) *out = nullptr;
+    return checked(message, [&] {
+        if (!out) throw ArgumentError{"no output slot"};
+        c10::DeviceType dev = autocast_device(device_type);
+        if (dev == c10::DeviceType::CUDA) (void)device_of(device_type, 0);
+        c10::ScalarType st = dtype_of(dtype);
+        if (st != at::kHalf && st != at::kBFloat16)
+            throw ArgumentError{std::string("autocast lowers precision to Float16 or BFloat16, not ") +
+                                c10::toString(st)};
+        auto g = std::make_unique<IronMlGuard>();
+        g->thread = std::this_thread::get_id();
+        g->kind = -1;
+        g->autocast = std::make_unique<IronMlAutocast>(IronMlAutocast{
+            dev, at::autocast::is_autocast_enabled(dev), at::autocast::get_autocast_dtype(dev)});
+        at::autocast::set_autocast_enabled(dev, true);
+        at::autocast::set_autocast_dtype(dev, st);
+        at::autocast::increment_nesting();
+        *out = g.release();
+    });
+}
+
+int32_t iron_ml_autocast_enabled(int32_t device_type) {
+    try {
+        return at::autocast::is_autocast_enabled(autocast_device(device_type)) ? 1 : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+// ── Reproducibility and runtime switches ────────────────────────────────────
+
+namespace {
+
+bool cuda_build_available() {
+    return std::string(IRON_ML_BACKEND_KIND) == "cuda" && torch::cuda::is_available();
+}
+
+// The process environment is read and written under one lock: setenv is
+// not safe against a concurrent getenv in another thread of the bridge.
+std::mutex env_lock;
+
+std::string cublas_config() {
+    std::lock_guard<std::mutex> lock(env_lock);
+    const char *v = std::getenv("CUBLAS_WORKSPACE_CONFIG");
+    return v ? std::string(v) : std::string();
+}
+
+// ":SIZE:COUNT" repeated, each a positive decimal number.
+bool well_formed_cublas_config(const std::string &v) {
+    if (v.empty()) return false;
+    size_t i = 0;
+    int fields = 0;
+    while (i < v.size()) {
+        if (v[i] != ':') return false;
+        size_t j = ++i;
+        while (j < v.size() && v[j] >= '0' && v[j] <= '9') j++;
+        if (j == i || (j - i) > 9) return false;
+        fields++;
+        i = j;
+    }
+    return fields % 2 == 0;
+}
+
+}  // namespace
+
+int32_t iron_ml_cuda_work_started(void) {
+    try {
+        if (!cuda_build_available()) return 0;
+        auto n = static_cast<c10::DeviceIndex>(torch::cuda::device_count());
+        for (c10::DeviceIndex i = 0; i < n; i++)
+            if (at::detail::getCUDAHooks().hasPrimaryContext(i)) return 1;
+        return 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+int32_t iron_ml_cudnn_is_available(void) {
+    try {
+        return cuda_build_available() && at::globalContext().userEnabledCuDNN() &&
+                       torch::cuda::cudnn_is_available()
+                   ? 1
+                   : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+IronMlStatus iron_ml_set_deterministic_algorithms(int32_t on, int32_t warn_only, char **message) {
+    using namespace iron_ml;
+    return checked(message, [&] {
+        at::globalContext().setDeterministicAlgorithms(on != 0, warn_only != 0);
+    });
+}
+
+int32_t iron_ml_deterministic_algorithms(void) {
+    return at::globalContext().deterministicAlgorithms() ? 1 : 0;
+}
+
+int32_t iron_ml_deterministic_algorithms_warn_only(void) {
+    return at::globalContext().deterministicAlgorithmsWarnOnly() ? 1 : 0;
+}
+
+IronMlStatus iron_ml_flag_set(int32_t flag, int32_t on, char **message) {
+    using namespace iron_ml;
+    return checked(message, [&] {
+        auto &c = at::globalContext();
+        switch (flag) {
+            case IRON_ML_FLAG_CUDNN_DETERMINISTIC: c.setDeterministicCuDNN(on != 0); break;
+            case IRON_ML_FLAG_CUDNN_BENCHMARK: c.setBenchmarkCuDNN(on != 0); break;
+            case IRON_ML_FLAG_CUBLAS_TF32: c.setAllowTF32CuBLAS(on != 0); break;
+            case IRON_ML_FLAG_CUDNN_TF32: c.setAllowTF32CuDNN(on != 0); break;
+            default: throw ArgumentError{"unknown switch " + std::to_string(flag)};
+        }
+    });
+}
+
+int32_t iron_ml_flag(int32_t flag) {
+    try {
+        auto &c = at::globalContext();
+        switch (flag) {
+            case IRON_ML_FLAG_CUDNN_DETERMINISTIC: return c.deterministicCuDNN() ? 1 : 0;
+            case IRON_ML_FLAG_CUDNN_BENCHMARK: return c.benchmarkCuDNN() ? 1 : 0;
+            case IRON_ML_FLAG_CUBLAS_TF32: return c.allowTF32CuBLAS() ? 1 : 0;
+            case IRON_ML_FLAG_CUDNN_TF32: return c.allowTF32CuDNN() ? 1 : 0;
+            default: return -1;
+        }
+    } catch (...) {
+        return -1;
+    }
+}
+
+IronMlStatus iron_ml_set_float32_matmul_precision(int32_t precision, char **message) {
+    using namespace iron_ml;
+    return checked(message, [&] {
+        static const char *names[] = {"highest", "high", "medium"};
+        if (precision < 0 || precision > 2)
+            throw ArgumentError{"unknown matmul precision " + std::to_string(precision)};
+        at::globalContext().setFloat32MatmulPrecision(names[precision]);
+    });
+}
+
+int32_t iron_ml_float32_matmul_precision(void) {
+    try {
+        switch (at::globalContext().float32MatmulPrecision()) {
+            case at::Float32MatmulPrecision::HIGHEST: return 0;
+            case at::Float32MatmulPrecision::HIGH: return 1;
+            case at::Float32MatmulPrecision::MEDIUM: return 2;
+        }
+    } catch (...) {
+    }
+    return -1;
+}
+
+IronMlStatus iron_ml_set_num_threads(int64_t n, char **message) {
+    using namespace iron_ml;
+    return checked(message, [&] {
+        if (n < 1 || n > 65536) throw ArgumentError{"a thread count of " + std::to_string(n)};
+        at::set_num_threads(static_cast<int>(n));
+    });
+}
+
+int64_t iron_ml_num_threads(void) { return static_cast<int64_t>(at::get_num_threads()); }
+
+IronMlStatus iron_ml_set_num_interop_threads(int64_t n, char **message) {
+    using namespace iron_ml;
+    return checked(message, [&] {
+        if (n < 1 || n > 65536) throw ArgumentError{"a thread count of " + std::to_string(n)};
+        at::set_num_interop_threads(static_cast<int>(n));
+    });
+}
+
+int64_t iron_ml_num_interop_threads(void) { return static_cast<int64_t>(at::get_num_interop_threads()); }
+
+IronMlStatus iron_ml_set_cublas_workspace_config(const char *config, int64_t len, char **message) {
+    using namespace iron_ml;
+    return checked(message, [&] {
+        check_buffer(config, len);
+        std::string v(config ? config : "", static_cast<size_t>(len));
+        if (!well_formed_cublas_config(v))
+            throw ArgumentError{"CUBLAS_WORKSPACE_CONFIG \"" + v +
+                                "\" is not \":SIZE:COUNT\" (such as \":4096:8\")"};
+        std::string now = cublas_config();
+        if (now == v) return;
+        if (iron_ml_cuda_work_started())
+            throw ArgumentError{"CUDA work has already run in this process, so cuBLAS has read "
+                                "CUBLAS_WORKSPACE_CONFIG (" +
+                                (now.empty() ? std::string("unset") : "\"" + now + "\"") +
+                                "): set it before the first CUDA operation"};
+        std::lock_guard<std::mutex> lock(env_lock);
+#if defined(_WIN32)
+        if (_putenv_s("CUBLAS_WORKSPACE_CONFIG", v.c_str()) != 0)
+#else
+        if (setenv("CUBLAS_WORKSPACE_CONFIG", v.c_str(), 1) != 0)
+#endif
+            throw ArgumentError{"could not set CUBLAS_WORKSPACE_CONFIG"};
+    });
+}
+
+char *iron_ml_cublas_workspace_config(void) {
+    std::string v = cublas_config();
+    if (v.empty()) return nullptr;
+    return iron_ml::copy_message(v);
+}

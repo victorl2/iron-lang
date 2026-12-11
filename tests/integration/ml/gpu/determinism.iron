@@ -1,0 +1,405 @@
+// determinism.iron -- CUDA operations under Ml.use_deterministic_algorithms
+// (#1449), run by run_ml_tests.sh --gpu and compared with determinism.out,
+// which docs/ml.md quotes.
+//
+//   determinism on    Ml.enable_full_determinism first: each case run 3
+//                     times from the same seed, `same`, `differs` or
+//                     `raises` (compared with determinism.out)
+//   determinism off   the switches left alone: `same` or `differs`. Not
+//                     compared: a case that uses atomics differs most runs,
+//                     not every run. docs/ml.md quotes one run.
+//
+// A case computes its outputs (and, for `backward`, the gradients of their
+// sum) on cuda:0. Errors are recorded, not fatal, so a case that raises is
+// reported and the next one runs.
+import ml
+import os
+
+// The first error of a case. Its tensor accessors return a placeholder
+// after an error, so a case runs to its end without checking each step.
+object Run {
+    val first: shared Mutex[String]
+
+    static func new() -> Run {
+        return Run(shared Mutex(""))
+    }
+
+    readonly func t(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(v) -> return v
+            MlResult.Err(e) -> self.fail(e)
+        }
+        return self.placeholder()
+    }
+
+    readonly func pair(r: MlResult[(Tensor, Tensor)]) -> Tensor {
+        match r {
+            MlResult.Ok(v) -> {
+                val (a, b) = v
+                return a
+            }
+            MlResult.Err(e) -> self.fail(e)
+        }
+        return self.placeholder()
+    }
+
+    readonly func pair4(r: MlResult[(Tensor, Tensor, Tensor, Tensor)]) -> Tensor {
+        match r {
+            MlResult.Ok(v) -> {
+                val (a, b, c, d) = v
+                return a
+            }
+            MlResult.Err(e) -> self.fail(e)
+        }
+        return self.placeholder()
+    }
+
+    readonly func fail(e: MlError) {
+        val g = self.first.lock()
+        if g.get() == "" {
+            g.set(e.message)
+        }
+    }
+
+    readonly func error() -> String {
+        return self.first.lock().get()
+    }
+
+    readonly func placeholder() -> Tensor {
+        match Ml.zeros_with([1], MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())) {
+            MlResult.Ok(z) -> return z
+            MlResult.Err(e) -> assert(false, e.to_string())
+        }
+        return self.placeholder()
+    }
+
+    // Gradients of sum(out) with respect to leaves.
+    readonly func grads(out: Tensor, leaves: [Tensor]) -> [Tensor] {
+        if self.error() != "" {
+            return []
+        }
+        val s = self.t(out.sum())
+        match Ml.grad([s], leaves) {
+            MlResult.Ok(gs) -> {
+                var r: [Tensor] = []
+                for g in gs {
+                    if g != null {
+                        r.push(g)
+                    }
+                }
+                return r
+            }
+            MlResult.Err(e) -> self.fail(e)
+        }
+        return []
+    }
+}
+
+func cuda() -> MlDevice {
+    return MlDevice.cuda(0)
+}
+
+func f32() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Float32, cuda())
+}
+
+func i64() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Int64, cuda())
+}
+
+func leaf(r: Run, sizes: [Int]) -> Tensor {
+    return r.t(r.t(Ml.randn_with(sizes, f32())).requires_grad_())
+}
+
+func idx(r: Run, high: Int, n: Int) -> Tensor {
+    return r.t(Ml.randint_with(high, [n], MlRandintOpOptions(MlDtype.Int64, null, cuda(), null)))
+}
+
+object Case {
+    val name: String
+    val body: func(Run) -> [Tensor]
+}
+
+func cases() -> [Case] {
+    var cs: [Case] = []
+    cs.push(Case("index_add", func(r: Run) -> [Tensor] {
+        val src = r.t(Ml.randn_with([65536, 16], f32()))
+        val z = r.t(Ml.zeros_with([32, 16], f32()))
+        return [r.t(z.index_add(0, idx(r, 32, 65536), src))]
+    }))
+    cs.push(Case("index_add backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [4096, 64])
+        val z = r.t(Ml.zeros_with([64, 64], f32()))
+        return r.grads(r.t(z.index_add(0, idx(r, 64, 4096), x)), [x])
+    }))
+    cs.push(Case("scatter_add", func(r: Run) -> [Tensor] {
+        val src = r.t(Ml.randn_with([65536], f32()))
+        val z = r.t(Ml.zeros_with([32], f32()))
+        return [r.t(z.scatter_add(0, idx(r, 32, 65536), src))]
+    }))
+    cs.push(Case("index_put_ accumulate", func(r: Run) -> [Tensor] {
+        val v = r.t(Ml.randn_with([65536], f32()))
+        val z = r.t(Ml.zeros_with([32], f32()))
+        return [r.t(z.index_put_with_([idx(r, 32, 65536)], v, MlIndexPutOpOptions(true)))]
+    }))
+    cs.push(Case("put_ accumulate", func(r: Run) -> [Tensor] {
+        val v = r.t(Ml.randn_with([65536], f32()))
+        val z = r.t(Ml.zeros_with([32], f32()))
+        return [r.t(z.put_with_(idx(r, 32, 65536), v, MlPutOpOptions(true)))]
+    }))
+    cs.push(Case("cumsum", func(r: Run) -> [Tensor] {
+        return [r.t(r.t(Ml.randn_with([1048576], f32())).cumsum(0))]
+    }))
+    cs.push(Case("bincount with weights", func(r: Run) -> [Tensor] {
+        val w = r.t(Ml.randn_with([65536], f32()))
+        return [r.t(idx(r, 100, 65536).bincount_with(MlBincountOpOptions(w, 0)))]
+    }))
+    cs.push(Case("histc", func(r: Run) -> [Tensor] {
+        return [r.t(r.t(Ml.randn_with([65536], f32())).histc())]
+    }))
+    cs.push(Case("median with indices", func(r: Run) -> [Tensor] {
+        return [r.pair(r.t(Ml.randn_with([64, 1000], f32())).median_dim(1))]
+    }))
+    cs.push(Case("embedding backward", func(r: Run) -> [Tensor] {
+        val w = leaf(r, [64, 32])
+        return r.grads(r.t(Ml.embedding(w, idx(r, 64, 8192))), [w])
+    }))
+    cs.push(Case("embedding_bag max backward", func(r: Run) -> [Tensor] {
+        val w = leaf(r, [64, 32])
+        val off = r.t(r.t(Ml.arange_start_with(MlScalar.int(0), MlScalar.int(1024), i64())).mul_scalar(MlScalar.int(8)))
+        val out = r.pair4(Ml.embedding_bag_with(w, idx(r, 64, 8192), off, MlEmbeddingBagOpOptions(false, 2, false, null, false)))
+        return r.grads(out, [w])
+    }))
+    cs.push(Case("gather backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [64, 64])
+        val i = r.t(Ml.randint_with(64, [64, 4096], MlRandintOpOptions(MlDtype.Int64, null, cuda(), null)))
+        return r.grads(r.t(x.gather(1, i)), [x])
+    }))
+    cs.push(Case("cross_entropy backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [4096, 10])
+        return r.grads(r.t(Ml.cross_entropy_loss(x, idx(r, 10, 4096))), [x])
+    }))
+    cs.push(Case("nll_loss2d", func(r: Run) -> [Tensor] {
+        val x = r.t(Ml.randn_with([8, 10, 32, 32], f32()))
+        val target = r.t(Ml.randint_with(10, [8, 32, 32], MlRandintOpOptions(MlDtype.Int64, null, cuda(), null)))
+        return [r.t(Ml.nll_loss2d(r.t(x.log_softmax_int(1)), target))]
+    }))
+    cs.push(Case("ctc_loss backward", func(r: Run) -> [Tensor] {
+        val lp = leaf(r, [50, 16, 20])
+        val logp = r.t(lp.log_softmax_int(2))
+        val targets = r.t(r.t(Ml.randint_with(19, [16, 30], MlRandintOpOptions(MlDtype.Int64, null, cuda(), null))).add_scalar(MlScalar.int(1)))
+        var il: [Int] = []
+        var tl: [Int] = []
+        for i in range(16) {
+            il.push(50)
+            tl.push(10 + i)
+        }
+        return r.grads(r.t(Ml.ctc_loss_intlist(logp, targets, il, tl)), [lp])
+    }))
+    cs.push(Case("avg_pool3d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [2, 4, 16, 16, 16])
+        return r.grads(r.t(Ml.avg_pool3d(x, [3])), [x])
+    }))
+    cs.push(Case("adaptive_avg_pool2d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [8, 16, 33, 33])
+        return r.grads(r.t(Ml.adaptive_avg_pool2d(x, [5, 5])), [x])
+    }))
+    cs.push(Case("adaptive_max_pool2d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [8, 16, 33, 33])
+        return r.grads(r.pair(Ml.adaptive_max_pool2d(x, [5, 5])), [x])
+    }))
+    cs.push(Case("max_pool2d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [8, 16, 32, 32])
+        return r.grads(r.t(Ml.max_pool2d(x, [3])), [x])
+    }))
+    cs.push(Case("max_pool3d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [2, 4, 16, 16, 16])
+        return r.grads(r.t(Ml.max_pool3d(x, [3])), [x])
+    }))
+    cs.push(Case("max_unpool2d", func(r: Run) -> [Tensor] {
+        val x = r.t(Ml.randn_with([4, 8, 32, 32], f32()))
+        match Ml.max_pool2d_with_indices(x, [2]) {
+            MlResult.Ok(p) -> {
+                val (values, indices) = p
+                return [r.t(Ml.max_unpool2d(values, indices, [32, 32]))]
+            }
+            MlResult.Err(e) -> r.fail(e)
+        }
+        return []
+    }))
+    cs.push(Case("upsample_nearest2d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [4, 8, 16, 16])
+        return r.grads(r.t(Ml.upsample_nearest2d(x, [37, 37])), [x])
+    }))
+    cs.push(Case("upsample_bilinear2d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [4, 8, 16, 16])
+        return r.grads(r.t(Ml.upsample_bilinear2d(x, [37, 37], false)), [x])
+    }))
+    cs.push(Case("grid_sampler backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [4, 8, 16, 16])
+        val g = r.t(r.t(r.t(Ml.rand_with([4, 20, 20, 2], f32())).mul_scalar(MlScalar.float(2.0))).sub_scalar(MlScalar.float(1.0)))
+        return r.grads(r.t(Ml.grid_sampler(x, g, 0, 0, false)), [x])
+    }))
+    cs.push(Case("replication_pad2d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [4, 8, 16, 16])
+        return r.grads(r.t(Ml.replication_pad2d(x, [3, 3, 3, 3])), [x])
+    }))
+    cs.push(Case("matmul", func(r: Run) -> [Tensor] {
+        val a = r.t(Ml.randn_with([512, 512], f32()))
+        return [r.t(a.matmul(a))]
+    }))
+    cs.push(Case("conv2d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [16, 32, 32, 32])
+        val w = leaf(r, [64, 32, 3, 3])
+        return r.grads(r.t(Ml.conv2d(x, w)), [x, w])
+    }))
+    cs.push(Case("batch_norm backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [64, 32, 16, 16])
+        val w = leaf(r, [32])
+        val b = leaf(r, [32])
+        return r.grads(r.t(Ml.batch_norm(x, w, b, null, null, true, 0.1, 0.00001, true)), [x, w, b])
+    }))
+    cs.push(Case("layer_norm backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [64, 512])
+        return r.grads(r.t(Ml.layer_norm(x, [512])), [x])
+    }))
+    cs.push(Case("lstm backward", func(r: Run) -> [Tensor] {
+        match MlLSTM.new(32, 64) {
+            MlResult.Ok(m) -> {
+                if m.module().to(cuda()) != null {
+                    return []
+                }
+                val x = leaf(r, [20, 16, 32])
+                match m.forward(x) {
+                    MlResult.Ok(o) -> {
+                        var leaves = m.module().parameters()
+                        leaves.push(x)
+                        return r.grads(o.output, leaves)
+                    }
+                    MlResult.Err(e) -> r.fail(e)
+                }
+            }
+            MlResult.Err(e) -> r.fail(e)
+        }
+        return []
+    }))
+    cs.push(Case("scaled_dot_product_attention backward", func(r: Run) -> [Tensor] {
+        val q = leaf(r, [4, 8, 128, 64])
+        val k = leaf(r, [4, 8, 128, 64])
+        val v = leaf(r, [4, 8, 128, 64])
+        return r.grads(r.t(Ml.scaled_dot_product_attention(q, k, v)), [q, k, v])
+    }))
+    // Entry points that pick a cuDNN implementation by their own switch:
+    // with this package cuDNN's engines are missing, and each must run
+    // LibTorch's own kernels instead of aborting.
+    cs.push(Case("affine_grid", func(r: Run) -> [Tensor] {
+        val theta = leaf(r, [4, 2, 3])
+        return r.grads(r.t(Ml.affine_grid_generator(theta, [4, 8, 16, 16], false)), [theta])
+    }))
+    cs.push(Case("conv_transpose2d backward", func(r: Run) -> [Tensor] {
+        val x = leaf(r, [16, 32, 16, 16])
+        val w = leaf(r, [32, 16, 3, 3])
+        return r.grads(r.t(Ml.conv_transpose2d_input(x, w)), [x, w])
+    }))
+    cs.push(Case("gru backward", func(r: Run) -> [Tensor] {
+        match MlGRU.new(32, 64) {
+            MlResult.Ok(m) -> {
+                if m.module().to(cuda()) != null {
+                    return []
+                }
+                val x = leaf(r, [20, 16, 32])
+                match m.forward(x) {
+                    MlResult.Ok(o) -> return r.grads(o.output, [x])
+                    MlResult.Err(e) -> r.fail(e)
+                }
+            }
+            MlResult.Err(e) -> r.fail(e)
+        }
+        return []
+    }))
+    cs.push(Case("dropout", func(r: Run) -> [Tensor] {
+        return [r.t(Ml.dropout(r.t(Ml.randn_with([65536], f32())), 0.5, true))]
+    }))
+    cs.push(Case("sort", func(r: Run) -> [Tensor] {
+        val x = r.t(Ml.randint_with(10, [65536], MlRandintOpOptions(MlDtype.Float32, null, cuda(), null)))
+        match x.sort() {
+            MlResult.Ok(p) -> {
+                val (values, indices) = p
+                return [indices]
+            }
+            MlResult.Err(e) -> r.fail(e)
+        }
+        return []
+    }))
+    return cs
+}
+
+// The bits of every output, joined.
+func bits(ts: [Tensor]) -> String {
+    var parts: [String] = []
+    for t in ts {
+        match t.to(MlDevice.cpu()) {
+            MlResult.Ok(h) -> {
+                match h.to_dtype(MlDtype.Float64) {
+                    MlResult.Ok(d) -> {
+                        match d.to_floats() {
+                            MlResult.Ok(vs) -> {
+                                for v in vs {
+                                    parts.push("{v.to_bits()}")
+                                }
+                            }
+                            MlResult.Err(e) -> parts.push("?")
+                        }
+                    }
+                    MlResult.Err(e) -> parts.push("?")
+                }
+            }
+            MlResult.Err(e) -> parts.push("?")
+        }
+    }
+    return ",".join(parts)
+}
+
+func main(args: [String]) {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    val on = args.len() > 0 and args[0] == "on"
+    if on {
+        val e = Ml.enable_full_determinism(1449)
+        if e != null {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    println("deterministic algorithms {Ml.are_deterministic_algorithms_enabled()}, cudnn {Ml.cudnn_is_available()}")
+    for c in cases() {
+        var first = ""
+        var verdict = "same"
+        for rep in range(3) {
+            Ml.manual_seed(1449)
+            val r = Run.new()
+            val out = c.body(r)
+            val b = bits(out)
+            val err = r.error()
+            if err != "" {
+                verdict = "raises"
+                // LibTorch's message names the kernel, then explains the
+                // switch at length: keep the name.
+                val parts = err.split(" does not have a deterministic implementation")
+                println("{c.name}: raises ({parts[0]})")
+                break
+            }
+            if rep == 0 {
+                first = b
+            } elif b != first {
+                verdict = "differs"
+            }
+        }
+        if verdict != "raises" {
+            println("{c.name}: {verdict}")
+        }
+    }
+    println("live tensors: {Ml.live_tensors()}")
+}

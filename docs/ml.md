@@ -742,36 +742,114 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 | `data` | 14 | 1 | 9 | |
 | `autograd` | 11 | 1 | 4 | |
 | `optim` | 11 | 1 | | |
-| `device` | 5 | | 2 | 2 unavailable (MPS, XPU) |
-| `runtime` | 7 | 2 | 5 | |
+| `device` | 6 | | 1 | 2 unavailable (MPS, XPU) |
+| `runtime` | 16 | | 1 | |
 | `other` | | | 5 | 2 operators, 2 outside |
 
 For most missing modules, the functional form is a generated operator (`avg_pool1d`, `elu`, `huber_loss`), and an `MlLayer` object whose `forward` calls it stands in for the module. The composite ones have no single operator; their rows say what they are built from. These include the transformer modules, `MultiheadAttention` and `AdaptiveLogSoftmaxWithLoss`.
 
 ### Reproducibility
 
-Rows tagged `repro` are what a program needs for training and inference it can repeat.
+Rows tagged `repro` are what a program needs for training and inference it can repeat. All of them are bound, except a gradient scaler for Float16 training.
 
-Shown by tests:
-- `Ml.manual_seed` and `MlGenerator` on the CPU: the frontend programs give the bits native C++ gives from the same seed.
-- Checkpoints of a model and its optimizer resume to the same next step.
-- Checkpoints load across the CPU and the GPU.
-- A saved sampler continues its order.
-- A loader with workers and `enforce_ordering` keeps the sampler's order.
-- CPU and CUDA results agree within a tolerance, not bit for bit (`gpu.iron`, `gpu_train.iron`, `test_ml_parity_gpu`).
+Call this first in `main`, before any tensor work:
 
-Not bound:
-- `at::globalContext().setDeterministicAlgorithms`: without it, CUDA kernels that use atomics can differ from run to run.
-- The cuDNN deterministic and benchmark switches.
-- The TF32 switches. LibTorch's default leaves cuDNN convolutions in TF32 on Ampere and later.
-- `at::set_num_threads`.
-- `at::autocast`.
+```iron
+val e = Ml.enable_full_determinism(1449)
+if e != null {
+    println(e.to_string())
+}
+```
 
-Bound but not tested:
-- Drawing from a CUDA `MlGenerator`.
-- Loading an archive written by another backend package. The format is LibTorch's own, so it changes only with LibTorch, not with the bridge ABI.
+`Ml.enable_full_determinism(seed)` does the following:
+- seeds every generator (`Ml.manual_seed`);
+- sets `CUBLAS_WORKSPACE_CONFIG` to `:4096:8` unless it is set already;
+- turns on deterministic algorithms;
+- makes cuDNN deterministic with benchmark mode off;
+- turns TF32 off for cuBLAS and cuDNN.
 
-Until the switches are bound (#1449), GPU training is reproducible only within the tolerance above. On the CPU, a fixed seed on the same machine gives the same bits for the operators the frontend programs use. Each frontend program is compared with a native C++ run in a separate process.
+It applies all it can. If something cannot be applied, it returns an error naming that part. The usual case is the cuBLAS variable after CUDA work has started.
+
+The switches one by one, named after PyTorch's:
+
+| Iron | Upstream | Default |
+| --- | --- | --- |
+| `Ml.use_deterministic_algorithms(on, warn_only)`, `Ml.are_deterministic_algorithms_enabled()`, `Ml.is_deterministic_algorithms_warn_only_enabled()` | `torch.use_deterministic_algorithms` | off |
+| `Ml.set_cudnn_deterministic`, `Ml.cudnn_deterministic` | `torch.backends.cudnn.deterministic` | off |
+| `Ml.set_cudnn_benchmark`, `Ml.cudnn_benchmark` | `torch.backends.cudnn.benchmark` | off |
+| `Ml.set_cuda_matmul_allow_tf32`, `Ml.cuda_matmul_allow_tf32` | `torch.backends.cuda.matmul.allow_tf32` | off |
+| `Ml.set_cudnn_allow_tf32`, `Ml.cudnn_allow_tf32` | `torch.backends.cudnn.allow_tf32` | on |
+| `Ml.set_float32_matmul_precision(MlMatmulPrecision)`, `Ml.float32_matmul_precision()` | `torch.set_float32_matmul_precision` | `Highest` |
+| `Ml.set_num_threads`, `Ml.num_threads` | `torch.set_num_threads` | one per core |
+| `Ml.set_num_interop_threads`, `Ml.num_interop_threads` | `torch.set_num_interop_threads` | one per core |
+| `Ml.set_cublas_workspace_config(":4096:8")`, `Ml.cublas_workspace_config()` | the `CUBLAS_WORKSPACE_CONFIG` variable | unset |
+| `MlAutocastGuard.new(device, dtype)`, `Ml.is_autocast_enabled(device)` | `torch.autocast` | off |
+| `Ml.cudnn_is_available()` | `torch.backends.cudnn.is_available` | |
+
+#### Ordering errors
+
+Some switches only take effect before certain work has run. Setting them too late is an error, not a silent no-op:
+- cuBLAS reads `CUBLAS_WORKSPACE_CONFIG` once, at its first use. After the first CUDA operation (`Ml.cuda_work_started()`), setting another value is an error, and so is `Ml.enable_full_determinism` when the variable is unset or different. The same value is accepted.
+- LibTorch fixes the inter-op thread count at the first inter-op work or the second call. `set_num_interop_threads` after either is an error.
+
+LibTorch 2.15 no longer checks the variable itself, so a run that never sets it is not stopped.
+
+#### Autocast and other guards
+
+`MlAutocastGuard` runs a region in Float16 or BFloat16 (upstream `torch.autocast`). Regions nest, and the guard's drop restores the outer region. There is no gradient scaler.
+
+The guards (`MlNoGradGuard`, `MlGradModeGuard`, `MlInferenceModeGuard`, `MlAnomalyGuard`, `MlAutocastGuard`) set a mode for the thread that made them. A guard dropped on another thread restores nothing, and the thread that made it keeps the mode. The compiler does not prevent sending a guard to another thread yet (#1467).
+
+#### cuDNN
+
+The `cu132` package ships `libcudnn.so.9` without the cuDNN engine libraries. These come with the `nvidia-cudnn` wheel in PyTorch. The bridge finds them missing and turns cuDNN off, so cuDNN never runs. LibTorch uses its own CUDA kernels instead, for convolutions, batch norm, RNNs, grid sampling and CTC loss. Scaled dot-product attention picks among flash, memory-efficient and math attention without cuDNN.
+
+The consequences:
+- `Ml.cudnn_is_available()` is false.
+- The cuDNN switches only round-trip.
+- Performance: convolutions and RNNs run slower than with cuDNN.
+
+`gpu/determinism.iron` calls every entry point that picks cuDNN by its own switch, on `cuda:0`.
+
+#### What is repeatable
+
+These hold with `Ml.enable_full_determinism`, shown by `repro.iron`. That test trains a model with an embedding, a convolution, batch norm, an LSTM, attention, dropout and a linear layer, with a loader of 2 workers, for 20 Adam steps:
+
+- **Two runs:** byte-identical on the CPU and on `cuda:0`.
+- **Restart:** resuming from the step-10 checkpoint in a new process repeats steps 11 to 20 bit for bit.
+- **Inference:** a loaded model in a new process, in eval mode under no-grad, gives the same bits.
+- **CPU thread count:** training bits depend on the intra-op thread count. The same count gives the same bits; 1, 2, 4 and 8 threads give four different results. Inference of this model does not depend on it: 1 to 24 threads give the same bits.
+- **CPU kernels:** the instruction set changes the bits. `ATEN_CPU_CAPABILITY` (ATen's kernels), `MKL_CBWR` (MKL's code path) and `ONEDNN_MAX_CPU_ISA` each do. `repro_cpu.out` holds the bits of the 20 steps and the inference on one thread with all three pinned to AVX2, on x86-64. It is expected to change only when LibTorch or the bridge's numeric behaviour changes, and such a change goes in the release notes.
+- **GPU bits:** these depend on the GPU, the driver and the toolkit, so the GPU test checks run-to-run and restart equality only, and prints all three.
+- **CPU and GPU agree within a tolerance, not bit for bit.** Measured on an RTX 4080 against values up to 0.68:
+  - one forward pass of the same checkpoint: largest difference 1.2e-7 (the test allows 1e-5);
+  - 20 training steps on each device: 7.7e-3 (the test allows 5e-2).
+- **CUDA generator:** an `MlGenerator` on `cuda:0` gives the same numbers from the same seed, and `Ml.manual_seed` seeds the default one.
+- **Old archives:** `fixtures/archive_2_15.pt`, written by native C++ against an older package, loads with every value checked.
+
+CUDA operations under deterministic algorithms, from `gpu/determinism.out` (LibTorch 2.15, cuDNN off).
+
+These raise an error when the flag is on:
+- `put_` with accumulate;
+- `bincount` with weights, and `histc` on floats;
+- `median` with indices;
+- `embedding_bag` max backward;
+- `nll_loss2d`, and `ctc_loss` backward;
+- backward of `avg_pool3d`, `adaptive_avg_pool2d`, `adaptive_max_pool2d` and `max_pool3d`;
+- `max_unpool2d`;
+- backward of `upsample_bilinear2d`, `grid_sampler` and `replication_pad2d`.
+
+These differ from run to run with the flag off, and are repeatable with it on: `index_add`, `scatter_add` and `cumsum`.
+
+The rest repeat either way:
+- `matmul`, `conv2d`, `conv_transpose2d`;
+- `batch_norm`, `layer_norm`, `LSTM`, `GRU`;
+- scaled dot-product attention, embedding, gather, cross entropy;
+- `index_put_` with accumulate, and the backward of `index_add`;
+- `max_pool2d`, nearest upsampling, `affine_grid`;
+- dropout and sort.
+
+In one run with the flag off, `put_`, `bincount`, and the `upsample_bilinear2d` and `grid_sampler` backwards also differed. These raise with the flag on.
 
 ## Ownership
 
@@ -794,7 +872,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 8) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 9) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -842,6 +920,10 @@ label `ml`:
   from `/` and compared with its `.out`; `iron run`; a two-file project.
   `element_types.iron` covers the element types, host views outliving their
   tensor, generators, Scalar results and factory options;
+  `switches.iron` round-trips every switch and checks its errors and
+  autocast; `repro.iron` checks two runs, a restart and a fresh
+  inference, and on x86-64 the bits of `repro_cpu.out`;
+  `archive_fixture.iron` reads the checked-in archive;
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
 - `test_ml_backend_tsan`: `data_workers.iron` and `hook_threads.iron` under
@@ -856,7 +938,11 @@ label `ml`:
   Adam like the same model on the CPU, a model and an optimizer saved on
   the GPU resume on the CPU (`MlInputArchive.load_from_to`), a model saved
   on the CPU loads on the GPU, and a data loader with workers feeds the GPU.
-  Set `IRON_ML_EXPECT_GPU` to require a device name;
+  `repro.iron` on `cuda:0` (two runs, a restart, a fresh inference, and the
+  CPU and GPU tolerance), `gpu/switches_gpu.iron` (the cuBLAS setting
+  before and after the first CUDA work, the CUDA generator, autocast) and
+  `gpu/determinism.iron` (the table above). Set `IRON_ML_EXPECT_GPU` to
+  require a device name;
 - `test_ml_prune_parity`: every `import ml` program in the repository
   gives the same diagnostics and the same C (but for the unused
   declarations of left-out operators) with the generated operators it

@@ -338,6 +338,54 @@ Iron_MlStatusResult Iron_mlnative_synchronize(int64_t device_type, int64_t devic
 
 void Iron_mlnative_manual_seed(int64_t seed) { iron_ml_manual_seed((uint64_t)seed); }
 
+bool Iron_mlnative_cuda_work_started(void) { return iron_ml_cuda_work_started() != 0; }
+
+bool Iron_mlnative_cudnn_is_available(void) { return iron_ml_cudnn_is_available() != 0; }
+
+Iron_MlStatusResult Iron_mlnative_set_deterministic_algorithms(bool on, bool warn_only) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_set_deterministic_algorithms(on ? 1 : 0, warn_only ? 1 : 0, &message);
+    return status_result(st, message);
+}
+
+bool Iron_mlnative_deterministic_algorithms(void) { return iron_ml_deterministic_algorithms() != 0; }
+
+bool Iron_mlnative_deterministic_algorithms_warn_only(void) {
+    return iron_ml_deterministic_algorithms_warn_only() != 0;
+}
+
+Iron_MlStatusResult Iron_mlnative_flag_set(int64_t flag, bool on) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_flag_set((int32_t)flag, on ? 1 : 0, &message);
+    return status_result(st, message);
+}
+
+int64_t Iron_mlnative_flag(int64_t flag) { return iron_ml_flag((int32_t)flag); }
+
+Iron_MlStatusResult Iron_mlnative_set_float32_matmul_precision(int64_t precision) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_set_float32_matmul_precision((int32_t)precision, &message);
+    return status_result(st, message);
+}
+
+int64_t Iron_mlnative_float32_matmul_precision(void) { return iron_ml_float32_matmul_precision(); }
+
+Iron_MlStatusResult Iron_mlnative_set_num_threads(int64_t n) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_set_num_threads(n, &message);
+    return status_result(st, message);
+}
+
+int64_t Iron_mlnative_num_threads(void) { return iron_ml_num_threads(); }
+
+Iron_MlStatusResult Iron_mlnative_set_num_interop_threads(int64_t n) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_set_num_interop_threads(n, &message);
+    return status_result(st, message);
+}
+
+int64_t Iron_mlnative_num_interop_threads(void) { return iron_ml_num_interop_threads(); }
+
 Iron_String Iron_mlnative_backend_kind(void) { return str_c(iron_ml_backend_kind()); }
 
 Iron_String Iron_mlnative_backend_version(void) {
@@ -406,6 +454,31 @@ int64_t Iron_mlnative_guard_new(int64_t kind, bool on) {
 }
 
 void Iron_mlnative_guard_release(int64_t g) { iron_ml_guard_release(AS_GUARD(g)); }
+
+Iron_MlHandleResult Iron_mlnative_autocast_guard_new(int64_t device_type, int64_t dtype) {
+    char *message = NULL;
+    IronMlGuard *g = NULL;
+    IronMlStatus st = iron_ml_autocast_guard_new((int32_t)device_type, (int32_t)dtype, &g, &message);
+    Iron_MlHandleResult r;
+    r.v0 = HANDLE(g);
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+bool Iron_mlnative_autocast_enabled(int64_t device_type) {
+    return iron_ml_autocast_enabled((int32_t)device_type) != 0;
+}
+
+Iron_MlStatusResult Iron_mlnative_set_cublas_workspace_config(Iron_String config) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_set_cublas_workspace_config(STR_ARG(config), &message);
+    return status_result(st, message);
+}
+
+Iron_String Iron_mlnative_cublas_workspace_config(void) {
+    return take_message(iron_ml_cublas_workspace_config());
+}
 
 /* Hooks and custom functions: an Iron `func(Int) -> Int` the bridge calls
  * as an IronMlCallbackFn. A kept one is a retained copy of the closure,

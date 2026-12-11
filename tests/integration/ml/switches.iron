@@ -1,0 +1,153 @@
+// switches.iron -- the reproducibility and runtime switches and autocast
+// on the CPU (#1449): each switch round-trips, bad values are errors, the
+// inter-op thread count is set once, and an autocast region lowers
+// precision on its thread only and ends with its guard.
+import ml
+import os
+
+func ok(r: MlResult[Tensor]) -> Tensor {
+    match r {
+        MlResult.Ok(t) -> return t
+        MlResult.Err(e) -> {
+            println(e.to_string())
+            OS.exit(1)
+        }
+    }
+    return ok(r)
+}
+
+func status(label: String, e: MlError?) {
+    if e == null {
+        println("{label}: ok")
+    } else {
+        println("{label}: {e.kind} {e.to_string()}")
+    }
+}
+
+func precision_name(p: MlMatmulPrecision) -> String {
+    match p {
+        MlMatmulPrecision.Highest -> return "highest"
+        MlMatmulPrecision.High -> return "high"
+        MlMatmulPrecision.Medium -> return "medium"
+    }
+    return "?"
+}
+
+func switches() {
+    println("defaults: deterministic {Ml.are_deterministic_algorithms_enabled()} warn_only {Ml.is_deterministic_algorithms_warn_only_enabled()} cudnn deterministic {Ml.cudnn_deterministic()} benchmark {Ml.cudnn_benchmark()} matmul tf32 {Ml.cuda_matmul_allow_tf32()} cudnn tf32 {Ml.cudnn_allow_tf32()} precision {precision_name(Ml.float32_matmul_precision())}")
+    status("deterministic warn only", Ml.use_deterministic_algorithms(true, true))
+    println("  enabled {Ml.are_deterministic_algorithms_enabled()} warn_only {Ml.is_deterministic_algorithms_warn_only_enabled()}")
+    status("deterministic off", Ml.use_deterministic_algorithms(false, false))
+    println("  enabled {Ml.are_deterministic_algorithms_enabled()}")
+    Ml.set_cudnn_deterministic(true)
+    Ml.set_cudnn_benchmark(true)
+    Ml.set_cuda_matmul_allow_tf32(true)
+    Ml.set_cudnn_allow_tf32(false)
+    println("set: cudnn deterministic {Ml.cudnn_deterministic()} benchmark {Ml.cudnn_benchmark()} matmul tf32 {Ml.cuda_matmul_allow_tf32()} cudnn tf32 {Ml.cudnn_allow_tf32()}")
+    Ml.set_cudnn_deterministic(false)
+    Ml.set_cudnn_benchmark(false)
+    Ml.set_cuda_matmul_allow_tf32(false)
+    Ml.set_cudnn_allow_tf32(true)
+    println("reset: cudnn deterministic {Ml.cudnn_deterministic()} benchmark {Ml.cudnn_benchmark()} matmul tf32 {Ml.cuda_matmul_allow_tf32()} cudnn tf32 {Ml.cudnn_allow_tf32()}")
+    for p in [MlMatmulPrecision.Medium, MlMatmulPrecision.High, MlMatmulPrecision.Highest] {
+        status("precision {precision_name(p)}", Ml.set_float32_matmul_precision(p))
+        println("  now {precision_name(Ml.float32_matmul_precision())}")
+    }
+    println("cudnn available {Ml.cudnn_is_available()} cuda work started {Ml.cuda_work_started()}")
+}
+
+func threads() {
+    status("num threads 3", Ml.set_num_threads(3))
+    println("  num threads {Ml.num_threads()}")
+    status("num threads 0", Ml.set_num_threads(0))
+    status("interop threads 2", Ml.set_num_interop_threads(2))
+    println("  interop threads {Ml.num_interop_threads()}")
+    // Once set (or once inter-op work has run), it cannot change.
+    status("interop threads 3", Ml.set_num_interop_threads(3))
+    println("  interop threads {Ml.num_interop_threads()}")
+}
+
+func cublas() {
+    val before = Ml.cublas_workspace_config()
+    println("cublas config set before: {before != null}")
+    status("cublas bad", Ml.set_cublas_workspace_config("4096:8"))
+    status("cublas odd", Ml.set_cublas_workspace_config(":4096"))
+    status("cublas :16:8", Ml.set_cublas_workspace_config(":16:8"))
+    val now = Ml.cublas_workspace_config()
+    if now != null {
+        println("  now {now}")
+    }
+    status("full determinism", Ml.enable_full_determinism(7))
+    val after = Ml.cublas_workspace_config()
+    if after != null {
+        println("  config kept {after}")
+    }
+    println("  deterministic {Ml.are_deterministic_algorithms_enabled()} cudnn deterministic {Ml.cudnn_deterministic()} benchmark {Ml.cudnn_benchmark()} matmul tf32 {Ml.cuda_matmul_allow_tf32()} cudnn tf32 {Ml.cudnn_allow_tf32()}")
+    // Deterministic algorithms on: an operation without a deterministic
+    // implementation on this device would fail; on the CPU these run.
+    val x = ok(Ml.from_floats([1.0, 2.0, 3.0, 4.0], [4], MlDevice.cpu()))
+    val idx = ok(Ml.from_ints([0, 1, 0, 1], [4], MlDevice.cpu()))
+    val acc = ok(Ml.zeros_with([2], MlTensorOptions.of(MlDtype.Float64, MlDevice.cpu())))
+    val added = ok(acc.index_add(0, idx, x))
+    match added.to_floats() {
+        MlResult.Ok(vs) -> println("  index_add on the cpu: {vs[0]} {vs[1]}")
+        MlResult.Err(e) -> println("  index_add on the cpu: {e.to_string()}")
+    }
+    status("deterministic off again", Ml.use_deterministic_algorithms(false, false))
+}
+
+func autocast_dtype(label: String, device: MlDevice) {
+    val a = ok(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)], [2, 2], device))
+    val r = a.matmul(a)
+    match r {
+        MlResult.Ok(t) -> println("{label}: matmul {t.dtype_name()} autocast {Ml.is_autocast_enabled(device)}")
+        MlResult.Err(e) -> println("{label}: {e.to_string()}")
+    }
+}
+
+func autocast() {
+    val cpu = MlDevice.cpu()
+    autocast_dtype("before", cpu)
+    match MlAutocastGuard.new(cpu, MlDtype.BFloat16) {
+        MlResult.Ok(g) -> {
+            autocast_dtype("bfloat16 region", cpu)
+            match MlAutocastGuard.new(cpu, MlDtype.Float16) {
+                MlResult.Ok(inner) -> autocast_dtype("nested float16 region", cpu)
+                MlResult.Err(e) -> println("nested: {e.to_string()}")
+            }
+            autocast_dtype("back in the bfloat16 region", cpu)
+            // Another thread is outside the region.
+            val t = spawn("autocast-other-thread") {
+                return Ml.is_autocast_enabled(MlDevice.cpu())
+            }
+            val other = await t
+            println("other thread in the region: {other}")
+            // Backward of what the region recorded.
+            val w = ok(ok(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(1.0)], [2, 2], cpu)).requires_grad_())
+            val y = ok(ok(w.matmul(w)).sum())
+            println("loss {y.dtype_name()} backward {y.backward() == null}")
+            val gw = w.grad()
+            if gw != null {
+                println("grad {gw.dtype_name()}")
+            }
+        }
+        MlResult.Err(e) -> println("bfloat16: {e.to_string()}")
+    }
+    autocast_dtype("after", cpu)
+    match MlAutocastGuard.new(cpu, MlDtype.Float64) {
+        MlResult.Ok(g) -> println("float64 autocast: no error")
+        MlResult.Err(e) -> println("float64 autocast: {e.kind} {e.to_string()}")
+    }
+    match MlAutocastGuard.new(MlDevice.cuda(0), MlDtype.Float16) {
+        MlResult.Ok(g) -> println("cuda autocast on the cpu package: no error")
+        MlResult.Err(e) -> println("cuda autocast on the cpu package: {e.kind}")
+    }
+}
+
+func main() {
+    switches()
+    threads()
+    cublas()
+    autocast()
+    println("live tensors: {Ml.live_tensors()}")
+}

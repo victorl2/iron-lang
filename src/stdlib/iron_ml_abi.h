@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 8
+#define IRON_ML_ABI_VERSION 9
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -303,6 +303,56 @@ enum {
 typedef struct IronMlGuard IronMlGuard;
 IRON_ML_API IronMlGuard *iron_ml_guard_new(int32_t kind, int32_t on);
 IRON_ML_API void         iron_ml_guard_release(IronMlGuard *g);
+
+/* Autocast (upstream torch.autocast(device_type, dtype)): enables automatic
+ * mixed precision for one device type on the calling thread, with dtype
+ * (IRON_ML_DTYPE_FLOAT16 or _BFLOAT16) as the lower precision; released
+ * with iron_ml_guard_release, which restores the thread's previous state
+ * and clears the cast cache when the outermost autocast region ends. */
+IRON_ML_API IronMlStatus iron_ml_autocast_guard_new(int32_t device_type, int32_t dtype,
+                                                    IronMlGuard **out, char **message);
+IRON_ML_API int32_t      iron_ml_autocast_enabled(int32_t device_type);
+
+/* ── Reproducibility and runtime switches (stdlib/ml.iron) ───────────── */
+
+/* Whether CUDA work has run in this process: a CUDA context exists on
+ * some device. Settings LibTorch reads once at CUDA's first use
+ * (CUBLAS_WORKSPACE_CONFIG) no longer take effect after that. */
+IRON_ML_API int32_t      iron_ml_cuda_work_started(void);
+/* Upstream torch::cuda::cudnn_is_available, and false when the bridge
+ * turned cuDNN off because its engine libraries are missing. */
+IRON_ML_API int32_t      iron_ml_cudnn_is_available(void);
+/* Upstream at::globalContext().setDeterministicAlgorithms. */
+IRON_ML_API IronMlStatus iron_ml_set_deterministic_algorithms(int32_t on, int32_t warn_only,
+                                                              char **message);
+IRON_ML_API int32_t      iron_ml_deterministic_algorithms(void);
+IRON_ML_API int32_t      iron_ml_deterministic_algorithms_warn_only(void);
+/* Boolean switches of at::globalContext(). */
+enum {
+    IRON_ML_FLAG_CUDNN_DETERMINISTIC = 0,   /* setDeterministicCuDNN */
+    IRON_ML_FLAG_CUDNN_BENCHMARK     = 1,   /* setBenchmarkCuDNN */
+    IRON_ML_FLAG_CUBLAS_TF32         = 2,   /* setAllowTF32CuBLAS */
+    IRON_ML_FLAG_CUDNN_TF32          = 3    /* setAllowTF32CuDNN */
+};
+IRON_ML_API IronMlStatus iron_ml_flag_set(int32_t flag, int32_t on, char **message);
+IRON_ML_API int32_t      iron_ml_flag(int32_t flag);
+/* Upstream setFloat32MatmulPrecision: 0 "highest", 1 "high", 2 "medium". */
+IRON_ML_API IronMlStatus iron_ml_set_float32_matmul_precision(int32_t precision, char **message);
+IRON_ML_API int32_t      iron_ml_float32_matmul_precision(void);
+/* Upstream at::set_num_threads / get_num_threads (intra-op) and
+ * set_num_interop_threads / get_num_interop_threads; the inter-op count
+ * can be set once, before any inter-op work. */
+IRON_ML_API IronMlStatus iron_ml_set_num_threads(int64_t n, char **message);
+IRON_ML_API int64_t      iron_ml_num_threads(void);
+IRON_ML_API IronMlStatus iron_ml_set_num_interop_threads(int64_t n, char **message);
+IRON_ML_API int64_t      iron_ml_num_interop_threads(void);
+/* Sets CUBLAS_WORKSPACE_CONFIG (":SIZE:COUNT" repeated) in this process.
+ * Fails after CUDA work has run unless the variable already has this
+ * value: cuBLAS has read it by then. */
+IRON_ML_API IronMlStatus iron_ml_set_cublas_workspace_config(const char *config, int64_t len,
+                                                             char **message);
+/* The variable's value (the caller's, iron_ml_string_free), or NULL. */
+IRON_ML_API char        *iron_ml_cublas_workspace_config(void);
 
 /* ── Hooks and custom functions (stdlib/ml_autograd.iron) ────────────── */
 

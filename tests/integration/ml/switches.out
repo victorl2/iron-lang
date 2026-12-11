@@ -1,0 +1,42 @@
+defaults: deterministic false warn_only false cudnn deterministic false benchmark false matmul tf32 false cudnn tf32 true precision highest
+deterministic warn only: ok
+  enabled true warn_only true
+deterministic off: ok
+  enabled false
+set: cudnn deterministic true benchmark true matmul tf32 true cudnn tf32 false
+reset: cudnn deterministic false benchmark false matmul tf32 false cudnn tf32 true
+precision medium: ok
+  now medium
+precision high: ok
+  now high
+precision highest: ok
+  now highest
+cudnn available false cuda work started false
+num threads 3: ok
+  num threads 3
+num threads 0: InvalidArgument Ml.set_num_threads: a thread count of 0
+interop threads 2: ok
+  interop threads 2
+interop threads 3: Torch Ml.set_num_interop_threads: Error: cannot set number of interop threads after parallel work has started or set_num_interop_threads called
+  interop threads 2
+cublas config set before: false
+cublas bad: InvalidArgument Ml.set_cublas_workspace_config: CUBLAS_WORKSPACE_CONFIG "4096:8" is not ":SIZE:COUNT" (such as ":4096:8")
+cublas odd: InvalidArgument Ml.set_cublas_workspace_config: CUBLAS_WORKSPACE_CONFIG ":4096" is not ":SIZE:COUNT" (such as ":4096:8")
+cublas :16:8: ok
+  now :16:8
+full determinism: ok
+  config kept :16:8
+  deterministic true cudnn deterministic true benchmark false matmul tf32 false cudnn tf32 false
+  index_add on the cpu: 4 6
+deterministic off again: ok
+before: matmul Float autocast false
+bfloat16 region: matmul BFloat16 autocast true
+nested float16 region: matmul Half autocast true
+back in the bfloat16 region: matmul BFloat16 autocast true
+other thread in the region: false
+loss BFloat16 backward true
+grad Float
+after: matmul Float autocast false
+float64 autocast: InvalidArgument MlAutocastGuard.new: autocast lowers precision to Float16 or BFloat16, not Double
+cuda autocast on the cpu package: DeviceUnavailable
+live tensors: 0
