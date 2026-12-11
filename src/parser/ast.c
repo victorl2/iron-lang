@@ -1,4 +1,5 @@
 #include "parser/ast.h"
+#include "vendor/stb_ds.h"
 #include <stddef.h>
 #include <string.h>
 
@@ -424,4 +425,438 @@ bool iron_iface_sig_dispatchable(const Iron_FuncDecl *sig) {
         if (!plain) return false;
     }
     return true;
+}
+
+/* ── Deep copy ───────────────────────────────────────────────────────────── */
+
+/* Every node and node array met once: a subtree or array the parser shares
+ * between two places (a function type's parameters, a desugared call's
+ * arguments) is shared the same way in the copy. */
+typedef struct {
+    Iron_Arena *arena;
+    struct { const void *key; void *value; } *seen;
+    bool generated;
+} Cloner;
+
+_Static_assert(IRON_NODE_COUNT == 54, "iron_ast_clone: a new node kind needs a case");
+
+static size_t node_size(Iron_NodeKind k) {
+    switch (k) {
+        case IRON_NODE_PROGRAM:         return sizeof(Iron_Program);
+        case IRON_NODE_IMPORT_DECL:     return sizeof(Iron_ImportDecl);
+        case IRON_NODE_OBJECT_DECL:     return sizeof(Iron_ObjectDecl);
+        case IRON_NODE_INTERFACE_DECL:  return sizeof(Iron_InterfaceDecl);
+        case IRON_NODE_ENUM_DECL:       return sizeof(Iron_EnumDecl);
+        case IRON_NODE_FUNC_DECL:       return sizeof(Iron_FuncDecl);
+        case IRON_NODE_METHOD_DECL:     return sizeof(Iron_MethodDecl);
+        case IRON_NODE_VAL_DECL:        return sizeof(Iron_ValDecl);
+        case IRON_NODE_VAR_DECL:        return sizeof(Iron_VarDecl);
+        case IRON_NODE_ASSIGN:          return sizeof(Iron_AssignStmt);
+        case IRON_NODE_RETURN:          return sizeof(Iron_ReturnStmt);
+        case IRON_NODE_IF:              return sizeof(Iron_IfStmt);
+        case IRON_NODE_WHILE:           return sizeof(Iron_WhileStmt);
+        case IRON_NODE_FOR:             return sizeof(Iron_ForStmt);
+        case IRON_NODE_MATCH:           return sizeof(Iron_MatchStmt);
+        case IRON_NODE_DEFER:           return sizeof(Iron_DeferStmt);
+        case IRON_NODE_FREE:            return sizeof(Iron_FreeStmt);
+        case IRON_NODE_LEAK:            return sizeof(Iron_LeakStmt);
+        case IRON_NODE_SPAWN:           return sizeof(Iron_SpawnStmt);
+        case IRON_NODE_BLOCK:           return sizeof(Iron_Block);
+        case IRON_NODE_BREAK:
+        case IRON_NODE_CONTINUE:        return sizeof(Iron_LoopJumpStmt);
+        case IRON_NODE_IN_ARENA:        return sizeof(Iron_InArenaBlock);
+        case IRON_NODE_INT_LIT:         return sizeof(Iron_IntLit);
+        case IRON_NODE_FLOAT_LIT:       return sizeof(Iron_FloatLit);
+        case IRON_NODE_STRING_LIT:      return sizeof(Iron_StringLit);
+        case IRON_NODE_INTERP_STRING:   return sizeof(Iron_InterpString);
+        case IRON_NODE_BOOL_LIT:        return sizeof(Iron_BoolLit);
+        case IRON_NODE_NULL_LIT:        return sizeof(Iron_NullLit);
+        case IRON_NODE_IDENT:           return sizeof(Iron_Ident);
+        case IRON_NODE_BINARY:          return sizeof(Iron_BinaryExpr);
+        case IRON_NODE_UNARY:           return sizeof(Iron_UnaryExpr);
+        case IRON_NODE_CALL:            return sizeof(Iron_CallExpr);
+        case IRON_NODE_METHOD_CALL:     return sizeof(Iron_MethodCallExpr);
+        case IRON_NODE_FIELD_ACCESS:    return sizeof(Iron_FieldAccess);
+        case IRON_NODE_INDEX:           return sizeof(Iron_IndexExpr);
+        case IRON_NODE_SLICE:           return sizeof(Iron_SliceExpr);
+        case IRON_NODE_LAMBDA:          return sizeof(Iron_LambdaExpr);
+        case IRON_NODE_HEAP:            return sizeof(Iron_HeapExpr);
+        case IRON_NODE_RC:              return sizeof(Iron_RcExpr);
+        case IRON_NODE_WEAK_RC_NULL:    return sizeof(Iron_WeakRcNullExpr);
+        case IRON_NODE_COMPTIME:        return sizeof(Iron_ComptimeExpr);
+        case IRON_NODE_IS:              return sizeof(Iron_IsExpr);
+        case IRON_NODE_CONSTRUCT:       return sizeof(Iron_ConstructExpr);
+        case IRON_NODE_ARRAY_LIT:       return sizeof(Iron_ArrayLit);
+        case IRON_NODE_AWAIT:           return sizeof(Iron_AwaitExpr);
+        case IRON_NODE_ERROR:           return sizeof(Iron_ErrorNode);
+        case IRON_NODE_PARAM:           return sizeof(Iron_Param);
+        case IRON_NODE_FIELD:           return sizeof(Iron_Field);
+        case IRON_NODE_MATCH_CASE:      return sizeof(Iron_MatchCase);
+        case IRON_NODE_ENUM_VARIANT:    return sizeof(Iron_EnumVariant);
+        case IRON_NODE_TYPE_ANNOTATION: return sizeof(Iron_TypeAnnotation);
+        case IRON_NODE_PATTERN:         return sizeof(Iron_Pattern);
+        case IRON_NODE_ENUM_CONSTRUCT:  return sizeof(Iron_EnumConstruct);
+        case IRON_NODE_COUNT:           break;
+    }
+    return 0;
+}
+
+static void *cl_seen(Cloner *c, const void *p) {
+    ptrdiff_t i = hmgeti(c->seen, p);
+    return i >= 0 ? c->seen[i].value : NULL;
+}
+
+static Iron_Node *cl_node(Cloner *c, const Iron_Node *n);
+
+/* A copy of the node array `arr` of `count` elements (an arena array, so
+ * arrlen() works on it). An empty array is kept as it is. */
+static Iron_Node **cl_nodes(Cloner *c, Iron_Node *const *arr, int count) {
+    if (!arr || count <= 0) return (Iron_Node **)arr;
+    Iron_Node **done = (Iron_Node **)cl_seen(c, arr);
+    if (done) return done;
+    Iron_Node **out = (Iron_Node **)iron_arena_arr_new(c->arena, (size_t)count,
+                                                        sizeof(Iron_Node *));
+    if (!out) iron_oom_abort("ast.c:iron_ast_clone array");
+    hmput(c->seen, (const void *)arr, (void *)out);
+    for (int i = 0; i < count; i++) out[i] = cl_node(c, arr[i]);
+    return out;
+}
+
+/* Arrays of plain values (names, flags) are copied too: a pass may edit
+ * one in place. */
+static void *cl_plain(Cloner *c, const void *arr, int count, size_t elem) {
+    if (!arr || count <= 0) return (void *)arr;
+    void *done = cl_seen(c, arr);
+    if (done) return done;
+    void *out = iron_arena_arr_new(c->arena, (size_t)count, elem);
+    if (!out) iron_oom_abort("ast.c:iron_ast_clone values");
+    memcpy(out, arr, (size_t)count * elem);
+    hmput(c->seen, arr, out);
+    return out;
+}
+
+#define CL(f)         (n->f = cl_node(c, n->f))
+#define CLN(f, count) (n->f = cl_nodes(c, n->f, n->count))
+#define CLV(f, count) (n->f = cl_plain(c, n->f, n->count, sizeof *n->f))
+
+static Iron_Node *cl_node(Cloner *c, const Iron_Node *src) {
+    if (!src) return NULL;
+    Iron_Node *done = (Iron_Node *)cl_seen(c, src);
+    if (done) return done;
+    size_t size = node_size(src->kind);
+    if (!size) iron_ice("iron_ast_clone: node kind %d", (int)src->kind);
+    Iron_Node *copy = (Iron_Node *)iron_arena_alloc(c->arena, size, _Alignof(max_align_t));
+    if (!copy) iron_oom_abort("ast.c:iron_ast_clone node");
+    memcpy(copy, src, size);
+    hmput(c->seen, (const void *)src, (void *)copy);
+    switch (copy->kind) {
+        case IRON_NODE_PROGRAM: {
+            Iron_Program *n = (Iron_Program *)copy;
+            CLN(decls, decl_count);
+            break;
+        }
+        case IRON_NODE_IMPORT_DECL:
+        case IRON_NODE_BREAK:
+        case IRON_NODE_CONTINUE:
+        case IRON_NODE_INT_LIT:
+        case IRON_NODE_FLOAT_LIT:
+        case IRON_NODE_STRING_LIT:
+        case IRON_NODE_BOOL_LIT:
+        case IRON_NODE_NULL_LIT:
+        case IRON_NODE_IDENT:
+        case IRON_NODE_ERROR:
+            break;
+        case IRON_NODE_OBJECT_DECL: {
+            Iron_ObjectDecl *n = (Iron_ObjectDecl *)copy;
+            CLN(fields, field_count);
+            CLN(generic_params, generic_param_count);
+            CLV(implements_names, implements_count);
+            break;
+        }
+        case IRON_NODE_INTERFACE_DECL: {
+            Iron_InterfaceDecl *n = (Iron_InterfaceDecl *)copy;
+            CLN(method_sigs, method_count);
+            break;
+        }
+        case IRON_NODE_ENUM_DECL: {
+            Iron_EnumDecl *n = (Iron_EnumDecl *)copy;
+            CLN(variants, variant_count);
+            CLN(generic_params, generic_param_count);
+            break;
+        }
+        case IRON_NODE_FUNC_DECL: {
+            Iron_FuncDecl *n = (Iron_FuncDecl *)copy;
+            CLN(params, param_count);
+            CL(return_type);
+            CL(body);
+            CLN(generic_params, generic_param_count);
+            break;
+        }
+        case IRON_NODE_METHOD_DECL: {
+            Iron_MethodDecl *n = (Iron_MethodDecl *)copy;
+            CLN(params, param_count);
+            CL(return_type);
+            CL(body);
+            CLN(generic_params, generic_param_count);
+            break;
+        }
+        case IRON_NODE_VAL_DECL: {
+            Iron_ValDecl *n = (Iron_ValDecl *)copy;
+            CL(type_ann);
+            CL(init);
+            CLV(binding_names, binding_count);
+            break;
+        }
+        case IRON_NODE_VAR_DECL: {
+            Iron_VarDecl *n = (Iron_VarDecl *)copy;
+            CL(type_ann);
+            CL(init);
+            break;
+        }
+        case IRON_NODE_ASSIGN: {
+            Iron_AssignStmt *n = (Iron_AssignStmt *)copy;
+            CL(target);
+            CL(value);
+            break;
+        }
+        case IRON_NODE_RETURN: {
+            Iron_ReturnStmt *n = (Iron_ReturnStmt *)copy;
+            CL(value);
+            break;
+        }
+        case IRON_NODE_IF: {
+            Iron_IfStmt *n = (Iron_IfStmt *)copy;
+            CL(condition);
+            CL(body);
+            CLN(elif_conds, elif_count);
+            CLN(elif_bodies, elif_count);
+            CL(else_body);
+            break;
+        }
+        case IRON_NODE_WHILE: {
+            Iron_WhileStmt *n = (Iron_WhileStmt *)copy;
+            CL(condition);
+            CL(body);
+            break;
+        }
+        case IRON_NODE_FOR: {
+            Iron_ForStmt *n = (Iron_ForStmt *)copy;
+            CL(iterable);
+            CL(body);
+            CL(pool_expr);
+            n->pfor_captures = NULL;
+            n->pfor_capture_count = 0;
+            break;
+        }
+        case IRON_NODE_MATCH: {
+            Iron_MatchStmt *n = (Iron_MatchStmt *)copy;
+            CL(subject);
+            CLN(cases, case_count);
+            CL(else_body);
+            break;
+        }
+        case IRON_NODE_DEFER: {
+            Iron_DeferStmt *n = (Iron_DeferStmt *)copy;
+            CL(expr);
+            break;
+        }
+        case IRON_NODE_FREE: {
+            Iron_FreeStmt *n = (Iron_FreeStmt *)copy;
+            CL(expr);
+            break;
+        }
+        case IRON_NODE_LEAK: {
+            Iron_LeakStmt *n = (Iron_LeakStmt *)copy;
+            CL(expr);
+            break;
+        }
+        case IRON_NODE_SPAWN: {
+            Iron_SpawnStmt *n = (Iron_SpawnStmt *)copy;
+            CL(pool_expr);
+            CL(body);
+            n->captures = NULL;
+            n->capture_count = 0;
+            break;
+        }
+        case IRON_NODE_BLOCK: {
+            Iron_Block *n = (Iron_Block *)copy;
+            CLN(stmts, stmt_count);
+            break;
+        }
+        case IRON_NODE_IN_ARENA: {
+            Iron_InArenaBlock *n = (Iron_InArenaBlock *)copy;
+            CL(arena_expr);
+            CL(body);
+            break;
+        }
+        case IRON_NODE_INTERP_STRING: {
+            Iron_InterpString *n = (Iron_InterpString *)copy;
+            CLN(parts, part_count);
+            break;
+        }
+        case IRON_NODE_BINARY: {
+            Iron_BinaryExpr *n = (Iron_BinaryExpr *)copy;
+            CL(left);
+            CL(right);
+            break;
+        }
+        case IRON_NODE_UNARY: {
+            Iron_UnaryExpr *n = (Iron_UnaryExpr *)copy;
+            CL(operand);
+            break;
+        }
+        case IRON_NODE_CALL: {
+            Iron_CallExpr *n = (Iron_CallExpr *)copy;
+            CL(callee);
+            CLN(args, arg_count);
+            CL(desugared);
+            CL(generic_callee);
+            break;
+        }
+        case IRON_NODE_METHOD_CALL: {
+            Iron_MethodCallExpr *n = (Iron_MethodCallExpr *)copy;
+            if (c->generated) n->is_generated = true;
+            CL(object);
+            CLN(args, arg_count);
+            CLN(generic_args, generic_arg_count);
+            break;
+        }
+        case IRON_NODE_FIELD_ACCESS: {
+            Iron_FieldAccess *n = (Iron_FieldAccess *)copy;
+            if (c->generated) n->is_generated = true;
+            CL(object);
+            break;
+        }
+        case IRON_NODE_INDEX: {
+            Iron_IndexExpr *n = (Iron_IndexExpr *)copy;
+            CL(object);
+            CL(index);
+            CLN(type_args, type_arg_count);
+            break;
+        }
+        case IRON_NODE_SLICE: {
+            Iron_SliceExpr *n = (Iron_SliceExpr *)copy;
+            CL(object);
+            CL(start);
+            CL(end);
+            break;
+        }
+        case IRON_NODE_LAMBDA: {
+            Iron_LambdaExpr *n = (Iron_LambdaExpr *)copy;
+            CLN(params, param_count);
+            CL(return_type);
+            CL(body);
+            n->captures = NULL;
+            n->capture_count = 0;
+            break;
+        }
+        case IRON_NODE_HEAP: {
+            Iron_HeapExpr *n = (Iron_HeapExpr *)copy;
+            CL(inner);
+            CL(arena_expr);
+            break;
+        }
+        case IRON_NODE_RC: {
+            Iron_RcExpr *n = (Iron_RcExpr *)copy;
+            CL(inner);
+            CL(list_literal);
+            break;
+        }
+        case IRON_NODE_WEAK_RC_NULL: {
+            Iron_WeakRcNullExpr *n = (Iron_WeakRcNullExpr *)copy;
+            CL(alloc_inner);
+            break;
+        }
+        case IRON_NODE_COMPTIME: {
+            Iron_ComptimeExpr *n = (Iron_ComptimeExpr *)copy;
+            CL(inner);
+            break;
+        }
+        case IRON_NODE_IS: {
+            Iron_IsExpr *n = (Iron_IsExpr *)copy;
+            CL(expr);
+            break;
+        }
+        case IRON_NODE_AWAIT: {
+            Iron_AwaitExpr *n = (Iron_AwaitExpr *)copy;
+            CL(handle);
+            break;
+        }
+        case IRON_NODE_CONSTRUCT: {
+            Iron_ConstructExpr *n = (Iron_ConstructExpr *)copy;
+            CLN(args, arg_count);
+            CLN(generic_args, generic_arg_count);
+            CL(desugared);
+            break;
+        }
+        case IRON_NODE_ARRAY_LIT: {
+            Iron_ArrayLit *n = (Iron_ArrayLit *)copy;
+            CL(type_ann);
+            CL(size);
+            CLN(elements, element_count);
+            break;
+        }
+        case IRON_NODE_PARAM: {
+            Iron_Param *n = (Iron_Param *)copy;
+            CL(type_ann);
+            break;
+        }
+        case IRON_NODE_FIELD: {
+            Iron_Field *n = (Iron_Field *)copy;
+            CL(type_ann);
+            break;
+        }
+        case IRON_NODE_MATCH_CASE: {
+            Iron_MatchCase *n = (Iron_MatchCase *)copy;
+            CL(pattern);
+            CL(body);
+            break;
+        }
+        case IRON_NODE_ENUM_VARIANT: {
+            Iron_EnumVariant *n = (Iron_EnumVariant *)copy;
+            CLN(payload_type_anns, payload_count);
+            CLV(payload_is_boxed, payload_count);
+            break;
+        }
+        case IRON_NODE_TYPE_ANNOTATION: {
+            Iron_TypeAnnotation *n = (Iron_TypeAnnotation *)copy;
+            CLN(generic_args, generic_arg_count);
+            CL(array_size);
+            CLN(func_params, func_param_count);
+            CL(func_return);
+            CLN(tuple_elems, tuple_elem_count);
+            CL(pointer_pointee);
+            CL(weak_rc_inner);
+            CL(rc_inner);
+            CL(array_elem_ann);
+            break;
+        }
+        case IRON_NODE_PATTERN: {
+            Iron_Pattern *n = (Iron_Pattern *)copy;
+            CLN(nested_patterns, binding_count);
+            CLV(binding_names, binding_count);
+            break;
+        }
+        case IRON_NODE_ENUM_CONSTRUCT: {
+            Iron_EnumConstruct *n = (Iron_EnumConstruct *)copy;
+            if (c->generated) n->reserved_flags[1] = true;  /* written in generated code */
+            CLN(args, arg_count);
+            CLN(reserved_generic_args, reserved_generic_arg_count);
+            break;
+        }
+        case IRON_NODE_COUNT:
+            break;
+    }
+    return copy;
+}
+
+#undef CL
+#undef CLN
+#undef CLV
+
+Iron_Node *iron_ast_clone(Iron_Arena *arena, const Iron_Node *node, bool generated) {
+    Cloner c = { arena, NULL, generated };
+    Iron_Node *copy = cl_node(&c, node);
+    hmfree(c.seen);
+    return copy;
 }

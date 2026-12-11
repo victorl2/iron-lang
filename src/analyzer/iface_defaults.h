@@ -12,8 +12,10 @@
  * teaching the resolver, typecheck, HIR lowering and the dispatcher emitter
  * about a second kind of method, the default is MONOMORPHISED: for each
  * (implementor, defaulted method) pair with no user-written method, the
- * signature+body is pretty-printed, wrapped in `patch object <T> { ... }`,
- * re-parsed, and the resulting method decls are appended to the program.
+ * declarations the parser makes for `patch object <T> { <the default> }`
+ * are appended to the program, the method's parameters, return type and
+ * body a copy of the default's AST (iron_ast_clone; #1385: printing and
+ * reparsing each copy cost a printer, lexer and parser run per pair).
  * Downstream passes then see an ordinary patch method on the concrete type:
  * `self` resolves to the implementor, the interface's tier (readonly / pure /
  * mutating) is preserved verbatim, and the generated dispatcher finds

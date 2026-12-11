@@ -1,10 +1,6 @@
 /* Interface default-body monomorphisation. See iface_defaults.h. */
 
 #include "analyzer/iface_defaults.h"
-#include "parser/printer.h"
-#include "parser/parser.h"
-#include "lexer/lexer.h"
-#include "util/strbuf.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
@@ -49,76 +45,83 @@ static bool has_method(MethodSet *set, const char *type_name, const char *method
     return shgeti(set, key) >= 0;
 }
 
-/* Parse `patch object <type> { <method source> }` and append every decl the
- * parser produces (the patch decl plus its hoisted method decls) to the
- * program. Nodes live in the caller's arena, spans point into the snippet
- * (its filename names the interface and method for diagnostics). */
+/* Append `patch object <type> { <the default method> }` to the program:
+ * the patch declaration and the method, as the parser makes them for that
+ * source (iron_parse_patch_decl), with the method's parameters, return
+ * type and body a copy of the default's. Nodes live in the caller's arena;
+ * spans are the default's own, in the interface's file. */
 static void synthesize_one(Iron_Program *program, Iron_Arena *arena,
-                           Iron_DiagList *diags, const char *type_name,
-                           const char *iface_name, Iron_FuncDecl *sig) {
-    char *method_src = iron_print_ast((Iron_Node *)sig, NULL, arena);
-    if (!method_src) return;
+                           const char *type_name, Iron_FuncDecl *sig) {
+    /* The default as a declaration: parameters, return type and body. The
+     * copy is compiler-generated code for a type that opted in with `impl`:
+     * it may use the generated-code forms (#455). */
+    Iron_FuncDecl *copy = (Iron_FuncDecl *)iron_ast_clone(arena, (Iron_Node *)sig, true);
+    if (!copy) return;
+    Iron_Span at = sig->span;
+    /* Where the parser puts the receiver: the `func` keyword. */
+    Iron_Span func_kw = iron_span_make(at.filename, at.line, at.col, at.line, at.col + 3);
 
-    Iron_StrBuf sb = iron_strbuf_create(256 + strlen(method_src));
-    iron_strbuf_appendf(&sb, "patch object %s {\n%s\n}\n", type_name, method_src);
-    size_t len = sb.len;
-    char *snippet = iron_arena_strdup(arena, iron_strbuf_get(&sb), len);
-    iron_strbuf_free(&sb);
-    if (!snippet) return;
+    Iron_ObjectDecl *patch = ARENA_ALLOC(arena, Iron_ObjectDecl);
+    Iron_MethodDecl *m = ARENA_ALLOC(arena, Iron_MethodDecl);
+    if (!patch || !m) iron_oom_abort("iface_defaults.c:synthesize_one");
+    patch->kind = IRON_NODE_OBJECT_DECL;
+    patch->span = at;
+    patch->name = type_name;
+    patch->is_patch = true;
+    patch->target_type_name = type_name;
 
-    size_t fname_len = strlen(iface_name) + strlen(sig->name) + 32;
-    char *fname = (char *)iron_arena_alloc(arena, fname_len, 1);
-    if (!fname) return;
-    snprintf(fname, fname_len, "<default %s.%s for %s>", iface_name, sig->name, type_name);
-
-    /* Diagnostics in the copied body point at the interface's default
-     * method in its own file (the body starts on the snippet's second
-     * line, so the first is placed just above it). A synthetic name such
-     * as "<default Counter.bump for C>" named no real file, showed lines
-     * of some other source, and made the body look like code from another
-     * file to the privacy check. */
-    const char *src_name = sig->span.filename ? sig->span.filename : fname;
-    Iron_Lexer lexer = iron_lexer_create(snippet, src_name, arena, diags);
-    /* The method text may begin with blank lines (a doc comment, layout):
-     * its first token must land on the declaration's line. */
-    uint32_t lead = 0;
-    for (const char *c = method_src; *c; ) {
-        if (*c == '\n') { lead++; c++; continue; }
-        if (*c == ' ' || *c == '\t' || *c == '\r') { c++; continue; }
-        /* The printed documentation and directive lines. */
-        if (c[0] == '/' && c[1] == '/') {
-            const char *nl = strchr(c, '\n');
-            if (!nl) break;
-            c = nl;
-            continue;
-        }
-        break;
+    Iron_Node **params = copy->params;
+    int param_count = copy->param_count;
+    if (!sig->is_static) {
+        Iron_Param *self = ARENA_ALLOC(arena, Iron_Param);
+        Iron_TypeAnnotation *self_type = ARENA_ALLOC(arena, Iron_TypeAnnotation);
+        if (!self || !self_type) iron_oom_abort("iface_defaults.c:synthesize_one self");
+        self_type->kind = IRON_NODE_TYPE_ANNOTATION;
+        self_type->span = func_kw;
+        self_type->name = type_name;
+        self->kind = IRON_NODE_PARAM;
+        self->span = func_kw;
+        self->name = "self";
+        self->type_ann = (Iron_Node *)self_type;
+        /* Mutating unless readonly or pure, as for a method of a patch. */
+        self->is_mut_receiver = !(sig->is_readonly || sig->is_pure);
+        params = (Iron_Node **)iron_arena_arr_new(arena, (size_t)param_count + 1,
+                                                  sizeof(Iron_Node *));
+        if (!params) iron_oom_abort("iface_defaults.c:synthesize_one params");
+        params[0] = (Iron_Node *)self;
+        for (int i = 0; i < param_count; i++) params[i + 1] = copy->params[i];
+        param_count++;
     }
-    if (sig->span.line > 1 + lead) iron_lexer_set_origin(&lexer, sig->span.line - 1 - lead, 1);
-    Iron_Token *tokens = iron_lex_all(&lexer);
-    int token_count = (int)arrlen(tokens);
-    Iron_Parser parser = iron_parser_create(tokens, token_count, snippet, src_name,
-                                            arena, diags);
-    parser.quiet_hints = true;  /* reported on the original */
-    /* The copy is compiler-generated code for a type that opted in with
-     * `impl`: it may use the generated-code forms (#455). */
-    parser.generated = true;
-    Iron_Node *ast = iron_parse(&parser);
-    arrfree(tokens);
-    if (!ast || ast->kind != IRON_NODE_PROGRAM) return;
 
-    Iron_Program *sub = (Iron_Program *)ast;
-    for (int i = 0; i < sub->decl_count; i++) {
-        Iron_Node *d = sub->decls[i];
-        if (!d) continue;
-        if (d->kind == IRON_NODE_METHOD_DECL) ((Iron_MethodDecl *)d)->is_iface_default = true;
-        arrput(program->decls, d);
-        program->decl_count++;
-    }
+    m->kind = IRON_NODE_METHOD_DECL;
+    m->span = at;
+    m->type_name = type_name;
+    m->method_name = sig->name;
+    m->params = params;
+    m->param_count = param_count;
+    m->return_type = copy->return_type;
+    m->body = copy->body;
+    m->is_receiver_form = true;
+    m->is_readonly = sig->is_readonly;
+    m->is_pure = sig->is_pure;
+    m->is_static = sig->is_static;
+    m->is_fusible = sig->is_fusible;
+    m->hints = sig->hints;
+    m->doc_comment = sig->doc_comment;
+    m->directives = sig->directives;
+    m->directive_count = sig->directive_count;
+    m->is_patch_member = true;
+    m->is_iface_default = true;
+    m->token_hash = sig->token_hash;
+
+    arrput(program->decls, (Iron_Node *)patch);
+    arrput(program->decls, (Iron_Node *)m);
+    program->decl_count += 2;
 }
 
 void iron_iface_synthesize_defaults(Iron_Program *program, Iron_Arena *arena,
                                     Iron_DiagList *diags) {
+    (void)diags;
     if (!program || !program->decls) return;
     /* Snapshot: only user-written declarations are candidates; the decls we
      * append are never implementors or interfaces themselves. */
@@ -143,7 +146,7 @@ void iron_iface_synthesize_defaults(Iron_Program *program, Iron_Arena *arena,
                 if (!sig->body || !sig->name) continue;
                 if (has_method(methods, od->name, sig->name)) continue;
                 int before = program->decl_count;
-                synthesize_one(program, arena, diags, od->name, iface_name, sig);
+                synthesize_one(program, arena, od->name, sig);
                 methods_add_from(&methods, program, before);
             }
         }

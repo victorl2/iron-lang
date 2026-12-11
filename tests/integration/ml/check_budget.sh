@@ -13,15 +13,14 @@
 # one_layer.iron, which uses one layer, guards any program using a layer:
 # keeping a used interface keeps all of its implementors (ml_prune.c), and
 # this measures what that costs. one_optimizer.iron, one layer trained by
-# Adam, guards any program that trains (350 million). frontend/nn.iron,
+# Adam, guards any program that trains. frontend/nn.iron,
 # frontend/layers.iron and frontend/optim.iron exercise most of the layers
-# or optimizers on purpose, against native C++, and have 500 million. Every
-# other program has MAX_MILLIONS.
-#
-# The guards and the 500 million are ceilings, to be lowered when the
-# per-function overhead of a check (#1385) is fixed. Measured when they
-# were set: one_layer 280, one_optimizer 306, nn 412, layers 473, optim
-# 445 million.
+# or optimizers on purpose, against native C++. Each of these has a budget
+# of its own, about 10% above what it took once interface default bodies
+# were copied as AST clones instead of printed and reparsed (#1385):
+# one_layer 270, one_optimizer 296, nn 402, layers 465, optim 436 million
+# (280, 306, 414, 475 and 445 before); layers keeps the 500 it had.
+# Every other program has MAX_MILLIONS.
 set -u
 IRONC=$1
 SRC=$2
@@ -34,8 +33,11 @@ status=0
 for prog in check_only.iron one_layer.iron one_optimizer.iron frontend/autograd.iron \
             frontend/serialize.iron frontend/nn.iron frontend/layers.iron frontend/optim.iron; do
     case $prog in
-        one_optimizer.iron) budget=350 ;;
-        frontend/nn.iron | frontend/layers.iron | frontend/optim.iron) budget=500 ;;
+        one_layer.iron) budget=297 ;;
+        one_optimizer.iron) budget=326 ;;
+        frontend/nn.iron) budget=442 ;;
+        frontend/layers.iron) budget=500 ;;
+        frontend/optim.iron) budget=480 ;;
         *) budget=$MAX ;;
     esac
     valgrind --tool=callgrind --callgrind-out-file="$WORK/cg.out" \

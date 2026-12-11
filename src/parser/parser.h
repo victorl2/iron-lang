@@ -34,12 +34,13 @@ typedef struct {
      * condition). */
     int                 user_source_start_line;
     /* Set when the parser reads text the compiler printed from an AST it
-     * already parsed (generic instances, interface default copies): the
+     * already parsed (generic instances): the
      * `//iron:` hint warnings were reported on the original. */
     bool                quiet_hints;
-    /* The tokens are compiler-generated source (an interface default body
-     * copied into an implementor): method calls and field accesses are
-     * marked is_generated, which allows the generated-code forms. */
+    /* The tokens are compiler-generated source (reflection expansion):
+     * method calls and field accesses are marked is_generated, which
+     * allows the generated-code forms. An interface default copied into an
+     * implementor is marked the same way by iron_ast_clone. */
     bool                generated;
 } Iron_Parser;
 
