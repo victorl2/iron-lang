@@ -1,0 +1,1 @@
+'xs' holds a nocopy Box[Int]; copy() would copy it

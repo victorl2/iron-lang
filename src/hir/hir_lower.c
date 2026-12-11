@@ -975,7 +975,8 @@ static IronHIR_Expr *lower_ca_target_dual(IronHIR_LowerCtx *ctx,
  * enum construction, or a field or element read off one (`wrap().res`,
  * `make_list()[0]`), which lowering moves or copies out of the temporary.
  * A binding and a path rooted at one are owned by the binding;
- * `items.get(i)` on a list lends the element, a field reached through a
+ * `items.get(i)` on a list (and `m.get(k)` of a value holding a nocopy
+ * part) lends the element, a field reached through a
  * pointer belongs to the pointee and an element of a view to its list. */
 static bool match_subject_is_temporary(const IronHIR_Expr *e) {
     while (e && (e->kind == IRON_HIR_EXPR_FIELD_ACCESS || e->kind == IRON_HIR_EXPR_INDEX ||
@@ -994,6 +995,7 @@ static bool match_subject_is_temporary(const IronHIR_Expr *e) {
         e->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT)
         return true;
     if (e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
+    if (iron_hir_map_get_lends(e)) return false;   /* the table's own value (#1313) */
     const IronHIR_Expr *recv = e->method_call.object;
     if (recv && recv->type && recv->type->kind == IRON_TYPE_ARRAY &&
         (strcmp(e->method_call.method, "get") == 0 ||
@@ -1742,7 +1744,11 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 if (!gargs) iron_oom_abort("hir_lower.c:for map get");
                 gargs[0] = iron_hir_expr_ident(mod, loop_var, fs->var_name, it_t->object.elem, span);
                 IronHIR_Expr *get = iron_hir_expr_method_call(mod, map_again, "get", gargs, 1, val_t, span);
-                iron_hir_block_add_stmt(body_blk, iron_hir_stmt_let(mod, vv, val_t, get, false, span));
+                IronHIR_Stmt *let = iron_hir_stmt_let(mod, vv, val_t, get, false, span);
+                /* A value holding a nocopy part is lent to the body, as a
+                 * list element is: the table keeps owning it (#1313). */
+                if (iron_hir_map_get_lends(get)) let->let.borrows = true;
+                iron_hir_block_add_stmt(body_blk, let);
                 declare_var(ctx, fs->var_name2, vv);
             }
             lower_block_hir(ctx, (Iron_Block *)fs->body, body_blk);

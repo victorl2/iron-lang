@@ -139,6 +139,20 @@ void iron_report_nocopy(Iron_DiagList *diags, Iron_Arena *arena, Iron_Node *sour
                            help);
 }
 
+bool iron_is_lending_getter(Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_METHOD_CALL) return false;
+    Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+    const Iron_Type *receiver = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (!receiver || !mc->method) return false;
+    if (receiver->kind == IRON_TYPE_ARRAY)
+        return strcmp(mc->method, "get") == 0 || strcmp(mc->method, "get_unchecked") == 0;
+    if (receiver->kind == IRON_TYPE_RC) receiver = receiver->rc.inner;
+    return receiver && receiver->kind == IRON_TYPE_OBJECT && receiver->object.decl &&
+           receiver->object.decl->name && strcmp(receiver->object.decl->name, "Map") == 0 &&
+           strcmp(mc->method, "get") == 0 && receiver->object.elem2 &&
+           iron_type_held_nocopy_part(receiver->object.elem2) != NULL;
+}
+
 static Iron_Symbol *place_root_symbol(Iron_Node *n) {
     while (n && (n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX)) {
         if (n->kind == IRON_NODE_FIELD_ACCESS) n = ((Iron_FieldAccess *)n)->object;
@@ -225,17 +239,17 @@ static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers
                                  const char *operation, const char *help) {
     if (!value) return;
     const Iron_Type *t = node_type(value);
-    /* A list getter lends its element just like a subscript. Other
-     * method results can transfer a fresh value, including list.take(). */
+    const Iron_Type *nc = NULL;
+    /* A list getter lends its element just like a subscript, and a map's
+     * getter lends a value that holds a nocopy part. Other method results
+     * can transfer a fresh value, including list.take(). */
     if (value->kind == IRON_NODE_METHOD_CALL) {
-        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)value;
-        const Iron_Type *receiver = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
-        if (!receiver || receiver->kind != IRON_TYPE_ARRAY || !mc->method ||
-            (strcmp(mc->method, "get") != 0 && strcmp(mc->method, "get_unchecked") != 0))
-            return;
-        t = mc->resolved_type;
+        if (!iron_is_lending_getter(value)) return;
+        t = ((Iron_MethodCallExpr *)value)->resolved_type;
+        nc = iron_type_held_nocopy_part(t);
+    } else {
+        nc = iron_type_nocopy_part(t);
     }
-    const Iron_Type *nc = iron_type_nocopy_part(t);
     if (iron_report_lent_use(c->arena, c->diags, value, operation, "copy")) return;
     if (!nc) return;
     if (value->kind == IRON_NODE_IDENT) {
@@ -461,12 +475,7 @@ static bool field_of_temporary(Iron_Node *n) {
     }
     if (!n) return false;
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_CONSTRUCT) return true;
-    if (n->kind == IRON_NODE_METHOD_CALL) {
-        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-        const Iron_Type *receiver = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
-        return !(receiver && receiver->kind == IRON_TYPE_ARRAY && mc->method &&
-                 (strcmp(mc->method, "get") == 0 || strcmp(mc->method, "get_unchecked") == 0));
-    }
+    if (n->kind == IRON_NODE_METHOD_CALL) return !iron_is_lending_getter(n);
     return false;
 }
 
@@ -487,6 +496,15 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             if (declared_primitive(vd->declared_type)) break;
             if (vd->binding_count == 0) require_fresh_list(c, vd->init);
             else if (iron_report_lent_use(c->arena, c->diags, vd->init, "destructuring", "copy")) break;
+            /* `val (a, b) = t` copies each element of a tuple that has an
+             * owner: a nocopy element would get a second one (#1313). A
+             * tuple that nothing else owns (`= f()`, `= mk().t`) moves. */
+            else if (vd->init && !field_of_temporary(vd->init) &&
+                     (vd->init->kind == IRON_NODE_IDENT || vd->init->kind == IRON_NODE_FIELD_ACCESS ||
+                      vd->init->kind == IRON_NODE_INDEX || iron_is_lending_getter(vd->init)) &&
+                     iron_type_held_nocopy_part(((Iron_ExprNode *)vd->init)->resolved_type))
+                require_fresh_nocopy(c, vd->init, false, "destructuring",
+                                     "take the tuple apart where it is made (`val (a, b) = f()`)");
             /* `val (a, b) = t` with t a binding, parameter, field or element
              * holding a list: the bindings would own the list t owns (a
              * parameter's list was freed by the callee, #670). A field of a

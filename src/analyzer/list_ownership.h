@@ -16,6 +16,11 @@ void iron_report_nocopy(Iron_DiagList *diags, Iron_Arena *arena, Iron_Node *sour
                         Iron_Span at, bool direct, const struct Iron_Type *nocopy,
                         const char *operation, const char *help);
 
+/* `xs.get(i)` / `xs.get_unchecked(i)`, and `m.get(k)` on a map whose value
+ * holds a nocopy part (#1313): the element stays the container's and is
+ * lent to the expression, like a subscript. */
+bool iron_is_lending_getter(Iron_Node *n);
+
 /* Report an operation that would duplicate or consume caller-owned storage. */
 Iron_Param *iron_lent_parameter(Iron_Node *value);
 bool iron_report_lent_use(Iron_Arena *arena, Iron_DiagList *diags, Iron_Node *value,

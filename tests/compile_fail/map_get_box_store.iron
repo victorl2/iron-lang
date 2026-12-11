@@ -1,0 +1,8 @@
+// Storing a lent table value in another table copies it (#1313).
+func main() {
+    var m = Map[String, Box[Int]]()
+    m.put("a", Box(1))
+    var n = Map[String, Box[Int]]()
+    n.put("b", m.get("a"))
+    println("{n.len()}")
+}

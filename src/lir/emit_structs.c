@@ -1937,7 +1937,16 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                     snprintf(lv, sizeof(lv), "v->data.%s._%d", variant_c, k2);
                     size_t before = arm.len;
                     emit_elem_lifecycle_stmt(ctx, &arm, pt, lv, drop);
-                    if (arm.len > before &&
+                    bool box_payload = pt->kind == IRON_TYPE_OBJECT && pt->object.decl &&
+                                       pt->object.decl->name && pt->object.elem &&
+                                       strcmp(pt->object.decl->name, "Box") == 0;
+                    if (arm.len > before && box_payload) {
+                        /* A Box payload is released by its own _free, which
+                         * emit_ensure_box defines after the enum (#1313). */
+                        const char *pc = emit_type_to_c(pt, ctx);
+                        if (drop)
+                            iron_strbuf_appendf(&protos, "static void %s_free(%s *box);\n", pc, pc);
+                    } else if (arm.len > before &&
                         (pt->kind == IRON_TYPE_OBJECT || pt->kind == IRON_TYPE_INTERFACE ||
                          pt->kind == IRON_TYPE_TUPLE ||
                          pt->kind == IRON_TYPE_NULLABLE ||

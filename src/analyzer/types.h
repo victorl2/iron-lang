@@ -295,6 +295,10 @@ bool iron_type_is_shared_handle(const Iron_Type *t);
  * rc, weak rc, pointers and the shared handles do not count (#512). */
 const Iron_Type *iron_type_lent_part(const Iron_Type *t);
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t);
+/* The same, also through the elements of dynamic lists, maps and sets: a
+ * value a container read cannot copy (a copy of the list or table would
+ * copy its nocopy elements, #1313). */
+const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t);
 bool iron_type_is_integer(const Iron_Type *t);
 bool iron_type_is_float(const Iron_Type *t);
 

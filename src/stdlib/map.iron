@@ -27,7 +27,8 @@
 --
 -- Ownership follows lists (#174, #193): the table owns its keys and
 -- values, get/get_or hand out copies, and a map binding is never
--- duplicated implicitly (E0328).
+-- duplicated implicitly (E0328). A value holding a nocopy part (a Box) is
+-- lent by get and by the loop instead; get_or, values and copy are E0286.
 
 object Map[K: Hashable, V] {
     val inner: Int  -- opaque storage; the C runtime holds the real Iron_Map_<K>_<V>

@@ -4071,9 +4071,10 @@ static Iron_Type *resolve_array_builtin_method(const char *method,
 static void check_mutating_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                     Iron_Node *receiver);
 
-static bool type_is_nocopy_element(const Iron_Type *t) {
-    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl &&
-           t->object.decl->is_nocopy;
+/* The nocopy type a list element is or holds, also through nested lists
+ * and tables: duplicating the element would copy it (#1313). */
+static const Iron_Type *nocopy_element(const Iron_Type *t) {
+    return iron_type_held_nocopy_part(t);
 }
 
 /* Type a builtin list method call: result type, arity and argument types.
@@ -4106,8 +4107,9 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
                        "fixed-size arrays and bounded vectors are copied by value");
             return result;
         }
-        if (m[0] == 'c' && type_is_nocopy_element(arr_type->array.elem))
-            iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, arr_type->array.elem,
+        if (m[0] == 'c' && nocopy_element(arr_type->array.elem))
+            iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false,
+                               nocopy_element(arr_type->array.elem),
                                "copy()", "use take() on a mutable list to transfer its elements, or store shared references to share them");
         if (m[0] == 't') check_array_mutable(ctx, mc->object, mc->span, "take from");
     }
@@ -5974,6 +5976,36 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         Iron_Type *rt = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
         if (!(rt && rt->kind == IRON_TYPE_RC))
             check_array_mutable(ctx, mc->object, mc->span, "modify");
+    }
+    /* A table owns its nocopy keys and values exactly as a list owns its
+     * elements (#1313): `get` lends the value (list_ownership.c), and
+     * anything that hands out a second owner of one is E0286: copy(),
+     * keys() / values() (fresh lists of copies) and get_or (a copy, or
+     * the default, whichever the key decides). */
+    {
+        const Iron_Type *knc = iron_type_held_nocopy_part(K);
+        const Iron_Type *vnc = V ? iron_type_held_nocopy_part(V) : NULL;
+        const Iron_Type *nc = NULL;
+        const char *help = NULL;
+        if (strcmp(m, "copy") == 0) {
+            nc = knc ? knc : vnc;
+            help = "use take() on a mutable table to transfer its entries, or store shared references to share them";
+        } else if (kind == 'M' && strcmp(m, "get_or") == 0) {
+            nc = vnc;
+            help = "test has(k) and read the value in place with get(k), which lends it";
+        } else if (kind == 'M' && strcmp(m, "values") == 0) {
+            nc = vnc;
+            help = "iterate the table with `for (k, v) in m`, which lends each value";
+        } else if (strcmp(m, "keys") == 0 || (kind == 'S' && strcmp(m, "values") == 0)) {
+            nc = knc;
+            help = "store shared references as keys to read them out of the table";
+        }
+        if (nc && mc->object) {
+            char op[32];
+            snprintf(op, sizeof(op), "%s()", m);
+            iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, nc,
+                               iron_arena_strdup(ctx->arena, op, strlen(op)), help);
+        }
     }
     return result ? result : iron_type_make_primitive(IRON_TYPE_ERROR);
 }
@@ -8128,8 +8160,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
             if (mc->method && strcmp(mc->method, "filter") == 0 && mc->object) {
                 Iron_Type *ct = check_expr(ctx, mc->object);
-                if (ct && ct->kind == IRON_TYPE_ARRAY && type_is_nocopy_element(ct->array.elem))
-                    iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, ct->array.elem,
+                if (ct && ct->kind == IRON_TYPE_ARRAY && nocopy_element(ct->array.elem))
+                    iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false,
+                                       nocopy_element(ct->array.elem),
                                        "filter()", "test the elements in place, or filter a list of shared references");
             }
 
@@ -10389,8 +10422,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             } else if (obj_type && obj_type->kind == IRON_TYPE_ARRAY && obj_type->array.elem &&
                 !obj_type->array.is_bounded &&
                 obj_type->array.elem->kind != IRON_TYPE_INTERFACE) {
-                if (type_is_nocopy_element(obj_type->array.elem))
-                    iron_report_nocopy(ctx->diags, ctx->arena, se->object, se->span, false, obj_type->array.elem,
+                if (nocopy_element(obj_type->array.elem))
+                    iron_report_nocopy(ctx->diags, ctx->arena, se->object, se->span, false,
+                                       nocopy_element(obj_type->array.elem),
                                        "slicing", "read the selected indices in place, or slice a list of shared references");
                 Iron_Type *lt = iron_type_make_array(ctx->arena, obj_type->array.elem, -1, false);
                 if (lt) result = lt;
@@ -13227,6 +13261,16 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 if (fs->is_parallel)
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
                                "parallel for cannot iterate SIMD blocks", NULL);
+            }
+            /* The loop visits a fresh list of copies of the keys (a set's
+             * items): a nocopy key cannot be copied (#1313). A map's value
+             * is lent to the loop like a list element. */
+            if (hk && fs->iterable) {
+                const Iron_Type *knc = iron_type_held_nocopy_part(hash_t->object.elem);
+                if (knc)
+                    iron_report_nocopy(ctx->diags, ctx->arena, fs->iterable, fs->iterable->span,
+                                       false, knc, "iterating it",
+                                       "store shared references as keys to read them out of the table");
             }
             if (hk && fs->is_parallel) {
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,

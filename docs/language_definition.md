@@ -3200,7 +3200,13 @@ storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
 objects moves its elements (`take()`, `pop()`, `remove()`) and lends them
 (field reads, `for`, methods), but anything that would duplicate one is
 `E0286` too: `copy()`, a slice, `filter`, and binding an element or a
-field (`val p = ps[i]`).
+field (`val p = ps[i]`). The same holds for an element that holds a `nocopy`
+value (in a field, an optional, a tuple, an enum payload, or a nested list or
+table), and for a map whose values hold one (9.10): `m.get(k)` and `for (k, v)
+in m` lend the value in place, while binding it, `values()`, `get_or`
+and `copy()` are `E0286`. Taking apart a tuple binding that holds a `nocopy`
+value (`val (a, n) = t`) copies it as well; take it apart where it is made
+(`val (a, n) = f()`).
 
 A parameter of a `nocopy` type, or of a type holding one by value, borrows
 its argument. With `func keep(t: Token)`, call `keep(t)` to lend the
@@ -6825,12 +6831,16 @@ not `Hashable`, so it cannot be a key or a set item.
 A map or set owns its keys and values exactly as a list owns its elements
 (section 6.8): `put` and `add` take ownership of their arguments (a value
 copied out of a binding is retained or cloned first), `get` and `get_or`
-hand out a copy that the caller owns, `remove`, `clear` and scope exit
+hand out a copy that the caller owns (a value that is or holds a `nocopy`
+value such as a `Box` cannot be copied: `get` lends it for the expression,
+`m.get(k).unwrap()`, and binding, storing or returning it, `get_or`,
+`values()` and `copy()` are `E0286`, section 6.7), `remove`, `clear` and scope exit
 drop what they remove, and a map binding is never duplicated implicitly
 (`E0328`): write `copy()` or `take()`, or share it as `shared Map[K, V]`.
 `put`, `remove`, `clear`, `add` and `take` need a `var` binding (`E0235`).
 `for (k, v) in m` visits every entry with read-only copies of the key and
-the value; `for x in s` visits every item. Iteration order is unspecified,
+the value (a value holding a `nocopy` value is lent instead); `for x in s` visits every item.
+Iterating a map or set whose keys hold a `nocopy` value, and `keys()` of one, is `E0286`. Iteration order is unspecified,
 and the loop body must not add or remove entries of the map it iterates.
 `get` on a missing key is a panic ("key not found in map"), so test with
 `has` or use `get_or` when the key may be absent.
