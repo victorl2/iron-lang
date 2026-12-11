@@ -83,7 +83,11 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                         shput(ctx->iface_elem_assigned, im, true);
                     }
                 }
+                /* (a fixed or bounded vector holds its elements inline,
+                 * each its union: not a split list) */
                 if (in2->kind == IRON_LIR_ARRAY_LIT &&
+                    !(in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
+                      in2->type->array.size >= 0) &&
                     in2->array_lit.elem_type &&
                     in2->array_lit.elem_type->kind == IRON_TYPE_INTERFACE &&
                     in2->array_lit.elem_type->interface.decl) {

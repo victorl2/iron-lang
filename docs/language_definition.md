@@ -3086,7 +3086,9 @@ generation check; it exists for the FFI boundary and for `Box`. Iron code
 obtains them from `Box[T]`: `Box(value)` moves a value into an owned
 heap cell (`Box` is `nocopy`), `b.unwrap()` returns a
 `*unchecked T` to the contents, `b.is_null()` tests the cell,
-`b.free()` releases it, and `Box.null()` is an empty cell. Fields are
+`b.free()` releases it, and `Box.null()` is an empty cell, whose element type
+comes from where it is used (an annotation, a parameter, a return type, a
+field); with none it is `E0229`. Fields are
 accessed through the pointer with `.` as usual. Checked and unchecked
 pointers are distinct types (`E0289`, `E0294`) and implicit addressing never produces an
 unchecked pointer.

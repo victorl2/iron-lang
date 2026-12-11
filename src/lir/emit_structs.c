@@ -245,6 +245,14 @@ static void ir_topo_visit_type(IrTopoState *state, int idx, const Iron_Type *t) 
             in_list = true;
             continue;
         }
+        /* (also a list of vectors: the vector's typedef, its elements
+         * inline, is declared with the list wherever the list is named) */
+        if (t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && t->array.elem &&
+            t->array.elem->kind == IRON_TYPE_ARRAY && t->array.elem->array.size >= 0) {
+            t = t->array.elem;
+            in_list = true;
+            continue;
+        }
         break;
     }
     if (!t) return;
@@ -1059,9 +1067,9 @@ static void emit_ensure_enum_list(EmitCtx *ctx, const Iron_Type *et) {
  * the vector's glue when its elements own something (#245). Once per
  * vector type, whether a literal, a parameter or a value's type (a
  * table's values(), fill, map, #1312) names the list. */
-static void emit_ensure_bvec_list(EmitCtx *ctx, Iron_Type *et2) {
+void emit_ensure_bvec_list(EmitCtx *ctx, const Iron_Type *et2) {
     emit_ensure_bvec(ctx, et2);
-    const char *bvec_name = emit_type_to_c(et2, ctx);
+    const char *bvec_name = emit_type_to_c((Iron_Type *)et2, ctx);
     if (!bvec_name) return;
     if (shgeti(ctx->emitted_mono_list_types, bvec_name) >= 0) return;
     shput(ctx->emitted_mono_list_types, bvec_name, true);
@@ -2421,6 +2429,14 @@ void emit_type_decls(EmitCtx *ctx) {
             Iron_TypeKind ik = ft->nullable.inner->kind;
             if (ik == IRON_TYPE_OBJECT || ik == IRON_TYPE_INTERFACE ||
                 ik == IRON_TYPE_ENUM || ik == IRON_TYPE_TUPLE) continue;
+            /* (also a vector of user types, `[D; 2]?`: it holds them
+             * inline, so it follows their structs) */
+            const Iron_Type *ve = ft->nullable.inner;
+            while (ve && ve->kind == IRON_TYPE_ARRAY && ve->array.size >= 0) ve = ve->array.elem;
+            if (ve != ft->nullable.inner && ve &&
+                (ve->kind == IRON_TYPE_OBJECT || ve->kind == IRON_TYPE_INTERFACE ||
+                 ve->kind == IRON_TYPE_ENUM || ve->kind == IRON_TYPE_TUPLE ||
+                 ve->kind == IRON_TYPE_NULLABLE)) continue;
             emit_ensure_optional(ctx, ft->nullable.inner);
         }
     }

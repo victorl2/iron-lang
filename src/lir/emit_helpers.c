@@ -820,6 +820,21 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
             if (t->array.elem && t->array.elem->kind == IRON_TYPE_ARRAY &&
                 t->array.elem->array.size < 0 && !t->array.elem->array.is_bounded)
                 return emit_ensure_nested_list(ctx, t->array.elem);
+            /* A list of fixed or bounded vectors, or of Box cells: declared
+             * wherever its type is named (a field, a parameter, a `shared`
+             * list), not only by a literal. */
+            if (t->array.elem && t->array.elem->kind == IRON_TYPE_ARRAY &&
+                t->array.elem->array.is_bounded && t->array.elem->array.size >= 0) {
+                emit_ensure_bvec_list(ctx, t->array.elem);
+                break;
+            }
+            if (t->array.elem && t->array.elem->kind == IRON_TYPE_OBJECT &&
+                t->array.elem->object.decl && t->array.elem->object.decl->name &&
+                t->array.elem->object.elem &&
+                strcmp(t->array.elem->object.decl->name, "Box") == 0) {
+                emit_ensure_object_list(ctx, t->array.elem);
+                break;
+            }
             /* Any other list (Iron_List_<elem>, Iron_SplitList_<Iface>): its
              * functions are emitted with the element type. */
             (void)emit_type_to_c(t->array.elem, ctx);
@@ -967,6 +982,23 @@ void emit_ensure_bvec(EmitCtx *ctx, const Iron_Type *bvec_ty) {
         bvec_ty->array.elem->array.is_bounded) {
         emit_ensure_bvec(ctx, bvec_ty->array.elem);
     }
+
+    /* A vector holding an interface whose union is not out yet (a
+     * parameter type named ahead of the types) is declared by its tag and
+     * defined after the union, as an optional is. */
+    const char **waiting = NULL;
+    byvalue_waiting_ifaces(ctx, bvec_ty->array.elem, &waiting, 0);
+    if (arrlen(waiting) > 0) {
+        iron_strbuf_appendf(&ctx->struct_bodies, "typedef struct %s %s;\n",
+                            struct_name, struct_name);
+        Iron_StrBuf body = iron_strbuf_create(128);
+        iron_strbuf_appendf(&body, "struct %s { uint32_t len; %s data[%d]; };\n",
+                            struct_name, elem_c, N);
+        emit_body_after_unions(ctx, iron_strbuf_get(&body), waiting);
+        iron_strbuf_free(&body);
+        return;
+    }
+    arrfree(waiting);
 
     /* Emit: typedef struct { uint32_t len; T data[N]; } Iron_BVec_T_N; */
     iron_strbuf_appendf(&ctx->struct_bodies,
