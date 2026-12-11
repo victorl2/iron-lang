@@ -754,8 +754,10 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
                          ((const Iron_Ident *)mc->object)->resolved_sym->sym_kind == IRON_SYM_TYPE;
         bool container = rt && (rt->kind == IRON_TYPE_ARRAY || is_named_object(rt, "Map") ||
                                 is_named_object(rt, "Set"));
+        /* A method with no declaration is built in (`h.weak()`,
+         * `w.shared()`): it makes or drops a handle and touches no field. */
         if (!type_name && !container && !mc->intrinsic && !mc->is_builtin_copy &&
-            !mc->is_builtin_to_string)
+            !mc->is_builtin_to_string && iron_borrow_call_target(c->summaries, n))
             recv = mc->object;
         args = mc->args;
         argc = mc->arg_count;
