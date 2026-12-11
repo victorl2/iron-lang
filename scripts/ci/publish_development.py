@@ -93,7 +93,7 @@ def main():
     target = [] if ref else ["-f", f"target_commitish={commit}"]
     release = json.loads(gh("api", f"repos/{repo}/releases", "-f", f"tag_name={channel}",
                             *target, "-f", f"name=Iron {version}",
-                            "-f", f"body=Version {version}\\n\\nCommit {commit}\\n\\nBuilt {date}",
+                            "-f", f"body=Iron {version} was built from {commit} on {date} (UTC).",
                             "-F", "draft=true", "-F", "prerelease=true", "-f", "make_latest=false"))
     endpoint = f"repos/{repo}/releases/{release['id']}"
     try:

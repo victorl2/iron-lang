@@ -18,6 +18,31 @@ tag use `VERSION` with distance zero. A source archive reports its commit
 as `unknown`. All three programs support `--version --json`. The fields
 are `version`, `base`, integer `dev`, full `commit` and UTC build `date`.
 
+## Development builds
+
+The release workflow builds native archives and platform VSIX packages from one
+revision. Its development jobs stage the assets for one day. The publisher
+checks their names, sizes and checksums before publishing a draft as a
+prerelease. Clients read `releases/download/dev/manifest.json`.
+
+To verify publication on a branch, check that `dev-test` is available, push
+that tag at the branch head, then dispatch the Release workflow. Precreating
+the tag with maintainer credentials allows testing commits that edit workflows.
+
+```sh
+git push origin HEAD:refs/tags/dev-test
+gh workflow run release.yml --ref "$(git branch --show-current)" -f scratch_tag=dev-test
+```
+
+Check that the tag resolves to the manifest commit. Download the manifest
+and each listed asset from `releases/download/dev-test/` and verify sizes and
+SHA-256 digests. Remove the verification release with
+`gh release delete dev-test --cleanup-tag --yes`.
+
+The current publisher handles first publication. It stops if the channel
+already has a published release, preserving that build until a replacement
+protocol is selected.
+
 ## v1.2.0-alpha.7 — first Core-Value-gated release
 
 This is the first release cut after the full LSP + editors stack lands.
