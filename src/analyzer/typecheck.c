@@ -8242,6 +8242,22 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result;
                     break;
                 }
+                /* On an interface value: the same deep copy an implicit
+                 * copy makes (the `_copied` glue; an interface cannot
+                 * declare a `copy` method). An interface with a nocopy
+                 * implementor is move-only (#1341): E0286 (#1386). */
+                if (ct && ct->kind == IRON_TYPE_INTERFACE && ct->interface.decl) {
+                    if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy")) {
+                        const Iron_Type *nc = iron_type_nocopy_part(ct);
+                        if (nc)
+                            iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, true,
+                                               nc, "copy()", NULL);
+                    }
+                    mc->is_builtin_copy = true;
+                    result = ct;
+                    mc->resolved_type = result;
+                    break;
+                }
             }
 
             /* String.from_byte(b) is a static constructor. Called on a

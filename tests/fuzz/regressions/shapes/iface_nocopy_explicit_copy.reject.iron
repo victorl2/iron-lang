@@ -1,0 +1,23 @@
+// #1386: `copy()` of an interface value whose implementor is nocopy is
+// E0286, the same as an implicit copy (#1341).
+interface Show {
+    readonly func show() -> Int
+}
+nocopy object Tok impl Show {
+    val b: Box[Int]
+    readonly func show() -> Int {
+        return 1
+    }
+}
+object Plain impl Show {
+    val v: Int
+    readonly func show() -> Int {
+        return self.v
+    }
+}
+
+func main() {
+    val a: Show = Plain(3)
+    val b = a.copy()
+    println("{a.show()} {b.show()}")
+}

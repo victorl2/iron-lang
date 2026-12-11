@@ -1,0 +1,39 @@
+// #1386: `x.copy()` on an interface value is the deep copy an implicit
+// copy makes (the `_copied` glue), typed as the interface: growing the
+// copy leaves the original as it was.
+interface Show {
+    readonly func show() -> Int
+    func grow()
+}
+object Many impl Show {
+    var xs: [Int]
+    init(xs: [Int]) {
+        self.xs = xs.copy()
+    }
+    readonly func show() -> Int {
+        return self.xs.len()
+    }
+    func grow() {
+        self.xs.push(9)
+    }
+}
+object One impl Show {
+    val v: Int
+    readonly func show() -> Int {
+        return self.v
+    }
+    func grow() {
+    }
+}
+
+func main() {
+    val a: Show = Many([1, 2])
+    var b = a.copy()
+    b.grow()
+    println("{a.show()} {b.show()}")
+    val xs: [Show] = [One(4), Many([1, 2, 3])]
+    var d = xs[1].copy()
+    d.grow()
+    d.grow()
+    println("{xs[0].copy().show()} {xs[1].show()} {d.show()}")
+}
