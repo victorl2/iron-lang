@@ -221,15 +221,18 @@ static void ir_topo_visit_in_table(IrTopoState *state, int idx, const Iron_Type 
                                   strcmp(t->object.decl->name, "Set") == 0)) {
         ir_topo_visit_in_table(state, idx, t->object.elem, depth + 1);
         ir_topo_visit_in_table(state, idx, t->object.elem2, depth + 1);
-    } else if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl &&
-               ir_topo_iface_on_path(state, t->interface.decl->name)) {
-        /* The table's functions wait for the union (emit_ensure_hash). */
+    } else if (t->kind == IRON_TYPE_INTERFACE) {
+        /* The table's struct only points to its cells, and its functions
+         * wait for the union (emit_ensure_hash): the union can come later,
+         * as it must when the table's holder is held by an implementor of
+         * the interface (#1309). */
     } else {
         ir_topo_visit_type(state, idx, t);
     }
 }
 
 static void ir_topo_visit_type(IrTopoState *state, int idx, const Iron_Type *t) {
+    bool in_list = false;
     for (int guard = 0; t && guard < 8; guard++) {
         if (t->kind == IRON_TYPE_NULLABLE) { t = t->nullable.inner; continue; }
         if (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0) { t = t->array.elem; continue; }
@@ -237,13 +240,21 @@ static void ir_topo_visit_type(IrTopoState *state, int idx, const Iron_Type *t) 
          * Iron_Optional_T typedef (T inline) with the struct that holds it
          * (`[Mb[Bool]?]` was emitted before Iron_Mb_Bool). */
         if (t->kind == IRON_TYPE_ARRAY && t->array.elem &&
-            t->array.elem->kind == IRON_TYPE_NULLABLE) { t = t->array.elem; continue; }
+            t->array.elem->kind == IRON_TYPE_NULLABLE) {
+            t = t->array.elem;
+            in_list = true;
+            continue;
+        }
         break;
     }
     if (!t) return;
-    /* An interface value is its tagged union, inline. */
+    /* An interface value is its tagged union, inline. A list of `I?` only
+     * points to its optionals: they are declared by their tag with the list
+     * and defined after the union (an implementor of I holding [I?], also
+     * through an object, #1309). */
     if (t->kind == IRON_TYPE_INTERFACE) {
-        if (t->interface.decl) ir_topo_visit_iface(state, t->interface.decl->name);
+        if (t->interface.decl && !in_list)
+            ir_topo_visit_iface(state, t->interface.decl->name);
         return;
     }
     /* A tuple holds its components inline. */
@@ -2118,6 +2129,9 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
     iron_strbuf_appendf(sb, "    %s_Tag tag;\n", iface_mangled);
     iron_strbuf_appendf(sb, "    %s_data_t data;\n", iface_mangled);
     iron_strbuf_appendf(sb, "};\n\n");
+    /* The optionals and tuples holding the union, declared ahead of it for
+     * an implementor that holds [I?] or Map[K, (I, Int)] (#1309). */
+    emit_flush_pending_bodies(ctx, false, iface_mangled);
 
     /* Wrapping constructors: ConcreteType -> Interface tagged union */
     for (int j = 0; j < entry->impl_count; j++) {
@@ -2613,6 +2627,7 @@ void emit_type_decls(EmitCtx *ctx) {
 
 
     /* Every union is out: no table function waits any longer. */
+    emit_flush_pending_bodies(ctx, true, NULL);
     emit_flush_pending_tables(ctx, true);
 
     /* Enum definitions not reached by the dependency walk (plain enums,
