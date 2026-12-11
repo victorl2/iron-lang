@@ -57,6 +57,8 @@ FILES = {
         "    }\n"
         "}\n"
     ),
+    "src/meter.iron": "pub interface Meter {}\n",
+    "src/reading.iron": "pub object Reading impl Meter {}\n",
     "src/pricing.iron": (
         "pub func add_item(cart: shared Cart, it: Item) -> Int {\n"
         "    cart.total = cart.total + it.cents\n"
@@ -248,6 +250,16 @@ def main():
                 d = c.diagnostics(rel)
                 errors = [x for x in d if x.get("severity") == 1]
                 check(not errors, "%s: no errors (%s)" % (rel, [(x.get("code"), x["message"]) for x in errors]))
+
+            c.open("src/meter.iron")
+            iface, = c.request("textDocument/prepareTypeHierarchy", c.at("src/meter.iron", "Meter"))
+            children = c.request("typeHierarchy/subtypes", {"item": iface})
+            check([(k["name"], k["uri"]) for k in children] == [("Reading", c.uri("src/reading.iron"))],
+                  "subtypes reach the declaration in an unopened sibling")
+            if children:
+                parents = c.request("typeHierarchy/supertypes", {"item": children[0]})
+                check([(k["name"], k["uri"]) for k in parents] == [("Meter", c.uri("src/meter.iron"))],
+                      "round trip from an implementor to the interface's owning file")
 
             # A file outside src/ is not part of the package.
             c.open("tests/tool.iron")
