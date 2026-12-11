@@ -2016,6 +2016,19 @@ static bool iron_elem_is_nullable_tuple_type(Iron_Parser *p) {
  * `ident[[Gb[Int]; 2]](v)`) nothing indexes by a typed array literal,
  * whose element could only be a plain name. */
 static bool iron_bracket_is_vector_type(Iron_Parser *p, int j, bool fixed) {
+    /* A list of such a vector, `[[T; <=N]]` or `[[T; N]?]`, is a type too. */
+    if (j + 1 < p->token_count && p->tokens[j + 1].kind == IRON_TOK_LBRACKET &&
+        iron_bracket_is_vector_type(p, j + 1, fixed)) {
+        int d = 0, m = j + 1;
+        for (; m < p->token_count; m++) {
+            Iron_TokenKind k = p->tokens[m].kind;
+            if (k == IRON_TOK_LBRACKET || k == IRON_TOK_LPAREN) d++;
+            else if ((k == IRON_TOK_RBRACKET || k == IRON_TOK_RPAREN) && --d == 0) break;
+        }
+        m++;
+        if (m < p->token_count && p->tokens[m].kind == IRON_TOK_QUESTION) m++;
+        if (m < p->token_count && p->tokens[m].kind == IRON_TOK_RBRACKET) return true;
+    }
     int depth = 0;
     for (int m = j; m < p->token_count; m++) {
         Iron_TokenKind k = p->tokens[m].kind;

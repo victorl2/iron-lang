@@ -461,6 +461,20 @@ static void emit_body_after_unions(EmitCtx *ctx, const char *text, const char **
     arrput(ctx->pending_bodies, pb);
 }
 
+bool emit_type_waits_for_union(EmitCtx *ctx, const Iron_Type *t) {
+    const char **waiting = NULL;
+    byvalue_waiting_ifaces(ctx, t, &waiting, 0);
+    bool w = arrlen(waiting) > 0;
+    arrfree(waiting);
+    return w;
+}
+
+void emit_text_after_unions_of(EmitCtx *ctx, const char *text, const Iron_Type *t) {
+    const char **waiting = NULL;
+    byvalue_waiting_ifaces(ctx, t, &waiting, 0);
+    emit_body_after_unions(ctx, text, waiting);
+}
+
 void emit_flush_pending_bodies(EmitCtx *ctx, bool force, const char *ready) {
     for (int i = 0; i < (int)arrlen(ctx->pending_bodies); i++) {
         struct EmitPendingBody pb = ctx->pending_bodies[i];
@@ -2137,6 +2151,8 @@ bool bvec_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy) {
     if (et->kind == IRON_TYPE_INTERFACE) return iface_needs_glue(ctx, et, want_copy);
     if (emit_type_is_bvec(et)) return bvec_needs_glue(ctx, et, want_copy);
     if (et->kind == IRON_TYPE_ENUM) return enum_needs_glue(ctx, et, want_copy);
+    /* (`[D?; 2]`: the optional's own glue) */
+    if (et->kind == IRON_TYPE_NULLABLE) return optional_needs_glue(ctx, et, want_copy);
     if (et->kind == IRON_TYPE_OBJECT && et->object.decl)
         return od_lifecycle_rec(ctx, et->object.decl, want_copy, 1);
     return false;
