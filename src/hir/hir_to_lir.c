@@ -4624,7 +4624,11 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     case IRON_HIR_EXPR_RC: {
         IronHIR_Expr *value = expr->rc.inner;
         IronLIR_ValueId inner = lower_expr(ctx, value);
-        if (value && value->type && value->type->kind == IRON_TYPE_OBJECT)
+        /* The cell owns a copy of a value read from a place: an object, an
+         * interface value (its implementor's fields), an enum, a tuple
+         * (#1280: an interface parameter's implementor shared its count
+         * with the caller's temporary, which freed it). */
+        if (value && value->type)
             inner = copy_for_new_owner(ctx, value, inner, value->type, span);
         return iron_lir_rc_alloc(ctx->current_func, ctx->current_block,
                                   inner, type, span)->id;
