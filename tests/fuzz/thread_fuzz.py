@@ -11,7 +11,8 @@ Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
 races (happens-before, manual 7.5.2). The results:
 
-  ok        accepted and race-free, or rejected (E0379/E0380) and racy
+  ok        accepted and race-free, or rejected (E0379/E0380, or E0387
+            for a lock taken twice) and racy
   MISSED    accepted with a race: a hole in the rule. Always a failure.
   gap       accepted with a race the documented rule accepts too: a gap
             the manual lists (6.9.12). Counted.
@@ -45,9 +46,9 @@ VIEWS = {
     'list': ['elem'],
     'tuple': ['tuple'],
     'weak': ['weak'],
-    'mutexof': ['guard', 'locked', 'slip'],
+    'mutexof': ['guard', 'guard', 'locked', 'locked', 'slip', 'slip', 'relock'],
     'mutexh': ['gheld'],
-    'mutex': ['guard', 'locked', 'slip'],
+    'mutex': ['guard', 'guard', 'locked', 'locked', 'slip', 'slip', 'relock'],
     'rwlock': ['rguard', 'rguard', 'wguard'],
     'var': ['var'],
 }
@@ -479,6 +480,11 @@ CASES = {
         ('decl', 'mutex', 'lock', None),
         ('spawn', 't', [('acc', 'slip', 'lock', 'w')]),
         ('acc', 'slip', 'lock', 'w'), ('await', 't')),
+    # #1343: two unnamed guards of one lock in one expression never return.
+    '1343_lock_twice': _case(
+        ('decl', 'mutex', 'lock', None),
+        ('spawn', 't', [('acc', 'guard', 'lock', 'w')]),
+        ('acc', 'relock', 'lock', 'r'), ('await', 't')),
 }
 
 # ---------------------------------------------------------------- oracle
@@ -496,8 +502,9 @@ def check(ironc, path):
         return 'ELIDE', (p.stdout + p.stderr)[:300]
     text = p.stdout + p.stderr
     errs = [ln for ln in text.split('\n') if ln.startswith('error')]
-    if any('E0379' in e or 'E0380' in e for e in errs):
-        return 'reject', next(e for e in errs if 'E0379' in e or 'E0380' in e)
+    rules = ('E0379', 'E0380', 'E0387')
+    if any(r in e for e in errs for r in rules):
+        return 'reject', next(e for e in errs if any(r in e for r in rules))
     if errs or p.returncode != 0:
         return 'other', (errs or [text.strip().split('\n')[-1]])[0]
     return 'accept', ''
@@ -611,7 +618,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False):
 # Stored cases the checker is documented to accept though they race.
 # Stored cases with no race: what the rule accepts must stay accepted.
 NO_RACE = {'1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
-           '1324_lock_holds_holder'}
+           '1324_lock_holds_holder', '1343_lock_twice'}
 GAPS = {}
 
 

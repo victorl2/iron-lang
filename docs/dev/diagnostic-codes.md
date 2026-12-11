@@ -128,6 +128,8 @@ the invalid internal state being reported.
 | E0383 | `IRON_ERR_OPAQUE_POINTER` | Checked pointer to `Void`, or an access or arithmetic operation on an opaque unchecked pointer. | Declare `p: *Void`, read `p.field` through `*unchecked Void`, or call `Ptr.offset(p, 1)` on it. | emitted |
 | E0384 | `IRON_ERR_CAPS_EXCEEDED` | A function can use a capability that its `//iron:caps`, its object's or the package's `caps` does not allow; reported at the call that adds it. | `//iron:caps none` above a function that calls `println`. | emitted |
 | E0385 | `IRON_ERR_CAPS_HINT` | Malformed or misplaced `//iron:caps`, or a `caps` in `iron.toml` that is not a capability list. | `//iron:caps disk`; `//iron:caps none` above an `extern func`. | emitted |
+| E0386 | `IRON_ERR_GUARD_STORED` | A lock guard kept anywhere but a local, a parameter or a temporary: its lock would have no place to be released (manual 7.3). | `object Holder { val g: MutexGuard[Int] }`; `func take(m: Mutex[Int]) -> MutexGuard[Int]`; `[m.lock()]`. | emitted |
+| E0387 | `IRON_ERR_LOCK_HELD` | A lock taken while a guard of it, named and in scope or unnamed in the same full expression, is still held: locks are not reentrant (manual 7.3). | `println("{m.lock().get()} {m.lock().get()}")`; `val g = m.lock()` then `m.lock()` in the same block. | emitted |
 | E0296 | `IRON_ERR_PTR_ADDRESS_OF_HANDLE` | Address is taken from a `shared` or `weak` handle. | `val p: *P = owner` where `owner` is `shared P`. | emitted |
 | E0297 | `IRON_ERR_RC_BAD_POSITION` | A binding uses `shared` as a modifier. | `shared val p = P()` | emitted |
 | E0298 | `IRON_ERR_CLOSED_POLICY_KEYWORD` | Unsupported lifecycle keyword is used. | `pool P()` | emitted |

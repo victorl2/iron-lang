@@ -1,0 +1,15 @@
+-- The same lock named through a `val` field (#1343).
+object Counter {
+    val m: Mutex[Int]
+    init() {
+        self.m = Mutex(0)
+    }
+    readonly func twice() -> Int {
+        return self.m.lock().get() + self.m.lock().get()
+    }
+}
+
+func main() {
+    val c = Counter()
+    println("{c.twice()}")
+}

@@ -1,0 +1,1 @@
+error[E0386]: a lock guard is kept in a value of type `[MutexGuard[Int]]`: a guard is held only by a local, a parameter or a temporary, and releases its lock where that ends

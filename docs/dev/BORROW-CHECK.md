@@ -1182,6 +1182,18 @@ for the rule and three of #1311's (`thread_holder_guard_temporary`,
 `thread_holder_guard_kept`, `thread_holder_read_guard_write`), which were
 already rejected by B7 and now also get this report.
 
+Two rules outside the checker keep this local view complete (#1342,
+#1343, `guard_rules.c`, on every build). A guard is held only by a local,
+a parameter or a temporary (`E0386`): a guard in a field, an element, a
+tuple, an optional or a global, or a returned one, had no place where its
+lock was released (the lock stayed taken for good), and `guard_lock` and
+the summary of `lock()` already assumed no guard is stored. And a lock is
+not taken while the same code holds a guard of it (`E0387`): a named guard
+in scope, or a second unnamed guard in one full expression, which waited
+forever. The oracle counts `E0387` as a rejection and the model has the
+form `relock` (two unnamed guards of one lock in one expression), which
+`verdict` rejects wherever it occurs.
+
 The model has the two rejected shapes as access forms: `slip` (a callee
 that binds a handle from a temporary guard and writes through it) and a
 write through `rguard`; `verdict` rejects both wherever they occur.
@@ -1346,7 +1358,6 @@ rejecting a correct program, and a rough size. "Annotation" means a new
 | A pointer into a `shared` object kept in a list or an object with several pointer fields, read after the last handle is gone (B1), beyond one append to an empty local list read by a whole-list reduction | that the release hits the element that is read | keep the object's loans on such rows; a list holding a stale and a live pointer and read at the live one would then be rejected (`rc_local_handles.iron`) | rejecting correct code that replaces or never reads the stale element | large: per-element facts for lists, which B1 keeps for none of its loans |
 | A `drop` value reached through a `shared` handle or a pointer (B1) | when the object is destroyed | the same knowledge as "every handle is gone", above | – | follows from the `shared` row |
 | A `drop` value in a generic container (B1) | which field and which live entry owns the loan when its destructor runs | A map drops its entries when it is destroyed, and an overwrite, a removal or a clear destroys an entry earlier. A `Map[Int, Reader]` that outlives a `Target` whose address one of its `Reader` values holds traps when the map drops it. In the [empty-map sibling case](../../tests/integration/borrow_accept/map_drop_sibling.iron) the expired pointer belongs to a different field and no destructor reads it. | demonstrated false rejection when `type_has_drop` follows type arguments and scope exit tests the enclosing binding | needs loan tracking for the field and the surviving entry, including which entry a mutation replaces or removes |
-| A guard kept in a field (B1) | the lock that guard still represents | a field-specific relation that survives aliases. No running program shows the mistake yet: a guard kept in a field is never unlocked, so the next `lock()` deadlocks (#1342) | low with definite identity | medium; field identity also needs alias tracking |
 | A handle a callee ends only on some of its paths, or at a computed index, or indexed by a function with more than `val` steps and integer calls (B2) | whether the call went the way that ends it, which element a computed index names, or whether the index is repeatable | path conditions carried into the summary, an index expression in the summary, or a proof of determinism for the body | a "may" fact rejects `borrow_accept/returned_task_steps.iron`, where the caller knows the path | no change proposed for the "may" case |
 | A lambda kept by a function value, or by a function without a body and without a summary (B2) | what the unknown callee does with it | only a declaration, which a program cannot write for its own extern functions (#1132): the standard library declares its runtime functions, and the `//iron:noborrow` function that calls an extern answers for it. A function value's type would have to carry a summary, which is lifetime syntax by another name | – | no change proposed; `--report-borrow=json` now lists the bodiless functions that are taken on trust (`"summary": "assumed"`) |
 | An interface variable replaced during one of its methods, other than by a closure the method runs (B3) | that the method, or something it calls, assigns the variable *on the path the call takes* | the summary facts are "may" facts. `Small.act(change: Bool)` with `if change { active = Small(3) }` is summarized `writes(self), globals(w: active)`: `active.act(true)` panics at run time ("an interface value was replaced while one of its methods is running"), `active.act(false)` is correct, and comparing `globals(w: g)` with the receiver of the running call rejects both. `writes(self)` is set by any method that assigns a field of its own object, so comparing it with the receiver would reject every setter called on an interface variable. A sound report needs a "must" fact: the method assigns `g` on every path, inferred per body through its callees and intersected, not joined, over the implementations at the interface signature | high with the present summary facts; none with a "must" item | medium: a new summary item and a must-analysis over paths and callees in `borrow_summary.c` and `borrow_infer.c`, then about 50 lines in `borrow_structural.c` |
@@ -1448,7 +1459,7 @@ reopened later turns the flag off again.
 
 | Rule | Eligible | What it needs |
 |------|----------|---------------|
-| B1 a loan does not outlive its origin | no | close #1110's gaps: a closure read from a field, a parameter or a list; a `shared` object with more than one handle; a captured cell in aggregate storage; a pointer into a `shared` object kept in a list; a drop value in a generic container; a stored guard. Then #1130 and #1124 |
+| B1 a loan does not outlive its origin | no | close #1110's gaps: a closure read from a field, a parameter or a list; a `shared` object with more than one handle; a captured cell in aggregate storage; a pointer into a `shared` object kept in a list; a drop value in a generic container. (A stored guard is no longer a program: `E0386`.) Then #1130 and #1124 |
 | B2 a consumed binding is dead | no | close #1110's gaps: a task handle a callee ends on some paths only or at a computed index, or indexed by a general function; a lambda kept by a function value or a bodiless function. Then #1130 and #1124 |
 | B3 no structural change while borrowed | no | close #1110's gaps: an interface variable replaced during one of its methods; a list reached through a mutable pointer field, an opaque constructor or a function value. Then #1130 and #1124 |
 | B4 long-lived places hold only static loans | no | field-specific results of opaque constructors and callees; origins in a list with mixed elements; a lambda storing its own parameter in a global. Then #1130 and #1124 |

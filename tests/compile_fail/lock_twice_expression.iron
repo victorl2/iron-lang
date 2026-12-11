@@ -1,0 +1,16 @@
+-- Two unnamed guards of one lock in one full expression: the first lives
+-- to the end of the expression, so the second waits forever (#1343).
+object Pair {
+    var a: Int
+    var b: Int
+    init(a: Int, b: Int) {
+        self.a = a
+        self.b = b
+    }
+}
+
+val pairs = Mutex(shared Pair(1, 2))
+
+func main() {
+    println("{pairs.lock().get().a} {pairs.lock().get().b}")
+}

@@ -1,0 +1,10 @@
+-- A guard is not returned: the caller takes it from the lock (#1342).
+func take(m: Mutex[Int]) -> MutexGuard[Int] {
+    return m.lock()
+}
+
+func main() {
+    val m = Mutex(1)
+    val g = take(m)
+    println("{g.get()}")
+}
