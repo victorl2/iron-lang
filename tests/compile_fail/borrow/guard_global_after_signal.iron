@@ -1,0 +1,37 @@
+-- A function that writes through a lock global after releasing its guard,
+-- called by a task after its completion signal (#1318).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+val store = Mutex(shared Cell(0))
+
+//iron:borrow
+func late_write() {
+    val x: shared Cell = store.lock().get()
+    x.v = 2
+}
+
+//iron:borrow
+func main() {
+    val done = Channel[Int](1)
+    val cell = shared Cell(0)
+    val t = spawn("t") {
+        cell.v = 1
+        done.send(0)
+        late_write()
+        return 0
+    }
+    done.recv()
+    cell.v = 3
+    await t
+}

@@ -1,0 +1,23 @@
+-- A handle taken from a guard and sent on a channel is used by the
+-- receiver with no lock (#1299).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val m = Mutex(shared Cell(0))
+    val ch = Channel[shared Cell](1)
+    ch.send(m.lock().get())
+    val c = ch.recv()
+    c.v = 1
+}

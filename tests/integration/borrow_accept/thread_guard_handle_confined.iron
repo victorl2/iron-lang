@@ -1,0 +1,102 @@
+-- A handle taken from a guard and used only while the guard is held: where
+-- it is taken, or through a `val` declared under a named guard. A value
+-- with no handle in it is a copy and goes anywhere (#1299).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+object Holder {
+    var c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+object Pair {
+    var a: Int
+    var b: Int
+    init(a: Int, b: Int) {
+        self.a = a
+        self.b = b
+    }
+}
+
+func in_place(m: Mutex[shared Cell]) {
+    m.lock().get().v += 1
+    m.lock().get().bump()
+}
+
+func named(m: Mutex[shared Cell]) -> Int {
+    val g = m.lock()
+    val x: shared Cell = g.get()
+    x.v += 1
+    x.bump()
+    return x.v
+}
+
+func copy_out(m: Mutex[shared Cell]) -> Int {
+    val n: Int = m.lock().get().v
+    return n + m.lock().get().peek()
+}
+
+func by_value(p: Mutex[Pair]) -> Pair {
+    val out: Pair = p.lock().get()
+    return out
+}
+
+func readers(l: RWLock[shared Cell]) -> Int {
+    val g = l.read()
+    val x: shared Cell = g.get()
+    return x.v + x.peek() + l.read().get().v
+}
+
+func writer(l: RWLock[shared Cell]) {
+    val g = l.write()
+    val x: shared Cell = g.get()
+    x.v += 1
+    g.get().bump()
+    l.write().get().v += 1
+}
+
+func replace(m: Mutex[shared Cell]) {
+    val g = m.lock()
+    g.set(shared Cell(40))
+}
+
+func guard_param(g: MutexGuard[shared Cell]) {
+    val x: shared Cell = g.get()
+    x.v += 1
+}
+
+func main() {
+    val m = Mutex(shared Cell(0))
+    val t = spawn("t") {
+        in_place(m)
+        return named(m)
+    }
+    in_place(m)
+    val a = named(m)
+    val b = await t
+    println("{a + b > 0} {copy_out(m)}")
+    val p = Mutex(Pair(1, 2))
+    val q = by_value(p)
+    println("{q.a + q.b}")
+    val l = RWLock(shared Cell(5))
+    writer(l)
+    println("{readers(l)}")
+    replace(m)
+    if true {
+        val g = m.lock()
+        guard_param(g)
+    }
+    println("{copy_out(m)}")
+}

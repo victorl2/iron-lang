@@ -1,0 +1,21 @@
+-- A write through what a read guard hands out is not ordered against
+-- the other readers of the lock (#1299).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val l = RWLock(shared Cell(0))
+    val g = l.read()
+    g.get().v = 1
+}

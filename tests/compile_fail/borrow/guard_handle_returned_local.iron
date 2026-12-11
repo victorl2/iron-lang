@@ -1,0 +1,27 @@
+-- A handle taken from a guard, bound and then returned (#1299).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func take(m: Mutex[shared Cell]) -> shared Cell {
+    val g = m.lock()
+    val x: shared Cell = g.get()
+    x.v = 1
+    return x
+}
+
+func main() {
+    val m = Mutex(shared Cell(0))
+    val c = take(m)
+    c.v = 2
+}

@@ -4310,6 +4310,24 @@ stores to a field or implementations of an interface requires a written
   captured. The lock `l` must be named the same way at both accesses: by
   a `val`, a parameter or a chain of `val` fields of one. A write through
   what a read guard hands out is not ordered against the other readers.
+  **A handle taken from a guard ends before the guard.** When what a lock
+  holds has a `shared` or `weak` handle in it, `get()` hands out a copy
+  of the handle, and a copy that outlives the guard reaches the object
+  with no lock held. So in every function, with or without a task in
+  view, the value of such a `get()` is used in one of two ways, and
+  anything else is `E0379`: where it is taken (`g.get().v`,
+  `l.lock().get().bump()`, an argument of a call that does not keep it),
+  or bound by `val x = g.get()` where `g` is a guard held in a local
+  `val` or a parameter, and `x` is only reached through: never copied to
+  another binding, stored, returned, captured, sent, or passed on to be
+  kept. `x` is declared where `g` is in scope, so it is gone first.
+  `val x = l.lock().get()` is rejected: that guard is a temporary and is
+  released at the end of the declaration. A write through a handle taken
+  from a read guard (`l.read().get().v = 1`, a method that is not
+  `readonly`) is rejected too: take `write()`. A value with no handle in
+  it is a copy of what the lock holds, not a way into it, and goes
+  anywhere: `val n = g.get().v`, or the whole of a `Mutex[Pair]`. To keep
+  something past the guard, copy out the fields.
   Against any other access the object a lock holds has no identity: a
   handle to it may also be held outside the lock (`Mutex(cell)` with
   `cell` used again, or a handle taken out with `get()` and kept), and
@@ -4971,13 +4989,11 @@ body. It is not a proof about the program, for these reasons:
     and a task that reaches the object through a method or a field that
     holds a handle. Such a program is rejected though it may be correct;
     vouch for it with `//iron:noborrow`.
-  - In the thread rule, what a function given a lock (or a value that
-    holds one) does with the object in it: the checker trusts that it
-    uses the object only while a guard of the lock is held. A function
-    that takes a handle out with `l.lock().get()` and writes through it
-    after that temporary guard is gone races with the other users of the
-    lock, unreported. A lock held in a field of what a call is given is
-    not counted as reached by the call at all.
+  - In the thread rule, a lock held in a field of what a call is given is
+    not counted as reached by the call. (What a function does with a lock
+    it is given is checked in that function: a handle it takes from a
+    guard cannot outlive the guard, 6.9.8. A function compiled without
+    the borrow checker is not held to that.)
   - In the thread rule, a lock the program takes by convention around an
     object that is not inside it (`val g = STATE.lock()` and then a write
     of an unrelated `shared` object). The checker sees the write and no

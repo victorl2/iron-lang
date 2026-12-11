@@ -1,0 +1,1 @@
+error[E0379]: this handle is taken from a lock guard and then copied, stored, returned, captured or passed on to be kept

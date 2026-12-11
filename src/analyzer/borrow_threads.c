@@ -2777,6 +2777,218 @@ static void threads_post(Iron_Visitor *v, Iron_Node *node) {
     if (is_thread_scope(node)) (void)arrpop(c->scopes);
 }
 
+/* ── A handle taken from a guard ends before the guard (#1299) ───────────── */
+
+/* The lock orders what is done to the object it holds while one of its
+ * guards is held. `g.get()` on a lock that holds a `shared` or `weak`
+ * handle gives a copy of that handle, and a copy that is still used when
+ * the guard is gone reaches the object with no lock. So the handle must
+ * end before the guard does, which is shown in two shapes and no other:
+ *
+ *   - used where it is taken: `g.get().f`, `l.lock().get().f = x`, a method
+ *     called on it, an argument of a call that does not keep it (the guard,
+ *     a temporary one too, lives to the end of the full expression);
+ *   - `val x = g.get()` where `g` is a named guard (a local `val` or a
+ *     parameter), and `x` is only reached through: never copied, stored,
+ *     returned, captured, sent or passed on to be kept. `x` is declared
+ *     where `g` is in scope, so it leaves scope first.
+ *
+ * A value with no handle in it (`Int`, a `String`, an object held by
+ * value) is a copy of what the lock holds and may go anywhere. And a
+ * write through what a read guard hands out is not ordered against the
+ * other readers of the lock: it needs `write()`.
+ *
+ * The rule is local to the function and needs no task in view: it is what
+ * lets B7 count a function that is given a lock as an access made under
+ * that lock (value_accesses). */
+typedef struct {
+    Ctx *c;
+    const Iron_Node **parents;    /* stb_ds */
+} GuardScan;
+
+/* Does a value of this type hold a `shared` or `weak` handle to an object
+ * that can be written, at any depth? */
+static bool holds_handle(const Iron_Type *t) {
+    if (!t) return false;
+    if (object_of_type(t)) return true;
+    const void **types = NULL, **seen = NULL;
+    reach_types(t, &types, &seen, 0);
+    bool any = arrlen(types) > 0;
+    arrfree(types);
+    arrfree(seen);
+    return any;
+}
+
+static bool guard_type(const Iron_Type *t, bool *read) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    *read = is_named_object(t, "RWReadGuard");
+    return *read || is_named_object(t, "MutexGuard") || is_named_object(t, "RWWriteGuard");
+}
+
+static void guard_report(Ctx *c, const Iron_Node *at, const char *msg, const char *label,
+                         const Iron_Node *other, const char *other_label, const char *help) {
+    if (!report_once(c, at)) return;
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, at->span,
+                                  msg, label, other ? other->span : none, other ? other_label : NULL,
+                                  help);
+}
+
+/* Does the use of a handle at the top of `parents` write the object, or
+ * hand it to something that may? */
+static bool handle_use_writes(Ctx *c, const Iron_Node **parents) {
+    ptrdiff_t i = arrlen(parents) - 1;
+    const Iron_Node *child = parents[i];
+    const Iron_Node *parent = i > 0 ? parents[i - 1] : NULL;
+    bool place = false;
+    while (parent && ((parent->kind == IRON_NODE_FIELD_ACCESS &&
+                       ((const Iron_FieldAccess *)parent)->object == child) ||
+                      (parent->kind == IRON_NODE_INDEX &&
+                       ((const Iron_IndexExpr *)parent)->object == child))) {
+        place = true;
+        child = parent;
+        i--;
+        parent = i > 0 ? parents[i - 1] : NULL;
+    }
+    if (!parent) return false;
+    if (parent->kind == IRON_NODE_ASSIGN) return place && ((const Iron_AssignStmt *)parent)->target == child;
+    if (written_place(parent) == child) return true;
+    if (place) {
+        /* `x.f.m()`: a method of a field's value may change the field, or
+         * the object the field holds a handle to. */
+        if (parent->kind != IRON_NODE_METHOD_CALL ||
+            ((const Iron_MethodCallExpr *)parent)->object != child)
+            return false;
+        const Iron_Node *d = iron_borrow_call_target(c->summaries, parent);
+        if (d && d->kind == IRON_NODE_METHOD_DECL)
+            return !((const Iron_MethodDecl *)d)->is_readonly && !((const Iron_MethodDecl *)d)->is_pure;
+        return false;
+    }
+    CallAccess *acc = NULL;
+    call_accesses(c, parent, &acc);
+    bool writes = false;
+    for (ptrdiff_t k = 0; k < arrlen(acc); k++)
+        if (acc[k].x == child && !acc[k].reads) writes = true;
+    arrfree(acc);
+    return writes;
+}
+
+typedef struct {
+    Ctx *c;
+    const Iron_Node *decl;
+    const Iron_Node **parents;    /* stb_ds */
+    const Iron_Node *write;
+} ReadGuardUses;
+
+static bool read_guard_visit(Iron_Visitor *v, Iron_Node *n) {
+    ReadGuardUses *r = v->ctx;
+    if (r->write) return false;
+    arrput(r->parents, (const Iron_Node *)n);
+    if (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == r->decl &&
+        handle_use_writes(r->c, r->parents))
+        r->write = n;
+    return !r->write;
+}
+
+static void read_guard_post(Iron_Visitor *v, Iron_Node *n) {
+    ReadGuardUses *r = v->ctx;
+    if (arrlen(r->parents) && arrlast(r->parents) == n) (void)arrpop(r->parents);
+}
+
+static bool guard_scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    GuardScan *gs = v->ctx;
+    Ctx *c = gs->c;
+    arrput(gs->parents, (const Iron_Node *)n);
+    if (n->kind != IRON_NODE_METHOD_CALL) return true;
+    const Iron_MethodCallExpr *get = (const Iron_MethodCallExpr *)n;
+    bool read = false;
+    if (!get->method || strcmp(get->method, "get") != 0 || get->arg_count != 0 || !get->object ||
+        !guard_type(((const Iron_ExprNode *)get->object)->resolved_type, &read) ||
+        !holds_handle(((const Iron_ExprNode *)n)->resolved_type))
+        return true;
+    ptrdiff_t top = arrlen(gs->parents) - 1;
+    const Iron_Node *parent = top > 0 ? gs->parents[top - 1] : NULL;
+    const char *keep = "use it where it is taken (`g.get().f`), or bind it with `val x = g.get()` "
+                       "from a guard held in a `val` and only reach through `x`; to keep a value "
+                       "past the guard, copy out the fields you need";
+    if (parent && parent->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)parent)->init == n &&
+        !((const Iron_ValDecl *)parent)->is_global && !((const Iron_ValDecl *)parent)->binding_count) {
+        const Iron_Node *g = get->object;
+        const Iron_Node *gd = g->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(g).decl : NULL;
+        bool named = gd && ((gd->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)gd)->is_global &&
+                             !((const Iron_ValDecl *)gd)->binding_count) ||
+                            (gd->kind == IRON_NODE_PARAM && !((const Iron_Param *)gd)->is_var));
+        if (!named) {
+            guard_report(c, n,
+                         "this handle is taken from a guard that is released at the end of the "
+                         "declaration, and the binding keeps it: what it reaches is then used "
+                         "with no lock held",
+                         "the guard ends with this statement", NULL, NULL,
+                         "hold the guard in a `val` first (`val g = l.lock()`), then "
+                         "`val x = g.get()`");
+            return true;
+        }
+        Confine k = { .c = c, .decl = parent };
+        Iron_Visitor cv = { &k, confine_visit, confine_post };
+        iron_ast_walk((Iron_Node *)c->fn->decl, &cv);
+        arrfree(k.parents);
+        arrfree(k.closures);
+        if (!k.homed || k.escapes) {
+            guard_report(c, n,
+                         "this handle is taken from a lock guard and then copied, stored, "
+                         "returned, captured or passed on to be kept: it may be used after the "
+                         "guard is released, with no lock held",
+                         "taken from the guard here", NULL, NULL, keep);
+            return true;
+        }
+        if (read) {
+            ReadGuardUses r = { .c = c, .decl = parent };
+            Iron_Visitor rv = { &r, read_guard_visit, read_guard_post };
+            iron_ast_walk((Iron_Node *)c->fn->decl, &rv);
+            arrfree(r.parents);
+            if (r.write)
+                guard_report(c, r.write,
+                             "this writes an object through a handle taken from a read guard: "
+                             "the other readers of the lock are not kept out",
+                             "written here", n, "taken from a read guard here",
+                             "take the lock with `write()`");
+        }
+        return true;
+    }
+    Confine k = { .c = c, .parents = gs->parents };
+    if (!use_confined(&k)) {
+        guard_report(c, n,
+                     "this handle is taken from a lock guard and kept: it may be used after the "
+                     "guard is released, with no lock held",
+                     "taken from the guard here", NULL, NULL, keep);
+    } else if (read && handle_use_writes(c, gs->parents)) {
+        guard_report(c, n,
+                     "this writes an object through a handle taken from a read guard: the other "
+                     "readers of the lock are not kept out",
+                     "written through it here", NULL, NULL, "take the lock with `write()`");
+    }
+    return true;
+}
+
+static void guard_scan_post(Iron_Visitor *v, Iron_Node *n) {
+    GuardScan *gs = v->ctx;
+    if (arrlen(gs->parents) && arrlast(gs->parents) == n) (void)arrpop(gs->parents);
+}
+
+static bool has_guard_get_visit(Iron_Visitor *v, Iron_Node *n) {
+    bool *found = v->ctx;
+    if (*found) return false;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        bool read;
+        if (mc->method && strcmp(mc->method, "get") == 0 && mc->object &&
+            guard_type(((const Iron_ExprNode *)mc->object)->resolved_type, &read))
+            *found = true;
+    }
+    return !*found;
+}
+
 /* Is this call a send that check_send() reports whatever comes after it: a
  * pointer or a view put on a channel another thread can reach? The loan
  * rule asks, so that the same store is not also reported as a long-lived
@@ -2822,6 +3034,24 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) return;
 
     iron_borrow_task_calls(fn, summaries, arena, diags);
+    bool guards = false;
+    Iron_Visitor gpre = { &guards, has_guard_get_visit, NULL };
+    iron_ast_walk((Iron_Node *)fn->decl, &gpre);
+    if (guards) {
+        Ctx g;
+        memset(&g, 0, sizeof(g));
+        g.fn = fn;
+        g.program = program;
+        g.summaries = summaries;
+        g.arena = arena;
+        g.diags = diags;
+        g.cancel = cancel_flag;
+        GuardScan gs = { &g, NULL };
+        Iron_Visitor gv = { &gs, guard_scan_visit, guard_scan_post };
+        iron_ast_walk((Iron_Node *)fn->decl, &gv);
+        arrfree(gs.parents);
+        hmfree(g.reported);
+    }
     bool relevant = false;
     Iron_Visitor pre = { &relevant, relevant_visit, NULL };
     iron_ast_walk((Iron_Node *)fn->decl, &pre);

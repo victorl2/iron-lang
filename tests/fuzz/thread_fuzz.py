@@ -541,7 +541,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False):
 
 
 # Stored cases the checker is documented to accept though they race.
-GAPS = {'1299_guard_released': 'manual 6.9.12, #1299'}
+GAPS = {}
 
 
 def cases(ironc, outdir):

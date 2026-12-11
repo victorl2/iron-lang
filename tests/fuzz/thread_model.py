@@ -802,6 +802,12 @@ def verdict(prog, lines=None):
         w = rw == 'w' or form in WRITE_ONLY
         if form == 'var':
             return [_Access('var', v[1], w, None, line, form)], None
+        if form == 'slip':
+            # the callee keeps a handle past the guard it took it from: the
+            # guard rule rejects the callee, whoever calls it
+            raise _Stop(f'a handle outlives its guard: slip at line {line}')
+        if form == 'rguard' and w:
+            raise _Stop(f'a write through a read guard: rguard at line {line}')
         if form in ('locked', 'slip'):
             # A callee given a lock uses what the lock holds under its
             # guards. That orders it with the other users of the lock and
