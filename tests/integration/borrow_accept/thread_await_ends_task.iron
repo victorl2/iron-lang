@@ -1,0 +1,40 @@
+-- B7 (#1264): `await` ends a task that starts nothing and hands nothing
+-- to another thread: a closure holding a spawn that is never called, and a
+-- channel the task declares and uses alone, sending the handle to itself.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val outer = spawn("outer") {
+        val never = func() {
+            spawn("inner") {
+                cell.v = 9
+                return 0
+            }
+        }
+        cell.v = 1
+        return 0
+    }
+    await outer
+    cell.v += 1
+    println("{cell.v}")
+
+    val other = shared Cell(10)
+    val t = spawn("loop") {
+        val ch = Channel[shared Cell](1)
+        ch.send(other)
+        val back: shared Cell = ch.recv()
+        back.v += 1
+        return 0
+    }
+    await t
+    other.v += 1
+    println("{other.v}")
+}

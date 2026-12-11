@@ -1655,17 +1655,52 @@ static const Iron_Node *guard_lock(Ctx *c, const Iron_Node *x, bool *read_guard)
  *
  *   - every spawn in it (at any depth, in a closure too) has a `val`
  *     handle that is surely awaited in the body it is written in, and
- *     the task of that spawn leaves none either (it is in the walk);
+ *     the task of that spawn leaves none either (it is in the walk); a
+ *     closure held by a local `val` that is only called is walked at its
+ *     calls, so one never called starts nothing (#1264);
  *   - no call in it goes to a function whose summary `detaches`, or
  *     through a function value whose body is not in view;
- *   - nothing it sends on a channel holds a `shared` or `weak` handle. */
+ *   - nothing it sends on a channel holds a `shared` or `weak` handle,
+ *     unless the channel stays in the task (channel_stays_local). */
 typedef struct {
     Ctx *c;
     const Iron_Node **closures;   /* stb_ds */
     const Iron_Node **parents;    /* stb_ds */
     const Iron_Node **lambdas;    /* stb_ds: lambda bodies already walked */
+    const Iron_Node *entering;    /* the lambda a call of it walks */
     bool unended;
 } Leaves;
+
+static bool channel_stays_local(Ctx *c, const Iron_Node *receiver);
+
+typedef struct {
+    const Iron_Node *decl;
+    int uses, calls;
+} CalledOnly;
+
+static bool called_only_visit(Iron_Visitor *v, Iron_Node *n) {
+    CalledOnly *k = v->ctx;
+    if (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == k->decl) k->uses++;
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_Node *callee = ((const Iron_CallExpr *)n)->callee;
+        if (callee && callee->kind == IRON_NODE_IDENT && iron_flow_ident_binding(callee).decl == k->decl)
+            k->calls++;
+    }
+    return true;
+}
+
+/* A lambda that is the value of a local `val` used only as the callee of
+ * calls: its body runs only where it is called, and leaves_visit walks it
+ * there (#1264). */
+static bool lambda_only_called(Ctx *c, const Iron_Node *lambda, const Iron_Node *parent) {
+    if (!parent || parent->kind != IRON_NODE_VAL_DECL) return false;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)parent;
+    if (vd->init != lambda || vd->is_global || vd->binding_count) return false;
+    CalledOnly k = { parent, 0, 0 };
+    Iron_Visitor v = { &k, called_only_visit, NULL };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    return k.uses == k.calls;
+}
 
 static bool leaves_visit(Iron_Visitor *v, Iron_Node *n);
 static void leaves_post(Iron_Visitor *v, Iron_Node *n);
@@ -1679,6 +1714,10 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
     Leaves *l = v->ctx;
     if (l->unended) return false;
     const Iron_Node *parent = arrlen(l->parents) ? arrlast(l->parents) : NULL;
+    /* A closure that is never called starts nothing; one only called is
+     * walked at each call. */
+    if (n->kind == IRON_NODE_LAMBDA && n != l->entering && lambda_only_called(l->c, n, parent))
+        return false;
     if (n->kind == IRON_NODE_SPAWN && arrlen(l->closures)) {
         const Iron_SpawnStmt *sp = (const Iron_SpawnStmt *)n;
         const Iron_Node *handle = parent && parent->kind == IRON_NODE_VAL_DECL &&
@@ -1707,7 +1746,10 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (!body) l->unended = true;
                 else if (!seen) {
                     arrput(l->lambdas, (const Iron_Node *)body);
+                    const Iron_Node *outer = l->entering;
+                    l->entering = body;
                     leaves_walk(l, body);
+                    l->entering = outer;
                 }
             }
         }
@@ -1719,7 +1761,8 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
                 mc->arg_count >= 1 && mc->args[0] &&
                 iron_thread_unsafe_type(((const Iron_ExprNode *)mc->args[0])->resolved_type, false,
                                         false, &part) &&
-                (part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK))
+                (part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK) &&
+                !channel_stays_local(l->c, mc->object))
                 l->unended = true;
         }
     }
@@ -2374,6 +2417,19 @@ static bool is_task(const Iron_Node *n) {
            (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel);
 }
 
+static bool home_visit(Iron_Visitor *v, Iron_Node *node) {
+    Ctx *c = (Ctx *)v->ctx;
+    if (is_thread_scope(node)) arrput(c->scopes, node);
+    if (arrlen(c->scopes) && (node->kind == IRON_NODE_VAL_DECL || node->kind == IRON_NODE_VAR_DECL))
+        hmput(c->decl_home, (const Iron_Node *)node, c->scopes[arrlen(c->scopes) - 1]);
+    return true;
+}
+
+static void home_post(Iron_Visitor *v, Iron_Node *node) {
+    Ctx *c = (Ctx *)v->ctx;
+    if (is_thread_scope(node)) (void)arrpop(c->scopes);
+}
+
 static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
     Ctx *c = (Ctx *)v->ctx;
     bool in_task = arrlen(c->tasks) > 0;
@@ -2426,8 +2482,6 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
     }
     if (node->kind == IRON_NODE_LAMBDA) c->lambdas++;
     if (is_thread_scope(node)) arrput(c->scopes, node);
-    if (arrlen(c->scopes) && (node->kind == IRON_NODE_VAL_DECL || node->kind == IRON_NODE_VAR_DECL))
-        hmput(c->decl_home, (const Iron_Node *)node, c->scopes[arrlen(c->scopes) - 1]);
     return true;
 }
 
@@ -2499,6 +2553,11 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     c.arena = arena;
     c.diags = diags;
     c.cancel = cancel_flag;
+    /* Where each local is declared, before any task is checked: a task's
+     * await asks whether a channel declared in it stays there. */
+    Iron_Visitor homes = { &c, home_visit, home_post };
+    iron_ast_walk((Iron_Node *)fn->decl, &homes);
+    arrfree(c.scopes);
     Iron_Visitor v = { &c, threads_visit, threads_post };
     iron_ast_walk((Iron_Node *)fn->decl, &v);
 
