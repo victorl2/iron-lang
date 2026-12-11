@@ -756,7 +756,11 @@ class State:
             setattr(s, f, getattr(a, f) | getattr(b, f))
         s.taken = a.taken & b.taken
         # a handle that holds different objects on two paths: the object's
-        # last holder is uncertain, and it is no longer followed (6.9.12)
+        # last holder is uncertain, and its release is no longer followed
+        # (6.9.12). An object released on one of the paths stays ended: what
+        # borrowed from it may be used after the release (6.9.5). The
+        # conditions of a path (the same test met twice) are not stated
+        # here: no generated program repeats one.
         uncertain = set()
         for k in set(a.holds) | set(b.holds):
             ha, hb = a.holds.get(k, frozenset()), b.holds.get(k, frozenset())
@@ -765,7 +769,6 @@ class State:
             s.holds[k] = ha | hb
         if uncertain:
             s.untracked = s.untracked | uncertain
-        s.ended = frozenset(o for o in s.ended if o not in s.untracked)
         return s
 
 

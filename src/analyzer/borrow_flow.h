@@ -147,6 +147,13 @@ typedef struct Iron_FlowClient {
     void (*loop_exit)(Iron_Flow *f, void *state, Iron_Node *loop);
 } Iron_FlowClient;
 
+/* A branch of an `if` is entered: on this path the condition, already
+ * evaluated, was `truth`. Called for the body of the `if` or `elif`
+ * (true), and for the path that goes on to the next condition, the
+ * `else` or past the statement (false). Given to iron_flow_run_assuming. */
+typedef void (*Iron_FlowAssume)(Iron_Flow *f, void *state, const Iron_Node *condition,
+                                bool truth);
+
 void *iron_flow_ctx(const Iron_Flow *f);
 Iron_Arena *iron_flow_arena(const Iron_Flow *f);
 
@@ -176,6 +183,10 @@ Iron_FlowExitKind iron_flow_exiting_kind(const Iron_Flow *f);
  * bound; the client's results are then incomplete and must be discarded. */
 bool iron_flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
                    const _Atomic bool *cancel_flag);
+
+/* As iron_flow_run, for a client that follows the conditions of a path. */
+bool iron_flow_run_assuming(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
+                            const _Atomic bool *cancel_flag, Iron_FlowAssume assume);
 
 /* As above, with a client-supplied bound for a larger finite state space. */
 bool iron_flow_run_bounded(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,

@@ -6,8 +6,8 @@
 # build print what they always printed.
 #
 # The verified program that stops at a check uses a listed gap (manual
-# 6.9.12: the only `shared` handle released under a condition, `rc_cond` in
-# tests/fuzz/pf_borrow.py). If the checker learns to follow it, the program
+# 6.9.12 and 6.9.5: the only `shared` handle is an element of a list, where
+# handles are not followed). If the checker learns to follow it, the program
 # is rejected and this test fails at "gap.iron is no longer verified": use
 # another gap of the list.
 # Usage: borrow_audit.sh IRON_BIN
@@ -46,16 +46,14 @@ func peek(q: ?*Cell) -> Int {
 }
 EOF
 
-# the last handle released under a condition the checker cannot decide
+# the last handle, held by a list element, is replaced
 cat common.iron - > gap.iron <<'EOF'
 
 func scenario() {
     var q: ?*Cell = null
-    var s = shared Pair(Cell(5))
-    q = ptr(s.c)
-    if cond(1) {
-        s = shared Pair(Cell(0))
-    }
+    var hs = [shared Pair(Cell(5))]
+    q = ptr(hs[0].c)
+    hs[0] = shared Pair(Cell(0))
     if q != null {
         println("{q.v}")
     }
@@ -71,11 +69,9 @@ cat common.iron - > vouched.iron <<'EOF'
 
 func scenario() {
     var q: ?*Cell = null
-    var s = shared Pair(Cell(5))
-    q = ptr(s.c)
-    if cond(1) {
-        s = shared Pair(Cell(0))
-    }
+    var hs = [shared Pair(Cell(5))]
+    q = ptr(hs[0].c)
+    hs[0] = shared Pair(Cell(0))
     println("{peek(q)}")
 }
 
@@ -103,11 +99,9 @@ cat common.iron - > tests.iron <<'EOF'
 
 test "gap" {
     var q: ?*Cell = null
-    var s = shared Pair(Cell(5))
-    q = ptr(s.c)
-    if cond(1) {
-        s = shared Pair(Cell(0))
-    }
+    var hs = [shared Pair(Cell(5))]
+    q = ptr(hs[0].c)
+    hs[0] = shared Pair(Cell(0))
     if q != null {
         println("{q.v}")
     }

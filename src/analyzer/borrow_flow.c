@@ -116,6 +116,7 @@ typedef struct {
 
 struct Iron_Flow {
     const Iron_FlowClient *client;
+    Iron_FlowAssume        assume;      /* NULL: conditions are not reported */
     size_t                 pass_limit;
     Iron_Arena            *arena;
     const _Atomic bool    *cancel;
@@ -619,9 +620,11 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
                 bool known = literal_bool_value(cond, &value);
                 if (known && !value) continue;
                 St taken = st_dup(f, s);
+                if (f->assume) f->assume(f, taken.data, cond, true);
                 flow_node(f, body, &taken);
                 st_join(f, &out, &taken);
                 if (known && value) s->live = false;
+                else if (f->assume) f->assume(f, s->data, cond, false);
             }
             if (is->else_body) flow_node(f, is->else_body, s);
             st_join(f, &out, s);
@@ -740,18 +743,32 @@ static void root_parts(Iron_Node *root, Iron_Node ***params, int *param_count, I
     }
 }
 
+static bool flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
+                     const _Atomic bool *cancel_flag, size_t pass_limit, Iron_FlowAssume assume);
+
 bool iron_flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
                    const _Atomic bool *cancel_flag) {
-    return iron_flow_run_bounded(client, root, arena, cancel_flag, FLOW_MAX_PASSES);
+    return flow_run(client, root, arena, cancel_flag, FLOW_MAX_PASSES, NULL);
+}
+
+bool iron_flow_run_assuming(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
+                            const _Atomic bool *cancel_flag, Iron_FlowAssume assume) {
+    return flow_run(client, root, arena, cancel_flag, FLOW_MAX_PASSES, assume);
 }
 
 bool iron_flow_run_bounded(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
                            const _Atomic bool *cancel_flag, size_t pass_limit) {
+    return flow_run(client, root, arena, cancel_flag, pass_limit, NULL);
+}
+
+static bool flow_run(const Iron_FlowClient *client, Iron_Node *root, Iron_Arena *arena,
+                     const _Atomic bool *cancel_flag, size_t pass_limit, Iron_FlowAssume assume) {
     if (!client || !client->init || !client->copy || !client->join || !root || !arena)
         return false;
     Iron_Flow f;
     memset(&f, 0, sizeof(f));
     f.client = client;
+    f.assume = assume;
     f.arena = arena;
     f.cancel = cancel_flag;
     f.pass_limit = pass_limit;

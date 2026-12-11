@@ -28,8 +28,7 @@ static const Iron_BorrowRuleEligibility k_rules[IRON_BORROW_RULE_COUNT] = {
     { "B1", "a loan does not outlive its origin", false,
       "open gaps (#1110): a closure read from a field, a parameter or a list; a shared object "
       "with more than one handle; a captured cell kept in aggregate storage; a pointer into a "
-      "shared object kept in a list; a drop value in a generic container; a guard kept in a "
-      "field" },
+      "shared object kept in a list; a drop value in a generic container" },
     { "B2", "a consumed binding is dead", false,
       "open gaps (#1110): a task handle a callee ends on some paths only or at a computed "
       "index, or indexed by a general function; a lambda kept by a function value or by a "

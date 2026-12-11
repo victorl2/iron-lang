@@ -3998,6 +3998,47 @@ or closure, returning it, or passing it to a callee that may keep it ends
 this tracking. A handle received as a parameter may have another holder
 in the caller.
 
+A release on some paths only is a release: what points into the object
+may then be used after it, and such a use is `E0376` ("may be used
+after"). The checker remembers the condition the release was under when
+nothing can change its value before it is tested again: literals and plain
+values held by a `val`, by a parameter that is not `var` or by a loop
+variable, combined by `not`, `-`, comparisons, arithmetic, `and` and `or`.
+Where the same condition is known not to hold, the pointer is not stale:
+
+```iron
+object P {
+    val hp: Int
+}
+
+object Ref {
+    val p: *P
+}
+
+object Owner {
+    val p: P
+}
+
+func pick(replace: Bool) -> Int {
+    var a = shared Owner(P(3))
+    val r = Ref(a.p)
+    if replace {
+        a = shared Owner(P(4))
+    }
+    if replace {
+        return a.p.hp
+    }
+    return r.p.hp
+}
+
+func main() {
+    println("{pick(true)} {pick(false)}")
+}
+```
+
+A condition that calls a function, reads a field or a `var`, or is
+written differently the second time is not recognized as the same.
+
 <!-- doctest-expect-error: E0376 -->
 ```iron
 object P {
@@ -5082,14 +5123,6 @@ body. It is not a proof about the program, for these reasons:
     mentions or whose value it hands on, or in a function without a body;
     and a lambda kept by a function value
     or by a function without a body or a declared summary.
-  - A pointer stored in a `Mutex` or an `RWLock` through a guard kept in
-    a field, and read back through a later guard after what it points to
-    is gone. A guard held by a `val`, by a `var` that is a guard of one
-    known lock at the point of use, used where `lock()` is written, or
-    passed to a function (what the function stores through its guard
-    parameter is in its summary) is followed. Taking a guard reads
-    nothing the lock holds, and neither does dropping a lock or a guard:
-    only a later use of the guard does.
   - State a C library keeps for all its callers without a lock, when it is
     not tied to the main thread: for example, raylib's random number generator
     and its process-wide settings.
