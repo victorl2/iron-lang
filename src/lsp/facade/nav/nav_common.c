@@ -282,7 +282,7 @@ static int all_decl_count(const Iron_Program *program) {
     return program->decl_count + program->prelude_decl_count;
 }
 
-static Iron_Node *find_type_decl(const Iron_Program *program, const char *name) {
+Iron_Node *ilsp_nav_find_type_decl(const Iron_Program *program, const char *name) {
     if (!name) return NULL;
     for (int i = 0; i < all_decl_count(program); i++) {
         Iron_Node *d = program->decls[i];
@@ -380,7 +380,7 @@ static Iron_Node *generic_static_method_decl(const Iron_Program *program,
             }
         }
     }
-    Iron_Node *decl = find_type_decl(program, constraint);
+    Iron_Node *decl = ilsp_nav_find_type_decl(program, constraint);
     if (!decl || decl->kind != IRON_NODE_INTERFACE_DECL) return NULL;
     Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)decl;
     for (int i = 0; i < id->method_count; i++) {
@@ -464,7 +464,7 @@ Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
         }
         case IRON_NODE_ENUM_CONSTRUCT: {
             Iron_EnumConstruct *ec = (Iron_EnumConstruct *)n;
-            Iron_Node *ed = find_type_decl(program, ec->enum_name);
+            Iron_Node *ed = ilsp_nav_find_type_decl(program, ec->enum_name);
             if (!ed && ec->resolved_type && ec->resolved_type->kind == IRON_TYPE_ENUM) {
                 ed = (Iron_Node *)ec->resolved_type->enu.decl;  /* `.Circle` */
             }
@@ -477,7 +477,7 @@ Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
             return NULL;
         }
         case IRON_NODE_TYPE_ANNOTATION:
-            return find_type_decl(program, ((Iron_TypeAnnotation *)n)->name);
+            return ilsp_nav_find_type_decl(program, ((Iron_TypeAnnotation *)n)->name);
         default:
             return NULL;
     }
@@ -687,7 +687,7 @@ static Iron_Node *variant_of(Iron_Node *enum_decl, const char *variant) {
  * the variant name (or `start`). */
 static size_t occ_enum_ref(OccCtx *c, size_t start, size_t limit, const char *enum_name,
                            const char *variant, Iron_Node *variant_decl) {
-    Iron_Node *ed = find_type_decl(c->program, enum_name);
+    Iron_Node *ed = ilsp_nav_find_type_decl(c->program, enum_name);
     size_t at = start;
     if (enum_name && ed && occ_word_at(c->doc, start, enum_name)) {
         occ_push(c, start, ed, ed->kind == IRON_NODE_ENUM_DECL
@@ -710,7 +710,7 @@ static void occ_pattern(OccCtx *c, Iron_Pattern *p) {
     size_t end = occ_offset(c->doc, p->span.end_line, p->span.end_col);
     size_t eol = occ_line_end(c->doc, start);
     size_t limit = (end != SIZE_MAX && end + 1 > eol) ? end + 1 : eol;
-    Iron_Node *ed = find_type_decl(c->program, p->enum_name);
+    Iron_Node *ed = ilsp_nav_find_type_decl(c->program, p->enum_name);
     size_t at = occ_enum_ref(c, start, limit, p->enum_name, p->variant_name,
                              variant_of(ed, p->variant_name));
     for (int i = 0; i < p->binding_count; i++) {
@@ -772,7 +772,7 @@ static bool occ_visit(Iron_Visitor *v, Iron_Node *n) {
             /* `rc T`, `*T`, `[rc T]`, function and tuple types: the names
              * inside are occurrences too. */
             ilsp_nav_walk_type_inner(n, v);
-            Iron_Node *d = ta->name ? find_type_decl(c->program, ta->name) : NULL;
+            Iron_Node *d = ta->name ? ilsp_nav_find_type_decl(c->program, ta->name) : NULL;
             if (!d) break;
             size_t start = occ_offset(doc, n->span.line, n->span.col);
             if (start == SIZE_MAX) break;
@@ -848,7 +848,7 @@ static bool occ_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (!md->is_array_extension && md->type_name && off >= 1 &&
                     doc->text[off - 1] == '.') {
                     size_t tl = strlen(md->type_name);
-                    Iron_Node *td = find_type_decl(c->program, md->type_name);
+                    Iron_Node *td = ilsp_nav_find_type_decl(c->program, md->type_name);
                     if (td && off >= 1 + tl && occ_word_at(doc, off - 1 - tl, md->type_name)) {
                         occ_push(c, off - 1 - tl, td, decl_type_name(td), false);
                     }

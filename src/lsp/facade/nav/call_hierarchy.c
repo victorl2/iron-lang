@@ -113,6 +113,54 @@ static void set_source(CallQuery *q, IronLsp_IndexEntry *e) {
     q->document.line_idx = e->line_idx;
 }
 
+/* A spelling in a comment or declaration is not a call. For a static
+ * method, a call on a different concrete type declared in this file
+ * cannot reach it either. Leave unresolved receivers to the checker. */
+typedef struct {
+    Iron_Program *program;
+    const char *name;
+    const char *static_owner;
+    bool found;
+} CallProbe;
+
+static bool probe_call(Iron_Visitor *v, Iron_Node *node) {
+    CallProbe *p = v->ctx;
+    if (p->found) return false;
+    if (node->kind == IRON_NODE_CALL) {
+        Iron_Node *to = ((Iron_CallExpr *)node)->callee;
+        if (to && to->kind == IRON_NODE_IDENT) {
+            const char *name = ((Iron_Ident *)to)->name;
+            p->found = name && strcmp(name, p->name) == 0;
+        }
+    } else if (node->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *call = (Iron_MethodCallExpr *)node;
+        if (!call->method || strcmp(call->method, p->name)) return true;
+        if (p->static_owner && call->object && call->object->kind == IRON_NODE_IDENT) {
+            const char *receiver = ((Iron_Ident *)call->object)->name;
+            if (receiver && strcmp(receiver, p->static_owner)) {
+                Iron_Node *type = ilsp_nav_find_type_decl(p->program, receiver);
+                if (type && type->kind == IRON_NODE_OBJECT_DECL &&
+                    !((Iron_ObjectDecl *)type)->extends_name) return true;
+            }
+        }
+        p->found = true;
+    }
+    return !p->found;
+}
+
+static bool may_call(const IronLsp_IndexEntry *entry, const Iron_Node *target) {
+    CallProbe probe = {.program = entry->program, .name = callable_name(target)};
+    if (target->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)target)->is_static)
+        probe.static_owner = ((const Iron_MethodDecl *)target)->type_name;
+    Iron_Visitor visitor = {.ctx = &probe, .visit_node = probe_call};
+    for (int i = 0; i < entry->program->decl_count && !probe.found; i++) {
+        Iron_Node *d = entry->program->decls[i];
+        if (callable_name(d) && d->span.filename && !strcmp(d->span.filename, entry->canonical_path))
+            iron_ast_walk(d, &visitor);
+    }
+    return probe.found;
+}
+
 static Iron_Node *item_declaration(IronLsp_IndexEntry *entry, Iron_Program *program, yyjson_val *item) {
     const char *name = yyjson_get_str(yyjson_obj_get(item, "name"));
     yyjson_val *data = yyjson_obj_get(item, "data");
@@ -168,8 +216,8 @@ yyjson_mut_val *ilsp_call_hierarchy(IronLsp_Server *server, const char *method, 
         for (size_t i = 0; i < n; i++) {
             IronLsp_IndexEntry *e = ilsp_workspace_index_lookup(wi, paths[i]);
             free(paths[i]);
-            if (!e || (cancel && atomic_load(cancel)) ||
-                !strstr(e->source_bytes, q.selected_name)) continue;
+            if (!e || (cancel && atomic_load(cancel)) || !strstr(e->source_bytes, q.selected_name) ||
+                (e != entry && !may_call(e, q.selected))) continue;
             Iron_Arena candidate = iron_arena_create(1024);
             Iron_Program *p = e == entry ? selected_program :
                 ilsp_facade_checked_program(server, e->canonical_path, e->source_bytes,

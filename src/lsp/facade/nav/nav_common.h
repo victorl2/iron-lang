@@ -112,6 +112,7 @@ bool ilsp_nav_path_is_stdlib(const char *canonical_path);
  * NULL for any other node or when nothing matches. */
 Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
                                 Iron_Arena *arena);
+Iron_Node *ilsp_nav_find_type_decl(const Iron_Program *program, const char *name);
 
 /* The span of a declaration's own name (`area` in `func area(...)`, `x`
  * in `val x: Int`), found in `text`, the source of the declaration's
