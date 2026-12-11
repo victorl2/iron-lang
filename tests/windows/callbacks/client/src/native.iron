@@ -1,0 +1,32 @@
+extern func feedOpen(callback: threadsafe func(Int, Int, Float, String, Int) -> Void,
+                     adopt: Bool, rate: Int) -> Bool
+extern func feedSubscribe(symbol: String) -> Bool
+extern func feedLabel() -> String
+extern func feedEcho()
+extern func feedFinish() -> Int
+extern func feedWait(seconds: Int)
+extern func recordDelay(tick: Int)
+extern func reportDelay()
+extern func eventDropped()
+extern func dropCount() -> Int
+
+//iron:noborrow: The adapter owns the registration until feedFinish joins all producers.
+pub object Native {
+    pub static func start(cb: threadsafe func(Int, Int, Float, String, Int) -> Void,
+                      adopt: Bool, rate: Int, symbol: String) {
+        assert(feedOpen(cb, adopt, rate), "opening test DLL")
+        assert(feedLabel() == symbol, "UTF-16 caller buffer")
+        assert(feedSubscribe(symbol), "UTF-16 subscription")
+    }
+    pub static func finish(seconds: Int) -> Int {
+        feedWait(seconds)
+        return feedFinish()
+    }
+    pub static func echo() { feedEcho() }
+    pub static func measure(tick: Int) { recordDelay(tick) }
+    pub static func dropped() { eventDropped() }
+    pub static func report(received: Int) {
+        assert(dropCount() == received + 1, "shared event lifetime")
+        reportDelay()
+    }
+}

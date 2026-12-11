@@ -50,12 +50,11 @@ def exercise(args, work):
     run([cc, "-std=c17", "-O2", "-shared", "-static-libgcc", str(HERE / "pulse.c"),
          "-o", "pulse.dll"])
     checked_failure([ironc, "check", str(HERE / "unsafe_capture.iron")], "E0840", work)
-    for program, source, archive in [("layout", "layout", "liblayout.a"),
-                                     ("consumer", "adapter", "adapter.lib")]:
+    for source, archive in [("layout", "liblayout.a"), ("adapter", "adapter.lib")]:
         run([clang, *flags, "-c", str(HERE / f"{source}.c"), "-o", f"{source}.obj"])
         run([ar, "rcs", archive, f"{source}.obj"])
-        run([ironc, "build", "--borrow-check", "--target=windows-x86_64", f"-L{work}", f"-l{source}",
-             f"-L{libs}", "-lkernel32", str(HERE / f"{program}.iron"), "-o", f"{program}.exe"])
+    run([ironc, "build", "--borrow-check", "--target=windows-x86_64", f"-L{work}", "-llayout",
+         f"-L{libs}", "-lkernel32", str(HERE / "layout.iron"), "-o", "layout.exe"])
 
     runner = [] if WINDOWS else ["wine"]
     package = work / "link pkg"
@@ -63,6 +62,13 @@ def exercise(args, work):
     run([clang, *flags, "-c", str(package / "answer.c"), "-o", "answer.obj"])
     run([ar, "rcs", "answer.lib", "answer.obj"])
     iron = Path(ironc).with_name("iron.exe" if WINDOWS else "iron")
+    client = work / "client"
+    shutil.copytree(HERE / "client", client)
+    for options in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+        subprocess.run([str(iron), "check", *options], cwd=client, check=True)
+    subprocess.run([str(iron), "build", "--borrow-check=strict", "--target=windows-x86_64",
+                    f"-L{work}", "-ladapter", f"-L{libs}", "-lkernel32",
+                    "-o", str(work / "consumer.exe")], cwd=client, check=True)
     subprocess.run([str(iron), "build", "--target=windows-x86_64", f"-L{work}", "-lanswer",
                     "-o", str(work / "pkg.exe")], cwd=package, check=True)
     run([*runner, str(work / "pkg.exe")], timeout=30)

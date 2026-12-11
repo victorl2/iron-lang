@@ -2500,6 +2500,22 @@ consumer running through finalization. A bounded channel can block a
 producer when full. A synchronous call back into the DLL can re-enter
 the handler before the outer call returns.
 
+Put the raw extern calls in a binding module. B5 requires the binding
+author to vouch for that boundary when borrow checking is enabled. The
+application registers the handler with an ordinary checked function. For
+example, given a binding with a `Quotes.start(threadsafe func(Int) -> Void)`
+method, the application can write:
+
+```iron
+func register(q: shared Channel[Int]) {
+    Quotes.start(func(seq: Int) { q.send(seq) })
+}
+```
+
+The Windows example's `client/src/native.iron` implements the binding.
+Its annotation covers the raw extern operations. Application code in
+`client/src/main.iron` needs no borrow annotation.
+
 `threadsafe func` checks the captures at registration. B7 (6.9.8) sees
 Iron task creation and joins. The adapter answers for when native code
 invokes or releases a callback, for its argument lifetimes, and for
