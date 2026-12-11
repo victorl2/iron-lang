@@ -694,7 +694,10 @@ object JsonValidatedContainers {
         var limit = Int((old >> 1) & 65535)
         if length < limit { limit = length }
         var offset = 0
-        while offset < limit {
+        val n = data.len()
+        // Both containers lie inside the input, so these hold throughout. They
+        // are the conditions the filling loads check, which removes those checks.
+        while offset < limit and UInt64(existing + offset) < UInt64(n) and UInt64(start + offset) < UInt64(n) {
             val va = U8x64.load_or(data, existing + offset, UInt8(0))
             val vb = U8x64.load_or(data, start + offset, UInt8(0))
             val diff = (va != vb).bits()

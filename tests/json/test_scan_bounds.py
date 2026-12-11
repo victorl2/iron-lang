@@ -40,19 +40,32 @@ with tempfile.TemporaryDirectory() as directory:
     assembly = subprocess.check_output([objdump, "-d", work / "scan"], text=True)
 
 native_functions = {"validate_blocks", "validate_blocks_impl", "validate_inline_containers", "validate_string_bytes", "matching_prefix", "object_string_tail"}
+# The replay indexes of repeated containers and spans run inside the CITM and
+# Twitter validation loops. `remember` is always emitted; the others are
+# checked wherever Clang keeps a copy instead of inlining them.
+index_methods = {"jsonvalidatedcontainers_find", "jsonvalidatedcontainers_remember",
+                 "jsonvalidatedspans_remember_state", "jsonvalidatedspans_match_span"}
+required_index_methods = {"jsonvalidatedcontainers_remember"}
 checked = set()
 current = None
 for line in assembly.splitlines():
     label = re.fullmatch(r"\s*[0-9a-fA-F]+ <([^>]+)>:", line)
     if label:
         symbol = re.fullmatch(r"_?iron__simd_Iron_json_(\w+)_(?:base|\d+)", label[1])
-        current = symbol[1] if symbol and symbol[1] in native_functions else None
+        method = re.fullmatch(r"_?Iron_(\w+)", label[1])
+        if symbol and symbol[1] in native_functions:
+            current = symbol[1]
+        elif method and method[1] in index_methods:
+            current = method[1]
+        else:
+            current = None
         if current:
             checked.add(current)
     elif current and re.search(r"<_?iron_panic_(?:index_oob|view_range)(?:@plt)?>", line):
         sys.exit(f"native bounds panic in {current}: {line.strip()}")
-if checked != native_functions:
-    sys.exit(f"missing native scanner functions: {sorted(native_functions - checked)}")
+missing = (native_functions | required_index_methods) - checked
+if missing:
+    sys.exit(f"missing native scanner functions: {sorted(missing)}")
 
 # --report-bounds-checks excludes stdlib modules. Check emitted subscripts
 # directly so an unchanged importing application cannot accidentally pass.
