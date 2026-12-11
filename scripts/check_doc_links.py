@@ -16,7 +16,11 @@ FENCE_RE = re.compile(r"^\s*(```|~~~)")
 
 def markdown_files() -> list[Path]:
     paths = [ROOT / "README.md"]
-    paths.extend((ROOT / "docs").rglob("*.md"))
+    # docs/site is the website's own build: its packages and build output are
+    # not the repository's documentation, and its reference pages link by site
+    # URL, which check_site.py validates on the built site.
+    site = ROOT / "docs" / "site"
+    paths.extend(path for path in (ROOT / "docs").rglob("*.md") if site not in path.parents)
     paths.extend((ROOT / "examples").rglob("README.md"))
     paths.extend((ROOT / "editors").rglob("README.md"))
     return sorted(set(paths))

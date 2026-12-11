@@ -15,8 +15,8 @@ on:
       - 'docs/examples/**'
       - 'src/stdlib/*.iron'
       - 'scripts/build_llms.py'
-      - 'scripts/build_reference.py'
-      - 'scripts/templates/**'
+      - 'scripts/check_site.py'
+      - 'scripts/check_branding.py'
       - 'scripts/install.sh'
       - 'scripts/install.ps1'
       - '.github/workflows/pages.yml'
@@ -42,27 +42,29 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Inject release version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: docs/site/package-lock.json
+
+      - name: Build the site
+        working-directory: docs/site
         run: |
-          VERSION=$(git describe --first-parent --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0 2>/dev/null || echo "unreleased")
-          sed -i "s/__IRON_VERSION__/${VERSION}/g" docs/site/index.html
+          export IRON_VERSION="$(git describe --first-parent --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0 2>/dev/null || echo unreleased)"
+          npm ci
+          npm run build
 
       - name: Stage the installers at the site root
         run: |
-          install -m 0755 scripts/install.sh docs/site/install.sh
-          install -m 0644 scripts/install.ps1 docs/site/install.ps1
-
-      - name: Install the Markdown renderer
-        run: python3 -m pip install --quiet markdown
-
-      - name: Render the reference manual as /docs/
-        run: python3 scripts/build_reference.py --site docs/site
+          install -m 0755 scripts/install.sh docs/site/dist/install.sh
+          install -m 0644 scripts/install.ps1 docs/site/dist/install.ps1
 
       - name: Generate llms.txt, llms-full.txt, and LLM markdown pages
-        run: python3 scripts/build_llms.py --site docs/site
+        run: python3 scripts/build_llms.py --site docs/site/dist
 
       - name: Validate site links and fragments
-        run: python3 scripts/check_site.py docs/site
+        run: python3 scripts/check_site.py docs/site/dist
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
@@ -70,7 +72,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: docs/site
+          path: docs/site/dist
 
       - name: Deploy to GitHub Pages
         id: deployment

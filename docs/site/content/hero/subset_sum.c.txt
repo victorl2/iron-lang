@@ -1,0 +1,27 @@
+static const uint8_t Iron_g_SUMS__items[64] = { (uint8_t)UINT64_C(0), (uint8_t)UINT64_C(3), (uint8_t)UINT64_C(34), /* 61 more */ };
+static const Iron_List_uint8_t Iron_g_SUMS = { .items = (uint8_t *)Iron_g_SUMS__items, .count = 64, .capacity = 64, .storage_align = 0 }; /* module global 'SUMS' (val, constant) */
+
+#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v3")))
+IRON_SIMD_CLONE int64_t Iron_count_exact(Iron_List_uint8_t _v1, uint8_t _v2) {
+    Iron_View_uint8_t _v6 = iron_t_list_view(Iron_View_uint8_t, &_v1);
+    Iron_Simd_uint8_tx64 _v9 = iron_t_simd_load(Iron_Simd_uint8_tx64, _v6, ((int64_t)0LL));
+    Iron_Simd_uint8_tx64 _v11 = iron_t_simd_splat(Iron_Simd_uint8_tx64, _v2);
+    Iron_Mask_uint8_tx64 _v13 = iron_t_simd_eq(Iron_Mask_uint8_tx64, _v9, _v11);
+    uint64_t _v15 = iron_simd_bits(_v13);
+    int64_t _v17 = iron_popcount_u64(_v15);
+    return _v17;
+}
+
+{ /* fused loop, line 7: filter reduce */
+    typedef bool (*_FuseFn_0)(void *, uint8_t);
+    _FuseFn_0 _fuse_fn_0; iron_mem_copy(&_fuse_fn_0, &_v7.fn, sizeof(_fuse_fn_0));
+    void *_fuse_env_0 = _v7.env;
+    typedef uint8_t (*_FuseFn_1)(void *, uint8_t, uint8_t);
+    _FuseFn_1 _fuse_fn_1; iron_mem_copy(&_fuse_fn_1, &_v15.fn, sizeof(_fuse_fn_1));
+    void *_fuse_env_1 = _v15.env;
+    for (int64_t _fi = 0; _fi < _v6.count; _fi++) {
+        uint8_t _fuse_elem = _v6.items[_fi];
+        if (!_fuse_fn_0(_fuse_env_0, _fuse_elem)) continue;
+        _v18 = _fuse_fn_1(_fuse_env_1, _v18, _fuse_elem);
+    }
+}

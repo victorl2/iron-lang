@@ -12,9 +12,7 @@ Two standard library modules cover the cryptography a service needs:
 - `import encoding` provides hex and base64 (standard and URL-safe)
   encoders and strict decoders. It has no dependencies.
 
-This guide is published at
-[ironlang.dev/crypto](https://ironlang.dev/crypto/), generated from this
-file; every Iron example in it is compiled and run in CI.
+Every Iron example in this guide is compiled and run in CI.
 
 ## Bytes are Strings
 

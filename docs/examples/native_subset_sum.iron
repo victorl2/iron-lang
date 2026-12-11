@@ -1,0 +1,39 @@
+import simd
+
+val SUMS = comptime subset_sums([UInt8(3), 34, 4, 12, 5, 2])
+
+func main() {
+    val exact = count_exact(SUMS, 9)
+    val best = SUMS.filter(fits).reduce(0, heavier)
+    println("exactly 9: {exact} subsets, best fit under 25: {best}")
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2
+func count_exact(sums: [UInt8], target: UInt8) -> Int {
+    return (U8x64.load(sums, 0) == U8x64.splat(target)).bits().count_ones()
+}
+
+//iron:fusible
+func fits(sum: UInt8) -> Bool {
+    return sum <= 25
+}
+
+//iron:fusible
+func heavier(best: UInt8, sum: UInt8) -> UInt8 {
+    if sum > best {
+        return sum
+    }
+    return best
+}
+
+func subset_sums(weights: [UInt8]) -> [UInt8] {
+    var sums = fill(1 << len(weights), UInt8(0))
+    var size = 1
+    for w in weights {
+        for i in range(size) {
+            sums[size + i] = sums[i] + w
+        }
+        size = size * 2
+    }
+    return sums
+}

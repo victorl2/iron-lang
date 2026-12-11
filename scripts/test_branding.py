@@ -15,6 +15,12 @@ class BrandingTests(unittest.TestCase):
             '<pre data-example="example"><span>val</span> x = &quot;a &amp; b&quot;</pre>',
             {"example"}, {"example": 'val x = "a & b"\n'}), [])
 
+    def test_code_block_markup_is_read_through(self):
+        self.assertEqual(validate_page(
+            '<pre data-example="example"><div>title.iron<button>Copy</button></div>'
+            '<code><div><span>val</span> x = 1</div><div>println(x)</div></code></pre>',
+            {"example"}, {"example": "val x = 1\nprintln(x)\n"}), [])
+
     def test_changed_example_is_rejected(self):
         self.assertTrue(validate_page('<pre data-example="example">bad</pre>',
                                       {"example"}, {"example": "good"}))
@@ -39,7 +45,7 @@ class BrandingTests(unittest.TestCase):
 
     def test_current_repository(self):
         root = Path(__file__).resolve().parent.parent
-        self.assertEqual(validate_repository(root, root / "docs/site"), [])
+        self.assertEqual(validate_repository(root, root / "docs/site/dist"), [])
 
     def test_missing_repository_reports_errors(self):
         import tempfile

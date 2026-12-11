@@ -7,9 +7,17 @@ func sum_to(n: Int) -> Int {
 }
 
 func main() {
-    val task = spawn("summary") {
+    val task = spawn("sum") {
         return sum_to(100)
     }
+    val multiples = Mutex(0)
+    for i in range(1000) parallel {
+        if i % 7 == 0 {
+            val guard = multiples.lock()
+            guard.set(guard.get() + 1)
+        }
+    }
     val total = await task
-    println("total={total}")
+    val count: Int = multiples.lock().get()
+    println("total={total} multiples of 7={count}")
 }

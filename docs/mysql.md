@@ -8,8 +8,7 @@ client library: the module brings TLS, the authentication plugins, the text
 and binary protocols, prepared statements and a thread-safe connection
 pool, and links the same OpenSSL as `http`.
 
-This guide is published at [ironlang.dev/mysql](https://ironlang.dev/mysql/),
-generated from this file; every Iron example in it is compiled in CI. The
+Every Iron example in this guide is compiled in CI. The
 module's declarations are in
 [src/stdlib/mysql.iron](../src/stdlib/mysql.iron).
 

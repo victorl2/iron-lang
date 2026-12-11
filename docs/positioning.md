@@ -42,12 +42,14 @@ current positioning. Label older examples and link to current guides when needed
 Run the lightweight checks without building the compiler:
 
 ```sh
+(cd docs/site && npm ci && npm run build)
 python3 scripts/test_branding.py
-python3 scripts/check_site.py docs/site
+python3 scripts/check_site.py docs/site/dist
 ```
 
 The homepage and reference page mark runnable snippets with `data-example`.
-Keep these snippets identical to their source in `docs/examples/native_*.iron`.
+The homepage imports them from `docs/examples/native_*.iron` when the site is
+built; the manual's copy must stay identical to that source.
 To compile and run all four featured examples and verify their output:
 
 ```sh

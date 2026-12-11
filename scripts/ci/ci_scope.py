@@ -69,7 +69,7 @@ def suites_for_path(path):
         return EDITORS | {"grammar", "textmate"}
     if path.startswith(("docs/", "scripts/templates/")) or path in {
         "README.md", "CONTRIBUTING.md", "INSTALL.md", "CHANGELOG.md",
-        "scripts/build_llms.py", "scripts/build_reference.py", "scripts/check_branding.py",
+        "scripts/build_llms.py", "scripts/check_branding.py",
         "scripts/test_branding.py", "scripts/check_site.py", "scripts/check_doc_examples.sh",
         "scripts/test_doc_examples.sh", "scripts/check_doc_links.py",
         "scripts/check_diagnostic_docs.py", "scripts/grammar_check.py",

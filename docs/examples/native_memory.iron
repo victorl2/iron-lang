@@ -1,12 +1,18 @@
-object Record {
-    val id: Int
+object Buffer {
+    val name: String
+    drop {
+        println("drop {self.name}")
+    }
 }
 
 func main() {
-    val local = Record(1)
-    val owned = heap Record(2)
-    defer free owned
-    val common = shared Record(3)
-    val also = common
-    println("local={local.id} owned={owned.id} shared={also.id}")
+    val local = Buffer("stack")
+    val big = heap Buffer("heap")
+    defer free big
+    val cache = shared Buffer("shared")
+    val watcher = cache.weak()
+    val alive = watcher.shared()
+    if alive != null {
+        println("{local.name}, {big.name}, {alive.name}")
+    }
 }

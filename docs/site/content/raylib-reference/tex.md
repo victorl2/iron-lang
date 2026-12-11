@@ -1,0 +1,483 @@
+> **Textures reference**
+>
+> Images (CPU), Textures (GPU), RenderTextures, cubemaps, n-patches, 26-color palette, color math. Every function from raylib's `rtextures.c` exposed as idiomatic Iron.
+
+## Image loading {#image-load}
+
+### `Image.load(path: String) -> Image` {#image-load}
+
+Category: [Image loading](#image-load) · raylib: `LoadImage`
+
+Load image from PNG/JPG/TGA/BMP/GIF/QOI/PSD/DDS/HDR/KTX/PIC/PVR/PKM/ASTC. Returns invalid-shaped Image on failure; check with `Image.is_valid`.
+
+```iron
+val img = Image.load("sprite.png")
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1368) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Image.is_valid(img: Image) -> Bool / Image.unload(img: Image)` {#image-is-valid}
+
+Category: [Image loading](#image-load) · raylib: `IsImageValid / UnloadImage`
+
+Runtime validity guard + pixel-buffer release.
+
+```iron
+if Image.is_valid(img) {
+    -- process
+    Image.unload(img)
+}
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1371) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Image.load_raw(file_name, width, height, format: Int32, header_size: Int32) -> Image` {#image-load-raw}
+
+Category: [Image loading](#image-load) · raylib: `LoadImageRaw`
+
+Load a headerless byte-plane image. `format` = `PixelFormat` variant ordinal.
+
+```iron
+val img = Image.load_raw("data.raw", Int32(256), Int32(256), Int32(4), Int32(0))
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3237) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Image.load_anim(path: String) -> Image` {#image-load-anim}
+
+Category: [Image loading](#image-load) · raylib: `LoadImageAnim`
+
+Load animated image (GIF) as a sequence of concatenated frames.
+
+```iron
+val anim = Image.load_anim("walk.gif")
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1485) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Image.load_from_memory(file_type: String, file_data: [UInt8], data_size: Int32) -> Image` {#image-from-memory}
+
+Category: [Image loading](#image-load) · raylib: `LoadImageFromMemory`
+
+Load image from in-memory byte buffer. `file_type` is the extension including dot (".png").
+
+```iron
+val img = Image.load_from_memory(".png", bytes, Int32(bytes.length))
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3238) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Image.from_texture(tex: Texture) -> Image / Image.from_screen()` {#image-from-texture}
+
+Category: [Image loading](#image-load) · raylib: `LoadImageFromTexture / LoadImageFromScreen`
+
+Read back GPU texture to CPU Image; capture current framebuffer.
+
+```iron
+val img = Image.from_texture(tex)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1486) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+## Image generation {#image-gen}
+
+### `Image.color(width, height: Int32, color: Color) -> Image` {#image-color}
+
+Category: [Generation](#image-gen) · raylib: `GenImageColor`
+
+Solid-color procedural image.
+
+```iron
+val bg = Image.color(Int32(64), Int32(64), RAYWHITE)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1490) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Image.gradient_linear / gradient_radial / gradient_square` {#image-gradient}
+
+Category: [Generation](#image-gen) · raylib: `GenImageGradient*`
+
+Linear, radial, square gradients between two colors.
+
+```iron
+val g = Image.gradient_linear(Int32(256), Int32(256), Int32(0), RED, BLUE)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1491) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Image.checked(width, height, checks_x, checks_y: Int32, c1, c2: Color) -> Image` {#image-checked}
+
+Category: [Generation](#image-gen) · raylib: `GenImageChecked`
+
+Checkerboard pattern. Used by `raylib_showcase.iron` for the TEX demo.
+
+```iron
+val board = Image.checked(Int32(256), Int32(256), Int32(16), Int32(16), red, white)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1494) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
+
+### `Image.white_noise / perlin_noise / cellular` {#image-noise}
+
+Category: [Generation](#image-gen) · raylib: `GenImageWhiteNoise / PerlinNoise / Cellular`
+
+Procedural noise textures. Perlin uses offset + scale; cellular uses tile size.
+
+```iron
+val noise = Image.perlin_noise(Int32(256), Int32(256), Int32(0), Int32(0), Float32(8.0))
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1495) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Image.text(width, height: Int32, text: String) -> Image / Image.text_ex(font, text, fontSize, spacing, tint)` {#image-text}
+
+Category: [Generation](#image-gen) · raylib: `ImageText / ImageTextEx`
+
+Render text into a new Image (default font or user-loaded Font).
+
+```iron
+val label = Image.text(Int32(128), Int32(32), "hello")
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1498) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+## Image export {#image-export}
+
+### `Image.export(img: Image, path: String) -> Bool / export_as_code / export_to_memory` {#image-export}
+
+Category: [Export](#image-export) · raylib: `ExportImage / ExportImageAsCode / ExportImageToMemory`
+
+Write image to disk (auto-detects format by extension); embed as C source; export to byte buffer.
+
+```iron
+Image.export(img, "out.png")
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1373) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+## Image transforms {#image-transforms}
+
+### `image.crop / resize / resize_nn / resize_canvas / to_pot` {#image-crop}
+
+Category: [Transforms](#image-transforms) · raylib: `ImageCrop / Resize / ResizeNN / ResizeCanvas / ToPOT`
+
+Region crop, resample resize (linear or nearest-neighbour), pad canvas, next-power-of-2 pad.
+
+```iron
+var img = Image.resize(img, Int32(512), Int32(512))
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1410) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `image.flip_vertical / flip_horizontal / rotate / rotate_cw / rotate_ccw` {#image-flip}
+
+Category: [Transforms](#image-transforms) · raylib: `ImageFlip / Rotate*`
+
+Flip and rotate in CPU. `rotate` accepts arbitrary degrees; `rotate_cw` / `_ccw` are 90° shortcuts.
+
+```iron
+var img = Image.flip_vertical(img)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1421) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `image.color_tint / color_invert / color_grayscale / color_contrast / color_brightness / color_replace` {#image-color-ops}
+
+Category: [Transforms](#image-transforms) · raylib: `ImageColor*`
+
+Per-pixel color operations on CPU. Chainable.
+
+```iron
+var img = Image.color_grayscale(img)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1426) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `image.alpha_crop / alpha_clear / alpha_mask / alpha_premultiply / blur_gaussian / dither / mipmaps / format / kernel_convolution` {#image-alpha}
+
+Category: [Transforms](#image-transforms) · raylib: `ImageAlpha* / BlurGaussian / Dither / Mipmaps / Format / KernelConvolution`
+
+Alpha/gaussian/dither/mip/format/kernel ops. `alpha_mask` uses another Image as alpha source.
+
+```iron
+var img = Image.blur_gaussian(img, Int32(4))
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1411) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+## Image extraction {#image-extract}
+
+### `Image.load_colors(img: Image) -> [Color] / load_palette / get_alpha_border / get_color` {#image-load-colors}
+
+Category: [Extraction](#image-extract) · raylib: `LoadImageColors / LoadImagePalette / GetImageAlphaBorder / GetImageColor`
+
+Extract all pixel colors; quantize palette; alpha bounding rect; pick single pixel.
+
+```iron
+val colors = Image.load_colors(img)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1377) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+## Image CPU draw {#image-draw}
+
+### `image.draw_pixel / draw_line / draw_circle / draw_rectangle / draw_triangle / draw / draw_text` {#image-draw-pixel}
+
+Category: [CPU draw](#image-draw) · raylib: `ImageDraw*`
+
+Rasterize into an Image in CPU — same primitive set as GPU `Draw.*` but pixel-exact, useful for atlases / offline baking.
+
+```iron
+var img = Image.draw_text(img, "label", Int32(10), Int32(10), Int32(20), BLACK)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1456) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+## Texture loading {#texture-load}
+
+### `Texture.load(path: String) -> Texture` {#texture-load}
+
+Category: [Texture loading](#texture-load) · raylib: `LoadTexture`
+
+Load image from file and upload to GPU in one step.
+
+```iron
+val tex = Texture.load("sprite.png")
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1521) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Image.to_texture(img: Image) -> Texture` {#image-to-texture}
+
+Category: [Texture loading](#texture-load) · raylib: `LoadTextureFromImage`
+
+Upload an existing `Image` (CPU) to the GPU as a `Texture`.
+
+```iron
+val tex = Image.to_texture(img)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1479) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
+
+### `Texture.load_cubemap(img: Image, layout: CubemapLayout) -> Texture` {#texture-load-cubemap}
+
+Category: [Texture loading](#texture-load) · raylib: `LoadTextureCubemap`
+
+Unpack 6-face cubemap from a single Image using `CubemapLayout`.
+
+```iron
+val cube = Texture.load_cubemap(img, CubemapLayout.CROSS_FOUR_BY_THREE)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1553) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `RenderTexture.load(width, height: Int32) -> RenderTexture` {#rendertexture-load}
+
+Category: [Texture loading](#texture-load) · raylib: `LoadRenderTexture`
+
+Allocate offscreen framebuffer. `rt.texture` is the color attachment.
+
+```iron
+val rt = RenderTexture.load(Int32(800), Int32(600))
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1554) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+
+## Texture update {#texture-update}
+
+### `Texture.update(tex: Texture, pixels: Int) / update_rec(tex, rec, pixels)` {#texture-update}
+
+Category: [Update](#texture-update) · raylib: `UpdateTexture / UpdateTextureRec`
+
+Upload new pixel data to an existing texture — whole texture or a rectangle region.
+
+```iron
+Texture.update(tex, buffer_ptr)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1527) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Texture.set_filter(tex, filter: TextureFilter) / set_wrap(tex, wrap: TextureWrap) / gen_mipmaps(tex)` {#texture-config}
+
+Category: [Update](#texture-update) · raylib: `SetTextureFilter / SetTextureWrap / GenTextureMipmaps`
+
+Configure texture sampler. `POINT` filter for pixel-art; `BILINEAR` for smoother.
+
+```iron
+Texture.set_filter(tex, TextureFilter.POINT)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1531) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+## Texture draw {#texture-draw}
+
+### `Texture.draw(tex, x, y, tint: Color)` {#texture-draw}
+
+Category: [Draw](#texture-draw) · raylib: `DrawTexture`
+
+Draw texture at integer screen position.
+
+```iron
+Texture.draw(tex, Int32(100), Int32(100), WHITE)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1543) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
+
+### `Texture.draw_v / draw_ex / draw_rec / draw_pro / draw_n_patch` {#texture-draw-variants}
+
+Category: [Draw](#texture-draw) · raylib: `DrawTextureV / Ex / Rec / Pro / NPatch`
+
+Vector2 pos (`_v`); rotation + scale (`_ex`); source region (`_rec`); source + dest + origin + rotation (`_pro`); n-patch UI scale (`_n_patch`).
+
+```iron
+Texture.draw_rec(rt.texture, src, pos, WHITE)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1544) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+
+## Color math {#color-math}
+
+### `Color.is_equal(c, other) -> Bool / fade(c, alpha: Float32) / to_int / to_hsv / from_hsv / from_int / tint / lerp` {#color-is-equal}
+
+Category: [Color math](#color-math) · raylib: `ColorIsEqual / Fade / ToInt / ToHSV / FromHSV / Tint / Lerp`
+
+Predicate, alpha fade, int hex pack/unpack, HSV roundtrip, tint/lerp between two colors.
+
+```iron
+val ghost = Color.fade(RED, Float32(0.5))
+val hsv = Color.to_hsv(BLUE)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1322) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Color.normalize(c) -> Vector4 / from_normalized(v: Vector4)` {#color-normalize}
+
+Category: [Color math](#color-math) · raylib: `ColorNormalize / ColorFromNormalized`
+
+Convert \[0..255] byte channels to \[0..1] float Vector4 (and back) — essential for shader uniforms.
+
+```iron
+val n = Color.normalize(RED)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1325) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Color.brightness(c, factor: Float32) / contrast(c, contrast: Float32) / alpha(c, alpha: Float32) / alpha_blend(dst, src, tint: Color)` {#color-brightness}
+
+Category: [Color math](#color-math) · raylib: `ColorBrightness / Contrast / Alpha / AlphaBlend`
+
+Single-channel adjustments + manual alpha blend.
+
+```iron
+val brighter = Color.brightness(c, Float32(0.2))
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1330) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `Color.from_pixel_data(data: Int, format: PixelFormat) / to_pixel_data / pixel_data_size(w, h, format)` {#color-pixel}
+
+Category: [Color math](#color-math) · raylib: `GetPixelColor / SetPixelColor / GetPixelDataSize`
+
+Low-level pixel read/write + per-format byte size.
+
+```iron
+val bytes = Color.pixel_data_size(Int32(256), Int32(256), PixelFormat.UNCOMPRESSED_R8G8B8A8)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1342) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+## Color palette {#palette}
+
+26 predeclared color constants in `raylib.iron`:
+
+### `LIGHTGRAY, GRAY, DARKGRAY` {#palette-grays}
+
+Category: [Palette](#palette) · raylib: `LIGHTGRAY / GRAY / DARKGRAY`
+
+Gray ramp. `LIGHTGRAY = Color(200, 200, 200, 255)`, `GRAY = Color(130, 130, 130, 255)`, `DARKGRAY = Color(80, 80, 80, 255)`.
+
+```iron
+Draw.clear(DARKGRAY)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1778) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+
+### `YELLOW, GOLD, ORANGE, PINK, RED, MAROON` {#palette-warm}
+
+Category: [Palette](#palette) · raylib: `YELLOW / GOLD / ORANGE / PINK / RED / MAROON`
+
+Warm tones. `YELLOW = Color(253, 249, 0, 255)`, `RED = Color(230, 41, 55, 255)`, `MAROON = Color(190, 33, 55, 255)`.
+
+```iron
+Draw.rectangle(0, 0, 100, 100, RED)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1779) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+
+### `GREEN, LIME, DARKGREEN` {#palette-greens}
+
+Category: [Palette](#palette) · raylib: `GREEN / LIME / DARKGREEN`
+
+Greens. `GREEN = Color(0, 228, 48, 255)`, `DARKGREEN = Color(0, 117, 44, 255)`.
+
+```iron
+Draw.circle(400, 300, Float32(30.0), LIME)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1780) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `SKYBLUE, BLUE, DARKBLUE` {#palette-blues}
+
+Category: [Palette](#palette) · raylib: `SKYBLUE / BLUE / DARKBLUE`
+
+Blues. `SKYBLUE = Color(102, 191, 255, 255)`, `BLUE = Color(0, 121, 241, 255)`.
+
+```iron
+Draw.clear(SKYBLUE)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1781) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
+
+### `PURPLE, VIOLET, DARKPURPLE` {#palette-purples}
+
+Category: [Palette](#palette) · raylib: `PURPLE / VIOLET / DARKPURPLE`
+
+Purple/violet ramp. `PURPLE = Color(200, 122, 255, 255)`.
+
+```iron
+Draw.text("title", 10, 10, 32, VIOLET)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1782) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `BEIGE, BROWN, DARKBROWN` {#palette-browns}
+
+Category: [Palette](#palette) · raylib: `BEIGE / BROWN / DARKBROWN`
+
+Earth tones. `BEIGE = Color(211, 176, 131, 255)`, `BROWN = Color(127, 106, 79, 255)`.
+
+```iron
+Draw.rectangle(0, 500, 800, 100, BROWN)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1783) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+
+### `WHITE, BLACK, BLANK, MAGENTA, RAYWHITE` {#palette-wb}
+
+Category: [Palette](#palette) · raylib: `WHITE / BLACK / BLANK / MAGENTA / RAYWHITE`
+
+Core constants. `WHITE = Color(255, 255, 255, 255)`, `BLACK = Color(0, 0, 0, 255)`, `BLANK = Color(0, 0, 0, 0)` (transparent), `MAGENTA = Color(255, 0, 255, 255)`, `RAYWHITE = Color(245, 245, 245, 255)` (raylib's signature off-white clear color).
+
+```iron
+Draw.clear(RAYWHITE)
+Draw.text("hi", 10, 10, 20, BLACK)
+```
+
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1784) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+
+## See also {#see-also}
+
+- [Image](/raylib/reference/types.html#image), [Texture](/raylib/reference/types.html#texture), [RenderTexture](/raylib/reference/types.html#rendertexture) type references.
+- [PixelFormat](/raylib/reference/enums.html#pixelformat), [TextureFilter](/raylib/reference/enums.html#texturefilter), [TextureWrap](/raylib/reference/enums.html#texturewrap), [CubemapLayout](/raylib/reference/enums.html#cubemaplayout) enums.
+- [2D Drawing](/raylib/reference/draw2d.html) — primitives render alongside textures.
+- [Shaders](/raylib/reference/shader.html) — post-FX pipelines over RenderTextures.

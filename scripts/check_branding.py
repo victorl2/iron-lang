@@ -17,13 +17,14 @@ import tempfile
 
 EXAMPLES = {
     "native_summary": "processed=5 total=150\n",
-    "native_memory": "local=1 owned=2 shared=3\n",
-    "native_concurrency": "total=4950\n",
-    "native_comptime": "buffer bytes=65536\n",
+    "native_memory": "stack, heap, shared\ndrop heap\ndrop shared\ndrop stack\n",
+    "native_concurrency": "total=4950 multiples of 7=143\n",
+    "native_comptime": "compile time: fib(40)=102334155\nrun time: fib(10)=55\n",
     "native_collections": "iron=3\nmap=1\nset=1\ndistinct=3 has2=true has9=false\n",
+    "native_subset_sum": "exactly 9: 2 subsets, best fit under 25: 24\n",
 }
 FEATURED_PAGES = {
-    "index.html": set(EXAMPLES),
+    "index.html": set(EXAMPLES) - {"native_summary"},
     "docs/index.html": {"native_summary"},
 }
 OLD_POSITIONING = re.compile(
@@ -32,32 +33,67 @@ OLD_POSITIONING = re.compile(
 )
 
 
+VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+
+def squeeze(text: str) -> str:
+    """Source text without whitespace. The site's code blocks set each line in
+    its own element, so line breaks and indentation are layout, not text."""
+    return re.sub(r"[\s\u200b]+", "", text)
+
+
 class Snippets(HTMLParser):
+    """Collects each featured example: the text of the <code> element inside
+    the element marked data-example (or of that element when it holds none)."""
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.examples: dict[str, str] = {}
         self.duplicates: list[str] = []
         self.active: str | None = None
+        self.depth = 0
+        self.code_depth = 0
+        self.all_text = ""
+        self.code_text = ""
+        self.saw_code = False
         self.visible: list[str] = []
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
-        if tag == "pre" and values.get("data-example"):
-            self.active = values["data-example"]
-            if self.active in self.examples:
-                self.duplicates.append(self.active)
-            self.examples[self.active] = ""
         if tag == "meta" and values.get("content"):
             self.visible.append(values["content"])
+        if self.active is None:
+            if values.get("data-example"):
+                self.active = values["data-example"]
+                if self.active in self.examples:
+                    self.duplicates.append(self.active)
+                self.depth, self.code_depth = 1, 0
+                self.all_text = self.code_text = ""
+                self.saw_code = False
+            return
+        if tag in VOID_TAGS:
+            return
+        self.depth += 1
+        if tag == "code" or self.code_depth:
+            self.code_depth += 1
+            self.saw_code = True
 
     def handle_endtag(self, tag):
-        if tag == "pre":
+        if self.active is None or tag in VOID_TAGS:
+            return
+        self.depth -= 1
+        if self.code_depth:
+            self.code_depth -= 1
+        if self.depth == 0:
+            self.examples[self.active] = self.code_text if self.saw_code else self.all_text
             self.active = None
 
     def handle_data(self, data):
         self.visible.append(data)
         if self.active is not None:
-            self.examples[self.active] += data
+            self.all_text += data
+            if self.code_depth:
+                self.code_text += data
 
 
 def validate_page(content: str, expected: set[str], sources: dict[str, str]) -> list[str]:
@@ -71,7 +107,7 @@ def validate_page(content: str, expected: set[str], sources: dict[str, str]) -> 
     for name in page.duplicates:
         errors.append(f"duplicate example {name}")
     for name, source in page.examples.items():
-        if name in sources and source.strip() != sources[name].strip():
+        if name in sources and squeeze(source) != squeeze(sources[name]):
             errors.append(f"{name} differs from docs/examples/{name}.iron")
     return errors
 
@@ -130,9 +166,10 @@ def run_examples(root: Path, compiler: Path) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, help="iron CLI binary to execute examples")
+    parser.add_argument("--site", type=Path, help="the built site (default: docs/site/dist)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    errors = validate_repository(root, root / "docs/site")
+    errors = validate_repository(root, (args.site or root / "docs/site/dist").resolve())
     if args.compiler:
         errors.extend(run_examples(root, args.compiler.resolve()))
     for error in errors:

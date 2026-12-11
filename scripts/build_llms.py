@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the LLM-facing files for ironlang.dev (https://llmstxt.org).
 
-Writes into the site directory (default: docs/site):
+Writes into the site directory (default: docs/site/dist, the built site):
 
   llms.txt               index: summary, key rules, and links to the pages below
   llms-full.txt          one file with the reference manual, the guide, the
@@ -255,7 +255,7 @@ def check_links(site: Path) -> list[str]:
         target = site / rel
         if rel.endswith("/"):
             target = target / "index.html"
-        committed = REPO / "docs" / "site" / rel
+        committed = REPO / "docs" / "site" / "dist" / rel
         if rel.endswith("/"):
             committed = committed / "index.html"
         if not target.exists() and not committed.exists():
@@ -265,7 +265,7 @@ def check_links(site: Path) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--site", type=Path, default=REPO / "docs" / "site")
+    parser.add_argument("--site", type=Path, default=REPO / "docs" / "site" / "dist")
     parser.add_argument("--check", action="store_true",
                         help="build into a temporary directory and verify links")
     args = parser.parse_args()

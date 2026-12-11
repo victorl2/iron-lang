@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate local links, fragments, and duplicate IDs in docs/site."""
+"""Validate local links, fragments, and duplicate IDs in the built site (docs/site/dist)."""
 
 from __future__ import annotations
 
@@ -80,8 +80,8 @@ def main() -> int:
                     errors.append(message)
             seen.add(element_id)
 
-    # Files staged or generated at deploy time (pages.yml) that are not
-    # checked in: install.sh and the llms.txt family from build_llms.py.
+    # Files staged or generated at deploy time (pages.yml) that the site
+    # build does not write: install.sh and the llms.txt family from build_llms.py.
     generated_paths = {"/install.sh", "/install.ps1", "/llms.txt", "/llms-full.txt"}
     for page, result in parsed.items():
         for line, href in result.links:

@@ -17,7 +17,7 @@ on:
       - 'README.md'
       - 'docs/examples/native_*.iron'
       - 'scripts/check_branding.py'
-      - 'scripts/build_reference.py'
+      - 'docs/site/**'
       - 'scripts/templates/**'
       - 'scripts/test_doc_examples.sh'
       - 'scripts/check_doc_examples.sh'
@@ -37,7 +37,7 @@ on:
       - 'README.md'
       - 'docs/examples/native_*.iron'
       - 'scripts/check_branding.py'
-      - 'scripts/build_reference.py'
+      - 'docs/site/**'
       - 'scripts/templates/**'
       - 'scripts/test_doc_examples.sh'
       - 'scripts/check_doc_examples.sh'
@@ -104,10 +104,17 @@ jobs:
       - name: Check the manual's grammar against the fixture corpus
         run: python3 scripts/grammar_check.py --negative tests/integration/v4-fail
 
-      - name: Render the reference manual as /docs/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: docs/site/package-lock.json
+
+      - name: Build the site
+        working-directory: docs/site
         run: |
-          python3 -m pip install --quiet markdown
-          python3 scripts/build_reference.py --site docs/site
+          npm ci
+          npm run build
 
       - name: Execute featured native examples and verify output
         run: python3 scripts/check_branding.py --compiler ./build/iron

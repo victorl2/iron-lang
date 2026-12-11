@@ -1,5 +1,15 @@
-val BUFFER_BYTES = comptime (64 * 1024)
+val FIB = comptime fib_table(40)
+
+func fib_table(n: Int) -> [Int] {
+    var table = fill(n, 1)
+    for i in range(n - 2) {
+        table[i + 2] = table[i] + table[i + 1]
+    }
+    return table
+}
 
 func main() {
-    println("buffer bytes={BUFFER_BYTES}")
+    val small = fib_table(10)
+    println("compile time: fib(40)={FIB[39]}")
+    println("run time: fib(10)={small[9]}")
 }
