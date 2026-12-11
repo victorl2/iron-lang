@@ -3997,7 +3997,11 @@ can borrow a handle for its duration when the checker can establish that
 the callee keeps no copy. Storing a handle in a field, container, global
 or closure, returning it, or passing it to a callee that may keep it ends
 this tracking. A handle received as a parameter may have another holder
-in the caller.
+in the caller. A closure written as an argument of a function that calls
+it and keeps it nowhere (its summary says `calls`, and neither `escapes`
+nor a store, 6.9.9) is not such a store: it runs during that call and
+never again, so a handle it assigns is released there, on the paths where
+the function calls it.
 
 A release on some paths only is a release: what points into the object
 may then be used after it, and such a use is `E0376` ("may be used

@@ -1,0 +1,27 @@
+// The only handle of a `shared` object is assigned by a closure written at
+// a call: the function runs it, maybe, and keeps it nowhere, so the
+// assignment happens during the call and what points into the object may
+// be used after the release.
+object Cell {
+    val v: Int
+}
+object Pair {
+    val c: Cell
+}
+object View {
+    val p: *Cell
+}
+func maybe(n: Int, f: func()) {
+    if n % 3 == 1 {
+        f()
+    }
+}
+//iron:borrow
+func main() {
+    var s = shared Pair(Cell(5))
+    val view = View(s.c)
+    maybe(1, func() {
+        s = shared Pair(Cell(0))
+    })
+    println("{view.p.v}")
+}
