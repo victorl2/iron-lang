@@ -2424,7 +2424,11 @@ call compiles to a direct C call; the C name is the Iron name with each
 used unchanged. The compiler emits a prototype from the Iron declaration.
 Supply the definition at link time, for example with
 `ironc build --target=windows-x86_64 -Lbuild -ladapter main.iron`.
-On that target the linker looks in the supplied directories for
+For a package, run `iron build --target=windows-x86_64 -Lbuild -ladapter`
+from the directory containing `iron.toml`. For a native adapter, use
+`iron build -Lbuild -ladapter`. Pass one joined switch for each search
+directory or library.
+On Windows the linker looks in the supplied directories for
 `adapter.lib` or `libadapter.a`. The C compiler building the adapter
 includes the library's header. Declaring an extern with the
 name of an Iron built-in is a duplicate declaration (`E0201`).
