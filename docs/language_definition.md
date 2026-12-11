@@ -1209,9 +1209,9 @@ are taken from that parameter and may be omitted; everywhere else the
 parameter types must be written (`E0324`) and a lambda without `-> T`
 returns nothing, whatever its body does. Where the parameter's type names
 a type parameter of a generic callee, the other arguments decide it
-(`apply(func(x) { return x + 1 }, 3)` for `func apply[T](f: func(T) -> T,
-x: T)`); a type only the lambda could decide, such as the result type of
-`map[U]`, is taken from what the lambda writes
+(`apply(func(x) { return x + 1 }, 3)` for
+`func apply[T](f: func(T) -> T, x: T)`); a type only the lambda could
+decide, such as the result type of `map[U]`, is taken from what the lambda writes
 (`xs.map(func(x) -> Int { return x * 2 })`; `E0324` when it is left
 out). A lambda
 may refer to bindings of the enclosing function. A
