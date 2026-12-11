@@ -1,0 +1,28 @@
+// #1332: a generic function instantiated with a bounded vector: the
+// instance was never made (its printed type, [Int; <=3], has a '<').
+object Holder[T] {
+    val item: T
+    init(item: T) {
+        self.item = item
+    }
+}
+
+func id[T](x: T) -> T {
+    return x
+}
+
+func first_of[T](xs: [T; <=4]) -> T {
+    return xs[0]
+}
+
+func main() {
+    val w: [Int; <=3] = [7, 8]
+    val v = id(w)
+    println("{v.len()} {v[1]}")
+    val s: [String; <=2] = ["a"]
+    val t = id(s)
+    println("{t.len()} {t[0]}")
+    println("{first_of([5, 6])}")
+    val h = Holder(w)
+    println("{h.item.len()}")
+}

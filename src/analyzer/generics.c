@@ -135,6 +135,14 @@ static void mangle_append(Iron_StrBuf *sb, const char *text) {
     }
 }
 
+/* The printer spells a type it cannot name with angle brackets (`<error>`,
+ * `<object>`); `<=` is the bound of a bounded vector (`[Int; <=3]`). */
+static bool has_placeholder(const char *txt) {
+    for (const char *p = strchr(txt, '<'); p; p = strchr(p + 1, '<'))
+        if (p[1] != '=') return true;
+    return false;
+}
+
 const char *iron_generics_request(Iron_Node *decl, Iron_Type **args, int argc,
                                   Iron_Arena *arena) {
     const char *name = decl_name(decl);
@@ -155,7 +163,7 @@ const char *iron_generics_request(Iron_Node *decl, Iron_Type **args, int argc,
          * `Opt.Some(Pair(s, p))` before Pair[String, Pt] exists) prints
          * with angle brackets: the clone would not parse. The next round
          * asks again with the type resolved. */
-        if (!txt || strchr(txt, '<')) { arrfree(texts); iron_strbuf_free(&sb); return NULL; }
+        if (!txt || has_placeholder(txt)) { arrfree(texts); iron_strbuf_free(&sb); return NULL; }
         arrput(texts, txt);
         iron_strbuf_appendf(&sb, "__");
         mangle_append(&sb, iron_type_for_mangling(t, arena));
