@@ -1,0 +1,177 @@
+-- A `shared` handle to a lock or a channel is that object under one more
+-- name: tasks capture it, copy it, keep it in a field, are given it and
+-- make it from a `weak` one, and the rules of the lock and of the channel
+-- hold as they do without the handle (#1405).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+object Job {
+    val seq: Int
+}
+
+object Pipe {
+    val jobs: shared Channel[Job]
+    val total: shared Mutex[shared Cell]
+}
+
+func work(jobs: shared Channel[Job], total: shared Mutex[shared Cell]) -> Int {
+    val j = jobs.recv()
+    total.lock().get().bump()
+    return j.seq
+}
+
+-- The issue's program: a worker takes jobs from a channel the starter fills.
+func channel_worker() {
+    val jobs = shared Channel[Job](4)
+    val t = spawn("worker") {
+        val j = jobs.recv()
+        return j.seq
+    }
+    jobs.send(Job(41))
+    val r = await t
+    println("channel {r}")
+}
+
+func lock_both_sides() {
+    val m = shared Mutex(shared Cell(0))
+    val t = spawn("worker") {
+        val g = m.lock()
+        val x: shared Cell = g.get()
+        x.bump()
+        return 0
+    }
+    m.lock().get().bump()
+    await t
+    println("mutex {m.lock().get().peek()}")
+}
+
+func readers_and_writer() {
+    val gate = shared RWLock(shared Cell(3))
+    val t = spawn("writer") {
+        val w = gate.write()
+        w.get().bump()
+        return 0
+    }
+    await t
+    val r = spawn("reader") {
+        return gate.read().get().peek()
+    }
+    val mine = gate.read().get().peek()
+    val theirs = await r
+    println("rwlock {mine + theirs}")
+}
+
+-- A copy of the handle names the same lock, so its guards order the two.
+func copied_handle() {
+    val m = shared Mutex(shared Cell(0))
+    val twin = m
+    val t = spawn("worker") {
+        twin.lock().get().bump()
+        return 0
+    }
+    m.lock().get().bump()
+    await t
+    println("copy {m.lock().get().peek()}")
+}
+
+func weak_handle() {
+    val m = shared Mutex(Job(5))
+    val w = m.weak()
+    val t = spawn("worker") {
+        val s = w.shared()
+        if s != null {
+            val g = s.lock()
+            g.set(Job(6))
+        }
+        return 0
+    }
+    await t
+    println("weak {m.lock().get().seq}")
+}
+
+func given_to_a_function() {
+    val jobs = shared Channel[Job](4)
+    val total = shared Mutex(shared Cell(0))
+    val t = spawn("worker") {
+        return work(jobs, total)
+    }
+    jobs.send(Job(7))
+    total.lock().get().bump()
+    val r = await t
+    println("given {r} {total.lock().get().peek()}")
+}
+
+func kept_in_fields() {
+    val p = Pipe(shared Channel[Job](2), shared Mutex(shared Cell(0)))
+    val t = spawn("worker") {
+        val j = p.jobs.recv()
+        p.total.lock().get().bump()
+        return j.seq
+    }
+    p.jobs.send(Job(9))
+    p.total.lock().get().bump()
+    val r = await t
+    println("fields {r} {p.total.lock().get().peek()}")
+}
+
+-- Tasks nobody awaits, one for each turn, under one lock.
+func many_workers() {
+    val total = shared Mutex(shared Cell(0))
+    val done = shared Channel[Int](4)
+    for i in range(4) {
+        spawn("w") {
+            total.lock().get().bump()
+            done.send(i)
+        }
+    }
+    var sum = 0
+    for i in range(4) {
+        sum += done.recv()
+    }
+    println("workers {sum} {total.lock().get().peek()}")
+}
+
+-- A channel hands the object over: the sender keeps no handle to it.
+func handed_over() {
+    val ch = shared Channel[shared Cell](1)
+    val t = spawn("worker") {
+        val c = ch.recv()
+        c.bump()
+        return c.peek()
+    }
+    ch.send(shared Cell(1))
+    val r = await t
+    println("handoff {r}")
+}
+
+func parallel_loop() {
+    val total = shared Mutex(shared Cell(0))
+    for i in range(8) parallel {
+        total.lock().get().bump()
+    }
+    println("parallel {total.lock().get().peek()}")
+}
+
+//iron:borrow
+func main() {
+    channel_worker()
+    lock_both_sides()
+    readers_and_writer()
+    copied_handle()
+    weak_handle()
+    given_to_a_function()
+    kept_in_fields()
+    many_workers()
+    handed_over()
+    parallel_loop()
+}

@@ -1,0 +1,31 @@
+-- A handle taken from a guard of a lock held through a `shared` handle is
+-- tied to the guard as it is for any lock (#1405, #1299).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val m = shared Mutex(shared Cell(0))
+    var out = shared Cell(9)
+    val t = spawn("worker") {
+        m.lock().get().bump()
+        return 0
+    }
+    if true {
+        val g = m.lock()
+        val x: shared Cell = g.get()
+        out = x
+    }
+    out.v = 2
+    await t
+}

@@ -2,10 +2,15 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED                 print the program of a seed
+    thread_fuzz.py show SEED [--handles]     print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
+
+With `--handles` every lock, channel and flag of a program is made behind a
+`shared` handle and tasks capture the handle (#1405): the same trees, the
+same races and the same documented verdict. `suite` and `cases` run both
+writings.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -279,10 +284,11 @@ class Gen:
         return tm.Prog(getattr(self, shape)(), shape)
 
 
-def generate(seed):
+def generate(seed, handles=False):
     g = Gen(seed)
     p = g.program()
     p.tags = sorted(g.tags)
+    p.handles = handles
     return p
 
 
@@ -357,6 +363,12 @@ CASES = {
         ('decl', 'new', C, None), ('decl', 'holder', 'box', C),
         ('spawn', 't', [('acc', 'fmethod', 'box', 'w')]),
         ('acc', 'direct', C, 'r'), ('await', 't')),
+    # #1405: a lock declared in a loop is another lock on each turn, so the
+    # tasks of two turns hold different locks around one object.
+    '1405_lock_each_turn': _case(
+        ('decl', 'new', C, None),
+        ('loop', [('decl', 'mutexof', 'lock', C),
+                  ('spawn', None, [('acc', 'guard', 'lock', 'w')])])),
     '1296_guard_twin': _case(
         ('decl', 'new', C, None), ('decl', 'mutexof', 'lock', C),
         ('spawn', 't', [('acc', 'guard', 'lock', 'w')]),
@@ -555,7 +567,7 @@ def shrink(ironc, outdir, name, prog, want):
     while changed:
         changed = False
         for v in variants(best.body):
-            cand = tm.Prog(v)
+            cand = tm.Prog(v, handles=prog.handles)
             try:
                 r = classify(ironc, outdir, name + '_try', cand)
             except Exception:
@@ -568,10 +580,10 @@ def shrink(ironc, outdir, name, prog, want):
 
 
 def _job(a):
-    ironc, outdir, seed = a
-    prog = generate(seed)
+    ironc, outdir, seed, handles = a
+    prog = generate(seed, handles)
     try:
-        res = classify(ironc, outdir, f't{seed}', prog)
+        res = classify(ironc, outdir, f"{'h' if handles else 't'}{seed}", prog)
     except Exception as e:  # a generator fault: a name out of scope
         res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
     res['seed'] = seed
@@ -579,9 +591,9 @@ def _job(a):
     return res
 
 
-def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False):
+def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False):
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s) for s in seeds]
+    work = [(ironc, outdir, s, handles) for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
         results = list(ProcessPoolExecutor(jobs).map(_job, work, chunksize=8))
@@ -605,13 +617,14 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False):
             if r.get('path') and os.path.exists(r['path']):
                 os.remove(r['path'])
         elif r['status'] == 'MISSED' and reduce:
-            shrink(ironc, outdir, f"t{r['seed']}", generate(r['seed']), 'MISSED')
+            shrink(ironc, outdir, f"{'h' if handles else 't'}{r['seed']}",
+                   generate(r['seed'], handles), 'MISSED')
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
         if status not in ('MISSED', 'ELIDE') and quiet:
             continue
         print(f'{status} x{len(seeds)} (seeds {", ".join(map(str, seeds[:4]))}): {sig}',
               flush=True)
-    print('threads: ' + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
+    print(('threads (shared handles): ' if handles else 'threads: ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
 
@@ -622,13 +635,15 @@ NO_RACE = {'1318_readers', '1318_distinct_holders', '1318_signal_then_other_obje
 GAPS = {}
 
 
-def cases(ironc, outdir):
+def cases(ironc, outdir, handles=False):
     os.makedirs(outdir, exist_ok=True)
     bad = 0
     for name, prog in CASES.items():
-        r = classify(ironc, outdir, 'case_' + name, prog)
+        if handles:
+            prog = tm.Prog(prog.body, prog.note, True)
+        r = classify(ironc, outdir, ('hcase_' if handles else 'case_') + name, prog)
         racy = bool(r.get('races'))
-        line = f"case {name}: checker {r.get('checker')}, model {'race' if racy else 'no race'}"
+        line = f"case {name}{' (shared handles)' if handles else ''}: checker {r.get('checker')}, model {'race' if racy else 'no race'}"
         if racy == (name in NO_RACE):
             bad += 1
             line += ('  <- the model finds a race in a case stored as having none' if racy
@@ -646,8 +661,9 @@ def cases(ironc, outdir):
 
 
 def main(argv):
+    handles = '--handles' in argv
     if len(argv) >= 3 and argv[1] == 'show':
-        print(tm.render(generate(int(argv[2])))[0])
+        print(tm.render(generate(int(argv[2]), handles))[0])
         return 0
     if len(argv) < 4:
         print(__doc__)
@@ -655,16 +671,18 @@ def main(argv):
     mode, ironc, outdir = argv[1], os.path.abspath(argv[2]), argv[3]
     jobs = next((int(a[2:]) for a in argv if a.startswith('-j')), 1)
     if mode == 'cases':
-        return 1 if cases(ironc, outdir) else 0
+        return 1 if cases(ironc, outdir) + cases(ironc, outdir, True) else 0
     if mode == 'suite':
-        bad = cases(ironc, outdir)
-        _, tot = run(ironc, outdir, range(1, 401), jobs)
-        if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
-            bad += 1
+        bad = cases(ironc, outdir) + cases(ironc, outdir, True)
+        for h, last in ((False, 400), (True, 400)):
+            _, tot = run(ironc, outdir, range(1, last + 1), jobs, handles=h)
+            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
+                bad += 1
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])
-        _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv)
+        _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,
+                     handles=handles)
         return 1 if tot.get('MISSED') or tot.get('ELIDE') else 0
     print(__doc__)
     return 2

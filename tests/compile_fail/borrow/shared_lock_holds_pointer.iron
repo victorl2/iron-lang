@@ -1,0 +1,16 @@
+-- A handle to a lock goes where the lock may go: not to a task when the
+-- lock holds a pointer (#1405).
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func main() {
+    val first = P(1)
+    val m = shared Mutex[*P](first)
+    val t = spawn("worker") {
+        val g = m.lock()
+        val back: *P = g.get()
+        return back.hp
+    }
+}

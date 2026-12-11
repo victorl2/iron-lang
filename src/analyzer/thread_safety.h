@@ -26,6 +26,9 @@ typedef struct {
 
 
 bool iron_sync_type(const Iron_Type *t);
+/* Is `inner` a lock, a channel, an atomic, an arena or a pool: what a
+ * `shared` or `weak` handle may name on any thread (#1405)? */
+bool iron_sync_handle_target(const Iron_Type *inner);
 bool iron_thread_unsafe_type(const Iron_Type *type, bool allow_ro_ptr, bool require_proof, Iron_ThreadPart *out);
 void iron_describe_thread_part(Iron_Arena *arena, const Iron_ThreadPart *p, char *buf, size_t n);
 bool iron_thread_unsafe_value(const Iron_Node *value, bool require_proof, Iron_Arena *arena,

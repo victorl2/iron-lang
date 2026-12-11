@@ -1,0 +1,21 @@
+-- A `shared Channel` given to a function that hands it to a task (#1407).
+object Job {
+    val n: Int
+}
+
+//iron:borrow
+func start(jobs: shared Channel[Job]) -> Task[Int] {
+    val h = spawn("w") {
+        val j: Job = jobs.recv()
+        return j.n
+    }
+    return h.take()
+}
+
+//iron:borrow
+func main() {
+    val jobs = shared Channel[Job](4)
+    val t = start(jobs)
+    jobs.send(Job(3))
+    println("{await t}")
+}

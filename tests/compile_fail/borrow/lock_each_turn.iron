@@ -1,0 +1,25 @@
+-- A lock declared in a loop is another lock on each turn: the tasks of two
+-- turns hold different locks around one object (#1405).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val c = shared Cell(0)
+    for i in range(3) {
+        val m = Mutex(c)
+        spawn("w") {
+            m.lock().get().bump()
+        }
+    }
+}

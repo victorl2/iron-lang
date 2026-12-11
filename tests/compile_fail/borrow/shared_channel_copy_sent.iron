@@ -1,0 +1,29 @@
+-- A copy of a handle to a channel a task holds is that channel, not a
+-- channel of the sender's own (#1405).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val ch = shared Channel[shared Cell](4)
+    val c = shared Cell(0)
+    val t = spawn("worker") {
+        val got = ch.recv()
+        got.bump()
+        return 0
+    }
+    val mine = ch
+    mine.send(c)
+    c.bump()
+    await t
+}

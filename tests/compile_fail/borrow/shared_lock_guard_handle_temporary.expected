@@ -1,0 +1,1 @@
+error[E0379]: this handle is taken from a guard that is released at the end of the declaration, and the binding keeps it

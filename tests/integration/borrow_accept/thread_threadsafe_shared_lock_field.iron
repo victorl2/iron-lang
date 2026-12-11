@@ -1,0 +1,25 @@
+-- A `threadsafe object` keeps its state in a `shared Mutex` field (#1403).
+threadsafe interface Source {
+    readonly func next_id() -> Int
+}
+
+threadsafe object Counter impl Source {
+    val seen: shared Mutex[Int]
+
+    readonly func next_id() -> Int {
+        val g = self.seen.lock()
+        val n: Int = g.get()
+        g.set(n + 1)
+        return n
+    }
+}
+
+//iron:borrow
+func main() {
+    val c = Counter(shared Mutex(4))
+    val t = spawn("w") {
+        return c.next_id()
+    }
+    val a = await t
+    println("{a} {c.next_id()}")
+}
