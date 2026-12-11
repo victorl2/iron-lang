@@ -1,0 +1,111 @@
+extern func feedOpen(callback: threadsafe func(Int, Int, Float, String, Int) -> Void,
+                     adopt: Bool, rate: Int) -> Bool
+extern func feedSubscribe(symbol: String) -> Bool
+extern func feedLabel() -> String
+extern func feedEcho()
+extern func feedFinish() -> Int
+extern func feedWait(seconds: Int)
+extern func recordDelay(tick: Int)
+extern func reportDelay()
+extern func eventDropped()
+extern func dropCount() -> Int
+
+//iron:noborrow: The adapter owns the registration until feedFinish joins all producers.
+object Native {
+    static func start(cb: threadsafe func(Int, Int, Float, String, Int) -> Void,
+                      adopt: Bool, rate: Int, symbol: String) {
+        assert(feedOpen(cb, adopt, rate), "opening test DLL")
+        assert(feedLabel() == symbol, "UTF-16 caller buffer")
+        assert(feedSubscribe(symbol), "UTF-16 subscription")
+    }
+    static func finish(seconds: Int) -> Int {
+        feedWait(seconds)
+        return feedFinish()
+    }
+    static func echo() { feedEcho() }
+    static func measure(tick: Int) { recordDelay(tick) }
+    static func dropped() { eventDropped() }
+    static func report(received: Int) {
+        assert(dropCount() == received + 1, "shared event lifetime")
+        reportDelay()
+    }
+}
+
+object Event {
+    val lane: Int
+    val seq: Int
+    val price: Float
+    val symbol: String
+    val tick: Int
+    drop { Native.dropped() }
+}
+
+object Sequence {
+    val number: Int
+}
+
+func consume(q: shared Channel[shared Event], symbol: String) -> Int {
+    var next = [0, 0, 0, 0, 0, 0, 0, 0]
+    var count = 0
+    while true {
+        val e: shared Event = q.recv()
+        if e.lane == -1 { break }
+        Native.measure(e.tick)
+        assert(e.seq == next[e.lane], "missing, duplicated or reordered callback")
+        if e.lane < 3 {
+            assert(e.symbol == symbol)
+            assert(e.price == Float(e.seq) + 0.25)
+        }
+        next[e.lane] += 1
+        count += 1
+    }
+    assert(next[0] >= 257 and next[1] > 0 and next[2] > 0)
+    assert(next[3] == 2 and next[4] == 1)
+    assert(next[5] == 1 and next[6] == 1 and next[7] == 1)
+    println("trades {next[0]} depth {next[1]} fast {next[2]} control {count-next[0]-next[1]-next[2]}")
+    return count
+}
+
+func main(args: [String]) {
+    assert(args.len() == 4, "run|panic|bounds adopt|unadopted|main seconds rate_percent")
+    val mode = args[0]
+    val adopt = args[1] == "adopt"
+    val seconds = args[2].to_int()
+    val rate = args[3].to_int()
+    if args[1] == "main" {
+        failOnRequest(mode, 5000000276)
+        return
+    }
+    val symbol = "Long-lived synthetic quote é 📈"
+    val q = shared Channel[shared Event](1024)
+    val consumer = spawn("quotes") { return consume(q, symbol) }
+    val handler: threadsafe func(Int, Int, Float, String, Int) -> Void =
+        func(lane: Int, seq: Int, price: Float, name: String, tick: Int) {
+            if lane == 0 and seq == 5000000000 {
+                Native.echo()
+            }
+            if lane == 0 and seq == 5000000276 { failOnRequest(mode, seq) }
+            if lane < 3 {
+                val scratch = Arena(256)
+                val s = heap(in: scratch) Sequence(seq - 5000000000)
+                q.send(shared Event(lane, s.number, price, name, tick))
+            } else {
+                q.send(shared Event(lane, seq, price, name, tick))
+            }
+        }
+    Native.start(handler, adopt, rate, symbol)
+    val expected = Native.finish(seconds)
+    q.send(shared Event(-1, 0, 0.0, "", 0))
+    val received = await consumer
+    assert(received == expected, "DLL and consumer totals differ")
+    Native.report(received)
+    println("received {received} of {expected}")
+}
+
+func failOnRequest(mode: String, index: Int) {
+    if mode == "panic" { assert(false, "foreign callback panic") }
+    if mode == "bounds" {
+        val one = [0]
+        println("{one[index]}")
+    }
+}

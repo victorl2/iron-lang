@@ -1,0 +1,10 @@
+extern func registerHandler(f: threadsafe func() -> Int)
+
+//iron:noborrow
+func main() {
+    var count = 0
+    registerHandler(func() -> Int {
+        count += 1
+        return count
+    })
+}

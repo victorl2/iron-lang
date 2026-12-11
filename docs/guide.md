@@ -542,9 +542,10 @@ their `vendor/`.
 
 ### C libraries
 
-Not yet: `extern func` can call C functions the compiler already declares
-(the C library, raylib), but a project cannot yet declare and link an
-arbitrary vendored C library.
+Declare the C entry points with `extern func` and link their implementation
+with `ironc build -L<directory> -l<name> main.iron`. The Windows callback
+example shows how to build a C adapter, load a DLL and receive owned data
+on an Iron task. [Calling a C library that calls back on its own threads](language_definition.md#calling-a-c-library-that-calls-back-on-its-own-threads)
 
 ## Environment
 

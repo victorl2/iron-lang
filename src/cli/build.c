@@ -1409,7 +1409,34 @@ static int bundle_tls_inputs(const IronRtBundle *rt, bool wants_tls, char **ld, 
     return li;
 }
 
-/* Link a Windows program with lld-link against the runtime bundle only:
+/* Look in each explicit search directory in command-line order. Iron
+ * library packages produce libNAME.a; Windows SDKs normally use NAME.lib. */
+static char *windows_library_arg(Iron_Arena *arena, IronBuildOpts opts, const char *arg) {
+    const char *name = arg + 2;
+    size_t len = strlen(name) + 12;
+    char *result = iron_arena_alloc(arena, len, 1);
+    if (!result) return NULL;
+    if (arg[1] == 'L') {
+        snprintf(result, len, "-libpath:%s", name);
+        return result;
+    }
+    for (int i = 0; i < opts.extra_link_flag_count; i++) {
+        const char *dir = opts.extra_link_flags[i];
+        if (dir[1] != 'L') continue;
+        dir += 2;
+        size_t cap = strlen(dir) + len;
+        char *path = iron_arena_alloc(arena, cap, 1);
+        if (!path) return NULL;
+        snprintf(path, cap, "%s/%s.lib", dir, name);
+        if (access(path, F_OK) == 0) return path;
+        snprintf(path, cap, "%s/lib%s.a", dir, name);
+        if (access(path, F_OK) == 0) return path;
+    }
+    snprintf(result, len, "%s.lib", name);
+    return result;
+}
+
+/* Link a Windows program with lld-link against the runtime bundle:
  * the bundle's entry object (src/runtime/iron_win_crt0.c), the runtime,
  * import libraries for the system DLLs it calls and the compiler builtins.
  * -nodefaultlib drops the MSVC libraries clang names in every object, so
@@ -1442,8 +1469,15 @@ static int link_windows(const IronToolchain *tc, const IronRtBundle *rt, const c
     ld[li++] = out_flag;
     ld[li++] = crt0;
     ld[li++] = (char *)obj;
-    for (int i = 0; opts.extra_link_flags && i < opts.extra_link_flag_count && li < 48; i++)
-        ld[li++] = (char *)opts.extra_link_flags[i];
+    Iron_Arena args = iron_arena_create(1024);
+    for (int i = 0; i < opts.extra_link_flag_count; i++) {
+        ld[li] = windows_library_arg(&args, opts, opts.extra_link_flags[i]);
+        if (!ld[li++]) {
+            iron_arena_free(&args);
+            fprintf(stderr, "error: out of memory building Windows link arguments\n");
+            return 1;
+        }
+    }
     if (opts.use_raylib) ld[li++] = raylib;
     ld[li++] = librt;
     char tls[3][4200];
@@ -1460,6 +1494,7 @@ static int link_windows(const IronToolchain *tc, const IronRtBundle *rt, const c
         fprintf(stderr, "\n");
     }
     int rc = iron_toolchain_run(ld);
+    iron_arena_free(&args);
     if (rc != 0) {
         fprintf(stderr, "error: %s\n", rc < 0 ? "failed to start lld-link" : "lld-link failed to link the program");
         return 1;
