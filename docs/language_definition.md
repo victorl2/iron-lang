@@ -871,7 +871,11 @@ itself. Then `f(t)` with `t: Taker` instantiates `f` with `T = Taker`, and
 calls on a `T` value inside it dispatch at run time like any call through
 a `Taker` value. `[T]` with `T = Taker` is the same type as `[Taker]`, so
 lists pass between generic and other code as they are; so are `T?`,
-`(T, Int)`, `Map[K, T]` and a field of type `T`. Each of the following
+`(T, Int)`, `Map[K, T]` and a field of type `T`. An interface with a
+`nocopy` implementor is move-only program-wide (section 6.7): adding such
+an implementor anywhere in the program or its modules makes every copy of
+a `T` value in an instance with `T` = that interface `E0286`, as it does
+outside generic code. Each of the following
 keeps an interface type from satisfying a constraint, and `E0206` names
 the member:
 
