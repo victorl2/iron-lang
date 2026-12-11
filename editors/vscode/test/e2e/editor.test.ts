@@ -93,6 +93,28 @@ suite('Iron editor providers', () => {
     }
   });
 
+  test('call hierarchy groups recursion and methods by declaration', async () => {
+    const file = vscode.Uri.file(path.join(dir, 'calls.iron'));
+    await fs.writeFile(file.fsPath, [
+      'object A { pub readonly func ping() {} }',
+      'object B { pub readonly func ping() {} }',
+      'func recurse(a: A) {',
+      '  a.ping()',
+      '  recurse(a)',
+      '}',
+      'func other(b: B) { b.ping() }',
+    ].join('\n'));
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
+    const [caller] = await command<vscode.CallHierarchyItem[]>('vscode.prepareCallHierarchy', file, new vscode.Position(2, 6));
+    const calls = await command<vscode.CallHierarchyOutgoingCall[]>('vscode.provideOutgoingCalls', caller);
+    assert.deepEqual(calls.map(c => c.to.name).sort(), ['ping', 'recurse']);
+    const method = calls.find(c => c.to.name === 'ping')!;
+    assert.equal(method.to.selectionRange.start.line, 0);
+    const incoming = await command<vscode.CallHierarchyIncomingCall[]>('vscode.provideIncomingCalls', method.to);
+    assert.deepEqual(incoming.map(c => c.from.name), ['recurse']);
+    assert.equal(incoming[0].fromRanges[0].start.line, 3);
+  });
+
   test('type hierarchy in both directions', async () => {
     const [obj] = await command<vscode.TypeHierarchyItem[]>('vscode.prepareTypeHierarchy', uri, pos(1, 'Reading'));
     assert.equal(obj.name, 'Reading');

@@ -50,6 +50,8 @@ void ilsp_handle_didChangeWatchedFiles   (IronLsp_Server *s, yyjson_doc *doc, Ir
 /* Plan 05: pull-diagnostic request. */
 void ilsp_handle_text_document_diagnostic(IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
 
+void ilsp_handle_call_hierarchy(IronLsp_Server *, yyjson_doc *, Iron_Arena *);
+
 /* Phase 3 Plan 03: navigation handlers (handlers_nav.c). */
 void ilsp_handle_text_document_declaration   (IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
 void ilsp_handle_text_document_definition    (IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
@@ -128,6 +130,8 @@ const IronLsp_HandlerEntry ilsp_handler_table[] = {
      * Sort: '$' (0x24) < 'c' (0x63). Within c-prefix, 'codeAction/r...'
      * vs 'completionItem/r...': common 'co', then 'd' (0x64) < 'm'
      * (0x6D), so codeAction/resolve < completionItem/resolve. */
+    { "callHierarchy/incomingCalls",       ilsp_handle_call_hierarchy, true, NULL },
+    { "callHierarchy/outgoingCalls",       ilsp_handle_call_hierarchy, true, NULL },
     { "codeAction/resolve",                ilsp_handle_code_action_resolve,            true,  "codeActionProvider"    },
     /* Phase 4 Plan 04-02 (EDIT-03): completionItem/resolve.
      * Sort: '$' (0x24) < 'c' (0x63) < 'e' (0x65), so this row belongs
@@ -187,6 +191,7 @@ const IronLsp_HandlerEntry ilsp_handler_table[] = {
     /* Phase 4 Plan 04-06 (EDIT-10): prepareRename. Sort: 'prepareR' vs
      * 'prepareT' — common 'prepare', then 'R'(0x52) < 'T'(0x54), so
      * prepareRename precedes prepareTypeHierarchy. */
+    { "textDocument/prepareCallHierarchy", ilsp_handle_call_hierarchy, true, "callHierarchyProvider" },
     { "textDocument/prepareRename",        ilsp_handle_text_document_prepare_rename,   true,  "renameProvider"        },
     /* Plan 05 Task 02 (NAV-11): prepareTypeHierarchy. 'i' < 'p' < 'r'. */
     { "textDocument/prepareTypeHierarchy", ilsp_handle_text_document_prepare_type_hierarchy, true, "typeHierarchyProvider"},

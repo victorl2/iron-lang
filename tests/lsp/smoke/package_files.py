@@ -277,6 +277,22 @@ def main():
                 check(len(links) == 1 and links[0]["targetUri"] == c.uri("src/model.iron") and
                       links[0]["targetSelectionRange"] == expected, "object type definition from " + name)
 
+            # Call hierarchy identifies the declaring file and each call site.
+            prepared = c.request("textDocument/prepareCallHierarchy",
+                                 c.at("src/main.iron", "item_label", 2))
+            check(len(prepared) == 1 and prepared[0]["uri"] == c.uri("src/model.iron"),
+                  "prepare on a call reaches the declaring file")
+            if prepared:
+                calls = c.request("callHierarchy/incomingCalls", {"item": prepared[0]})
+                check(any(x["from"]["name"] == "main" and x["fromRanges"][0]["start"]["line"] == 3
+                          for x in calls), "incoming calls include main's call site")
+                caller = next((x["from"] for x in calls if x["from"]["name"] == "main"), None)
+                if caller:
+                    outgoing = c.request("callHierarchy/outgoingCalls", {"item": caller})
+                    check(any(x["to"]["uri"] == c.uri("src/model.iron") and
+                              x["to"]["name"] == "item_label" for x in outgoing),
+                          "outgoing calls return the resolved function")
+
             # Hover and definition reach the other file.
             h = c.request("textDocument/hover", c.at("src/main.iron", "item_label", 2))
             check(bool(h) and "pub func item_label(it: Item) -> String" in h["contents"]["value"],

@@ -185,6 +185,10 @@ void ilsp_handle_initialize(IronLsp_Server    *s,
             }
         }
     }
+    /* Loose files opened without a workspace still participate in navigation. */
+    if (!s->workspace_index)
+        s->workspace_index = ilsp_workspace_index_create(NULL);
+
     /* Phase 5 Plan 05-02 (D-13): load [fmt] from workspace iron.toml.
      * No-op when workspace_index is NULL (no rootUri / no workspace
      * folder) -- fmt facade falls back to defaults in that case. */

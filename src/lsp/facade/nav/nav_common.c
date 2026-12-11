@@ -61,7 +61,7 @@ char *ilsp_nav_stringify_id(yyjson_val *id) {
 
 /* ── Span -> Range via line index ────────────────────────────────── */
 
-static void attach_range_local(yyjson_mut_doc *d, yyjson_mut_val *parent,
+void ilsp_nav_attach_range(yyjson_mut_doc *d, yyjson_mut_val *parent,
                                 const char *key, IronLsp_Range r) {
     yyjson_mut_val *range = yyjson_mut_obj(d);
     yyjson_mut_val *start = yyjson_mut_obj(d);
@@ -635,7 +635,7 @@ static void occ_push(OccCtx *c, size_t off, const Iron_Node *decl, const char *n
 
 /* `.name` after `object` (spaces and line breaks allowed around the
  * dot): the offset of `name`, or SIZE_MAX. */
-static size_t occ_member(const IronLsp_Document *doc, const Iron_Node *object,
+size_t ilsp_nav_member_offset(const IronLsp_Document *doc, const Iron_Node *object,
                          const char *name) {
     if (!object || object->span.line == 0 || !name) return SIZE_MAX;
     size_t i = SIZE_MAX;
@@ -643,7 +643,7 @@ static size_t occ_member(const IronLsp_Document *doc, const Iron_Node *object,
         /* `a.b.c`: the object `a.b` ends with its own member name (its span
          * does not always reach it). */
         const Iron_FieldAccess *inner = (const Iron_FieldAccess *)object;
-        size_t m = inner->field ? occ_member(doc, inner->object, inner->field) : SIZE_MAX;
+        size_t m = inner->field ? ilsp_nav_member_offset(doc, inner->object, inner->field) : SIZE_MAX;
         if (m != SIZE_MAX) i = m + strlen(inner->field) - 1;
     }
     if (i == SIZE_MAX) i = occ_offset(doc, object->span.end_line, object->span.end_col);
@@ -732,13 +732,13 @@ static bool occ_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)n;
             Iron_Node *d = ilsp_nav_member_decl(c->program, n, c->arena);
-            if (d) occ_push(c, occ_member(doc, fa->object, fa->field), d, fa->field, false);
+            if (d) occ_push(c, ilsp_nav_member_offset(doc, fa->object, fa->field), d, fa->field, false);
             break;
         }
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
             Iron_Node *d = ilsp_nav_member_decl(c->program, n, c->arena);
-            if (d) occ_push(c, occ_member(doc, mc->object, mc->method), d, mc->method, false);
+            if (d) occ_push(c, ilsp_nav_member_offset(doc, mc->object, mc->method), d, mc->method, false);
             break;
         }
         case IRON_NODE_ENUM_CONSTRUCT: {
@@ -903,17 +903,17 @@ yyjson_mut_val *ilsp_nav_build_location_link_json(
     if (client_supports_link) {
         /* LocationLink shape: originSelectionRange?, targetUri,
          * targetRange, targetSelectionRange. */
-        attach_range_local(doc, obj, "originSelectionRange",
+        ilsp_nav_attach_range(doc, obj, "originSelectionRange",
                             link->origin_selection_range);
         yyjson_mut_obj_add_strcpy(doc, obj, "targetUri",
                                     link->target_uri ? link->target_uri : "");
-        attach_range_local(doc, obj, "targetRange",          link->target_range);
-        attach_range_local(doc, obj, "targetSelectionRange", link->target_selection_range);
+        ilsp_nav_attach_range(doc, obj, "targetRange",          link->target_range);
+        ilsp_nav_attach_range(doc, obj, "targetSelectionRange", link->target_selection_range);
     } else {
         /* Location shape: { uri, range }. */
         yyjson_mut_obj_add_strcpy(doc, obj, "uri",
                                     link->target_uri ? link->target_uri : "");
-        attach_range_local(doc, obj, "range", link->target_range);
+        ilsp_nav_attach_range(doc, obj, "range", link->target_range);
     }
     return obj;
 }
