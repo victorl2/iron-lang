@@ -1793,6 +1793,16 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_switches_smoke OK"
         TIMEOUT 300
     )
+    # Doc Test directives: a misspelt one fails instead of being ignored.
+    add_test(
+        NAME test_doc_examples_directives_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/doc_examples_directives_smoke.sh
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_doc_examples_directives_smoke PROPERTIES
+        PASS_REGULAR_EXPRESSION "doc_examples_directives_smoke OK"
+        TIMEOUT 120
+    )
     # The borrow audit (#1124): a run-time check names its function and
     # stamp, and says when it fired in code verified all the way down.
     add_test(

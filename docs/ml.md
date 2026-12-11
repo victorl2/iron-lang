@@ -47,7 +47,7 @@ against a pinned LibTorch, with LibTorch itself. It is installed on first
 use: the first `iron build`, `iron run` or `iron test` of such a program
 downloads it, and later builds use it.
 
-```
+```text
 iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 3); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 6.1.0-alpha, linux-x86_64, cpu)
@@ -126,7 +126,7 @@ iron ml remove                  # remove every package in ~/.iron/ml
 runtime bundles as well. A missing package is then an error that names the
 command to run:
 
-```
+```text
 error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 3, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi3; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
 ```
