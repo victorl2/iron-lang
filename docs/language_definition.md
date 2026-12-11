@@ -2486,7 +2486,9 @@ function in Iron with a parameter such as `threadsafe func(Int) -> Void`.
 An Iron function value carries an environment and a code pointer.
 Build the adapter against the matching compiler's `runtime/iron_runtime.h`.
 Retain its `Iron_Closure` before registration, call `iron_thread_adopt()`
-on the calling thread before entering Iron, and invoke the typed code
+on the calling thread and check that it returned true before entering
+Iron. If the OS cannot register cleanup, return a failure to the library
+or stop the process. After successful adoption, invoke the typed code
 pointer with the environment as its first argument. Release the closure
 after the DLL has joined every producer, then unload the DLL.
 

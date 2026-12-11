@@ -317,18 +317,20 @@ uint64_t iron_thread_os_id(void) { return (uint64_t)GetCurrentThreadId(); }
 /* iron_thread_adopt (iron_runtime.h): a fiber-local slot whose callback
  * runs when the thread exits. */
 static DWORD s_adopt_slot = FLS_OUT_OF_INDEXES;
-static iron_once_t s_adopt_once = IRON_ONCE_INIT;
 static _Thread_local bool t_adopted;
 static void WINAPI adopt_exit(void *v) {
     (void)v;
     iron_stack_thread_exit();
 }
-static void adopt_init(void) { s_adopt_slot = FlsAlloc(adopt_exit); }
-void iron_thread_adopt(void) {
-    if (t_adopted) return;
-    t_adopted = true;
-    iron_once(&s_adopt_once, adopt_init);
-    if (s_adopt_slot != FLS_OUT_OF_INDEXES) FlsSetValue(s_adopt_slot, (void *)1);
+bool iron_thread_adopt(void) {
+    if (t_adopted) return true;
+    static SRWLOCK lock = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&lock);
+    if (s_adopt_slot == FLS_OUT_OF_INDEXES) s_adopt_slot = FlsAlloc(adopt_exit);
+    DWORD slot = s_adopt_slot;
+    ReleaseSRWLockExclusive(&lock);
+    t_adopted = slot != FLS_OUT_OF_INDEXES && FlsSetValue(slot, (void *)1);
+    return t_adopted;
 }
 
 void iron_thread_set_name(const char *name) {
@@ -456,18 +458,20 @@ void iron_thread_set_name(const char *name) {
  * destructor runs when the thread exits. */
 static pthread_key_t s_adopt_key;
 static bool s_adopt_ok;
-static iron_once_t s_adopt_once = IRON_ONCE_INIT;
 static _Thread_local bool t_adopted;
 static void adopt_exit(void *v) {
     (void)v;
     iron_stack_thread_exit();
 }
-static void adopt_init(void) { s_adopt_ok = pthread_key_create(&s_adopt_key, adopt_exit) == 0; }
-void iron_thread_adopt(void) {
-    if (t_adopted) return;
-    t_adopted = true;
-    iron_once(&s_adopt_once, adopt_init);
-    if (s_adopt_ok) pthread_setspecific(s_adopt_key, (void *)1);
+bool iron_thread_adopt(void) {
+    if (t_adopted) return true;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    if (!s_adopt_ok) s_adopt_ok = pthread_key_create(&s_adopt_key, adopt_exit) == 0;
+    bool ready = s_adopt_ok;
+    pthread_mutex_unlock(&lock);
+    t_adopted = ready && pthread_setspecific(s_adopt_key, (void *)1) == 0;
+    return t_adopted;
 }
 
 typedef struct { void *(*fn)(void *); void *arg; } iron_thread_start;

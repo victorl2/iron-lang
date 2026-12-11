@@ -1547,6 +1547,11 @@ if(NOT WIN32)
     set_tests_properties(test_runtime_thread_adopt PROPERTIES LABELS "unit" TIMEOUT 30)
 endif()
 
+add_executable(test_thread_adopt_failure test_thread_adopt_failure.c)
+target_link_libraries(test_thread_adopt_failure iron_runtime)
+add_test(NAME test_thread_adopt_failure COMMAND test_thread_adopt_failure)
+set_tests_properties(test_thread_adopt_failure PROPERTIES LABELS "unit" TIMEOUT 30)
+
 add_executable(test_runtime_stack_pointer_dangling test_runtime_stack_pointer_dangling.c)
 target_link_libraries(test_runtime_stack_pointer_dangling iron_runtime unity)
 add_test(NAME test_runtime_stack_pointer_dangling COMMAND test_runtime_stack_pointer_dangling)
