@@ -203,6 +203,29 @@ cpu)
         cat "$WORK/gpu.stderr"
         fails=$((fails + 1))
     fi
+    # Training, checkpoints across devices and a data loader on the GPU.
+    if build gpu_train "$HERE/gpu/gpu_train.iron"; then
+        (cd / && TMPDIR="$WORK" "$WORK/elsewhere/gpu_train") >"$WORK/gpu_train.actual" 2>"$WORK/gpu_train.stderr"
+        rc=$?
+        cat "$WORK/gpu_train.actual"
+        for want in "model moved to the gpu: true" "same initial parameters: true" "loss on cuda:0" \
+                    "losses allclose(rtol 1e-4, atol 1e-5): true" \
+                    "adam on gpu = adam on cpu (rtol 1e-4, atol 1e-5): true" \
+                    "gpu checkpoint loaded on the cpu: true" "gpu checkpoint = gpu model: true" \
+                    "next step on cpu from the gpu checkpoint = next step on gpu: true" \
+                    "cpu checkpoint loaded on the gpu: true" "cpu checkpoint = cpu model: true" \
+                    "prediction on cuda:0" "loader batches run on the gpu: true"; do
+            if ! grep -qF "$want" "$WORK/gpu_train.actual"; then
+                echo "FAIL gpu_train: no line '$want'"
+                fails=$((fails + 1))
+            fi
+        done
+        if grep -q "FAIL" "$WORK/gpu_train.actual" || [ $rc -ne 0 ]; then
+            echo "FAIL gpu_train: exit $rc"
+            cat "$WORK/gpu_train.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
     ;;
 *)
     echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--tsan|--gpu]" >&2

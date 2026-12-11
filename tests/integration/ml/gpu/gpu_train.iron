@@ -1,0 +1,173 @@
+// GPU training and checkpoints for the CUDA backend package (#1100), run
+// by run_ml_tests.sh --gpu: a model moved to the GPU trains with Adam like
+// the same model on the CPU; a model and an optimizer saved on the GPU
+// load on the CPU, and a model saved on the CPU loads on the GPU; a data
+// loader with workers feeds the GPU. Each check prints `true`; anything
+// unexpected prints FAIL.
+import io
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+}
+
+func cpu() -> MlDevice {
+    return MlDevice.cpu()
+}
+
+func gpu() -> MlDevice {
+    return MlDevice.cuda(0)
+}
+
+func model() -> MlSequential {
+    var seq = MlSequential.new()
+    expect_ok(seq.push(must(MlLinear.new(3, 4))))
+    expect_ok(seq.push(must(MlTanh.new())))
+    expect_ok(seq.push(must(MlLinear.new(4, 1))))
+    return seq
+}
+
+func data_x(device: MlDevice) -> Tensor {
+    return must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(1.5), Float32(0.25), Float32(-0.5), Float32(-2.0), Float32(1.0), Float32(0.0), Float32(0.75), Float32(-1.5), Float32(1.25), Float32(-0.25), Float32(2.5), Float32(0.5), Float32(1.0), Float32(1.0), Float32(-1.0)], [6, 3], device))
+}
+
+func data_y(device: MlDevice) -> Tensor {
+    return must(Ml.from_float32s([Float32(1.0), Float32(-0.5), Float32(0.25), Float32(2.0), Float32(-1.0), Float32(0.5)], [6, 1], device))
+}
+
+func step(net: MlSequential, opt: MlOptimizer, device: MlDevice) -> Tensor {
+    expect_ok(opt.zero_grad())
+    val loss = must(Ml.mse_loss(must(net.forward(data_x(device))), data_y(device)))
+    expect_ok(loss.backward())
+    expect_ok(opt.step())
+    return loss
+}
+
+// Every parameter of a and b (moved to the CPU) within rtol and atol, or
+// exactly equal when both are 0.
+func same_params(a: MlSequential, b: MlSequential, rtol: Float, atol: Float) -> Bool {
+    val pa = a.parameters()
+    val pb = b.parameters()
+    if pa.len() != pb.len() {
+        return false
+    }
+    for i in range(pa.len()) {
+        val x = must(pa[i].to(cpu()))
+        val y = must(pb[i].to(cpu()))
+        if rtol == 0.0 and atol == 0.0 {
+            if not must(x.equal(y)) {
+                return false
+            }
+        } elif not must(x.allclose_with(y, MlAllcloseOpOptions(rtol, atol, false))) {
+            return false
+        }
+    }
+    return true
+}
+
+func all_on(net: MlSequential, device: MlDevice) -> Bool {
+    for p in net.parameters() {
+        if p.device().to_string() != device.to_string() {
+            return false
+        }
+    }
+    return true
+}
+
+func main(args: [String]) {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    val dir = OS.env_or("TMPDIR", "/tmp")
+
+    // The same model from the same seed, one copy moved to the GPU.
+    Ml.manual_seed(7)
+    val on_cpu = model()
+    Ml.manual_seed(7)
+    val on_gpu = model()
+    expect_ok(on_gpu.to(gpu()))
+    println("model moved to the gpu: {all_on(on_gpu, gpu())}")
+    println("same initial parameters: {same_params(on_cpu, on_gpu, 0.0, 0.0)}")
+
+    val opt_cpu = must(MlOptimizer.adam(on_cpu.parameters(), MlAdamOptions.defaults()))
+    val opt_gpu = must(MlOptimizer.adam(on_gpu.parameters(), MlAdamOptions.defaults()))
+    for i in range(5) {
+        val lc = step(on_cpu, opt_cpu, cpu())
+        val lg = step(on_gpu, opt_gpu, gpu())
+        if i == 4 {
+            println("loss on {lg.device().to_string()}")
+            println("losses allclose(rtol 1e-4, atol 1e-5): {must(lc.allclose_with(must(lg.to(cpu())), MlAllcloseOpOptions(0.0001, 0.00001, false)))}")
+        }
+    }
+    println("adam on gpu = adam on cpu (rtol 1e-4, atol 1e-5): {same_params(on_cpu, on_gpu, 0.0001, 0.00001)}")
+
+    // Saved on the GPU, loaded on the CPU: the archive's tensors are
+    // mapped to the CPU, and the model and the optimizer resume there.
+    val model_path = IO.join_path(dir, "iron_gpu_train_model.pt")
+    val opt_path = IO.join_path(dir, "iron_gpu_train_opt.pt")
+    expect_ok(on_gpu.save_to(model_path))
+    expect_ok(opt_gpu.save_to(opt_path))
+    Ml.manual_seed(99)
+    val resumed = model()
+    expect_ok(resumed.module().load(must(MlInputArchive.load_from_to(model_path, cpu()))))
+    println("gpu checkpoint loaded on the cpu: {all_on(resumed, cpu())}")
+    println("gpu checkpoint = gpu model: {same_params(resumed, on_gpu, 0.0, 0.0)}")
+    val opt_resumed = must(MlOptimizer.adam(resumed.parameters(), MlAdamOptions.defaults()))
+    expect_ok(opt_resumed.load(must(MlInputArchive.load_from_to(opt_path, cpu()))))
+    val l1 = step(on_gpu, opt_gpu, gpu())
+    val l2 = step(resumed, opt_resumed, cpu())
+    println("next step on cpu from the gpu checkpoint = next step on gpu: {same_params(resumed, on_gpu, 0.0001, 0.00001)}")
+
+    // Saved on the CPU, loaded on the GPU.
+    val cpu_path = IO.join_path(dir, "iron_gpu_train_cpu_model.pt")
+    expect_ok(on_cpu.save_to(cpu_path))
+    Ml.manual_seed(5)
+    val to_gpu = model()
+    expect_ok(to_gpu.to(gpu()))
+    expect_ok(to_gpu.module().load(must(MlInputArchive.load_from_to(cpu_path, gpu()))))
+    println("cpu checkpoint loaded on the gpu: {all_on(to_gpu, gpu())}")
+    println("cpu checkpoint = cpu model: {same_params(to_gpu, on_cpu, 0.0, 0.0)}")
+    val pred = must(to_gpu.forward(data_x(gpu())))
+    println("prediction on {pred.device().to_string()}")
+
+    // A data loader with workers feeding the GPU.
+    val ds = MlTensorDataset(data_x(cpu()), data_y(cpu()))
+    var loader = MlDataLoader.new(ds, must(MlSampler.sequential(6)), MlDataLoaderOptions(2, 2, null, true, false))
+    var batches = 0
+    while true {
+        val b = loader.next()
+        if b == null {
+            break
+        }
+        var examples: [MlExample] = []
+        match b {
+            MlResult.Ok(es) -> examples = es.copy()
+            MlResult.Err(e) -> println("FAIL {e.to_string()}")
+        }
+        val stacked = must(MlExample.stack(examples))
+        val out = must(on_gpu.forward(must(stacked.data.to(gpu()))))
+        if out.device().to_string() == "cuda:0" {
+            batches += 1
+        }
+    }
+    println("loader batches run on the gpu: {batches == 3}")
+    IO.delete_file(model_path)
+    IO.delete_file(opt_path)
+    IO.delete_file(cpu_path)
+}
