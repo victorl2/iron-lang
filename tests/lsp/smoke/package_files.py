@@ -59,6 +59,14 @@ FILES = {
     ),
     "src/meter.iron": "pub interface Meter {}\n",
     "src/reading.iron": "pub object Reading impl Meter {}\n",
+    "src/catalog.iron": (
+        "pub object Catalog {\n    pub static func label() -> Int { return 1 }\n}\n"
+    ),
+    "src/catalog_users.iron": (
+        "object OtherCatalog {\n    static func label() -> Int { return 2 }\n}\n"
+        "func own_label() -> Int { return OtherCatalog.label() }\n"
+        "func catalog_label() -> Int { return Catalog.label() }\n"
+    ),
     "src/pricing.iron": (
         "pub func add_item(cart: shared Cart, it: Item) -> Int {\n"
         "    cart.total = cart.total + it.cents\n"
@@ -278,6 +286,12 @@ def main():
                       links[0]["targetSelectionRange"] == expected, "object type definition from " + name)
 
             # Call hierarchy identifies the declaring file and each call site.
+            c.open("src/catalog.iron")
+            target, = c.request("textDocument/prepareCallHierarchy", c.at("src/catalog.iron", "label"))
+            incoming = c.request("callHierarchy/incomingCalls", {"item": target})
+            check([(edge["from"]["name"], edge["from"]["uri"]) for edge in incoming] ==
+                  [("catalog_label", c.uri("src/catalog_users.iron"))],
+                  "the static method has exactly its caller in the unopened file")
             prepared = c.request("textDocument/prepareCallHierarchy",
                                  c.at("src/main.iron", "item_label", 2))
             check(len(prepared) == 1 and prepared[0]["uri"] == c.uri("src/model.iron"),
