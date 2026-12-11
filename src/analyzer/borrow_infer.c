@@ -210,7 +210,6 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
             iron_borrow_handle_replacement(x.nodes[i].decl, s);
             s->calls_field = iron_borrow_forwarded_field(x.nodes[i].decl, table);
             iron_borrow_list_operations(x.nodes[i].decl, s, table);
-            iron_borrow_returned_task(x.nodes[i].decl, s);
         }
     for (int i = 0; i < (int)arrlen(x.nodes); i++)
         if (!x.nodes[i].visited) post_order(&x, i, &order);
@@ -312,8 +311,13 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
      * implementation can leave its parameter live. */
     for (int k = 0; k < (int)arrlen(order); k++) {
         InferNode *n = &x.nodes[order[k]];
-        if (n->body && !n->symbolic && (iron_borrow_summaries_set_caller(table, n->decl), true))
+        if (n->body && !n->symbolic && (iron_borrow_summaries_set_caller(table, n->decl), true)) {
             iron_borrow_resource_exit(n->decl, iron_borrow_summary_mut(table, n->decl), table, cancel_flag);
+            /* Reads what its callees keep of an argument, which the loop
+             * above has settled. */
+            iron_borrow_takes_infer(n->decl, iron_borrow_summary_mut(table, n->decl), table, arena,
+                                    cancel_flag);
+        }
     }
     iron_borrow_summaries_set_caller(table, NULL);
     arrfree(order);

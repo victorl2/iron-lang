@@ -1,0 +1,20 @@
+// A function that takes the task handle out of a field of what it is given
+// ends the caller's field: its next await panics.
+object Holder {
+    val job: Task[Int]
+}
+func start(n: Int) -> Task[Int] {
+    val h = spawn("worker") { return n }
+    return h.take()
+}
+func grab(var h: Holder) -> Task[Int] {
+    return h.job.take()
+}
+//iron:borrow
+func main() {
+    var h = Holder(start(1))
+    val a = await grab(h)
+    println("taken")
+    val b = await h.job
+    println("{a} {b}")
+}

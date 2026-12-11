@@ -1,0 +1,35 @@
+// A method that takes a task handle out of a list of its receiver, and a
+// function that does so through an object it is given.
+object Crew {
+    var jobs: [Task[Int]]
+    init() { self.jobs = [] }
+    func take_job(index: Int) -> Task[Int] {
+        return self.jobs[index].take()
+    }
+}
+func start(n: Int) -> Task[Int] {
+    val h = spawn("worker") { return n }
+    return h.take()
+}
+func from_crew(var c: Crew, index: Int) -> Task[Int] {
+    return c.jobs[index].take()
+}
+//iron:borrow
+func by_function() {
+    var c = Crew()
+    c.jobs.push(start(2))
+    c.jobs.push(start(3))
+    val a = await from_crew(c, 0)
+    val b = await c.jobs[0]
+    println("{a} {b}")
+}
+//iron:borrow
+func main() {
+    var c = Crew()
+    c.jobs.push(start(2))
+    c.jobs.push(start(3))
+    val a = await c.take_job(1)
+    val b = await c.jobs[1]
+    println("{a} {b}")
+    by_function()
+}

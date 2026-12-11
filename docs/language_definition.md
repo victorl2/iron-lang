@@ -3737,6 +3737,14 @@ The same rule covers the other ways a binding is used up:
   break or continue exits the block. Passing an integer index by value
   preserves its position. A `var` parameter can change the index,
   including from a closure.
+  A call consumes a handle too, when the function awaits or takes one in
+  what it is given on every one of its paths: in a field of a parameter or
+  of its receiver (`h.job`, `self.jobs[1]`), or in an element whose index
+  is a literal or one of its value parameters (`jobs[index]`), itself or
+  through a function it calls. `get(jobs, 0)` then consumes the caller's
+  `jobs[0]` as an `await` or a `take()` written there would. A function
+  that gives the place a new task afterwards, or that ends the handle only
+  on some of its paths, leaves the caller's place usable.
 - A `Box` is null after `b.free()`, so testing it or freeing it again is
   allowed. Only `b.unwrap()` after the `free()` is reported, whether the
   `Box` is a local, a global or a field.
@@ -5064,8 +5072,11 @@ body. It is not a proof about the program, for these reasons:
   - A task handle in an element of a list whose index is anything else
     than `+`, `-`, `*` and `/` of integer literals, local bindings and
     fields of local values, and calls of integer functions whose body is
-    such a formula; a handle returned by a function that does more than
-    take it out of a list parameter as its last step; and a lambda kept by a function value
+    such a formula; a handle that a function ends in what it is given
+    only on some of its paths, at an index that is neither a literal nor
+    one of its value parameters, in a parameter that a closure of it
+    mentions or whose value it hands on, or in a function without a body;
+    and a lambda kept by a function value
     or by a function without a body or a declared summary.
   - A pointer stored in a `Mutex` or an `RWLock` through a guard kept in
     a field, and read back through a later guard after what it points to

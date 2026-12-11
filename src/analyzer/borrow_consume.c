@@ -45,11 +45,19 @@
  * in the result. The lambda can then run for as long as the keeper is
  * used.
  *
+ * A call can end a handle too: a function that awaits or takes a handle
+ * in what it is passed (`jobs[i]`, `h.job`) lists the place in its summary
+ * (borrow_takes.c) when it does so on every way out, and the call is then
+ * an `await` or a `take()` of the caller's place.
+ *
  * A client of the flow engine (borrow_flow.h). What it does not follow,
  * and so does not report: an element whose index is computed by anything
  * but those expressions over literals, locals and their fields, a handle
- * returned by a call, and a lambda kept by a function value or by a
- * callee without a summary. */
+ * ended by a callee only on some way out, in a place its summary cannot
+ * name (an element at a computed index, a place it reaches through a
+ * closure or a value it hands on) or by a callee without a body, and a
+ * lambda kept by a
+ * function value or by a callee without a summary. */
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
@@ -71,8 +79,15 @@ typedef struct { const Iron_Node *key; const Iron_Node *value; } NodeNode;
 
 typedef enum { K_FREE, K_BOX, K_AWAIT, K_MOVE, K_RESOURCE, K_VAR_RESOURCE } Kind;
 
-/* A consuming operation found by the scan. */
-typedef struct { const Iron_Node *node; const Iron_Node *operand; Kind kind; } Site;
+/* A consuming operation found by the scan. For a call that ends a task
+ * handle in what it was passed (borrow_takes.c): `taken`, with `only`
+ * when it does nothing else to the argument. */
+typedef struct {
+    const Iron_Node *node;
+    const Iron_Node *operand;
+    Kind             kind;
+    bool             taken, only;
+} Site;
 
 /* Something consumed that is not a local binding: a global, or a field
  * path. It takes a bit after those of the bindings. */
@@ -203,6 +218,12 @@ static const Iron_Node *consumed_operand(const Iron_Node *n, Kind *kind) {
     return NULL;
 }
 
+static int target_index(const Consume *c, const Iron_Node *x);
+
+/* How the binding or slot `idx` was last consumed: a call can consume
+ * several places, each in its own way. */
+static Kind kind_at(Consume *c, int idx);
+
 static Kind kind_of(Consume *c, const Iron_Node *site) {
     ptrdiff_t at = site ? hmgeti(c->call_sites, site) : -1;
     if (at >= 0) return c->sites[c->call_sites[at].value].kind;
@@ -309,81 +330,6 @@ bool iron_borrow_integer_function(const Iron_Node *decl, const Iron_BorrowSummar
         if (v->binding_count || !integer_formula(fn, v->init, table, i)) return false;
     }
     return false;
-}
-
-/* Transferring a ticket out of a list consumes that element at the
- * call, even if the caller waits on the returned ticket much later. */
-typedef struct {
-    const Iron_Node *decl;   /* a binding the statement must not name, or NULL */
-    bool found;
-} TakeExit;
-
-/* Does a statement leave the function, run code later (a `return`, a
- * `defer`, a lambda or a task), or name `decl`? */
-static bool take_exit_visit(Iron_Visitor *v, Iron_Node *n) {
-    TakeExit *e = v->ctx;
-    if (n->kind == IRON_NODE_RETURN || n->kind == IRON_NODE_DEFER ||
-        n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
-        (e->decl && n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == e->decl))
-        e->found = true;
-    return !e->found;
-}
-
-static bool take_exits(const Iron_Node *stmt, const Iron_Node *decl) {
-    TakeExit e = { decl, false };
-    Iron_Visitor v = { .ctx = &e, .visit_node = take_exit_visit };
-    iron_ast_walk((Iron_Node *)stmt, &v);
-    return e.found;
-}
-
-/* The function returns an element it takes out of a list parameter:
- * `return jobs[i].take()` as its last statement, or `val t =
- * jobs[i].take()` followed by statements that do not name the list and
- * `return t.take()`. Nothing before may return or defer code, so every way out
- * takes the element, and what comes before the take cannot change which
- * element of the caller's list is then at `i`. */
-void iron_borrow_returned_task(const Iron_Node *decl, Iron_BorrowSummary *s) {
-    if (decl->kind != IRON_NODE_FUNC_DECL || s->has_self) return;
-    const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
-    const Iron_Block *body = (const Iron_Block *)fn->body;
-    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count < 1 ||
-        body->stmts[body->stmt_count - 1]->kind != IRON_NODE_RETURN) return;
-    int last = body->stmt_count - 1;
-    const Iron_Node *value = ((const Iron_ReturnStmt *)body->stmts[last])->value;
-    int take = last;
-    Kind kind;
-    const Iron_Node *bound = value ? consumed_operand(value, &kind) : NULL;
-    if (bound && kind == K_MOVE && bound->kind == IRON_NODE_IDENT) {
-        /* `return t.take()` of a `val t = jobs[i].take()` of the body. */
-        const Iron_Node *t = iron_flow_ident_binding(bound).decl;
-        take = -1;
-        for (int i = 0; t && i < last; i++)
-            if (body->stmts[i] == t && t->kind == IRON_NODE_VAL_DECL &&
-                !((const Iron_ValDecl *)t)->binding_count) take = i;
-        if (take < 0) return;
-        value = ((const Iron_ValDecl *)t)->init;
-    }
-    for (int i = 0; i < last; i++)
-        if (i != take && take_exits(body->stmts[i], NULL)) return;
-    const Iron_Node *x = value ? consumed_operand(value, &kind) : NULL;
-    if (!x || kind != K_MOVE || x->kind != IRON_NODE_INDEX) return;
-    const Iron_IndexExpr *ix = (const Iron_IndexExpr *)x;
-    int list = param_number(fn, ix->object);
-    if (!list || !ix->index || !iron_type_is_integer(((const Iron_ExprNode *)ix->index)->resolved_type))
-        return;
-    const Iron_Type *t = ((const Iron_Param *)fn->params[list - 1])->resolved_type;
-    if (!t || t->kind != IRON_TYPE_ARRAY) return;
-    int index = param_number(fn, ix->index);
-    if (!index && ix->index->kind != IRON_NODE_INT_LIT) return;
-    if (index && ((const Iron_Param *)fn->params[index - 1])->is_var) return;
-    /* No extra argument can change the caller's index after evaluation. */
-    if (fn->param_count != (index ? 2 : 1)) return;
-    /* A statement after the take could put another task at `i`. */
-    for (int i = take + 1; i < last; i++)
-        if (take_exits(body->stmts[i], fn->params[list - 1])) return;
-    s->take_list = list;
-    s->take_index = index;
-    s->take_literal = index ? NULL : ix->index;
 }
 
 static bool integer_call(const Consume *c, const Iron_Node *expr) {
@@ -496,6 +442,15 @@ static int target_index(const Consume *c, const Iron_Node *x) {
     return -1;
 }
 
+static Kind kind_at(Consume *c, int idx) {
+    const Iron_Node *at = c->site[idx];
+    ptrdiff_t pos = at ? hmgeti(c->call_sites, at) : -1;
+    for (int i = pos >= 0 ? c->call_sites[pos].value : (int)arrlen(c->sites);
+         i < (int)arrlen(c->sites) && c->sites[i].node == at; i++)
+        if (target_index(c, c->sites[i].operand) == idx) return c->sites[i].kind;
+    return kind_of(c, at);
+}
+
 static const char *name_of(const Consume *c, int idx) {
     return idx < c->locals ? iron_flow_binding_at(c->table, idx).name
                            : c->slots[idx - c->locals].name;
@@ -514,10 +469,58 @@ static bool mention_visit(Iron_Visitor *v, Iron_Node *n) {
     return !m->found;
 }
 
+typedef struct { Iron_FlowBinding binding; int count; } MentionCount;
+
+static bool mention_count_visit(Iron_Visitor *v, Iron_Node *n) {
+    MentionCount *m = (MentionCount *)v->ctx;
+    if (n->kind == IRON_NODE_IDENT && iron_flow_binding_eq(iron_flow_ident_binding(n), m->binding))
+        m->count++;
+    return true;
+}
+
+/* How many times does `e` name the binding? */
+static int mention_count(const Iron_Node *e, Iron_FlowBinding binding) {
+    MentionCount m = { binding, 0 };
+    Iron_Visitor v = { &m, mention_count_visit, NULL };
+    if (e) iron_ast_walk((Iron_Node *)e, &v);
+    return m.count;
+}
+
 static bool mentions(const Iron_Node *e, Iron_FlowBinding binding) {
     Mention m = { binding, false };
     Iron_Visitor v = { &m, mention_visit, NULL };
     if (e) iron_ast_walk((Iron_Node *)e, &v);
+    return m.found;
+}
+
+typedef struct { Iron_FlowBinding binding; const Iron_Node *top; bool found; } Passed;
+
+static bool passed_visit(Iron_Visitor *v, Iron_Node *n) {
+    Passed *m = (Passed *)v->ctx;
+    if (m->found) return false;
+    if (n->kind == IRON_NODE_IDENT && iron_flow_binding_eq(iron_flow_ident_binding(n), m->binding))
+        m->found = true;
+    if (n == m->top) return true;
+    /* What an `await` gives is the task's result, and a call inside has
+     * run already (cs_expr): one that returns a number, a Boolean, a
+     * string or an enum value hands nothing of the binding on. */
+    if (n->kind == IRON_NODE_AWAIT) return false;
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+        if (t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
+                  t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_ENUM))
+            return false;
+    }
+    return !m->found;
+}
+
+/* Can `by`, a call or a place written, reach the binding: is it named
+ * where its value goes to `by` itself and not only to an `await` or to
+ * a call inside whose result is a plain value? */
+static bool passed(const Iron_Node *by, Iron_FlowBinding binding) {
+    Passed m = { binding, by, false };
+    Iron_Visitor v = { &m, passed_visit, NULL };
+    if (by) iron_ast_walk((Iron_Node *)by, &v);
     return m.found;
 }
 
@@ -562,7 +565,7 @@ static void forget_slots(Consume *c, void *state, const Iron_Node *by) {
     for (int i = 0; i < (int)arrlen(c->slots); i++) {
         Iron_FlowBinding root = c->slots[i].place.root;
         if (!by || !c->slots[i].local ||
-            (mentions(by, root) && !reads_local_list(c, by, root)) ||
+            (passed(by, root) && !reads_local_list(c, by, root)) ||
             index_fields_named(c->slots[i].index, by))
             forget(c, state, c->locals + i);
     }
@@ -597,17 +600,24 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
     bool ended = test(set_of(c, state, CALL_END), idx);
     if (!test(set_of(c, state, SOME), idx) && (!ended || hmgeti(c->var_args, at) >= 0)) return;
     bool all = ended || test(set_of(c, state, ALL), idx);
-    switch (kind_of(c, c->site[idx])) {
+    /* A call that awaited the handle or took it out of this place. */
+    bool by_call = c->site[idx] && hmgeti(c->call_sites, c->site[idx]) >= 0;
+    switch (kind_at(c, idx)) {
         case K_AWAIT:
             report(c, idx, at,
                    all ? "is used after it was awaited" : "is used after it may have been awaited",
-                   c->site[idx], "awaited here",
-                   "a task handle ends when it is awaited: keep the result of `await` instead");
+                   c->site[idx], by_call ? "awaited by this call" : "awaited here",
+                   by_call ? "the function awaits the handle it is given here: use the place "
+                             "before the call, or give it a new task after it"
+                           : "a task handle ends when it is awaited: keep the result of `await` instead");
             break;
         case K_MOVE:
             report(c, idx, at,
                    all ? "is used after it was moved" : "is used after it may have been moved",
-                   c->site[idx], "moved here", "use the handle that `take()` returned");
+                   c->site[idx], by_call ? "moved out by this call" : "moved here",
+                   by_call ? "the function takes the handle out of what it is given: use the "
+                             "handle it returns, or give the place a new task after the call"
+                           : "use the handle that `take()` returned");
             break;
         case K_FREE:
             report(c, idx, at,
@@ -823,7 +833,7 @@ static void use_resource_parts(Iron_Flow *f, void *state, const Iron_Node *x) {
     for (int i = 0; i < arrlen(c->slots); i++) {
         const Slot *slot = &c->slots[i];
         int idx = c->locals + i;
-        if (test(set_of(c, state, SOME), idx) && kind_of(c, c->site[idx]) == K_RESOURCE &&
+        if (test(set_of(c, state, SOME), idx) && kind_at(c, idx) == K_RESOURCE &&
             iron_flow_place_is_prefix(&pl, &slot->place) &&
             (!index || same_index(index, slot->index)))
             use(f, state, idx, x);
@@ -863,16 +873,34 @@ static void consume_resource(Iron_Flow *f, void *state, const Site *site) {
     consume(f, state, idx, site->node);
 }
 
+/* A call ended the task handle in a place of this function, as an `await`
+ * or a `take()` written here would. */
+static void take_by_call(Iron_Flow *f, void *state, const Site *site) {
+    Consume *c = iron_flow_ctx(f);
+    int idx = target_index(c, site->operand);
+    if (idx < 0) return;
+    /* A handle that is already ended cannot be awaited or taken again. */
+    use(f, state, idx, site->node);
+    set(set_of(c, state, SOME), idx);
+    set(set_of(c, state, ALL), idx);
+    if (site->kind == K_AWAIT) set(set_of(c, state, AWAITED), idx);
+    else clear(set_of(c, state, AWAITED), idx);
+    c->site[idx] = site->node;
+}
+
 static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
     Consume *c = (Consume *)iron_flow_ctx(f);
     bool slots = arrlen(c->slots) > 0;
     if (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_FIELD_ACCESS ||
         (slots && e->kind == IRON_NODE_INDEX)) {
         if (hmgeti(c->operands, (const Iron_Node *)e) >= 0) {
-            /* E0325 sees lexical moves. A move inside a returning call
-             * is visible only here, before the next take or await. */
+            /* E0325 sees the awaits and takes written in this function.
+             * One that a call made is visible only here. */
             int idx = target_index(c, e);
-            if (idx >= 0 && test(set_of(c, state, CALL_END), idx)) use(f, state, idx, e);
+            if (idx >= 0 && (test(set_of(c, state, CALL_END), idx) ||
+                             (test(set_of(c, state, SOME), idx) && c->site[idx] &&
+                              hmgeti(c->call_sites, c->site[idx]) >= 0)))
+                use(f, state, idx, e);
             return;
         }
         int idx = e->kind == IRON_NODE_IDENT
@@ -882,24 +910,27 @@ static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
         return;
     }
     ptrdiff_t pos = hmgeti(c->call_sites, (const Iron_Node *)e);
-    bool transfer = pos >= 0 && c->sites[c->call_sites[pos].value].kind == K_MOVE;
-    /* A call may repair the resource or reorder the tickets through an
-     * alias. A proven transfer changes only its selected ticket. */
+    /* A call may repair the resource or put other handles in the places
+     * through an alias. One that only takes handles out of what it is
+     * passed changes nothing else. */
+    bool transfer = pos >= 0;
+    for (int i = pos >= 0 ? c->call_sites[pos].value : 0;
+         pos >= 0 && i < arrlen(c->sites) && c->sites[i].node == e; i++)
+        if (!c->sites[i].taken || !c->sites[i].only) transfer = false;
     if (!transfer && (e->kind == IRON_NODE_CALL || e->kind == IRON_NODE_METHOD_CALL || e->kind == IRON_NODE_CONSTRUCT))
         memset(set_of(c, state, CALL_END), 0, sizeof(uint64_t) * (size_t)c->words);
     if (pos >= 0) {
+        bool forgot = false;
         for (int i = c->call_sites[pos].value;
              i < arrlen(c->sites) && c->sites[i].node == e; i++) {
             const Site *site = &c->sites[i];
-            if (site->kind != K_MOVE) consume_resource(f, state, site);
-            else {
-                int idx = target_index(c, site->operand);
-                use(f, state, idx, e);
-                if (idx >= 0) {
-                    set(set_of(c, state, CALL_END), idx);
-                    c->site[idx] = e;
-                }
+            if (!site->taken) { consume_resource(f, state, site); continue; }
+            /* What else the callee does to the argument comes first. */
+            if (!site->only && !forgot && slots) {
+                forget_slots(c, state, e);
+                forgot = true;
             }
+            take_by_call(f, state, site);
         }
         return;
     }
@@ -1044,22 +1075,37 @@ static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *re
         if (!s->params[slot].consumes) continue;
         const Iron_Node *x = resource_operand(s, slot, receiver, args, argc);
         if (x) {
-            Site site = { call, x, hmgeti(c->var_args, x) >= 0 ? K_VAR_RESOURCE : K_RESOURCE };
+            Site site = { call, x, hmgeti(c->var_args, x) >= 0 ? K_VAR_RESOURCE : K_RESOURCE,
+                          false, false };
             arrput(c->sites, site);
         }
     }
-    if (s && s->take_list && argc == s->param_count) {
-        Iron_Node *list = args[s->take_list - 1];
-        if (list->kind == IRON_NODE_UNARY && ((Iron_UnaryExpr *)list)->op == IRON_OP_IMPLICIT_ADDRESS)
-            list = ((Iron_UnaryExpr *)list)->operand;
-        if (list && list->kind == IRON_NODE_IDENT) {
-            Iron_IndexExpr *ix = iron_arena_alloc(c->arena, sizeof(*ix), _Alignof(Iron_IndexExpr));
-            if (!ix) iron_oom_abort("borrow returned task");
-            *ix = (Iron_IndexExpr){ .span = call->span, .kind = IRON_NODE_INDEX, .object = list,
-                .index = s->take_index ? args[s->take_index - 1] : (Iron_Node *)s->take_literal };
-            Site site = { call, (Iron_Node *)ix, K_MOVE };
-            arrput(c->sites, site);
-        }
+    /* The task handles the callee ends in what it is passed: the places
+     * as this function names them. An argument that the call names twice
+     * could be changed through its other name, so nothing is known of it. */
+    for (int k = 0; s && k < s->take_count; k++) {
+        const Iron_BorrowTake *t = &s->takes[k];
+        const Iron_Node *root = iron_borrow_take_arg(s, t->slot, call);
+        const Iron_Node *index = t->index_slot >= 0 ? iron_borrow_take_arg(s, t->index_slot, call)
+                                                    : NULL;
+        if (!root || !is_handle_place(root) || (t->index_slot >= 0 && !index)) continue;
+        Iron_FlowPlace pl;
+        if (!iron_flow_place_of(root, &pl) || !pl.root.decl) continue;
+        /* The callee can reach a global by its name as well. */
+        if ((pl.root.decl->kind == IRON_NODE_VAL_DECL &&
+             ((const Iron_ValDecl *)pl.root.decl)->is_global) ||
+            (pl.root.decl->kind == IRON_NODE_VAR_DECL &&
+             ((const Iron_VarDecl *)pl.root.decl)->is_global))
+            continue;
+        int named = 0;
+        if (receiver) named += mention_count(receiver, pl.root);
+        for (int i = 0; i < argc; i++) named += mention_count(args[i], pl.root);
+        if (named != 1) continue;
+        const Iron_Node *x = iron_borrow_take_place(t->place, root, index, call->span, c->arena);
+        if (!x) continue;
+        Site site = { call, x, t->awaited ? K_AWAIT : K_MOVE, true,
+                      (s->takes_only >> t->slot) & 1u };
+        arrput(c->sites, site);
     }
     if (arrlen(c->sites) > start) hmput(c->call_sites, call, start);
 }
@@ -1158,7 +1204,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_SPAWN || (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel))
         c->concurrent = true;
     if (x) {
-        Site site = { n, x, kind };
+        Site site = { n, x, kind, false, false };
         arrput(c->sites, site);
         hmput(c->operands, x, (char)(1 + (int)kind));
     }
