@@ -1,0 +1,28 @@
+-- @expect-panic: an interface value was replaced while one of its methods is running
+-- Manual 6.9.6: a method runs on a global interface variable, and the
+-- closure it runs calls a function that assigns that variable. The
+-- function's summary says it may assign `active` as a whole, so B3 reports
+-- the call (E0377).
+interface Act {
+    func act(f: func())
+}
+
+object Small impl Act {
+    val n: Int
+    func act(f: func()) {
+        f()
+        println("small {self.n}")
+    }
+}
+
+var active: Act = Small(7)
+
+func replace_active() {
+    active = Small(2)
+}
+
+func main() {
+    active.act(func() {
+        replace_active()
+    })
+}

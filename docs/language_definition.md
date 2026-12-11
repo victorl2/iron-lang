@@ -4206,7 +4206,9 @@ declaration remain distinct for the iteration check.
 
 An interface value is also in use while one of its methods runs. A lambda
 passed to that method, which the method may call, may not assign the
-variable the method was called on (`E0377`):
+variable the method was called on (`E0377`). For a global variable this
+includes calling a function that may assign it, directly or through what
+it calls:
 
 <!-- doctest-expect-error: E0377 -->
 ```iron

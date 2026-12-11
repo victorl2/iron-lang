@@ -219,7 +219,12 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
     int at = 0;
     while (at < *count) {
         int c = strcmp((*set)[at].name, g.name);
-        if (c == 0) return false;
+        if (c == 0) {
+            /* The set is the summary's own: mark a whole assignment. */
+            if (!g.assigned || (*set)[at].assigned) return false;
+            ((Iron_BorrowGlobal *)*set)[at].assigned = true;
+            return true;
+        }
         if (c > 0) break;
         at++;
     }
@@ -244,15 +249,38 @@ static const char *global_decl_name(const Iron_Node *g) {
 
 static const char *decl_label(const DeclShape *shape, char *buf, size_t size);
 
+static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, bool write,
+                           bool assigned, const Iron_Node *toucher, Iron_Arena *arena);
+
 bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
                                     bool write, const Iron_Node *toucher, Iron_Arena *arena) {
+    return add_one_global(s, global_decl, write, false, toucher, arena);
+}
+
+bool iron_borrow_summary_assign_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
+                                       const Iron_Node *toucher, Iron_Arena *arena) {
+    return add_one_global(s, global_decl, true, true, toucher, arena);
+}
+
+bool iron_borrow_summary_assigns_global(const Iron_BorrowSummary *s, const Iron_Node *decl) {
+    for (int i = 0; s && decl && i < s->written_global_count; i++)
+        if (s->written_globals[i].decl == decl) return s->written_globals[i].assigned;
+    return false;
+}
+
+static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, bool write,
+                           bool assigned, const Iron_Node *toucher, Iron_Arena *arena) {
     const char *name = global_decl_name(global_decl);
     if (!s || !name || iron_borrow_global_is_guarded(global_decl)) return false;
     const Iron_BorrowGlobal *set = write ? s->written_globals : s->read_globals;
     int count = write ? s->written_global_count : s->read_global_count;
-    for (int i = 0; i < count; i++)
-        if (strcmp(set[i].name, name) == 0) return false;
-    Iron_BorrowGlobal g = { name, global_decl, NULL };
+    for (int i = 0; i < count; i++) {
+        if (strcmp(set[i].name, name) != 0) continue;
+        if (!assigned || set[i].assigned) return false;
+        ((Iron_BorrowGlobal *)set)[i].assigned = true;
+        return true;
+    }
+    Iron_BorrowGlobal g = { name, global_decl, NULL, assigned };
     DeclShape shape;
     if (toucher && decl_shape(toucher, &shape) && shape.name) {
         char label[256];
@@ -990,7 +1018,7 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
         if (decl && iron_borrow_global_is_guarded(decl)) continue;
         Iron_BorrowGlobal g = { summary_string(h->arena, start, (size_t)(p - start)), decl,
-                                NULL };
+                                NULL, false };
         Iron_BorrowSummary *sum = h->summary;
         if (write) add_global(&sum->written_globals, &sum->written_global_count, g, h->arena);
         else add_global(&sum->read_globals, &sum->read_global_count, g, h->arena);

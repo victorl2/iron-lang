@@ -1273,8 +1273,15 @@ static void changed(Structural *c, const Iron_Node *at, const Place *place, bool
 
 /* ── The walk ────────────────────────────────────────────────────────────── */
 
-typedef struct { const Iron_Symbol *sym; bool found; const Iron_Node *at; } AssignedCtx;
+typedef struct {
+    const Iron_Symbol *sym;
+    bool found;
+    const Iron_Node *at;
+    const Iron_BorrowSummaries *summaries;
+} AssignedCtx;
 
+/* An assignment of the whole variable, or a call of a function whose
+ * summary says it may assign it (a global, through what it calls). */
 static bool assigned_visit(Iron_Visitor *v, Iron_Node *n) {
     AssignedCtx *x = (AssignedCtx *)v->ctx;
     if (n->kind == IRON_NODE_ASSIGN) {
@@ -1283,6 +1290,12 @@ static bool assigned_visit(Iron_Visitor *v, Iron_Node *n) {
             x->found = true;
             x->at = n;
         }
+    } else if ((n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) && x->summaries &&
+               iron_borrow_summary_assigns_global(
+                   iron_borrow_summary_of(x->summaries, iron_borrow_callee_of(x->summaries, n)),
+                   x->sym->decl_node)) {
+        x->found = true;
+        x->at = n;
     }
     return !x->found;
 }
@@ -1298,7 +1311,7 @@ static void global_receiver_replaced(Structural *c, const Iron_Node *call, const
     if (!d || d->kind != IRON_NODE_VAR_DECL || !((const Iron_VarDecl *)d)->is_global) return;
     const Iron_Type *t = reached(expr_type(receiver));
     if (!t || t->kind != IRON_TYPE_INTERFACE) return;
-    AssignedCtx x = { sym, false, NULL };
+    AssignedCtx x = { sym, false, NULL, c->summaries };
     Iron_Visitor v = { &x, assigned_visit, NULL };
     iron_ast_walk((Iron_Node *)((const Iron_LambdaExpr *)lambda)->body, &v);
     if (!x.found || hmgeti(c->reported, call) >= 0) return;
@@ -1309,7 +1322,10 @@ static void global_receiver_replaced(Structural *c, const Iron_Node *call, const
     snprintf(msg, sizeof(msg),
              "`%s` is assigned by a closure that `%s` runs, while that method is still running "
              "on the value `%s` held", name, who, name);
-    snprintf(label, sizeof(label), "`%s` is assigned here", name);
+    if (x.at->kind == IRON_NODE_ASSIGN)
+        snprintf(label, sizeof(label), "`%s` is assigned here", name);
+    else
+        snprintf(label, sizeof(label), "this call may assign `%s`", name);
     iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span,
                                   msg, NULL, x.at->span, label,
                                   "assign it after the call, or let the method return the new value");
@@ -1319,7 +1335,7 @@ static void global_receiver_replaced(Structural *c, const Iron_Node *call, const
  * from then on: such a hold is not started. */
 static bool root_is_stable(const Place *place, Iron_Node *within) {
     if (!place->root || !place->root_is_handle) return true;
-    AssignedCtx x = { place->root, false, NULL };
+    AssignedCtx x = { place->root, false, NULL, NULL };
     Iron_Visitor v = { &x, assigned_visit, NULL };
     iron_ast_walk(within, &v);
     return !x.found;
