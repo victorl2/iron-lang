@@ -881,9 +881,15 @@ the member:
   declares with other parameters, another result or a weaker tier. A
   default body in the constraint does not count: the interface type must
   declare that method itself;
-- the constraint `Hashable`: `Map` and `Set` hash and compare their keys
-  as one concrete type, so a key is never of interface type, `Hashable`
-  itself included.
+- the constraint `Hashable`: of the interface types only `Hashable` itself
+  satisfies it. A `Map` or `Set` key of type `Hashable` is hashed through
+  its `hash` and compared through its `equals`, and so is a `T: Hashable`
+  with `T = Hashable`. Any other interface type is `E0206`, even one that
+  declares `hash` and `equals`: its values convert to no `Hashable` value,
+  because whether every implementor of it declares `impl Hashable` depends
+  on the whole program. Two keys of different concrete types are never
+  equal, even when their hashes and fields match: `equals` is called only
+  on two keys of the same type, so it never sees a key of another type.
 
 Iron interfaces have no generic methods, do not extend other interfaces,
 and a type parameter takes at most one constraint, so there are no rules
@@ -2256,7 +2262,10 @@ the integer types, `Bool` and `String` satisfy it without declaring `impl`.
 An object used as a `Map` or `Set` key declares `impl Hashable` like any
 other implementor: one with `hash` and `equals` but no `impl` is `E0206`
 (section 2.8). `Map` and `Set` call its `hash` and pass the other key to
-its `equals` as a `Hashable` value, which `other is Key` narrows.
+its `equals` as a `Hashable` value, which `other is Key` narrows. A key
+of type `Hashable` holds keys of several implementors in one table
+(`Map[Hashable, Int]`, `Set[Hashable]`); the table compares two of them
+through `equals` only when they are of the same type (section 9.10).
 
 ### 5.6 Enums
 
@@ -6806,12 +6815,58 @@ a function returning `Set[Int]`, section 2.8), and both are library objects: the
 integer types, `Bool` and `String` do, and an object does when it declares
 `impl Hashable` with `pure func hash() -> Int` and `pure func
 equals(other: Hashable) -> Bool` (section 5.5); two keys are the same
-entry when their hashes agree and `equals` is true. The value type may be
+entry when their hashes agree and `equals` is true. The interface type
+`Hashable` itself is a key type too: `Map[Hashable, V]` and
+`Set[Hashable]` hold keys of different implementors, hashed and compared
+through the implementor's `hash` and `equals`. Keys of two different
+concrete types are never the same entry, whatever their hashes and
+`equals` say. No other interface type is a key type (`E0206`, section
+2.8). The value type may be
 anything that can be stored in a list, including lists, `shared` handles,
 closures and other maps; function, `shared` and pointer types are written as
 type arguments like any other (`Map[String, func(Int) -> Int]()`,
-`Map[Int, shared Node]()`). A function type, a `shared` handle or a pointer is
-not `Hashable`, so it cannot be a key or a set item.
+`Map[Int, shared Node]()`). A function type, a `shared` handle (`shared
+Hashable` included) or a pointer is not `Hashable`, so it cannot be a key
+or a set item.
+
+```iron
+object Pt impl Hashable {
+    val x: Int
+    pure func hash() -> Int {
+        return self.x
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Pt {
+            return self.x == other.x
+        }
+        return false
+    }
+}
+
+object Tag impl Hashable {
+    val name: String
+    pure func hash() -> Int {
+        return self.name.len()
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Tag {
+            return self.name == other.name
+        }
+        return false
+    }
+}
+
+func main() {
+    var seen = Set[Hashable]()
+    seen.add(Pt(2))
+    seen.add(Tag("ab"))
+    println("{seen.add(Pt(2))} {seen.len()}")
+}
+```
+
+```output
+false 2
+```
 
 | Method | Meaning |
 |---|---|

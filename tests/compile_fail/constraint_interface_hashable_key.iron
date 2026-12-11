@@ -1,5 +1,5 @@
--- An interface type is not a Map or Set key, even one with hash and equals
--- (#1197): the tables compare keys of one concrete type.
+-- An interface type other than `Hashable` is not a Map or Set key, even one
+-- with hash and equals (#1197, #1214): its values convert to no `Hashable`.
 interface Key {
     pure func hash() -> Int
     pure func equals(other: Hashable) -> Bool

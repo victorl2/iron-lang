@@ -1,0 +1,1 @@
+type 'Shape' does not satisfy constraint 'Hashable': an interface type other than `Hashable` is not a key type: 'Shape' converts to no `Hashable` value

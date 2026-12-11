@@ -38,7 +38,7 @@ STRS = ['', 'a', 'bc', 'xyz', 'q r', 'Z9']
 
 # shape names, as the coverage report shows them
 SHAPES = ('scalar', 'list', 'map', 'opt', 'tuple', 'object', 'dropobj', 'enum', 'iface',
-          'closure', 'shared', 'weak', 'sharedlist', 'generic')
+          'closure', 'shared', 'weak', 'sharedlist', 'generic', 'hkey')
 OPS = ('literal', 'destructure', 'match', 'dispatch', 'copy', 'move', 'drop', 'push',
        'return', 'capture', 'defer', 'assign')
 
@@ -257,7 +257,7 @@ class Gen:
         k = t[0]
         m = {'List': 'list', 'Map': 'map', 'Opt': 'opt', 'Tup': 'tuple', 'Enum': 'enum',
              'Iface': 'iface', 'Fn': 'closure', 'Shared': 'shared', 'Weak': 'weak',
-             'SList': 'sharedlist', 'Gb': 'generic', 'Mb': 'generic'}
+             'SList': 'sharedlist', 'Gb': 'generic', 'Mb': 'generic', 'HMap': 'hkey'}
         if k in BASE:
             out.add('scalar')
             return
@@ -1163,6 +1163,8 @@ class Gen:
                 code.append(f'println({self.show_fn(el)}({xs}[{i}]))')
                 out.append(self.show(el, items[i]))
             return Probe('push', [t], code, out, alts)
+        if self.chance(0.4):
+            return self.hkey_probe(el)
         t = ('Map', el)
         m = self.fresh('m')
         code = [f'var {m} = Map[String, {self.syn(el)}]()']
@@ -1177,6 +1179,84 @@ class Gen:
         out = [f'{len(ent)} true ' + self.show(t, ('M', list(ent.items())))]
         code.append(f'println({self.show_fn(el)}({m}.get("{key}")))')
         out.append(self.show(el, ent[key]))
+        return Probe('push', [t], code, out)
+
+    def hkey_probe(self, el):
+        """Map[Hashable, el] and Set[Hashable] keyed by two implementors whose
+        hashes collide (#1214): keys of different types are never equal."""
+        r = self.r
+        for name, ft, hsh, cmp in (('HkA', 'Int', 'self.v % 3', 'self.v == other.v'),
+                                   ('HkB', 'String', 'self.v.len() % 3', 'self.v == other.v')):
+            self.need('hkey ' + name,
+                      f'object {name} impl Hashable {{\n    val v: {ft}\n'
+                      f'    init(v: {ft}) {{\n        self.v = v\n        made += 1\n    }}\n'
+                      '    copy {\n        made += 1\n    }\n'
+                      '    drop {\n        dropped += 1\n    }\n'
+                      f'    pure func hash() -> Int {{\n        return {hsh}\n    }}\n'
+                      '    pure func equals(other: Hashable) -> Bool {\n'
+                      f'        if other is {name} {{\n            return {cmp}\n        }}\n'
+                      '        return false\n    }\n}')
+
+        def rand_key():
+            if self.chance(0.5):
+                return ('A', r.randrange(4))
+            return ('B', r.choice(['', 'a', 'bc', 'xyz']))
+
+        def kexpr(key):
+            return f'HkA({key[1]})' if key[0] == 'A' else f'HkB("{key[1]}")'
+
+        def khash(key):
+            return (key[1] if key[0] == 'A' else len(key[1])) % 3
+
+        def kname(key):
+            return kexpr(key).replace('"', "'")
+
+        t = ('HMap', el)
+        m = self.fresh('hm')
+        code = [f'var {m} = Map[Hashable, {self.syn(el)}]()']
+        out = []
+        ent = {}
+        for _ in range(r.randint(1, 5)):
+            key = rand_key()
+            nv = self.rand_val(el)
+            code.append(f'{m}.put({kexpr(key)}, {self.expr(el, nv, code)})')
+            ent[key] = nv
+        if self.chance(0.5):
+            key = rand_key()
+            code.append(f'println("{{{m}.remove({kexpr(key)})}}")')
+            out.append('true' if key in ent else 'false')
+            ent.pop(key, None)
+        probe = rand_key()
+        code.append(f'println("{{{m}.len()}} {{{m}.has({kexpr(probe)})}}")')
+        out.append(f'{len(ent)} ' + ('true' if probe in ent else 'false'))
+        for key in sorted(ent):
+            code.append(f'println("{kname(key)} " + {self.show_fn(el)}({m}.get({kexpr(key)})))')
+            out.append(f'{kname(key)} ' + self.show(el, ent[key]))
+        n, hs = self.fresh('n'), self.fresh('h')
+        code += [f'var {n} = 0', f'var {hs} = 0', f'for (k, v) in {m} {{',
+                 f'    {n} += 1', f'    {hs} += k.hash()', '}',
+                 f'println("{{{n}}} {{{hs}}}")']
+        out.append(f'{len(ent)} {sum(khash(k) for k in ent)}')
+        s = self.fresh('hs')
+        code.append(f'var {s} = Set[Hashable]()')
+        items = set()
+        adds = []
+        for _ in range(r.randint(1, 5)):
+            key = rand_key()
+            adds.append(f'{{{s}.add({kexpr(key)})}}')
+            out_add = 'false' if key in items else 'true'
+            items.add(key)
+            adds[-1] = (adds[-1], out_add)
+        code.append('println("' + ' '.join(a for a, _ in adds) + '")')
+        out.append(' '.join(o for _, o in adds))
+        key = rand_key()
+        code.append(f'println("{{{s}.remove({kexpr(key)})}} {{{s}.len()}}")')
+        out.append(('true' if key in items else 'false') + f' {len(items - {key})}')
+        items.discard(key)
+        n2 = self.fresh('n')
+        code += [f'var {n2} = 0', f'for k in {s} {{', f'    {n2} += k.hash() + 1', '}',
+                 f'println("{{{n2}}}")']
+        out.append(str(sum(khash(k) + 1 for k in items)))
         return Probe('push', [t], code, out)
 
     def p_return(self):

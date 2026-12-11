@@ -2350,12 +2350,23 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
             k == IRON_TYPE_BOOL   || k == IRON_TYPE_STRING) {
             return true;  /* built-in hashable primitive */
         }
-        /* Map and Set hash and compare their keys through the key type's
-         * own hash and equals, as one concrete type: a key of interface
-         * type, `Hashable` itself included, has none (#1197). */
+        /* A key of interface type is hashed and compared through the
+         * `Hashable` dispatchers (#1214), so only `Hashable` itself: the
+         * values of another interface convert to no `Hashable` value
+         * (conformance is nominal, and whether every implementor of it
+         * declares `impl Hashable` is a whole-program property). */
         if (k == IRON_TYPE_INTERFACE) {
-            snprintf(why, why_n, "an interface type is not a key type: Map and Set "
-                     "hash and compare keys of one concrete type");
+            if (concrete_type->interface.decl && concrete_type->interface.decl->name &&
+                strcmp(concrete_type->interface.decl->name, "Hashable") == 0)
+                return true;
+            snprintf(why, why_n, "an interface type other than `Hashable` is not a key "
+                     "type: '%s' converts to no `Hashable` value",
+                     iron_type_to_string(concrete_type, ctx->arena));
+            return false;
+        }
+        /* A `shared` handle is no `Hashable` value either. */
+        if (k == IRON_TYPE_RC) {
+            snprintf(why, why_n, "a `shared` type is not a key type");
             return false;
         }
         /* else fall through to the object satisfaction path */
@@ -2469,6 +2480,9 @@ static void check_generic_constraints(TypeCtx *ctx,
                          gp->constraint_name, oname ? oname : type_str,
                          oname ? oname : type_str, gp->constraint_name);
                 hint = help;
+            } else if (concrete && concrete->kind == IRON_TYPE_INTERFACE &&
+                       strcmp(gp->constraint_name, "Hashable") == 0) {
+                hint = "use `Hashable` as the key type, or a type that declares `impl Hashable`";
             }
             emit_error(ctx, IRON_ERR_GENERIC_CONSTRAINT, span, msg, hint);
         }

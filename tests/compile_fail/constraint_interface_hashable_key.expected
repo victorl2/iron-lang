@@ -1,1 +1,1 @@
-type 'Key' does not satisfy constraint 'Hashable': an interface type is not a key type
+type 'Key' does not satisfy constraint 'Hashable': an interface type other than `Hashable` is not a key type: 'Key' converts to no `Hashable` value

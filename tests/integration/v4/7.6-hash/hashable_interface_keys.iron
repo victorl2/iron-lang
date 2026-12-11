@@ -1,0 +1,83 @@
+-- section: 7.6-hash
+-- @req: STDLIB-03, STDLIB-04 (#1214)
+-- Keys of interface type `Hashable`: keys of two implementors in one Map
+-- and one Set, hashed and compared through the Hashable dispatchers. Keys
+-- of different concrete types are never equal, even with the same hash
+-- and an equals that would accept them.
+object Pt impl Hashable {
+    val x: Int
+    pure func hash() -> Int {
+        return self.x
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Pt {
+            return self.x == other.x
+        }
+        return false
+    }
+}
+
+object Tag impl Hashable {
+    val name: String
+    pure func hash() -> Int {
+        return self.name.len()
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Tag {
+            return self.name == other.name
+        }
+        return false
+    }
+}
+
+-- Accepts every other key: the table must never ask it about a Pt.
+object Loose impl Hashable {
+    val x: Int
+    pure func hash() -> Int {
+        return self.x
+    }
+    pure func equals(other: Hashable) -> Bool {
+        return true
+    }
+}
+
+func distinct[T: Hashable](xs: [T]) -> Int {
+    var s = Set[T]()
+    for x in xs {
+        s.add(x)
+    }
+    return s.len()
+}
+
+func main() {
+    var m = Map[Hashable, Int]()
+    m.put(Pt(2), 20)
+    m.put(Tag("ab"), 200)
+    m.put(Pt(3), 30)
+    m.put(Pt(2), 21)
+    println("{m.len()} {m.get(Pt(2))} {m.get(Tag("ab"))} {m.has(Pt(4))} {m.has(Tag("cd"))}")
+
+    -- Same hash (2) for Pt(2), Tag("ab") and Loose(2): three keys.
+    m.put(Loose(2), 2)
+    println("{m.len()} {m.get(Pt(2))} {m.get(Loose(2))}")
+
+    var total = 0
+    for (k, v) in m {
+        total = total + v + k.hash()
+    }
+    println("total {total}")
+
+    println("{m.remove(Pt(2))} {m.has(Pt(2))} {m.has(Loose(2))} {m.len()}")
+
+    var s = Set[Hashable]()
+    println("{s.add(Pt(1))} {s.add(Tag("a"))} {s.add(Pt(1))} {s.add(Tag("a"))} {s.add(Loose(1))} {s.len()}")
+    var hs = 0
+    for k in s {
+        hs = hs + k.hash()
+    }
+    println("set hashes {hs}")
+    println("{s.remove(Tag("a"))} {s.has(Tag("a"))} {s.has(Pt(1))} {s.len()}")
+
+    val xs: [Hashable] = [Pt(1), Tag("x"), Pt(1), Tag("x"), Tag("y")]
+    println("distinct {distinct(xs)}")
+}

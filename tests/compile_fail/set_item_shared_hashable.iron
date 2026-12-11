@@ -1,0 +1,16 @@
+-- A `shared` handle is not a Map or Set key, `shared Hashable` included
+-- (#1214): the tables hash and compare key values.
+object Node impl Hashable {
+    val id: Int
+    pure func hash() -> Int { return self.id }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Node {
+            return self.id == other.id
+        }
+        return false
+    }
+}
+func main() {
+    val s = Set[shared Hashable]()
+    println("{s.len()}")
+}
