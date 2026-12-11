@@ -1,1 +1,3 @@
 tests/integration/v4/regressions/ptr_cell_kept_in_list_pushed_in_if.iron | B1: a captured cell whose closure a local list keeps, grown under a condition (the list has no places; gap table, "A captured cell whose closure is kept in aggregate storage")
+tests/integration/v4/regressions/interface_replaced_by_own_method.iron | B3: an interface variable replaced by its own method (gap table; the must-fact was measured and not carried)
+tests/integration/v4/regressions/interface_replaced_by_own_method_callee.iron | B3: an interface variable replaced by its own method through a callee (gap table)

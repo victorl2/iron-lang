@@ -1,0 +1,20 @@
+-- @expect-panic: an interface value was replaced while one of its methods is running
+-- The method replaces the global interface variable it runs on. The
+-- borrow checker does not follow a method that replaces its own receiver
+-- (docs/dev/BORROW-CHECK.md, gap table): a known gap.
+interface Act {
+    func act(change: Bool)
+}
+object Small impl Act {
+    val n: Int
+    func act(change: Bool) {
+        if change {
+            active = Small(3)
+        }
+        println("{self.n}")
+    }
+}
+var active: Act = Small(1)
+func main() {
+    active.act(true)
+}
