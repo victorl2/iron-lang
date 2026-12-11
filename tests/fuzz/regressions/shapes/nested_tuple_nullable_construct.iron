@@ -1,0 +1,10 @@
+// #1295: `((` followed by a generic construction with a nullable type
+// argument is a nested tuple literal, not a tuple type.
+object Gb[T] {
+    val v: T
+}
+func main() {
+    val c = ((Gb[Int?](1), false), 2)
+    val d: ((Gb[Int?], Bool), Int) = ((Gb[Int?](1), false), 2)
+    println("ok")
+}

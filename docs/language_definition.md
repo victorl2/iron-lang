@@ -757,7 +757,9 @@ handle cannot be borrowed.
 ### 2.4 Tuples
 
 `(T1, T2, ...)` with at least two element types is a tuple type. A tuple
-value is written `(a, b)`. Tuples are used to return several values; they
+value is written `(a, b)`; its elements are any expressions, other tuple
+literals and generic constructions with written type arguments included
+(`((Box[Int?](1), false), 2)`). Tuples are used to return several values; they
 are taken apart with a destructuring `val` (section 4.2) and have no other
 operations (there is no positional access). A tuple owns its elements like
 an object its fields: a tuple binding releases them when it goes out of
