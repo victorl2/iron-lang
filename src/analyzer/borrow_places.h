@@ -97,11 +97,11 @@ typedef struct {
 
 typedef struct Iron_LocalPlaces Iron_LocalPlaces;
 
-/* Which aggregates the client follows, by the type of their parts (the
- * element type, a field type, the map's value type). An object local is
- * kept when any of its fields is wanted, and then has a place per field.
+/* Which aggregates the client follows, by the kind and type of their parts
+ * (the element type, a field type, the map's value type). An object local
+ * is kept when any of its fields is wanted, and then has a place per field.
  * NULL wants every type. */
-typedef bool (*Iron_PlaceWant)(const Iron_Type *part, void *ctx);
+typedef bool (*Iron_PlaceWant)(Iron_PlaceKind kind, const Iron_Type *part, void *ctx);
 
 /* The places of the locals declared under `root`, which is the root a
  * flow runs on. Locals declared inside a closure nested in `root` are not

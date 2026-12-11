@@ -192,7 +192,7 @@ static void candidate(Scan *s, const Iron_Node *d, const Iron_Program *program,
         if (init->kind != IRON_NODE_ARRAY_LIT || ((const Iron_ArrayLit *)init)->size) return;
         const Iron_ArrayLit *lit = (const Iron_ArrayLit *)init;
         if (!type->array.elem || lit->element_count > IRON_PLACE_LIMIT) return;
-        if (want && !want(type->array.elem, ctx)) return;
+        if (want && !want(IRON_PLACE_ELEMENT, type->array.elem, ctx)) return;
         o.kind = OWNER_LIST;
         o.part = type->array.elem;
         for (int i = 0; i < lit->element_count; i++) arrput(o.stores, lit->elements[i]);
@@ -201,7 +201,7 @@ static void candidate(Scan *s, const Iron_Node *d, const Iron_Program *program,
         if (!type->object.elem || type->object.elem->kind != IRON_TYPE_INT || !type->object.elem2 ||
             !empty_map(init))
             return;
-        if (want && !want(type->object.elem2, ctx)) return;
+        if (want && !want(IRON_PLACE_ENTRY, type->object.elem2, ctx)) return;
         o.kind = OWNER_MAP;
         o.part = type->object.elem2;
     } else if (type->kind == IRON_TYPE_OBJECT && type->object.decl && type->object.decl->name &&
@@ -217,7 +217,7 @@ static void candidate(Scan *s, const Iron_Node *d, const Iron_Program *program,
             if (!fn || fn->kind != IRON_NODE_FIELD) return;
             const Iron_Field *fd = (const Iron_Field *)fn;
             if (!fd->name || !fd->resolved_type) return;
-            if (!want || want(fd->resolved_type, ctx)) wanted = true;
+            if (!want || want(IRON_PLACE_FIELD, fd->resolved_type, ctx)) wanted = true;
         }
         if (!wanted || has_blocks(program, od->name)) return;
         o.kind = OWNER_OBJECT;
@@ -516,7 +516,9 @@ static void object_use(Scan *s, Owner *o, const Iron_Node *id) {
 
 static bool visit(Iron_Visitor *v, Iron_Node *n) {
     Scan *s = v->ctx;
-    ptrdiff_t at = hmgeti(s->owners, (const Iron_Node *)n);
+    /* An owner is a `val` or `var` declaration. */
+    ptrdiff_t at = n->kind == IRON_NODE_VAL_DECL || n->kind == IRON_NODE_VAR_DECL
+                       ? hmgeti(s->owners, (const Iron_Node *)n) : -1;
     if (at >= 0) {
         Owner *o = &s->owners[at];
         o->seen = true;
@@ -652,7 +654,8 @@ Iron_LocalPlaces *iron_local_places(Iron_Node *root, const Iron_FlowBindings *bi
     hmfree(s.owners);
     arrfree(s.accesses);
     arrfree(s.parents);
-    return p;
+    /* Nothing followed: the rule keeps no state for it. */
+    return arrlen(p->places) ? p : NULL;
 }
 
 /* A generic body is checked once per instance on the same tree: the types

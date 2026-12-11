@@ -3152,13 +3152,71 @@ static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *
 static bool type_has_drop(Loans *c, const Iron_Type *t, int depth);
 static int *minus_ones(Iron_Arena *arena, int count);
 
-static bool place_wanted(const Iron_Type *t, void *ctx) {
+/* The parts B1 keeps state for: an element that holds a pointer or a
+ * handle, a field that holds a handle, an entry whose value has a `drop`
+ * and can borrow (plan_place_rows). */
+static bool place_wanted(Iron_PlaceKind kind, const Iron_Type *t, void *ctx) {
     Loans *c = ctx;
     t = strip(t);
     if (!t) return false;
-    if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_PTR) return true;
-    if (t->kind == IRON_TYPE_OBJECT && can_carry(t, 0) && !rc_aggregate(t, 0)) return true;
-    return type_has_drop(c, t, 0);
+    if (t->kind == IRON_TYPE_RC) return kind != IRON_PLACE_ENTRY;
+    switch (kind) {
+        case IRON_PLACE_ELEMENT:
+            return t->kind == IRON_TYPE_PTR ||
+                   (t->kind == IRON_TYPE_OBJECT && can_carry(t, 0) && !rc_aggregate(t, 0));
+        case IRON_PLACE_FIELD:   return false;
+        case IRON_PLACE_ENTRY:   return can_carry(t, 0) && type_has_drop(c, t, 0);
+    }
+    return false;
+}
+
+/* Does a value of this type hold a `shared` handle in place (not behind a
+ * pointer)? */
+static bool holds_rc_in_place(const Iron_Type *t, int depth) {
+    t = strip(t);
+    if (!t || depth > 6) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_RC:
+            return true;
+        case IRON_TYPE_ARRAY:
+            return holds_rc_in_place(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (holds_rc_in_place(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT:
+            if (!t->object.decl || t->object.elem || t->object.elem2) return false;
+            for (int i = 0; i < t->object.decl->field_count; i++) {
+                const Iron_Field *fd = (const Iron_Field *)t->object.decl->fields[i];
+                if (fd && fd->kind == IRON_NODE_FIELD && holds_rc_in_place(fd->resolved_type, depth + 1))
+                    return true;
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
+/* Could a place row of this function ever hold anything? Element rows and
+ * holders keep the columns of `shared` objects, which only local handles
+ * and objects holding one supply; entry rows need a map of `drop` values.
+ * Without either, the places are not looked for. */
+static bool places_matter(Loans *c) {
+    for (int i = 0; i < c->n; i++) {
+        const Iron_Node *d = iron_flow_binding_at(c->table, i).decl;
+        const Iron_Type *t = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->declared_type
+                           : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->declared_type
+                           : d->kind == IRON_NODE_PARAM    ? ((const Iron_Param *)d)->resolved_type
+                                                           : NULL;
+        t = strip(t);
+        if (!t) continue;
+        if (holds_rc_in_place(t, 0)) return true;
+        if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+            strcmp(t->object.decl->name, "Map") == 0 && t->object.elem2 &&
+            can_carry(t->object.elem2, 0) && type_has_drop(c, t->object.elem2, 0))
+            return true;
+    }
+    return false;
 }
 
 static void plan_place_rows(Loans *c) {
@@ -3170,7 +3228,7 @@ static void plan_place_rows(Loans *c) {
         const Iron_Place *p = iron_place_at(c->agg_places, i);
         const Iron_Type *t = strip(p->type);
         bool row = p->kind == IRON_PLACE_ENTRY
-                       ? type_has_drop(c, t, 0)
+                       ? can_carry(t, 0) && type_has_drop(c, t, 0)
                        : p->kind == IRON_PLACE_ELEMENT && t && t->kind != IRON_TYPE_RC &&
                              can_carry(t, 0) && !rc_aggregate(t, 0);
         if (!row) continue;
@@ -4242,7 +4300,8 @@ static bool confined(Loans *c, const Iron_Node *closure, int depth) {
 
 /* ── Lambdas kept in a local list or object ──────────────────────────────── */
 
-static bool func_part(const Iron_Type *t, void *ctx) {
+static bool func_part(Iron_PlaceKind kind, const Iron_Type *t, void *ctx) {
+    (void)kind;
     (void)ctx;
     return t && t->kind == IRON_TYPE_FUNC;
 }
@@ -5355,7 +5414,7 @@ static void loans_run(Loans *c) {
     c->frow_base = c->rows;
     if (!c->infer) {
         plan_field_rows(c);
-        if (!c->fn || !iron_places_generic(c->fn->decl))
+        if ((!c->fn || !iron_places_generic(c->fn->decl)) && places_matter(c))
             c->agg_places = iron_local_places(root, c->table, c->program, c->summaries, place_wanted,
                                           c, arena);
         plan_place_rows(c);

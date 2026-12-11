@@ -217,7 +217,8 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                        (parent && hmget(rc->release_args, parent) == n);
         if (takes_weak(parent, n)) s->has_weak = true;
         int use = 0;
-        bool held = !s->task && hmgeti(rc->row, (const Iron_Node *)n) < 0 && holder_store(s, n);
+        bool held = !s->task && s->places && holder_store(s, n) &&
+                    hmgeti(rc->row, (const Iron_Node *)n) < 0;
         if (held) {
             /* A copy into a place that keeps it to itself until the
              * aggregate goes out of scope, as a copy into a local would. */
