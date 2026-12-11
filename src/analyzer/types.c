@@ -393,7 +393,7 @@ Iron_Type *iron_type_make_tuple(Iron_Arena *a, Iron_Type **elem_types, int count
 
 /* ── Structural equality ─────────────────────────────────────────────────── */
 
-bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
+static bool type_equals(const Iron_Type *a, const Iron_Type *b, bool promises) {
     if (a == b) return true;          /* pointer equality covers all interned primitives */
     if (!a || !b) return false;
     if (a->kind != b->kind) return false;
@@ -413,17 +413,17 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
             return true; /* same kind == same primitive */
 
         case IRON_TYPE_NULLABLE:
-            return iron_type_equals(a->nullable.inner, b->nullable.inner);
+            return type_equals(a->nullable.inner, b->nullable.inner, promises);
 
         case IRON_TYPE_RC:
-            return iron_type_equals(a->rc.inner, b->rc.inner);
+            return type_equals(a->rc.inner, b->rc.inner, promises);
 
         /* Phase 27 POL-08 (Plan 27-02): weak rc T equality is structural on
          * the inner type — mirrors the rc arm.  weak rc T and rc T are NEVER
          * equal (distinct enum tags); the caller must explicitly upgrade()
          * or downgrade() to move between the two regimes. */
         case IRON_TYPE_WEAK_RC:
-            return iron_type_equals(a->weak_rc.inner, b->weak_rc.inner);
+            return type_equals(a->weak_rc.inner, b->weak_rc.inner, promises);
 
         /* Phase 20 PTR-01 + Phase 25 PTR-02: structural equality on
          * (pointee, is_var, is_unchecked). RESEARCH Pitfall 2: is_unchecked
@@ -431,28 +431,28 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
          * this, regime isolation in types_assignable would be silently broken. */
         case IRON_TYPE_PTR:
             return a->ptr.is_unchecked == b->ptr.is_unchecked &&
-                   iron_type_equals(a->ptr.pointee, b->ptr.pointee);
+                   type_equals(a->ptr.pointee, b->ptr.pointee, promises);
 
         case IRON_TYPE_SIMD:
             return a->simd.lanes == b->simd.lanes && a->simd.mask == b->simd.mask &&
-                   iron_type_equals(a->simd.elem, b->simd.elem);
+                   type_equals(a->simd.elem, b->simd.elem, promises);
         case IRON_TYPE_VIEW:
             return a->view.is_mut == b->view.is_mut &&
-                   iron_type_equals(a->view.elem, b->view.elem);
+                   type_equals(a->view.elem, b->view.elem, promises);
 
         case IRON_TYPE_ARRAY:
             /* Phase 23 VEC: [T; <=N] and [T; N] are DISJOINT types — is_bounded must match. */
             return a->array.size == b->array.size &&
                    a->array.storage_align == b->array.storage_align &&
                    a->array.is_bounded == b->array.is_bounded &&
-                   iron_type_equals(a->array.elem, b->array.elem);
+                   type_equals(a->array.elem, b->array.elem, promises);
 
         case IRON_TYPE_FUNC: {
-            if (a->func.is_threadsafe != b->func.is_threadsafe) return false;
+            if (promises && a->func.is_threadsafe != b->func.is_threadsafe) return false;
             if (a->func.param_count != b->func.param_count) return false;
-            if (!iron_type_equals(a->func.return_type, b->func.return_type)) return false;
+            if (!type_equals(a->func.return_type, b->func.return_type, promises)) return false;
             for (int i = 0; i < a->func.param_count; i++) {
-                if (!iron_type_equals(a->func.param_types[i], b->func.param_types[i]))
+                if (!type_equals(a->func.param_types[i], b->func.param_types[i], promises))
                     return false;
             }
             return true;
@@ -464,9 +464,9 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
              * type; a side without them (an elem-less constructor result
              * waiting for the binding's annotation) matches any. */
             if (a->object.elem && b->object.elem &&
-                !iron_type_equals(a->object.elem, b->object.elem)) return false;
+                !type_equals(a->object.elem, b->object.elem, promises)) return false;
             if (a->object.elem2 && b->object.elem2 &&
-                !iron_type_equals(a->object.elem2, b->object.elem2)) return false;
+                !type_equals(a->object.elem2, b->object.elem2, promises)) return false;
             return true;
 
         case IRON_TYPE_INTERFACE:
@@ -476,7 +476,7 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
             if (a->enu.decl != b->enu.decl) return false;
             if (a->enu.type_arg_count != b->enu.type_arg_count) return false;
             for (int i = 0; i < a->enu.type_arg_count; i++) {
-                if (!iron_type_equals(a->enu.type_args[i], b->enu.type_args[i]))
+                if (!type_equals(a->enu.type_args[i], b->enu.type_args[i], promises))
                     return false;
             }
             return true;
@@ -484,14 +484,14 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
         case IRON_TYPE_GENERIC_PARAM: {
             if (!a->generic_param.name || !b->generic_param.name) return false;
             return strcmp(a->generic_param.name, b->generic_param.name) == 0 &&
-                   iron_type_equals(a->generic_param.constraint, b->generic_param.constraint);
+                   type_equals(a->generic_param.constraint, b->generic_param.constraint, promises);
         }
 
         case IRON_TYPE_TUPLE: {
             if (a->tuple.elem_count != b->tuple.elem_count) return false;
             for (int i = 0; i < a->tuple.elem_count; i++) {
-                if (!iron_type_equals(a->tuple.elem_types[i],
-                                      b->tuple.elem_types[i])) {
+                if (!type_equals(a->tuple.elem_types[i],
+                                      b->tuple.elem_types[i], promises)) {
                     return false;
                 }
             }
@@ -499,6 +499,14 @@ bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
         }
     }
     return false;
+}
+
+bool iron_type_equals(const Iron_Type *a, const Iron_Type *b) {
+    return type_equals(a, b, true);
+}
+
+bool iron_type_same_value(const Iron_Type *a, const Iron_Type *b) {
+    return type_equals(a, b, false);
 }
 
 /* ── Type to string ──────────────────────────────────────────────────────── */

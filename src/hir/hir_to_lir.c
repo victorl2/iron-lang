@@ -6697,7 +6697,7 @@ static void ssa_rename_recursive(
                      * (`Iron_Shape_from_Sq(<Iron_Shape>)`). */
                     if (fn->value_table[def] != NULL &&
                         (!instr->type || !fn->value_table[def]->type ||
-                         iron_type_equals(instr->type, fn->value_table[def]->type))) {
+                         iron_type_same_value(instr->type, fn->value_table[def]->type))) {
                         fn->value_table[instr->id] = fn->value_table[def];
                     }
                 }

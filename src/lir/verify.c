@@ -266,7 +266,7 @@ static void verify_func(const IronLIR_Func *fn, const IronLIR_Module *module,
                         fn->value_table[ret_id] != NULL) {
                         const IronLIR_Instr *ret_val_instr = fn->value_table[ret_id];
                         if (ret_val_instr->type != NULL &&
-                            !iron_type_equals(ret_val_instr->type, fn->return_type) &&
+                            !iron_type_same_value(ret_val_instr->type, fn->return_type) &&
                             /* Allow concrete object → interface return (static dispatch) */
                             !(fn->return_type->kind == IRON_TYPE_INTERFACE &&
                               ret_val_instr->type->kind == IRON_TYPE_OBJECT)) {
@@ -301,7 +301,7 @@ static void verify_func(const IronLIR_Func *fn, const IronLIR_Module *module,
 
                 const IronLIR_Instr *incoming = fn->value_table[val_id];
                 if (incoming->type != NULL &&
-                    !iron_type_equals(incoming->type, instr->type)) {
+                    !iron_type_same_value(incoming->type, instr->type)) {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "PHI node type mismatch in function '%s', block '%s': "
@@ -353,7 +353,7 @@ static void verify_func(const IronLIR_Func *fn, const IronLIR_Module *module,
                 Iron_Type *param_type = callee->params[ai].type;
 
                 if (arg_instr->type != NULL && param_type != NULL &&
-                    !iron_type_equals(arg_instr->type, param_type)) {
+                    !iron_type_same_value(arg_instr->type, param_type)) {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
                              "call argument type mismatch in function '%s': "
