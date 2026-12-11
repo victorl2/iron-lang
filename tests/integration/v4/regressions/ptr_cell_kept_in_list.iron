@@ -1,0 +1,16 @@
+-- @expect-panic: stale pointer dereference
+-- A pointer to a captured var is stale once the list that keeps its
+-- closure is gone.
+object P { val hp: Int }
+func ptr(p: *P) -> *P { return p }
+func main() {
+    var q: ?*P = null
+    {
+        var x = P(7)
+        val fs = [func() { x = P(8) }]
+        q = ptr(x)
+        fs[0]()
+    }
+    val p = q
+    if p != null { println("{p.hp}") }
+}

@@ -1,0 +1,20 @@
+-- @expect-panic: stale pointer dereference
+-- The closure that shares the captured var's cell is appended under a
+-- condition: the list is not followed part by part (borrow_places.h), so
+-- the cell is not known to end with it. A known gap of B1.
+object P { val hp: Int }
+func ptr(p: *P) -> *P { return p }
+func main() {
+    var q: ?*P = null
+    {
+        var x = P(7)
+        var fs: [func() -> Void] = []
+        if x.hp > 0 {
+            fs.push(func() { x = P(8) })
+        }
+        q = ptr(x)
+        fs[0]()
+    }
+    val p = q
+    if p != null { println("{p.hp}") }
+}

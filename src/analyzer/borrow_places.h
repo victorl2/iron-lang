@@ -13,7 +13,8 @@
  *     to one;
  *   - an object built in place by a positional construction of a type
  *     without `init`, `copy` or `drop` blocks:
- *     field f holds the argument given for it, and is never assigned;
+ *     field f holds the argument given for it, and is never assigned; a
+ *     field of function type may be called as `o.f(x)`;
  *   - a map `Map[Int, V]()`, starting empty, changed by `put`, `remove`
  *     and `clear` statements of its declaration block or of plain nested
  *     blocks, each keyed by a literal (or a `val` chain to one), or every
@@ -64,7 +65,8 @@ typedef enum {
      * a pointer or a `shared` handle, and the access is the object of a
      * field selection or, for a pointer, of a method call. */
     IRON_PLACE_THROUGH,
-    /* An access called as a function: `fs[0](x)`. */
+    /* An access called as a function: `fs[0](x)`, or a field of function
+     * type called through the object, `o.f(x)` (the access is the call). */
     IRON_PLACE_CALL,
     /* An access whose value (or a part of it held in place) is read and
      * copied: an initializer, an operand, an argument by value, a result. */

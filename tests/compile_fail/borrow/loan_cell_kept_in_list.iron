@@ -1,0 +1,20 @@
+-- A captured `var` whose closure is kept in a local list lives in a cell
+-- that ends with the list: a pointer to it read after that block is stale.
+object P { val hp: Int }
+func ptr(p: *P) -> *P { return p }
+//iron:borrow
+func main() {
+    var q: ?*P = null
+    {
+        var fs: [func() -> Void] = []
+        {
+            var x = P(7)
+            fs.push(func() { x = P(8) })
+            q = ptr(x)
+        }
+        fs[0]()
+        println("{fs.len()}")
+    }
+    val p = q
+    if p != null { println("{p.hp}") }
+}
