@@ -1680,7 +1680,11 @@ confirmed it) under `witness/` for a single file (`run_tests.sh` skips
 (`test_borrow_witness`) checks every trap of `tests/compile_fail/borrow`,
 records the confirmed ones in `tests/integration/borrow_witness/
 confirmed.txt` (none may be lost), runs the stored runnable witnesses, and
-checks that `--emit-witness=DIR` stores all three files.
+checks that `--emit-witness=DIR` stores all three files. A lost trap prints
+each error's reason and exit code; one whose build or run was killed at its
+time limit (`timed_out`, `run()` returns `RUN_TIMED_OUT`) is checked again
+alone, and if it times out again the gate fails with "could not run" and
+exit status 2 instead of "no longer confirmed" (exit 1).
 `tests/integration/borrow_witness_runs.py` (`test_borrow_witness_runs`,
 Windows included) checks a package whose errors are confirmed from `main`,
 a test and a harness, a single file with a harness and a "not reachable"

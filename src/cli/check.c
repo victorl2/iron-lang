@@ -449,9 +449,12 @@ static void witness_reason(const WitnessOf *of, char *buf, size_t size) {
     else if (run->stopped)
         snprintf(buf, size, "the run from %s stopped at a check of another rule or function",
                  of->via);
+    else if (run->timed_out)
+        snprintf(buf, size, "the run from %s was killed at its time limit before it stopped "
+                            "at a run-time check", of->via);
     else if (run->exit_code < 0)
         snprintf(buf, size, "the run from %s did not stop at a run-time check (%s)", of->via,
-                 run->output[0] ? run->output : "it ran out of time");
+                 run->output[0] ? run->output : "it could not start");
     else if (run->exit_code == 0)
         snprintf(buf, size, "the run from %s did not stop at a run-time check", of->via);
     else
@@ -494,6 +497,10 @@ static void witness_json(FILE *out, const Witness *w, int i, const Iron_Diagnost
         else fputs("null", out);
         fputs(", \"note\": ", out);
         iron_json_string(out, witness_conservative(d, b));
+        /* A build or run killed at its time limit says nothing about the
+         * rejection: a loaded machine, not a program that does not fail. */
+        if (run) fprintf(out, ", \"exit_code\": %d, \"timed_out\": %s", run->exit_code,
+                         run->timed_out ? "true" : "false");
         /* What stopped the run instead, when something did. */
         if (run && run->stopped) {
             fputs(", \"stopped\": {\"panic\": ", out);

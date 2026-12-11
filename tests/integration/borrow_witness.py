@@ -9,13 +9,20 @@
    the rejection may be conservative. A run confirms one error at most.
    The share of traps with a confirmed witness is printed; it may not fall
    below the count recorded in tests/integration/borrow_witness/confirmed.txt
-   (`--update` rewrites it).
+   (`--update` rewrites it). A lost trap prints each error's reason and
+   exit code. One whose witness build or run was killed at its time limit
+   (`timed_out`: a loaded machine, not an answer) is checked again alone;
+   if it times out again it is reported as "could not run", not as "no
+   longer confirmed".
 2. Every runnable witness in tests/compile_fail/borrow/witness/ still stops
    with the message of its `@expect-panic:` marker, and its trap exists.
 3. `--emit-witness=DIR` stores a confirmed trap, its .expected and the
    runnable sibling, and the stored sibling stops as its marker says.
 
 Usage: borrow_witness.py <ironc> <tests dir> [--update]
+
+Exit status: 0 when it passes, 1 on a failure, 2 when the only failures
+are traps that could not run in time.
 """
 import concurrent.futures
 import json
@@ -55,49 +62,68 @@ def main():
     traps = sorted(os.path.join(traps_dir, n) for n in os.listdir(traps_dir) if n.endswith(".iron"))
     bad = []
 
-    # 1. every trap
+    # 1. every trap: (path, confirmed or None, failure, why the others are not)
     def one(path):
         out = check(ironc, path)
         errors = [d for d in out["diagnostics"] if d.get("rule") and d["severity"] == "error"]
         confirmed = []
+        why = [(d["code"], d["span"]["line"], d["witness"]) for d in errors
+               if d.get("witness") and d["witness"].get("status") == "none"]
         for d in errors:
             w = d.get("witness")
             if not w or w["status"] not in ("confirmed", "none"):
-                return path, None, f"{path}: no witness on {d['code']}"
+                return path, None, f"{path}: no witness on {d['code']}", why
             if w["status"] == "confirmed":
                 if not w["panic"].startswith("iron: ") or d["rule"] not in w["rule"].split("/"):
-                    return path, None, f"{path}: a confirmed witness that does not match: {w}"
+                    return path, None, f"{path}: a confirmed witness that does not match: {w}", why
                 confirmed.append(w.get("via"))
             elif "conservative" not in w["note"] or "noborrow" not in w["note"]:
-                return path, None, f"{path}: no conservative note: {w}"
+                return path, None, f"{path}: no conservative note: {w}", why
         if len(confirmed) != len(set(confirmed)):
-            return path, None, f"{path}: one run confirmed more than one error: {confirmed}"
-        return path, bool(errors) and bool(confirmed), None
+            return path, None, f"{path}: one run confirmed more than one error: {confirmed}", why
+        return path, bool(errors) and bool(confirmed), None, why
+
+    def timed_out(why):
+        return any(w.get("timed_out") for _, _, w in why)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         results = list(pool.map(one, traps))
-    rule_traps = 0
+    record = os.path.join(tests, "integration", "borrow_witness", "confirmed.txt")
+    want = []
+    if not update:
+        with open(record) as f:
+            want = [l.strip() for l in f if l.strip()]
+    # A recorded trap that is not confirmed because a build or run hit its
+    # time limit is checked again, alone: the parallel runs load the machine.
+    for i, (path, ok, err, why) in enumerate(results):
+        if not err and not ok and os.path.basename(path) in want and timed_out(why):
+            print(f"{os.path.basename(path)}: a witness timed out; checking it again alone")
+            results[i] = one(path)
     confirmed = []
-    for path, ok, err in results:
+    why_of = {}
+    for path, ok, err, why in results:
         if err:
             bad.append(err)
-        elif ok is not None:
-            rule_traps += 1
-            if ok:
-                confirmed.append(os.path.basename(path))
+        elif ok:
+            confirmed.append(os.path.basename(path))
+        why_of[os.path.basename(path)] = why
     print(f"traps: {len(traps)}, with a confirmed witness: {len(confirmed)} "
           f"({100 * len(confirmed) // max(1, len(traps))}%)")
-    record = os.path.join(tests, "integration", "borrow_witness", "confirmed.txt")
+    could_not_run = []
     if update:
         os.makedirs(os.path.dirname(record), exist_ok=True)
         with open(record, "w") as f:
             f.write("".join(n + "\n" for n in confirmed))
     else:
-        with open(record) as f:
-            want = [l.strip() for l in f if l.strip()]
         lost = sorted(set(want) - set(confirmed))
-        if lost:
-            bad.append("no longer confirmed: " + ", ".join(lost))
+        for name in lost:
+            for code, line, w in why_of.get(name, []):
+                print(f"  {name}: {code} at line {line}: exit {w.get('exit_code')}, "
+                      f"timed out: {bool(w.get('timed_out'))}: {w.get('reason')}")
+        could_not_run = [n for n in lost if timed_out(why_of.get(n, []))]
+        really_lost = [n for n in lost if n not in could_not_run]
+        if really_lost:
+            bad.append("no longer confirmed: " + ", ".join(really_lost))
 
     # 2. the stored runnable witnesses
     wdir = os.path.join(traps_dir, "witness")
@@ -131,8 +157,14 @@ def main():
 
     for b in bad:
         print("FAIL:", b)
+    if could_not_run:
+        print("FAIL: could not run: a witness build or run was killed at its time limit, "
+              "twice (a loaded machine; this says nothing about the borrow check): " +
+              ", ".join(could_not_run))
     if bad:
         sys.exit(1)
+    if could_not_run:
+        sys.exit(2)
     print("borrow_witness OK")
 
 

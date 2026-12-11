@@ -38,9 +38,23 @@ extern char **environ;
 #define PATH_MAX 4096
 #endif
 
-/* How long the build and each run may take. */
-#define WITNESS_BUILD_SECONDS 120
-#define WITNESS_RUN_SECONDS   20
+/* How long the build and each run may take. IRON_WITNESS_BUILD_SECONDS
+ * and IRON_WITNESS_RUN_SECONDS change them (a slow machine; a test of the
+ * time limit). */
+#define WITNESS_BUILD_SECONDS limit("IRON_WITNESS_BUILD_SECONDS", 120)
+#define WITNESS_RUN_SECONDS   limit("IRON_WITNESS_RUN_SECONDS", 20)
+
+static int limit(const char *name, int seconds) {
+    const char *v = getenv(name);
+    if (!v || !*v) return seconds;
+    char *end = NULL;
+    long n = strtol(v, &end, 10);
+    if (*end || n < 0 || n > 86400) return seconds;
+    return (int)n;
+}
+
+/* What run() returns for a command killed at its time limit. */
+#define RUN_TIMED_OUT (-2)
 
 /* ── Text ────────────────────────────────────────────────────────────────── */
 
@@ -500,8 +514,8 @@ static void quote_arg(Buf *b, const char *a) {
 /* Run argv with stdout and stderr to `log`, stdin from the null device,
  * without IRON_PANIC_FORMAT in its environment and with `env` (NAME=value,
  * or NULL) added; kill it after `seconds`. Returns its exit code (128 plus
- * the signal for one a signal ended), or -1 when it could not run or was
- * killed. */
+ * the signal for one a signal ended), -1 when it could not run, or
+ * RUN_TIMED_OUT when it was killed at the time limit. */
 static int run(char *const argv[], const char *log, const char *env, int seconds) {
 #ifdef _WIN32
     Buf cmd = { 0 };
@@ -570,6 +584,7 @@ static int run(char *const argv[], const char *log, const char *env, int seconds
     } else {
         TerminateProcess(pi.hProcess, 1);
         WaitForSingleObject(pi.hProcess, 5000);
+        code = RUN_TIMED_OUT;
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
@@ -614,7 +629,7 @@ static int run(char *const argv[], const char *log, const char *env, int seconds
     }
     kill(pid, SIGKILL);
     waitpid(pid, NULL, 0);
-    return -1;
+    return RUN_TIMED_OUT;
 #endif
 }
 
@@ -637,7 +652,9 @@ static bool json_field(const char *line, const char *key, char *out, size_t size
 /* The index `--iron-list` gives the test named `name`, or -1. */
 static int test_index(const char *bin, const char *log, const char *name) {
     char *argv[] = { (char *)bin, "--iron-list", NULL };
-    if (run(argv, log, NULL, WITNESS_RUN_SECONDS) != 0) return -1;
+    int st = run(argv, log, NULL, WITNESS_RUN_SECONDS);
+    if (st == RUN_TIMED_OUT) return RUN_TIMED_OUT;
+    if (st != 0) return -1;
     char *list = slurp(log);
     int found = -1, i = 0;
     for (char *line = list; line && *line && found < 0; i++) {
@@ -694,7 +711,14 @@ void iron_witness_run(const IronWitnessProgram *prog, IronWitnessRun *out) {
         build[n++] = "-o";
         build[n++] = bin;
         build[n] = NULL;
-        if (run(build, log, NULL, WITNESS_BUILD_SECONDS) != 0) {
+        int st = run(build, log, NULL, WITNESS_BUILD_SECONDS);
+        if (st == RUN_TIMED_OUT) {
+            out->timed_out = true;
+            snprintf(out->why_not, sizeof(out->why_not),
+                     "the build was killed at its time limit (%d s)", WITNESS_BUILD_SECONDS);
+            goto done;
+        }
+        if (st != 0) {
             snprintf(out->why_not, sizeof(out->why_not), "%s",
                      prog->harness ? "the harness that calls the function does not build"
                      : prog->test  ? "the test build does not build"
@@ -707,6 +731,13 @@ void iron_witness_run(const IronWitnessProgram *prog, IronWitnessRun *out) {
         char *runv[4] = { bin, NULL, NULL, NULL };
         if (prog->test) {
             int i = test_index(bin, log, prog->test);
+            if (i == RUN_TIMED_OUT) {
+                out->timed_out = true;
+                snprintf(out->why_not, sizeof(out->why_not),
+                         "listing the tests was killed at its time limit (%d s)",
+                         WITNESS_RUN_SECONDS);
+                goto done;
+            }
             if (i < 0) {
                 snprintf(out->why_not, sizeof(out->why_not), "the test is not in the test build");
                 goto done;
@@ -718,6 +749,10 @@ void iron_witness_run(const IronWitnessProgram *prog, IronWitnessRun *out) {
         out->attempted = true;
         /* Once in JSON, for the audit's function and rule ... */
         int st = run(runv, log, "IRON_PANIC_FORMAT=json", WITNESS_RUN_SECONDS);
+        if (st == RUN_TIMED_OUT) {
+            out->timed_out = true;
+            st = -1;
+        }
         out->exit_code = st;
         char *json = slurp(log);
         const char *audit = json ? strstr(json, "{\"borrow_audit\":") : NULL;
@@ -732,7 +767,7 @@ void iron_witness_run(const IronWitnessProgram *prog, IronWitnessRun *out) {
             json_field(audit, "function", out->function, sizeof(out->function)) &&
             json_field(audit, "rule", out->rule, sizeof(out->rule))) {
             /* ... and once as text, for the message a fixture expects. */
-            run(runv, log, NULL, WITNESS_RUN_SECONDS);
+            if (run(runv, log, NULL, WITNESS_RUN_SECONDS) == RUN_TIMED_OUT) out->timed_out = true;
             char *textlog = slurp(log);
             const char *line = textlog ? strstr(textlog, "iron: ") : NULL;
             if (line) {

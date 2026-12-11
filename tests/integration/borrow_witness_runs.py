@@ -10,6 +10,9 @@
    the reason "not reachable".
 3. `--emit-witness=DIR` stores a harness run: the runnable sibling calls
    the function and stops as its marker says.
+4. A build or a run killed at its time limit (IRON_WITNESS_BUILD_SECONDS,
+   IRON_WITNESS_RUN_SECONDS set to 0) is no witness, says so in the reason
+   and has `timed_out` (#1380): a loaded machine is not a lost confirmation.
 
 Usage: borrow_witness_runs.py <iron> <ironc>
 """
@@ -70,8 +73,9 @@ def direct_run(ironc, single):
     return f"the harness by hand: exit {r.returncode}, stderr: {r.stderr[-1200:]}"
 
 
-def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=900)
+def run(cmd, cwd, env=None):
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=900,
+                       env=dict(os.environ, **env) if env else None)
     try:
         return json.loads(p.stdout), p
     except ValueError:
@@ -144,6 +148,19 @@ def main():
                 if r.returncode == 0 or m.group(1).strip() not in r.stderr:
                     bad.append(f"the stored run did not stop with `{m.group(1).strip()}`: "
                                f"{r.stderr[-400:]}")
+
+        # 4. the time limit
+        for limit, what in (("IRON_WITNESS_BUILD_SECONDS", "the build"),
+                            ("IRON_WITNESS_RUN_SECONDS", "the run")):
+            out, p = run([ironc, "check", "--emit-witness", "--format=json", "harness.iron"],
+                         single, {limit: "0"})
+            if out is None:
+                bad.append(f"{limit}=0: no JSON (exit {p.returncode}): {p.stderr[-800:]}")
+                continue
+            w = witnesses(out).get("unused")
+            if (not w or w["status"] != "none" or w.get("timed_out") is not True or
+                    "time limit" not in w["reason"] or not w["reason"].startswith(what)):
+                bad.append(f"{limit}=0: `unused` is not a witness that timed out: {w}")
 
     for b in bad:
         print("FAIL:", b)
