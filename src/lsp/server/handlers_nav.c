@@ -908,7 +908,7 @@ void ilsp_handle_code_lens(IronLsp_Server *s, yyjson_doc *request, Iron_Arena *a
             add_lens(reply, lenses, range, "Run Test", "iron.runTest", uri, fn->test_name);
             add_lens(reply, lenses, range, "Debug Test", "iron.debugTest", uri, fn->test_name);
         } else if (fn->name && strcmp(fn->name, "main") == 0 && fn->body) {
-            Iron_Span span = ilsp_nav_decl_name_span(decl, entry->source_bytes, entry->source_len);
+            Iron_Span span = ilsp_nav_entry_decl_name_span(entry, decl);
             IronLsp_Range range = ilsp_nav_entry_span_to_range(entry, span, s->position_encoding);
             add_lens(reply, lenses, range, "Run", "iron.runFile", uri, NULL);
             add_lens(reply, lenses, range, "Debug", "iron.debugFile", uri, NULL);
