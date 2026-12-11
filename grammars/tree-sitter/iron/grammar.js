@@ -85,6 +85,10 @@ module.exports = grammar({
     [$._handle_type_arguments, $._non_function_type],
     [$._expression, $.reflected_field_type],
     [$.type_identifier, $.reflected_field_type],
+    // `[func() -> Int { ... }]`: after `[func()` the brackets may hold a
+    // fill's function type or a lambda. parameter_list has the precedence of
+    // function_type so both are kept until the `{` of the lambda body.
+    [$.parameter_list, $.function_type],
   ],
 
   // Tokens that look like keywords (`self`, `super`, `true`, `false`, `null`)
@@ -324,7 +328,7 @@ module.exports = grammar({
       ']',
     ),
 
-    parameter_list: $ => seq('(', optional(seq(commaSep1($.parameter), optional(','))), ')'),
+    parameter_list: $ => prec(4, seq('(', optional(seq(commaSep1($.parameter), optional(','))), ')')),
     parameter: $ => seq(
       optional(field('modifier', $.param_mut_modifier)),
       field('name', $.identifier),

@@ -151,6 +151,34 @@ func main() { val f = func(x: Int) -> Int { return x * 2 } }
                 (integer_literal)))))))))
 
 ==========
+lambda with no parameters and a return type in a list literal
+==========
+
+func main() { val fs: [func() -> Int] = [func() -> Int { return 1 }] }
+
+---
+
+(source_file
+  (func_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (val_declaration
+        binding: (identifier)
+        type: (array_type
+          (function_type
+            (type_identifier
+              (identifier))))
+        value: (array_literal
+          (lambda_expression
+            parameters: (parameter_list)
+            return_type: (type_identifier
+              (identifier))
+            body: (block
+              (return_statement
+                value: (integer_literal)))))))))
+
+==========
 heap prefix expression
 ==========
 
