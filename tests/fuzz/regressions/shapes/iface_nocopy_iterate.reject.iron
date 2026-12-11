@@ -1,0 +1,19 @@
+// #1341: iterating a table keyed by it: a Hashable key whose implementor is nocopy cannot be
+// copied out of the table (E0286).
+nocopy object K impl Hashable {
+    val b: Box[Int]
+    pure func hash() -> Int {
+        return 1
+    }
+    pure func equals(other: Hashable) -> Bool {
+        return false
+    }
+}
+
+func main() {
+    var m = Map[Hashable, Int]()
+    m.put(K(Box(1)), 2)
+    for (k, v) in m {
+        println("{v}")
+    }
+}

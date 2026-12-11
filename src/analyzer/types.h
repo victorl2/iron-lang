@@ -299,6 +299,14 @@ const Iron_Type *iron_type_nocopy_part(const Iron_Type *t);
  * value a container read cannot copy (a copy of the list or table would
  * copy its nocopy elements, #1313). */
 const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t);
+/* An interface type is the nocopy part of a value when one of its declared
+ * implementors is or holds a nocopy object (#1341): adding such an
+ * implementor makes the interface's values move-only program-wide. The
+ * declarations are read from the program set here (per thread; the
+ * analyzer sets it before resolving). */
+void iron_type_set_program(const void *program);   /* an Iron_Program */
+/* The implementor that makes interface type `iface` nocopy, or NULL. */
+const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface);
 bool iron_type_is_integer(const Iron_Type *t);
 bool iron_type_is_float(const Iron_Type *t);
 

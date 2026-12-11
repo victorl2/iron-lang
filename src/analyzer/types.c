@@ -797,9 +797,114 @@ bool iron_type_is_shared_handle(const Iron_Type *t) {
            strcmp(n, "RWLock") == 0 || strcmp(n, "Arena") == 0;
 }
 
+/* ── Interfaces with a nocopy implementor (#1341) ─────────────────────── */
+
+/* The program whose declarations say which objects implement an
+ * interface. Per thread: the language server analyzes on several. */
+static _Thread_local const Iron_Program *g_impl_program;
+
+void iron_type_set_program(const void *program) {
+    g_impl_program = (const Iron_Program *)program;
+}
+
+static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, int depth,
+                                    bool include_handles, bool through_containers);
+
+static bool object_names_iface(const Iron_ObjectDecl *od, const char *iface) {
+    for (int j = 0; j < od->implements_count; j++)
+        if (od->implements_names[j] && strcmp(od->implements_names[j], iface) == 0) return true;
+    return false;
+}
+
+/* The declaration of the object named `name` (not a patch), or NULL. */
+static const Iron_ObjectDecl *object_decl_named(const Iron_Program *p, int n, const char *name) {
+    for (int i = 0; name && i < n; i++) {
+        const Iron_Node *d = p->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        if (!od->is_patch && od->name && strcmp(od->name, name) == 0) return od;
+    }
+    return NULL;
+}
+
+/* The first declared implementor of `iface` (an `impl` on the object or
+ * on a patch of it, in this program or a module it imports) that is or
+ * holds a nocopy part; NULL when none does. */
+static const Iron_ObjectDecl *iface_nocopy_impl(const Iron_InterfaceDecl *iface,
+                                                const Iron_Type **path, int depth,
+                                                const Iron_Type **part) {
+    const Iron_Program *p = g_impl_program;
+    if (!p || !iface || !iface->name) return NULL;
+    int n = p->decl_count + p->prelude_decl_count;
+    for (int i = 0; i < n; i++) {
+        const Iron_Node *d = p->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        if (od->generic_param_count > 0 || !object_names_iface(od, iface->name)) continue;
+        if (od->is_patch) od = object_decl_named(p, n, od->target_type_name ? od->target_type_name
+                                                                            : od->name);
+        if (!od) continue;
+        Iron_Type probe;
+        memset(&probe, 0, sizeof(probe));
+        probe.kind = IRON_TYPE_OBJECT;
+        probe.object.decl = (Iron_ObjectDecl *)od;
+        const Iron_Type *r = od->is_nocopy ? NULL : nocopy_part(&probe, path, depth, false, false);
+        if (od->is_nocopy || r) {
+            if (part) *part = r;
+            return od;
+        }
+    }
+    return NULL;
+}
+
+/* The answer per interface, for the declarations as they are: a generic
+ * instance materialized later adds declarations and clears it. */
+typedef struct { const Iron_InterfaceDecl *key; const Iron_ObjectDecl *value; } IfaceNocopyEntry;
+static _Thread_local IfaceNocopyEntry *g_iface_cache;
+static _Thread_local size_t g_iface_cache_n, g_iface_cache_cap;
+static _Thread_local const Iron_Program *g_iface_cache_program;
+static _Thread_local int g_iface_cache_decls;
+
+static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *iface,
+                                                  const Iron_Type **path, int depth) {
+    const Iron_Program *p = g_impl_program;
+    if (!p) return NULL;
+    int n = p->decl_count + p->prelude_decl_count;
+    if (g_iface_cache_program != p || g_iface_cache_decls != n) {
+        g_iface_cache_n = 0;
+        g_iface_cache_program = p;
+        g_iface_cache_decls = n;
+    }
+    for (size_t i = 0; i < g_iface_cache_n; i++)
+        if (g_iface_cache[i].key == iface) return g_iface_cache[i].value;
+    const Iron_ObjectDecl *r = iface_nocopy_impl(iface, path, depth, NULL);
+    if (g_iface_cache_n == g_iface_cache_cap) {
+        size_t cap = g_iface_cache_cap ? g_iface_cache_cap * 2 : 16;
+        IfaceNocopyEntry *grown = realloc(g_iface_cache, cap * sizeof(*grown));
+        if (!grown) return r;
+        g_iface_cache = grown;
+        g_iface_cache_cap = cap;
+    }
+    g_iface_cache[g_iface_cache_n].key = iface;
+    g_iface_cache[g_iface_cache_n].value = r;
+    g_iface_cache_n++;
+    return r;
+}
+
+const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface) {
+    if (!iface || iface->kind != IRON_TYPE_INTERFACE) return NULL;
+    const Iron_Type *path[64];
+    path[0] = iface;
+    return iface_nocopy_cached(iface->interface.decl, path, 1);
+}
+
 /* The nocopy object type `t` is or holds by value (through fields, fixed
  * arrays, optionals, tuples and enum payloads), or NULL. A dynamic list is
- * left to the list rule (E0328); rc, weak rc and pointers share. */
+ * left to the list rule (E0328); rc, weak rc and pointers share. An
+ * interface counts as the nocopy part when one of its declared
+ * implementors is or holds one (#1341): its values are move-only. The
+ * parameter ABI (include_handles, iron_type_lent_part) leaves interfaces
+ * out: an interface parameter stays a value the callee does not drop. */
 static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, int depth,
                                     bool include_handles, bool through_containers) {
     if (!t || depth >= 64) return NULL;
@@ -851,6 +956,17 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
                 if (r) return r;
             }
             return NULL;
+        }
+        case IRON_TYPE_INTERFACE: {
+            if (include_handles || !t->interface.decl) return NULL;
+            bool nested = false;
+            for (int i = 0; i < depth; i++)
+                if (path[i]->kind == IRON_TYPE_INTERFACE) {
+                    if (path[i]->interface.decl == t->interface.decl) return NULL;
+                    nested = true;
+                }
+            if (nested) return iface_nocopy_impl(t->interface.decl, path, depth + 1, NULL) ? t : NULL;
+            return iface_nocopy_cached(t->interface.decl, path, depth + 1) ? t : NULL;
         }
         default:
             return NULL;

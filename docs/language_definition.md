@@ -810,7 +810,10 @@ name of a top-level function is a function value too (`val f = twice`,
 Named types are declared with `object` (section 5.3), `enum` (5.6) and
 `interface` (5.5). An object is a value type: assigning it or passing it by
 value copies its fields. An interface type holds any object that implements
-the interface and dispatches method calls to that object.
+the interface and dispatches method calls to that object. When any object
+that implements an interface is `nocopy` or holds a `nocopy` value, the
+interface's values cannot be copied either, anywhere in the program (6.7):
+adding such an implementor makes every value of that interface move-only.
 
 ### 2.7 Pointer and lifecycle types
 
@@ -3220,6 +3223,19 @@ in m` lend the value in place, while binding it, `values()`, `get_or`
 and `copy()` are `E0286`. Taking apart a tuple binding that holds a `nocopy`
 value (`val (a, n) = t`) copies it as well; take it apart where it is made
 (`val (a, n) = f()`).
+
+An interface value can hold a `nocopy` implementor, so an interface with
+one is treated as `nocopy` itself: when any object that implements the
+interface (its own `impl`, or a `patch` of it, in the program or a module
+it imports) is `nocopy` or holds a `nocopy` value, every value of that
+interface type is move-only, program-wide, whatever object a particular
+value holds. Binding or assigning one from an existing value, copying a
+list or table of them, `keys()`, `values()` and iterating a table keyed by
+it, capturing one by value, returning a field, sending one on a channel,
+and a generic instance whose type argument is the interface are `E0286`,
+and the diagnostic names the implementor and where it is declared. Moving
+a fresh value in, lending (parameters, `get`, `for` over a list, method
+calls) keep working. Use the concrete type where values must be copied.
 
 A parameter of a `nocopy` type, or of a type holding one by value, borrows
 its argument. With `func keep(t: Token)`, call `keep(t)` to lend the

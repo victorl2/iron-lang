@@ -1,0 +1,27 @@
+// #1341: sending one on a channel: an interface value whose implementor is nocopy cannot
+// be copied (E0286).
+interface Show {
+    readonly func show() -> Int
+}
+nocopy object Tok impl Show {
+    val b: Box[Int]
+    readonly func show() -> Int {
+        return 1
+    }
+}
+object Plain impl Show {
+    val v: Int
+    readonly func show() -> Int {
+        return self.v
+    }
+}
+object Holder {
+    val s: Show
+}
+
+func main() {
+    val h: Show = Tok(Box(2))
+    val ch = Channel[Show](2)
+    ch.send(h)
+    println("{ch.recv().show()}")
+}
