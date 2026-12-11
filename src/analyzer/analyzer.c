@@ -194,6 +194,9 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
      * discarded) so the instances are resolved and checked like the rest.
      * Programs without user generics run exactly one round. */
     iron_generics_reset();
+    /* Which objects implement an interface decides whether its values can
+     * be copied (#1341). */
+    iron_type_set_program(program);
     int diag_mark = diags->count;
     for (int round = 0; ; round++) {
         /* Reflection is source expansion. Run it before each resolve round so

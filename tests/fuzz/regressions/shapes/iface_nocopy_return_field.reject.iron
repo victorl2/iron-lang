@@ -1,0 +1,28 @@
+// #1341: returning a field: an interface value whose implementor is nocopy cannot
+// be copied (E0286).
+interface Show {
+    readonly func show() -> Int
+}
+nocopy object Tok impl Show {
+    val b: Box[Int]
+    readonly func show() -> Int {
+        return 1
+    }
+}
+object Plain impl Show {
+    val v: Int
+    readonly func show() -> Int {
+        return self.v
+    }
+}
+object Holder {
+    val s: Show
+}
+
+func get(h: Holder) -> Show {
+    return h.s
+}
+func main() {
+    val hd = Holder(Plain(4))
+    println("{get(hd).show()}")
+}

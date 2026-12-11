@@ -119,6 +119,21 @@ const char *iron_ownership_expr(Iron_Node *expr, Iron_Arena *arena) {
 const char *iron_nocopy_message(Iron_Arena *arena, const char *source, bool direct,
                                 const Iron_Type *nocopy, const char *operation, const char *effect) {
     char msg[512];
+    const Iron_ObjectDecl *impl = iron_type_iface_nocopy_impl(nocopy);
+    if (impl) {
+        /* An interface whose implementor is nocopy (#1341). */
+        const char *iface = iron_type_to_string(nocopy, arena);
+        const char *file = impl->span.filename ? impl->span.filename : "?";
+        const char *slash = strrchr(file, '/');
+        snprintf(msg, sizeof(msg),
+                 "'%s' %s a %s value, which cannot be copied: '%s' implements %s and %s "
+                 "(declared at %s:%u); %s would %s it",
+                 source, direct ? "is" : "holds", iface, impl->name, iface,
+                 impl->is_nocopy ? "is nocopy" : "holds a nocopy part",
+                 slash ? slash + 1 : file, (unsigned)impl->span.line, operation, effect);
+        const char *pretty = iron_generics_prettify(msg, arena);
+        return pretty ? pretty : iron_arena_strdup(arena, msg, strlen(msg));
+    }
     snprintf(msg, sizeof(msg), "'%s' %s a nocopy %s; %s would %s it", source,
              direct ? "is" : "holds", iron_type_to_string(nocopy, arena), operation, effect);
     const char *pretty = iron_generics_prettify(msg, arena);
@@ -130,9 +145,12 @@ void iron_report_nocopy(Iron_DiagList *diags, Iron_Arena *arena, Iron_Node *sour
                         const char *operation, const char *help) {
     const char *msg = iron_nocopy_message(arena, iron_ownership_expr(source, arena),
                                           direct, nocopy, operation, "copy");
-    if (direct && nocopy->object.decl && nocopy->object.decl->name &&
+    if (direct && nocopy->kind == IRON_TYPE_OBJECT && nocopy->object.decl &&
+        nocopy->object.decl->name &&
         strcmp(nocopy->object.decl->name, "IronTaskHandle") == 0)
         help = "use take() to transfer the task handle, then await the new owner once";
+    if (nocopy->kind == IRON_TYPE_INTERFACE)
+        help = "move the value to its new owner, lend it to a call, or use the concrete type";
     iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, IRON_ERR_COPY_OF_NOCOPY_TYPE,
                            at, msg, NULL, (Iron_Span){0}, NULL,
                            "a nocopy value has a single owner. A second owner could drop the same value twice",
@@ -253,7 +271,8 @@ static void require_fresh_nocopy(ListOwnCtx *c, Iron_Node *value, bool tc_covers
     if (iron_report_lent_use(c->arena, c->diags, value, operation, "copy")) return;
     if (!nc) return;
     if (value->kind == IRON_NODE_IDENT) {
-        if (tc_covers && t == nc) return;
+        /* (the checker reports a nocopy object itself, not an interface) */
+        if (tc_covers && t == nc && nc->kind == IRON_TYPE_OBJECT) return;
         Iron_Symbol *sym = ((Iron_Ident *)value)->resolved_sym;
         if (!sym || !(sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM ||
                       sym->sym_kind == IRON_SYM_FIELD))

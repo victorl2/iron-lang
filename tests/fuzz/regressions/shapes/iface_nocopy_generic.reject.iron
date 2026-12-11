@@ -1,0 +1,29 @@
+// #1341: a generic instance over the interface: an interface value whose implementor is nocopy cannot
+// be copied (E0286).
+interface Show {
+    readonly func show() -> Int
+}
+nocopy object Tok impl Show {
+    val b: Box[Int]
+    readonly func show() -> Int {
+        return 1
+    }
+}
+object Plain impl Show {
+    val v: Int
+    readonly func show() -> Int {
+        return self.v
+    }
+}
+object Holder {
+    val s: Show
+}
+
+func dup[T](x: T) -> Int {
+    val y = x
+    return 1
+}
+func main() {
+    val t: Show = Tok(Box(4))
+    println("{dup(t)}")
+}

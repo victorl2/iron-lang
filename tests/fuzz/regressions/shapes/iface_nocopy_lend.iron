@@ -1,0 +1,77 @@
+// #1341: an interface with a nocopy implementor is move-only, but its
+// values are still moved in, lent to calls, read in place from lists and
+// tables, and used as table keys.
+var dropped: Int = 0
+
+interface Show {
+    readonly func show() -> Int
+}
+nocopy object Tok impl Show {
+    val b: Box[Int]
+    val n: Int
+    readonly func show() -> Int {
+        return self.n
+    }
+    drop {
+        dropped += 1
+    }
+}
+object Plain impl Show {
+    val v: Int
+    readonly func show() -> Int {
+        return self.v
+    }
+}
+nocopy object K impl Hashable {
+    val v: Int
+    pure func hash() -> Int {
+        return self.v
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is K {
+            return self.v == other.v
+        }
+        return false
+    }
+    drop {
+        dropped += 1
+    }
+}
+
+func use(s: Show) -> Int {
+    return s.show()
+}
+
+func make(n: Int) -> Show {
+    if n > 0 {
+        return Tok(Box(n), n)
+    }
+    return Plain(n)
+}
+
+func probe() {
+    val h: Show = Tok(Box(2), 2)
+    println("{use(h)} {h.show()}")
+    var xs: [Show] = []
+    xs.push(make(5))
+    xs.push(Plain(7))
+    xs.push(Tok(Box(1), 1))
+    println("{xs[0].show()} {xs.get(1).show()} {xs.len()}")
+    for x in xs {
+        println("{x.show()}")
+    }
+    var m = Map[String, Show]()
+    m.put("a", make(9))
+    m.put("b", make(-1))
+    println("{m.get("a").show()} {m.get("b").show()}")
+    var ks = Map[Hashable, Int]()
+    ks.put(K(1), 10)
+    ks.put(K(2), 20)
+    ks.put(K(1), 11)
+    println("{ks.get(K(1))} {ks.get(K(2))} {ks.has(K(3))} {ks.len()}")
+}
+
+func main() {
+    probe()
+    println("dropped {dropped}")
+}
