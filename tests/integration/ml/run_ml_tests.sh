@@ -372,7 +372,7 @@ cpu)
     # driver and the toolkit, so there is no golden: two runs, a restart
     # and a fresh inference agree, and the versions are printed.
     echo "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | head -1)," \
-         "$(sed -n 's/^cuda /cuda runtime /p; s/^libtorch /libtorch /p' "$IRON_ML_BACKEND/manifest.txt" | tr '\n' ' ')"
+         "$(sed -n 's/^cuda /cuda runtime /p; s/^libtorch /libtorch /p; s/^cuda-toolkit /toolkit /p' "$IRON_ML_BACKEND/manifest.txt" | tr '\n' ' ')"
     if build repro "$HERE/repro.iron"; then
         repro_checks cuda 0
         # CPU against GPU: the bound docs/ml.md quotes, on the measured
