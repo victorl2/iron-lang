@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 3
+#define IRON_ML_ABI_VERSION 4
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -252,6 +252,121 @@ IRON_ML_API IronMlStatus iron_ml_tensor_grad(const IronMlTensor *t, IronMlTensor
 IRON_ML_API IronMlStatus iron_ml_to_device(const IronMlTensor *a, int32_t device_type,
                                            int64_t device_index, IronMlTensor **out,
                                            char **message);
+
+/* ── Autograd frontend (stdlib/ml_autograd.iron) ─────────────────────── */
+
+/* Upstream Tensor::backward(gradient, retain_graph, create_graph, inputs):
+ * gradient may be NULL (a one-element tensor's implicit 1);
+ * retain_graph < 0 is upstream's default (create_graph); the n inputs, when
+ * n > 0, are the only leaves gradients accumulate into. */
+IRON_ML_API IronMlStatus iron_ml_tensor_backward_with(const IronMlTensor *t,
+                                                      const IronMlTensor *gradient,
+                                                      int32_t retain_graph, int32_t create_graph,
+                                                      IronMlTensor *const *inputs, int64_t n,
+                                                      char **message);
+/* Replace the accumulated gradient (upstream mutable_grad() = g); g NULL
+ * makes it undefined. */
+IRON_ML_API IronMlStatus iron_ml_tensor_set_grad(const IronMlTensor *t, const IronMlTensor *g,
+                                                 char **message);
+/* The name of the node that made t ("MulBackward0"), owned by the caller,
+ * or NULL for a leaf or a tensor outside the graph. */
+IRON_ML_API char        *iron_ml_tensor_grad_fn_name(const IronMlTensor *t);
+/* Upstream torch::autograd::grad: the gradients of the outputs with respect
+ * to the n_in inputs, one handle per input (NULL for an unused input when
+ * allow_unused). grad_outputs holds n_go entries (0: implicit ones; a NULL
+ * entry: none for that output). retain_graph < 0 is upstream's default.
+ * The array is the caller's (iron_ml_handles_free) and so are the handles. */
+IRON_ML_API IronMlStatus iron_ml_autograd_grad(IronMlTensor *const *outputs, int64_t n_out,
+                                               IronMlTensor *const *inputs, int64_t n_in,
+                                               IronMlTensor *const *grad_outputs, int64_t n_go,
+                                               int32_t retain_graph, int32_t create_graph,
+                                               int32_t allow_unused, IronMlTensor ***out,
+                                               char **message);
+
+/* Thread-local autograd modes. */
+IRON_ML_API int32_t iron_ml_grad_mode_enabled(void);
+IRON_ML_API void    iron_ml_grad_mode_set(int32_t on);
+IRON_ML_API int32_t iron_ml_inference_mode_enabled(void);
+IRON_ML_API int32_t iron_ml_anomaly_mode_enabled(void);
+IRON_ML_API void    iron_ml_anomaly_mode_set(int32_t on, int32_t check_nan);
+
+/* Scoped mode guards (upstream AutoGradMode, NoGradGuard, InferenceMode,
+ * DetectAnomalyGuard): a guard sets the mode on the calling thread and its
+ * release restores the previous one. A guard is released on the thread
+ * that made it; released on another thread it restores nothing there
+ * (the modes are per thread) and is only freed. */
+enum {
+    IRON_ML_GUARD_GRAD      = 0,   /* AutoGradMode(on) */
+    IRON_ML_GUARD_INFERENCE = 1,   /* c10::InferenceMode(on) */
+    IRON_ML_GUARD_ANOMALY   = 2    /* DetectAnomalyGuard(check_nan = on) */
+};
+typedef struct IronMlGuard IronMlGuard;
+IRON_ML_API IronMlGuard *iron_ml_guard_new(int32_t kind, int32_t on);
+IRON_ML_API void         iron_ml_guard_release(IronMlGuard *g);
+
+/* ── Serialization (stdlib/ml_serialize.iron) ─────────────────────────── */
+
+/* Upstream torch::serialize::OutputArchive and InputArchive, counted like
+ * tensor handles. Values are written and read as IValues of these kinds. */
+typedef struct IronMlOutputArchive IronMlOutputArchive;
+typedef struct IronMlInputArchive IronMlInputArchive;
+enum {
+    IRON_ML_VALUE_INT    = 0,
+    IRON_ML_VALUE_FLOAT  = 1,
+    IRON_ML_VALUE_BOOL   = 2,
+    IRON_ML_VALUE_STRING = 3
+};
+IRON_ML_API IronMlStatus iron_ml_output_archive_new(IronMlOutputArchive **out, char **message);
+IRON_ML_API void         iron_ml_output_archive_release(IronMlOutputArchive *a);
+IRON_ML_API IronMlStatus iron_ml_output_archive_write_tensor(IronMlOutputArchive *a,
+                                                             const char *key, int64_t key_len,
+                                                             const IronMlTensor *t,
+                                                             int32_t is_buffer, char **message);
+IRON_ML_API IronMlStatus iron_ml_output_archive_write_archive(IronMlOutputArchive *a,
+                                                              const char *key, int64_t key_len,
+                                                              IronMlOutputArchive *child,
+                                                              char **message);
+/* A number, Bool or string value: kind IRON_ML_VALUE_*, with i (Int,
+ * Bool), f (Float) or s/s_len (String). */
+IRON_ML_API IronMlStatus iron_ml_output_archive_write_value(IronMlOutputArchive *a,
+                                                            const char *key, int64_t key_len,
+                                                            int32_t kind, int64_t i, double f,
+                                                            const char *s, int64_t s_len,
+                                                            char **message);
+IRON_ML_API IronMlStatus iron_ml_output_archive_save_to(IronMlOutputArchive *a, const char *path,
+                                                        int64_t path_len, char **message);
+/* device_type < 0: tensors go back where they were saved. */
+IRON_ML_API IronMlStatus iron_ml_input_archive_load(const char *path, int64_t path_len,
+                                                    int32_t device_type, int64_t device_index,
+                                                    IronMlInputArchive **out, char **message);
+IRON_ML_API void         iron_ml_input_archive_release(IronMlInputArchive *a);
+/* The keys as one malloc'd string, each followed by '\n' (owned by the
+ * caller, iron_ml_string_free). */
+IRON_ML_API IronMlStatus iron_ml_input_archive_keys(IronMlInputArchive *a, char **keys,
+                                                    char **message);
+/* *out NULL with IRON_ML_OK when try_ is set and the key is absent. */
+IRON_ML_API IronMlStatus iron_ml_input_archive_read_tensor(IronMlInputArchive *a, const char *key,
+                                                           int64_t key_len, int32_t is_buffer,
+                                                           int32_t try_, IronMlTensor **out,
+                                                           char **message);
+IRON_ML_API IronMlStatus iron_ml_input_archive_read_archive(IronMlInputArchive *a,
+                                                            const char *key, int64_t key_len,
+                                                            IronMlInputArchive **out,
+                                                            char **message);
+/* A value of the given kind; another kind is a TYPE error. *s (String) is
+ * owned by the caller. */
+IRON_ML_API IronMlStatus iron_ml_input_archive_read_value(IronMlInputArchive *a, const char *key,
+                                                          int64_t key_len, int32_t kind,
+                                                          int64_t *i, double *f, char **s,
+                                                          char **message);
+
+/* Upstream torch::save / torch::load of a tensor list. */
+IRON_ML_API IronMlStatus iron_ml_save_tensors(IronMlTensor *const *items, int64_t n,
+                                              const char *path, int64_t path_len,
+                                              char **message);
+IRON_ML_API IronMlStatus iron_ml_load_tensors(const char *path, int64_t path_len,
+                                              IronMlTensor ***out, int64_t *count,
+                                              char **message);
 
 /* The upstream operators, one entry per generated overload. */
 #include "iron_ml_ops_abi.h"

@@ -1,0 +1,218 @@
+// ml_autograd.iron -- the autograd frontend of the ml module (#1100):
+// backward with a supplied gradient and graph retention, gradients of
+// chosen outputs with respect to chosen inputs (higher-order gradients
+// with create_graph), the thread-local gradient, inference and anomaly
+// modes, and scoped guards that restore them. Prepended with ml.iron and
+// pruned like ml_ops.iron: only the declarations a program names are
+// checked and built. See docs/ml.md#autograd.
+
+// The arguments of Tensor.backward_with (upstream Tensor::backward):
+// gradient null is the implicit 1 of a one-element tensor; retain_graph
+// null takes upstream's default (create_graph); inputs empty accumulates
+// into every leaf that requires a gradient, otherwise only into these.
+object MlBackwardOptions {
+    var gradient: Tensor?
+    var retain_graph: Bool?
+    var create_graph: Bool
+    var inputs: [Tensor]
+
+    init(gradient: Tensor?, retain_graph: Bool?, create_graph: Bool, inputs: [Tensor]) {
+        self.gradient = gradient
+        self.retain_graph = retain_graph
+        self.create_graph = create_graph
+        self.inputs = inputs.copy()
+    }
+
+    static func defaults() -> MlBackwardOptions {
+        return MlBackwardOptions(null, null, false, [])
+    }
+}
+
+// The arguments of Ml.grad_with (upstream torch::autograd::grad):
+// grad_outputs empty is the implicit 1 of each one-element output (a null
+// entry: no gradient for that output); retain_graph null takes upstream's
+// default (create_graph); allow_unused makes an input the outputs do not
+// depend on a null gradient instead of an error.
+object MlGradOptions {
+    var grad_outputs: [Tensor?]
+    var retain_graph: Bool?
+    var create_graph: Bool
+    var allow_unused: Bool
+
+    init(grad_outputs: [Tensor?], retain_graph: Bool?, create_graph: Bool, allow_unused: Bool) {
+        self.grad_outputs = grad_outputs.copy()
+        self.retain_graph = retain_graph
+        self.create_graph = create_graph
+        self.allow_unused = allow_unused
+    }
+
+    static func defaults() -> MlGradOptions {
+        return MlGradOptions([], null, false, false)
+    }
+}
+
+patch object Tensor {
+    // Upstream Tensor::backward with its arguments. Null on success.
+    readonly func backward_with(options: MlBackwardOptions) -> MlError? {
+        val (code, message) = MlNative.backward_with(self.owner.raw, MlSupport.opt_handle(options.gradient), MlAutogradSupport.tristate(options.retain_graph), options.create_graph, MlSupport.handles(options.inputs))
+        return MlSupport.status(code, message, "Tensor.backward_with")
+    }
+
+    // Replace the accumulated gradient (upstream mutable_grad() = g); null
+    // makes it undefined, as zero_grad with set_to_none does.
+    readonly func set_grad(g: Tensor?) -> MlError? {
+        val (code, message) = MlNative.set_grad(self.owner.raw, MlSupport.opt_handle(g))
+        return MlSupport.status(code, message, "Tensor.set_grad")
+    }
+
+    // The name of the autograd node that made this tensor ("MulBackward0"),
+    // or null for a leaf or a tensor made without gradient tracking.
+    readonly func grad_fn_name() -> String? {
+        val (has, name) = MlNative.grad_fn_name(self.owner.raw)
+        if has {
+            return name
+        }
+        return null
+    }
+}
+
+patch object Ml {
+    // The gradients of outputs with respect to inputs (upstream
+    // torch::autograd::grad), one per input, without accumulating into
+    // .grad. Ml.grad_with(..., options) with create_graph makes the
+    // result differentiable again, for higher-order gradients.
+    static func grad(outputs: [Tensor], inputs: [Tensor]) -> MlResult[[Tensor?]] {
+        return Ml.grad_with(outputs, inputs, MlGradOptions.defaults())
+    }
+
+    static func grad_with(outputs: [Tensor], inputs: [Tensor], options: MlGradOptions) -> MlResult[[Tensor?]] {
+        val (hs, code, message) = MlNative.autograd_grad(MlSupport.handles(outputs), MlSupport.handles(inputs), MlSupport.opt_handles(options.grad_outputs), MlAutogradSupport.tristate(options.retain_graph), options.create_graph, options.allow_unused)
+        if code != 0 {
+            val err: MlResult[[Tensor?]] = MlResult.Err(MlSupport.error(code, "Ml.grad", message))
+            return err
+        }
+        var out: [Tensor?] = []
+        for h in hs {
+            if h == 0 {
+                out.push(null)
+            } else {
+                out.push(MlSupport.adopt(h))
+            }
+        }
+        val ok: MlResult[[Tensor?]] = MlResult.Ok(out.take())
+        return ok
+    }
+
+    // The thread's gradient mode (upstream GradMode): operators record the
+    // graph only while it is on. On by default.
+    static func is_grad_enabled() -> Bool {
+        return MlNative.grad_mode_enabled()
+    }
+
+    static func set_grad_enabled(on: Bool) {
+        MlNative.grad_mode_set(on)
+    }
+
+    // True inside an MlInferenceModeGuard (upstream InferenceMode).
+    static func is_inference_mode_enabled() -> Bool {
+        return MlNative.inference_mode_enabled()
+    }
+
+    // Anomaly detection (upstream AnomalyMode): a failing backward names
+    // the forward operation, and with check_nan a NaN gradient fails.
+    static func is_anomaly_enabled() -> Bool {
+        return MlNative.anomaly_mode_enabled()
+    }
+
+    static func set_anomaly_enabled(on: Bool, check_nan: Bool) {
+        MlNative.anomaly_mode_set(on, check_nan)
+    }
+}
+
+// Scoped modes. A guard sets its mode on the thread that makes it and
+// restores the previous one when it is dropped, at the end of its scope or
+// on an early return, the innermost first. The modes belong to a thread:
+// a guard is dropped on the thread that made it (dropped on another, it
+// restores nothing).
+
+// Gradients off (upstream NoGradGuard).
+nocopy object MlNoGradGuard {
+    val raw: Int
+
+    static func new() -> MlNoGradGuard {
+        return MlNoGradGuard(MlNative.guard_new(0, false))
+    }
+
+    drop {
+        MlNative.guard_release(self.raw)
+    }
+}
+
+// Gradients on or off (upstream AutoGradMode).
+nocopy object MlGradModeGuard {
+    val raw: Int
+
+    static func new(on: Bool) -> MlGradModeGuard {
+        return MlGradModeGuard(MlNative.guard_new(0, on))
+    }
+
+    drop {
+        MlNative.guard_release(self.raw)
+    }
+}
+
+// Inference mode (upstream c10::InferenceMode): no graph and no version
+// counting; tensors made inside cannot take part in autograd later.
+nocopy object MlInferenceModeGuard {
+    val raw: Int
+
+    static func new(on: Bool) -> MlInferenceModeGuard {
+        return MlInferenceModeGuard(MlNative.guard_new(1, on))
+    }
+
+    drop {
+        MlNative.guard_release(self.raw)
+    }
+}
+
+// Anomaly detection on (upstream DetectAnomalyGuard).
+nocopy object MlAnomalyGuard {
+    val raw: Int
+
+    static func new(check_nan: Bool) -> MlAnomalyGuard {
+        return MlAnomalyGuard(MlNative.guard_new(2, check_nan))
+    }
+
+    drop {
+        MlNative.guard_release(self.raw)
+    }
+}
+
+// Not part of the API.
+//iron:caps none
+object MlAutogradSupport {
+    // A Bool? as -1 (absent), 0 or 1.
+    static func tristate(v: Bool?) -> Int {
+        if v != null {
+            if v {
+                return 1
+            }
+            return 0
+        }
+        return -1
+    }
+}
+
+patch object MlNative {
+    static func backward_with(h: Int, gradient: Int, retain_graph: Int, create_graph: Bool, inputs: [Int]) -> (Int, String) {}
+    static func set_grad(h: Int, g: Int) -> (Int, String) {}
+    static func grad_fn_name(h: Int) -> (Bool, String) {}
+    static func autograd_grad(outputs: [Int], inputs: [Int], grad_outputs: [Int], retain_graph: Int, create_graph: Bool, allow_unused: Bool) -> ([Int], Int, String) {}
+    static func grad_mode_enabled() -> Bool {}
+    static func grad_mode_set(on: Bool) {}
+    static func inference_mode_enabled() -> Bool {}
+    static func anomaly_mode_enabled() -> Bool {}
+    static func anomaly_mode_set(on: Bool, check_nan: Bool) {}
+    static func guard_new(kind: Int, on: Bool) -> Int {}
+    static func guard_release(g: Int) {}
+}

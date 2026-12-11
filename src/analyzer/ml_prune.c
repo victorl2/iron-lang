@@ -30,6 +30,7 @@ typedef struct {
 } Item;
 
 static _Thread_local Iron_PrunedDecl *g_pruned;   /* stb_ds */
+static _Thread_local char **g_pruned_files;        /* stb_ds, prelude order */
 
 bool iron_ml_prune_enabled(void) {
     const char *e = getenv("IRON_ML_NO_PRUNE");
@@ -44,6 +45,9 @@ void iron_ml_pruned_reset(void) {
     }
     arrfree(g_pruned);
     g_pruned = NULL;
+    for (ptrdiff_t i = 0; i < arrlen(g_pruned_files); i++) free(g_pruned_files[i]);
+    arrfree(g_pruned_files);
+    g_pruned_files = NULL;
 }
 
 const Iron_PrunedDecl *iron_ml_pruned(int *count) {
@@ -129,11 +133,19 @@ static bool split_items(const Iron_Token *toks, int n, Item **items) {
     while (i < n && toks[i].kind != IRON_TOK_EOF) {
         const Iron_Token *t = &toks[i];
         if (t->kind == IRON_TOK_NEWLINE) { i++; continue; }
-        if (t->kind == IRON_TOK_OBJECT && i + 1 < n && toks[i + 1].kind == IRON_TOK_IDENTIFIER) {
-            int open = next_kind(toks, n, i, IRON_TOK_LBRACE);
+        /* A top-level object (nocopy or threadsafe too), enum or
+         * interface: one item named after the type. */
+        int kw = i;
+        while (kw < n && (toks[kw].kind == IRON_TOK_NOCOPY || toks[kw].kind == IRON_TOK_THREADSAFE))
+            kw++;
+        if (kw + 1 < n &&
+            (toks[kw].kind == IRON_TOK_OBJECT || toks[kw].kind == IRON_TOK_ENUM ||
+             toks[kw].kind == IRON_TOK_INTERFACE) &&
+            toks[kw + 1].kind == IRON_TOK_IDENTIFIER) {
+            int open = next_kind(toks, n, kw, IRON_TOK_LBRACE);
             int close = open >= 0 ? matching_brace(toks, n, open) : -1;
             if (close < 0) return false;
-            Item it = { prev_end, toks[close].offset + 1, NULL, toks[i + 1].value,
+            Item it = { prev_end, toks[close].offset + 1, NULL, toks[kw + 1].value,
                         t->line, i, close, false };
             arrput(*items, it);
             prev_end = it.end;
@@ -183,15 +195,32 @@ static bool split_items(const Iron_Token *toks, int n, Item **items) {
     return true;
 }
 
-char *iron_ml_ops_prune(const char *ops, size_t len, const char *ops_path,
-                        const char *const *roots, const size_t *root_lens, int nroots,
-                        size_t *out_len) {
-    char *out = (char *)malloc(len + 1);
-    if (!out) return NULL;
-    memcpy(out, ops, len);
-    out[len] = '\0';
-    if (out_len) *out_len = len;
-    if (!iron_ml_prune_enabled()) return out;
+/* One file being pruned. */
+typedef struct {
+    const char *text;
+    size_t      len;
+    const char *path;
+    Iron_Token *toks;
+    int         ntoks;
+    Item       *items;   /* NULL when the file is kept whole */
+    bool        whole;
+} PruneFile;
+
+bool iron_ml_prune_files(const char *const *texts, const size_t *lens,
+                         const char *const *paths, int nfiles,
+                         const char *const *roots, const size_t *root_lens, int nroots,
+                         char **outs, size_t *out_lens) {
+    for (int f = 0; f < nfiles; f++) {
+        outs[f] = (char *)malloc(lens[f] + 1);
+        if (!outs[f]) {
+            for (int g = 0; g < f; g++) { free(outs[g]); outs[g] = NULL; }
+            return false;
+        }
+        memcpy(outs[f], texts[f], lens[f]);
+        outs[f][lens[f]] = '\0';
+        if (out_lens) out_lens[f] = lens[f];
+    }
+    if (!iron_ml_prune_enabled()) return true;
 
     Iron_Arena arena = iron_arena_create(1024 * 1024);
     NameSet *names = NULL;
@@ -203,49 +232,93 @@ char *iron_ml_ops_prune(const char *ops, size_t len, const char *ops_path,
         arrfree(rt);
     }
 
-    Iron_Token *toks = lex(ops, len, &arena);
-    int n = (int)arrlen(toks);
-    Item *items = NULL;
-    if (!toks || !split_items(toks, n, &items)) {
-        arrfree(items);
-        arrfree(toks);
-        shfree(names);
-        iron_arena_free(&arena);
-        return out;
+    /* A file without the declaration shape is kept whole, and what it
+     * names counts as a root. */
+    PruneFile *files = (PruneFile *)calloc((size_t)(nfiles > 0 ? nfiles : 1), sizeof(PruneFile));
+    for (int f = 0; files && f < nfiles; f++) {
+        PruneFile *pf = &files[f];
+        pf->text = texts[f];
+        pf->len = lens[f];
+        pf->path = paths[f];
+        pf->toks = lex(texts[f], lens[f], &arena);
+        pf->ntoks = (int)arrlen(pf->toks);
+        if (!pf->toks || !split_items(pf->toks, pf->ntoks, &pf->items)) {
+            arrfree(pf->items);
+            pf->items = NULL;
+            pf->whole = true;
+            for (int t = 0; pf->toks && t < pf->ntoks; t++) add_token_names(&names, &pf->toks[t]);
+        }
     }
 
-    /* Keep what the roots name, then what the kept declarations name. */
+    /* Keep what the roots name, then what the kept declarations of any
+     * file name. */
     bool changed = true;
-    while (changed) {
+    while (files && changed) {
         changed = false;
-        for (ptrdiff_t k = 0; k < arrlen(items); k++) {
-            Item *it = &items[k];
-            if (it->kept || shgeti(names, it->name) < 0) continue;
-            it->kept = true;
-            changed = true;
-            for (int t = it->first_tok; t <= it->last_tok; t++) add_token_names(&names, &toks[t]);
+        for (int f = 0; f < nfiles; f++) {
+            PruneFile *pf = &files[f];
+            for (ptrdiff_t k = 0; !pf->whole && k < arrlen(pf->items); k++) {
+                Item *it = &pf->items[k];
+                if (it->kept || shgeti(names, it->name) < 0) continue;
+                it->kept = true;
+                changed = true;
+                for (int t = it->first_tok; t <= it->last_tok; t++)
+                    add_token_names(&names, &pf->toks[t]);
+            }
         }
     }
 
     /* Blank the rest, line breaks kept. */
-    size_t w = 0, r = 0;
-    for (ptrdiff_t k = 0; k < arrlen(items); k++) {
-        Item *it = &items[k];
-        if (it->kept) continue;
-        while (r < it->start) out[w++] = ops[r++];
-        for (; r < it->end; r++)
-            if (ops[r] == '\n') out[w++] = '\n';
-        Iron_PrunedDecl d = { dup_str(it->owner), dup_str(it->name), dup_str(ops_path),
-                              it->line };
-        arrput(g_pruned, d);
+    for (int f = 0; files && f < nfiles; f++) {
+        PruneFile *pf = &files[f];
+        arrput(g_pruned_files, dup_str(pf->path));
+        if (pf->whole) continue;
+        char *out = outs[f];
+        const char *ops = pf->text;
+        size_t w = 0, r = 0;
+        for (ptrdiff_t k = 0; k < arrlen(pf->items); k++) {
+            Item *it = &pf->items[k];
+            if (it->kept) continue;
+            while (r < it->start) out[w++] = ops[r++];
+            for (; r < it->end; r++)
+                if (ops[r] == '\n') out[w++] = '\n';
+            Iron_PrunedDecl d = { dup_str(it->owner), dup_str(it->name), dup_str(pf->path),
+                                  it->line };
+            arrput(g_pruned, d);
+        }
+        while (r < pf->len) out[w++] = ops[r++];
+        out[w] = '\0';
+        if (out_lens) out_lens[f] = w;
     }
-    while (r < len) out[w++] = ops[r++];
-    out[w] = '\0';
-    if (out_len) *out_len = w;
 
-    arrfree(items);
-    arrfree(toks);
+    for (int f = 0; files && f < nfiles; f++) {
+        arrfree(files[f].items);
+        arrfree(files[f].toks);
+    }
+    free(files);
     shfree(names);
     iron_arena_free(&arena);
+    return true;
+}
+
+char *iron_ml_ops_prune(const char *ops, size_t len, const char *ops_path,
+                        const char *const *roots, const size_t *root_lens, int nroots,
+                        size_t *out_len) {
+    char *out = NULL;
+    if (!iron_ml_prune_files(&ops, &len, &ops_path, 1, roots, root_lens, nroots, &out, out_len))
+        return NULL;
     return out;
+}
+
+const char *const IRON_ML_PRUNED_FILES[IRON_ML_PRUNED_FILE_COUNT] = {
+    "stdlib/ml_ops.iron",
+    "stdlib/ml_serialize.iron",
+    "stdlib/ml_autograd.iron",
+};
+
+int iron_ml_pruned_file_rank(const char *path) {
+    if (!path) return -1;
+    for (ptrdiff_t i = 0; i < arrlen(g_pruned_files); i++)
+        if (g_pruned_files[i] && strcmp(g_pruned_files[i], path) == 0) return (int)i;
+    return -1;
 }

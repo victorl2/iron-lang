@@ -12,6 +12,9 @@ func main() {
             val o = MlAddTensorOption.defaults()
             val d = Ml.cudnn_convolutio(x)
             val e = MlNative.op_abss(1)
+            val f = x.backward_wth(MlBackwardOption.defaults())
+            val g = MlOutputArchiv.new()
+            val h = Ml.save_tensor("x.pt", [x])
         }
         MlResult.Err(e) -> println(e.to_string())
     }

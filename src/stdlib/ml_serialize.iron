@@ -1,0 +1,220 @@
+// ml_serialize.iron -- archives of the ml module (#1100): LibTorch's own
+// serialization format (torch::serialize::OutputArchive and InputArchive,
+// and torch::save / torch::load of a tensor list), so a file written by a
+// C++ program reads here and the other way round. Prepended with ml.iron
+// and pruned like ml_ops.iron. See docs/ml.md#serialization.
+
+nocopy object MlOutputArchiveOwner {
+    val raw: Int
+
+    drop {
+        MlNative.output_archive_release(self.raw)
+    }
+}
+
+nocopy object MlInputArchiveOwner {
+    val raw: Int
+
+    drop {
+        MlNative.input_archive_release(self.raw)
+    }
+}
+
+// An archive being written (upstream OutputArchive): named tensors,
+// numbers, Bools, strings and nested archives, saved to a file. Copies
+// share the archive.
+object MlOutputArchive {
+    val owner: shared MlOutputArchiveOwner
+
+    static func new() -> MlOutputArchive {
+        val (h, code, message) = MlNative.output_archive_new()
+        assert(code == 0, "MlOutputArchive.new: {message}")
+        return MlOutputArchive(shared MlOutputArchiveOwner(h))
+    }
+
+    // A tensor under key. A buffer (is_buffer in upstream) is saved
+    // without its autograd state, as modules save theirs.
+    readonly func write_tensor(key: String, t: Tensor) -> MlError? {
+        val (code, message) = MlNative.output_archive_write_tensor(self.owner.raw, key, t.owner.raw, false)
+        return MlSupport.status(code, message, "MlOutputArchive.write_tensor")
+    }
+
+    readonly func write_buffer(key: String, t: Tensor) -> MlError? {
+        val (code, message) = MlNative.output_archive_write_tensor(self.owner.raw, key, t.owner.raw, true)
+        return MlSupport.status(code, message, "MlOutputArchive.write_buffer")
+    }
+
+    // A nested archive under key, as a module saves its submodules.
+    readonly func write_archive(key: String, child: MlOutputArchive) -> MlError? {
+        val (code, message) = MlNative.output_archive_write_archive(self.owner.raw, key, child.owner.raw)
+        return MlSupport.status(code, message, "MlOutputArchive.write_archive")
+    }
+
+    readonly func write_int(key: String, v: Int) -> MlError? {
+        val (code, message) = MlNative.output_archive_write_value(self.owner.raw, key, 0, v, 0.0, "")
+        return MlSupport.status(code, message, "MlOutputArchive.write_int")
+    }
+
+    readonly func write_float(key: String, v: Float) -> MlError? {
+        val (code, message) = MlNative.output_archive_write_value(self.owner.raw, key, 1, 0, v, "")
+        return MlSupport.status(code, message, "MlOutputArchive.write_float")
+    }
+
+    readonly func write_bool(key: String, v: Bool) -> MlError? {
+        var i = 0
+        if v {
+            i = 1
+        }
+        val (code, message) = MlNative.output_archive_write_value(self.owner.raw, key, 2, i, 0.0, "")
+        return MlSupport.status(code, message, "MlOutputArchive.write_bool")
+    }
+
+    readonly func write_string(key: String, v: String) -> MlError? {
+        val (code, message) = MlNative.output_archive_write_value(self.owner.raw, key, 3, 0, 0.0, v)
+        return MlSupport.status(code, message, "MlOutputArchive.write_string")
+    }
+
+    // Write the archive to a file (a zip archive in LibTorch's format).
+    readonly func save_to(path: String) -> MlError? {
+        val (code, message) = MlNative.output_archive_save_to(self.owner.raw, path)
+        return MlSupport.status(code, message, "MlOutputArchive.save_to")
+    }
+}
+
+// An archive read from a file (upstream InputArchive).
+object MlInputArchive {
+    val owner: shared MlInputArchiveOwner
+
+    // The archive in path, its tensors placed where they were saved.
+    static func load_from(path: String) -> MlResult[MlInputArchive] {
+        val (h, code, message) = MlNative.input_archive_load(path, -1, -1)
+        return MlSerializeSupport.input(h, code, message, "MlInputArchive.load_from")
+    }
+
+    // The archive in path, its tensors moved to device.
+    static func load_from_to(path: String, device: MlDevice) -> MlResult[MlInputArchive] {
+        val (h, code, message) = MlNative.input_archive_load(path, MlSupport.device_type(device), device.index)
+        return MlSerializeSupport.input(h, code, message, "MlInputArchive.load_from_to")
+    }
+
+    // Every key at the top level of the archive.
+    readonly func keys() -> MlResult[[String]] {
+        val (joined, code, message) = MlNative.input_archive_keys(self.owner.raw)
+        if code != 0 {
+            val err: MlResult[[String]] = MlResult.Err(MlSupport.error(code, "MlInputArchive.keys", message))
+            return err
+        }
+        var out: [String] = []
+        for k in joined.split("\n") {
+            if k.len() > 0 {
+                out.push(k)
+            }
+        }
+        val ok: MlResult[[String]] = MlResult.Ok(out.take())
+        return ok
+    }
+
+    readonly func read_tensor(key: String) -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.input_archive_read_tensor(self.owner.raw, key, false, false)
+        return MlSupport.tensor(h, code, message, "MlInputArchive.read_tensor")
+    }
+
+    readonly func read_buffer(key: String) -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.input_archive_read_tensor(self.owner.raw, key, true, false)
+        return MlSupport.tensor(h, code, message, "MlInputArchive.read_buffer")
+    }
+
+    // The tensor under key, or null when the archive has none there
+    // (upstream try_read).
+    readonly func try_read_tensor(key: String) -> MlResult[Tensor?] {
+        val (h, code, message) = MlNative.input_archive_read_tensor(self.owner.raw, key, false, true)
+        if code != 0 {
+            val err: MlResult[Tensor?] = MlResult.Err(MlSupport.error(code, "MlInputArchive.try_read_tensor", message))
+            return err
+        }
+        if h == 0 {
+            val none: MlResult[Tensor?] = MlResult.Ok(null)
+            return none
+        }
+        val ok: MlResult[Tensor?] = MlResult.Ok(MlSupport.adopt(h))
+        return ok
+    }
+
+    readonly func read_archive(key: String) -> MlResult[MlInputArchive] {
+        val (h, code, message) = MlNative.input_archive_read_archive(self.owner.raw, key)
+        return MlSerializeSupport.input(h, code, message, "MlInputArchive.read_archive")
+    }
+
+    readonly func read_int(key: String) -> MlResult[Int] {
+        val (i, f, s, code, message) = MlNative.input_archive_read_value(self.owner.raw, key, 0)
+        return MlSupport.int_result(i, code, message, "MlInputArchive.read_int")
+    }
+
+    readonly func read_float(key: String) -> MlResult[Float] {
+        val (i, f, s, code, message) = MlNative.input_archive_read_value(self.owner.raw, key, 1)
+        return MlSupport.float_result(f, code, message, "MlInputArchive.read_float")
+    }
+
+    readonly func read_bool(key: String) -> MlResult[Bool] {
+        val (i, f, s, code, message) = MlNative.input_archive_read_value(self.owner.raw, key, 2)
+        return MlSupport.bool_result(i != 0, code, message, "MlInputArchive.read_bool")
+    }
+
+    readonly func read_string(key: String) -> MlResult[String] {
+        val (i, f, s, code, message) = MlNative.input_archive_read_value(self.owner.raw, key, 3)
+        if code != 0 {
+            val err: MlResult[String] = MlResult.Err(MlSupport.error(code, "MlInputArchive.read_string", message))
+            return err
+        }
+        val ok: MlResult[String] = MlResult.Ok(s)
+        return ok
+    }
+}
+
+patch object Ml {
+    // Save a list of tensors to a file (upstream torch::save of a
+    // std::vector<Tensor>); Ml.load_tensors reads it back.
+    static func save_tensors(path: String, tensors: [Tensor]) -> MlError? {
+        val (code, message) = MlNative.save_tensors(MlSupport.handles(tensors), path)
+        return MlSupport.status(code, message, "Ml.save_tensors")
+    }
+
+    static func load_tensors(path: String) -> MlResult[[Tensor]] {
+        val (hs, code, message) = MlNative.load_tensors(path)
+        return MlSupport.tensor_list(hs, code, message, "Ml.load_tensors")
+    }
+}
+
+// Not part of the API.
+//iron:caps none
+object MlSerializeSupport {
+    static func input(h: Int, code: Int, message: String, op: String) -> MlResult[MlInputArchive] {
+        if code != 0 {
+            val err: MlResult[MlInputArchive] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[MlInputArchive] = MlResult.Ok(MlInputArchive(shared MlInputArchiveOwner(h)))
+        return ok
+    }
+}
+
+patch object MlNative {
+    static func output_archive_new() -> (Int, Int, String) {}
+    static func output_archive_release(a: Int) {}
+    static func output_archive_write_tensor(a: Int, key: String, t: Int, is_buffer: Bool) -> (Int, String) {}
+    static func output_archive_write_archive(a: Int, key: String, child: Int) -> (Int, String) {}
+    static func output_archive_write_value(a: Int, key: String, kind: Int, i: Int, f: Float, s: String) -> (Int, String) {}
+    //iron:caps io
+    static func output_archive_save_to(a: Int, path: String) -> (Int, String) {}
+    //iron:caps io
+    static func input_archive_load(path: String, device_type: Int, device_index: Int) -> (Int, Int, String) {}
+    static func input_archive_release(a: Int) {}
+    static func input_archive_keys(a: Int) -> (String, Int, String) {}
+    static func input_archive_read_tensor(a: Int, key: String, is_buffer: Bool, try_: Bool) -> (Int, Int, String) {}
+    static func input_archive_read_archive(a: Int, key: String) -> (Int, Int, String) {}
+    static func input_archive_read_value(a: Int, key: String, kind: Int) -> (Int, Float, String, Int, String) {}
+    //iron:caps io
+    static func save_tensors(handles: [Int], path: String) -> (Int, String) {}
+    //iron:caps io
+    static func load_tensors(path: String) -> ([Int], Int, String) {}
+}

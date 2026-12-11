@@ -41,6 +41,10 @@ typedef struct {
     int64_t v4; Iron_String v5;
 } Iron_MlMixedResult;
 
+typedef struct { bool v0; Iron_String v1; } Iron_MlNameResult;
+/* (Int, Float, String, Int code, String message): an archive value. */
+typedef struct { int64_t v0; double v1; Iron_String v2; int64_t v3; Iron_String v4; } Iron_MlValueResult;
+
 void                  Iron_mlnative_tensor_release(int64_t h);
 Iron_MlHandleResult   Iron_mlnative_from_floats(Iron_List_double values, Iron_List_int64_t sizes,
                                                 int64_t device_type, int64_t device_index);
@@ -88,5 +92,42 @@ Iron_String           Iron_mlnative_backend_kind(void);
 Iron_String           Iron_mlnative_backend_version(void);
 int64_t               Iron_mlnative_abi_version(void);
 int64_t               Iron_mlnative_live_tensors(void);
+
+/* ml_autograd.iron */
+Iron_MlStatusResult   Iron_mlnative_backward_with(int64_t h, int64_t gradient, int64_t retain_graph,
+                                                  bool create_graph, Iron_List_int64_t inputs);
+Iron_MlStatusResult   Iron_mlnative_set_grad(int64_t h, int64_t g);
+Iron_MlNameResult     Iron_mlnative_grad_fn_name(int64_t h);
+Iron_MlHandlesResult  Iron_mlnative_autograd_grad(Iron_List_int64_t outputs, Iron_List_int64_t inputs,
+                                                  Iron_List_int64_t grad_outputs, int64_t retain_graph,
+                                                  bool create_graph, bool allow_unused);
+bool                  Iron_mlnative_grad_mode_enabled(void);
+void                  Iron_mlnative_grad_mode_set(bool on);
+bool                  Iron_mlnative_inference_mode_enabled(void);
+bool                  Iron_mlnative_anomaly_mode_enabled(void);
+void                  Iron_mlnative_anomaly_mode_set(bool on, bool check_nan);
+int64_t               Iron_mlnative_guard_new(int64_t kind, bool on);
+void                  Iron_mlnative_guard_release(int64_t g);
+
+/* ml_serialize.iron */
+Iron_MlHandleResult   Iron_mlnative_output_archive_new(void);
+void                  Iron_mlnative_output_archive_release(int64_t a);
+Iron_MlStatusResult   Iron_mlnative_output_archive_write_tensor(int64_t a, Iron_String key, int64_t t,
+                                                                bool is_buffer);
+Iron_MlStatusResult   Iron_mlnative_output_archive_write_archive(int64_t a, Iron_String key,
+                                                                 int64_t child);
+Iron_MlStatusResult   Iron_mlnative_output_archive_write_value(int64_t a, Iron_String key, int64_t kind,
+                                                               int64_t i, double f, Iron_String s);
+Iron_MlStatusResult   Iron_mlnative_output_archive_save_to(int64_t a, Iron_String path);
+Iron_MlHandleResult   Iron_mlnative_input_archive_load(Iron_String path, int64_t device_type,
+                                                       int64_t device_index);
+void                  Iron_mlnative_input_archive_release(int64_t a);
+Iron_MlStringResult   Iron_mlnative_input_archive_keys(int64_t a);
+Iron_MlHandleResult   Iron_mlnative_input_archive_read_tensor(int64_t a, Iron_String key,
+                                                              bool is_buffer, bool try_);
+Iron_MlHandleResult   Iron_mlnative_input_archive_read_archive(int64_t a, Iron_String key);
+Iron_MlValueResult    Iron_mlnative_input_archive_read_value(int64_t a, Iron_String key, int64_t kind);
+Iron_MlStatusResult   Iron_mlnative_save_tensors(Iron_List_int64_t handles, Iron_String path);
+Iron_MlHandlesResult  Iron_mlnative_load_tensors(Iron_String path);
 
 #endif /* IRON_ML_H */

@@ -49,7 +49,9 @@ for f in $files; do
     case $f in
         *prune_typos.iron)
             grep -q "did you mean 'add_tensor'" "$WORK/pruned.check" ||
-                { echo "FAIL prune_typos: no help for add_tensr"; cat "$WORK/pruned.check"; fails=$((fails + 1)); } ;;
+                { echo "FAIL prune_typos: no help for add_tensr"; cat "$WORK/pruned.check"; fails=$((fails + 1)); }
+            grep -q "did you mean 'backward_with'" "$WORK/pruned.check" ||
+                { echo "FAIL prune_typos: no help for backward_wth"; cat "$WORK/pruned.check"; fails=$((fails + 1)); } ;;
         *)
             [ -s "$WORK/pruned.c" ] || { echo "FAIL no C for $f"; cat "$WORK/pruned.emit"; fails=$((fails + 1)); } ;;
     esac
@@ -60,10 +62,14 @@ IRON_OFFLINE=1
 IRON_ML_BACKEND=${IRON_ML_BACKEND:-cpu}
 export IRON_OFFLINE IRON_ML_BACKEND
 ran=0
-for out in "$SRC"/tests/integration/ml/*.out; do
-    name=$(basename "$out" .out)
-    src="$SRC/tests/integration/ml/$name.iron"
-    [ -f "$src" ] || continue
+# The programs with a .out, and the frontend programs that take no
+# arguments.
+for src in "$SRC"/tests/integration/ml/*.iron "$SRC"/tests/integration/ml/frontend/*.iron; do
+    name=$(basename "$src" .iron)
+    case $src in
+        */frontend/*) grep -q 'write PATH' "$src" && continue ;;
+        *) [ -f "${src%.iron}.out" ] || continue ;;
+    esac
     for mode in pruned whole; do
         if [ $mode = whole ]; then export IRON_ML_NO_PRUNE=1; else unset IRON_ML_NO_PRUNE; fi
         if ! ASAN_OPTIONS=detect_leaks=0 "$IRON" build "$src" -o "$WORK/$name.$mode" >"$WORK/build.log" 2>&1; then
@@ -74,7 +80,8 @@ for out in "$SRC"/tests/integration/ml/*.out; do
             echo "FAIL build $name ($mode)"; cat "$WORK/build.log"; fails=$((fails + 1))
             continue 2
         fi
-        (cd / && "$WORK/$name.$mode") >"$WORK/$name.$mode.run" 2>&1
+        # LibTorch's warnings carry a timestamp: left out.
+        (cd / && "$WORK/$name.$mode") 2>&1 | grep -v '^\[W[0-9]' >"$WORK/$name.$mode.run"
         echo "exit $?" >>"$WORK/$name.$mode.run"
     done
     unset IRON_ML_NO_PRUNE
