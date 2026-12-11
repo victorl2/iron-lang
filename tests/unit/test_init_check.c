@@ -11,6 +11,7 @@
 #include "unity.h"
 #include "analyzer/resolve.h"
 #include "analyzer/typecheck.h"
+#include "analyzer/generics.h"
 #include "analyzer/init_check.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -32,6 +33,10 @@ void setUp(void) {
     g_arena = iron_arena_create(1024 * 512);
     g_diags = iron_diaglist_create();
     iron_types_init(&g_arena);
+    /* Each test is an analysis of its own: the generic instance table
+     * holds names and types from the previous test's arena, freed in
+     * tearDown. iron_analyze resets it the same way. */
+    iron_generics_reset();
 }
 
 void tearDown(void) {
