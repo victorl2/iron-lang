@@ -446,6 +446,13 @@ static Iron_Type *resolve_type_ann(IronHIR_LowerCtx *ctx, Iron_Node *ann_node) {
             ? resolve_type_ann(ctx, ta->rc_inner)
             : iron_type_make_primitive(IRON_TYPE_ERROR);
         if (!inner_t) inner_t = iron_type_make_primitive(IRON_TYPE_ERROR);
+        /* `shared T?` is the optional handle, as the checker resolves it
+         * (#1306): no handle to an optional is built from an annotation. */
+        if (inner_t->kind == IRON_TYPE_NULLABLE && inner_t->nullable.inner) {
+            Iron_Type *rt = iron_type_make_rc(ctx->module->arena, inner_t->nullable.inner);
+            Iron_Type *nt = rt ? iron_type_make_nullable(ctx->module->arena, rt) : NULL;
+            return nt ? nt : iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
         Iron_Type *rt = iron_type_make_rc(ctx->module->arena, inner_t);
         return rt ? rt : iron_type_make_primitive(IRON_TYPE_ERROR);
     }

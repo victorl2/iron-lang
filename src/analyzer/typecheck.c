@@ -10557,6 +10557,25 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 result = rt;
                 break;
             }
+            /* A handle to an optional (`shared x`, x: S?) has no type a
+             * program can write: `shared S?` is the optional handle,
+             * (shared S)?, and the two were printed the same (#1306). */
+            if (inner && inner->kind == IRON_TYPE_NULLABLE) {
+                const char *it = iron_type_to_string(inner, ctx->arena);
+                const char *bt = iron_type_to_string(inner->nullable.inner, ctx->arena);
+                char msg[512], help[768];
+                snprintf(msg, sizeof(msg),
+                         "cannot share a value of optional type '%s': the result would be "
+                         "'shared (%s)', a handle to the optional, not the optional "
+                         "handle 'shared %s?'", it, it, bt);
+                snprintf(help, sizeof(help),
+                         "test the value and share what it holds, "
+                         "`if x != null { shared x }`; a 'shared %s?' is null or a "
+                         "handle to a value of type '%s'", bt, bt);
+                emit_error(ctx, IRON_ERR_SHARED_OF_OPTIONAL, re->span, msg, help);
+                result = re->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             result = inner ? iron_type_make_rc(ctx->arena, inner)
                            : iron_type_make_primitive(IRON_TYPE_ERROR);
             re->resolved_type = result;

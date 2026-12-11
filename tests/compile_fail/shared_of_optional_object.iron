@@ -1,0 +1,12 @@
+// #1306: `shared x` of an `S?` would be a handle to the optional, which no
+// annotation can write: `shared S?` is the optional handle.
+object S {
+    val v: Int
+}
+func sho(x: S?) -> shared S? {
+    return shared x
+}
+func main() {
+    val o = sho(S(1))
+    println("{o != null}")
+}

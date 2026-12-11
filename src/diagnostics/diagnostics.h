@@ -593,6 +593,9 @@ void iron_diag_set_user_start_line(uint32_t line);
  * substring `arena`; the weak variant additionally carries `weak rc` so
  * weak_rc_in_arena.expected + test_did_publish_arena_violation.py pin it. */
 #define IRON_ERR_RC_IN_ARENA               301  /* ARENA-08 (Phase 28-03) — rc/weak rc allocation inside `in arena {}`; typecheck.c lexical in_arena_block_depth */
+/* `shared x` of an optional x (#1306): its type, a handle to the optional,
+ * cannot be written (`shared T?` is the optional handle). */
+#define IRON_ERR_SHARED_OF_OPTIONAL        302
 
 /* Phase 86 PATCH: open-extension diagnostics.
  *

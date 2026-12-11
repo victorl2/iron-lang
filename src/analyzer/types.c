@@ -567,11 +567,14 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
                 }
             }
             const char *inner = type_spelling(t->rc.inner, a, abi);
-            size_t len = strlen(prefix) + strlen(inner) + 2;
+            /* A handle to an optional is not `shared T?`, the optional
+             * handle (#1306): it is spelled with the parentheses. */
+            bool paren = !abi && t->rc.inner && t->rc.inner->kind == IRON_TYPE_NULLABLE;
+            size_t len = strlen(prefix) + strlen(inner) + 4;
             char *buf = (char *)iron_arena_alloc(a, len, 1);
             /* HARD-09 REPLACE (CR-02, types.c:iron_type_to_string RC). */
             if (!buf) return "<oom shared>";
-            snprintf(buf, len, "%s %s", prefix, inner);
+            snprintf(buf, len, paren ? "%s (%s)" : "%s %s", prefix, inner);
             return buf;
         }
 

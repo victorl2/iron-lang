@@ -1,0 +1,13 @@
+// #1306: `shared x` in a generic body is checked per instance: with T = S?
+// it shares an optional.
+object S {
+    val v: Int
+}
+func share[T](x: T) -> shared T {
+    return shared x
+}
+func main() {
+    val x: S? = S(1)
+    val h = share(x)
+    println("made")
+}

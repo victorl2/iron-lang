@@ -1,0 +1,15 @@
+// #1306: an optional call result, an enum here, cannot be shared.
+enum E {
+    A,
+    B,
+}
+func pick(b: Bool) -> E? {
+    if b {
+        return E.A
+    }
+    return null
+}
+func main() {
+    val xs = [shared pick(true)]
+    println("{xs.len()}")
+}
