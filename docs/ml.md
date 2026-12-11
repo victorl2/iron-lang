@@ -721,6 +721,58 @@ The sampler is used only by the thread that calls `next()`. Upstream's
 (#1401). Upstream's chunk, stateful, stream and shared-batch datasets are
 not bound yet. The inventory lists all of these as missing.
 
+## Frontend coverage
+
+`src/ml/frontend_inventory.tsv` lists the C++ frontend beside the operators:
+- every public `torch::nn` module of the pinned LibTorch, and the init and utils functions;
+- archives, data loading, autograd, optimizers and schedulers;
+- devices, runtime switches, and the surfaces Iron does not bind (TorchScript, AOT Inductor, distributed, custom operator registration).
+
+Each row gives the upstream name, the Iron name, a status and, for a verified row, the test and programs that show it. `test_ml_frontend_inventory` checks that:
+- every Iron name is declared;
+- every verified row's programs use the names it lists.
+
+With a backend package, `test_ml_frontend_inventory_pin` also checks that the module and optimizer rows match the installed headers.
+
+| Surface | verified | implemented | missing | other |
+| --- | --- | --- | --- | --- |
+| `nn.module` (133 modules) | 18 | 14 | 101 | |
+| `nn.init`, `nn.utils` | 5 | 13 | | |
+| `serialize` | 6 | | | |
+| `data` | 14 | 1 | 9 | |
+| `autograd` | 11 | 1 | 4 | |
+| `optim` | 11 | 1 | | |
+| `device` | 5 | | 2 | 2 unavailable (MPS, XPU) |
+| `runtime` | 7 | 2 | 5 | |
+| `other` | | | 5 | 2 operators, 2 outside |
+
+For most missing modules, the functional form is a generated operator (`avg_pool1d`, `elu`, `huber_loss`), and an `MlLayer` object whose `forward` calls it stands in for the module. The composite ones have no single operator; their rows say what they are built from. These include the transformer modules, `MultiheadAttention` and `AdaptiveLogSoftmaxWithLoss`.
+
+### Reproducibility
+
+Rows tagged `repro` are what a program needs for training and inference it can repeat.
+
+Shown by tests:
+- `Ml.manual_seed` and `MlGenerator` on the CPU: the frontend programs give the bits native C++ gives from the same seed.
+- Checkpoints of a model and its optimizer resume to the same next step.
+- Checkpoints load across the CPU and the GPU.
+- A saved sampler continues its order.
+- A loader with workers and `enforce_ordering` keeps the sampler's order.
+- CPU and CUDA results agree within a tolerance, not bit for bit (`gpu.iron`, `gpu_train.iron`, `test_ml_parity_gpu`).
+
+Not bound:
+- `at::globalContext().setDeterministicAlgorithms`: without it, CUDA kernels that use atomics can differ from run to run.
+- The cuDNN deterministic and benchmark switches.
+- The TF32 switches. LibTorch's default leaves cuDNN convolutions in TF32 on Ampere and later.
+- `at::set_num_threads`.
+- `at::autocast`.
+
+Bound but not tested:
+- Drawing from a CUDA `MlGenerator`.
+- Loading an archive written by another backend package. The format is LibTorch's own, so it changes only with LibTorch, not with the bridge ABI.
+
+Until the switches are bound (#1449), GPU training is reproducible only within the tolerance above. On the CPU, a fixed seed on the same machine gives the same bits for the operators the frontend programs use. Each frontend program is compared with a native C++ run in a separate process.
+
 ## Ownership
 
 `Tensor` holds a `shared` reference to a `nocopy` owner of one native
@@ -817,6 +869,9 @@ label `ml`:
 - `test_ml_inventory_pin`: the inventory lists exactly the overloads of the
   installed package's LibTorch (the `ml` workflow also checks it against
   the upstream schema files);
+- `test_ml_frontend_inventory`, `test_ml_frontend_inventory_pin`: the
+  frontend inventory against the standard library and the tests, and with
+  a package against its module and optimizer headers;
 - `test_ml_parity`, `test_ml_parity_asan`, `test_ml_parity_gpu`: the parity
   cases (under AddressSanitizer with leak checking on);
 - `test_ml_frontend`, `test_ml_frontend_asan`: each program in

@@ -1,0 +1,264 @@
+# The ml module's C++ frontend coverage (#1100), beside the operator
+# inventory (src/ml/gen/inventory.tsv): every public torch::nn module of the
+# pinned LibTorch, the init and utils functions, archives, data loading,
+# autograd, optimizers, devices, runtime switches and the other C++ surfaces.
+#
+# status:
+#   verified     bound, and the evidence test runs a program using it; the
+#                test_ml_frontend programs are compared with native C++ bit
+#                for bit, the others check their own output
+#   implemented  bound; no test exercises it yet
+#   missing      not bound (notes: what covers it meanwhile)
+#   operators    covered by the generated operators
+#   unavailable  no backend package for it
+#   outside      not a surface Iron binds (notes: why)
+# evidence: a ctest name, then programs under tests/integration/ml.
+# repro: rows a program relying on reproducible training and inference
+#   depends on: seeding, determinism switches, CPU and GPU agreement,
+#   checkpoints.
+#
+# tests/integration/ml/check_frontend_inventory.py checks it against the
+# standard library and the tests and, with a backend package, against the
+# installed headers.
+surface	upstream	iron	status	evidence	repro	notes
+nn.module	torch::nn::Module	MlModule	verified	test_ml_frontend frontend/nn		
+nn.module	torch::nn::AdaptiveAvgPool1d		missing			its functional form is an operator
+nn.module	torch::nn::AdaptiveAvgPool2d		missing			its functional form is an operator
+nn.module	torch::nn::AdaptiveAvgPool3d		missing			its functional form is an operator
+nn.module	torch::nn::AdaptiveLogSoftmaxWithLoss		missing			composite: no single operator; built from linear and log_softmax
+nn.module	torch::nn::AdaptiveMaxPool1d		missing			its functional form is an operator
+nn.module	torch::nn::AdaptiveMaxPool2d		missing			its functional form is an operator
+nn.module	torch::nn::AdaptiveMaxPool3d		missing			its functional form is an operator
+nn.module	torch::nn::AlphaDropout		missing			its functional form is an operator
+nn.module	torch::nn::AvgPool1d		missing			its functional form is an operator
+nn.module	torch::nn::AvgPool2d	MlAvgPool2d	implemented			
+nn.module	torch::nn::AvgPool3d		missing			its functional form is an operator
+nn.module	torch::nn::BatchNorm1d	MlBatchNorm1d	implemented			
+nn.module	torch::nn::BatchNorm2d	MlBatchNorm2d	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::BatchNorm3d	MlBatchNorm3d	implemented			
+nn.module	torch::nn::BCELoss		missing			its functional form is an operator
+nn.module	torch::nn::BCEWithLogitsLoss	MlBCEWithLogitsLoss	implemented			
+nn.module	torch::nn::Bilinear		missing			its functional form is an operator
+nn.module	torch::nn::CELU		missing			its functional form is an operator
+nn.module	torch::nn::ConstantPad1d		missing			its functional form is an operator
+nn.module	torch::nn::ConstantPad2d		missing			its functional form is an operator
+nn.module	torch::nn::ConstantPad3d		missing			its functional form is an operator
+nn.module	torch::nn::Conv1d	MlConv1d	implemented			
+nn.module	torch::nn::Conv2d	MlConv2d	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::Conv3d	MlConv3d	implemented			
+nn.module	torch::nn::ConvTranspose1d		missing			its functional form is an operator
+nn.module	torch::nn::ConvTranspose2d		missing			its functional form is an operator
+nn.module	torch::nn::ConvTranspose3d		missing			its functional form is an operator
+nn.module	torch::nn::CosineEmbeddingLoss		missing			its functional form is an operator
+nn.module	torch::nn::CosineSimilarity		missing			its functional form is an operator
+nn.module	torch::nn::CrossEntropyLoss	MlCrossEntropyLoss	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::CrossMapLRN2d		missing			composite: no single operator
+nn.module	torch::nn::CTCLoss		missing			its functional form is an operator
+nn.module	torch::nn::Dropout	MlDropout	verified	test_ml_frontend frontend/nn		
+nn.module	torch::nn::Dropout2d	MlDropout2d	implemented			
+nn.module	torch::nn::Dropout3d		missing			its functional form is an operator
+nn.module	torch::nn::ELU		missing			its functional form is an operator
+nn.module	torch::nn::Embedding	MlEmbedding	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::EmbeddingBag		missing			its functional form is an operator
+nn.module	torch::nn::FeatureAlphaDropout		missing			its functional form is an operator
+nn.module	torch::nn::Flatten	MlFlatten	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::Fold		missing			its functional form is an operator
+nn.module	torch::nn::FractionalMaxPool2d		missing			its functional form is an operator
+nn.module	torch::nn::FractionalMaxPool3d		missing			its functional form is an operator
+nn.module	torch::nn::Functional		missing			an MlLayer object whose forward calls an operator covers it
+nn.module	torch::nn::GELU	MlGELU	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::GLU		missing			its functional form is an operator
+nn.module	torch::nn::GroupNorm	MlGroupNorm	implemented			
+nn.module	torch::nn::GRU	MlGRU	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::GRUCell		missing			its functional form is an operator
+nn.module	torch::nn::Hardshrink		missing			its functional form is an operator
+nn.module	torch::nn::Hardtanh		missing			its functional form is an operator
+nn.module	torch::nn::HingeEmbeddingLoss		missing			its functional form is an operator
+nn.module	torch::nn::HuberLoss		missing			its functional form is an operator
+nn.module	torch::nn::Identity	MlIdentity	implemented			
+nn.module	torch::nn::InstanceNorm1d		missing			its functional form is an operator
+nn.module	torch::nn::InstanceNorm2d		missing			its functional form is an operator
+nn.module	torch::nn::InstanceNorm3d		missing			its functional form is an operator
+nn.module	torch::nn::KLDivLoss		missing			its functional form is an operator
+nn.module	torch::nn::L1Loss	MlL1Loss	implemented			
+nn.module	torch::nn::LayerNorm	MlLayerNorm	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::LeakyReLU	MlLeakyReLU	implemented			
+nn.module	torch::nn::Linear	MlLinear	verified	test_ml_frontend frontend/nn		
+nn.module	torch::nn::LocalResponseNorm		missing			composite: no single operator; built from pow, avg_pool and div
+nn.module	torch::nn::LogSigmoid		missing			its functional form is an operator
+nn.module	torch::nn::LogSoftmax	MlLogSoftmax	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::LPPool1d		missing			composite: no single operator; built from pow and avg_pool1d
+nn.module	torch::nn::LPPool2d		missing			composite: no single operator; built from pow and avg_pool2d
+nn.module	torch::nn::LPPool3d		missing			composite: no single operator; built from pow and avg_pool3d
+nn.module	torch::nn::LSTM	MlLSTM	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::LSTMCell		missing			its functional form is an operator
+nn.module	torch::nn::MarginRankingLoss		missing			its functional form is an operator
+nn.module	torch::nn::MaxPool1d		missing			its functional form is an operator
+nn.module	torch::nn::MaxPool2d	MlMaxPool2d	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::MaxPool3d		missing			its functional form is an operator
+nn.module	torch::nn::MaxUnpool1d		missing			its functional form is an operator
+nn.module	torch::nn::MaxUnpool2d		missing			its functional form is an operator
+nn.module	torch::nn::MaxUnpool3d		missing			its functional form is an operator
+nn.module	torch::nn::Mish		missing			its functional form is an operator
+nn.module	torch::nn::ModuleDict		missing			
+nn.module	torch::nn::ModuleList		missing			
+nn.module	torch::nn::MSELoss	MlMSELoss	verified	test_ml_frontend frontend/nn		
+nn.module	torch::nn::MultiheadAttention		missing			composite: no single operator; built from linear and scaled_dot_product_attention
+nn.module	torch::nn::MultiLabelMarginLoss		missing			its functional form is an operator
+nn.module	torch::nn::MultiLabelSoftMarginLoss		missing			its functional form is an operator
+nn.module	torch::nn::MultiMarginLoss		missing			its functional form is an operator
+nn.module	torch::nn::NLLLoss	MlNLLLoss	implemented			
+nn.module	torch::nn::PairwiseDistance		missing			its functional form is an operator
+nn.module	torch::nn::ParameterDict		missing			MlModule.register_parameter covers the registration
+nn.module	torch::nn::ParameterList		missing			MlModule.register_parameter covers the registration
+nn.module	torch::nn::PixelShuffle		missing			its functional form is an operator
+nn.module	torch::nn::PixelUnshuffle		missing			its functional form is an operator
+nn.module	torch::nn::PoissonNLLLoss		missing			its functional form is an operator
+nn.module	torch::nn::PReLU		missing			its functional form is an operator
+nn.module	torch::nn::ReflectionPad1d		missing			its functional form is an operator
+nn.module	torch::nn::ReflectionPad2d		missing			its functional form is an operator
+nn.module	torch::nn::ReflectionPad3d		missing			its functional form is an operator
+nn.module	torch::nn::ReLU	MlReLU	verified	test_ml_frontend frontend/nn		
+nn.module	torch::nn::ReLU6		missing			its functional form is an operator
+nn.module	torch::nn::ReplicationPad1d		missing			its functional form is an operator
+nn.module	torch::nn::ReplicationPad2d		missing			its functional form is an operator
+nn.module	torch::nn::ReplicationPad3d		missing			its functional form is an operator
+nn.module	torch::nn::RNN		missing			its functional form is an operator
+nn.module	torch::nn::RNNCell		missing			its functional form is an operator
+nn.module	torch::nn::RReLU		missing			its functional form is an operator
+nn.module	torch::nn::SELU		missing			its functional form is an operator
+nn.module	torch::nn::Sequential	MlSequential	verified	test_ml_frontend frontend/nn		an Iron object over MlLayer; registers "0", "1", ... as upstream
+nn.module	torch::nn::Sigmoid	MlSigmoid	implemented			
+nn.module	torch::nn::SiLU		missing			its functional form is an operator
+nn.module	torch::nn::SmoothL1Loss		missing			its functional form is an operator
+nn.module	torch::nn::SoftMarginLoss		missing			its functional form is an operator
+nn.module	torch::nn::Softmax	MlSoftmax	implemented			
+nn.module	torch::nn::Softmax2d		missing			its functional form is an operator
+nn.module	torch::nn::Softmin		missing			its functional form is an operator
+nn.module	torch::nn::Softplus		missing			its functional form is an operator
+nn.module	torch::nn::Softshrink		missing			its functional form is an operator
+nn.module	torch::nn::Softsign		missing			its functional form is an operator
+nn.module	torch::nn::Tanh	MlTanh	verified	test_ml_frontend frontend/nn		
+nn.module	torch::nn::Tanhshrink		missing			its functional form is an operator
+nn.module	torch::nn::Threshold		missing			its functional form is an operator
+nn.module	torch::nn::Transformer		missing			composite: no single operator; built from linear, layer_norm and scaled_dot_product_attention
+nn.module	torch::nn::TransformerDecoder		missing			composite: no single operator; built from linear, layer_norm and scaled_dot_product_attention
+nn.module	torch::nn::TransformerDecoderLayer		missing			composite: no single operator; built from linear, layer_norm and scaled_dot_product_attention
+nn.module	torch::nn::TransformerEncoder		missing			composite: no single operator; built from linear, layer_norm and scaled_dot_product_attention
+nn.module	torch::nn::TransformerEncoderLayer		missing			composite: no single operator; built from linear, layer_norm and scaled_dot_product_attention
+nn.module	torch::nn::TripletMarginLoss		missing			its functional form is an operator
+nn.module	torch::nn::TripletMarginWithDistanceLoss		missing			composite: takes a distance function; built from operators
+nn.module	torch::nn::Unflatten		missing			its functional form is an operator
+nn.module	torch::nn::Unfold		missing			its functional form is an operator
+nn.module	torch::nn::Upsample		missing			its functional form is an operator
+nn.module	torch::nn::ZeroPad1d		missing			its functional form is an operator
+nn.module	torch::nn::ZeroPad2d		missing			its functional form is an operator
+nn.module	torch::nn::ZeroPad3d		missing			its functional form is an operator
+nn.init	torch::nn::init::calculate_gain	MlInit.calculate_gain	verified	test_ml_frontend frontend/layers		
+nn.init	torch::nn::init::constant_	MlInit.constant	verified	test_ml_frontend frontend/layers		
+nn.init	torch::nn::init::dirac_	MlInit.dirac	implemented			
+nn.init	torch::nn::init::eye_	MlInit.eye	implemented			
+nn.init	torch::nn::init::normal_	MlInit.normal	implemented			
+nn.init	torch::nn::init::ones_	MlInit.ones	implemented			
+nn.init	torch::nn::init::orthogonal_	MlInit.orthogonal	implemented			
+nn.init	torch::nn::init::sparse_	MlInit.sparse	implemented			
+nn.init	torch::nn::init::uniform_	MlInit.uniform	implemented			
+nn.init	torch::nn::init::kaiming_normal_	MlInit.kaiming_normal	verified	test_ml_frontend frontend/layers		
+nn.init	torch::nn::init::kaiming_uniform_	MlInit.kaiming_uniform	implemented			
+nn.init	torch::nn::init::xavier_normal_	MlInit.xavier_normal	implemented			
+nn.init	torch::nn::init::xavier_uniform_	MlInit.xavier_uniform	verified	test_ml_frontend frontend/layers		
+nn.init	torch::nn::init::zeros_	MlInit.zeros	implemented			
+nn.utils	torch::nn::utils::clip_grad_norm_	Ml.clip_grad_norm	verified	test_ml_frontend frontend/nn		
+nn.utils	torch::nn::utils::clip_grad_value_	Ml.clip_grad_value	implemented			
+nn.utils	torch::nn::utils::parameters_to_vector	Ml.parameters_to_vector	implemented			
+nn.utils	torch::nn::utils::vector_to_parameters	Ml.vector_to_parameters	implemented			
+serialize	torch::serialize::OutputArchive	MlOutputArchive	verified	test_ml_frontend frontend/serialize		
+serialize	torch::serialize::InputArchive	MlInputArchive	verified	test_ml_frontend frontend/serialize		
+serialize	torch::save(std::vector<Tensor>)	Ml.save_tensors	verified	test_ml_frontend frontend/serialize		
+serialize	torch::load(std::vector<Tensor>)	Ml.load_tensors	verified	test_ml_frontend frontend/serialize		
+serialize	torch::save(Module)	MlModule.save_to	verified	test_ml_frontend frontend/nn		
+serialize	torch::load(Module)	MlModule.load_from	verified	test_ml_frontend frontend/nn		
+data	torch::data::Example<>	MlExample	verified	test_ml_frontend frontend/data		
+data	torch::data::datasets::Dataset	MlDataset	verified	test_ml_frontend frontend/data		a threadsafe interface; get_batch defaults to get per index
+data	torch::data::datasets::TensorDataset	MlTensorDataset	verified	test_ml_frontend frontend/data		takes a target; no NoTarget form
+data	torch::data::datasets::MNIST	MlMnist	verified	test_ml_frontend frontend/data		
+data	torch::data::datasets::MapDataset	MlMapDataset	verified	test_ml_frontend frontend/data		
+data	torch::data::datasets::BatchDataset		missing			get_batch of MlDataset covers a batch read
+data	torch::data::datasets::ChunkDataset		missing			a second loader mode, deferred (#1100)
+data	torch::data::datasets::ChunkDataReader		missing			with ChunkDataset
+data	torch::data::datasets::StatefulDataset		missing			a second loader mode, deferred (#1100)
+data	torch::data::datasets::StreamDataset		missing			a second loader mode, deferred (#1100)
+data	torch::data::datasets::SharedBatchDataset		missing			deferred (#1100)
+data	torch::data::samplers::SequentialSampler	MlSampler.sequential	verified	test_ml_frontend frontend/data		
+data	torch::data::samplers::RandomSampler	MlSampler.random	verified	test_ml_frontend frontend/data		index_dtype is Int64 only
+data	torch::data::samplers::DistributedRandomSampler	MlSampler.distributed_random	verified	test_ml_frontend frontend/data		
+data	torch::data::samplers::DistributedSequentialSampler	MlSampler.distributed_sequential	verified	test_ml_frontend frontend/data		
+data	torch::data::samplers::StreamSampler		missing			with StreamDataset
+data	torch::data::samplers::Sampler::save/load (to a file)	MlSampler.save_to, load_from	verified	test_ml_frontend frontend/data		
+data	torch::data::samplers::Sampler::save/load (into an archive)	MlSampler.save, load	implemented			
+data	torch::data::transforms::Stack<>	MlExample.stack	verified	test_ml_frontend frontend/data		
+data	torch::data::transforms::Normalize<>	MlTransforms.normalize	verified	test_ml_frontend frontend/data		
+data	torch::data::transforms::Lambda		missing			any threadsafe func given to MlMapDataset.new covers it
+data	torch::data::transforms::BatchLambda		missing			
+data	torch::data::DataLoaderOptions	MlDataLoaderOptions	verified	test_ml_frontend frontend/data		timeout missing: Channel has no timed receive (#1401)
+data	torch::data::make_data_loader (stateless)	MlDataLoader	verified	test_ml_frontend frontend/data		
+autograd	torch::Tensor::backward	Tensor.backward, Tensor.backward_with	verified	test_ml_frontend frontend/autograd		
+autograd	torch::autograd::grad	Ml.grad, Ml.grad_with	verified	test_ml_frontend frontend/autograd		
+autograd	torch::Tensor::grad / mutable_grad	Tensor.grad, Tensor.set_grad	verified	test_ml_frontend frontend/autograd frontend/function		
+autograd	torch::Tensor::grad_fn	Tensor.grad_fn_name	verified	test_ml_frontend frontend/autograd		the node's name only
+autograd	at::GradMode, at::AutoGradMode, torch::NoGradGuard	Ml.is_grad_enabled, Ml.set_grad_enabled, MlGradModeGuard, MlNoGradGuard	verified	test_ml_frontend frontend/autograd		
+autograd	c10::InferenceMode	MlInferenceModeGuard, Ml.is_inference_mode_enabled	verified	test_ml_frontend frontend/autograd		
+autograd	torch::autograd::DetectAnomalyGuard, AnomalyMode::is_enabled	Ml.is_anomaly_enabled, MlAnomalyGuard	verified	test_ml_frontend frontend/autograd		
+autograd	torch::autograd::AnomalyMode::set_enabled	Ml.set_anomaly_enabled	implemented			
+autograd	torch::Tensor::register_hook	Tensor.register_hook	verified	test_ml_frontend frontend/function		threadsafe func; runs on the engine's thread
+autograd	torch::Tensor::remove_hook	Tensor.remove_hook	verified	test_ml_frontend frontend/function		
+autograd	torch::autograd::Function<T>	MlFunction, Ml.apply	verified	test_ml_frontend frontend/function		threadsafe interface; apply keeps a copy
+autograd	torch::autograd::AutogradContext	MlAutogradContext	verified	test_ml_frontend frontend/function		nocopy, lent to one call; saved_data typed Int, Float, Bool, String
+autograd	torch::autograd::Node::register_hook / register_prehook		missing			hooks on a grad_fn node; tensor hooks cover the gradient of a tensor
+autograd	torch::Tensor::register_post_accumulate_grad_hook		missing			a hook on the leaf sees the gradient before accumulation
+autograd	torch::autograd::Engine::queue_callback		missing			run code after backward returns
+autograd	torch::autograd::Function<T>::setup_context		missing			forward saves what backward needs
+optim	torch::optim::Optimizer	MlOptimizer.step, step_with, zero_grad, save, load, save_to, load_from	verified	test_ml_frontend frontend/optim		zero_grad, step, step_with, param groups, save and load
+optim	torch::optim::OptimizerParamGroup	MlOptimizer.add_param_group_sgd, group_count, lr	verified	test_ml_frontend frontend/optim		a group with SGD options; the learning rates read back per group
+optim	torch::optim::OptimizerParamGroup (other options, set_lr, params)	MlOptimizer.add_param_group, add_param_group_adam, add_param_group_adagrad, add_param_group_rmsprop, set_lr, group_params	implemented			
+optim	torch::optim::SGD	MlOptimizer.sgd, MlSGDOptions	verified	test_ml_frontend frontend/optim		
+optim	torch::optim::Adam	MlOptimizer.adam, MlAdamOptions	verified	test_ml_frontend frontend/optim		
+optim	torch::optim::AdamW	MlOptimizer.adamw, MlAdamOptions.adamw_defaults	verified	test_ml_frontend frontend/optim		
+optim	torch::optim::Adagrad	MlOptimizer.adagrad, MlAdagradOptions	verified	test_ml_frontend frontend/optim		
+optim	torch::optim::RMSprop	MlOptimizer.rmsprop, MlRMSpropOptions	verified	test_ml_frontend frontend/optim		
+optim	torch::optim::LBFGS	MlOptimizer.lbfgs, MlLBFGSOptions	verified	test_ml_frontend frontend/optim		closure through step_with
+optim	torch::optim::LRScheduler	MlScheduler.step, step_on	verified	test_ml_frontend frontend/optim		
+optim	torch::optim::StepLR	MlScheduler.step_lr	verified	test_ml_frontend frontend/optim		
+optim	torch::optim::ReduceLROnPlateauScheduler	MlScheduler.reduce_on_plateau, MlPlateauOptions	verified	test_ml_frontend frontend/optim		
+runtime	torch::manual_seed	Ml.manual_seed	verified	test_ml_frontend frontend/optim frontend/data	repro	seeds the CPU and every CUDA device; the frontend programs give the bits native C++ gives from the same seed
+runtime	at::Generator (CPU)	MlGenerator	verified	test_ml_backend element_types	repro	same seed, same numbers
+runtime	at::Generator (CUDA)	MlGenerator	implemented		repro	MlGenerator.new(MlDevice.cuda(i), seed) builds; no test draws from it
+runtime	at::globalContext().setDeterministicAlgorithms		missing		repro	#1449: without it CUDA kernels that use atomics (index_add, scatter_add, some backward passes) can differ run to run
+runtime	at::globalContext().setDeterministicCuDNN / setBenchmarkCuDNN		missing		repro	#1449: cuDNN picks its algorithm per run while benchmark mode is on (LibTorch default: off)
+runtime	at::globalContext().setAllowTF32CuBLAS / setAllowTF32CuDNN		missing		repro	#1449: LibTorch defaults: cuBLAS TF32 off, cuDNN TF32 on, so GPU convolutions round to TF32 on Ampere and later
+runtime	at::set_num_threads / at::get_num_threads		missing		repro	#1449: CPU reductions can split differently with another intra-op thread count
+runtime	at::autocast (mixed precision)		missing		repro	#1449: Float16 and BFloat16 tensors are available; automatic casting is not
+runtime	numerics: CPU and CUDA agree	Tensor.to	verified	test_ml_gpu gpu/gpu gpu/gpu_train	repro	within tolerance, not bit for bit: a 2048 matmul and backward, and Adam training losses (rtol 1e-4, atol 1e-5); the operator parity cases on CUDA in test_ml_parity_gpu
+runtime	checkpoint: save and resume on the same device	MlModule.save_to	verified	test_ml_frontend frontend/optim	repro	model and Adam state saved, loaded by Iron and by C++, and the next step is the same bits
+runtime	checkpoint: across devices	MlInputArchive.load_from_to	verified	test_ml_gpu gpu/gpu_train	repro	saved on the GPU, loaded on the CPU, and the other way
+runtime	checkpoint: across bridge ABI versions and LibTorch builds	MlInputArchive.load_from	implemented		repro	the archive is LibTorch's own format and the bridge ABI does not change it, but no test loads an archive written by another package
+runtime	data: sampler state resume	MlSampler.save_to	verified	test_ml_frontend frontend/data	repro	a saved random sampler continues the same order in Iron and in C++
+runtime	data: ordered batches with workers	MlDataLoaderOptions	verified	test_ml_frontend frontend/data	repro	enforce_ordering with 2 workers gives the order of the sampler
+device	torch::Device	MlDevice	verified	test_ml_gpu gpu/gpu		
+device	torch::cuda::is_available	Ml.cuda_is_available	verified	test_ml_gpu gpu/gpu		
+device	torch::cuda::device_count	Ml.cuda_device_count	verified	test_ml_gpu gpu/gpu		
+device	torch::cuda::synchronize	Ml.synchronize	verified	test_ml_gpu gpu/gpu		
+device	torch::cuda::manual_seed / manual_seed_all	Ml.manual_seed	verified	test_ml_gpu gpu/gpu		torch::manual_seed seeds every CUDA device; no per-device seed
+device	torch::cuda::cudnn_is_available		missing			
+device	c10::cuda::CUDAStream, CUDAGuard, events		missing			every operation runs on the current device's default stream
+device	torch::mps::*		unavailable			no MPS backend package (macOS packages are CPU only)
+device	torch::xpu::*		unavailable			no XPU backend package
+other	torch::nn::functional::*		operators			the functional forms are the generated operators: src/ml/gen/inventory.tsv
+other	torch::fft, torch::linalg, torch::special, torch::sparse, torch::nested		operators			operator namespaces: src/ml/gen/inventory.tsv
+other	torch::nn::parallel::data_parallel		missing			one device per model
+other	torch::distributed (c10d ProcessGroup, RPC, FSDP)		missing			no multi-process training; MlSampler.distributed_* splits data by rank
+other	torch::jit::load, torch::jit::compile (TorchScript)		missing			no loading of models exported from Python
+other	torch::inductor::AOTIModelPackageLoader		missing			no AOT Inductor packages
+other	torch::nativert		missing			
+other	TORCH_LIBRARY (custom operator registration)		outside			registers C++ kernels at load time; MlFunction covers a custom autograd function
+other	torch::python		outside			needs a Python interpreter
