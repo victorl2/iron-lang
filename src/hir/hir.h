@@ -234,6 +234,11 @@ struct IronHIR_Block {
 struct IronHIR_Stmt {
     IronHIR_StmtKind kind;
     Iron_Span        span;
+    /* Lowered ahead of the statement that follows it as part of that
+     * statement's full expression (the once-evaluated operands of a
+     * compound assignment, `store.lock().get().n += 1`): its temporaries,
+     * a lock guard among them, are dropped after the following one. */
+    bool             temps_to_next;
 
     union {
         /* IRON_HIR_STMT_LET */

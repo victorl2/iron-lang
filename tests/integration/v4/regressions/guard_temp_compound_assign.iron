@@ -1,0 +1,53 @@
+-- `store.lock().get().n += 1` holds the lock through the write. The
+-- guard of the target was a temporary of the once-evaluated read and was
+-- unlocked before the store, so tasks lost increments (and the thread
+-- sanitizer reported a race on borrow_accept/thread_readers.iron).
+object Tally {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+}
+
+object Pair {
+    var a: Int
+    var b: Int
+    init(a: Int, b: Int) {
+        self.a = a
+        self.b = b
+    }
+}
+
+val store = Mutex(shared Tally(0))
+val pairs = Mutex(shared Pair(0, 0))
+
+func bump(times: Int) {
+    for i in range(times) {
+        store.lock().get().n += 1
+        pairs.lock().get().a += i % 3
+        pairs.lock().get().b -= 1
+    }
+}
+
+func main() {
+    val t1 = spawn("t1") {
+        bump(20000)
+        return 0
+    }
+    val t2 = spawn("t2") {
+        bump(20000)
+        return 0
+    }
+    val t3 = spawn("t3") {
+        bump(20000)
+        return 0
+    }
+    bump(20000)
+    await t1
+    await t2
+    await t3
+    println("{store.lock().get().n}")
+    val a = pairs.lock().get().a
+    val b = pairs.lock().get().b
+    println("{a} {b}")
+}

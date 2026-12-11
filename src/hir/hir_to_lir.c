@@ -393,6 +393,9 @@ typedef struct {
     IronLIR_Module  *lir_module;
 
     StatementTemp *statement_temps;
+    /* The temporaries of statements marked temps_to_next, dropped after
+     * the first statement after them that is not marked. */
+    StatementTemp *carried_temps;
     bool conditional_operand;
 
     /* Current function state */
@@ -4757,7 +4760,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
     Iron_Span span = stmt->span;
     StatementTemp *outer = ctx->statement_temps;
-    ctx->statement_temps = NULL;
+    StatementTemp *carried = ctx->carried_temps;
+    ctx->carried_temps = NULL;
+    ctx->statement_temps = stmt->temps_to_next ? NULL : carried;
 
     switch (stmt->kind) {
     case IRON_HIR_STMT_LET: {
@@ -6151,6 +6156,18 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
     default:
         break;
+    }
+    if (stmt->temps_to_next) {
+        if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
+            for (ptrdiff_t i = 0; i < arrlen(ctx->statement_temps); i++)
+                arrput(carried, ctx->statement_temps[i]);
+            ctx->carried_temps = carried;
+        } else {
+            arrfree(carried);
+        }
+        arrfree(ctx->statement_temps);
+        ctx->statement_temps = outer;
+        return;
     }
     finish_statement_temps(ctx, span);
     arrfree(ctx->statement_temps);

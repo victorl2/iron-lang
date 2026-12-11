@@ -945,6 +945,16 @@ static IronHIR_Expr *lower_ca_operand_dual(IronHIR_LowerCtx *ctx,
     return hoist_expr_to_temp_hir(ctx, node, second_out, node->span);
 }
 
+/* The statements lowering a compound assignment put ahead of it (the
+ * operands hoisted above, statements of its value) belong to its full
+ * expression: their temporaries are dropped after the assignment. An
+ * unnamed guard in the target (`store.lock().get().n += 1`) was unlocked
+ * when the hoisted read was done, before the write. */
+static void hold_temps_to_next(IronHIR_Block *blk, int from) {
+    for (int i = from; i < blk->stmt_count; i++)
+        if (blk->stmts[i]) blk->stmts[i]->temps_to_next = true;
+}
+
 /* Build the write-target and read (RHS) HIR trees for a compound assignment
  * `target op= value`. Field/index targets share their (once-evaluated)
  * receiver and index subexpressions between both trees; every other target
@@ -1336,6 +1346,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         if (as->is_pub_setter && as->target &&
             as->target->kind == IRON_NODE_FIELD_ACCESS) {
             Iron_FieldAccess *tfa = (Iron_FieldAccess *)as->target;
+            int ca_mark = blk->stmt_count;
             IronHIR_Expr *obj   = lower_expr_hir(ctx, tfa->object);
             IronHIR_Expr *value = lower_expr_hir(ctx, as->value);
             if (is_compound_assign(as->op)) {
@@ -1366,6 +1377,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             arrput(args, value);
             IronHIR_Expr *mc = iron_hir_expr_method_call(
                 mod, obj, setter_name, args, 1, NULL, span);
+            if (is_compound_assign(as->op)) hold_temps_to_next(blk, ca_mark);
             IronHIR_Stmt *s = iron_hir_stmt_expr(mod, mc, span);
             iron_hir_block_add_stmt(blk, s);
             return NULL;
@@ -1380,6 +1392,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              * `get_obj().count += 1` evaluated get_obj() twice. */
             Iron_OpKind   base = compound_assign_base_op(as->op);
             IronHIR_BinOp hop  = ast_op_to_hir_binop(base);
+            int ca_mark = blk->stmt_count;
             IronHIR_Expr *target_read = NULL;
             IronHIR_Expr *target = lower_ca_target_dual(ctx, as->target,
                                                         &target_read);
@@ -1399,6 +1412,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             } else {
                 binop = iron_hir_expr_binop(mod, hop, target_read, value, ty, span);
             }
+            hold_temps_to_next(blk, ca_mark);
             IronHIR_Stmt *s = iron_hir_stmt_assign(mod, target, binop, span);
             iron_hir_block_add_stmt(blk, s);
         } else {
