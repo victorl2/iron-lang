@@ -8,7 +8,7 @@ object P {
     }
 }
 
-func f(p: *P, grow: func()) -> Int {
+func f(p: *P, grow: func() -> Void) -> Int {
     grow()
     return p.hp
 }

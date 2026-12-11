@@ -27,6 +27,7 @@
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "parser/ast.h"
+#include "parser/printer.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 
@@ -224,47 +225,7 @@ static bool reflection_hover(const IronLsp_Document *doc,
  * prints the annotation's own name/shape. */
 static const char *render_type_ann(Iron_Node *n, Iron_Arena *arena) {
     if (!n) return "Void";
-    if (n->kind == IRON_NODE_TYPE_ANNOTATION) {
-        Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)n;
-        /* Minimal Path-style rendering: name + optional ? and array brackets. */
-        SB tmp; sb_init(&tmp, arena);
-        /* Wrappers hold their type in an inner annotation and have no
-         * name of their own: `shared T`, `weak T`, `*T`, `[shared T]`. */
-        if (ta->is_pointer && ta->pointer_pointee) {
-            if (ta->is_nullable) sb_append(&tmp, "?");
-            sb_append(&tmp, "*");
-            if (ta->is_unchecked) sb_append(&tmp, "unchecked ");
-            sb_append(&tmp, render_type_ann(ta->pointer_pointee, arena));
-            return tmp.buf ? tmp.buf : "Unknown";
-        }
-        if (ta->is_array) sb_append(&tmp, "[");
-        if (ta->is_func) {
-            sb_append(&tmp, ta->is_threadsafe ? "threadsafe func(" : "func(");
-            for (int i = 0; i < ta->func_param_count; i++) {
-                if (i) sb_append(&tmp, ", ");
-                sb_append(&tmp, render_type_ann(ta->func_params[i], arena));
-            }
-            sb_append(&tmp, ")");
-            if (ta->func_return) {
-                sb_append(&tmp, " -> ");
-                sb_append(&tmp, render_type_ann(ta->func_return, arena));
-            }
-        } else if (ta->is_weak_rc && ta->weak_rc_inner) {
-            sb_append(&tmp, "weak ");
-            sb_append(&tmp, render_type_ann(ta->weak_rc_inner, arena));
-        } else if (ta->is_rc && ta->rc_inner) {
-            sb_append(&tmp, "shared ");
-            sb_append(&tmp, render_type_ann(ta->rc_inner, arena));
-        } else if (ta->is_array && !ta->name && ta->array_elem_ann) {
-            sb_append(&tmp, render_type_ann(ta->array_elem_ann, arena));
-        } else {
-            sb_append(&tmp, ta->name ? ta->name : "Unknown");
-        }
-        if (ta->is_array) sb_append(&tmp, "]");
-        if (ta->is_nullable) sb_append(&tmp, "?");
-        return tmp.buf ? tmp.buf : "Unknown";
-    }
-    return "Unknown";
+    return n->kind == IRON_NODE_TYPE_ANNOTATION ? iron_print_ast(n, NULL, arena) : "Unknown";
 }
 
 /* Render a function's parameter list (between parens, WITHOUT the

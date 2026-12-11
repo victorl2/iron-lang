@@ -2906,7 +2906,7 @@ patch object Audio {
     readonly func detach_all() {}
     readonly func active_slot_count() -> Int32 {}
     //iron:summary escapes(cb), task(cb)
-    readonly func attach_mixed_processor(cb: threadsafe func(Int, UInt32)) {}
+    readonly func attach_mixed_processor(cb: threadsafe func(Int, UInt32) -> Void) {}
     readonly func detach_mixed_processor() {}
 }
 
@@ -3140,9 +3140,9 @@ patch object AudioStream {
     readonly func detach_processor() {}
     readonly func set_buffer_size_default(size: Int32) {}
     //iron:summary escapes(cb), task(cb)
-    readonly func set_callback(stream: AudioStream, cb: threadsafe func(Int, UInt32)) {}
+    readonly func set_callback(stream: AudioStream, cb: threadsafe func(Int, UInt32) -> Void) {}
     //iron:summary escapes(cb), task(cb)
-    readonly func attach_processor(stream: AudioStream, cb: threadsafe func(Int, UInt32)) {}
+    readonly func attach_processor(stream: AudioStream, cb: threadsafe func(Int, UInt32) -> Void) {}
 }
 
 
@@ -3152,7 +3152,7 @@ patch object AudioStream {
 --
 -- Wired through the 16-slot Iron_Closure → AudioCallback trampoline
 -- registry built in Plan 68-01 Task 3 (iron_raylib.c:4518-4591).
--- Phase 73-01 probe confirmed Iron `cb: func(Int, UInt32)` lowers to
+-- Phase 73-01 probe confirmed Iron `cb: threadsafe func(Int, UInt32) -> Void` lowers to
 -- `Iron_Closure cb` at the foreign-method boundary.
 --
 -- Detach semantics: DetachAudioStreamProcessor / DetachAudioMixedProcessor

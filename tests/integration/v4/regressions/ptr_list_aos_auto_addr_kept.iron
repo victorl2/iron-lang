@@ -8,7 +8,7 @@ object P {
         self.x = x
         self.y = x * 10
     }
-    func bump(f: func()) {
+    func bump(f: func() -> Void) {
         f()
         self.x += 1
     }
@@ -30,13 +30,13 @@ func keep(var h: Hub, p: *P) {
 func keepf(var h: Hub, q: *Int) {
     h.q = q
 }
-func touch(var p: P, f: func()) {
+func touch(var p: P, f: func() -> Void) {
     p.x += 100
     f()
     p.y += 1
     println("in {p.x} {p.y}")
 }
-func touchf(q: *Int, f: func()) {
+func touchf(q: *Int, f: func() -> Void) {
     f()
     println("in {q}")
 }

@@ -5,7 +5,7 @@ object Cell {
     val v: Int
 }
 
-func each_sh(xs: shared [Cell], f: func(Int)) {
+func each_sh(xs: shared [Cell], f: func(Int) -> Void) {
     for x in xs {
         f(x.v)
     }

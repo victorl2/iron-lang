@@ -132,7 +132,7 @@ typedef struct Iron_Type {
         struct {
             struct Iron_Type         **param_types;
             int                        param_count;
-            struct Iron_Type          *return_type;
+            struct Iron_Type          *return_type; /* IRON_TYPE_VOID for a procedure */
             bool                       is_threadsafe;
         } func;
 

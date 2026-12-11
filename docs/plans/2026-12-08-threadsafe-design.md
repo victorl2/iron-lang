@@ -124,7 +124,7 @@ borrow checking is not needed.
 | an object: `threadsafe object Cache { ... }` | every `Cache` is thread-safe | the declaration: every field |
 | an interface: `threadsafe interface Job { ... }` | every object that implements `Job` is thread-safe | each `object X impl Job` |
 | a function type: `threadsafe func() -> Int` | a function value of this type only captures thread-safe values | where a closure or a named function becomes a value of the type |
-| a field: `var job: threadsafe func()` | every store into the field must be thread-safe | every store |
+| a field: `var job: threadsafe func() -> Void` | every store into the field must be thread-safe | every store |
 | a type parameter: `[T: ThreadSafe]` | every type given for `T` is thread-safe | every call or construction |
 
 `ThreadSafe` is written as an interface name only in a type parameter's

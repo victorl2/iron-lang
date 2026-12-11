@@ -757,7 +757,7 @@ DECLS = '''object Cell {
     func pin(h: shared Hub, k: Int) {
 %PIN%
     }
-    func with(f: func()) {
+    func with(f: func() -> Void) {
         f()
         self.v += 1
     }
@@ -767,7 +767,7 @@ object Hub {
 %SLOTS%
     var keep: [shared Cell]
     var f: func() -> Int
-    var g: func()
+    var g: func() -> Void
     init() {
 %INIT%
         self.keep = []
@@ -795,7 +795,7 @@ func pinvia(var p: Cell, h: shared Hub, k: Int) {
     p.pin(h, k)
 }
 
-func grow(p: *Cell, g: func()) {
+func grow(p: *Cell, g: func() -> Void) {
     g()
     println("grown {p.v}")
 }

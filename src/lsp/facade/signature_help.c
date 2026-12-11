@@ -26,6 +26,7 @@
 #include "analyzer/analyzer.h"
 #include "analyzer/scope.h"
 #include "parser/ast.h"
+#include "parser/printer.h"
 #include "lsp/facade/nav/nav_common.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
@@ -77,35 +78,7 @@ static void sb_append(SB *sb, const char *s) {
 /* Render a type annotation node as a string. */
 static const char *render_type_ann(Iron_Node *n, Iron_Arena *arena) {
     if (!n) return "Void";
-    if (n->kind == IRON_NODE_TYPE_ANNOTATION) {
-        Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)n;
-        SB tmp; sb_init(&tmp, arena);
-        /* Wrappers hold their type in an inner annotation and have no
-         * name of their own: `rc T`, `weak rc T`, `*T`, `[rc T]`. */
-        if (ta->is_pointer && ta->pointer_pointee) {
-            if (ta->is_nullable) sb_append(&tmp, "?");
-            sb_append(&tmp, "*");
-            if (ta->is_unchecked) sb_append(&tmp, "unchecked ");
-            sb_append(&tmp, render_type_ann(ta->pointer_pointee, arena));
-            return tmp.buf ? tmp.buf : "Unknown";
-        }
-        if (ta->is_array) sb_append(&tmp, "[");
-        if (ta->is_weak_rc && ta->weak_rc_inner) {
-            sb_append(&tmp, "weak ");
-            sb_append(&tmp, render_type_ann(ta->weak_rc_inner, arena));
-        } else if (ta->is_rc && ta->rc_inner) {
-            sb_append(&tmp, "shared ");
-            sb_append(&tmp, render_type_ann(ta->rc_inner, arena));
-        } else if (ta->is_array && !ta->name && ta->array_elem_ann) {
-            sb_append(&tmp, render_type_ann(ta->array_elem_ann, arena));
-        } else {
-            sb_append(&tmp, ta->name ? ta->name : "Unknown");
-        }
-        if (ta->is_array) sb_append(&tmp, "]");
-        if (ta->is_nullable) sb_append(&tmp, "?");
-        return tmp.buf ? tmp.buf : "Unknown";
-    }
-    return "Unknown";
+    return n->kind == IRON_NODE_TYPE_ANNOTATION ? iron_print_ast(n, NULL, arena) : "Unknown";
 }
 
 /* A parameter's type: the checker's, when it ran (`func(Int) -> Int`
@@ -479,7 +452,7 @@ static const char *func_type_label(const char *name, const Iron_Type *t, Iron_Ar
         sb_append(&label, ts ? ts : "_");
     }
     sb_append(&label, ")");
-    if (t->func.return_type && t->func.return_type->kind != IRON_TYPE_VOID) {
+    if (t->func.return_type) {
         const char *rs = iron_type_to_string(t->func.return_type, arena);
         sb_append(&label, " -> ");
         sb_append(&label, rs ? rs : "_");

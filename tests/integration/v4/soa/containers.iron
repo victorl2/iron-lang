@@ -47,7 +47,7 @@ func apply(xs: [P, layout: soa], f: func(P) -> Int) -> Int {
     for p in xs { t += f(p) }
     return t
 }
-func each[T](xs: [T], f: func(T)) { for x in xs { f(x) } }
+func each[T](xs: [T], f: func(T) -> Void) { for x in xs { f(x) } }
 func keep[T](xs: [T]) -> [T] { return xs.copy() }
 func total(xs: [P]) -> Int { return xs.reduce(0, func(a: Int, p: P) -> Int { return a + p.x }) }
 func mutate(var xs: [P, layout: soa]) {

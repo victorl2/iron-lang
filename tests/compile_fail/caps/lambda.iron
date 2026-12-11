@@ -1,6 +1,6 @@
 -- A lambda's capabilities belong to the function that writes it.
 //iron:caps none
-func make() -> func() {
+func make() -> func() -> Void {
     return func() {
         println("called")
     }

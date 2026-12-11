@@ -535,7 +535,7 @@ void test_global_written_elsewhere_reaches_the_task_that_reads_it(void) {
 }
 
 #define TOUCH(BODY) \
-    "func touch(var x: Int, f: func()) {\n" \
+    "func touch(var x: Int, f: func() -> Void) {\n" \
     BODY \
     "    x += 1\n" \
     "}\n" \

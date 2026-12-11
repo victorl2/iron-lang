@@ -6,7 +6,7 @@ object P {
         self.hp = hp
     }
 }
-func touch(var x: Int, f: func()) {
+func touch(var x: Int, f: func() -> Void) {
     f()
 }
 

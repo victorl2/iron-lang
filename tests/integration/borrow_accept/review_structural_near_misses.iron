@@ -1,7 +1,7 @@
 -- output: 1
 -- output: 1 0
-func ignore(f: func()) {}
-func no_turns(f: func()) { for i in range(0) { f() } }
+func ignore(f: func() -> Void) {}
+func no_turns(f: func() -> Void) { for i in range(0) { f() } }
 
 var xs: [Int] = [1]
 func grow(n: Int) { xs.push(n) }

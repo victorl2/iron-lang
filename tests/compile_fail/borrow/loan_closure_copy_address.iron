@@ -12,7 +12,7 @@ object Hub {
         self.p = null
     }
 }
-func invoke(f: func()) { f() }
+func invoke(f: func() -> Void) { f() }
 
 //iron:borrow
 func mk(var h: Hub) {

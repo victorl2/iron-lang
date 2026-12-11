@@ -4,7 +4,7 @@
 object P {
     val hp: Int
 }
-func run(f: func()) {
+func run(f: func() -> Void) {
     f()
 }
 //iron:borrow

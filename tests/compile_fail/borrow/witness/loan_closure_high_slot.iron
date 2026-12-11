@@ -18,7 +18,7 @@ func rd(p: *P,
         n43: Int, n44: Int, n45: Int, n46: Int, n47: Int, n48: Int, n49: Int,
         n50: Int, n51: Int, n52: Int, n53: Int, n54: Int, n55: Int, n56: Int,
         n57: Int, n58: Int, n59: Int, n60: Int, n61: Int, n62: Int, n63: Int,
-        f: func()) -> Int {
+        f: func() -> Void) -> Int {
     val before = p.hp
     f()
     return before + p.hp

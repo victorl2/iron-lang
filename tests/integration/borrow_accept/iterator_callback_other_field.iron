@@ -6,7 +6,7 @@ object Batch {
         self.output = []
     }
 }
-func invoke(f: func()) { f() }
+func invoke(f: func() -> Void) { f() }
 func main() {
     var b = Batch()
     for x in b.source {

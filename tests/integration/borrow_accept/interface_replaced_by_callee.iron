@@ -3,13 +3,13 @@
 // methods, or that assign another global; the variable is replaced after
 // the method returns.
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
     func show()
 }
 
 object Small impl Act {
     val n: Int
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         println("small {self.n}")
     }

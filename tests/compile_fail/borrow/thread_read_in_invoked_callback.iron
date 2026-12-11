@@ -1,4 +1,4 @@
-func call_now(f: func()) { f() }
+func call_now(f: func() -> Void) { f() }
 //iron:borrow
 func main() {
     var n = 0

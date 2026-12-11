@@ -28,6 +28,7 @@ the invalid internal state being reported.
 | E0107 | `IRON_ERR_PARSE_DEPTH_EXCEEDED` | Syntax nesting exceeds the parser recursion limit. | Thousands of nested parentheses. | emitted |
 | E0175 | `IRON_ERR_KEYWORD_NOT_BINDING_NAME` | Reserved keyword used as a binding name. | `val copy = 1` | emitted |
 | E0176 | `IRON_ERR_MISSING_VAL_VAR` | Binding or field omits `val` or `var`. | `count: Int = 0` in an object. | emitted |
+| E0177 | `IRON_ERR_FUNC_TYPE_RETURN` | A function type must state its return type. | Use `f: func()` where `f: func() -> Void` is required. | emitted |
 | E0200 | `IRON_ERR_UNDEFINED_VAR` | Identifier has no declaration in scope. | `println(missing)` | emitted |
 | E0201 | `IRON_ERR_DUPLICATE_DECL` | Name is declared more than once in the package namespace. | Two files both declare `func run() {}`. | emitted |
 | E0202 | `IRON_ERR_TYPE_MISMATCH` | Expression does not have the required type. | `val n: Int = "x"` | emitted |
@@ -115,7 +116,7 @@ the invalid internal state being reported.
 | E0284 | `IRON_ERR_DROP_DUPLICATE` | Object declares more than one `drop`. | Two `drop` blocks in one object. | emitted |
 | E0285 | `IRON_ERR_COPY_DUPLICATE` | Object declares more than one `copy`. | Two `copy` blocks in one object. | emitted |
 | E0286 | `IRON_ERR_COPY_OF_NOCOPY_TYPE` | An operation would copy a single-owner value or consume a value lent by the caller, including reading one out of a list or table by copy (binding `m.get(k)`, `values()`, `get_or`, `copy()`, destructuring a tuple binding). The diagnostic identifies the source, operation and nocopy type. | Store a closure that captures a nocopy handle. | emitted |
-| E0840 | `IRON_ERR_THREADSAFE` | A written thread-safety promise fails. The diagnostic identifies the first unsafe field, capture, or type argument. | Store a closure capturing a mutable local in a `threadsafe func()` field. | emitted |
+| E0840 | `IRON_ERR_THREADSAFE` | A written thread-safety promise fails. The diagnostic identifies the first unsafe field, capture, or type argument. | Store a closure capturing a mutable local in a `threadsafe func() -> Void` field. | emitted |
 | E0287 | `IRON_ERR_DROP_NOT_READONLY` | `drop` carries the forbidden readonly modifier. | `readonly drop {}` | emitted |
 | E0288 | `IRON_ERR_DROP_NO_EARLY_RETURN` | `drop` returns before cleanup finishes. | `return` inside `drop`. | emitted |
 | E0289 | `IRON_ERR_PTR_REGIME_MISMATCH` | Checked and unchecked pointer regimes are mixed. | Assign `*T` to `*unchecked T`. | emitted |

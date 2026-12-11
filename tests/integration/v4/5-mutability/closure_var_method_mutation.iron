@@ -11,7 +11,7 @@ object Counter {
     func bump() { self.n = self.n + 1 }
 }
 
-func run_twice(f: func()) {
+func run_twice(f: func() -> Void) {
     f()
     f()
 }

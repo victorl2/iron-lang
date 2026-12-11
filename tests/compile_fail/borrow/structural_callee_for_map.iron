@@ -1,6 +1,6 @@
 // B3: a callee runs a `for` loop over the map it is given and calls the
 // closure it is given in the loop; the closure removes an entry.
-func each_m(m: Map[Int, Int], f: func(Int)) {
+func each_m(m: Map[Int, Int], f: func(Int) -> Void) {
     for (k, v) in m {
         f(k)
     }

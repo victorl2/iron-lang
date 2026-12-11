@@ -130,7 +130,8 @@ IronLIR_Func *iron_lir_func_create(IronLIR_Module *mod, const char *name,
     if (!fn) iron_oom_abort("lir.c:iron_lir_func_create");
     memset(fn, 0, sizeof(*fn));
     fn->name         = name;
-    fn->return_type  = return_type;
+    /* A procedure has no LIR result slot, including a written -> Void. */
+    fn->return_type  = return_type && return_type->kind != IRON_TYPE_VOID ? return_type : NULL;
     fn->params       = params;
     fn->param_count  = param_count;
     fn->next_value_id = 1;

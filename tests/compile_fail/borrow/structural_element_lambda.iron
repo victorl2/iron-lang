@@ -1,6 +1,6 @@
 -- B3: f(xs[0], ...) borrows an element for the call, and the lambda the
 -- callee runs grows the list.
-func f(p: *Int, grow: func()) -> String {
+func f(p: *Int, grow: func() -> Void) -> String {
     grow()
     return "{p}"
 }

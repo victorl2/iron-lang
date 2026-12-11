@@ -575,15 +575,19 @@ requests the first batches. A batch is a list of examples, and
 result of the batch it belongs to, and later batches still come:
 
 ```iron
-var loader = MlDataLoader.new(dataset, sampler, MlDataLoaderOptions(32, 2, null, true, false))
-while true {
-    val b = loader.next()
-    if b == null {
-        break
-    }
-    match b {
-        MlResult.Ok(examples) -> train_on(examples)
-        MlResult.Err(e) -> println(e.to_string())
+import ml
+
+func train_epoch(dataset: MlDataset, sampler: MlSampler, train_on: func([MlExample]) -> Void) {
+    var loader = MlDataLoader.new(dataset, sampler, MlDataLoaderOptions(32, 2, null, true, false))
+    while true {
+        val b = loader.next()
+        if b == null {
+            break
+        }
+        match b {
+            MlResult.Ok(examples) -> train_on(examples)
+            MlResult.Err(e) -> println(e.to_string())
+        }
     }
 }
 ```

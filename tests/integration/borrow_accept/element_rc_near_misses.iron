@@ -11,7 +11,7 @@ object P {
     func twice() -> Int {
         return self.x * 2
     }
-    func run(f: func()) {
+    func run(f: func() -> Void) {
         f()
         self.x += 1
     }
@@ -48,7 +48,7 @@ object H {
 }
 
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
 }
 
 object Small impl Act {
@@ -56,7 +56,7 @@ object Small impl Act {
     init(n: Int) {
         self.n = n
     }
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         self.n += 1
     }

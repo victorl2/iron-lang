@@ -22,7 +22,7 @@ object Runner {
     func tick() { self.game.update(10) }
 }
 
-func run_twice(f: func()) {
+func run_twice(f: func() -> Void) {
     f()
     f()
 }

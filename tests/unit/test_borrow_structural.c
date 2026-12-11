@@ -46,21 +46,21 @@ void tearDown(void) {
     "        self.ys = []\n"                                                 \
     "    }\n"                                                                \
     "}\n"                                                                    \
-    "func apply(g: func()) {\n"                                              \
+    "func apply(g: func() -> Void) {\n"                                              \
     "    g()\n"                                                              \
     "}\n"                                                                    \
-    "func keep(g: func()) -> func() {\n"                                     \
+    "func keep(g: func() -> Void) -> func() -> Void {\n"                                     \
     "    return g\n"                                                         \
     "}\n"                                                                    \
-    "func touch(var x: Int, g: func()) {\n"                                  \
+    "func touch(var x: Int, g: func() -> Void) {\n"                                  \
     "    g()\n"                                                              \
     "    x += 1\n"                                                           \
     "}\n"                                                                    \
-    "func read(p: *P, g: func()) -> Int {\n"                                 \
+    "func read(p: *P, g: func() -> Void) -> Int {\n"                                 \
     "    g()\n"                                                              \
     "    return p.hp\n"                                                      \
     "}\n"                                                                    \
-    "func peek(x: Int, g: func()) -> Int {\n"                                \
+    "func peek(x: Int, g: func() -> Void) -> Int {\n"                                \
     "    g()\n"                                                              \
     "    return x\n"                                                         \
     "}\n"                                                                    \
@@ -246,7 +246,7 @@ void test_element_pointer_and_a_lambda_that_grows_the_list(void) {
 void test_lent_nocopy_element_and_a_lambda_that_clears_the_list(void) {
     expect_b3(
         "nocopy object Token { val n: Int }\n"
-        "func sample(t: Token, cb: func()) -> Int { cb()\n    return t.n\n}\n"
+        "func sample(t: Token, cb: func() -> Void) -> Int { cb()\n    return t.n\n}\n"
         "func f() -> Int {\n"
         "    var xs = [Token(1)]\n"
         "    return sample(xs[0], func() { xs.clear() })\n"
@@ -549,7 +549,7 @@ void test_call_near_misses(void) {
 
 void test_unused_callback_and_distinct_destructured_roots(void) {
     expect_verified(
-        "func ignore(f: func()) {}\n"
+        "func ignore(f: func() -> Void) {}\n"
         "\n"
         "var xs: [Int] = [1]\n"
         "func grow(n: Int) { xs.push(n) }\n"
@@ -578,7 +578,7 @@ void test_unused_callback_and_distinct_destructured_roots(void) {
 void test_zero_executions_do_not_call_a_callback(void) {
     expect_verified(
         "var items: [Int] = [1]\nfunc grow(n: Int) { items.push(n) }\n"
-        "func never(cb: func()) { for i in range(0) { cb() } }\n"
+        "func never(cb: func() -> Void) { for i in range(0) { cb() } }\n"
         "func f() { for n in items { never(func() { grow(n) }) } }\n");
 }
 

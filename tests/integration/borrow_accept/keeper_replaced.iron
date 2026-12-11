@@ -1,7 +1,7 @@
 object Hub {
-    var cb: func()
+    var cb: func() -> Void
     init() { self.cb = func() {} }
-    func install(f: func()) { self.cb = f }
+    func install(f: func() -> Void) { self.cb = f }
     func run() { self.cb() }
 }
 object P { val hp: Int }

@@ -547,7 +547,7 @@
       </div>
 
       <article class="api-entry">
-        <h3 id="audiostream-set-callback"><code>AudioStream.set_callback(stream, cb: func(Int, UInt32))</code> <em>(currently unavailable)</em></h3>
+        <h3 id="audiostream-set-callback"><code>AudioStream.set_callback(stream, cb: threadsafe func(Int, UInt32) -&gt; Void)</code> <em>(currently unavailable)</em></h3>
         <p class="signature-meta">Category: <a href="#callbacks">Callbacks</a> &middot; raylib: <code>SetAudioStreamCallback</code></p>
         <p>Per-stream audio-thread callback. This API is documented for completeness, but it is not usable from Iron yet; use the <code>update</code> pattern instead.</p>
         <pre><code class="iron"><span class="syn-cm">-- Not yet available from Iron.</span></code></pre>

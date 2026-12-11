@@ -332,7 +332,7 @@ class ClosureGen(Gen):
         lam = Lambda([(xn, 'Int', xu)], None,
                      Block([ExprStmt(MethodCall(Var(sn, su), 'push', [Bin('*', Var(xn, xu), Lit(2))],
                                                 lambda m, f, c, x: c.items.append(x[0])))]))
-        fu = self.bind(fn, 'func(Int)', False)
+        fu = self.bind(fn, 'func(Int) -> Void', False)
         out = [Decl(sn, Raw(f'shared [{r.randint(0, 9)}]', None), False, ann=RCL, uid=su),
                Decl(fn, lam, False, uid=fu)]
         v0 = int(out[0].expr.text.split("[", 1)[1][:-1])

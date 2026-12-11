@@ -1,4 +1,4 @@
-func invoke(action: func()) { action() }
+func invoke(action: func() -> Void) { action() }
 
 func main() {
     var xs = [10]

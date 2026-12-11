@@ -1,5 +1,5 @@
 object Cell { val v: Int }
-func apply(f: func()) { f() }
+func apply(f: func() -> Void) { f() }
 
 func main() {
     var xs = [Cell(1), Cell(2)]

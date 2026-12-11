@@ -221,7 +221,7 @@ Iron_Type *iron_type_make_func(Iron_Arena *a, Iron_Type **params, int count, Iro
     memset(t, 0, sizeof(*t));
     t->kind              = IRON_TYPE_FUNC;
     t->func.param_count  = count;
-    t->func.return_type  = ret;
+    t->func.return_type  = ret ? ret : iron_type_make_primitive(IRON_TYPE_VOID);
     if (count > 0 && params) {
         Iron_Type **copy = (Iron_Type **)iron_arena_alloc(a,
             sizeof(Iron_Type *) * (size_t)count, _Alignof(Iron_Type *));
@@ -660,9 +660,7 @@ static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {
                 const char *ps = type_spelling(t->func.param_types[i], a, abi);
                 pos = iron_sat_appendf(buf, pos, sizeof(buf), "%s", ps);
             }
-            /* A lambda without a return type has none recorded. */
-            const char *rs = t->func.return_type
-                ? type_spelling(t->func.return_type, a, abi) : "Void";
+            const char *rs = type_spelling(t->func.return_type, a, abi);
             pos = iron_sat_appendf(buf, pos, sizeof(buf), ") -> %s", rs);
             size_t len = (size_t)pos + 1;
             char *out = (char *)iron_arena_alloc(a, len, 1);

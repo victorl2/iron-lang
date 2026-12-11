@@ -17,7 +17,7 @@ func [T].filter(f: func(T) -> Bool) -> [T] {}
 func [T].reduce[U](init: U, f: func(U, T) -> U) -> U {}
 //iron:caps none
 @fusible
-func [T].forEach(f: func(T)) {}
+func [T].forEach(f: func(T) -> Void) {}
 //iron:caps none
 @fusible
 func [T].sum() -> T {}

@@ -640,7 +640,7 @@ typedef struct {
     bool          is_func;
     Iron_Node   **func_params;      /* array of Iron_TypeAnnotation* for param types */
     int           func_param_count;
-    Iron_Node    *func_return;      /* return type annotation, NULL means void */
+    Iron_Node    *func_return;      /* required on a parsed function type */
     /* Phase 48: layout annotations for array types [T, layout: soa/aos] [T, unordered] */
     uint16_t      storage_align;    /* requested alignment for list elements */
     int           layout_hint;      /* 0 = none, 1 = soa, 2 = aos */

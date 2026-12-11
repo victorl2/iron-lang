@@ -1,6 +1,6 @@
 -- E0325: a lambda given to a callee awaits the task; the function awaits
 -- it again afterwards, on a path where the lambda may have run.
-func maybe(n: Int, f: func()) {
+func maybe(n: Int, f: func() -> Void) {
     if n > 2 {
         f()
     }

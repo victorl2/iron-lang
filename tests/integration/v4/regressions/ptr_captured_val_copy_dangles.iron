@@ -23,7 +23,7 @@ func clobber() -> Int {
     return y.hp + z.hp
 }
 
-func invoke(f: func()) { f() }
+func invoke(f: func() -> Void) { f() }
 func save(var h: Hub) {
     val x = P(5)
     invoke(func() { h.p = x })

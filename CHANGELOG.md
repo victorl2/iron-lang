@@ -226,7 +226,7 @@ This file is generated from those release notes automatically on each publish.
   stored closure cannot capture a list (E0328), and a spawn capturing one
   must be awaited in the same block.
 - **Lists:** `map`, `filter`, `reduce` and `forEach` work on any element
-  type and `map` produces the lambda's return type; `[func]` lists copy
+  type and `map` produces the lambda's return type. Lists of functions copy
   and free their elements' environments.
 - **Fixes:** `String?` / `Int?` object fields compile and construct;
   closure calls pass arguments correctly on Apple arm64; a `func` typed
@@ -1495,7 +1495,7 @@ This PR delivers three milestones in sequence: the original static dispatch work
 - Shared mutable captures between sibling closures
 
 #### Phase 47: Collection Methods
-- `arr.map(func(x) -> y)`, `arr.filter(func(x) -> Bool)`, `arr.reduce(init, func(acc, x) -> acc)`, `arr.forEach(func(x))`, `arr.sum()`
+- `arr.map(func(x) -> y)`, `arr.filter(func(x) -> Bool)`, `arr.reduce(init, func(acc, x) -> acc)`, `arr.forEach(f)`, `arr.sum()`
 - Method chaining: `arr.map(...).filter(...).sum()`
 - Array extension method syntax: `func [T].method[U](...)` with generic type parameters
 - Methods work on interface-typed split collections via inline per-type dispatch

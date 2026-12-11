@@ -797,7 +797,9 @@ func main() {
 ### 2.5 Function types
 
 `func(T1, T2) -> R` is the type of functions and lambdas taking `T1` and
-`T2` and returning `R`; omit `-> R` for a function that returns nothing.
+`T2` and returning `R`. Every function type states its return type. Write
+`func() -> Void` or `func(Int, String) -> Void` for a function that returns
+nothing. Declarations and lambdas may omit their own `-> Void`.
 Function values are created from lambda expressions (section 3.7); they
 can be stored in bindings, fields and lists and passed as arguments, and a
 function type can be a type argument (`Channel[func(Int) -> Int](4)`,
@@ -3879,7 +3881,7 @@ object P {
     }
 }
 
-func read_twice(p: *P, f: func()) -> Int {
+func read_twice(p: *P, f: func() -> Void) -> Int {
     val before = p.hp
     f()
     return before + p.hp
@@ -4278,7 +4280,7 @@ it calls:
 <!-- doctest-expect-error: E0377 -->
 ```iron
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
 }
 
 object Small impl Act {
@@ -4286,7 +4288,7 @@ object Small impl Act {
     init(n: Int) {
         self.n = n
     }
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         self.n += 1
     }
@@ -5098,7 +5100,7 @@ function of the standard library is unverified, so calls into it pass.
 
 A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
 which has no bodies, so the library's build writes there what the checker
-found. The second line of the stub is `-- iron-stub-borrow: 5`, the version
+found. The second line of the stub is `-- iron-stub-borrow: 6`, the version
 of this format (a stub of format 2, which lacks only the items `writes`,
 `result>a` and `replaces`, is still read, and so is one of format 4,
 which lacks only the capabilities). Above each public function and method stands
@@ -5689,7 +5691,7 @@ and the file is committed with the code. Nobody writes it by hand.
 ```text
 # Borrow-check contracts of the public functions of this package (manual 6.9.17).
 # Written by `iron check --update-contracts`: commit it with the code, do not edit it.
-format 5
+format 6
 rules 95
 
 Slot.init() verified full
@@ -6611,7 +6613,7 @@ Methods on `[T]` (and, where noted, on fixed arrays, bounded vectors and
 | `map(f: func(T) -> U) -> [U]` | transform |
 | `filter(f: func(T) -> Bool) -> [T]` | keep matching elements |
 | `reduce(init: U, f: func(U, T) -> U) -> U` | fold |
-| `forEach(f: func(T))` | call `f` on each element |
+| `forEach(f: func(T) -> Void)` | call `f` on each element |
 | `sum() -> T` | sum of an `[Int]` or `[Float]` |
 | `view() -> View[T]`, `view_mut() -> ViewMut[T]` | borrow the elements; the mutable form needs a `var` list |
 | `spare(n) -> ViewMut[T]`, `commit(k)` | reserve and zero `n` scalar elements, then append the first `k` written elements (`k <= n`) |
@@ -7988,7 +7990,7 @@ tuple_type     ::= '(' type ',' type { ',' type } ')'
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
 elem_type      ::= func_type | 'shared' type | 'weak' type | list_type | ptr_type | tuple_type | named_type
 list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )
-func_type      ::= [ 'threadsafe' ] 'func' [ '(' [ type { ',' type } ] ')' ] [ '->' type ]
+func_type      ::= [ 'threadsafe' ] 'func' [ '(' [ type { ',' type } ] ')' ] '->' type
 named_type     ::= IDENT '?' [ type_args ] | IDENT [ type_args ] [ '?' ]
                  | ( 'Simd' | 'Mask' ) '[' type ',' INT ']' [ '?' ]
 
@@ -8008,11 +8010,13 @@ of a tuple `primary`, an element is read as a `type` when
 
 - it starts with `?` or `*`: no expression does (there is no prefix `*`
   operator), so `Set[*Node]()` and `Channel[?*Node](1)` hold types;
-- it starts with `func` and its signature is not followed by `{`: a
-  `lambda` always has a block, so `Channel[func(Int) -> Int](4)` and
-  `Map[String, func(func(Int) -> Int) -> Int]()` hold function types while
-  `[func(x: Int) -> Int { return x }]`, `[func(x) { return x }]` and
-  `[func() { }]` are lists of lambdas;
+- it starts with `func`, gives the return type after `->`, and has no body.
+  For example, `Channel[func(Int) -> Int](4)` and
+  `Map[String, func(func(Int) -> Int) -> Int]()` hold function types.
+  The braces in `[func() { }]` give the lambda its body, so the expression
+  constructs a list containing one function of type `func() -> Void`.
+  `[func(x: Int) -> Int { return x }]` and `[func(x) { return x }]` also
+  contain lambdas;
 - it starts with `shared` or `weak` (other than the expression
   `weak null`) between the brackets of `postfix`, where nothing is
   indexed by a handle (`Box[shared Node](n)`, `Channel[weak Node](8)`). In

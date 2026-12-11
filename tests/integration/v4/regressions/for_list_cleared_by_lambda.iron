@@ -1,6 +1,6 @@
 -- @expect-panic: list changed
 -- A lambda passed to a call in the body clears the iterated list (#734).
-func each(f: func()) {
+func each(f: func() -> Void) {
     f()
 }
 func main() {

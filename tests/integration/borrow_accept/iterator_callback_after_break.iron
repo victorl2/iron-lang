@@ -1,5 +1,5 @@
 var numbers: [Int] = [7]
-func invoke(f: func()) { f() }
+func invoke(f: func() -> Void) { f() }
 func main() {
     var first = 0
     for x in numbers {

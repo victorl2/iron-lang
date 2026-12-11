@@ -9,7 +9,7 @@ object Q {
         self.n = n
         self.s = "abc"
     }
-    func run(f: func()) {
+    func run(f: func() -> Void) {
         f()
         self.n += 1
         println("{self.n}")

@@ -1,8 +1,8 @@
 object P { val hp: Int }
 object Hub {
-    var cb: func(*P)
+    var cb: func(*P) -> Void
     init() { self.cb = func(p: *P) {} }
-    func install(f: func(*P)) { self.cb = f }
+    func install(f: func(*P) -> Void) { self.cb = f }
     func run(p: *P) { self.cb(p) }
 }
 var kept: ?*P = null

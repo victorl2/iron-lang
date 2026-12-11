@@ -1,5 +1,5 @@
 -- B3: an element passed by reference is borrowed for the entire call.
-func touch(var x: Int, f: func()) {
+func touch(var x: Int, f: func() -> Void) {
     f()
     x += 1
 }

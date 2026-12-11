@@ -5,7 +5,7 @@ object Handler {
     val name: String
     val run: func(Int) -> Int
     val greet: func(String) -> String
-    val fire: func()
+    val fire: func() -> Void
 }
 func main() {
     val k = 100

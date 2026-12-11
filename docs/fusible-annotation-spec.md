@@ -68,7 +68,7 @@ The following five collection methods are annotated `@fusible` in `src/stdlib/li
 | `map` | Transform | `func [T].map[U](f: func(T) -> U) -> [U]` | Apply `f(elem)` producing a new element | Inline transform, pass result to next stage |
 | `filter` | Predicate | `func [T].filter(f: func(T) -> Bool) -> [T]` | Apply `f(elem)` producing a Bool | Conditional: if true, pass element to next stage; if false, `continue` |
 | `reduce` | Accumulate | `func [T].reduce[U](init: U, f: func(U, T) -> U) -> U` | Apply `f(acc, elem)` producing new accumulator | Update accumulator inline; initialized once before the loop |
-| `forEach` | Terminal | `func [T].forEach(f: func(T))` | Apply `f(elem)` for side effect | Execute body inline, no result propagation |
+| `forEach` | Terminal | `func [T].forEach(f: func(T) -> Void)` | Apply `f(elem)` for side effect | Execute body inline, no result propagation |
 | `sum` | Terminal | `func [T].sum() -> T` | `acc += elem` | Accumulate with addition |
 
 ---

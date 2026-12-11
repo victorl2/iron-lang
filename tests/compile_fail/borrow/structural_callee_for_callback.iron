@@ -5,13 +5,13 @@ object Cell {
     val v: Int
 }
 
-func each(xs: [Cell], f: func(Int)) {
+func each(xs: [Cell], f: func(Int) -> Void) {
     for x in xs {
         f(x.v)
     }
 }
 
-func each2(xs: [Cell], f: func(Int)) {
+func each2(xs: [Cell], f: func(Int) -> Void) {
     each(xs, f)
 }
 
