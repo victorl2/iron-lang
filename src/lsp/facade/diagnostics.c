@@ -43,6 +43,12 @@ static void attach_range(yyjson_mut_doc *d, yyjson_mut_val *parent,
     yyjson_mut_obj_add_val (d, parent, key, range);
 }
 
+static const char *diagnostic_uri(const IronLsp_Document *doc) {
+    if (doc && doc->editor_uri) return doc->editor_uri;
+    return doc && doc->uri ? doc->uri : "";
+}
+
+
 /* Build the diagnostics[] array. Caller owns the returned value. */
 static yyjson_mut_val *build_diagnostics_array(yyjson_mut_doc           *d,
                                                  const Iron_DiagList      *diags,
@@ -111,7 +117,7 @@ static yyjson_mut_val *build_diagnostics_array(yyjson_mut_doc           *d,
             yyjson_mut_val *rel_obj = yyjson_mut_obj(d);
             yyjson_mut_val *loc = yyjson_mut_obj(d);
             yyjson_mut_obj_add_strcpy(d, loc, "uri",
-                                        doc && doc->uri ? doc->uri : "");
+                                        diagnostic_uri(doc));
             attach_range(d, loc, "range",
                          ilsp_span_to_lsp_range(dg->related_span, doc, enc));
             yyjson_mut_obj_add_val(d, rel_obj, "location", loc);
@@ -126,7 +132,7 @@ static yyjson_mut_val *build_diagnostics_array(yyjson_mut_doc           *d,
             /* location: { uri, range } */
             yyjson_mut_val *loc = yyjson_mut_obj(d);
             yyjson_mut_obj_add_strcpy(d, loc, "uri",
-                                        doc && doc->uri ? doc->uri : "");
+                                        diagnostic_uri(doc));
             attach_range(d, loc, "range", range);
             yyjson_mut_obj_add_val(d, rel_obj, "location", loc);
             /* message (a help may be long: never truncated) */
@@ -164,7 +170,7 @@ yyjson_mut_doc *ilsp_build_publish_diagnostics(const Iron_DiagList           *di
 
     yyjson_mut_val *params = yyjson_mut_obj(d);
     yyjson_mut_obj_add_strcpy(d, params, "uri",
-                                doc && doc->uri ? doc->uri : "");
+                                diagnostic_uri(doc));
     if (doc) {
         yyjson_mut_obj_add_int(d, params, "version", doc->version);
     }

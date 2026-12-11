@@ -26,6 +26,7 @@
  * Thread discipline: all five handlers run on the main dispatcher
  * thread. The documents map is mutated only from here. */
 
+#include "lsp/server/document_uri.h"
 #include "lsp/server/server.h"
 #include "lsp/server/dispatch.h"
 #include "lsp/server/cancel.h"
@@ -154,6 +155,9 @@ void ilsp_handle_didOpen(IronLsp_Server *s, struct yyjson_doc *doc,
     int32_t     version = (int32_t)yyjson_get_int(yyjson_obj_get(td, "version"));
     if (!uri || !text) return;
 
+    const char *editor_uri = uri;
+    uri = ilsp_document_key(uri, arena);
+    if (!uri) return;
     ensure_documents_map(s);
 
     /* Idempotent: a duplicate didOpen replaces the existing document.
@@ -173,6 +177,7 @@ void ilsp_handle_didOpen(IronLsp_Server *s, struct yyjson_doc *doc,
 
     IronLsp_Document *nd = ilsp_document_create(uri, text, strlen(text), version);
     if (!nd) return;
+    nd->editor_uri = strdup(editor_uri);
     shput(s->documents, uri, nd);
     if (s->workspace_index) {
         char *path = ilsp_workspace_path_from_uri(uri);
@@ -216,13 +221,12 @@ void ilsp_handle_didChange(IronLsp_Server *s, struct yyjson_doc *doc,
     int32_t new_ver = (int32_t)yyjson_get_int(yyjson_obj_get(td, "version"));
     if (!uri) return;
 
-    ptrdiff_t idx = shgeti(s->documents, uri);
-    if (idx < 0) {
+    IronLsp_Document *d = ilsp_open_document(s, uri);
+    if (!d) {
         fprintf(stderr,
                 "ironls: didChange for unknown URI %s -- dropping\n", uri);
         return;
     }
-    IronLsp_Document *d = s->documents[idx].value;
 
     IronLsp_PositionEncoding enc = s->position_encoding;
 
@@ -315,9 +319,8 @@ void ilsp_handle_didClose(IronLsp_Server *s, struct yyjson_doc *doc,
     if (!uri) return;
 
     if (!s->documents) return;
-    ptrdiff_t idx = shgeti(s->documents, uri);
-    if (idx < 0) return;   /* idempotent: closing unknown URI is a no-op. */
-    IronLsp_Document *d = s->documents[idx].value;
+    IronLsp_Document *d = ilsp_open_document(s, uri);
+    if (!d) return;   /* idempotent: closing unknown URI is a no-op. */
 
     /* Plan 05: stop the ASTWorker before freeing document memory. The
      * worker may still be mid-compile; ilsp_ast_worker_shutdown_and_join
@@ -332,7 +335,7 @@ void ilsp_handle_didClose(IronLsp_Server *s, struct yyjson_doc *doc,
     }
     /* The worker is stopped: clear what the closed file showed, after
      * anything it published. */
-    ilsp_facade_publish_cleared(s, d->uri);
+    ilsp_facade_publish_cleared(s, d->editor_uri ? d->editor_uri : d->uri);
     if (s->workspace_index) {
         char *path = ilsp_workspace_path_from_uri(d->uri);
         if (path) {
@@ -340,8 +343,8 @@ void ilsp_handle_didClose(IronLsp_Server *s, struct yyjson_doc *doc,
             free(path);
         }
     }
+    shdel(s->documents, d->uri);
     ilsp_document_destroy(d);
-    shdel(s->documents, uri);
 }
 
 /* A source file changed on disk. The open documents of its package are
@@ -385,9 +388,8 @@ void ilsp_handle_didSave(IronLsp_Server *s, struct yyjson_doc *doc,
     yyjson_val *text_v = yyjson_obj_get(params, "text");
     const char *ntxt   = yyjson_get_str(text_v);
     if (ntxt && s->documents) {
-        ptrdiff_t idx = shgeti(s->documents, uri);
-        if (idx >= 0) {
-            IronLsp_Document *d = s->documents[idx].value;
+        IronLsp_Document *d = ilsp_open_document(s, uri);
+        if (d) {
             /* didSave doesn't carry a version: the text is the client's
              * current version, which the document keeps (the apply
              * function wants a rising number, so step and restore). */
@@ -400,7 +402,7 @@ void ilsp_handle_didSave(IronLsp_Server *s, struct yyjson_doc *doc,
         }
     }
     /* else: signal-only save -- no state change needed. */
-    reanalyze_open_documents(s, uri);
+    reanalyze_open_documents(s, ilsp_document_key(uri, arena));
 }
 
 /* ── workspace/didChangeWatchedFiles ───────────────────────────────── */
@@ -423,12 +425,14 @@ void ilsp_handle_didChangeWatchedFiles(IronLsp_Server *s,
         const char *uri = yyjson_get_str(yyjson_obj_get(ev, "uri"));
         if (!uri) continue;
 
+        uri = ilsp_document_key(uri, arena);
+        if (!uri) continue;
         IronLsp_WatchedKind kind = ilsp_workspace_classify(uri);
 
         /* If it's an open doc, note staleness. */
         bool open_doc = false;
         if (s->documents) {
-            if (shgeti(s->documents, uri) >= 0) open_doc = true;
+            if (ilsp_open_document(s, uri)) open_doc = true;
         }
 
         switch (kind) {
@@ -514,10 +518,9 @@ void ilsp_handle_text_document_diagnostic(IronLsp_Server *s,
     char *request_id = stringify_request_id(id_v);
 
     if (!s->documents) goto no_doc;
-    ptrdiff_t idx = shgeti(s->documents, uri);
-    if (idx < 0) goto no_doc;
+    IronLsp_Document *d = ilsp_open_document(s, uri);
+    if (!d) goto no_doc;
 
-    IronLsp_Document *d = s->documents[idx].value;
     if (!d->mailbox || !d->worker_started) goto no_doc;
 
     /* Post PULL_DIAGNOSTIC to the worker; the worker handles response

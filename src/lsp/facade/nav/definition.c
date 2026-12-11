@@ -45,19 +45,6 @@ static Iron_Span decl_ident_span(Iron_Node *decl) {
     return decl->span;
 }
 
-/* Determine whether the decl's recorded span.filename points at the
- * same file as `doc`. */
-static bool decl_is_in_doc(const Iron_Node *decl, const IronLsp_Document *doc) {
-    if (!decl || !doc || !doc->uri) return false;
-    const char *fn = decl->span.filename;
-    if (!fn || !*fn) return true;  /* default to same-file when unset */
-    if (strcmp(fn, doc->uri) == 0) return true;
-    /* doc->uri may be "file://..." while fn is a raw path; match suffix. */
-    size_t fl = strlen(fn);
-    size_t ul = strlen(doc->uri);
-    return (ul >= fl && strcmp(doc->uri + (ul - fl), fn) == 0);
-}
-
 /* Build the same-file LocationLink. */
 static IronLsp_LocationLink link_same_file(IronLsp_Document        *doc,
                                              Iron_Node               *ident,
@@ -221,7 +208,7 @@ static void resolve(IronLsp_Server          *server,
         arena, sizeof(*arr), _Alignof(IronLsp_LocationLink));
     if (!arr) goto done;
 
-    if (decl_is_in_doc(target, doc)) {
+    if (ilsp_nav_same_file(target->span.filename, doc->uri, arena)) {
         arr[0] = link_same_file(doc, ident, target, enc, arena);
     } else {
         IronLsp_IndexEntry *entry = NULL;

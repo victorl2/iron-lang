@@ -19,6 +19,7 @@
  * + ilsp_writer_enqueue at ILSP_PRIO_NOTIFICATION.
  */
 
+#include "lsp/server/document_uri.h"
 #include "lsp/server/handlers_workspace_diag.h"
 
 #include "lsp/facade/workspace_diagnostic.h"
@@ -125,7 +126,7 @@ void ilsp_handle_workspace_diagnostic(struct IronLsp_Server *s,
         yyjson_mut_obj_add_strcpy(rd, rep_obj, "kind",
                                     rep->kind ? rep->kind : "unchanged");
         yyjson_mut_obj_add_strcpy(rd, rep_obj, "uri",
-                                    rep->uri ? rep->uri : "");
+                                    ilsp_editor_uri(s, rep->uri, &fac_arena));
         if (rep->version >= 0) {
             yyjson_mut_obj_add_int(rd, rep_obj, "version", rep->version);
         }

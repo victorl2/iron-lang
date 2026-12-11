@@ -11,6 +11,7 @@
 #include "lsp/store/workspace.h"
 #include "util/os.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -120,6 +121,41 @@ char *ilsp_workspace_find_root(const char *start_path) {
     }
     free(cur);
     return NULL;
+}
+
+/* realpath wrapper: returns malloc'd canonical path or strdup(path) if
+ * realpath fails (the file might not exist yet). */
+char *ilsp_workspace_canonical_path(const char *path) {
+    if (!path) return NULL;
+    char resolved[PATH_MAX];
+    char *canonical = NULL;
+    if (realpath(path, resolved)) {
+        canonical = strdup(resolved);
+    } else {
+        /* An unsaved or deleted file can still have a symlinked parent. */
+        const char *slash = strrchr(path, '/');
+        if (slash && slash != path) {
+            char *parent = strdup(path);
+            if (parent) parent[slash - path] = 0;
+            if (parent && realpath(parent, resolved)) {
+                size_t n = strlen(resolved) + strlen(slash) + 1;
+                canonical = malloc(n);
+                if (canonical) snprintf(canonical, n, "%s%s", resolved, slash);
+            }
+            free(parent);
+        }
+        if (!canonical) canonical = strdup(path);
+    }
+#ifdef _WIN32
+    /* Package file markers and compiler spans use forward slashes.
+     * _fullpath returns backslashes, including for a decoded file URI. */
+    if (canonical) {
+        if (canonical[0] >= 'a' && canonical[0] <= 'z' && canonical[1] == ':')
+            canonical[0] -= 'a' - 'A';
+        for (char *p = canonical; *p; p++) if (*p == '\\') *p = '/';
+    }
+#endif
+    return canonical;
 }
 
 static int ends_with(const char *s, const char *suffix) {

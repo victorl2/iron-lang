@@ -118,7 +118,7 @@ static IronLsp_LocationLink build_impl_link(
         L.target_selection_range = ilsp_nav_entry_span_to_range(entry, sel_span, enc);
         L.target_uri = ilsp_nav_path_to_uri(impl->canonical_path, arena);
     } else if (origin_doc && origin_doc->uri && impl->canonical_path &&
-                strcmp(impl->canonical_path, origin_doc->uri) == 0) {
+                ilsp_nav_same_file(impl->canonical_path, origin_doc->uri, arena)) {
         L.target_range           = ilsp_span_to_lsp_range(range_span, origin_doc, enc);
         L.target_selection_range = ilsp_span_to_lsp_range(sel_span, origin_doc, enc);
         L.target_uri = iron_arena_strdup(arena, origin_doc->uri,
@@ -156,7 +156,7 @@ static IronLsp_LocationLink build_method_link(
         L.target_selection_range = ilsp_nav_entry_span_to_range(entry, method->ident_span, enc);
         L.target_uri = ilsp_nav_path_to_uri(impl->canonical_path, arena);
     } else if (origin_doc && origin_doc->uri && impl->canonical_path &&
-                strcmp(impl->canonical_path, origin_doc->uri) == 0) {
+                ilsp_nav_same_file(impl->canonical_path, origin_doc->uri, arena)) {
         L.target_range           = ilsp_span_to_lsp_range(method->sig_span, origin_doc, enc);
         L.target_selection_range = ilsp_span_to_lsp_range(method->ident_span, origin_doc, enc);
         L.target_uri = iron_arena_strdup(arena, origin_doc->uri,
@@ -278,7 +278,7 @@ void ilsp_facade_nav_implementation(IronLsp_Server             *server,
         : NULL;
 
     /* Derive iface triple keyed on the open doc's URI. */
-    const char *doc_key = doc->uri ? doc->uri : "";
+    const char *doc_key = ilsp_nav_uri_to_path(doc->uri ? doc->uri : "", arena);
     IronLsp_SymbolId triple = triple_for_iface_in_doc(
         doc_key, ifc->name ? ifc->name : "", arena);
 

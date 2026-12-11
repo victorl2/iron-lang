@@ -128,7 +128,8 @@ IronLsp_Document *ilsp_document_create(const char *uri,
 
 void ilsp_document_destroy(IronLsp_Document *doc) {
     if (!doc) return;
-    if (doc->uri)  free(doc->uri);
+    free(doc->editor_uri);
+    free(doc->uri);
     if (doc->text) free(doc->text);
     ilsp_line_index_destroy(&doc->line_idx);
     if (doc->owns_lock) IRON_MUTEX_DESTROY(doc->text_lock);
@@ -158,6 +159,7 @@ bool ilsp_document_snapshot(IronLsp_Document *doc, IronLsp_Document *out) {
     IRON_MUTEX_UNLOCK(doc->text_lock);
     if (!text) return false;
     out->uri      = doc->uri;   /* immutable while the document is open */
+    out->editor_uri = doc->editor_uri;
     out->text     = text;
     out->text_len = len;
     out->text_cap = len + 1;

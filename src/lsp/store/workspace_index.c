@@ -80,34 +80,18 @@ static char *slurp_file(const char *path, size_t *out_len) {
     return buf;
 }
 
-/* realpath wrapper: returns malloc'd canonical path or strdup(path) if
- * realpath fails (the file might not exist yet). */
-static char *canonicalize(const char *path) {
-    if (!path) return NULL;
-    char resolved[PATH_MAX];
-    char *canonical = strdup(realpath(path, resolved) ? resolved : path);
-#ifdef _WIN32
-    /* Package file markers and compiler spans use forward slashes.
-     * _fullpath returns backslashes, including for a decoded file URI. */
-    if (canonical) {
-        for (char *p = canonical; *p; p++) if (*p == '\\') *p = '/';
-    }
-#endif
-    return canonical;
-}
-
 /* Stored keys already have the index's spelling and can be borrowed. */
 static const char *lookup_key(const char *path_or_uri, char **owned) {
     *owned = NULL;
     if (strncmp(path_or_uri, "file://", 7) == 0) {
         char *path = ilsp_workspace_path_from_uri(path_or_uri);
-        *owned = canonicalize(path);
+        *owned = ilsp_workspace_canonical_path(path);
         free(path);
         return *owned;
     }
 #ifdef _WIN32
     if (strchr(path_or_uri, '\\')) {
-        *owned = canonicalize(path_or_uri);
+        *owned = ilsp_workspace_canonical_path(path_or_uri);
         return *owned;
     }
 #endif
@@ -307,7 +291,7 @@ static void add_or_replace_owned_entry(IronLsp_WorkspaceIndex *wi,
  * contents. */
 static void add_or_replace_entry(IronLsp_WorkspaceIndex *wi,
                                   const char *full_path) {
-    char *canon = canonicalize(full_path);
+    char *canon = ilsp_workspace_canonical_path(full_path);
     if (!canon) return;
 
     size_t src_len = 0;
@@ -358,7 +342,7 @@ IronLsp_WorkspaceIndex *ilsp_workspace_index_create(const char *workspace_root) 
     IronLsp_WorkspaceIndex *wi =
         (IronLsp_WorkspaceIndex *)calloc(1, sizeof(*wi));
     if (!wi) return NULL;
-    wi->workspace_root = workspace_root ? canonicalize(workspace_root) : NULL;
+    wi->workspace_root = workspace_root ? ilsp_workspace_canonical_path(workspace_root) : NULL;
     wi->entries        = NULL;
     sh_new_strdup(wi->entries);
     IRON_MUTEX_INIT(wi->lock);
@@ -451,7 +435,7 @@ void ilsp_workspace_index_update_buffer(IronLsp_WorkspaceIndex *wi,
                                          const char *source,
                                          size_t source_len) {
     if (!wi || !path || !source || !str_ends_with(path, ".iron")) return;
-    char *canon = canonicalize(path);
+    char *canon = ilsp_workspace_canonical_path(path);
     if (!canon) return;
 
     char *src = (char *)malloc(source_len + 1);
@@ -467,7 +451,7 @@ void ilsp_workspace_index_refresh_path(IronLsp_WorkspaceIndex *wi,
 
     /* A closed unsaved buffer stops shadowing the file. Drop its entry even
      * when the file disappeared, then restore the current disk contents. */
-    char *canon = canonicalize(path);
+    char *canon = ilsp_workspace_canonical_path(path);
     if (canon) {
         ilsp_workspace_index_invalidate_path(wi, canon);
         free(canon);

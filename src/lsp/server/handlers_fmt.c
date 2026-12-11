@@ -17,6 +17,7 @@
  * src/lsp/facade/fmt/format.c -- this TU calls ilsp_facade_format_full
  * only, preserving the single-call-site invariant. */
 
+#include "lsp/server/document_uri.h"
 #include "lsp/server/handlers_fmt.h"
 
 #include "lsp/server/server.h"
@@ -60,13 +61,6 @@ static void fmt_enqueue_result(IronLsp_Server *s, Iron_Arena *arena,
                                 yyjson_mut_doc *d, yyjson_mut_val *result) {
     ilsp_nav_wrap_response(d, request_id, result);
     fmt_enqueue_json(s, d, arena);
-}
-
-static IronLsp_Document *fmt_lookup_doc(IronLsp_Server *s, const char *uri) {
-    if (!s || !s->documents || !uri) return NULL;
-    ptrdiff_t idx = shgeti(s->documents, uri);
-    if (idx < 0) return NULL;
-    return s->documents[idx].value;
 }
 
 static _Atomic bool *fmt_register_cancel(IronLsp_Server *s, yyjson_val *id_v) {
@@ -134,7 +128,7 @@ void ilsp_handle_text_document_formatting(IronLsp_Server    *s,
         return;
     }
 
-    IronLsp_Document *d = fmt_lookup_doc(s, uri);
+    IronLsp_Document *d = ilsp_open_document(s, uri);
     if (!d) {
         /* Unknown document: empty TextEdit[] (spec-compliant). */
         fmt_enqueue_result(s, &body_arena, id_v, rd, yyjson_mut_arr(rd));
@@ -233,7 +227,7 @@ void ilsp_handle_text_document_range_formatting(IronLsp_Server    *s,
         return;
     }
 
-    IronLsp_Document *d = fmt_lookup_doc(s, uri);
+    IronLsp_Document *d = ilsp_open_document(s, uri);
     if (!d) {
         fmt_enqueue_result(s, &body_arena, id_v, rd, yyjson_mut_arr(rd));
         yyjson_mut_doc_free(rd);
@@ -305,7 +299,7 @@ void ilsp_handle_text_document_on_type_formatting(IronLsp_Server    *s,
     const char *ch_str = yyjson_get_str(ch_v);
     char trigger = (ch_str && ch_str[0]) ? ch_str[0] : '\0';
 
-    IronLsp_Document *d = fmt_lookup_doc(s, uri);
+    IronLsp_Document *d = ilsp_open_document(s, uri);
     if (!d) {
         fmt_enqueue_result(s, &body_arena, id_v, rd, yyjson_mut_arr(rd));
         yyjson_mut_doc_free(rd);

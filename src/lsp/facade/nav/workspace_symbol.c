@@ -317,17 +317,11 @@ static open_source_t *snapshot_open_sources(IronLsp_Server *server,
         const char *path = ilsp_nav_uri_to_path(doc->uri, arena);
         if (!path) continue;
 
-        const char *canonical = path;
-        char resolved[PATH_MAX];
-        if (realpath(path, resolved)) {
-            canonical = iron_arena_strdup(arena, resolved, strlen(resolved));
-            if (!canonical) continue;
-        }
-        if (!path_is_in_workspace(canonical, workspace_root)) continue;
+        if (!path_is_in_workspace(path, workspace_root)) continue;
         open_source_t source = {
             .document = doc,
-            .path = canonical,
-            .canonical_path = canonical,
+            .path = path,
+            .canonical_path = path,
         };
         arrput(sources, source);
     }

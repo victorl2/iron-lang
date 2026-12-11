@@ -926,6 +926,7 @@ if(IRON_BUILD_LSP)
         # canonical_path; facade is a HandlerBridgeFacade delegate preserving
         # the single iron_analyze_buffer call site (CORE-22).
         src/lsp/facade/workspace_diagnostic.c
+        src/lsp/server/document_uri.c
         src/lsp/server/handlers_workspace_diag.c
         # Phase 4 Plan 04-02 (EDIT-01, EDIT-02, EDIT-03, EDIT-06): completion
         # engine facade + handlers + capability shape override. Consumes the

@@ -181,11 +181,17 @@ const char *ilsp_nav_path_to_uri(const char *canonical_path, Iron_Arena *arena) 
     n = 7;
     if (canonical_path[0] != '/') buf[n++] = '/';
     static const char hex[] = "0123456789ABCDEF";
+#ifdef _WIN32
+    bool windows_separators = true;
+#else
+    bool windows_separators = path_len > 1 && canonical_path[1] == ':';
+#endif
     for (size_t i = 0; i < path_len; i++) {
         unsigned char c = (unsigned char)canonical_path[i];
-        if (c == '\\') {
+        if (c == '\\' && windows_separators) {
             buf[n++] = '/';
-        } else if (c == ' ' || c == '%' || c == '#' || c == '?' || c < 0x20) {
+        } else if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                     (c >= '0' && c <= '9') || strchr("/-._~:", c))) {
             buf[n++] = '%';
             buf[n++] = hex[c >> 4];
             buf[n++] = hex[c & 15];
@@ -195,6 +201,14 @@ const char *ilsp_nav_path_to_uri(const char *canonical_path, Iron_Arena *arena) 
     }
     buf[n] = '\0';
     return buf;
+}
+
+bool ilsp_nav_same_file(const char *filename, const char *document_uri, Iron_Arena *arena) {
+    if (!document_uri) return false;
+    if (!filename || !*filename || strcmp(filename, document_uri) == 0) return true;
+    if (strncmp(filename, "file://", 7) == 0) return false;
+    const char *uri = ilsp_nav_path_to_uri(filename, arena);
+    return uri && strcmp(uri, document_uri) == 0;
 }
 
 static int uri_hex(char c) {

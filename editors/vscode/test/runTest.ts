@@ -23,7 +23,9 @@ async function main(): Promise<void> {
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-editor-'));
   const workspace = path.join(root, 'workspace');
-  fs.mkdirSync(workspace);
+  const physical = path.join(root, 'physical');
+  fs.mkdirSync(physical);
+  fs.symlinkSync(physical, workspace, process.platform === 'win32' ? 'junction' : 'dir');
   fs.writeFileSync(path.join(workspace, 'meter.iron'), source);
   fs.writeFileSync(path.join(workspace, 'obsolete.iron'), 'pub func obsolete_name() {}\n');
   fs.writeFileSync(path.join(workspace, 'closed.iron'), 'func check_closed() { println(undefined_symbol) }\n');

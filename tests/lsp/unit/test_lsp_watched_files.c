@@ -109,6 +109,14 @@ static void test_path_from_uri(void) {
     TEST_ASSERT_EQUAL_STRING("/home/u/my proj/a.iron", p2);
     free(p2);
 
+#ifdef _WIN32
+    char *drive = ilsp_workspace_path_from_uri("file:///c%3a/project/with%23name.iron");
+    char *key = ilsp_workspace_canonical_path(drive);
+    TEST_ASSERT_EQUAL_STRING("C:/project/with#name.iron", key);
+    free(key);
+    free(drive);
+#endif
+
     /* Non-file:// URI. */
     char *p3 = ilsp_workspace_path_from_uri("http://example.com/x");
     TEST_ASSERT_NULL(p3);

@@ -160,19 +160,7 @@ static bool build_decl_site(const Iron_Symbol              *sym,
     if (!sym || !sym->decl_node) return false;
     Iron_Span dspan = sym->decl_node->span;
     const char *fn = dspan.filename;
-    /* Same-file? */
-    bool same = false;
-    if (!fn || !*fn) {
-        same = true;
-    } else if (doc && doc->uri) {
-        if (strcmp(fn, doc->uri) == 0) same = true;
-        else {
-            size_t fl = strlen(fn), ul = strlen(doc->uri);
-            same = (ul >= fl && strcmp(doc->uri + (ul - fl), fn) == 0);
-        }
-    }
-
-    if (same && doc) {
+    if (doc && ilsp_nav_same_file(fn, doc->uri, arena)) {
         /* The declaration's name, not the whole declaration. */
         dspan = ilsp_nav_decl_name_span(sym->decl_node, doc->text, doc->text_len);
         out->range = ilsp_span_to_lsp_range(dspan, doc, enc);
@@ -323,16 +311,7 @@ void ilsp_facade_rename(IronLsp_Server        *server,
             : (doc->uri ? doc->uri : "");
         /* The index names a declaring file by its canonical path; the
          * open document's declarations carry its URI. */
-        char decl_canon[PATH_MAX];
-        if (strncmp(decl_path, "file://", 7) == 0) {
-            const char *fs = ilsp_nav_uri_to_path(decl_path, &walk_arena);
-            if (fs && realpath(fs, decl_canon) != NULL) {
-                for (char *c = decl_canon; *c; c++) if (*c == '\\') *c = '/';
-                decl_path = decl_canon;
-            } else if (fs) {
-                decl_path = fs;
-            }
-        }
+        decl_path = ilsp_nav_uri_to_path(decl_path, &walk_arena);
         IronLsp_SymbolId triple = ilsp_symbol_id_derive(
             sym, decl_path, program, &walk_arena);
         if (triple.hash == 0) goto done;

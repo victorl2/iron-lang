@@ -15,6 +15,7 @@
  * call site) and walk only the document's own declarations
  * (decls[0 .. decl_count)). */
 
+#include "lsp/server/document_uri.h"
 #include "lsp/facade/semantic.h"
 
 #include "lsp/facade/compile.h"
@@ -637,11 +638,6 @@ static void respond(IronLsp_Server *s, Iron_Arena *arena, yyjson_val *id_v,
     ilsp_writer_enqueue(s->writer, ILSP_PRIO_RESPONSE, heap, len);
 }
 
-static IronLsp_Document *find_doc(IronLsp_Server *s, const char *uri) {
-    if (!s->documents || !uri) return NULL;
-    ptrdiff_t idx = shgeti(s->documents, uri);
-    return idx < 0 ? NULL : s->documents[idx].value;
-}
 
 static _Atomic bool *cancel_flag_for(IronLsp_Server *s, yyjson_val *id_v) {
     if (!s->cancels) return NULL;
@@ -667,7 +663,7 @@ void ilsp_handle_text_document_semantic_tokens_full(IronLsp_Server    *s,
     yyjson_mut_doc *rd         = yyjson_mut_doc_new(&alc);
     if (!rd) { iron_arena_free(&body_arena); return; }
 
-    IronLsp_Document *d = find_doc(s, ilsp_nav_parse_uri(params));
+    IronLsp_Document *d = ilsp_open_document(s, ilsp_nav_parse_uri(params));
     Iron_Arena work_arena = iron_arena_create(16 * 1024);
     size_t n = 0;
     uint32_t *data = NULL;
@@ -712,7 +708,7 @@ void ilsp_handle_text_document_inlay_hint(IronLsp_Server    *s,
     yyjson_mut_doc *rd         = yyjson_mut_doc_new(&alc);
     if (!rd) { iron_arena_free(&body_arena); return; }
 
-    IronLsp_Document *d = find_doc(s, ilsp_nav_parse_uri(params));
+    IronLsp_Document *d = ilsp_open_document(s, ilsp_nav_parse_uri(params));
     Iron_Arena work_arena = iron_arena_create(16 * 1024);
     size_t n = 0;
     IronLsp_InlayHint *hints = NULL;
