@@ -182,6 +182,22 @@ void ilsp_facade_nav_prepare_type_hierarchy(
     if (cancel && atomic_load(cancel)) goto done;
 
     Iron_Node *node = ilsp_nav_node_at(doc, program, pos, enc);
+    /* A synthesized member can share the name span of an empty object.
+     * Prefer the written type declaration when the caret is on its name. */
+    if (!node || (node->kind != IRON_NODE_OBJECT_DECL && node->kind != IRON_NODE_INTERFACE_DECL)) {
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *decl = program->decls[i];
+            if (!decl || !(decl->kind == IRON_NODE_OBJECT_DECL || decl->kind == IRON_NODE_INTERFACE_DECL) ||
+                decl->span.line != pos.line + 1) continue;
+            Iron_Span name = ilsp_nav_decl_name_span(decl, doc->text, doc->text_len);
+            IronLsp_Range range = ilsp_span_to_lsp_range(name, doc, enc);
+            if (range.start.line == range.end.line && pos.character >= range.start.character &&
+                pos.character < range.end.character) {
+                node = decl;
+                break;
+            }
+        }
+    }
     if (!node) goto done;
 
     const char *doc_key = ilsp_nav_uri_to_path(doc->uri ? doc->uri : "", arena);

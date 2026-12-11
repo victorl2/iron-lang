@@ -261,6 +261,10 @@ def main():
                 check([(k["name"], k["uri"]) for k in parents] == [("Meter", c.uri("src/meter.iron"))],
                       "round trip from an implementor to the interface's owning file")
 
+            c.open("src/reading.iron")
+            prepared = c.request("textDocument/prepareTypeHierarchy", c.at("src/reading.iron", "Reading"))
+            check(bool(prepared) and prepared[0]["name"] == "Reading", "prepare on the name of an empty object")
+
             # A file outside src/ is not part of the package.
             c.open("tests/tool.iron")
             check("E0200" in codes(c.diagnostics("tests/tool.iron")),
