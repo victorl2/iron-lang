@@ -1360,8 +1360,8 @@ rejecting a correct program, and a rough size. "Annotation" means a new
 |---|---|---|---|---|
 | A closure read from a field, a parameter or a list and called (B1) | which lambda the function value is | nothing local: the value may be any closure of its type. A whole-program pass could list the lambdas that reach a field, but one unknown writer makes the set open | high unless every writer of the place is seen; an interface instead of a function value gives the checker the implementors | large, and it changes the "one function at a time, callee summaries only" structure (I4) |
 | A `shared` object with more than one handle (B1, B7) | that the last handle is gone, or that a task and its starter reach the same object | Direct local copies and assignments update a set of holders for each allocation. B1 ends the loan when assignment or scope exit removes the last holder. B7 records the object at spawn and compares it with the object used before the matching await. A store outside these locals, a stored closure or a call that may keep the handle loses the proof. An incoming parameter supplies identity for B7 only. | a handle that holds different objects on two joined paths hides its later release (a release under a condition itself is followed, as a "may" fact qualified by the path's conditions); separate executions of an allocation site can leave older objects alive | proving uniqueness for parameters would require a caller guarantee |
-| A captured cell whose closure is kept in aggregate storage or passed on (B1) | the last holder’s scope | alias and escape information about the aggregate and its copies | open for unknown holders | depends on storage tracking |
-| A pointer into a `shared` object kept in a list or an object with several pointer fields, read after the last handle is gone (B1), beyond one append to an empty local list read by a whole-list reduction | that the release hits the element that is read | keep the object's loans on such rows; a list holding a stale and a live pointer and read at the live one would then be rejected (`rc_local_handles.iron`) | rejecting correct code that replaces or never reads the stale element | large: per-element facts for lists, which B1 keeps for none of its loans |
+| A captured cell whose closure is kept in aggregate storage, or passed to a function that keeps it (B1) | the last holder’s scope | alias and escape information about the aggregate and its copies | open for unknown holders | depends on storage tracking |
+| A pointer into a `shared` object kept in a list, read after the last handle is gone (B1), beyond one append to an empty local list read by a whole-list reduction. An object with several pointer fields is followed: each field has a row of its own (`shared_two_fields`) | that the release hits the element that is read | keep the object's loans on such rows; a list holding a stale and a live pointer and read at the live one would then be rejected (`rc_local_handles.iron`) | rejecting correct code that replaces or never reads the stale element | large: per-element facts for lists, which B1 keeps for none of its loans |
 | A `drop` value reached through a `shared` handle or a pointer (B1) | when the object is destroyed | the same knowledge as "every handle is gone", above | – | follows from the `shared` row |
 | A `drop` value in a generic container (B1) | which field and which live entry owns the loan when its destructor runs | A map drops its entries when it is destroyed, and an overwrite, a removal or a clear destroys an entry earlier. A `Map[Int, Reader]` that outlives a `Target` whose address one of its `Reader` values holds traps when the map drops it. In the [empty-map sibling case](../../tests/integration/borrow_accept/map_drop_sibling.iron) the expired pointer belongs to a different field and no destructor reads it. | demonstrated false rejection when `type_has_drop` follows type arguments and scope exit tests the enclosing binding | needs loan tracking for the field and the surviving entry, including which entry a mutation replaces or removes |
 | A handle a callee ends only on some of its paths, or at a computed index, or indexed by a function with more than `val` steps and integer calls (B2) | whether the call went the way that ends it, which element a computed index names, or whether the index is repeatable | path conditions carried into the summary, an index expression in the summary, or a proof of determinism for the body | a "may" fact rejects `borrow_accept/returned_task_steps.iron`, where the caller knows the path | no change proposed for the "may" case |
@@ -1373,6 +1373,63 @@ rejecting a correct program, and a rough size. "Annotation" means a new
 | Undeclared fields and interfaces crossing tasks (B7) | the concrete object or closure | `task-field(O.f)` and `task-interface(I)` describe all instances, including those never shared. The report shows these facts. A written `threadsafe` checks every store or implementation. Arguments and type parameters are checked per call through `task(a)` and `task(T)`. | Manual 5.3.1 and 6.9.8 | – |
 | Strict mode: types of a format 1 stub; over-counting of `drop` and `copy` in formats 2 and 3 | the blocks of each type | rebuild the library with the current compiler (format 3). Exact stamps per block cannot be computed by the consumer from the stub's field types: a stub carries only the library's `pub` objects (`stub_emit_object` in `printer.c`), and the types whose blocks the writer joins into an object's stamp are exactly the private ones its fields name, which the consumer never sees. The join therefore has to stay in the writer (`type_blocks`); separating it needs a stub item that states the blocks of each private type a public one holds, a new stub format | none: over-counting only makes "fully verified" harder to get | medium: a format 4 item written by `type_blocks` and read by `collect_stub_blocks` |
 | Foreign code (C, `//iron:noborrow` bodies, the standard library's declared summaries) | what the code does | outside the language. `--report-borrow=json` names every bodiless function the package reaches and marks those whose default summary is an assumption | – | – |
+
+**Decisions of 2026-12-11 (#1110).** Every row above was looked at again
+with a probe program. None is closed by a change that is sound and of use;
+the reasons, row by row:
+
+- *A closure read from a field, a parameter or a list.* Stays open. The
+  set of lambdas that reach a place is open as soon as one writer is not
+  seen, and a pass over the whole program gives up "one function at a
+  time".
+- *A `shared` object with more than one handle.* A release under a
+  condition and a release by a closure written at a call are closed (see
+  the table below). What remains has two causes. A handle that may hold
+  one of two objects gives no loan at all: a pointer taken through it
+  borrows from a column only when the handle holds one known object
+  (`iron_rc_identity`), and a join keeps the loans every path has. Loans
+  that only some paths have, on these columns, are what lets a release on
+  one path invent a use on another, so this needs the path conditions
+  carried on loans as well as on releases. Handles in a field, an element
+  or a kept closure need the storage itself to be followed.
+- *A captured cell whose closure is kept in aggregate storage.* A closure
+  passed to a function that only calls it is followed (`cell_closure_passed`).
+  One kept in a local list or object is a real trap (the cell is freed
+  with the aggregate). Following it needs to know that the aggregate is
+  never copied, passed or iterated into another function value; a version
+  restricted to an aggregate that is only indexed and called would cover
+  almost no program, and any other use reopens the gap.
+- *A pointer into a `shared` object kept in a list.* Stays open: a row
+  stands for every element, and keeping the object's loans on it rejects
+  `sibling_element` of `rc_local_handles.iron`, which reads the live
+  element.
+- *A `drop` value reached through a `shared` handle or a pointer.* Follows
+  the `shared` row.
+- *A `drop` value in a generic container.* Stays open: the direct change
+  rejects `map_drop_sibling.iron`.
+- *A handle a callee ends on some paths only.* Stays open: the "may"
+  fact rejects `returned_task_steps.iron`. Path conditions in a summary
+  would be parameters of the callee compared with arguments of the call.
+- *A lambda kept by a function value or a bodiless function.* No change
+  proposed, as before.
+- *An interface variable replaced by the method itself.* Not done. The
+  "must" fact is sound, but it only reports a call that panics every time
+  it runs, which the first run of the program shows; the case that matters
+  (`if change { active = Small(3) }`) is not told apart from correct code
+  by it.
+- *Lists reached through a mutable pointer field, an opaque constructor or
+  a function value.* Stays open: joining the possible origins of the field
+  confuses sibling lists (`list_pointer_field_sibling`).
+- *A second holder of a `shared` handle in storage; a global written
+  through a stored pointer; undeclared fields and interfaces crossing
+  tasks (B7).* Stay open. They belong to the thread rule
+  (`borrow_threads.c`, `thread_safety.c`) and need the storage or the
+  pointer to be identified; an imprecise answer there reports a race
+  that is not one.
+- *Strict mode and stub formats; foreign code.* Unchanged.
+
+A guard kept in a field is no longer a gap: a guard may only be held by a
+local, a parameter or a temporary (`E0386`, #1382).
 
 ### Closed gaps
 

@@ -1,0 +1,20 @@
+// Near miss of compile_fail/borrow/shared_two_fields: after the release
+// only the field that points at the live local is read.
+object Cell {
+    val v: Int
+}
+object Pair {
+    val c: Cell
+}
+object Two {
+    val a: *Cell
+    val b: *Cell
+}
+func main() {
+    val safe = Cell(2)
+    var s = shared Pair(Cell(1))
+    val t = Two(s.c, safe)
+    println("{t.a.v}")
+    s = shared Pair(Cell(0))
+    println("{t.b.v} {s.c.v}")
+}

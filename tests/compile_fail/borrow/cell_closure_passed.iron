@@ -1,0 +1,22 @@
+// A `var` that a closure captures lives in a cell. The closure is passed to
+// a function that only calls it, so nothing keeps the cell past the block,
+// and a pointer into it read after the block is stale.
+object P {
+    val hp: Int
+}
+func run(f: func()) {
+    f()
+}
+//iron:borrow
+func main() {
+    var q: ?*P = null
+    {
+        var x = P(5)
+        run(func() { x = P(6) })
+        q = x
+    }
+    val big = [P(100), P(200), P(300), P(400)]
+    if q != null {
+        println("after {q.hp} {big.len()}")
+    }
+}

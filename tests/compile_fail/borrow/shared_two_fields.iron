@@ -1,0 +1,21 @@
+// An object with two pointer fields: one points into a `shared` object,
+// the other at a local that lives on. Each field is followed on its own,
+// so the read of the first after the release is reported.
+object Cell {
+    val v: Int
+}
+object Pair {
+    val c: Cell
+}
+object Two {
+    val a: *Cell
+    val b: *Cell
+}
+//iron:borrow
+func main() {
+    val safe = Cell(2)
+    var s = shared Pair(Cell(1))
+    val t = Two(s.c, safe)
+    s = shared Pair(Cell(0))
+    println("{t.a.v}")
+}
