@@ -241,7 +241,7 @@ static void place_text(const Place *p, char *buf, size_t size) {
         at += (size_t)snprintf(buf + at, size - at, ".%s", p->path[i]);
 }
 
-/* The pointee of a local holder's immutable pointer field. A direct
+/* The pointee of a pointer field of a local `val` holder. A direct
  * initializer identifies the actual argument stored in the field. A
  * parameter-to-self may-flow alone would confuse sibling fields. */
 static const Iron_Node *field_pointee(Structural *c, const Iron_FieldAccess *fa) {
@@ -262,8 +262,11 @@ static const Iron_Node *field_pointee(Structural *c, const Iron_FieldAccess *fa)
     for (int i = 0; od && i < od->field_count; i++) {
         const Iron_Field *field = (const Iron_Field *)od->fields[i];
         if (!field->name || strcmp(field->name, stored) != 0) continue;
-        if (field->is_var || !field->resolved_type || field->resolved_type->kind != IRON_TYPE_PTR)
-            return NULL;
+        /* A `var` field too: the holder is a `val`, so nothing assigns its
+         * field, calls a method that changes it or hands it to a `var`
+         * parameter (E0234, E0235, E0267), a pointer to it is read-only
+         * and a copy is another value. It holds what the `init` stored. */
+        if (!field->resolved_type || field->resolved_type->kind != IRON_TYPE_PTR) return NULL;
         const Iron_Node *init = holder->init, *arg = NULL;
         if (init->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)init)->arg_count == 1)
             arg = ((const Iron_CallExpr *)init)->args[0];
