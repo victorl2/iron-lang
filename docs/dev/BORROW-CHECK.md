@@ -1474,13 +1474,15 @@ What B1 keeps on places (`borrow_loans.c`, "Places of local aggregates"):
   quiet.
 - A `shared` handle stored in an element or a field, whose aggregate is
   only gone through, is a holder of its object (`borrow_rc.c`): a copy
-  kept to itself until the aggregate goes out of scope, where it lets go.
+  kept to itself until the aggregate goes out of scope, where it lets go;
+  a result that points into the object it held last is reported there.
   A pointer taken through the place borrows from the object. With a weak
   handle in the function the holder is hidden, as a closure's is.
 - An entry of a map whose value type has a `drop` has a row with what its
   value borrows. Its destructor runs at a `put` over it, at its `remove`,
   at `clear` and when the map goes out of scope; each is a use of the row
-  as the destructor reads it. Such a map is used by nothing else, so its
+  as the destructor reads it, whatever ended what it borrows (a scope, a
+  `free`, an arena reset or restore, a released `shared` object). Such a map is used by nothing else, so its
   own row is not used: what it holds is what its entries hold.
 
 ## Nothing set changes nothing
@@ -1692,7 +1694,7 @@ local, a parameter or a temporary (`E0386`, #1382).
 
 | Case | Proof and fixtures |
 |---|---|
-| B1, places of a confined local aggregate (#1110) | Each element, field and entry of a local that is only appended to, indexed by constants, gone through, copied by value and, for a map, written by `put`, `remove` and `clear`, has an identity (`borrow_places.c`). An element holding one pointer keeps the `shared` object it surely points into; a handle stored in a place is a holder of its object until the aggregate ends; an entry with a `drop` is a use of what it borrows where it is destroyed. `shared_list_index`, `shared_list_element`, `shared_list_copied_out`, `shared_list_helpers`, `shared_element_last`, `shared_field_last`, `map_drop_entry`, `map_drop_overwrite` (traps), `shared_list_places`, `shared_holder_places`, `map_drop_entries`, `map_drop_sibling`, `rc_local_handles` (accepted). |
+| B1, places of a confined local aggregate (#1110) | Each element, field and entry of a local that is only appended to, indexed by constants, gone through, copied by value and, for a map, written by `put`, `remove` and `clear`, has an identity (`borrow_places.c`). An element holding one pointer keeps the `shared` object it surely points into; a handle stored in a place is a holder of its object until the aggregate ends; an entry with a `drop` is a use of what it borrows where it is destroyed. `shared_list_index`, `shared_list_element`, `shared_list_copied_out`, `shared_list_helpers`, `shared_element_last`, `shared_field_last`, `shared_field_returned`, `map_drop_entry`, `map_drop_overwrite`, `map_drop_arena` (traps), `shared_list_places`, `shared_holder_places`, `map_drop_entries`, `map_drop_sibling`, `rc_local_handles` (accepted). |
 | B1, a pointer into a `shared` object kept in a list and read by a reduction | A local list that starts empty and gets exactly one append, as a statement of the function body, of a pointer into a field of a `shared` object (directly, through a function that returns its pointer argument, or through a function whose body is that `push`) stands for that one pointer, so it keeps the object's loans. Its only other uses must be calls of a function whose body sums a field over every element; `len()` is also allowed and is a use of the list. A second append, any other use or a closure drops the proof; a weak handle taken from the object does not, since it keeps nothing alive (a strong handle made from it later is not counted as a holder, as for a pointer held directly). `ptr_shared_in_list_released` and `ptr_shared_in_list_weak` (traps), `shared_list_release` and `shared_list_weak` (rejected, and accepted siblings with a second append, and with the reads and an upgrade before the release), `rc_local_handles`. |
 | B7, concurrent uses of a handle loaded from a freshly initialized local, or a global written through its stored address | The worker and starter first access the same integer field, at least once for writing. A literal index into a list initializer or the single immutable field of a memberwise object identifies the handle. For a global, a helper first binds its raw address to a local and writes that field with an integer literal. Different objects, different fields and an intervening join do not establish a conflict. `thread_known_element`, `thread_known_field`, `thread_known_global` each have a trap and an accepted sibling. |
 | B7, a read through a callee declared `globals(r)` without names | Nothing to infer: the unnamed form only comes from a written `//iron:summary`, which only the standard library may write (#1132), and a library stub only repeats what the library's build inferred. No function of the standard library has it, and `borrow_stdlib_gate.py` now fails when one does, so the library keeps naming its globals (`globals(r: g h)`). For a program's own declarations it remains a documentation matter. |
