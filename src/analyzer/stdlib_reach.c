@@ -153,9 +153,9 @@ static void reach_annotation(Reach *r, const Iron_Node *n, int depth) {
     if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION || depth > 64) return;
     const Iron_TypeAnnotation *a = (const Iron_TypeAnnotation *)n;
     reach_type(r, a->name);
-    for (int i = 0; a->generic_args && i < a->generic_arg_count; i++) reach_annotation(r, a->generic_args[i], depth + 1);
-    for (int i = 0; a->tuple_elems && i < a->tuple_elem_count; i++) reach_annotation(r, a->tuple_elems[i], depth + 1);
-    for (int i = 0; a->func_params && i < a->func_param_count; i++) reach_annotation(r, a->func_params[i], depth + 1);
+    for (int i = 0; i < a->generic_arg_count; i++) reach_annotation(r, a->generic_args[i], depth + 1);
+    for (int i = 0; i < a->tuple_elem_count; i++) reach_annotation(r, a->tuple_elems[i], depth + 1);
+    for (int i = 0; i < a->func_param_count; i++) reach_annotation(r, a->func_params[i], depth + 1);
     reach_annotation(r, a->func_return, depth + 1);
     reach_annotation(r, a->pointer_pointee, depth + 1);
     reach_annotation(r, a->weak_rc_inner, depth + 1);
@@ -169,7 +169,10 @@ static bool collect_visit(Iron_Visitor *v, Iron_Node *n) {
     if (k == IRON_NODE_IDENT) {
         reach_ident(r, ((Iron_Ident *)n)->name);
     } else if (k == IRON_NODE_METHOD_CALL) {
-        reach_method(r, ((Iron_MethodCallExpr *)n)->method);
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        reach_method(r, mc->method);
+        /* `x.m[T](...)`: the walker does not visit a call's type arguments. */
+        for (int i = 0; i < mc->generic_arg_count; i++) reach_annotation(r, mc->generic_args[i], 0);
     } else if (k == IRON_NODE_IS) {
         reach_type(r, ((Iron_IsExpr *)n)->type_name);
     } else if (k == IRON_NODE_FIELD_ACCESS) {

@@ -2255,8 +2255,12 @@ static Iron_Node *iron_parse_primary(Iron_Parser *p) {
                 tag->kind             = IRON_NODE_TYPE_ANNOTATION;
                 tag->span             = al->span;
                 tag->is_tuple         = true;
-                tag->tuple_elems      = NULL;  /* elements live on al->elements */
-                tag->tuple_elem_count = count;
+                /* The elements are al->elements (al->element_count); the tag
+                 * has no element annotations of its own. A count without
+                 * them made every walker that follows tuple_elems by its
+                 * count read through NULL (#1359). */
+                tag->tuple_elems      = NULL;
+                tag->tuple_elem_count = 0;
                 al->type_ann          = (Iron_Node *)tag;
                 return (Iron_Node *)al;
             }
