@@ -8,6 +8,7 @@
 #if !defined(_WIN32)
 #include <pthread.h>
 #endif
+/* On Windows util/os.h brings windows.h and process.h (_beginthreadex). */
 
 #include "cli/build.h"
 #include "analyzer/borrow_cache.h"
@@ -71,18 +72,21 @@ static int argv_contains_help(int argc, char **argv, int start) {
 
 static int ironc_main(int argc, char **argv);
 
-#if !defined(_WIN32)
 /* The compiler runs on a thread with a large stack. A sanitizer build's
  * frames are far larger than a release build's, and the main thread's 8 MB
  * overflowed on nesting the parser accepts (#590); an unoptimized build
  * (Debug, coverage) overflowed it too on tests/compile_fail's deepest
- * expression. */
+ * expression. On Windows the main thread has the 1-2 MB the executable
+ * reserves, which a release build overflowed on that expression as well
+ * (tests/compile_fail/deep_nesting_checked.iron, 0xC00000FD). */
 #if defined(IRON_SANITIZED_BUILD)
 #define IRONC_STACK_SIZE IRON_THREAD_STACK_SIZE
 #else
 #define IRONC_STACK_SIZE ((size_t)64 * 1024 * 1024)
 #endif
 typedef struct { int argc; char **argv; int rc; } IroncArgs;
+
+#if !defined(_WIN32)
 static void *ironc_main_thread(void *p) {
     IroncArgs *a = (IroncArgs *)p;
     a->rc = ironc_main(a->argc, a->argv);
@@ -104,8 +108,21 @@ int main(int argc, char **argv) {
     return a.rc;
 }
 #else
+static unsigned __stdcall ironc_main_thread(void *p) {
+    IroncArgs *a = (IroncArgs *)p;
+    a->rc = ironc_main(a->argc, a->argv);
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    return ironc_main(argc, argv);
+    IroncArgs a = { argc, argv, 1 };
+    /* Reserve (not commit) the stack: pages are committed as it grows. */
+    uintptr_t t = _beginthreadex(NULL, (unsigned)IRONC_STACK_SIZE, ironc_main_thread, &a,
+                                 STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (t == 0) return ironc_main(argc, argv);
+    WaitForSingleObject((HANDLE)t, INFINITE);
+    CloseHandle((HANDLE)t);
+    return a.rc;
 }
 #endif
 
