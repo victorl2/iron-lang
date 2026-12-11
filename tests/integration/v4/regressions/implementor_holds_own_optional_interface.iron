@@ -1,0 +1,143 @@
+-- An implementor of an interface may hold a list of optionals of that
+-- interface, or a table whose values are optionals or tuples holding it,
+-- directly or through an object it holds. The optional and tuple structs
+-- hold the interface's union inline, and the union holds the implementor,
+-- so they were declared before the implementor and the C did not compile
+-- (#1309). They are now declared by their tag with the list or table, which
+-- only points to them, and defined after the union.
+interface Node {
+    readonly func n() -> Int
+}
+
+object Leaf impl Node {
+    val v: Int
+    val tag: String
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+func sum_opt(xs: [Node?]) -> Int {
+    var t = 0
+    for x in xs {
+        if x != null {
+            t += x.n()
+        }
+    }
+    return t
+}
+
+-- [Node?]
+object Slots impl Node {
+    val items: [Node?]
+    readonly func n() -> Int {
+        return sum_opt(self.items)
+    }
+}
+
+-- Map[String, Node?]
+object MaybeNamed impl Node {
+    val kids: Map[String, Node?]
+    readonly func n() -> Int {
+        var t = 0
+        for (k, x) in self.kids {
+            if x != null {
+                t += x.n()
+            }
+        }
+        return t
+    }
+}
+
+-- Map[String, (Node, Int)] and Map[String, (Node?, Int)]
+object Weighted impl Node {
+    val kids: Map[String, (Node, Int)]
+    val maybe: Map[String, (Node?, Int)]
+    readonly func n() -> Int {
+        var t = 0
+        for (k, p) in self.kids {
+            val (x, w) = p
+            t += x.n() * w
+        }
+        for (k, p) in self.maybe {
+            val (x, w) = p
+            if x != null {
+                t += x.n() * w
+            }
+        }
+        return t
+    }
+}
+
+-- [[Node?]] and Map[String, [Node?]]
+object Deep impl Node {
+    val rows: [[Node?]]
+    val groups: Map[String, [Node?]]
+    readonly func n() -> Int {
+        var t = 0
+        for r in self.rows {
+            t += sum_opt(r)
+        }
+        for (k, g) in self.groups {
+            t += sum_opt(g)
+        }
+        return t
+    }
+}
+
+-- through an object held inline
+object Holder {
+    val items: [Node?]
+    val named: Map[String, Node]
+    val pairs: Map[String, (Node, Int)]
+}
+
+object Wrapped impl Node {
+    val h: Holder
+    readonly func n() -> Int {
+        var t = sum_opt(self.h.items)
+        for (k, x) in self.h.named {
+            t += x.n()
+        }
+        for (k, p) in self.h.pairs {
+            val (x, w) = p
+            t += x.n() * w
+        }
+        return t
+    }
+}
+
+func main() {
+    val s: Node = Slots([Leaf(1, "a"), null, Slots([Leaf(2, "b")])])
+    println("slots {s.n()}")
+
+    var kids = Map[String, Node?]()
+    kids.put("a", Leaf(3, "c"))
+    kids.put("b", null)
+    kids.put("c", Slots([null, Leaf(4, "d")]))
+    val m: Node = MaybeNamed(kids.take())
+    println("maybe named {m.n()}")
+
+    var pairs = Map[String, (Node, Int)]()
+    pairs.put("a", (Leaf(5, "e"), 2))
+    var maybe = Map[String, (Node?, Int)]()
+    maybe.put("a", (Leaf(6, "f"), 3))
+    maybe.put("b", (null, 4))
+    val w: Node = Weighted(pairs.take(), maybe.take())
+    println("weighted {w.n()}")
+
+    var groups = Map[String, [Node?]]()
+    groups.put("g", [Leaf(7, "g"), null])
+    val d: Node = Deep([[Leaf(8, "h")], [null]], groups.take())
+    println("deep {d.n()}")
+
+    var named = Map[String, Node]()
+    named.put("x", Leaf(9, "i"))
+    var hp = Map[String, (Node, Int)]()
+    hp.put("y", (Leaf(10, "j"), 2))
+    val wr: Node = Wrapped(Holder([Leaf(1, "k"), null], named.take(), hp.take()))
+    println("wrapped {wr.n()}")
+
+    val again = wr
+    println("again {again.n()} {wr.n()}")
+}

@@ -121,6 +121,13 @@ typedef struct {
     struct EmitPendingTable {
         const Iron_Type *t; const char *name; const char **ifaces;
     } *pending_tables;
+    /* An optional or tuple holding an interface inline, and the functions
+     * of a list of such optionals, declared for a type ahead of the
+     * interface's union (an implementor of I holding [I?], Map[K, I?] or
+     * Map[K, (I, Int)], #1309): the C text waiting for the unions. */
+    struct EmitPendingBody {
+        char *text; const char **ifaces;
+    } *pending_bodies;
     /* Object-element list typedefs already emitted (emit_structs.c), keyed
      * by the mangled element name. */
     struct { char *key; bool value; } *emitted_mono_list_types;
@@ -448,6 +455,9 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type);
  * drop helpers of the concrete types. Returns the typedef name. */
 const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t);
 void emit_flush_pending_tables(EmitCtx *ctx, bool force);
+/* Emits the pending bodies whose unions are all out, counting `ready` (an
+ * interface whose union struct was just written) as out; all with force. */
+void emit_flush_pending_bodies(EmitCtx *ctx, bool force, const char *ready);
 /* Resolve the symbolic `__hash.<method>` callee names hir_to_lir emits for
  * Map/Set calls into `<typedef>_<method>` for the whole module. */
 void emit_resolve_hash_calls(EmitCtx *ctx);

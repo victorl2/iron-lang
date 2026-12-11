@@ -426,6 +426,57 @@ const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
     return result;
 }
 
+/* The interfaces whose union `t` holds inline (directly, or through an
+ * optional, a tuple or a fixed-size array) and that are not emitted yet. A
+ * type holding one is declared by its tag ahead of the union, and defined
+ * after it (#1309). */
+static void byvalue_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char ***out,
+                                   int depth) {
+    if (!t || depth > 12) return;
+    if (t->kind == IRON_TYPE_NULLABLE) {
+        byvalue_waiting_ifaces(ctx, t->nullable.inner, out, depth + 1);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            byvalue_waiting_ifaces(ctx, t->tuple.elem_types[i], out, depth + 1);
+    } else if (t->kind == IRON_TYPE_ARRAY && t->array.is_bounded && t->array.size >= 0) {
+        byvalue_waiting_ifaces(ctx, t->array.elem, out, depth + 1);
+    } else if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && t->interface.decl->name &&
+               ctx->iface_reg && iron_iface_lookup(ctx->iface_reg, t->interface.decl->name)) {
+        const char *m = emit_mangle_name(t->interface.decl->name, ctx->arena);
+        if (shgeti(ctx->emitted_unions, m) < 0) arrput(*out, m);
+    }
+}
+
+/* Appends `text` to the struct bodies now, or once the unions in `waiting`
+ * are out (it takes the array). */
+static void emit_body_after_unions(EmitCtx *ctx, const char *text, const char **waiting) {
+    if (arrlen(waiting) == 0) {
+        iron_strbuf_appendf(&ctx->struct_bodies, "%s", text);
+        arrfree(waiting);
+        return;
+    }
+    char *copy = iron_arena_strdup(ctx->arena, text, strlen(text));
+    if (!copy) iron_oom_abort("emit_helpers.c:emit_body_after_unions");
+    struct EmitPendingBody pb = { copy, waiting };
+    arrput(ctx->pending_bodies, pb);
+}
+
+void emit_flush_pending_bodies(EmitCtx *ctx, bool force, const char *ready) {
+    for (int i = 0; i < (int)arrlen(ctx->pending_bodies); i++) {
+        struct EmitPendingBody pb = ctx->pending_bodies[i];
+        bool go = true;
+        for (int j = 0; j < (int)arrlen(pb.ifaces) && go && !force; j++)
+            if (shgeti(ctx->emitted_unions, pb.ifaces[j]) < 0 &&
+                !(ready && strcmp(ready, pb.ifaces[j]) == 0))
+                go = false;
+        if (!go) continue;
+        arrfree(pb.ifaces);
+        arrdel(ctx->pending_bodies, i);
+        i--;
+        iron_strbuf_appendf(&ctx->struct_bodies, "%s", pb.text);
+    }
+}
+
 /* `[T?]`: a list of Iron_Optional_<T> values named Iron_List_<optional>.
  * The typedef, prototypes and lifecycle-agnostic core go with the other
  * types; _clone / _free / _clear go with the lifted functions, after the
@@ -438,15 +489,24 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
         if (strcmp(ctx->emitted_rc_lists[i], result) == 0) return result;
     arrput(ctx->emitted_rc_lists, (char *)result);
 
+    /* The struct only points to its elements: with an optional that holds
+     * an interface whose union is not out yet (#1309), the functions that
+     * take the elements by size follow the union. */
     iron_strbuf_appendf(&ctx->struct_bodies,
         "typedef struct %s {\n"
         "    %s *items;\n"
         "    int64_t count;\n"
         "    int64_t capacity;\n    uint16_t storage_align;\n"
         "} %s;\n"
-        "IRON_LIST_DECL(%s, %s)\n"
-        "IRON_LIST_IMPL_CORE(%s, %s)\n",
-        result, elem_c, result, elem_c, elem_c, elem_c, elem_c);
+        "IRON_LIST_DECL(%s, %s)\n",
+        result, elem_c, result, elem_c, elem_c);
+    {
+        const char **waiting = NULL;
+        byvalue_waiting_ifaces(ctx, elem, &waiting, 0);
+        char core[512];
+        snprintf(core, sizeof(core), "IRON_LIST_IMPL_CORE(%s, %s)\n", elem_c, elem_c);
+        emit_body_after_unions(ctx, core, waiting);
+    }
 
     Iron_StrBuf drop_sb = iron_strbuf_create(64);
     Iron_StrBuf copy_sb = iron_strbuf_create(64);
@@ -789,6 +849,21 @@ void emit_ensure_optional(EmitCtx *ctx, const Iron_Type *inner) {
     arrput(ctx->emitted_optionals, struct_name_copy);
 
     const char *c_inner = emit_type_to_c(inner, ctx);
+    /* An optional holding an interface whose union is not out yet is
+     * declared by its tag and defined after the union (#1309). */
+    const char **waiting = NULL;
+    byvalue_waiting_ifaces(ctx, inner, &waiting, 0);
+    if (arrlen(waiting) > 0) {
+        iron_strbuf_appendf(&ctx->struct_bodies, "typedef struct %s %s;\n",
+                            struct_name, struct_name);
+        Iron_StrBuf body = iron_strbuf_create(128);
+        iron_strbuf_appendf(&body, "struct %s { %s value; bool has_value; };\n",
+                            struct_name, c_inner);
+        emit_body_after_unions(ctx, iron_strbuf_get(&body), waiting);
+        iron_strbuf_free(&body);
+        return;
+    }
+    arrfree(waiting);
     iron_strbuf_appendf(&ctx->struct_bodies,
                          "typedef struct { %s value; bool has_value; } %s;\n",
                          c_inner, struct_name);
@@ -843,8 +918,22 @@ void emit_ensure_tuple(EmitCtx *ctx, const Iron_Type *tuple_ty) {
         const char *c_elem = emit_type_to_c(tuple_ty->tuple.elem_types[i], ctx);
         iron_strbuf_appendf(&fields, "%s v%d; ", c_elem, i);
     }
-    iron_strbuf_appendf(&ctx->struct_bodies, "typedef struct { %s} %s;\n",
-                        iron_strbuf_get(&fields), struct_name);
+    /* (declared by its tag ahead of an interface's union it holds, and
+     * defined after it, #1309) */
+    const char **waiting = NULL;
+    byvalue_waiting_ifaces(ctx, tuple_ty, &waiting, 0);
+    if (arrlen(waiting) > 0) {
+        iron_strbuf_appendf(&ctx->struct_bodies, "typedef struct %s %s;\n",
+                            struct_name, struct_name);
+        Iron_StrBuf body = iron_strbuf_create(128);
+        iron_strbuf_appendf(&body, "struct %s { %s};\n", struct_name, iron_strbuf_get(&fields));
+        emit_body_after_unions(ctx, iron_strbuf_get(&body), waiting);
+        iron_strbuf_free(&body);
+    } else {
+        arrfree(waiting);
+        iron_strbuf_appendf(&ctx->struct_bodies, "typedef struct { %s} %s;\n",
+                            iron_strbuf_get(&fields), struct_name);
+    }
     iron_strbuf_free(&fields);
 }
 
