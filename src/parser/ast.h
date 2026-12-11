@@ -295,6 +295,7 @@ typedef struct {
     Iron_NodeKind kind;  /* IRON_NODE_IMPORT_DECL */
     const char   *path;
     const char   *alias;  /* NULL if no alias */
+    Iron_Span     path_span;  /* first to last module component */
     /* Phase 3 NAV-14: documentation text (see Iron_Directive); NULL if none. */
     const char   *doc_comment;
     Iron_Directive *directives;       /* see Iron_Directive */

@@ -50,6 +50,7 @@ void ilsp_handle_didChangeWatchedFiles   (IronLsp_Server *s, yyjson_doc *doc, Ir
 /* Plan 05: pull-diagnostic request. */
 void ilsp_handle_text_document_diagnostic(IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
 
+void ilsp_handle_document_link(IronLsp_Server *, yyjson_doc *, Iron_Arena *);
 void ilsp_handle_code_lens(IronLsp_Server *, yyjson_doc *, Iron_Arena *);
 void ilsp_handle_call_hierarchy(IronLsp_Server *, yyjson_doc *, Iron_Arena *);
 
@@ -169,6 +170,7 @@ const IronLsp_HandlerEntry ilsp_handler_table[] = {
      * documentSymbol. */
     { "textDocument/documentHighlight",    ilsp_handle_text_document_document_highlight, true, "documentHighlightProvider"},
     /* Plan 03 Task 03 (NAV-07): documentSymbol. */
+    { "textDocument/documentLink",         ilsp_handle_document_link, true, "documentLinkProvider" },
     { "textDocument/documentSymbol",       ilsp_handle_text_document_document_symbol,  true,  "documentSymbolProvider"},
     /* Phase 4 Plan 04-07 (EDIT-14): foldingRange. Sort: 'f' (0x66)
      * sits between 'documentSymbol' ('d'<'f') and 'hover' ('f'<'h'). */

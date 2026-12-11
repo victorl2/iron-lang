@@ -2191,15 +2191,20 @@ static const char *const k_stdlib_modules[] = {
     "websocket", NULL
 };
 
+bool iron_is_stdlib_module(const char *name) {
+    for (int i = 0; k_stdlib_modules[i]; i++)
+        if (strcmp(name, k_stdlib_modules[i]) == 0) return true;
+    return false;
+}
+
 /* Does `filename` contain the dotted module path as consecutive path
  * components (the last one may carry the .iron extension)? `lib` matches
  * src/lib.iron, `greeter` matches vendor/greeter/src/lib.iron, `a.b.c`
  * matches src/a/b/c.iron. */
-static bool file_matches_module(const char *filename, const char *mod) {
+bool iron_file_matches_module(const char *filename, const char *mod, const char *root) {
     /* In a package only the path below the package directory counts: a
      * single-file package is compiled from its absolute path, whose
      * directories above the package matched (#603). */
-    const char *root = iron_comptime_package_root();
     size_t rl = root ? strlen(root) : 0;
     if (rl && strncmp(filename, root, rl) == 0 &&
         (filename[rl] == '/' || filename[rl] == '\\'))
@@ -2250,9 +2255,7 @@ static void validate_imports(ResolveCtx *ctx, Iron_Program *program) {
         if (!d || d->kind != IRON_NODE_IMPORT_DECL) continue;
         Iron_ImportDecl *imp = (Iron_ImportDecl *)d;
         if (!imp->path) continue;
-        bool found = false;
-        for (int k = 0; k_stdlib_modules[k] && !found; k++)
-            found = strcmp(imp->path, k_stdlib_modules[k]) == 0;
+        bool found = iron_is_stdlib_module(imp->path);
         for (int j = 0; j < program->decl_count && !found; j++) {
             Iron_Node *o = program->decls[j];
             if (!o || !o->span.filename) continue;
@@ -2262,14 +2265,14 @@ static void validate_imports(ResolveCtx *ctx, Iron_Program *program) {
             bool is_stub = fl > 10 &&
                            strcmp(o->span.filename + fl - 10, ".iron-stub") == 0;
             if (!is_stub && iron_stdlib_origin_classify(o->span.filename) != 0) continue;
-            found = file_matches_module(o->span.filename, imp->path);
+            found = iron_file_matches_module(o->span.filename, imp->path, iron_comptime_package_root());
         }
         /* A package file without declarations (empty, or only imports and
          * comments) still exists: its `-- @file:` marker named it. */
         for (int j = 0; !found && iron_source_marker_get(j); j++) {
             const char *mf = iron_source_marker_get(j);
             if (iron_stdlib_origin_classify(mf) != 0) continue;
-            found = file_matches_module(mf, imp->path);
+            found = iron_file_matches_module(mf, imp->path, iron_comptime_package_root());
         }
         if (found) continue;
         char msg[512];

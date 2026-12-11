@@ -103,7 +103,7 @@ static void caps_add(yyjson_mut_doc *d, yyjson_mut_val *caps,
         return;
     }
 
-    if (strcmp(name, "codeLensProvider") == 0) {
+    if (strcmp(name, "codeLensProvider") == 0 || strcmp(name, "documentLinkProvider") == 0) {
         yyjson_mut_obj_add_obj(d, caps, name);
         return;
     }
