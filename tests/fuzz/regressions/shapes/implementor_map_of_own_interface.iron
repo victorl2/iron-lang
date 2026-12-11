@@ -1,0 +1,30 @@
+// #1281: an implementor holding a table of its own interface: the union holds
+// the implementor inline and the table was declared with the union.
+interface Sh {
+    readonly func n() -> Int
+}
+object A impl Sh {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+object M impl Sh {
+    val m: Map[String, Sh]
+    readonly func n() -> Int {
+        var t = 0
+        for v in self.m.values() {
+            t += v.n()
+        }
+        return t
+    }
+}
+func main() {
+    var inner = Map[String, Sh]()
+    inner.put("a", A(5))
+    var outer = Map[String, Sh]()
+    outer.put("x", A(3))
+    outer.put("y", M(inner.take()))
+    val s: Sh = M(outer.take())
+    println("{s.n()}")
+}

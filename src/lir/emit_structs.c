@@ -71,10 +71,12 @@ _Static_assert(sizeof(Iron_TypeAnnotation) > 0, "Iron_TypeAnnotation layout sani
 #define IR_TOPO_GRAY  1
 #define IR_TOPO_BLACK 2
 
-/* One entry of the order: an object or ADT enum, or an interface's union. */
+/* One entry of the order: an object or ADT enum, an interface's union, or
+ * an interface's split list declared ahead of its union (split_only). */
 typedef struct {
     IronLIR_TypeDecl *td;
     Iron_IfaceEntry  *iface;
+    bool              split_only;
 } IrTopoItem;
 
 typedef struct {
@@ -83,6 +85,8 @@ typedef struct {
     int                *colors;
     Iron_IfaceRegistry *iface_reg;
     int                *iface_colors; /* by index in iface_reg->map */
+    int                *split_colors; /* by index in iface_reg->map */
+    EmitCtx            *ctx;
     bool                has_cycle;
 } IrTopoState;
 
@@ -144,6 +148,51 @@ static int find_ir_type_decl_idx(IronLIR_Module *module, const char *name) {
 static void ir_topo_visit(IrTopoState *state, int idx);
 static void ir_topo_visit_iface(IrTopoState *state, const char *name);
 
+/* Whether the union of interface `name` cannot come first: it or one of its
+ * implementors is being visited, so the union, which holds the implementors
+ * inline, must follow the type being visited (an implementor of I holding
+ * [I] or Map[K, I], #1281). */
+static bool ir_topo_iface_on_path(IrTopoState *state, const char *name) {
+    if (!state->iface_reg || !state->iface_colors || !name) return false;
+    ptrdiff_t k = shgeti(state->iface_reg->map, name);
+    if (k < 0 || state->iface_colors[k] == IR_TOPO_BLACK) return false;
+    if (state->iface_colors[k] == IR_TOPO_GRAY) return true;
+    Iron_IfaceEntry *entry = &state->iface_reg->map[k].value;
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive || !impl->type_name) continue;
+        int dep = find_ir_type_decl_idx(state->module, impl->type_name);
+        if (dep >= 0 && state->colors[dep] == IR_TOPO_GRAY) return true;
+    }
+    return false;
+}
+
+/* The split list of interface `name`, declared ahead of its union for a
+ * type on the union's path (#1281). It holds its elements out of line: an
+ * implementor stored whole is only pointed to, one stored in reduced or
+ * per-field arrays (never one with drop or copy work, emit_split.c) needs
+ * its fields' types first. */
+static void ir_topo_visit_split(IrTopoState *state, const char *name) {
+    if (!state->iface_reg || !state->split_colors || !name) return;
+    ptrdiff_t k = shgeti(state->iface_reg->map, name);
+    if (k < 0 || state->split_colors[k] != IR_TOPO_WHITE ||
+        state->iface_colors[k] == IR_TOPO_BLACK) return;
+    state->split_colors[k] = IR_TOPO_GRAY;
+    Iron_IfaceEntry *entry = &state->iface_reg->map[k].value;
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive || !impl->type_name) continue;
+        int dep = find_ir_type_decl_idx(state->module, impl->type_name);
+        if (dep < 0 || state->colors[dep] != IR_TOPO_WHITE) continue;
+        if (impl->decl && (od_needs_drop(state->ctx, impl->decl) ||
+                           od_needs_copy_fixup(state->ctx, impl->decl))) continue;
+        ir_topo_visit(state, dep);
+    }
+    state->split_colors[k] = IR_TOPO_BLACK;
+    IrTopoItem item = { NULL, entry, true };
+    arrput(state->sorted, item);
+}
+
 /* The type decl a value of resolved type t is stored inline as: an object,
  * or an ADT enum (a generic enum instance is registered under its mangled
  * name, which the annotation-based walk below cannot see: `Pair[Opt[Bool],
@@ -158,6 +207,10 @@ static void ir_topo_visit_in_table(IrTopoState *state, int idx, const Iron_Type 
     if (!t || depth > 12) return;
     if (t->kind == IRON_TYPE_NULLABLE) {
         ir_topo_visit_in_table(state, idx, t->nullable.inner, depth + 1);
+    } else if (t->kind == IRON_TYPE_ARRAY && t->array.elem &&
+               t->array.elem->kind == IRON_TYPE_INTERFACE && t->array.elem->interface.decl &&
+               ir_topo_iface_on_path(state, t->array.elem->interface.decl->name)) {
+        ir_topo_visit_split(state, t->array.elem->interface.decl->name);
     } else if (t->kind == IRON_TYPE_ARRAY) {
         ir_topo_visit_in_table(state, idx, t->array.elem, depth + 1);
     } else if (t->kind == IRON_TYPE_TUPLE) {
@@ -168,6 +221,9 @@ static void ir_topo_visit_in_table(IrTopoState *state, int idx, const Iron_Type 
                                   strcmp(t->object.decl->name, "Set") == 0)) {
         ir_topo_visit_in_table(state, idx, t->object.elem, depth + 1);
         ir_topo_visit_in_table(state, idx, t->object.elem2, depth + 1);
+    } else if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl &&
+               ir_topo_iface_on_path(state, t->interface.decl->name)) {
+        /* The table's functions wait for the union (emit_ensure_hash). */
     } else {
         ir_topo_visit_type(state, idx, t);
     }
@@ -222,8 +278,12 @@ static void ir_topo_visit_type(IrTopoState *state, int idx, const Iron_Type *t) 
             ir_topo_visit_type(state, idx, e);
         /* A list of an interface is a split list, declared with the
          * interface's union (#1221: `Mb[[I1]]` came before it). */
-        if (e && e->kind == IRON_TYPE_INTERFACE && e->interface.decl)
-            ir_topo_visit_iface(state, e->interface.decl->name);
+        if (e && e->kind == IRON_TYPE_INTERFACE && e->interface.decl) {
+            if (ir_topo_iface_on_path(state, e->interface.decl->name))
+                ir_topo_visit_split(state, e->interface.decl->name);
+            else
+                ir_topo_visit_iface(state, e->interface.decl->name);
+        }
         return;
     }
     const char *name = NULL;
@@ -307,7 +367,7 @@ static void ir_topo_visit(IrTopoState *state, int idx) {
     }
 
     state->colors[idx] = IR_TOPO_BLACK;
-    IrTopoItem item = { td, NULL };
+    IrTopoItem item = { td, NULL, false };
     arrput(state->sorted, item);
 }
 
@@ -333,7 +393,7 @@ static void ir_topo_visit_iface(IrTopoState *state, const char *name) {
         if (dep >= 0) ir_topo_visit(state, dep);
     }
     state->iface_colors[k] = IR_TOPO_BLACK;
-    IrTopoItem item = { NULL, entry };
+    IrTopoItem item = { NULL, entry, false };
     arrput(state->sorted, item);
 }
 
@@ -2166,7 +2226,7 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
     iron_strbuf_appendf(sb, "default: *p = value; } }\n");
 
     /* Phase 52-03: Split collection emission (delegated to emit_split) */
-    emit_split_collection_for_iface(ctx, iface_mangled, entry);
+    emit_split_collection_for_iface(ctx, iface_mangled, entry, false);
 
     /* Phase 57: Reduced-storage sibling constructors.
      *
@@ -2332,6 +2392,12 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
 
         arrfree(iface_collection_vids57);
     }
+
+    /* The table functions an implementor's Map[K, I] field waited for. */
+    char *done = iron_arena_strdup(ctx->arena, iface_mangled, strlen(iface_mangled));
+    if (!done) iron_oom_abort("emit_structs.c:emit_iface_union emitted_unions");
+    shput(ctx->emitted_unions, done, true);
+    emit_flush_pending_tables(ctx, false);
 }
 
 void emit_type_decls(EmitCtx *ctx) {
@@ -2496,6 +2562,10 @@ void emit_type_decls(EmitCtx *ctx) {
         ctx->arena, sizeof(int) * (size_t)(iface_n + 1), _Alignof(int));
     if (!iface_colors) iron_oom_abort("emit_structs.c:emit_type_decls iface_colors");
     memset(iface_colors, 0, sizeof(int) * (size_t)(iface_n + 1));
+    int *split_colors = (int *)iron_arena_alloc(
+        ctx->arena, sizeof(int) * (size_t)(iface_n + 1), _Alignof(int));
+    if (!split_colors) iron_oom_abort("emit_structs.c:emit_type_decls split_colors");
+    memset(split_colors, 0, sizeof(int) * (size_t)(iface_n + 1));
     bool split_helpers = false;
 
     for (int pass = 0; pass < 2; pass++) {
@@ -2505,6 +2575,8 @@ void emit_type_decls(EmitCtx *ctx) {
         topo.colors       = topo_colors;
         topo.iface_reg    = ctx->iface_reg;
         topo.iface_colors = iface_colors;
+        topo.split_colors = split_colors;
+        topo.ctx          = ctx;
         topo.has_cycle    = false;
         if (pass == 1) {
             /* Phase 52-03: arena-tracked allocation helpers (delegated to
@@ -2531,7 +2603,10 @@ void emit_type_decls(EmitCtx *ctx) {
         for (int i = 0; i < (int)arrlen(topo.sorted); i++) {
             IrTopoItem *it = &topo.sorted[i];
             if (it->td) structs++;
-            if (it->iface) {
+            if (it->split_only) {
+                emit_split_collection_for_iface(
+                    ctx, emit_mangle_name(it->iface->iface_name, ctx->arena), it->iface, true);
+            } else if (it->iface) {
                 if (!split_helpers) {
                     emit_split_arena_helpers(ctx);
                     split_helpers = true;
@@ -2547,6 +2622,9 @@ void emit_type_decls(EmitCtx *ctx) {
         arrfree(topo.sorted);
     }
 
+
+    /* Every union is out: no table function waits any longer. */
+    emit_flush_pending_tables(ctx, true);
 
     /* Enum definitions not reached by the dependency walk (plain enums,
      * ADT enums outside the object order). */

@@ -414,8 +414,14 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
 }
 
 void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
-                                      Iron_IfaceEntry *entry) {
-    Iron_StrBuf *sb = &ctx->struct_bodies;
+                                      Iron_IfaceEntry *entry, bool struct_only) {
+    /* A split list declared ahead of its union (an implementor holds it,
+     * #1281) is not declared again: its text is built and dropped, the
+     * functions below use what it computed. */
+    bool declared = shgeti(ctx->emitted_split_structs, iface_mangled) >= 0;
+    if (declared && struct_only) return;
+    Iron_StrBuf scratch = iron_strbuf_create(64);
+    Iron_StrBuf *sb = declared ? &scratch : &ctx->struct_bodies;
 
     /* Build lowercase interface name for C identifiers */
     char iface_lower[256];
@@ -698,6 +704,24 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
     }
     iron_strbuf_appendf(sb, "    uint16_t storage_align;\n    int64_t _total_count;\n");
     iron_strbuf_appendf(sb, "} Iron_SplitList_%s;\n\n", iface_mangled);
+    iron_strbuf_free(&scratch);
+    sb = &ctx->struct_bodies;
+    if (!declared) {
+        char *key = iron_arena_strdup(ctx->arena, iface_mangled, strlen(iface_mangled));
+        if (!key) iron_oom_abort("emit_split.c:emit_split_collection_for_iface declared");
+        shput(ctx->emitted_split_structs, key, true);
+    }
+    if (struct_only) {
+        /* The holder's glue (a list or table of these lists, an enum
+         * payload) clones and frees it before the union. */
+        iron_strbuf_appendf(sb,
+            "static inline Iron_SplitList_%s Iron_SplitList_%s_clone(const Iron_SplitList_%s *src);\n"
+            "static inline void Iron_SplitList_%s_free(Iron_SplitList_%s *_sl);\n\n",
+            iface_mangled, iface_mangled, iface_mangled, iface_mangled, iface_mangled);
+        arrfree(sl_members);
+        arrfree(iface_collection_vids);
+        return;
+    }
 
     /* Push functions per type */
     for (int j = 0; j < entry->impl_count; j++) {

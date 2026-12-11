@@ -112,6 +112,15 @@ typedef struct {
      * and the keys()/values() list builders already emitted. */
     char        **emitted_hashes;
     char        **emitted_hash_lists;
+    /* An implementor of I holding [I] or Map[K, I] (#1281): the unions
+     * emitted so far, the split lists declared ahead of their union, and
+     * the table functions waiting for a union (the table's struct, which
+     * only points to its keys and values, is declared with its holder). */
+    struct { char *key; bool value; } *emitted_unions;
+    struct { char *key; bool value; } *emitted_split_structs;
+    struct EmitPendingTable {
+        const Iron_Type *t; const char *name; const char **ifaces;
+    } *pending_tables;
     /* Object-element list typedefs already emitted (emit_structs.c), keyed
      * by the mangled element name. */
     struct { char *key; bool value; } *emitted_mono_list_types;
@@ -438,6 +447,7 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type);
  * IRON_HMAP_DEFINE / IRON_HSET_DEFINE with the key hash, equality, copy and
  * drop helpers of the concrete types. Returns the typedef name. */
 const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t);
+void emit_flush_pending_tables(EmitCtx *ctx, bool force);
 /* Resolve the symbolic `__hash.<method>` callee names hir_to_lir emits for
  * Map/Set calls into `<typedef>_<method>` for the whole module. */
 void emit_resolve_hash_calls(EmitCtx *ctx);

@@ -1,0 +1,25 @@
+// #1281: an implementor holding a list of its own interface: the union holds
+// the implementor inline and the split list was declared with the union.
+interface I {
+    readonly func n() -> Int
+}
+object A impl I {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+object L impl I {
+    val items: [I]
+    readonly func n() -> Int {
+        var t = 0
+        for x in self.items {
+            t += x.n()
+        }
+        return t
+    }
+}
+func main() {
+    val l: I = L([A(3), L([A(5)])])
+    println("{l.n()}")
+}
