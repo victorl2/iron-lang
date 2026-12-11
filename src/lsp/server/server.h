@@ -64,6 +64,7 @@ typedef struct IronLsp_Server {
      * workspaceFolders in the initialize params, or no iron.toml found
      * up the tree). */
     char                     *workspace_root;
+    uint32_t                  next_document_generation;
     char                     *workspace_uri;  /* original editor URI */
 
     /* Plan 05: optional per-document worker pool abstraction. main.c may

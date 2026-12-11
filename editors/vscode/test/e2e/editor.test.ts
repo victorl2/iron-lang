@@ -180,7 +180,9 @@ suite('Iron editor providers', () => {
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
     const actions = await command<vscode.CodeAction[]>('vscode.executeCodeActionProvider',
       file, new vscode.Range(0, 0, 2, 9), 'source.organizeImports', 1);
-    assert.ok(actions.some(a => a.edit?.get(file).length), 'resolved import edits');
+    const edit = actions.find(a => a.edit)?.edit;
+    assert.deepEqual(edit?.entries().map(([target]) => target.toString()), [file.toString()]);
+    assert.match(edit!.get(file)[0].newText, /import io\nimport math/);
   });
 
   test('restart, output, diagnose, main lenses and borrow commands', async () => {
