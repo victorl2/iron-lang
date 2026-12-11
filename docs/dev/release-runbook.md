@@ -35,8 +35,9 @@ The publisher uploads to a private staging draft and compares GitHub's digests
 with the manifest. It parks the previous release as a rollback draft, moves
 the channel tag, makes the checked draft public at the fixed URL, then deletes
 the previous release. The fixed URL can briefly return HTTP 404. Recovery
-prefers a complete public release, then its rollback copy, then a complete
-staging draft. It restores missing tags and removes obsolete drafts. Recovery
+keeps a complete public release. During a handoff it exposes the complete
+build selected by the channel tag, falling back to the rollback copy when
+the tag is missing. It restores missing tags and removes obsolete drafts. Recovery
 runs before publication and independently after a failed or cancelled main
 run, under the same publication lock.
 

@@ -34,6 +34,9 @@ class MemoryChannel(publisher.Channel):
             return self.add(2, self.pending, True, None)
         return copy.deepcopy(self.items[int(path.split("/")[1])])
 
+    def find_ref(self, name):
+        return self.ref
+
     def point(self, sha):
         self.ref = sha
         self.checkpoint("tag")
@@ -76,7 +79,7 @@ class DevelopmentPublicationTest(unittest.TestCase):
 
     def test_good_and_interrupted_handoffs(self):
         for step, expected in [(None, self.new), ("upload", self.old), ("park", self.old),
-                               ("tag", self.old), ("publish", self.new), ("delete", self.new)]:
+                               ("tag", self.new), ("publish", self.new), ("delete", self.new)]:
             with self.subTest(step=step):
                 self.c.items.clear()
                 self.c.add(1, self.c.name, False, self.old)

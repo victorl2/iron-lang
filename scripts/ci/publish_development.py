@@ -150,15 +150,22 @@ class Channel:
 
     def recover(self):
         releases = self.releases()
-        # A complete public build always wins. During a handoff, prefer the
-        # parked previous build to a pending draft. If only a complete pending
-        # draft survives a first publication, it can finish the publication.
+        # A complete public build wins. Between the two release edits, the
+        # fixed ref records which complete generation to expose. This also
+        # lets recovery finish a handoff without rewinding to a historical SHA.
+        ref = self.find_ref(self.name)
         priority = {self.name: 0, self.backup: 1, self.pending: 2}
         releases.sort(key=lambda r: (priority[r["tag_name"]], r["draft"], -r["id"]))
-        for winner in releases:
-            data = self.manifest(winner)
-            if not data:
-                continue
+        candidates = []
+        for item in releases:
+            data = self.manifest(item)
+            if data:
+                if item["tag_name"] == self.name and not item["draft"]:
+                    candidates = [(item, data)]
+                    break
+                candidates.append((item, data))
+        if candidates:
+            winner, data = min(candidates, key=lambda candidate: candidate[1]["commit"] != ref)
             removed = set()
             if winner["tag_name"] != self.name or winner["draft"]:
                 for other in releases:
