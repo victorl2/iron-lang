@@ -4981,23 +4981,20 @@ body. It is not a proof about the program, for these reasons:
   - A value with a `drop` block reached through a `shared` handle, a pointer
     or a generic container, destroyed after a local it points to. One held
     by value in a field, a tuple or a list is followed.
-  - A task handle in an element of a list whose index is the result of a
-    call, a division or anything else than `+`, `-` and `*` of integer
-    literals, local bindings and fields of local values, and a
-    lambda kept by a function value or by a function without a body or a
-    declared summary.
-  - A pointer stored in a `Mutex` or an `RWLock` through a guard that was
-    passed to another function, kept in a field, or kept in a `var` that
-    holds guards of more than one lock over its life, and read back
-    through a later guard after what it points to is gone. A guard held by
-    a `val`, by a `var` whose every value is a guard of the same lock, or
-    used where `lock()` is written is followed. Taking a guard reads
+  - A task handle in an element of a list whose index is anything else
+    than `+`, `-`, `*` and `/` of integer literals, local bindings and
+    fields of local values, and calls of integer functions whose body is
+    such a formula; a handle returned by a function other than one whose
+    body is `return jobs[i].take()`; and a lambda kept by a function value
+    or by a function without a body or a declared summary.
+  - A pointer stored in a `Mutex` or an `RWLock` through a guard kept in
+    a field, and read back through a later guard after what it points to
+    is gone. A guard held by a `val`, by a `var` that is a guard of one
+    known lock at the point of use, used where `lock()` is written, or
+    passed to a function (what the function stores through its guard
+    parameter is in its summary) is followed. Taking a guard reads
     nothing the lock holds, and neither does dropping a lock or a guard:
     only a later use of the guard does.
-  - A helper that releases its caller's resource through a `var`
-    parameter. B2 reads `consumes(self)` on a direct raylib `unload()`
-    call (6.9.4). The inferred summary of an Iron helper does not yet
-    describe whether the parameter still holds a live resource on return.
   - State a C library keeps for all its callers without a lock, when it is
     not tied to the main thread: for example, raylib's random number generator
     and its process-wide settings.
