@@ -1783,9 +1783,10 @@ or named arguments. Type parameters are written after the name (section
 A function or method that nothing in the program can call is checked like
 any other but is not compiled into the binary. Reachability starts at
 `main` (the `test` blocks in a test build), follows calls, function values,
-lambdas and tasks, and always keeps a type's `drop`, `copy`, `clone`,
-`hash`, `equals` and `to_string` methods and every method named like a
-method of an interface. A library archive (`iron build` of a `lib`
+lambdas and tasks, and keeps the `drop`, `copy`, `hash`, `equals` and
+`to_string` methods of every type the kept code uses and every method named
+like a method of an interface. A type nothing kept uses is not compiled
+either. A library archive (`iron build` of a `lib`
 package) keeps every function of the package and drops only the unused
 ones of the standard library. Importing a large module such as `ml`
 therefore costs build time only for what the program uses.

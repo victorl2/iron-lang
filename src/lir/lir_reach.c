@@ -8,10 +8,10 @@
 #include <string.h>
 
 /* The names the emitter calls without a call instruction in the LIR: the
- * drop and copy glue calls a type's drop / copy / clone method, the hash
- * tables call hash and equals, string conversion to_string. */
+ * drop and copy glue calls a type's drop / copy method, the hash tables
+ * call hash and equals, string conversion to_string. */
 static const char *const k_hook_methods[] = {
-    "drop", "copy", "clone", "hash", "equals", "to_string",
+    "drop", "copy", "hash", "equals", "to_string",
 };
 
 typedef struct { char *key; int *value; } ReachNameMap;   /* key -> func indices */
@@ -36,6 +36,42 @@ static bool reach_ends_with_method(const char *key, const char *method) {
     size_t kl = strlen(key), ml = strlen(method);
     return kl > ml + 1 && key[kl - ml - 1] == '_' && strcmp(key + kl - ml, method) == 0;
 }
+
+/* The owner of hook method `key` (`<owner>_<hook>`) when it is a declared
+ * type; k_no_owner when no declared type starts the key (a builtin or
+ * runtime type: always kept); NULL when a declared type starts the key but
+ * the rest is not the hook (the ml operator `Ml.as_strided_copy`, key
+ * `ml_as_strided_copy`, is no `copy` hook) (#1287). */
+static const char k_no_owner[] = "";
+
+static const char *reach_hook_owner(void *type_keys_map, const char *key, const char *hook,
+                                    Iron_Arena *arena) {
+    struct { char *key; bool value; } *types = type_keys_map;
+    size_t kl = strlen(key), hl = strlen(hook);
+    char owner[512];
+    if (kl - hl - 1 < sizeof(owner)) {
+        memcpy(owner, key, kl - hl - 1);
+        owner[kl - hl - 1] = '\0';
+        if (shgeti(types, owner) >= 0) return iron_arena_strdup(arena, owner, kl - hl - 1);
+    }
+    for (size_t i = 1; i + 1 < kl && i < sizeof(owner); i++) {
+        if (key[i] != '_') continue;
+        memcpy(owner, key, i);
+        owner[i] = '\0';
+        if (shgeti(types, owner) >= 0) return NULL;
+    }
+    return k_no_owner;
+}
+
+typedef struct { int fi; const char *owner; } HookFunc;
+
+/* The types in use (below). */
+typedef struct {
+    struct { char *key; bool value; } *names;          /* type decl names in use */
+    struct { const Iron_Type *key; bool value; } *seen; /* types walked */
+    Iron_IfaceRegistry *ifaces;   /* (stb_ds lookups write a temporary) */
+} TypeReach;
+static void types_collect(TypeReach *tr, const IronLIR_Module *module, const bool *live);
 
 typedef struct {
     IronLIR_Module *module;
@@ -131,7 +167,15 @@ int iron_lir_prune_unreachable(IronLIR_Module *module, const IronLIR_ReachOption
         hooks[h] = iron_arena_strdup(module->arena, buf, strlen(buf));
     }
 
+    HookFunc *deferred = NULL;
+    /* The declared types, by their comparison key. */
+    struct { char *key; bool value; } *type_keys = NULL;
+    sh_new_strdup(type_keys);
     char buf[512];
+    for (int ti = 0; ti < module->type_decl_count; ti++) {
+        const IronLIR_TypeDecl *td = module->type_decls[ti];
+        if (td && td->name) shput(type_keys, reach_key(td->name, buf, sizeof(buf)), true);
+    }
     for (int fi = 0; fi < n; fi++) {
         IronLIR_Func *f = module->funcs[fi];
         if (!f || !f->name) { rc.live[fi] = true; continue; }
@@ -149,24 +193,52 @@ int iron_lir_prune_unreachable(IronLIR_Module *module, const IronLIR_ReachOption
     for (int fi = 0; fi < n; fi++) {
         IronLIR_Func *f = module->funcs[fi];
         if (rc.live[fi]) continue;   /* unnamed */
-        bool root = f->is_extern || f->block_count == 0 ||
-                    strcmp(f->name, "main") == 0 || strcmp(f->name, "Iron_main") == 0 ||
+        bool root = strcmp(f->name, "main") == 0 || strcmp(f->name, "Iron_main") == 0 ||
                     reach_is_lifted(f->name) ||
                     (opts && opts->archive && (!f->from_stdlib || f->public_api));
         if (!root) {
             const char *key = reach_key(f->name, buf, sizeof(buf));
-            for (ptrdiff_t h = 0; h < arrlen(hooks) && !root; h++)
-                root = reach_ends_with_method(key, hooks[h]) || strcmp(key, hooks[h]) == 0;
+            for (ptrdiff_t h = 0; h < arrlen(hooks) && !root; h++) {
+                if (strcmp(key, hooks[h]) == 0) { root = true; break; }
+                if (!reach_ends_with_method(key, hooks[h])) continue;
+                const char *owner = reach_hook_owner(type_keys, key, hooks[h], module->arena);
+                if (owner == k_no_owner) root = true;   /* a builtin or runtime type */
+                else if (owner) {
+                    /* A hook of a declared type: live once the type is. */
+                    HookFunc hf = { fi, owner };
+                    arrput(deferred, hf);
+                    break;
+                }
+            }
         }
         if (root) reach_mark_index(&rc, fi);
     }
     for (int t = 0; t < module->test_count; t++)
         reach_mark_decl_name(&rc, module->test_funcs[t]);
 
-    while (arrlen(rc.work) > 0) {
-        int fi = arrpop(rc.work);
-        reach_scan_func(&rc, module->funcs[fi]);
+    for (;;) {
+        while (arrlen(rc.work) > 0) {
+            int fi = arrpop(rc.work);
+            reach_scan_func(&rc, module->funcs[fi]);
+        }
+        /* The hooks of the types the live functions use (#1287). */
+        if (arrlen(deferred) == 0) break;
+        TypeReach tr = { NULL, NULL, opts ? opts->ifaces : NULL };
+        sh_new_strdup(tr.names);
+        types_collect(&tr, module, rc.live);
+        struct { char *key; bool value; } *used = NULL;
+        sh_new_strdup(used);
+        for (ptrdiff_t i = 0; i < shlen(tr.names); i++)
+            shput(used, reach_key(tr.names[i].key, buf, sizeof(buf)), true);
+        shfree(tr.names);
+        hmfree(tr.seen);
+        for (ptrdiff_t i = 0; i < arrlen(deferred); i++)
+            if (!rc.live[deferred[i].fi] && shgeti(used, deferred[i].owner) >= 0)
+                reach_mark_index(&rc, deferred[i].fi);
+        shfree(used);
+        if (arrlen(rc.work) == 0) break;
     }
+    arrfree(deferred);
 
     int kept = 0, removed = 0;
     for (int fi = 0; fi < n; fi++) {
@@ -182,8 +254,211 @@ int iron_lir_prune_unreachable(IronLIR_Module *module, const IronLIR_ReachOption
 
     for (ptrdiff_t i = 0; i < shlen(rc.by_name); i++) arrfree(rc.by_name[i].value);
     shfree(rc.by_name);
+    shfree(type_keys);
     arrfree(hooks);
     arrfree(rc.work);
     free(rc.live);
+    return removed;
+}
+
+/* ── Types in use (#1287) ─────────────────────────────────────────────── */
+
+static void types_visit(TypeReach *tr, const Iron_Type *t);
+
+static void types_mark_name(TypeReach *tr, const char *name) {
+    if (name && shgeti(tr->names, name) < 0) shput(tr->names, name, true);
+}
+
+static void types_visit_iface(TypeReach *tr, const char *name);
+
+static void types_visit_object(TypeReach *tr, const Iron_ObjectDecl *od) {
+    if (!od || !od->name || shgeti(tr->names, od->name) >= 0) return;
+    shput(tr->names, od->name, true);
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f) types_visit(tr, f->resolved_type);
+    }
+    types_mark_name(tr, od->extends_name);
+}
+
+static void types_visit_enum(TypeReach *tr, const Iron_Type *t) {
+    const Iron_EnumDecl *ed = t->enu.decl;
+    const char *name = t->enu.mangled_name ? t->enu.mangled_name : ed ? ed->name : NULL;
+    types_mark_name(tr, name);
+    for (int i = 0; i < t->enu.type_arg_count; i++) types_visit(tr, t->enu.type_args[i]);
+    if (!ed || !t->enu.variant_payload_types) return;
+    for (int v = 0; v < ed->variant_count; v++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
+        if (!ev || !t->enu.variant_payload_types[v]) continue;
+        for (int k = 0; k < ev->payload_count; k++)
+            types_visit(tr, t->enu.variant_payload_types[v][k]);
+    }
+}
+
+static void types_visit(TypeReach *tr, const Iron_Type *t) {
+    if (!t || hmgeti(tr->seen, t) >= 0) return;
+    hmput(tr->seen, t, true);
+    switch ((int)t->kind) {
+        case IRON_TYPE_OBJECT:
+            types_visit_object(tr, t->object.decl);
+            types_visit(tr, t->object.elem);
+            types_visit(tr, t->object.elem2);
+            break;
+        case IRON_TYPE_ENUM:
+            types_visit_enum(tr, t);
+            break;
+        case IRON_TYPE_INTERFACE:
+            if (t->interface.decl) types_visit_iface(tr, t->interface.decl->name);
+            break;
+        case IRON_TYPE_NULLABLE: types_visit(tr, t->nullable.inner); break;
+        case IRON_TYPE_RC:       types_visit(tr, t->rc.inner); break;
+        case IRON_TYPE_WEAK_RC:  types_visit(tr, t->weak_rc.inner); break;
+        case IRON_TYPE_PTR:      types_visit(tr, t->ptr.pointee); break;
+        case IRON_TYPE_ARRAY:    types_visit(tr, t->array.elem); break;
+        case IRON_TYPE_VIEW:     types_visit(tr, t->view.elem); break;
+        case IRON_TYPE_SIMD:     types_visit(tr, t->simd.elem); break;
+        case IRON_TYPE_FUNC:
+            for (int i = 0; i < t->func.param_count; i++) types_visit(tr, t->func.param_types[i]);
+            types_visit(tr, t->func.return_type);
+            break;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++) types_visit(tr, t->tuple.elem_types[i]);
+            break;
+        case IRON_TYPE_GENERIC_PARAM:
+            types_visit(tr, t->generic_param.constraint);
+            break;
+        /* -Wswitch-enum opt-out: the other kinds name no declared type. */
+        default:
+            break;
+    }
+}
+
+/* An interface: its union holds each live implementor, and its
+ * dispatchers take and return the types of its method signatures. */
+static void types_visit_iface(TypeReach *tr, const char *name) {
+    if (!name || shgeti(tr->names, name) >= 0) return;
+    shput(tr->names, name, true);
+    if (!tr->ifaces || !tr->ifaces->map) return;
+    ptrdiff_t i = shgeti(tr->ifaces->map, name);
+    if (i < 0) return;
+    const Iron_IfaceEntry *e = &tr->ifaces->map[i].value;
+    for (int k = 0; k < e->impl_count; k++) {
+        if (!e->impls[k].is_alive) continue;
+        if (e->impls[k].type) types_visit(tr, e->impls[k].type);
+        else if (e->impls[k].decl) types_visit_object(tr, e->impls[k].decl);
+        else types_mark_name(tr, e->impls[k].type_name);
+    }
+    const Iron_InterfaceDecl *decl = e->iface_decl;
+    for (int m = 0; decl && m < decl->method_count; m++) {
+        const Iron_Node *n = decl->method_sigs[m];
+        if (!n || n->kind != IRON_NODE_FUNC_DECL) continue;
+        const Iron_FuncDecl *sig = (const Iron_FuncDecl *)n;
+        types_visit(tr, sig->resolved_return_type);
+        for (int p = 0; p < sig->param_count; p++) {
+            const Iron_Param *pa = (const Iron_Param *)sig->params[p];
+            if (pa) types_visit(tr, pa->resolved_type);
+        }
+    }
+}
+
+static void types_visit_captures(TypeReach *tr, const Iron_CaptureEntry *caps, int n) {
+    for (int i = 0; caps && i < n; i++) types_visit(tr, caps[i].type);
+}
+
+static void types_visit_func(TypeReach *tr, const IronLIR_Func *fn) {
+    types_visit(tr, fn->return_type);
+    for (int i = 0; i < fn->param_count; i++) types_visit(tr, fn->params[i].type);
+    types_visit_captures(tr, fn->capture_metadata, fn->capture_count);
+    types_visit_captures(tr, fn->web_frame_captures, fn->web_frame_capture_count);
+    for (int b = 0; b < fn->block_count; b++) {
+        const IronLIR_Block *blk = fn->blocks[b];
+        for (int k = 0; k < blk->instr_count; k++) {
+            const IronLIR_Instr *in = blk->instrs[k];
+            if (!in) continue;
+            types_visit(tr, in->type);
+            switch ((int)in->kind) {
+                case IRON_LIR_ALLOCA:    types_visit(tr, in->alloca.alloc_type); break;
+                case IRON_LIR_CAST:      types_visit(tr, in->cast.target_type); break;
+                case IRON_LIR_CONSTRUCT: types_visit(tr, in->construct.type); break;
+                case IRON_LIR_ARRAY_LIT: types_visit(tr, in->array_lit.elem_type); break;
+                case IRON_LIR_FUNC_REF:  types_visit(tr, in->func_ref.res_elem); break;
+                case IRON_LIR_MAKE_CLOSURE:
+                    types_visit_captures(tr, in->make_closure.capture_metadata,
+                                         in->make_closure.capture_count);
+                    break;
+                case IRON_LIR_SPAWN:
+                    types_visit_captures(tr, in->spawn.capture_metadata,
+                                         in->spawn.capture_count);
+                    break;
+                case IRON_LIR_PARALLEL_FOR:
+                    types_visit_captures(tr, in->parallel_for.capture_metadata,
+                                         in->parallel_for.capture_count);
+                    break;
+                /* -Wswitch-enum opt-out: no other instruction carries a type
+                 * besides its result type. */
+                default:
+                    break;
+            }
+        }
+    }
+}
+
+/* The types the functions marked in `live` (all when NULL), the globals,
+ * the extern declarations and the interfaces use. */
+static void types_collect(TypeReach *tr, const IronLIR_Module *module, const bool *live) {
+    bool net = false;
+    char buf[512];
+    for (int fi = 0; fi < module->func_count; fi++) {
+        const IronLIR_Func *f = module->funcs[fi];
+        if (!f || (live && !live[fi])) continue;
+        types_visit_func(tr, f);
+        if (f->is_extern && f->name) {
+            const char *key = reach_key(f->name, buf, sizeof(buf));
+            net = net || strncmp(key, "net_", 4) == 0 || strncmp(key, "tcp", 3) == 0 ||
+                  strncmp(key, "udp", 3) == 0 || strncmp(key, "ipv", 3) == 0;
+        }
+    }
+    /* With any of the net stubs, the emitter declares their prototypes and
+     * result tuples by hand (emit_c.c), naming the whole net surface. */
+    static const char *const k_net_types[] = {
+        "NetError", "TcpSocket", "TcpListener", "UdpSocket", "UdpPacket",
+        "IPv4Addr", "IPv6Addr", "Address",
+    };
+    for (size_t k = 0; net && k < sizeof(k_net_types) / sizeof(k_net_types[0]); k++)
+        for (int i = 0; i < module->type_decl_count; i++) {
+            const IronLIR_TypeDecl *td = module->type_decls[i];
+            if (td && td->name && strcmp(td->name, k_net_types[k]) == 0) {
+                if (td->type) types_visit(tr, td->type);
+                else types_mark_name(tr, td->name);
+            }
+        }
+    for (int g = 0; g < module->global_count; g++) types_visit(tr, module->globals[g].type);
+    for (int e = 0; e < module->extern_decl_count; e++) {
+        const IronLIR_ExternDecl *ed = module->extern_decls[e];
+        if (!ed) continue;
+        types_visit(tr, ed->return_type);
+        for (int p = 0; p < ed->param_count; p++) types_visit(tr, ed->param_types[p]);
+    }
+    if (tr->ifaces && tr->ifaces->map)
+        for (ptrdiff_t i = 0; i < shlen(tr->ifaces->map); i++)
+            types_visit_iface(tr, tr->ifaces->map[i].key);
+}
+
+int iron_lir_prune_unused_types(IronLIR_Module *module, const Iron_IfaceRegistry *ifaces) {
+    if (!module || module->type_decl_count == 0) return 0;
+    TypeReach tr = { NULL, NULL, (Iron_IfaceRegistry *)ifaces };
+    sh_new_strdup(tr.names);
+    types_collect(&tr, module, NULL);
+
+    int kept = 0, removed = 0;
+    for (int i = 0; i < module->type_decl_count; i++) {
+        IronLIR_TypeDecl *td = module->type_decls[i];
+        if (!td || !td->name || shgeti(tr.names, td->name) >= 0) module->type_decls[kept++] = td;
+        else removed++;
+    }
+    arrsetlen(module->type_decls, kept);
+    module->type_decl_count = kept;
+    shfree(tr.names);
+    hmfree(tr.seen);
     return removed;
 }

@@ -2734,6 +2734,14 @@ int iron_build(const char *source_path, const char *output_path,
         return 1;
     }
 
+    /* 7c. Drop the types nothing emitted uses (#1287): their structs and
+     * helpers, and the tags and literals numbered among them. */
+    {
+        int unused = iron_lir_prune_unused_types(ir_module, &analysis.iface_registry);
+        if (opts.verbose)
+            fprintf(stderr, "note: %d unused types not emitted\n", unused);
+    }
+
     /* 8. Emit C from IR — dispatch by target.
      *   --target=web    -> emit_web_module (src/lir/emit_web.c, Phase 6 plan 02)
      *   --target=native -> iron_lir_emit_c (src/lir/emit_c.c, the canonical native emitter)

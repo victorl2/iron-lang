@@ -12,17 +12,21 @@
  *     functions and the methods of its types are linked by name by the
  *     consumers; only the standard library's functions are pruned there);
  *   - functions the emitter finds by name rather than through a call:
- *     the lifecycle and hash hooks (drop, copy, clone, hash, equals,
- *     to_string) and every method named like a method of an interface,
- *     since the interface dispatchers call implementors by name;
+ *     the lifecycle and hash hooks (drop, copy, hash, equals, to_string)
+ *     and every method named like a method of an interface, since the
+ *     interface dispatchers call implementors by name. A hook of a declared
+ *     type is a root once a live function uses the type (#1287): the hooks
+ *     of types nothing uses are not emitted, nor the types they name. A
+ *     name that only ends like a hook (`Ml.as_strided_copy`) is no hook;
+ *     one with no declared type before it (a builtin's) is always a root;
  *   - lifted functions (closures, spawn and parallel-for bodies).
  *
  * Edges are every function name an instruction carries: call targets
  * (direct and through a FUNC_REF), function values, closures, spawn and
  * parallel-for bodies. Names are compared case-insensitively with any
  * Iron_ prefix removed, which can only keep more functions than needed.
- * Extern functions and runtime stubs are never removed: the emitter looks
- * up their C names in the module. */
+ * Extern functions and runtime stubs follow the same rules: one nothing
+ * calls needs no prototype, and the types of its signature none. */
 #ifndef IRON_LIR_REACH_H
 #define IRON_LIR_REACH_H
 
@@ -40,5 +44,17 @@ typedef struct {
 
 /* Remove the unreachable functions from `module`; returns how many. */
 int iron_lir_prune_unreachable(IronLIR_Module *module, const IronLIR_ReachOptions *opts);
+
+/* Remove the type declarations nothing left in `module` uses (#1287), so
+ * that the emitter writes no struct, enum or helper for them and numbers
+ * the type tags and string literals over what remains. Run after the
+ * optimizer, on the functions that are emitted. A type is used when a
+ * function's signature, an instruction or a global names it, directly or
+ * through a field, a payload, an element or a parameter of a type in use.
+ * Every interface of the registry stays (its union and dispatchers are
+ * emitted even without an implementor), and so do its live implementors
+ * and the types its method signatures name. Returns how many were
+ * removed. */
+int iron_lir_prune_unused_types(IronLIR_Module *module, const Iron_IfaceRegistry *ifaces);
 
 #endif /* IRON_LIR_REACH_H */
