@@ -1,0 +1,29 @@
+-- B7: one task writes an object it reaches through a list, another
+-- reads an object of the same type: they may be the same one (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val list = shared [cell]
+    val a = spawn("first") {
+        list[0].v = 7
+        return 0
+    }
+    val b = spawn("second") {
+        return cell.peek()
+    }
+    await a
+    println("{await b}")
+}

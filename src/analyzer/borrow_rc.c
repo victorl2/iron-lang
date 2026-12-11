@@ -339,6 +339,15 @@ int iron_rc_identity(Iron_RcLocals *rc, void *state, const Iron_Node *d) {
     return -1;
 }
 
+bool iron_rc_may_same(Iron_RcLocals *rc, void *state, const Iron_Node *a, const Iron_Node *b) {
+    int ra = rc ? index_of(rc->row, a) : -1, rb = rc ? index_of(rc->row, b) : -1;
+    if (ra < 0 || rb < 0) return false;
+    unsigned char *set = state;
+    for (int i = 0; i < iron_rc_sites(rc); i++, set += rc->stride)
+        if ((set[ra] & PRESENT) && (set[rb] & PRESENT)) return true;
+    return false;
+}
+
 int iron_rc_bind(Iron_RcLocals *rc, void *state, const Iron_Node *d, const Iron_Node *value) {
     int row = rc ? index_of(rc->row, d) : -1;
     if (row < 0) return -1;

@@ -1,0 +1,32 @@
+-- B7: a handle read from a field and sent has no identity: the sender
+-- may not reach a `Cell` afterwards (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func drain(ch: Channel[shared Cell]) {
+    spawn("drainer") {
+        val c: shared Cell = ch.recv()
+        c.v = 9
+        return 0
+    }
+}
+
+//iron:borrow
+func main() {
+    val holder = shared Holder(shared Cell(0))
+    val ch = Channel[shared Cell](4)
+    drain(ch)
+    ch.send(holder.c)
+    println("{holder.c.v}")
+}

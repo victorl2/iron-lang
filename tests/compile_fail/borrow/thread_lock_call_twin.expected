@@ -1,0 +1,1 @@
+error[E0379]: task `locker` reaches a `shared Cell` through a lock a call is given

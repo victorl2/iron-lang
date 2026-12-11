@@ -95,6 +95,7 @@ typedef struct {
     /* While a shared handle is looked for: the other bindings that hold
      * it (their declarations). */
     const Iron_Node **also;
+    const Iron_Node **rc_also;   /* the same for a `shared` capture's window */
     NodeSet   *unended;        /* spawn -> its await does not end its window */
     struct { const Iron_Node *key; const Iron_Node *value; } *if_of;  /* block -> its `if` */
     bool       if_built;
@@ -423,6 +424,9 @@ typedef struct Window {
     bool unended;
     /* The objects the task reaches with no identity (#1268). */
     const struct Holders *holders;
+    /* Count what a call may write through the binding it is given, or a
+     * method through its receiver, as a write (task_may_write). */
+    bool may_writes;
 } Window;
 
 typedef struct {
@@ -567,6 +571,11 @@ typedef struct {
      * NULL: two accesses under guards of one lock are ordered (#1296). */
     const Iron_Node *lock;
     bool write;
+    /* The channel whose `recv()` gave the task the handle, or NULL: the
+     * send that hands it the object is no access beside its own. */
+    const Iron_Node *from;
+    /* The capture it goes through, when the object has an identity. */
+    const Iron_Symbol *sym;
 } HolderUse;
 
 typedef struct Holders {
@@ -665,6 +674,7 @@ static void reach_types_in(const Iron_Type *t, const void ***out, const void ***
  * `val` fields of one, which names the same lock wherever it is written. */
 static const Iron_Node *lock_place(const Iron_Node *n) {
     const Iron_Type *t = n ? ((const Iron_ExprNode *)n)->resolved_type : NULL;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     if (!is_named_object(t, "Mutex") && !is_named_object(t, "RWLock")) return NULL;
     for (const Iron_Node *x = n; x;) {
         if (x->kind == IRON_NODE_FIELD_ACCESS) {
@@ -700,11 +710,13 @@ static bool same_place(const Iron_Node *a, const Iron_Node *b) {
  * two writes, one of the two has no identity, and they are not both made
  * under guards of one lock. */
 static const HolderUse *holder_match(const Holders *h, const void *type, bool starter_writes,
-                                     bool starter_unknown, const Iron_Node *starter_lock) {
+                                     bool starter_unknown, const Iron_Node *starter_lock,
+                                     const Iron_Node *sent_on) {
     const HolderUse *hit = NULL;
     for (ptrdiff_t i = 0; h && i < arrlen(h->uses); i++) {
         const HolderUse *u = &h->uses[i];
         if (u->type != type || !(u->write || starter_writes)) continue;
+        if (u->from && sent_on && same_place(u->from, sent_on)) continue;
         if (u->lock && starter_lock && same_place(u->lock, starter_lock)) continue;
         if (u->how) return u;
         if (starter_unknown && !hit) hit = u;
@@ -718,19 +730,41 @@ static const HolderUse *holder_match(const Holders *h, const void *type, bool st
 typedef struct {
     const Iron_Node *x;
     const void *type;
+    /* The lock the call is given, when the object is what that lock holds:
+     * the callee reaches it under the lock's guards (6.9.8, guard rule). */
+    const Iron_Node *lock;
+    /* The receiver of a `readonly` or `pure` method: it assigns no field
+     * of the object it is called on. */
+    bool reads;
 } CallAccess;
+
+static const Iron_Node *lock_place(const Iron_Node *n);
 
 static void value_accesses(const Iron_Node *v, CallAccess **out) {
     const Iron_Type *t = v ? ((const Iron_ExprNode *)v)->resolved_type : NULL;
     if (!t) return;
     const void *own = object_of_type(t);
-    if (own) arrput(*out, ((CallAccess){ v, own }));
+    if (own) arrput(*out, ((CallAccess){ v, own, NULL, false }));
     const void **types = NULL, **seen = NULL;
     reach_types(t, &types, &seen, 0);
     for (ptrdiff_t i = 0; i < arrlen(types); i++)
-        if (types[i] != own) arrput(*out, ((CallAccess){ NULL, types[i] }));
+        if (types[i] != own) arrput(*out, ((CallAccess){ NULL, types[i], NULL, false }));
     arrfree(types);
     arrfree(seen);
+    /* A lock given to a call: the callee reaches what it holds, under its
+     * guards. That orders the call against the lock's other users and
+     * against nothing else: a handle to the object may be held outside. */
+    const Iron_Type *lt = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
+    if (is_named_object(lt, "Mutex") || is_named_object(lt, "RWLock")) {
+        types = NULL;
+        seen = NULL;
+        reach_types_in(lt, &types, &seen, true, 0);
+        const Iron_Node *lock = lock_place(v);
+        for (ptrdiff_t i = 0; i < arrlen(types); i++)
+            arrput(*out, ((CallAccess){ NULL, types[i], lock, false }));
+        arrfree(types);
+        arrfree(seen);
+    }
 }
 
 /* What a call may write (#1296): the object a `shared` receiver or
@@ -785,7 +819,15 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
     } else {
         return;
     }
-    if (recv) value_accesses(recv, out);
+    if (recv) {
+        ptrdiff_t first = arrlen(*out);
+        value_accesses(recv, out);
+        const Iron_Node *d = iron_borrow_call_target(c->summaries, n);
+        if (d && d->kind == IRON_NODE_METHOD_DECL &&
+            (((const Iron_MethodDecl *)d)->is_readonly || ((const Iron_MethodDecl *)d)->is_pure) &&
+            arrlen(*out) > first && (*out)[first].x == recv)
+            (*out)[first].reads = true;
+    }
     for (int i = 0; i < argc; i++) value_accesses(args[i], out);
 }
 
@@ -820,8 +862,8 @@ static const char *starter_how(Ctx *c, const Iron_Node *task, const Iron_Node *y
     const Iron_Symbol *sym = ((const Iron_Ident *)y)->resolved_sym;
     const Iron_Node *d = sym ? sym->decl_node : NULL;
     if (!d) return "another binding";
-    const Iron_SpawnStmt *sp = (const Iron_SpawnStmt *)task;
-    for (int i = 0; i < sp->capture_count; i++)
+    const Iron_SpawnStmt *sp = task && task->kind == IRON_NODE_SPAWN ? (const Iron_SpawnStmt *)task : NULL;
+    for (int i = 0; sp && i < sp->capture_count; i++)
         if (sp->captures[i].sym == sym) return NULL;
     if (d->kind == IRON_NODE_PARAM) return "a parameter";
     const Iron_Node *init = NULL;
@@ -862,6 +904,40 @@ static const char *starter_how(Ctx *c, const Iron_Node *task, const Iron_Node *y
 }
 
 static bool binding_renews(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start);
+static bool binding_confined(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start, bool sends);
+
+static bool channel_stays_local(Ctx *c, const Iron_Node *receiver);
+static const char *holder_how(const Iron_Node *x);
+static const char *type_name_of(const void *decl);
+
+/* `ch.send(x)` on a channel another thread can reach: `x`. Whoever takes
+ * the value may write what it shares, ordered with nothing the sender does
+ * next. */
+static const Iron_Node *sent_value(Ctx *c, const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
+        mc->arg_count < 1 || !mc->args[0] || channel_stays_local(c, mc->object))
+        return NULL;
+    return mc->args[0];
+}
+
+/* In the window of a captured `shared` handle: does the binding `id` names,
+ * another one than the capture, hold the object the task captured? It does
+ * when it may hold the object of one allocation the capture may hold, and
+ * when it is the capture's copy by name, neither assigned again. */
+static bool window_alias(Window *w, WindowState *s, const Iron_Node *id) {
+    if (!w->rc || !w->sym || !id || id->kind != IRON_NODE_IDENT) return false;
+    const Iron_Node *d = iron_flow_ident_binding(id).decl;
+    if (!d || d == w->sym->decl_node) return false;
+    for (ptrdiff_t i = 0; i < arrlen(w->c->rc_also); i++)
+        if (w->c->rc_also[i] == d) return true;
+    if (s->captured >= 0 && iron_rc_identity(w->rc, s->holders, d) == s->captured) return true;
+    return iron_rc_may_same(w->rc, s->holders, d, w->sym->decl_node);
+}
+
+static bool task_may_write(Ctx *c, Iron_Node *task, const Iron_Symbol *sym);
 
 static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     Window *w = iron_flow_ctx(f);
@@ -881,6 +957,19 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     if (n == w->start) {
         /* Reached again while the task of an earlier turn may still run. */
         if (s->active && w->task_writes && w->sym && !w->found && iron_flow_final(f)) w->found = n;
+        /* Both tasks write an object neither has an identity for, and no
+         * lock orders them. */
+        bool again = w->holders && s->active && n->kind == IRON_NODE_SPAWN && iron_flow_final(f);
+        for (ptrdiff_t i = 0; again && !w->found && i < arrlen(w->holders->uses); i++) {
+            for (ptrdiff_t j = i; !w->found && j < arrlen(w->holders->uses); j++) {
+                const HolderUse *a = &w->holders->uses[i], *b = &w->holders->uses[j];
+                if (a->type != b->type || !(a->write || b->write) || !(a->how || b->how)) continue;
+                if (a->lock && b->lock && same_place(a->lock, b->lock)) continue;
+                w->found = n;
+                w->c->holder_hit = a->how ? a : b;
+                w->c->holder_starter = NULL;
+            }
+        }
         if (s->active) s->lost = true;
         s->active = true;
         if (w->rc) s->captured = iron_rc_identity(w->rc, s->holders, w->sym->decl_node);
@@ -903,34 +992,47 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
          * given, what its body says, a "may" fact counted as a write. */
         CallAccess *acc = NULL;
         bool writes = true;
+        const Iron_Node *sent_on = NULL;
         if (n->kind == IRON_NODE_FIELD_ACCESS) {
             const Iron_Node *y = ((const Iron_FieldAccess *)n)->object;
             const void *type = object_of_handle(y);
-            if (type) arrput(acc, ((CallAccess){ y, type }));
+            if (type) arrput(acc, ((CallAccess){ y, type, NULL, false }));
             writes = false;
         } else if (n->kind == IRON_NODE_ASSIGN) {
             const Iron_Node *t = ((const Iron_AssignStmt *)n)->target;
             const Iron_Node *y = t && t->kind == IRON_NODE_FIELD_ACCESS
                                      ? ((const Iron_FieldAccess *)t)->object : NULL;
             const void *type = object_of_handle(y);
-            if (type) arrput(acc, ((CallAccess){ y, type }));
+            if (type) arrput(acc, ((CallAccess){ y, type, NULL, false }));
         } else {
             call_accesses(w->c, n, &acc);
+            const Iron_Node *sent = sent_value(w->c, n);
+            if (sent) {
+                value_accesses(sent, &acc);
+                sent_on = ((const Iron_MethodCallExpr *)n)->object;
+            }
         }
+        /* The task that runs the code being walked, when that is another
+         * task started in the window: a capture it keeps to itself is its
+         * own. */
+        const Iron_Node *runner = NULL;
+        for (const Window *frame = w; frame && !runner; frame = frame->parent)
+            if (frame->root && frame->root->kind == IRON_NODE_SPAWN) runner = frame->root;
         for (ptrdiff_t i = 0; i < arrlen(acc) && !w->found; i++) {
             const Iron_Node *y = acc[i].x;
             bool read_guard = false;
-            const Iron_Node *lock = y ? guard_lock(w->c, y, &read_guard) : NULL;
+            const Iron_Node *lock = y ? guard_lock(w->c, y, &read_guard) : acc[i].lock;
             /* A write through what a read guard hands out is not ordered
              * against the other readers. */
-            if (lock && read_guard && writes) lock = NULL;
+            bool wr = writes && !acc[i].reads;
+            if (lock && read_guard && wr) lock = NULL;
             const char *how = !y ? "what a call is given" : lock ? "a lock guard"
                                  : starter_how(w->c, w->start, y, 0);
-            const HolderUse *u = holder_match(w->holders, acc[i].type, writes, how != NULL, lock);
+            const HolderUse *u = holder_match(w->holders, acc[i].type, wr, how != NULL, lock, sent_on);
             /* A local that holds a new object no one else holds is not the
              * object the task reaches some other way. */
             if (u && u->how && !how && y->kind == IRON_NODE_IDENT &&
-                binding_renews(w->c, ((const Iron_Ident *)y)->resolved_sym, NULL))
+                binding_confined(w->c, ((const Iron_Ident *)y)->resolved_sym, runner, true))
                 u = NULL;
             if (u) {
                 w->found = n;
@@ -940,21 +1042,45 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
         }
         arrfree(acc);
     }
-    if (!iron_flow_final(f) || !w->sym || w->found) return;
+    if (!iron_flow_final(f) || w->found) return;
+    if (!w->sym) {
+        /* A closure the starter calls makes its accesses too. */
+        if (w->holders) {
+            Writes called = writes_of(w->c->summaries, n);
+            callback_access(w, n, &called.call);
+        }
+        return;
+    }
     if (!w->writes_only && n->kind == IRON_NODE_IDENT &&
         ((matches(w, (Iron_Ident *)n) && !iron_rc_copy(w->rc, n)) ||
-         ((w->access & RC_WRITE) && s->captured >= 0 && iron_rc_access(w->rc, n) &&
-          iron_rc_identity(w->rc, s->holders, iron_flow_ident_binding(n).decl) == s->captured)))
+         (w->task_writes && !iron_rc_copy(w->rc, n) && window_alias(w, s, n))))
         w->found = n;
     Writes writes = writes_of(w->c->summaries, n);
     const Iron_Node *place;
     while (!w->found && (place = next_write(&writes))) {
         const Iron_Ident *id = place_root(place);
         if (matches(w, id)) w->found = n;
-        else if (w->access && s->captured >= 0 && id && (const Iron_Node *)id != place &&
-                 iron_rc_identity(w->rc, s->holders, iron_flow_ident_binding((const Iron_Node *)id).decl)
-                 == s->captured)
+        else if (id && (const Iron_Node *)id != place && window_alias(w, s, (const Iron_Node *)id))
             w->found = (const Iron_Node *)id;
+    }
+    /* What a call may write: the object its `shared` receiver or argument
+     * shares. A handle the task sends is written by whoever takes it. */
+    if (!w->found && w->may_writes) {
+        const Iron_Node *sent = sent_value(w->c, n);
+        if (sent && sent->kind == IRON_NODE_IDENT && matches(w, (const Iron_Ident *)sent)) w->found = n;
+    }
+    if (!w->found && (w->may_writes || w->rc)) {
+        CallAccess *acc = NULL;
+        call_accesses(w->c, n, &acc);
+        if (!w->may_writes) value_accesses(sent_value(w->c, n), &acc);
+        for (ptrdiff_t i = 0; i < arrlen(acc) && !w->found; i++) {
+            const Iron_Node *x = acc[i].x;
+            if (!x || x->kind != IRON_NODE_IDENT || (acc[i].reads && (w->may_writes || !w->task_writes)))
+                continue;
+            if (w->may_writes ? matches(w, (const Iron_Ident *)x) : window_alias(w, s, x))
+                w->found = w->may_writes ? n : x;
+        }
+        arrfree(acc);
     }
     if (!w->found) callback_access(w, n, &writes.call);
 }
@@ -982,16 +1108,32 @@ static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Nod
         return IRON_FLOW_CLOSURE_SKIP;
     }
     if (kind == IRON_FLOW_CLOSURE_PARALLEL_FOR) return IRON_FLOW_CLOSURE_INLINE;
-    if (n != w->start && ((WindowState *)state)->active && w->sym && !w->found && iron_flow_final(f) &&
-        kind == IRON_FLOW_CLOSURE_SPAWN) {
+    bool other_task = n != w->start && ((WindowState *)state)->active && !w->found &&
+                      iron_flow_final(f) && kind == IRON_FLOW_CLOSURE_SPAWN;
+    if (other_task && w->sym) {
         const Iron_SpawnStmt *sp = (const Iron_SpawnStmt *)n;
-        for (int i = 0; i < sp->capture_count; i++) {
-            if (sp->captures[i].sym != w->sym) continue;
-            if (w->writes_only) body_access(w, n);
-            else w->found = n;
-            break;
+        for (int i = 0; i < sp->capture_count && !w->found; i++) {
+            const Iron_CaptureEntry *cap = &sp->captures[i];
+            if (cap->sym == w->sym) {
+                if (w->writes_only) body_access(w, n);
+                else w->found = n;
+                break;
+            }
+            /* Another task that holds the object through a second binding. */
+            if (w->writes_only || !cap->sym || !cap->sym->decl_node) continue;
+            const Iron_Node *d = cap->sym->decl_node;
+            bool same = false;
+            for (ptrdiff_t k = 0; k < arrlen(w->c->rc_also); k++) same |= w->c->rc_also[k] == d;
+            WindowState *s = state;
+            if (!same && w->rc)
+                same = (s->captured >= 0 && iron_rc_identity(w->rc, s->holders, d) == s->captured) ||
+                       iron_rc_may_same(w->rc, s->holders, d, w->sym->decl_node);
+            if (same && (w->task_writes || task_may_write(w->c, n, cap->sym))) w->found = n;
         }
     }
+    /* What another task started in the window does, the starter does as far
+     * as the objects without an identity go: both run beside the task. */
+    if (other_task && !w->sym && w->holders) body_access(w, n);
     return IRON_FLOW_CLOSURE_SKIP;
 }
 
@@ -1506,8 +1648,14 @@ static bool confine_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == k->decl) {
         const Iron_Node *inner = arrlen(k->closures) ? arrlast(k->closures) : NULL;
         /* A closure other than the task keeps the handle in its
-         * environment, to be run at any time. */
-        if ((inner != k->home && inner != k->start) || !use_confined(k)) k->escapes = true;
+         * environment, to be run at any time. A task the task starts, at
+         * any depth, uses it with the task. */
+        bool inside = inner == k->home;
+        for (ptrdiff_t c = arrlen(k->closures) - 1; !inside && k->start && c >= 0; c--) {
+            if (k->closures[c] == k->start) inside = true;
+            else if (k->closures[c]->kind != IRON_NODE_SPAWN) break;
+        }
+        if (!inside || !use_confined(k)) k->escapes = true;
     }
     if (is_closure_node(n)) arrput(k->closures, (const Iron_Node *)n);
     return !k->escapes;
@@ -1527,6 +1675,14 @@ static void confine_post(Iron_Visitor *v, Iron_Node *n) {
  * pattern binding is the same object again, or may be. `start` is the
  * spawn (or the send) the window follows. */
 static bool binding_renews(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start) {
+    return binding_confined(c, sym, start, false);
+}
+
+/* The same, and with `sends` a send of the handle on a channel counts as
+ * keeping the object to itself: it is handed over, and check_send reports
+ * a use after it. Not for a capture of a task: the handle may come back to
+ * the thread that sent it. */
+static bool binding_confined(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start, bool sends) {
     const Iron_Node *d = sym ? sym->decl_node : NULL;
     const Iron_Node *init = NULL;
     if (!d) return false;
@@ -1542,7 +1698,7 @@ static bool binding_renews(Ctx *c, const Iron_Symbol *sym, const Iron_Node *star
         return false;
     }
     if (!init || !fresh_value(c->summaries, init, 0)) return false;
-    Confine k = { .c = c, .decl = d, .start = start };
+    Confine k = { .c = c, .decl = d, .start = start, .sends = sends };
     Iron_Visitor v = { &k, confine_visit, confine_post };
     iron_ast_walk((Iron_Node *)c->fn->decl, &v);
     arrfree(k.parents);
@@ -1821,7 +1977,9 @@ static Window window(Ctx *c, Iron_Node *root, const Iron_Node *start,
 
 /* Does the task write what `sym` holds, on some path through its body? */
 static bool task_may_write(Ctx *c, Iron_Node *task, const Iron_Symbol *sym) {
-    return task->kind == IRON_NODE_SPAWN && window(c, task, NULL, sym, true, false).found;
+    if (task->kind != IRON_NODE_SPAWN) return false;
+    Window w = { .c = c, .sym = sym, .writes_only = true, .active_on_entry = true, .may_writes = true };
+    return run_window(w, task).found != NULL;
 }
 
 /* ── Other bindings of one handle ────────────────────────────────────────── */
@@ -1977,7 +2135,7 @@ static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEn
     if (cap->type && cap->type->kind == IRON_TYPE_RC) {
         Window w = { .c = c, .start = task, .sym = cap->sym, .local_handles = true,
                      .task_writes = task_may_write(c, task, cap->sym),
-                     .renews = binding_renews(c, cap->sym, task) };
+                     .renews = binding_confined(c, cap->sym, task, true) };
         Publication pub;
         if (publication(c, (const Iron_SpawnStmt *)task, cap, &pub)) {
             w.pub = &pub;
@@ -1989,7 +2147,12 @@ static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEn
         }
         Window measure = { .c = c, .sym = cap->sym, .measuring = true };
         w.access = run_window(measure, task).access;
-        return run_window(w, NULL).found;
+        const Iron_Node **outer = c->rc_also;
+        c->rc_also = aliases_of(c, cap->sym);
+        const Iron_Node *use = run_window(w, NULL).found;
+        arrfree(c->rc_also);
+        c->rc_also = outer;
+        return use;
     }
     c->also = aliases_of(c, cap->sym);
     Window w = { .c = c, .start = task, .sym = cap->sym,
@@ -2031,9 +2194,9 @@ static const char *holder_how(const Iron_Node *x) {
 /* One access of the task: through the handle expression `x`, or, when `x`
  * is NULL, to an object reached beyond one (call_accesses). */
 static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *x, const void *type,
-                          bool write) {
-    const char *how = "what a call is given";
-    const Iron_Node *lock = NULL;
+                          bool write, const Iron_Node *given) {
+    const char *how = given ? "a lock a call is given" : "what a call is given";
+    const Iron_Node *lock = given;
     if (x) {
         /* A binding from outside the task is a capture, whose identity the
          * capture's own window follows. */
@@ -2058,15 +2221,31 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
             how = holder_how(x);
         }
     }
+    const Iron_Node *from = NULL;
+    if (x && how && x->kind == IRON_NODE_IDENT) {
+        const Iron_Node *d = iron_flow_ident_binding(x).decl;
+        const Iron_Node *init = d && d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->binding_count
+                                    ? ((const Iron_ValDecl *)d)->init : NULL;
+        if (init && init->kind == IRON_NODE_METHOD_CALL) {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)init;
+            const Iron_Type *rt = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            if (is_named_object(rt, "Channel") && mc->method && strcmp(mc->method, "recv") == 0)
+                from = mc->object;
+        }
+    }
     HolderUse *have = NULL;
     for (ptrdiff_t i = 0; i < arrlen(hs->h->uses); i++) {
         HolderUse *u = &hs->h->uses[i];
         if (u->type == type && !u->how == !how && !u->lock == !lock &&
-            (!lock || same_place(u->lock, lock)))
+            (!lock || same_place(u->lock, lock)) && !u->from == !from &&
+            (!from || same_place(u->from, from)) &&
+            (how || !x || x->kind != IRON_NODE_IDENT || u->sym == ((const Iron_Ident *)x)->resolved_sym))
             have = u;
     }
+    const Iron_Symbol *sym = x && !how && x->kind == IRON_NODE_IDENT
+                                 ? ((const Iron_Ident *)x)->resolved_sym : NULL;
     if (!have) {
-        HolderUse u = { type, at, how, lock, write };
+        HolderUse u = { type, at, how, lock, write, from, sym };
         arrput(hs->h->uses, u);
     } else if (write && !have->write) {
         have->write = true;
@@ -2095,14 +2274,17 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     write = true;
                 break;
             }
-            holder_record(hs, n, x, type, write);
+            holder_record(hs, n, x, type, write, NULL);
         }
     }
     /* A method called on a handle, or a handle given to a function, may
      * write the object, and what it reaches beyond it (#1296). */
     CallAccess *acc = NULL;
     call_accesses(hs->c, n, &acc);
-    for (ptrdiff_t i = 0; i < arrlen(acc); i++) holder_record(hs, n, acc[i].x, acc[i].type, true);
+    /* What the task sends, the thread that takes it may write. */
+    value_accesses(sent_value(hs->c, n), &acc);
+    for (ptrdiff_t i = 0; i < arrlen(acc); i++)
+        holder_record(hs, n, acc[i].x, acc[i].type, !acc[i].reads, acc[i].lock);
     arrfree(acc);
     arrput(hs->parents, (const Iron_Node *)n);
     return true;
@@ -2130,6 +2312,27 @@ static void check_holders(Ctx *c, Iron_Node *task) {
     arrfree(hs.parents);
     if (arrlen(h.uses)) {
         Window w = { .c = c, .start = task, .holders = &h };
+        /* A task that reaches objects only through captures it publishes
+         * with one signal has made all its accesses before that signal. */
+        const Iron_SpawnStmt *sp = (const Iron_SpawnStmt *)task;
+        Publication pub = { 0 };
+        bool published = true;
+        for (ptrdiff_t i = 0; published && i < arrlen(h.uses); i++) {
+            const Iron_CaptureEntry *cap = NULL;
+            for (int k = 0; h.uses[i].sym && k < sp->capture_count; k++)
+                if (sp->captures[k].sym == h.uses[i].sym) cap = &sp->captures[k];
+            Publication p;
+            published = cap && publication(c, sp, cap, &p) && (!pub.flag || pub.flag == p.flag);
+            if (published) pub = p;
+        }
+        if (published) {
+            w.pub = &pub;
+            if (!c->if_built) {
+                c->if_built = true;
+                Iron_Visitor iv = { c, if_map_visit, NULL };
+                iron_ast_walk((Iron_Node *)c->fn->decl, &iv);
+            }
+        }
         c->holder_hit = NULL;
         c->holder_starter = NULL;
         const Iron_Node *other = run_window(w, NULL).found;
@@ -2138,7 +2341,14 @@ static void check_holders(Ctx *c, Iron_Node *task) {
             char who[160], msg[640], related[240];
             task_name(task, who, sizeof(who));
             const char *name = type_name_of(u->type);
-            if (u->how) {
+            if (other == task) {
+                snprintf(msg, sizeof(msg),
+                         "%s uses a `shared %s` it reaches through %s, and is started again "
+                         "while the task of an earlier turn may still run and use the same one",
+                         who, name, u->how);
+                snprintf(related, sizeof(related), "%s by the task here, through %s",
+                         u->write ? "written" : "read", u->how);
+            } else if (u->how) {
                 snprintf(msg, sizeof(msg),
                          "%s reaches a `shared %s` through %s, so the checker cannot tell it "
                          "from the `%s` used here while the task may run",
@@ -2159,7 +2369,9 @@ static void check_holders(Ctx *c, Iron_Node *task) {
                      "or give the task a private copy",
                      name);
             iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
-                                          other->span, msg, "used here while the task may run",
+                                          other->span, msg,
+                                          other == task ? "started again here"
+                                                        : "used here while the task may run",
                                           u->at->span, related, help);
         }
     }
@@ -2281,6 +2493,62 @@ static bool channel_stays_local(Ctx *c, const Iron_Node *receiver) {
  * view in it points back into this one. A shared handle is fine when it is
  * handed over, and a race when the sender goes on using its own: that is
  * what is reported, for a handle sent from a binding used again later. */
+/* A sent handle and the sender's later access to an object it has no
+ * identity for (or, when what was sent has none, to any object of the
+ * type): they may be one object, which the thread that took it may be
+ * writing. */
+static bool check_sent_holders(Ctx *c, const Iron_MethodCallExpr *mc) {
+    const Iron_Node *arg = mc->args[0];
+    CallAccess *acc = NULL;
+    value_accesses(arg, &acc);
+    Holders h = { 0 };
+    for (ptrdiff_t i = 0; i < arrlen(acc); i++) {
+        const Iron_Node *x = acc[i].x;
+        const char *how = "what was sent with it";
+        if (x && x->kind == IRON_NODE_IDENT) {
+            /* An object only the sender's own task held is handed over. */
+            const Iron_Node *in = arrlen(c->tasks) ? arrlast(c->tasks) : (const Iron_Node *)mc;
+            if (binding_confined(c, ((const Iron_Ident *)x)->resolved_sym, in, true)) continue;
+            how = starter_how(c, (const Iron_Node *)mc, x, 0);
+        } else if (x) {
+            if (fresh_value(c->summaries, x, 0)) continue;
+            how = holder_how(x);
+        }
+        HolderUse u = { acc[i].type, arg, how, NULL, true, NULL, NULL };
+        arrput(h.uses, u);
+    }
+    arrfree(acc);
+    const Iron_Node *other = NULL;
+    if (arrlen(h.uses)) {
+        Window w = { .c = c, .start = (const Iron_Node *)mc, .holders = &h };
+        c->holder_hit = NULL;
+        c->holder_starter = NULL;
+        other = run_window(w, NULL).found;
+        const HolderUse *u = c->holder_hit;
+        if (other && u && report_once(c, other)) {
+            char msg[480], help[320];
+            const char *name = type_name_of(u->type);
+            const char *through = u->how ? u->how : c->holder_starter ? c->holder_starter : "another binding";
+            snprintf(msg, sizeof(msg),
+                     "a `shared %s` was sent on a channel, and the `%s` used here%s%s may be the "
+                     "same object: the thread that takes it may be writing it",
+                     name, name, u->how ? "" : ", reached through ", u->how ? "" : through);
+            snprintf(help, sizeof(help),
+                     "send a copy, share the object as `Mutex[%s]`, or do not reach a `%s` "
+                     "after the send", name, name);
+            iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE,
+                                          other->span, msg, "used here after the send", arg->span,
+                                          u->how ? "sent here; the checker has no identity for it"
+                                                 : "sent here",
+                                          help);
+        } else {
+            other = NULL;
+        }
+    }
+    arrfree(h.uses);
+    return other != NULL;
+}
+
 static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
     const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
     if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
@@ -2296,13 +2564,19 @@ static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
     if (part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK) {
         const Iron_Symbol *sym =
             arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
-        if (!sym || sym->sym_kind != IRON_SYM_VARIABLE) return;
+        if (!sym || sym->sym_kind != IRON_SYM_VARIABLE) {
+            (void)check_sent_holders(c, mc);
+            return;
+        }
         c->also = aliases_of(c, sym);
         later = window(c, NULL, (const Iron_Node *)mc, sym, false,
                        binding_renews(c, sym, (const Iron_Node *)mc)).found;
         arrfree(c->also);
         c->also = NULL;
-        if (!later) return;
+        if (!later) {
+            (void)check_sent_holders(c, mc);
+            return;
+        }
     }
     Iron_Span none;
     memset(&none, 0, sizeof(none));

@@ -1,0 +1,66 @@
+-- B7: a handle handed over on a channel and not reached again by the
+-- sender, two tasks that each keep a new object to themselves, and a
+-- task that publishes its object with a signal before the starter reads
+-- other objects through a list (#1211).
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+func handoff() -> Int {
+    val ch = Channel[shared Cell](1)
+    val back = Channel[Int](1)
+    val t = spawn("receiver") {
+        val got: shared Cell = ch.recv()
+        got.bump()
+        back.send(got.v)
+        return 0
+    }
+    val cell = shared Cell(4)
+    cell.bump()
+    ch.send(cell)
+    val n = back.recv()
+    await t
+    return n
+}
+
+func own_objects() -> Int {
+    val a = spawn("first") {
+        val mine = shared Cell(1)
+        mine.bump()
+        return mine.v
+    }
+    val b = spawn("second") {
+        val mine = shared Cell(10)
+        mine.bump()
+        return mine.v
+    }
+    return await a + await b
+}
+
+func published() -> Int {
+    val results = [shared Cell(1), shared Cell(2)]
+    val cell = shared Cell(0)
+    val flag = AtomicBool.new(false)
+    val t = spawn("publisher") {
+        cell.v = 7
+        flag.set(true)
+        return 0
+    }
+    while not flag.get() {
+    }
+    val n = results[0].v + results[1].v + cell.v
+    await t
+    return n
+}
+
+func main() {
+    println("{handoff()} {own_objects()} {published()}")
+}

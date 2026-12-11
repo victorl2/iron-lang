@@ -1,0 +1,585 @@
+#!/usr/bin/env python3
+"""The thread rule (B7) against its reference model (#1211,
+tests/fuzz/thread_model.py).
+
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce]
+    thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
+    thread_fuzz.py show SEED                 print the program of a seed
+    thread_fuzz.py cases IRONC OUTDIR        the stored cases only
+
+Each program is generated as a tree, written as Iron, and checked with
+`ironc check --borrow-check`. The model runs the tree and lists its data
+races (happens-before, manual 7.5.2). The results:
+
+  ok        accepted and race-free, or rejected (E0379/E0380) and racy
+  MISSED    accepted with a race: a hole in the rule. Always a failure.
+  gap       accepted with a race the documented rule accepts too: a gap
+            the manual lists (6.9.12). Counted.
+  strict    rejected without a race, where the model's statement of the
+            documented rule (`verdict`) accepts: the checker rejects more
+            than the rule says. Listed.
+  loose     accepted, race-free in this run, and rejected by the documented
+            rule: the checker follows more than the manual says, or the
+            run did not show the race. A failure in `suite`.
+  other     the program does not check for another reason (a generator
+            fault); a failure in `suite` when it is more than a few.
+"""
+import os
+import random
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import thread_model as tm  # noqa: E402
+
+# ------------------------------------------------------------- generator
+
+VIEWS = {
+    # wrapper kind -> the ways to reach the cell through it
+    'cell': ['direct', 'method', 'touch'],
+    'alias': ['direct', 'method'],
+    'holder': ['field', 'fmethod', 'hmethod'],
+    'vholder': ['field', 'fmethod', 'hmethod'],
+    'list': ['elem'],
+    'tuple': ['tuple'],
+    'weak': ['weak'],
+    'mutexof': ['guard', 'locked', 'slip'],
+    'mutex': ['guard', 'locked', 'slip'],
+    'rwlock': ['rguard', 'rguard', 'wguard'],
+    'var': ['var'],
+}
+
+
+class Gen:
+    def __init__(self, seed):
+        self.rng = random.Random(seed)
+        self.n = 0
+        self.tags = set()
+
+    def name(self, stem):
+        self.n += 1
+        return f'{stem}{self.n}'
+
+    def chance(self, p):
+        return self.rng.random() < p
+
+    def pick(self, xs):
+        return self.rng.choice(xs)
+
+    # -- what the program shares
+    def setup(self):
+        """Declarations of the outer block, and the views of each target:
+        target -> [(kind, name)]."""
+        r = self.rng
+        body, views = [], {}
+        c = self.name('cell')
+        body.append(('decl', 'new', c, None))
+        views['a'] = [('cell', c)]
+        for kind in ('alias', 'holder', 'vholder', 'list', 'tuple', 'weak', 'mutexof'):
+            if self.chance(0.22):
+                w = self.name(kind)
+                body.append(('decl', kind, w, c))
+                views['a'].append((kind, w))
+        if self.chance(0.3):
+            c2 = self.name('other')
+            body.append(('decl', 'new', c2, None))
+            views['b'] = [('cell', c2)]
+            if self.chance(0.3):
+                w = self.name('holder')
+                body.append(('decl', 'holder', w, c2))
+                views['b'].append(('holder', w))
+        if self.chance(0.2):
+            m = self.name('lock')
+            body.append(('decl', 'mutex', m, None))
+            views['m'] = [('mutex', m)]
+        if self.chance(0.12):
+            m = self.name('gate')
+            body.append(('decl', 'rwlock', m, None))
+            views.setdefault('m', []).append(('rwlock', m))
+        if self.chance(0.25):
+            v = self.name('count')
+            body.append(('decl', 'var', v, None))
+            views['v'] = [('var', v)]
+        r.shuffle(views['a'])
+        return body, views
+
+    def access(self, views, target=None, rw=None):
+        target = target or self.pick(sorted(views))
+        kind, name = self.pick(views[target])
+        form = self.pick(VIEWS[kind])
+        if form == 'detach' or form in tm.WRITE_ONLY:
+            rw = 'w'
+        rw = rw or self.pick('rww')
+        self.tags.add(form)
+        return ('acc', form, name, rw)
+
+    def task_body(self, views, depth, signal=None):
+        """Statements of a task: accesses, at most one signal, at most one
+        task of its own."""
+        r = self.rng
+        out = [self.access(views) for _ in range(r.randint(1, 2))]
+        if depth < 2 and self.chance(0.18):
+            inner = [self.access(views)]
+            how = self.pick(['awaited', 'named', 'bare'])
+            self.tags.add('child_' + how)
+            h = self.name('child') if how != 'bare' else None
+            out.insert(r.randint(0, len(out)), ('spawn', h, inner))
+            if how == 'awaited':
+                out.append(('await', h))
+        if self.chance(0.08):
+            kind, name = views['a'][0] if views['a'][0][0] == 'cell' else ('cell', None)
+            cells = [n for k, n in views['a'] if k in ('cell', 'alias')]
+            if cells:
+                self.tags.add('detach')
+                out.append(('acc', 'detach', self.pick(cells), 'w'))
+        if signal:
+            at = r.randint(1, len(out))
+            out.insert(at, signal)
+            if self.chance(0.35):
+                self.tags.add('after_signal')
+                out.append(self.access(views))
+        return out
+
+    # -- shapes
+    def straight(self):
+        r = self.rng
+        body, views = self.setup()
+        how = self.pick(['await', 'await', 'flag_while', 'flag_break', 'chan', 'none', 'late'])
+        self.tags.add('wait_' + how)
+        signal = None
+        if how.startswith('flag'):
+            f = self.name('flag')
+            body.append(('decl', 'flag', f, None))
+            signal = ('set', f)
+        elif how == 'chan':
+            f = self.name('done')
+            body.append(('decl', 'chan', f, None))
+            signal = ('send', f)
+        t = self.name('task') if how != 'none' or self.chance(0.5) else None
+        body.append(('spawn', t, self.task_body(views, 0, signal)))
+        if self.chance(0.3):
+            body.append(self.access(views))
+        if how == 'await':
+            body.append(('await', t))
+        elif how == 'flag_while':
+            body.append(('wait', signal[1], 'while'))
+        elif how == 'flag_break':
+            body.append(('wait', signal[1], 'break'))
+        elif how == 'chan':
+            body.append(('recv', signal[1]))
+        for _ in range(r.randint(1, 2)):
+            body.append(self.access(views))
+        if t and how != 'await' and self.chance(0.8):
+            body.append(('await', t))
+        return body
+
+    def two_tasks(self):
+        r = self.rng
+        body, views = self.setup()
+        t1, t2 = self.name('task'), self.name('task')
+        body.append(('spawn', t1, self.task_body(views, 1)))
+        if self.chance(0.4):
+            body.append(('await', t1))
+            t1 = None
+        body.append(('spawn', t2, self.task_body(views, 1)))
+        rest = [('await', t) for t in (t1, t2) if t]
+        r.shuffle(rest)
+        if self.chance(0.4):
+            rest.insert(r.randint(0, len(rest)), self.access(views))
+        body += rest
+        body.append(self.access(views))
+        return body
+
+    def loop(self):
+        r = self.rng
+        body, views = self.setup()
+        inner = []
+        local = dict(views)
+        how = self.pick(['outer', 'alias', 'new', 'holder', 'newholder'])
+        self.tags.add('turn_' + how)
+        if how == 'alias':
+            a = self.name('again')
+            inner.append(('decl', 'alias', a, views['a'][0][1] if views['a'][0][0] == 'cell'
+                          else [n for k, n in views['a'] if k == 'cell'][0]))
+            local = {'a': [('alias', a)]}
+        elif how == 'new':
+            a = self.name('fresh')
+            inner.append(('decl', 'new', a, None))
+            local = {'a': [('cell', a)]}
+        elif how in ('holder', 'newholder'):
+            cell = [n for k, n in views['a'] if k == 'cell'][0]
+            if how == 'newholder':
+                cell = self.name('fresh')
+                inner.append(('decl', 'new', cell, None))
+            a = self.name('holder')
+            inner.append(('decl', 'holder', a, cell))
+            local = {'a': [('holder', a)]}
+        t = self.name('task') if self.chance(0.75) else None
+        inner.append(('spawn', t, self.task_body(local, 1)))
+        if t:
+            if self.chance(0.35):
+                self.tags.add('skip_await')
+                inner.append(('if0', [('continue',)]))
+            if self.chance(0.85):
+                inner.append(('await', t))
+        if self.chance(0.25):
+            inner.append(self.access(local))
+        body.append(('loop', inner))
+        if self.chance(0.7):
+            body.append(self.access(views))
+        return body
+
+    def handoff(self):
+        """A handle sent to a task on a channel."""
+        body, views = self.setup()
+        cells = [n for k, n in views['a'] if k == 'cell']
+        pipe = self.name('pipe')
+        body.append(('decl', 'hchan', pipe, None))
+        r = self.name('receiver')
+        hidden = self.chance(0.4)
+        if hidden:
+            # the receiver is a task of a callee: nothing in view joins it
+            self.tags.add('hidden_receiver')
+            body.append(('drain', pipe))
+        else:
+            body.append(('spawn', r, [('acc', 'recvh', pipe, self.pick('rww'))]))
+        send = [('sendh', pipe, cells[0])]
+        if self.chance(0.4):
+            send.insert(0, self.access(views))
+        if self.chance(0.4):
+            self.tags.add('after_send')
+            send.append(self.access(views))
+        if self.chance(0.5):
+            self.tags.add('task_sends')
+            t = self.name('sender')
+            body.append(('spawn', t, send))
+            body.append(('await', t))
+        else:
+            body += send
+        if hidden:
+            body.append(self.access(views))
+        elif self.chance(0.5):
+            body.append(self.access(views))
+            body.append(('await', r))
+        else:
+            body.append(('await', r))
+            body.append(self.access(views))
+        return body
+
+    def program(self):
+        shape = self.pick(['straight', 'straight', 'straight', 'two_tasks', 'two_tasks', 'loop',
+                           'loop', 'handoff'])
+        self.tags.add(shape)
+        return tm.Prog(getattr(self, shape)(), shape)
+
+
+def generate(seed):
+    g = Gen(seed)
+    p = g.program()
+    p.tags = sorted(g.tags)
+    return p
+
+
+# ------------------------------------------------------ the stored cases
+#
+# Programs the checker once accepted with a race. Each must be MISSED by a
+# compiler from before its fix and rejected since.
+
+def _case(*body):
+    return tm.Prog(list(body))
+
+
+C = 'cell'
+CASES = {
+    # #1263: a handle bound again on each turn is the same object.
+    '1263_loop_alias_lost': _case(
+        ('decl', 'new', C, None),
+        ('loop', [('decl', 'alias', 'again', C),
+                  ('spawn', 't', [('acc', 'direct', 'again', 'w')]),
+                  ('if0', [('continue',)]),
+                  ('await', 't')]),
+        ('acc', 'direct', C, 'r')),
+    '1263_loop_alias_overlap': _case(
+        ('decl', 'new', C, None),
+        ('loop', [('decl', 'alias', 'again', C),
+                  ('spawn', None, [('acc', 'direct', 'again', 'w')])])),
+    '1263_await_child': _case(
+        ('decl', 'new', C, None),
+        ('spawn', 'outer', [('spawn', None, [('acc', 'direct', C, 'w')])]),
+        ('await', 'outer'),
+        ('acc', 'direct', C, 'r')),
+    # #1268: an object reached through a container.
+    '1268_field': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C),
+        ('spawn', 't', [('acc', 'field', 'box', 'w')]),
+        ('acc', 'direct', C, 'r'), ('await', 't')),
+    '1268_element': _case(
+        ('decl', 'new', C, None), ('decl', 'list', 'items', C),
+        ('spawn', 't', [('acc', 'elem', 'items', 'w')]),
+        ('acc', 'direct', C, 'r'), ('await', 't')),
+    '1268_tuple': _case(
+        ('decl', 'new', C, None), ('decl', 'tuple', 'pair', C),
+        ('spawn', 't', [('acc', 'tuple', 'pair', 'w')]),
+        ('acc', 'direct', C, 'r'), ('await', 't')),
+    '1268_weak': _case(
+        ('decl', 'new', C, None), ('decl', 'weak', 'back', C),
+        ('spawn', 't', [('acc', 'weak', 'back', 'w')]),
+        ('acc', 'direct', C, 'r'), ('await', 't')),
+    '1268_task_sends': _case(
+        ('decl', 'new', C, None), ('decl', 'hchan', 'pipe', None),
+        ('spawn', 'r', [('acc', 'recvh', 'pipe', 'w')]),
+        ('spawn', 'outer', [('sendh', 'pipe', C)]),
+        ('await', 'outer'),
+        ('acc', 'direct', C, 'r'), ('await', 'r')),
+    # #1296: an access after the signal, a method on a field's handle, a
+    # handle from a lock that has an unguarded twin.
+    '1296_after_flag': _case(
+        ('decl', 'flag', 'ready', None), ('decl', 'new', C, None),
+        ('decl', 'vholder', 'box', C),
+        ('spawn', 't', [('acc', 'direct', C, 'w'), ('set', 'ready'),
+                        ('acc', 'hmethod', 'box', 'w')]),
+        ('wait', 'ready', 'break'),
+        ('acc', 'direct', C, 'r'), ('await', 't')),
+    '1296_after_send': _case(
+        ('decl', 'chan', 'done', None), ('decl', 'new', C, None),
+        ('decl', 'vholder', 'box', C),
+        ('spawn', 't', [('acc', 'direct', C, 'w'), ('send', 'done'),
+                        ('acc', 'hmethod', 'box', 'w')]),
+        ('recv', 'done'),
+        ('acc', 'direct', C, 'r'), ('await', 't')),
+    '1296_field_method': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C),
+        ('spawn', 't', [('acc', 'fmethod', 'box', 'w')]),
+        ('acc', 'direct', C, 'r'), ('await', 't')),
+    '1296_guard_twin': _case(
+        ('decl', 'new', C, None), ('decl', 'mutexof', 'lock', C),
+        ('spawn', 't', [('acc', 'guard', 'lock', 'w')]),
+        ('acc', 'direct', C, 'w'), ('await', 't')),
+    '1296_var_holder': _case(
+        ('decl', 'new', C, None), ('decl', 'vholder', 'box', C),
+        ('spawn', 't', [('acc', 'hmethod', 'box', 'w')]),
+        ('acc', 'direct', C, 'w'), ('await', 't')),
+    # #1211, found by this oracle on the compiler that had the fixes above.
+    # Two tasks, each with its own binding of the object.
+    '1211_sibling_alias': _case(
+        ('decl', 'new', C, None), ('decl', 'alias', 'other', C),
+        ('spawn', 'a', [('acc', 'direct', C, 'w')]),
+        ('spawn', 'b', [('acc', 'direct', 'other', 'w')]),
+        ('await', 'a'), ('await', 'b')),
+    # A second task reads the object the first reaches through a list.
+    '1211_sibling_element': _case(
+        ('decl', 'new', C, None), ('decl', 'list', 'items', C),
+        ('spawn', 'a', [('acc', 'elem', 'items', 'w')]),
+        ('spawn', 'b', [('acc', 'method', C, 'r')]),
+        ('await', 'a'), ('await', 'b')),
+    # What a method or a callee may write is a write: the turns of a loop.
+    '1211_loop_method': _case(
+        ('decl', 'new', C, None),
+        ('loop', [('decl', 'alias', 'again', C),
+                  ('spawn', None, [('acc', 'method', 'again', 'w')])])),
+    '1211_loop_call': _case(
+        ('decl', 'new', C, None),
+        ('loop', [('spawn', 't', [('acc', 'touch', C, 'w')])])),
+    # The turns of a loop write an object none has an identity for.
+    '1211_loop_field': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C),
+        ('loop', [('spawn', None, [('acc', 'fmethod', 'box', 'w')])])),
+    # The task reads; the starter's method writes through a copy.
+    '1211_starter_method': _case(
+        ('decl', 'new', C, None), ('decl', 'alias', 'other', C),
+        ('decl', 'vholder', 'box', C),
+        ('spawn', 't', [('acc', 'method', 'other', 'r')]),
+        ('acc', 'method', C, 'w'), ('await', 't')),
+    # A function given the lock, and the handle kept outside the lock.
+    '1211_lock_call_twin': _case(
+        ('decl', 'new', C, None), ('decl', 'mutexof', 'lock', C),
+        ('spawn', 't', [('acc', 'locked', 'lock', 'w')]),
+        ('acc', 'direct', C, 'r'), ('await', 't')),
+    # A handle sent to a task nothing joins, reached again through a field.
+    '1211_sent_then_field': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C),
+        ('decl', 'hchan', 'pipe', None), ('drain', 'pipe'),
+        ('sendh', 'pipe', C),
+        ('acc', 'field', 'box', 'r')),
+    '1211_task_sends_then_field': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C),
+        ('decl', 'hchan', 'pipe', None), ('drain', 'pipe'),
+        ('spawn', 't', [('sendh', 'pipe', C)]), ('await', 't'),
+        ('acc', 'field', 'box', 'r')),
+    # #1299: a handle used after its guard is gone, in a callee.
+    '1299_guard_released': _case(
+        ('decl', 'mutex', 'lock', None),
+        ('spawn', 't', [('acc', 'slip', 'lock', 'w')]),
+        ('acc', 'slip', 'lock', 'w'), ('await', 't')),
+}
+
+# ---------------------------------------------------------------- oracle
+
+def check(ironc, path):
+    """'accept', 'reject' or 'other', and the first error line."""
+    p = subprocess.run([ironc, 'check', '--borrow-check', path], capture_output=True,
+                       text=True, timeout=120)
+    text = p.stdout + p.stderr
+    errs = [ln for ln in text.split('\n') if ln.startswith('error')]
+    if any('E0379' in e or 'E0380' in e for e in errs):
+        return 'reject', next(e for e in errs if 'E0379' in e or 'E0380' in e)
+    if errs or p.returncode != 0:
+        return 'other', (errs or [text.strip().split('\n')[-1]])[0]
+    return 'accept', ''
+
+
+def classify(ironc, outdir, name, prog):
+    src, lines = tm.render(prog)
+    path = os.path.join(outdir, name + '.iron')
+    with open(path, 'w') as f:
+        f.write(src)
+    run = tm.Run(prog, lines)
+    if run.stuck:
+        return {'status': 'stuck', 'path': path}
+    racy = tm.races(prog, lines)
+    got, why = check(ironc, path)
+    said, said_why = tm.verdict(prog, lines)
+    res = {'path': path, 'checker': got, 'why': why, 'races': racy, 'model': said,
+           'model_why': said_why}
+    if got == 'other':
+        res['status'] = 'other'
+    elif got == 'accept' and racy:
+        # the documented rule accepts it too: a gap the manual lists
+        res['status'] = 'gap' if said == 'accept' else 'MISSED'
+    elif got == 'accept':
+        res['status'] = 'ok' if said == 'accept' else 'loose'
+    elif racy:
+        res['status'] = 'ok'
+    else:
+        res['status'] = 'ok' if said == 'reject' else 'strict'
+    return res
+
+
+def shrink(ironc, outdir, name, prog, want):
+    """Removes statements while the result stays WANT."""
+    def variants(body):
+        for i, s in enumerate(body):
+            yield body[:i] + body[i + 1:]
+            if s[0] in ('loop', 'if0'):
+                yield body[:i] + list(s[1]) + body[i + 1:]
+                for v in variants(s[1]):
+                    yield body[:i] + [(s[0], v)] + body[i + 1:]
+            if s[0] == 'spawn':
+                for v in variants(s[2]):
+                    yield body[:i] + [('spawn', s[1], v)] + body[i + 1:]
+
+    best = prog
+    changed = True
+    while changed:
+        changed = False
+        for v in variants(best.body):
+            cand = tm.Prog(v)
+            try:
+                r = classify(ironc, outdir, name + '_try', cand)
+            except Exception:
+                continue
+            if r['status'] == want:
+                best, changed = cand, True
+                break
+    classify(ironc, outdir, name + '_reduced', best)
+    return best
+
+
+def _job(a):
+    ironc, outdir, seed = a
+    prog = generate(seed)
+    try:
+        res = classify(ironc, outdir, f't{seed}', prog)
+    except Exception as e:  # a generator fault: a name out of scope
+        res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
+    res['seed'] = seed
+    res['tags'] = prog.tags
+    return res
+
+
+def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False):
+    os.makedirs(outdir, exist_ok=True)
+    work = [(ironc, outdir, s) for s in seeds]
+    if jobs > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        results = list(ProcessPoolExecutor(jobs).map(_job, work, chunksize=8))
+    else:
+        results = [_job(w) for w in work]
+    import json
+    with open(os.path.join(outdir, 'thread_results.jsonl'), 'a', encoding='utf-8') as log:
+        for r in results:
+            log.write(json.dumps(r) + '\n')
+    tot = {}
+    groups = {}
+    for r in results:
+        tot[r['status']] = tot.get(r['status'], 0) + 1
+        if r['status'] in ('MISSED', 'strict', 'loose', 'other', 'gap'):
+            import re
+            sig = (r['status'], ', '.join(sorted({h for _, _, h in r.get('races', [])}))
+                   or re.sub(r' at line \d+', '', r.get('model_why', ''))
+                   or re.sub(r'`[^`]*`', '`_`', r.get('why', ''))[:150])
+            groups.setdefault(sig, []).append(r['seed'])
+        if r['status'] not in ('MISSED', 'other'):
+            if r.get('path') and os.path.exists(r['path']):
+                os.remove(r['path'])
+        elif r['status'] == 'MISSED' and reduce:
+            shrink(ironc, outdir, f"t{r['seed']}", generate(r['seed']), 'MISSED')
+    for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
+        if status != 'MISSED' and quiet:
+            continue
+        print(f'{status} x{len(seeds)} (seeds {", ".join(map(str, seeds[:4]))}): {sig}',
+              flush=True)
+    print('threads: ' + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
+    return results, tot
+
+
+# Stored cases the checker is documented to accept though they race.
+GAPS = {'1299_guard_released': 'manual 6.9.12, #1299'}
+
+
+def cases(ironc, outdir):
+    os.makedirs(outdir, exist_ok=True)
+    bad = 0
+    for name, prog in CASES.items():
+        r = classify(ironc, outdir, 'case_' + name, prog)
+        racy = bool(r.get('races'))
+        line = f"case {name}: checker {r.get('checker')}, model {'race' if racy else 'no race'}"
+        if not racy:
+            bad += 1
+            line += '  <- the model no longer finds the race of this case'
+        elif r['status'] == 'gap' and name in GAPS:
+            line += f'  <- a gap the manual lists ({GAPS[name]})'
+        elif r['status'] != 'ok':
+            bad += 1
+            line += f"  <- {r['status']}"
+        print(line, flush=True)
+    return bad
+
+
+def main(argv):
+    if len(argv) >= 3 and argv[1] == 'show':
+        print(tm.render(generate(int(argv[2])))[0])
+        return 0
+    if len(argv) < 4:
+        print(__doc__)
+        return 2
+    mode, ironc, outdir = argv[1], os.path.abspath(argv[2]), argv[3]
+    jobs = next((int(a[2:]) for a in argv if a.startswith('-j')), 1)
+    if mode == 'cases':
+        return 1 if cases(ironc, outdir) else 0
+    if mode == 'suite':
+        bad = cases(ironc, outdir)
+        _, tot = run(ironc, outdir, range(1, 401), jobs)
+        if tot.get('MISSED') or tot.get('loose') or tot.get('other', 0) > 20:
+            bad += 1
+        return 1 if bad else 0
+    if mode == 'run':
+        first, count = int(argv[4]), int(argv[5])
+        _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv)
+        return 1 if tot.get('MISSED') else 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
