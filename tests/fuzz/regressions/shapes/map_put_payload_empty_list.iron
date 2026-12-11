@@ -1,0 +1,7 @@
+// #1300: an empty list literal as a generic enum payload passed to put.
+enum Mb[T] { So(T), }
+func main() {
+    var m1 = Map[String, Mb[[Bool]]]()
+    m1.put("k0", Mb.So([]))
+    println("{m1.len()}")
+}

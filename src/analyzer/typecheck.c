@@ -4566,7 +4566,7 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg) {
  * parameter was silently truncated. */
 static bool intr_coerce_view_arg(TypeCtx *ctx, Iron_Node **slot, Iron_Type *param_t);
 static bool is_plain_list_literal(const Iron_Node *n);
-static bool shared_list_or_weak_null(const Iron_Node *n);
+static bool value_takes_expected_type(const Iron_Node *n);
 static bool lambda_omits_types(const Iron_Node *n);
 static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                               Iron_Node **params, int count, int first,
@@ -4607,8 +4607,9 @@ static void check_call_params(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         /* So does a lambda that leaves out its types (`c.apply(func(x) {
          * return x * 2 })`), typed before the instance it calls existed. */
         if (lambda_omits_types(mc->args[i])) shaped = true;
-        /* And `shared [..]` and `weak null` (`h.add(shared [])`). */
-        if (shared_list_or_weak_null(mc->args[i])) shaped = true;
+        /* And `shared [..]`, `weak null` and a tuple or a payload holding
+         * a list literal (`h.add(shared [])`, `h.add(Mb.So([]))`). */
+        if (value_takes_expected_type(mc->args[i])) shaped = true;
         if (mc->args[i]->kind == IRON_NODE_ARRAY_LIT && !shaped) {
             Iron_Node *ta = ((Iron_ArrayLit *)mc->args[i])->type_ann;
             shaped = ta && ta->kind == IRON_NODE_TYPE_ANNOTATION &&
@@ -6471,10 +6472,13 @@ static bool is_plain_list_literal(const Iron_Node *n) {
 
 /* `shared [..]` with a plain list literal inside, or `weak null`: both
  * take their type from the type expected of them. So does a tuple literal
- * or an enum construct holding one (`Mb.So((shared [], 1))`): checked on
- * its own first, an empty `shared []` among its parts was E0229 although
- * the parameter gives it its type (#1256). */
-static bool shared_list_or_weak_null(const Iron_Node *n) {
+ * or an enum construct holding one of them or a plain list literal
+ * (`Mb.So((shared [], 1))`, `Mb.So([])`, `([], 1)`): checked on its own
+ * first, an empty list among its parts was E0229 although the parameter
+ * gives it its type (#1256, #1300). A plain list literal alone is
+ * is_plain_list_literal. */
+static bool literal_part_takes_expected(const Iron_Node *n);
+static bool value_takes_expected_type(const Iron_Node *n) {
     if (!n) return false;
     if (n->kind == IRON_NODE_RC)
         return is_plain_list_literal(((const Iron_RcExpr *)n)->inner);
@@ -6484,17 +6488,21 @@ static bool shared_list_or_weak_null(const Iron_Node *n) {
             !((const Iron_TypeAnnotation *)al->type_ann)->is_tuple)
             return false;
         for (int i = 0; i < al->element_count; i++)
-            if (shared_list_or_weak_null(al->elements[i])) return true;
+            if (literal_part_takes_expected(al->elements[i])) return true;
         return false;
     }
     if (n->kind == IRON_NODE_ENUM_CONSTRUCT) {
         const Iron_EnumConstruct *ec = (const Iron_EnumConstruct *)n;
         for (int i = 0; ec->args && i < ec->arg_count; i++)
-            if (shared_list_or_weak_null(ec->args[i])) return true;
+            if (literal_part_takes_expected(ec->args[i])) return true;
         return false;
     }
     return n->kind == IRON_NODE_WEAK_RC_NULL &&
            !((const Iron_WeakRcNullExpr *)n)->is_alloc_form;
+}
+
+static bool literal_part_takes_expected(const Iron_Node *n) {
+    return is_plain_list_literal(n) || value_takes_expected_type(n);
 }
 
 /* A lambda that leaves out a parameter type or its return type
@@ -6568,7 +6576,7 @@ static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
             if (is_plain_list_literal(a) && !((Iron_ArrayLit *)a)->resolved_type)
                 check_expr_impl(ctx, a);
             else if (a && !((Iron_ExprNode *)a)->resolved_type &&
-                     (arg_waits_for_param(ctx, a) || shared_list_or_weak_null(a)))
+                     (arg_waits_for_param(ctx, a) || value_takes_expected_type(a)))
                 check_expr_impl(ctx, a);
         }
     }
@@ -7384,7 +7392,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                      * [I1]]` (#1232). */
                     for (int i = 0; i < ce->arg_count; i++)
                         if (!arg_waits_for_param(ctx, ce->args[i]) &&
-                            !shared_list_or_weak_null(ce->args[i]))
+                            !value_takes_expected_type(ce->args[i]))
                             check_expr(ctx, ce->args[i]);
                     result = iron_type_make_primitive(IRON_TYPE_ERROR);
                     ce->resolved_type = result;
@@ -8531,7 +8539,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                  * so do `shared [..]` and `weak null` (`m.put(k, shared
                  * [[]])`, #1209). */
                 if (arg_waits_for_param(ctx, mc->args[i]) ||
-                    shared_list_or_weak_null(mc->args[i])) continue;
+                    value_takes_expected_type(mc->args[i])) continue;
                 check_expr(ctx, mc->args[i]);
             }
 
@@ -15295,7 +15303,7 @@ static bool forget_waiting_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
         Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
         for (int i = 0; i < mc->arg_count; i++) {
             Iron_Node *a = mc->args[i];
-            if (is_plain_list_literal(a) || shared_list_or_weak_null(a))
+            if (is_plain_list_literal(a) || value_takes_expected_type(a))
                 ((Iron_ExprNode *)a)->resolved_type = NULL;
         }
     }
