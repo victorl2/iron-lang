@@ -761,7 +761,9 @@ value is written `(a, b)`; its elements are any expressions, other tuple
 literals and generic constructions with written type arguments included
 (`((Box[Int?](1), false), 2)`). Tuples are used to return several values; they
 are taken apart with a destructuring `val` (section 4.2) and have no other
-operations (there is no positional access). A tuple owns its elements like
+operations (there is no positional access). A list cannot hold tuples
+(`E0202`), wherever the list comes from: an annotation, a literal, `map`,
+`fill(n, v)` and the `keys()` / `values()` of a table (section 9.10) alike. A tuple owns its elements like
 an object its fields: a tuple binding releases them when it goes out of
 scope, destructuring a tuple literal or a call's result moves the elements
 into the new bindings, and destructuring a tuple binding copies them, so the

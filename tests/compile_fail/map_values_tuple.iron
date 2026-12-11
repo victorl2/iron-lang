@@ -1,0 +1,8 @@
+// values() builds a list of the table's values: of tuple values it would be
+// a list of tuples, which the language rejects everywhere else (#1312).
+func main() {
+    var m = Map[String, (Int, String)]()
+    m.put("a", (1, "x"))
+    val vs = m.values()
+    println("{vs.len()}")
+}

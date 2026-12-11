@@ -1,0 +1,5 @@
+// fill(n, v) is a list of n copies of v: not of a tuple (#1312).
+func main() {
+    val xs = fill(2, (1, "a"))
+    println("{xs.len()}")
+}

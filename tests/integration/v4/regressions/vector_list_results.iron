@@ -1,0 +1,37 @@
+-- A list of fixed-size or bounded vectors that only a call's result names
+-- was never declared: the C named Iron_List_Iron_BVec_Iron_String_2 for
+-- `m.values()` of a Map[String, [String; 2]], `fill(n, v)` of a vector and
+-- `xs.map(f)` with f returning one, unless the program wrote the list type
+-- somewhere else (#1312). Every list type a value has now declares the
+-- vector list, with the vector's glue for elements that own something.
+func pair(n: Int) -> [Int; 2] {
+    return [n, n * 10]
+}
+
+func main() {
+    var m = Map[String, [String; 2]]()
+    m.put("a", ["x", "y{m.len()}"])
+    m.put("b", ["z", "w"])
+    m.put("a", ["p", "q"])
+    var total = 0
+    for v in m.values() {
+        total += v[0].len() + v[1].len()
+    }
+    println("values {m.values().len()} {total}")
+
+    var ints = Map[Int, [Int; 3]]()
+    ints.put(1, [1, 2, 3])
+    val iv = ints.values()
+    println("ints {iv[0][2]}")
+
+    var bm: Map[String, [String; <=3]] = Map()
+    bm.put("k", ["one"])
+    val bv = bm.values()
+    println("bounded {bv.len()} {bv[0].len()} {bv[0][0]}")
+
+    val f = fill(3, ["s{total}", "t"])
+    println("fill {f.len()} {f[2][0]}")
+
+    val ys = [1, 2, 3].map(func(n: Int) -> [Int; 2] { return pair(n) })
+    println("map {ys.len()} {ys[2][1]}")
+}
