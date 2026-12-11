@@ -12,8 +12,11 @@ on:
   # push changed only workflows or documentation.
   workflow_dispatch: {}
 
+# A manual run has its own group, so pushes to the branch do not cancel it.
+# While merges land faster than a run takes, a push-triggered run never
+# finishes; a manual run is then the only one that reports on main.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}
   cancel-in-progress: true
 
 permissions:
