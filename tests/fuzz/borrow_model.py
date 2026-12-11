@@ -704,7 +704,7 @@ class State:
     """What may be true at a point of a function (see the module comment).
     Everything is a may-set, joined by union."""
     FIELDS = ('loans', 'holds', 'funcs', 'allocs', 'saves')
-    SETS = ('ended', 'freed', 'untracked', 'awaited_elems', 'running', 'lost')
+    SETS = ('ended', 'freed', 'untracked', 'awaited_elems', 'conditional_elems', 'running', 'lost')
 
     def __init__(self):
         self.loans = {}      # holder -> frozenset(origins)
@@ -716,6 +716,7 @@ class State:
         self.freed = frozenset()
         self.untracked = frozenset()
         self.awaited_elems = frozenset()
+        self.conditional_elems = frozenset()
         self.running = frozenset()
         self.lost = frozenset()
         # the one must-set, joined by intersection: the elements of a list
@@ -754,6 +755,7 @@ class State:
                 s.saves[k] = (ar, objs)
         for f in State.SETS:
             setattr(s, f, getattr(a, f) | getattr(b, f))
+        s.conditional_elems = (a.awaited_elems | a.conditional_elems) & (b.awaited_elems | b.conditional_elems)
         s.taken = a.taken & b.taken
         # a handle that holds different objects on two paths: the object's
         # last holder is uncertain, and its release is no longer followed
@@ -885,6 +887,7 @@ class Analysis:
         self.prog = model.prog
         self.name = name
         self.node = node
+        self.entry_truth = None
         self.violations = {}     # (line, code) -> message
         self.pins = []           # (place, line, what): lists that may not change now
         self.after = []          # what runs after the current point (then_uses)
@@ -1342,7 +1345,19 @@ class Analysis:
         # the elements the callee ends in a list it is given (6.9.3): the
         # argument is a list named once in the call
         takes = []
-        for pn, ix in S.takes:
+        ended = S.takes
+        first = fn.body.stmts[0] if fn.body and fn.body.stmts else None
+        if (self.entry_truth is None and fn.ret != 'Bool' and first
+                and first.kind == 'if' and first.cond.kind == 'name'):
+            for name, typ, mut in fn.params:
+                if name == first.cond.name and typ == 'Bool' and not mut:
+                    arg = exprs[S.index(name)]
+                    if arg is not None and arg.kind == 'bool':
+                        specialized = Analysis(self.m, fn.name, fn)
+                        specialized.entry_truth = arg.value
+                        ended = specialized.run().summary.takes
+                    break
+        for pn, ix in ended:
             e = exprs[S.index(pn)]
             if e is None or e.kind != 'name':
                 continue
@@ -1354,9 +1369,14 @@ class Analysis:
             ie = exprs[S.index(ix)] if S.index(ix) >= 0 else None
             if S.index(ix) >= 0 and ie is None:
                 continue
+            conditional = (pn, ix) not in S.takes
+            if conditional and ie is not None and ie.kind != 'int':
+                binding = self.bind_of(ie, scope) if ie.kind == 'name' else None
+                if not binding or binding.mut or binding.glob:
+                    continue
             self.take_quiet.add(id(e))
             takes.append((b, expr_text(ie) if ie is not None else ix,
-                          self.take_index(ie, scope) if ie is not None else ix))
+                          self.take_index(ie, scope) if ie is not None else ix, conditional))
         infos = []
         for p, e, pt, mut in zip(S.params, exprs, ptypes, muts):
             if e is None:
@@ -1372,12 +1392,15 @@ class Analysis:
             else:
                 c = self.carry(e, pt, st, scope, line, by_ref=mut)
             infos.append((c, self.place_of(e, scope), self.root_bind(e, scope), lams))
-        for b, text, own in takes:
+        for b, text, own, conditional in takes:
             # the call is an `await` or a `take()` of the caller's element
             key = (b.uid, text)
-            if key in st.awaited_elems:
+            if key in st.awaited_elems or key in st.conditional_elems:
                 self.violate(line, B2, f'`{b.name}[{text}]` was already awaited')
-            st.awaited_elems = st.awaited_elems | {key}
+            if conditional:
+                st.conditional_elems |= {key}
+            else:
+                st.awaited_elems |= {key}
             if b.param and own is not None:
                 st.taken = st.taken | {(b.name, own)}
         names = [p.name for p in S.params]
@@ -1631,6 +1654,42 @@ class Analysis:
                 return b.name
         return None
 
+    def repeatable_index(self, e, names, visiting=frozenset()):
+        """Integer expressions that read only the supplied bindings."""
+        if e.kind == 'int':
+            return True
+        if e.kind == 'name':
+            return e.name in names
+        if e.kind == 'bin':
+            return e.op in ('+', '-', '*', '/', '%') and all(
+                self.repeatable_index(x, names, visiting) for x in (e.left, e.right))
+        if e.kind != 'call' or e.fn.kind != 'name' or e.fn.name in visiting:
+            return False
+        fn = self.prog.funcs.get(e.fn.name)
+        if not fn or fn.ret != 'Int' or fn.generics or any(
+                mut or typ != 'Int' for _, typ, mut in fn.params):
+            return False
+        if len(fn.params) != len(e.args) or not all(self.repeatable_index(a, names, visiting)
+                                                    for a in e.args):
+            return False
+        locals_ = {name for name, _, _ in fn.params}
+        def pure(expr):
+            return expr is not None and self.repeatable_index(expr, locals_, visiting | {fn.name})
+        for i, stmt in enumerate(fn.body.stmts):
+            if stmt.kind == 'return':
+                return i == len(fn.body.stmts) - 1 and pure(stmt.value)
+            if stmt.kind == 'decl' and not stmt.mut and pure(stmt.init):
+                locals_.add(stmt.name)
+            elif stmt.kind == 'if' and stmt.other is None and stmt.cond.kind == 'bin':
+                c, arm = stmt.cond, stmt.then.stmts
+                if not (c.op in ('==', '!=', '<', '>', '<=', '>=') and pure(c.left)
+                        and pure(c.right) and len(arm) == 1 and arm[0].kind == 'return'
+                        and pure(arm[0].value)):
+                    return False
+            else:
+                return False
+        return False
+
     def consume_task(self, e, st, scope, line):
         if e.kind == 'call':
             # the handle a call returns: nothing of this function ends
@@ -1652,8 +1711,12 @@ class Analysis:
         if e.kind == 'index':
             b = self.root_bind(e.obj, scope)
             self.ev(e.index, st, scope)
+            if e.index.kind == 'call':
+                names = {n for n in names_in(e.index) if scope.find(n)}
+                if not self.repeatable_index(e.index, names):
+                    return
             key = (b.uid, expr_text(e.index))
-            if key in st.awaited_elems:
+            if key in st.awaited_elems or key in st.conditional_elems:
                 self.violate(line, B2, f'`{expr_text(e)}` was already awaited')
             st.awaited_elems = st.awaited_elems | {key}
             own = self.take_index(e.index, scope)
@@ -1663,8 +1726,9 @@ class Analysis:
         raise Outside('await of an expression')
 
     def forget_index(self, name, st):
-        st.awaited_elems = frozenset(k for k in st.awaited_elems
-                                     if not re.search(r'\b%s\b' % re.escape(name), k[1]))
+        pattern = re.compile(r'\b%s\b' % re.escape(name))
+        st.awaited_elems = frozenset(k for k in st.awaited_elems if not pattern.search(k[1]))
+        st.conditional_elems = frozenset(k for k in st.conditional_elems if not pattern.search(k[1]))
 
     # -- statements
     def exec_block(self, blk, st, scope, new=True):
@@ -1918,6 +1982,12 @@ class Analysis:
 
     def exec_if(self, s, st, scope):
         c = s.cond
+        if self.entry_truth is not None and s is self.node.body.stmts[0]:
+            if self.entry_truth:
+                self.exec_block(s.then, st, scope)
+            elif s.other is not None:
+                self.exec_branch(s.other, st, scope)
+            return
         if c.kind == 'bool' or (c.kind == 'name' and c.name in ('true', 'false')):
             val = c.value if c.kind == 'bool' else c.name == 'true'
             if val:

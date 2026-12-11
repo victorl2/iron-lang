@@ -610,11 +610,25 @@ class BorrowGen:
             b.line('ts.push(t.take())')
             b.close()
             i, j = self.rng.randrange(3), self.rng.randrange(3)
-            how = self.pick('tget', 'tlog', 'tfin', 'twrap', 'tlit', 'teither')
+            how = self.pick('tget', 'tlog', 'tfin', 'twrap', 'tlit', 'teither', 'tflag', 'tpick')
             self.tag(how)
             lst = 'ts: [Task[Int]]'
             get = f'func tget({lst}, i: Int) -> Task[Int] {{\n    return ts[i].take()\n}}'
-            if how == 'tget':
+            extra = ''
+            if how == 'tpick':
+                self.tops.append('func pick(n: Int) -> Int {\n    val k = n % 3\n'
+                                 '    if k > 1 { return 0 }\n    return k\n}')
+                self.tops.append(get)
+                b.line(f'println("{{await tget(ts, pick({i}))}}")')
+                b.line(f'println("{{await ts[pick({i})]}}")')
+                return b
+            if how == 'tflag':
+                extra = self.pick(', true', ', false')
+                i = 0
+                self.tops.append(f'func tflag({lst}, i: Int, first: Bool) -> Task[Int] {{\n'
+                                 '    if first { return ts[i].take() }\n'
+                                 '    return ts[2].take()\n}')
+            elif how == 'tget':
                 self.tops.append(get)
             elif how == 'tlog':
                 self.tops.append(f'func tlog({lst}, i: Int) -> Task[Int] {{\n    println("take")\n'
@@ -644,7 +658,7 @@ class BorrowGen:
             arg = 'lit' if how == 'tlit' else self.pick('lit', 'local')
             if arg == 'local':
                 b.line(f'val i = {i}')
-            b.line(f'println("{{await {how}(ts, {"i" if arg == "local" else i})}}")')
+            b.line(f'println("{{await {how}(ts, {"i" if arg == "local" else i}{extra})}}")')
             if self.chance(0.5):
                 b.line('println("between")')
             # the same element is the same index written the same way

@@ -86,7 +86,7 @@ typedef struct {
     const Iron_Node *node;
     const Iron_Node *operand;
     Kind             kind;
-    bool             taken, only;
+    bool             taken, only, conditional;
 } Site;
 
 /* Something consumed that is not a local binding: a global, or a field
@@ -271,7 +271,7 @@ static const Iron_BinaryExpr *index_arith(const Iron_Node *index) {
     const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)index;
     if (b->is_string_concat || !b->left || !b->right) return NULL;
     return (b->op == IRON_TOK_PLUS || b->op == IRON_TOK_MINUS || b->op == IRON_TOK_STAR ||
-            b->op == IRON_TOK_SLASH) ? b : NULL;
+            b->op == IRON_TOK_SLASH || b->op == IRON_TOK_PERCENT) ? b : NULL;
 }
 
 static int param_number(const Iron_FuncDecl *fn, const Iron_Node *expr) {
@@ -323,6 +323,25 @@ bool iron_borrow_integer_function(const Iron_Node *decl, const Iron_BorrowSummar
     const Iron_Block *body = (const Iron_Block *)fn->body;
     for (int i = 0; i < body->stmt_count; i++) {
         const Iron_Node *n = body->stmts[i];
+        /* An early return chosen by comparing two repeatable integers is
+         * repeatable too. The fall-through must still end in a return. */
+        if (n->kind == IRON_NODE_IF) {
+            const Iron_IfStmt *branch = (const Iron_IfStmt *)n;
+            if (branch->elif_count || branch->else_body || branch->is_comptime ||
+                !branch->condition || branch->condition->kind != IRON_NODE_BINARY ||
+                !branch->body || branch->body->kind != IRON_NODE_BLOCK) return false;
+            const Iron_BinaryExpr *cmp = (const Iron_BinaryExpr *)branch->condition;
+            if (cmp->op != IRON_TOK_EQUALS && cmp->op != IRON_TOK_NOT_EQUALS &&
+                cmp->op != IRON_TOK_LESS && cmp->op != IRON_TOK_GREATER &&
+                cmp->op != IRON_TOK_LESS_EQ && cmp->op != IRON_TOK_GREATER_EQ) return false;
+            const Iron_Block *arm = (const Iron_Block *)branch->body;
+            if (arm->stmt_count != 1 || arm->stmts[0]->kind != IRON_NODE_RETURN ||
+                !integer_formula(fn, cmp->left, table, i) ||
+                !integer_formula(fn, cmp->right, table, i) ||
+                !integer_formula(fn, ((const Iron_ReturnStmt *)arm->stmts[0])->value, table, i))
+                return false;
+            continue;
+        }
         if (n->kind == IRON_NODE_RETURN)
             return i == body->stmt_count - 1 && integer_formula(fn, ((const Iron_ReturnStmt *)n)->value, table, i);
         if (n->kind != IRON_NODE_VAL_DECL) return false;
@@ -598,11 +617,13 @@ static void use(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
     Consume *c = (Consume *)iron_flow_ctx(f);
     if (idx < 0 || !iron_flow_final(f)) return;
     bool ended = test(set_of(c, state, CALL_END), idx);
-    if (!test(set_of(c, state, SOME), idx) && (!ended || hmgeti(c->var_args, at) >= 0)) return;
-    bool all = ended || test(set_of(c, state, ALL), idx);
+    bool all = test(set_of(c, state, ALL), idx);
+    if (!all && !test(set_of(c, state, SOME), idx) && (!ended || hmgeti(c->var_args, at) >= 0)) return;
+    all |= ended;
+    Kind kind = kind_at(c, idx);
     /* A call that awaited the handle or took it out of this place. */
     bool by_call = c->site[idx] && hmgeti(c->call_sites, c->site[idx]) >= 0;
-    switch (kind_at(c, idx)) {
+    switch (kind) {
         case K_AWAIT:
             report(c, idx, at,
                    all ? "is used after it was awaited" : "is used after it may have been awaited",
@@ -881,7 +902,10 @@ static void take_by_call(Iron_Flow *f, void *state, const Site *site) {
     if (idx < 0) return;
     /* A handle that is already ended cannot be awaited or taken again. */
     use(f, state, idx, site->node);
-    set(set_of(c, state, SOME), idx);
+    /* A take specialized at this call is definite here. At a join the
+     * caller may know it took the complementary path. Retain this new
+     * fact only on paths where the handle has definitely ended. */
+    if (!site->conditional) set(set_of(c, state, SOME), idx);
     set(set_of(c, state, ALL), idx);
     if (site->kind == K_AWAIT) set(set_of(c, state, AWAITED), idx);
     else clear(set_of(c, state, AWAITED), idx);
@@ -898,7 +922,7 @@ static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
              * One that a call made is visible only here. */
             int idx = target_index(c, e);
             if (idx >= 0 && (test(set_of(c, state, CALL_END), idx) ||
-                             (test(set_of(c, state, SOME), idx) && c->site[idx] &&
+                             ((test(set_of(c, state, SOME), idx) || test(set_of(c, state, ALL), idx)) && c->site[idx] &&
                               hmgeti(c->call_sites, c->site[idx]) >= 0)))
                 use(f, state, idx, e);
             return;
@@ -1076,7 +1100,7 @@ static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *re
         const Iron_Node *x = resource_operand(s, slot, receiver, args, argc);
         if (x) {
             Site site = { call, x, hmgeti(c->var_args, x) >= 0 ? K_VAR_RESOURCE : K_RESOURCE,
-                          false, false };
+                          false, false, false };
             arrput(c->sites, site);
         }
     }
@@ -1085,6 +1109,7 @@ static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *re
      * could be changed through its other name, so nothing is known of it. */
     for (int k = 0; s && k < s->take_count; k++) {
         const Iron_BorrowTake *t = &s->takes[k];
+        if (!iron_borrow_take_applies(s, t, call)) continue;
         const Iron_Node *root = iron_borrow_take_arg(s, t->slot, call);
         const Iron_Node *index = t->index_slot >= 0 ? iron_borrow_take_arg(s, t->index_slot, call)
                                                     : NULL;
@@ -1104,7 +1129,7 @@ static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *re
         const Iron_Node *x = iron_borrow_take_place(t->place, root, index, call->span, c->arena);
         if (!x) continue;
         Site site = { call, x, t->awaited ? K_AWAIT : K_MOVE, true,
-                      (s->takes_only >> t->slot) & 1u };
+                      (s->takes_only >> t->slot) & 1u, t->condition != 0 };
         arrput(c->sites, site);
     }
     if (arrlen(c->sites) > start) hmput(c->call_sites, call, start);
@@ -1204,7 +1229,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_SPAWN || (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel))
         c->concurrent = true;
     if (x) {
-        Site site = { n, x, kind, false, false };
+        Site site = { n, x, kind, false, false, false };
         arrput(c->sites, site);
         hmput(c->operands, x, (char)(1 + (int)kind));
     }

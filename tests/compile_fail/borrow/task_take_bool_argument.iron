@@ -1,0 +1,15 @@
+func start(n: Int) -> Task[Int] {
+    val t = spawn("job") { return n }
+    return t.take()
+}
+func choose(jobs: [Task[Int]], i: Int, first: Bool) -> Task[Int] {
+    if first { return jobs[i].take() }
+    return jobs[1].take()
+}
+//iron:borrow
+func main() {
+    val jobs = [start(7), start(9)]
+    val a = await choose(jobs, 0, false)
+    val b = await jobs[1]
+    println("{a} {b}")
+}

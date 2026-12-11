@@ -1,0 +1,27 @@
+func start(n: Int) -> Task[Int] {
+    val t = spawn("job") { return n }
+    return t.take()
+}
+func finish(var h: Task[Int]) -> Int {
+    val t = h.take()
+    return await t
+}
+func pick(n: Int) -> Int {
+    val k = n % 3
+    if k > 1 { return 0 }
+    return k
+}
+var selected = 0
+func current(n: Int) -> Int {
+    if n > 0 { return selected }
+    return 0
+}
+func main() {
+    var jobs = [start(7), start(9)]
+    val a = await jobs[current(1)]
+    selected = 1
+    println("{a} {finish(jobs[current(1)])}")
+    var more = [start(2), start(3)]
+    val b = await more[pick(2)]
+    println("{b} {finish(more[pick(4)])}")
+}
