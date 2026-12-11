@@ -272,6 +272,7 @@ static void add_or_replace_owned_entry(IronLsp_WorkspaceIndex *wi,
     e->source_bytes     = src;
     e->source_len       = src_len;
     e->arena            = arena;
+    e->source_program   = prog;
     e->program          = prog;
     e->content_hash     = hash_prefix_from_bytes(src, src_len);
     e->analyzed         = false;

@@ -307,6 +307,14 @@ static open_source_t *snapshot_open_sources(IronLsp_Server *server,
         if (!path) continue;
 
         if (!ilsp_workspace_folder_for(server->workspace_index, path)) continue;
+        IronLsp_IndexEntry *indexed = ilsp_workspace_index_lookup(server->workspace_index, path);
+        if (indexed && indexed->source_program) {
+            IRON_MUTEX_LOCK(doc->text_lock);
+            bool current = indexed->source_len == doc->text_len &&
+                           memcmp(indexed->source_bytes, doc->text, doc->text_len) == 0;
+            IRON_MUTEX_UNLOCK(doc->text_lock);
+            if (current) continue;
+        }
         open_source_t source = {
             .document = doc,
             .path = path,
@@ -357,11 +365,10 @@ void ilsp_facade_nav_workspace_symbol(IronLsp_Server         *server,
         if (cancel && atomic_load(cancel)) break;
         IronLsp_IndexEntry *entry = wi->entries[i].value;
         if (!entry || !entry->program || !ilsp_workspace_folder_for(wi, entry->canonical_path)) continue;
-        /* The workspace index describes the saved file. Unsaved edits can
-         * make both its declarations and their spans stale, so open files
-         * are parsed from the current document snapshot below. */
+        /* Open overlays missing from the index are parsed below. */
         if (has_open_source(open_sources, entry->canonical_path)) continue;
-        score_program(server, entry, entry->program, rest,
+        Iron_Program *source = entry->source_program ? entry->source_program : entry->program;
+        score_program(server, entry, source, rest,
                        prefix, prefix_len, arena, &cands);
     }
 

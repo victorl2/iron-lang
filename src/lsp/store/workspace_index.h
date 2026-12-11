@@ -71,6 +71,7 @@ typedef struct IronLsp_IndexEntry {
     size_t             source_len;
 
     Iron_Arena        *arena;            /* heap-pointed; owns parsed AST + lex tokens */
+    Iron_Program      *source_program; /* parse-only tree, without synthesized or imported declarations */
     Iron_Program      *program;          /* parse-only at warm-seed; set after parse */
 
     Iron_AnalyzeResult last_analyze;     /* valid when .analyzed == true */
