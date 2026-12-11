@@ -48,17 +48,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Match decl_is_in_doc from definition.c: compare decl span.filename
- * to doc->uri with suffix tolerance. */
-static bool span_file_is_doc(const char *fn, const IronLsp_Document *doc) {
-    if (!doc || !doc->uri) return false;
-    if (!fn || !*fn) return true;
-    if (strcmp(fn, doc->uri) == 0) return true;
-    size_t fl = strlen(fn);
-    size_t ul = strlen(doc->uri);
-    return (ul >= fl && strcmp(doc->uri + (ul - fl), fn) == 0);
-}
-
 /* Build a ref site for the decl (for context.includeDeclaration=true). */
 static void build_decl_site(const Iron_Symbol              *sym,
                               IronLsp_Document              *doc,
@@ -70,7 +59,7 @@ static void build_decl_site(const Iron_Symbol              *sym,
     if (!sym || !sym->decl_node) return;
     Iron_Span dspan = sym->decl_node->span;
     const char *fn = dspan.filename;
-    if (span_file_is_doc(fn, doc)) {
+    if (ilsp_nav_same_file(fn, doc->uri, arena)) {
         dspan = ilsp_nav_decl_name_span(sym->decl_node, doc->text, doc->text_len);
         out->range = ilsp_span_to_lsp_range(dspan, doc, enc);
         out->uri = doc->uri
@@ -117,22 +106,6 @@ static void push_site(IronLsp_RefSite **arr, size_t *n, size_t *cap, Iron_Arena 
     (*n)++;
 }
 
-/* The canonical file system path of a span's file: a document's
- * declarations carry its URI, the other files' their canonical path. */
-static const char *canonical_file(const char *fn, char *buf, Iron_Arena *arena) {
-    if (!fn) return NULL;
-    if (strncmp(fn, "file://", 7) == 0) {
-        const char *fs = ilsp_nav_uri_to_path(fn, arena);
-        if (!fs) return fn;
-        if (realpath(fs, buf) != NULL) {
-            for (char *c = buf; *c; c++) if (*c == '\\') *c = '/';
-            return buf;
-        }
-        return fs;
-    }
-    return fn;
-}
-
 static bool has_word(const char *text, size_t len, const char *word) {
     size_t wl = strlen(word);
     if (wl == 0 || !text) return false;
@@ -160,10 +133,9 @@ void ilsp_nav_package_occurrences(struct IronLsp_Server    *server,
     IronLsp_PositionEncoding enc = server->position_encoding;
 
     Iron_Arena scratch = iron_arena_create(64 * 1024);
-    char key_buf[PATH_MAX], doc_buf[PATH_MAX];
-    const char *key_file = canonical_file(
-        key_decl->span.filename ? key_decl->span.filename : doc->uri, key_buf, &scratch);
-    const char *doc_file = canonical_file(doc->uri, doc_buf, &scratch);
+    const char *key_file = ilsp_nav_uri_to_path(
+        key_decl->span.filename ? key_decl->span.filename : doc->uri, &scratch);
+    const char *doc_file = ilsp_nav_uri_to_path(doc->uri, &scratch);
     if (!key_file || ilsp_nav_path_is_stdlib(key_file)) { iron_arena_free(&scratch); return; }
 
     /* Only a package compile can introduce a declaration from another
@@ -323,16 +295,7 @@ void ilsp_facade_nav_references(struct IronLsp_Server         *server,
             ? sym->decl_node->span.filename : doc->uri;
         /* The index names a declaring file by its canonical path; the
          * open document's declarations carry its URI. */
-        char decl_canon[PATH_MAX];
-        if (strncmp(decl_path, "file://", 7) == 0) {
-            const char *fs = ilsp_nav_uri_to_path(decl_path, &walk_arena);
-            if (fs && realpath(fs, decl_canon) != NULL) {
-                for (char *c = decl_canon; *c; c++) if (*c == '\\') *c = '/';
-                decl_path = decl_canon;
-            } else if (fs) {
-                decl_path = fs;
-            }
-        }
+        decl_path = ilsp_nav_uri_to_path(decl_path, &walk_arena);
         IronLsp_SymbolId triple = ilsp_symbol_id_derive(sym, decl_path, program, &walk_arena);
         if (triple.hash != 0) {
             /* On the first references request, bulk-analyze every
@@ -356,7 +319,7 @@ void ilsp_facade_nav_references(struct IronLsp_Server         *server,
                 if (patch_od) vis_decl_node = (const Iron_Node *)patch_od;
             }
             for (size_t i = 0; i < raw_n; i++) {
-                if (!raw[i].uri || span_file_is_doc(raw[i].uri, doc) ||
+                if (!raw[i].uri || ilsp_nav_same_file(raw[i].uri, doc->uri, arena) ||
                     (doc->uri && strcmp(raw[i].uri, doc->uri) == 0)) continue;
                 if (!ilsp_vis_can_see(raw[i].uri, doc->uri ? doc->uri : "", vis_decl_node))
                     continue;

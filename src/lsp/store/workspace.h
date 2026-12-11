@@ -20,6 +20,9 @@ extern "C" {
  * absolute path, or NULL on malformed input. The caller owns the result. */
 char *ilsp_workspace_path_from_uri(const char *uri);
 
+/* Owned filesystem key shared by workspace indexing and document sync. */
+char *ilsp_workspace_canonical_path(const char *path);
+
 /* Walk up from `start_path` looking for `iron.toml` on each ancestor.
  * Returns malloc'd absolute path to the directory containing iron.toml,
  * or NULL if none is found. */

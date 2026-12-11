@@ -165,6 +165,7 @@ if(IRON_BUILD_LSP)
         # handlers_document.c calls ilsp_send_workspace_diagnostic_refresh
         # + ilsp_ws_diag_cache_evict_path.
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/workspace_diagnostic.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/server/document_uri.c
         ${CMAKE_SOURCE_DIR}/src/lsp/server/handlers_workspace_diag.c
         # Phase 4 (M3 Editing Assistance): dispatch.c adds 9 EDIT handler
         # rows (textDocument/completion, completionItem/resolve,
@@ -883,6 +884,7 @@ if(IRON_BUILD_LSP)
         # handlers_workspace_diag.c calls ilsp_cancel_register so cancel.c
         # is required in the link set.
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/workspace_diagnostic.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/server/document_uri.c
         ${CMAKE_SOURCE_DIR}/src/lsp/server/handlers_workspace_diag.c
         ${CMAKE_SOURCE_DIR}/src/lsp/server/cancel.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/compile.c

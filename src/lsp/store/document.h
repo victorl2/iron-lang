@@ -59,7 +59,8 @@ extern "C" {
 struct IronLsp_Mailbox;
 
 typedef struct IronLsp_Document {
-    char              *uri;          /* malloc'd copy of the client's URI. */
+    char              *uri;          /* canonical file URI used in analysis and lookup */
+    char              *editor_uri;   /* spelling supplied by didOpen */
     int32_t            version;      /* last applied textDocument version. */
 
     char              *text;         /* malloc'd + realloc'd UTF-8 buffer. */

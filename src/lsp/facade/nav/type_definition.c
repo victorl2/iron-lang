@@ -93,16 +93,6 @@ static const Iron_Symbol *ident_sym_at_cursor(
     return NULL;
 }
 
-static bool decl_is_in_doc(const Iron_Node *decl, const IronLsp_Document *doc) {
-    if (!decl || !doc || !doc->uri) return false;
-    const char *fn = decl->span.filename;
-    if (!fn || !*fn) return true;
-    if (strcmp(fn, doc->uri) == 0) return true;
-    size_t fl = strlen(fn);
-    size_t ul = strlen(doc->uri);
-    return (ul >= fl && strcmp(doc->uri + (ul - fl), fn) == 0);
-}
-
 void ilsp_facade_nav_type_definition(IronLsp_Server        *server,
                                       IronLsp_Document      *doc,
                                       IronLsp_Position       pos,
@@ -158,7 +148,7 @@ void ilsp_facade_nav_type_definition(IronLsp_Server        *server,
     memset(&L, 0, sizeof(L));
     L.origin_selection_range = ilsp_span_to_lsp_range(ident->span, doc, enc);
 
-    if (decl_is_in_doc(tdecl, doc)) {
+    if (ilsp_nav_same_file(tdecl->span.filename, doc->uri, arena)) {
         L.target_range           = ilsp_span_to_lsp_range(tdecl->span, doc, enc);
         L.target_selection_range = L.target_range;
         L.target_uri = doc->uri

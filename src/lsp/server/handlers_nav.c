@@ -22,6 +22,7 @@
  * Neovim, Zed) accepts. Plan 04 will add a client-capability cache on
  * IronLsp_Server if necessary. */
 
+#include "lsp/server/document_uri.h"
 #include "lsp/server/handlers_nav.h"
 #include "lsp/server/server.h"
 #include "lsp/server/cancel.h"
@@ -75,12 +76,6 @@ static void enqueue_result(IronLsp_Server *s, Iron_Arena *arena,
 }
 
 /* Look up an open document. Returns NULL when unknown. */
-static IronLsp_Document *lookup_doc(IronLsp_Server *s, const char *uri) {
-    if (!s || !s->documents || !uri) return NULL;
-    ptrdiff_t idx = shgeti(s->documents, uri);
-    if (idx < 0) return NULL;
-    return s->documents[idx].value;
-}
 
 /* Shared cancel-flag registration helper. Mirror of the pull-diagnostic
  * path: re-register per-request so the registry owns the pointer. */
@@ -127,7 +122,7 @@ static void handle_locationlink_request(IronLsp_Server *s,
     yyjson_mut_doc *rd        = yyjson_mut_doc_new(&alc);
     if (!rd) { iron_arena_free(&body_arena); return; }
 
-    IronLsp_Document *d = lookup_doc(s, uri);
+    IronLsp_Document *d = ilsp_open_document(s, uri);
     if (!d || !have_pos) {
         /* No document or malformed position -> empty array result. */
         yyjson_mut_val *empty = yyjson_mut_arr(rd);
@@ -152,6 +147,8 @@ static void handle_locationlink_request(IronLsp_Server *s,
         return;
     }
 
+    for (size_t i = 0; i < n; i++)
+        links[i].target_uri = ilsp_editor_uri(s, links[i].target_uri, &work_arena);
     yyjson_mut_val *arr = ilsp_nav_build_location_link_array(
         rd, links, n, /*client_supports_link=*/true);
     enqueue_result(s, &body_arena, id_v, rd, arr);
@@ -258,7 +255,7 @@ void ilsp_handle_text_document_document_symbol(IronLsp_Server *s,
     yyjson_mut_doc *rd        = yyjson_mut_doc_new(&alc);
     if (!rd) { iron_arena_free(&body_arena); return; }
 
-    IronLsp_Document *d = lookup_doc(s, uri);
+    IronLsp_Document *d = ilsp_open_document(s, uri);
     if (!d) {
         yyjson_mut_val *empty = yyjson_mut_arr(rd);
         enqueue_result(s, &body_arena, id_v, rd, empty);
@@ -341,7 +338,7 @@ void ilsp_handle_text_document_references(IronLsp_Server *s,
     yyjson_mut_doc *rd        = yyjson_mut_doc_new(&alc);
     if (!rd) { iron_arena_free(&body_arena); return; }
 
-    IronLsp_Document *d = lookup_doc(s, uri);
+    IronLsp_Document *d = ilsp_open_document(s, uri);
     if (!d || !have_pos) {
         yyjson_mut_val *empty = yyjson_mut_arr(rd);
         enqueue_result(s, &body_arena, id_v, rd, empty);
@@ -367,6 +364,7 @@ void ilsp_handle_text_document_references(IronLsp_Server *s,
 
     yyjson_mut_val *arr = yyjson_mut_arr(rd);
     for (size_t i = 0; i < n; i++) {
+        sites[i].uri = ilsp_editor_uri(s, sites[i].uri, &work_arena);
         yyjson_mut_arr_append(arr, ref_site_to_json(rd, &sites[i]));
     }
     enqueue_result(s, &body_arena, id_v, rd, arr);
@@ -397,7 +395,7 @@ void ilsp_handle_text_document_hover(IronLsp_Server *s,
     yyjson_mut_doc *rd        = yyjson_mut_doc_new(&alc);
     if (!rd) { iron_arena_free(&body_arena); return; }
 
-    IronLsp_Document *d = lookup_doc(s, uri);
+    IronLsp_Document *d = ilsp_open_document(s, uri);
     if (!d || !have_pos) {
         /* Emit result=null for hover misses per LSP 3.17. */
         enqueue_result(s, &body_arena, id_v, rd, yyjson_mut_null(rd));
@@ -467,7 +465,7 @@ void ilsp_handle_workspace_execute_command(IronLsp_Server *s, struct yyjson_doc 
     yyjson_mut_doc *rd = yyjson_mut_doc_new(&alc);
     if (!rd) { iron_arena_free(&body_arena); return; }
 
-    IronLsp_Document *d = uri ? lookup_doc(s, uri) : NULL;
+    IronLsp_Document *d = uri ? ilsp_open_document(s, uri) : NULL;
     char *json = NULL;
     if (d && command && strcmp(command, "iron.borrowWhy") == 0 && yyjson_is_uint(second)) {
         /* [uri, line, character]: the character, in the negotiated
@@ -520,7 +518,7 @@ void ilsp_handle_text_document_signature_help(IronLsp_Server *s,
     yyjson_mut_doc *rd        = yyjson_mut_doc_new(&alc);
     if (!rd) { iron_arena_free(&body_arena); return; }
 
-    IronLsp_Document *d = lookup_doc(s, uri);
+    IronLsp_Document *d = ilsp_open_document(s, uri);
     if (!d || !have_pos) {
         enqueue_result(s, &body_arena, id_v, rd, yyjson_mut_null(rd));
         yyjson_mut_doc_free(rd);
@@ -657,6 +655,7 @@ void ilsp_handle_workspace_symbol(IronLsp_Server *s,
 
     yyjson_mut_val *arr = yyjson_mut_arr(rd);
     for (size_t i = 0; i < n; i++) {
+        syms[i].uri = ilsp_editor_uri(s, syms[i].uri, &work_arena);
         yyjson_mut_val *o = ws_sym_to_json(rd, &syms[i]);
         yyjson_mut_arr_append(arr, o);
     }
@@ -764,7 +763,7 @@ void ilsp_handle_text_document_prepare_type_hierarchy(
     yyjson_mut_doc *rd        = yyjson_mut_doc_new(&alc);
     if (!rd) { iron_arena_free(&body_arena); return; }
 
-    IronLsp_Document *d = lookup_doc(s, uri);
+    IronLsp_Document *d = ilsp_open_document(s, uri);
     if (!d || !have_pos) {
         enqueue_result(s, &body_arena, id_v, rd, yyjson_mut_null(rd));
         yyjson_mut_doc_free(rd);
@@ -793,6 +792,7 @@ void ilsp_handle_text_document_prepare_type_hierarchy(
     } else {
         result = yyjson_mut_arr(rd);
         for (size_t i = 0; i < n; i++) {
+            items[i].uri = ilsp_editor_uri(s, items[i].uri, &work_arena);
             yyjson_mut_arr_append(result,
                 type_hierarchy_item_to_json(rd, &items[i]));
         }
@@ -843,6 +843,7 @@ static void handle_type_hierarchy_followup(IronLsp_Server *s,
 
     yyjson_mut_val *arr = yyjson_mut_arr(rd);
     for (size_t i = 0; i < n; i++) {
+        items[i].uri = ilsp_editor_uri(s, items[i].uri, &work_arena);
         yyjson_mut_arr_append(arr,
             type_hierarchy_item_to_json(rd, &items[i]));
     }

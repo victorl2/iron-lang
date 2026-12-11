@@ -352,6 +352,7 @@ int main(int argc, char **argv) {
     ilsp_dyn_register_destroy(g_server.dyn_reg);
     g_server.dyn_reg = NULL;
     if (g_server.workspace_root) {
+        free(g_server.workspace_uri);
         free(g_server.workspace_root);
         g_server.workspace_root = NULL;
     }

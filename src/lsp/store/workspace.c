@@ -11,6 +11,7 @@
 #include "lsp/store/workspace.h"
 #include "util/os.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -120,6 +121,91 @@ char *ilsp_workspace_find_root(const char *start_path) {
     }
     free(cur);
     return NULL;
+}
+
+/* realpath wrapper: returns malloc'd canonical path or strdup(path) if
+ * realpath fails (the file might not exist yet). */
+/* Resolve an existing directory or file, including a Windows junction. */
+static char *physical_path(const char *path) {
+#ifdef _WIN32
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (!count) return NULL;
+    wchar_t *wide = malloc((size_t)count * sizeof(*wide));
+    if (!wide) return NULL;
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, count);
+    HANDLE file = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    DWORD size = GetFinalPathNameByHandleW(file, NULL, 0, FILE_NAME_NORMALIZED);
+    wchar_t *name = size ? calloc(size, sizeof(*name)) : NULL;
+    DWORD written = name ? GetFinalPathNameByHandleW(file, name, size, FILE_NAME_NORMALIZED) : 0;
+    CloseHandle(file);
+    char *result = NULL;
+    if (written && written < size) {
+        wchar_t *start = name;
+        if (!wcsncmp(start, L"\\\\?\\UNC\\", 8)) {
+            start += 6;
+            start[0] = L'\\';
+        } else if (!wcsncmp(start, L"\\\\?\\", 4)) {
+            start += 4;
+        }
+        int bytes = WideCharToMultiByte(CP_UTF8, 0, start, -1, NULL, 0, NULL, NULL);
+        result = bytes ? malloc((size_t)bytes) : NULL;
+        if (result) WideCharToMultiByte(CP_UTF8, 0, start, -1, result, bytes, NULL, NULL);
+    }
+    free(name);
+    return result;
+#else
+    return realpath(path, NULL);
+#endif
+}
+
+char *ilsp_workspace_canonical_path(const char *path) {
+    if (!path) return NULL;
+    char *canonical = physical_path(path);
+    if (!canonical) {
+        /* An unsaved or deleted file can still have a symlinked parent. */
+        const char *slash = strrchr(path, '/');
+#ifdef _WIN32
+        const char *back = strrchr(path, '\\');
+        if (back && (!slash || back > slash)) slash = back;
+#endif
+        if (slash && slash != path) {
+            char *parent = strdup(path);
+            if (parent) {
+                size_t end = (size_t)(slash - path);
+#ifdef _WIN32
+                if (end == 2 && path[1] == ':') end++;
+#endif
+                parent[end] = 0;
+            }
+            char *resolved = parent ? physical_path(parent) : NULL;
+            free(parent);
+            if (resolved) {
+                size_t n = strlen(resolved) + strlen(slash) + 1;
+                canonical = malloc(n);
+                if (canonical) {
+                    size_t len = strlen(resolved);
+                    int has_separator = len && (resolved[len - 1] == '/' || resolved[len - 1] == '\\');
+                    snprintf(canonical, n, "%s%s", resolved, slash + has_separator);
+                }
+                free(resolved);
+            }
+        }
+#ifdef _WIN32
+        if (!canonical) canonical = _fullpath(NULL, path, 0);
+#endif
+        if (!canonical) canonical = strdup(path);
+    }
+#ifdef _WIN32
+    if (canonical) {
+        if (canonical[0] >= 'a' && canonical[0] <= 'z' && canonical[1] == ':')
+            canonical[0] -= 'a' - 'A';
+        for (char *p = canonical; *p; p++) if (*p == '\\') *p = '/';
+    }
+#endif
+    return canonical;
 }
 
 static int ends_with(const char *s, const char *suffix) {

@@ -86,6 +86,8 @@ const char *ilsp_nav_path_to_uri(const char *canonical_path, Iron_Arena *arena);
  * need realpath normalization should invoke it separately. */
 const char *ilsp_nav_uri_to_path(const char *uri, Iron_Arena *arena);
 
+bool ilsp_nav_same_file(const char *filename, const char *document_uri, Iron_Arena *arena);
+
 /* Phase 10 D-08: stdlib path predicate. Promoted from
  * src/lsp/facade/edit/rename/apply.c so the visibility gate
  * (visibility.c) shares the same definition. Returns true when

@@ -175,7 +175,9 @@ void ilsp_handle_initialize(IronLsp_Server    *s,
         if (root_uri) {
             char *path = ilsp_workspace_path_from_uri(root_uri);
             if (path) {
-                s->workspace_root = path;   /* takes ownership */
+                s->workspace_root = ilsp_workspace_canonical_path(path);
+                free(path);
+                s->workspace_uri = strdup(root_uri);
                 if (!s->workspace_index) {
                     s->workspace_index =
                         ilsp_workspace_index_create(s->workspace_root);

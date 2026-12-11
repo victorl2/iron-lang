@@ -36,6 +36,11 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         LABELS "smoke;lsp_smoke"
         TIMEOUT 300)
 
+    add_test(NAME lsp_workspace_alias
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/workspace_alias.py
+            $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_workspace_alias PROPERTIES LABELS "smoke;lsp_smoke" TIMEOUT 120)
+
     # The ml module (#1100) in the editor without LibTorch: import
     # completion, diagnostics, member completion and hover.
     add_test(
