@@ -25,8 +25,8 @@ python tests/windows/callbacks/run.py build/ironc.exe
 On Linux, install Wine, x86_64-w64-mingw32-gcc, Python and the pinned Iron
 toolchain. Build the adapter using Windows SDK and CRT headers in an xwin
 splat directory. Set `IRON_RT_DIR` to the parent of the matching
-`windows-x86_64` bundle from the Windows build. A runtime built before
-`iron_thread_adopt` was added cannot link this adapter. Run in an initialized
+`windows-x86_64` bundle from the Windows build. The adapter checks the success result of
+`iron_thread_adopt` and needs the corresponding headers and runtime. Run in an initialized
 64-bit Wine prefix with a display. For a three-minute run in each mode use
 
 ```sh

@@ -293,6 +293,12 @@ jobs:
         if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
         run: python tests/windows/callbacks/run.py build/ironc.exe
 
+      - name: Check callback thread cleanup registration failures
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        run: |
+          cmake --build build --target test_thread_adopt_failure
+          ctest --test-dir build --output-on-failure -R '^test_thread_adopt_failure$'
+
       # Run independent checks even if a preceding test fails.
       - name: Run the language server smoke tests
         if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
