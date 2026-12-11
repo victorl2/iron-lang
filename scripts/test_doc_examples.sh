@@ -132,6 +132,11 @@ awk -v workdir="${WORK}/blocks" '
             } else if (match(trimmed, /^<!--[[:space:]]*doctest-test[[:space:]]*-->[[:space:]]*$/)) {
                 pending_mode = "test"; pending_arg = ""
             } else {
+                # A misspelt directive (`<!-- doctest-skip -->` without its
+                # reason) would otherwise be ignored and the block run.
+                if (match(trimmed, /^<!--[[:space:]]*doctest-/) &&
+                    !match(trimmed, /^<!--[[:space:]]*doctest-(imports|build-only):/))
+                    print "UNKNOWN_DIRECTIVE " NR ": " trimmed >> (workdir "/_error")
                 flush_directive()
             }
             next

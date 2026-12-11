@@ -2505,7 +2505,7 @@ claims none and `all` lifts any bound. When the function can use a
 capability outside the list, the call that adds it is an error (`E0384`),
 with the way from that call to the source of the capability:
 
-<!-- doctest-skip -->
+<!-- doctest-expect-error: E0384 -->
 ```iron
 import io
 
