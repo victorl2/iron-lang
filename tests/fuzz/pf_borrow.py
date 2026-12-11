@@ -903,14 +903,12 @@ FAILING = ('disagree', 'switch', 'elide', 'cfail', 'ironc_crash', 'timeout', 'mi
 # Choices that lead to a disagreement the checker does not follow by design
 # (docs/dev/BORROW-CHECK.md, "Not followed"); such a program is counted as
 # `known_gap` instead of failing:
-#   replace_gx  an interface variable replaced by a function that the
-#               closure its method runs calls (B3: a "may" fact)
 #   rc_closure  the only `shared` handle assigned in a closure: a captured
 #               handle loses the proof that it is the last one (B1, "pointers
 #               into `shared` objects whose last handle cannot be identified")
 #   rc_cond     the only `shared` handle assigned under a condition (B1: an
 #               uncertain holder at a join hides the release)
-KNOWN_GAPS = ('replace_gx', 'rc_closure', 'rc_cond')
+KNOWN_GAPS = ('rc_closure', 'rc_cond')
 
 
 def known_gap(tags):

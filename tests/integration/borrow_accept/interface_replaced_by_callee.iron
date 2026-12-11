@@ -1,0 +1,45 @@
+// Near misses of compile_fail/borrow/structural_global_interface_replaced_by_callee:
+// the closure calls functions that read the variable, that call one of its
+// methods, or that assign another global; the variable is replaced after
+// the method returns.
+interface Act {
+    func act(f: func())
+    func show()
+}
+
+object Small impl Act {
+    val n: Int
+    func act(f: func()) {
+        f()
+        println("small {self.n}")
+    }
+    func show() {
+        println("show {self.n}")
+    }
+}
+
+var active: Act = Small(7)
+var other: Act = Small(8)
+
+func look() {
+    active.show()
+}
+
+func replace_other() {
+    other = Small(3)
+}
+
+func replace_active() {
+    active = Small(2)
+}
+
+func main() {
+    active.act(func() {
+        look()
+        replace_other()
+    })
+    replace_active()
+    active.act(func() {
+        other.show()
+    })
+}

@@ -4292,8 +4292,14 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 own_global(c, root, true);
                 c->stores_global = true;
                 /* `g = v` writes the global and does not read it. */
-                if (a->target == root && a->op == IRON_TOK_ASSIGN)
+                if (a->target == root && a->op == IRON_TOK_ASSIGN) {
                     hmput(c->nonuse, root, NONUSE_WRITE);
+                    /* It replaces the whole value: an interface value whose
+                     * method is running, for one (B3). */
+                    const Iron_Symbol *sym = ((const Iron_Ident *)root)->resolved_sym;
+                    if (iron_borrow_summary_assign_global(c->own, sym->decl_node, c->root, c->keep))
+                        c->own_changed = true;
+                }
             }
             /* Replacing a list the caller can see is a structural change. */
             if (a->target && a->op == IRON_TOK_ASSIGN && is_growable_list(expr_type(a->target))) {

@@ -98,6 +98,10 @@ typedef struct Iron_BorrowGlobal {
     const char      *name;
     const Iron_Node *decl;
     const char      *in;
+    /* Written: the function, or something it calls, may assign the global
+     * as a whole (`g = v`), not only a field or an element of it. Inferred
+     * only: a declared summary and a stub leave it false. */
+    bool             assigned;
 } Iron_BorrowGlobal;
 
 typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE } Iron_TaskFactKind;
@@ -259,6 +263,12 @@ bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iro
  * added. True when it was not there. */
 bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
                                     bool write, const Iron_Node *toucher, Iron_Arena *arena);
+/* The function assigns the global as a whole (`g = v`): a write that is
+ * marked `assigned`. */
+bool iron_borrow_summary_assign_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
+                                       const Iron_Node *toucher, Iron_Arena *arena);
+/* A function `s` describes may assign the global `decl` as a whole. */
+bool iron_borrow_summary_assigns_global(const Iron_BorrowSummary *s, const Iron_Node *decl);
 
 /* dst comes to list the globals of src as well (a call: what the callee
  * touches, its caller does). True when dst changed. */

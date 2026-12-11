@@ -831,7 +831,7 @@ static void compute_elidable(Reach *x, Iron_BorrowFunc *funcs, const Iron_Borrow
         if (d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL)) {
             Iron_BorrowGlobal g = { d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->name
                                                                   : ((const Iron_VarDecl *)d)->name,
-                                    d, NULL };
+                                    d, NULL, false };
             arrput(dirty, g);
         }
     }
