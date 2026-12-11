@@ -1,0 +1,82 @@
+-- Found by the shape fuzzer: an optional in a fixed or bounded vector was
+-- never dropped or fixed up; a list of vectors of an interface
+-- declared later took the vectors' size before their struct; a list of
+-- lists of an optional generic came before the generic's struct; and a
+-- list of vectors as a type argument did not parse.
+var made = 0
+var dropped = 0
+
+object D {
+    val v: Int
+    val s: String
+    init(v: Int, s: String) {
+        self.v = v
+        self.s = s
+        made += 1
+    }
+    copy {
+        made += 1
+    }
+    drop {
+        dropped += 1
+    }
+}
+
+object Hd {
+    var f: [D?; 2]
+    var g: [D?; <=3]
+    init(f: [D?; 2], g: [D?; <=3]) {
+        self.f = f
+        self.g = g
+    }
+}
+
+object Holder {
+    var f: [[Shape; 2]]
+    init(f: [[Shape; 2]]) {
+        self.f = f.copy()
+    }
+}
+
+object Deep {
+    val f: [[Gb[Int]?]]
+}
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Sq impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+object Gb[T] {
+    val v: T
+}
+
+func vectors() {
+    val h = Hd([D(1, "a"), null], [D(2, "b"), null, D(4, "c")])
+    for i in range(2) {
+        val xs: [D?; <=3] = [D(i, "x")]
+        println("loop {xs.len()}")
+    }
+    var ys: [[D?; 2]] = [[D(6, "d"), null], [null, D(7, "e")]]
+    ys.push([D(8, "f"), D(9, "g")])
+    val c = h
+    println("vectors {h.f.len()} {h.g.len()} {c.g.len()} {ys.len()}")
+}
+
+func main() {
+    vectors()
+    println("live {made - dropped}")
+    val o = Holder([[Sq(2), Sq(3)]])
+    println("holder {o.f[0][1].area()}")
+    val d = Deep([[Gb[Int](5), null]])
+    println("deep {d.f[0].len()}")
+    var m = Map[String, [[[Int; <=3]; 2]]]()
+    m.put("k", [[[1, 2], [3]]])
+    println("map {m.len()}")
+}

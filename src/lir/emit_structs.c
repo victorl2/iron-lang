@@ -253,6 +253,15 @@ static void ir_topo_visit_type(IrTopoState *state, int idx, const Iron_Type *t) 
             in_list = true;
             continue;
         }
+        /* (a list of lists is declared with the holder like its element
+         * list: `[[Gb[Int]?]]` came before Iron_Gb__Int) */
+        if (t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded &&
+            t->array.elem && t->array.elem->kind == IRON_TYPE_ARRAY &&
+            t->array.elem->array.size < 0 && !t->array.elem->array.is_bounded) {
+            t = t->array.elem;
+            in_list = true;
+            continue;
+        }
         break;
     }
     if (!t) return;
@@ -1086,6 +1095,18 @@ void emit_ensure_bvec_list(EmitCtx *ctx, const Iron_Type *et2) {
     bool bv_copy = bvec_needs_glue(ctx, et2, true);
     if (bv_drop) emit_ensure_bvec_glue(ctx, et2, true);
     if (bv_copy) emit_ensure_bvec_glue(ctx, et2, false);
+    /* The functions take the vectors by size: with a vector of an
+     * interface whose union is not out yet, they follow the union. */
+    if (emit_type_waits_for_union(ctx, et2)) {
+        Iron_StrBuf saved = ctx->struct_bodies;
+        ctx->struct_bodies = iron_strbuf_create(512);
+        emit_list_impl_lifecycle(ctx, bvec_name, bv_drop, bv_copy);
+        Iron_StrBuf impl = ctx->struct_bodies;
+        ctx->struct_bodies = saved;
+        emit_text_after_unions_of(ctx, iron_strbuf_get(&impl), et2);
+        iron_strbuf_free(&impl);
+        return;
+    }
     emit_list_impl_lifecycle(ctx, bvec_name, bv_drop, bv_copy);
 }
 

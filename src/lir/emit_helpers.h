@@ -461,6 +461,10 @@ void emit_flush_pending_tables(EmitCtx *ctx, bool force);
 /* Emits the pending bodies whose unions are all out, counting `ready` (an
  * interface whose union struct was just written) as out; all with force. */
 void emit_flush_pending_bodies(EmitCtx *ctx, bool force, const char *ready);
+/* Whether t holds inline an interface whose union is not emitted yet; and
+ * `text` appended to the struct bodies once those unions are out. */
+bool emit_type_waits_for_union(EmitCtx *ctx, const Iron_Type *t);
+void emit_text_after_unions_of(EmitCtx *ctx, const char *text, const Iron_Type *t);
 /* Resolve the symbolic `__hash.<method>` callee names hir_to_lir emits for
  * Map/Set calls into `<typedef>_<method>` for the whole module. */
 void emit_resolve_hash_calls(EmitCtx *ctx);
