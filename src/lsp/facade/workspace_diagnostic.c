@@ -335,7 +335,7 @@ void ilsp_facade_workspace_diagnostic(struct IronLsp_Server    *server,
             (ILSP_WS_DIAG_BUDGET_MS - ILSP_WS_DIAG_SERIALIZE_MS));
 
         IronLsp_IndexEntry *entry = ilsp_workspace_index_lookup(wi, paths[i]);
-        if (!entry) continue;
+        if (!entry || !ilsp_workspace_folder_for(wi, entry->canonical_path)) continue;
 
         uint64_t content_hash = entry->content_hash;
         const char *canon     = entry->canonical_path

@@ -228,6 +228,7 @@ typedef struct {
     _Atomic bool           *cancel;
     int                     files_seen;     /* for T-03-04 cap */
     bool                    cap_hit;
+    bool                    skip_indexed;
 } WalkCtx;
 
 /* Insert or replace an entry from owned path and source buffers. Takes
@@ -326,6 +327,7 @@ static void walk_dir(WalkCtx *ctx, const char *dir_path) {
                 ctx->cap_hit = true;
                 break;
             }
+            if (ctx->skip_indexed && ilsp_workspace_index_lookup(ctx->wi, child)) continue;
             add_or_replace_entry(ctx->wi, child);
             ctx->files_seen++;
         }
@@ -671,7 +673,7 @@ bool ilsp_workspace_add_folder(IronLsp_WorkspaceIndex *wi, const char *path,
     read_folder_format(&folder);
     arrput(wi->folders, folder);
     if (seed) {
-        WalkCtx ctx = { .wi = wi };
+        WalkCtx ctx = { .wi = wi, .skip_indexed = true };
         walk_dir(&ctx, key);
     }
     return true;
