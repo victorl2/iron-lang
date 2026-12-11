@@ -1,0 +1,14 @@
+// A program training one layer with one optimizer, for check_budget.sh.
+import ml
+
+func main() {
+    match MlLinear.new(3, 1) {
+        MlResult.Ok(l) -> {
+            match MlOptimizer.adam(l.parameters(), MlAdamOptions.defaults()) {
+                MlResult.Ok(opt) -> println("{opt.step() == null}")
+                MlResult.Err(e) -> println(e.to_string())
+            }
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}

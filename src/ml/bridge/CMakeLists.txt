@@ -43,7 +43,7 @@ endif()
 # (iron_ml_ops_<n>.cpp, written by src/ml/gen/ml_ops.py in parts so that
 # they compile in parallel).
 file(GLOB _ops_sources "${CMAKE_CURRENT_SOURCE_DIR}/iron_ml_ops_*.cpp")
-add_library(iron_ml_bridge SHARED iron_ml_bridge.cpp iron_ml_frontend.cpp iron_ml_module.cpp iron_ml_layers.cpp ${_ops_sources})
+add_library(iron_ml_bridge SHARED iron_ml_bridge.cpp iron_ml_frontend.cpp iron_ml_module.cpp iron_ml_layers.cpp iron_ml_optim.cpp ${_ops_sources})
 target_include_directories(iron_ml_bridge PRIVATE "${IRON_ML_STDLIB_DIR}")
 target_link_libraries(iron_ml_bridge PRIVATE ${TORCH_LIBRARIES})
 # cpu, or cuNNN for a CUDA distribution (build_backend.sh passes the pin's

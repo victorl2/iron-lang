@@ -729,4 +729,139 @@ Iron_MlStatusResult Iron_mlnative_vector_to_parameters(int64_t vec, Iron_List_in
     return status_result(st, message);
 }
 
+/* ── ml_optim.iron ───────────────────────────────────────────────────── */
+
+#define AS_OPTIM(h) ((IronMlOptimizer *)(intptr_t)(h))
+#define AS_SCHED(h) ((IronMlScheduler *)(intptr_t)(h))
+
+/* A new reference to h, for a callback result the bridge takes over. */
+int64_t Iron_mlnative_tensor_retain(int64_t h) {
+    iron_ml_tensor_retain(AS_TENSOR(h));
+    return h;
+}
+
+Iron_MlHandleResult Iron_mlnative_optimizer_new(int64_t kind, Iron_List_int64_t params, Iron_List_double nums,
+                                                Iron_List_int64_t ints) {
+    char *message = NULL;
+    IronMlOptimizer *o = NULL;
+    IronMlStatus st = iron_ml_optimizer_new((int32_t)kind, (IronMlTensor *const *)params.items, params.count,
+                                            nums.items, nums.count, ints.items, ints.count, &o, &message);
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? HANDLE(o) : 0;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+void Iron_mlnative_optimizer_release(int64_t o) { iron_ml_optimizer_release(AS_OPTIM(o)); }
+
+Iron_MlStatusResult Iron_mlnative_optimizer_add_param_group(int64_t o, Iron_List_int64_t params, bool has_options,
+                                                            Iron_List_double nums, Iron_List_int64_t ints) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_optimizer_add_param_group(AS_OPTIM(o), (IronMlTensor *const *)params.items,
+                                                        params.count, has_options ? 1 : 0, nums.items,
+                                                        nums.count, ints.items, ints.count, &message);
+    return status_result(st, message);
+}
+
+int64_t Iron_mlnative_optimizer_group_count(int64_t o) { return iron_ml_optimizer_group_count(AS_OPTIM(o)); }
+
+Iron_MlFloatResult Iron_mlnative_optimizer_group_lr(int64_t o, int64_t group) {
+    char *message = NULL;
+    double v = 0;
+    IronMlStatus st = iron_ml_optimizer_group_lr(AS_OPTIM(o), group, &v, &message);
+    return float_result(st, v, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_optimizer_set_group_lr(int64_t o, int64_t group, double lr) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_optimizer_set_group_lr(AS_OPTIM(o), group, lr, &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_optimizer_group_params(int64_t o, int64_t group) {
+    char *message = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_optimizer_group_params(AS_OPTIM(o), group, &items, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, items, n, message);
+    iron_ml_handles_free(items);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_optimizer_zero_grad(int64_t o, bool set_to_none) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_optimizer_zero_grad(AS_OPTIM(o), set_to_none ? 1 : 0, &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_optimizer_step(int64_t o) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_optimizer_step(AS_OPTIM(o), &message);
+    return status_result(st, message);
+}
+
+/* The loss closure: an Iron `func() -> Int` returning a tensor handle the
+ * bridge takes over, or 0 when the closure failed (its error is kept on
+ * the Iron side). Called by the bridge on this thread during the step. */
+static IronMlTensor *loss_trampoline(void *ctx) {
+    Iron_Closure *c = (Iron_Closure *)ctx;
+    int64_t (*fn)(void *);
+    memcpy(&fn, &c->fn, sizeof fn);
+    return AS_TENSOR(fn(c->env));
+}
+
+Iron_MlFloatResult Iron_mlnative_optimizer_step_closure(int64_t o, Iron_Closure closure) {
+    char *message = NULL;
+    double loss = 0;
+    IronMlStatus st = iron_ml_optimizer_step_closure(AS_OPTIM(o), loss_trampoline, &closure, &loss, &message);
+    return float_result(st, loss, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_optimizer_save(int64_t o, int64_t a) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_optimizer_save(AS_OPTIM(o), AS_OUT_ARC(a), &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_optimizer_load(int64_t o, int64_t a) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_optimizer_load(AS_OPTIM(o), AS_IN_ARC(a), &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_step_lr_new(int64_t o, int64_t step_size, double gamma) {
+    char *message = NULL;
+    IronMlScheduler *s = NULL;
+    IronMlStatus st = iron_ml_step_lr_new(AS_OPTIM(o), step_size, gamma, &s, &message);
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? HANDLE(s) : 0;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_plateau_new(int64_t o, bool max_mode, double factor, int64_t patience,
+                                              double threshold, bool absolute_threshold, int64_t cooldown,
+                                              Iron_List_double min_lr, double eps) {
+    char *message = NULL;
+    IronMlScheduler *s = NULL;
+    IronMlStatus st = iron_ml_plateau_new(AS_OPTIM(o), max_mode ? 1 : 0, factor, patience, threshold,
+                                          absolute_threshold ? 1 : 0, cooldown, min_lr.items, min_lr.count,
+                                          eps, &s, &message);
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? HANDLE(s) : 0;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+void Iron_mlnative_scheduler_release(int64_t s) { iron_ml_scheduler_release(AS_SCHED(s)); }
+
+Iron_MlStatusResult Iron_mlnative_scheduler_step(int64_t s, bool has_metric, double metric) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_scheduler_step(AS_SCHED(s), has_metric ? 1 : 0, metric, &message);
+    return status_result(st, message);
+}
+
 #include "iron_ml_ops_glue.h"

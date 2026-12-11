@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 5
+#define IRON_ML_ABI_VERSION 6
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -493,6 +493,67 @@ IRON_ML_API IronMlStatus iron_ml_layer_new(int32_t kind, const int64_t *ints, in
                                            char **message);
 IRON_ML_API IronMlStatus iron_ml_layer_forward(IronMlModule *m, IronMlTensor *const *inputs, int64_t n,
                                                IronMlTensor ***out, int64_t *count, char **message);
+
+/* ── Optimizers (stdlib/ml_optim.iron) ───────────────────────────────────────
+ * upstream's torch::optim classes. The options are packed as numbers and
+ * integers in the order stdlib/ml_optim.iron writes them. */
+typedef struct IronMlOptimizer IronMlOptimizer;
+typedef struct IronMlScheduler IronMlScheduler;
+
+enum {
+    IRON_ML_OPTIM_SGD = 0,
+    IRON_ML_OPTIM_ADAM = 1,
+    IRON_ML_OPTIM_ADAMW = 2,
+    IRON_ML_OPTIM_ADAGRAD = 3,
+    IRON_ML_OPTIM_RMSPROP = 4,
+    IRON_ML_OPTIM_LBFGS = 5
+};
+
+/* A loss closure: evaluates the loss and returns a tensor handle the
+ * bridge takes over (and releases), or NULL when it failed; its error is
+ * the caller's to report, and the step returns IRON_ML_ERR_BACKEND with no
+ * message. The
+ * bridge calls it on the thread that called the step, during the step. */
+typedef IronMlTensor *(*IronMlLossClosure)(void *ctx);
+
+IRON_ML_API IronMlStatus iron_ml_optimizer_new(int32_t kind, IronMlTensor *const *params, int64_t n,
+                                               const double *nums, int64_t n_nums,
+                                               const int64_t *ints, int64_t n_ints,
+                                               IronMlOptimizer **out, char **message);
+IRON_ML_API void iron_ml_optimizer_release(IronMlOptimizer *o);
+IRON_ML_API IronMlStatus iron_ml_optimizer_add_param_group(IronMlOptimizer *o,
+                                                           IronMlTensor *const *params, int64_t n,
+                                                           int32_t has_options, const double *nums,
+                                                           int64_t n_nums, const int64_t *ints,
+                                                           int64_t n_ints, char **message);
+IRON_ML_API int64_t iron_ml_optimizer_group_count(IronMlOptimizer *o);
+IRON_ML_API IronMlStatus iron_ml_optimizer_group_lr(IronMlOptimizer *o, int64_t g, double *out,
+                                                    char **message);
+IRON_ML_API IronMlStatus iron_ml_optimizer_set_group_lr(IronMlOptimizer *o, int64_t g, double lr,
+                                                        char **message);
+IRON_ML_API IronMlStatus iron_ml_optimizer_group_params(IronMlOptimizer *o, int64_t g,
+                                                        IronMlTensor ***out, int64_t *count,
+                                                        char **message);
+IRON_ML_API IronMlStatus iron_ml_optimizer_zero_grad(IronMlOptimizer *o, int32_t set_to_none,
+                                                     char **message);
+IRON_ML_API IronMlStatus iron_ml_optimizer_step(IronMlOptimizer *o, char **message);
+IRON_ML_API IronMlStatus iron_ml_optimizer_step_closure(IronMlOptimizer *o, IronMlLossClosure fn,
+                                                        void *ctx, double *loss, char **message);
+IRON_ML_API IronMlStatus iron_ml_optimizer_save(IronMlOptimizer *o, IronMlOutputArchive *a,
+                                                char **message);
+IRON_ML_API IronMlStatus iron_ml_optimizer_load(IronMlOptimizer *o, IronMlInputArchive *a,
+                                                char **message);
+
+IRON_ML_API IronMlStatus iron_ml_step_lr_new(IronMlOptimizer *o, int64_t step_size, double gamma,
+                                             IronMlScheduler **out, char **message);
+IRON_ML_API IronMlStatus iron_ml_plateau_new(IronMlOptimizer *o, int32_t max_mode, double factor,
+                                             int64_t patience, double threshold,
+                                             int32_t abs_threshold, int64_t cooldown,
+                                             const double *min_lr, int64_t n_min_lr, double eps,
+                                             IronMlScheduler **out, char **message);
+IRON_ML_API void iron_ml_scheduler_release(IronMlScheduler *s);
+IRON_ML_API IronMlStatus iron_ml_scheduler_step(IronMlScheduler *s, int32_t has_metric,
+                                                double metric, char **message);
 
 #include "iron_ml_ops_abi.h"
 
