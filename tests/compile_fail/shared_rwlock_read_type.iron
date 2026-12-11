@@ -1,0 +1,11 @@
+// #1400: read() through a shared RWLock gives a guard of the element.
+object Job {
+    val seq: Int
+}
+
+func main() {
+    val l = shared RWLock(Job(7))
+    val r = l.read()
+    val n: Int = r.get()
+    println("{n}")
+}
