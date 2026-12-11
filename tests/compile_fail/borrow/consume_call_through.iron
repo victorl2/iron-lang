@@ -1,0 +1,24 @@
+// The take is two calls down: each function's summary names the place in
+// terms of its own parameters, and the caller in terms of its list.
+func start(n: Int) -> Task[Int] {
+    val h = spawn("worker") { return n }
+    return h.take()
+}
+func get(jobs: [Task[Int]], index: Int) -> Task[Int] {
+    return jobs[index].take()
+}
+func second(jobs: [Task[Int]]) -> Task[Int] {
+    println("taking the second")
+    return get(jobs, 1)
+}
+func wrapped(jobs: [Task[Int]]) -> Task[Int] {
+    return second(jobs)
+}
+//iron:borrow
+func main() {
+    val jobs = [start(2), start(3)]
+    val t = wrapped(jobs)
+    val b = await jobs[1]
+    val a = await t
+    println("{a} {b}")
+}

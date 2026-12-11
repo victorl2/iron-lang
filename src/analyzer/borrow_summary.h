@@ -111,6 +111,19 @@ typedef struct {
     Iron_Span at;
 } Iron_TaskFact;
 
+/* A task handle the function ends, on every way out, in a place the
+ * caller passed: `place`
+ * is the expression in the function's body (`jobs[i]`, `h.job`), rooted at
+ * the parameter of `slot`. Its index is a literal, or the value parameter
+ * of `index_slot`. */
+#define IRON_BORROW_TAKE_MAX 8
+typedef struct Iron_BorrowTake {
+    const Iron_Node *place;
+    int              slot;
+    int              index_slot;   /* -1: no index, or a literal */
+    bool             awaited;      /* by `await`; else moved out by `take()` */
+} Iron_BorrowTake;
+
 typedef struct Iron_BorrowSummary {
     Iron_TaskFact *task_facts;
     int task_fact_count;
@@ -164,10 +177,14 @@ typedef struct Iron_BorrowSummary {
     /* Body-proven operations on pointer lists. The reader visits every
      * element, the writer appends its second argument to its first. */
     bool                     reads_elements, appends_element, returns_pointer_arg;
-    /* Body-backed proof for return list[index].take(). One-based argument
-     * slots, with the literal used when there is no index argument. */
-    int                      take_list, take_index;
-    const Iron_Node         *take_literal;
+    /* The task handles the body ends in what its parameters hold, by
+     * `await` or `take()`, itself or through what it calls
+     * (borrow_takes.c). Body-proven; not in the text of a summary. */
+    Iron_BorrowTake          takes[IRON_BORROW_TAKE_MAX];
+    int                      take_count;
+    /* Bit per slot: the body uses the parameter only in those takes, so a
+     * call changes nothing else under the argument. */
+    uint64_t                 takes_only;
     /* The method forwards its arguments in order to its entry value of
      * this function field. Not joined across interface implementations. */
     const char              *calls_field;
@@ -350,7 +367,21 @@ void iron_borrow_resource_exit(const Iron_Node *decl, Iron_BorrowSummary *s,
 
 bool iron_borrow_integer_function(const Iron_Node *decl, const Iron_BorrowSummaries *table);
 void iron_borrow_list_operations(const Iron_Node *decl, Iron_BorrowSummary *s, const Iron_BorrowSummaries *table);
-void iron_borrow_returned_task(const Iron_Node *decl, Iron_BorrowSummary *s);
+/* Fills `takes` and `takes_only` of `s` from the body of `decl`, reading
+ * the takes of the functions it calls: callees first. */
+void iron_borrow_takes_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
+                             const Iron_BorrowSummaries *table, Iron_Arena *arena,
+                             const _Atomic bool *cancel);
+/* The argument of `call` in the callee's `slot` (the receiver for the
+ * receiver's slot), without an implicit address; NULL when the call does
+ * not line up with the summary. */
+const Iron_Node *iron_borrow_take_arg(const Iron_BorrowSummary *s, int slot,
+                                      const Iron_Node *call);
+/* `place` of a take with its root replaced by `root` and, when `index` is
+ * not NULL, its index by `index`: the place as the caller names it. */
+const Iron_Node *iron_borrow_take_place(const Iron_Node *place, const Iron_Node *root,
+                                        const Iron_Node *index, Iron_Span span,
+                                        Iron_Arena *arena);
 
 /* Fills `calls` and `then_uses` of the function-typed parameters of `decl`
  * (a function or a method with a body) in its summary `s`. */

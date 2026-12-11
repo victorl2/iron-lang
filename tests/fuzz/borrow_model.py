@@ -623,6 +623,10 @@ class Summary:
         self.written_globals = []
         self.detaches = False
         self.task_fields = set()
+        # not in the text: the elements of a list parameter whose task
+        # handle the function ends on every way out, as (parameter, index),
+        # the index an integer literal or a value parameter (6.9.3)
+        self.takes = []
 
     def param(self, name):
         for p in self.params:
@@ -714,19 +718,22 @@ class State:
         self.awaited_elems = frozenset()
         self.running = frozenset()
         self.lost = frozenset()
+        # the one must-set, joined by intersection: the elements of a list
+        # parameter ended on every path to here, (parameter, index)
+        self.taken = frozenset()
         self.dead = False
 
     def copy(self):
         s = State()
         for f in self.FIELDS:
             setattr(s, f, dict(getattr(self, f)))
-        for f in self.SETS + ('dead',):
+        for f in self.SETS + ('taken', 'dead'):
             setattr(s, f, getattr(self, f))
         return s
 
     def key(self):
         return tuple(tuple(sorted(getattr(self, f).items(), key=repr)) for f in self.FIELDS) + \
-            tuple(getattr(self, f) for f in self.SETS) + (self.dead,)
+            tuple(getattr(self, f) for f in self.SETS) + (self.taken, self.dead)
 
     @staticmethod
     def join(a, b):
@@ -747,6 +754,7 @@ class State:
                 s.saves[k] = (ar, objs)
         for f in State.SETS:
             setattr(s, f, getattr(a, f) | getattr(b, f))
+        s.taken = a.taken & b.taken
         # a handle that holds different objects on two paths: the object's
         # last holder is uncertain, and it is no longer followed (6.9.12)
         uncertain = set()
@@ -881,6 +889,10 @@ class Analysis:
         self.uid = 0
         self.task_body = 0
         self.moved_tasks = False
+        # list parameters whose value goes somewhere the model does not
+        # follow: no element of them is listed as taken
+        self.take_opaque = set()
+        self.take_quiet = set()  # mentions that neither refill nor hand on
         self.task_home = {}      # task handle -> the body its spawn is written in
         self.held_at_return = set()
         owner = getattr(node, 'owner', None)
@@ -1083,6 +1095,11 @@ class Analysis:
                 # a task handle used other than by `await`: it may be passed
                 # on or kept, and the task outlive the call (6.9.9)
                 self.moved_tasks = True
+            if b.param and b.kind == 'tasks':
+                # the list may get a new task at an index taken before
+                st.taken = frozenset(t for t in st.taken if t[0] != b.name)
+                if id(e) not in self.take_quiet:
+                    self.take_opaque.add(b.name)
             self.use(st, b, line, deref=deref)
             return st.loans.get(b.uid, frozenset())
         if k in ('int', 'bool', 'null'):
@@ -1246,8 +1263,12 @@ class Analysis:
         if base.startswith('['):
             # a list
             if m == 'len':
-                # a use of the list, whatever storage it borrows from
+                # a use of the list, whatever storage it borrows from; it
+                # puts no task back in an element
+                taken = st.taken
+                self.take_quiet.add(id(recv))
                 self.ev(recv, st, scope)
+                st.taken = taken
                 return frozenset(), False
             if m == 'view':
                 self.ev(recv, st, scope, deref=False)
@@ -1290,7 +1311,11 @@ class Analysis:
         if base.startswith('Task'):
             if m == 'take':
                 self.consume_task(recv, st, scope, line)
-                self.moved_tasks = True
+                # a handle taken out of a list the function was given is
+                # of a task its caller started
+                rb_ = self.bind_of(recv, scope) if recv.kind == 'name' else None
+                if rb_ is not None and (rb_.param or rb_.uid in self.task_home):
+                    self.moved_tasks = True
                 return frozenset(), False
             raise Outside(f'task method {m}')
         if base.startswith('Box'):
@@ -1311,6 +1336,24 @@ class Analysis:
         if len(exprs) != len(S.params):
             raise Outside('argument count')
         direct = direct_store(fn)
+        # the elements the callee ends in a list it is given (6.9.3): the
+        # argument is a list named once in the call
+        takes = []
+        for pn, ix in S.takes:
+            e = exprs[S.index(pn)]
+            if e is None or e.kind != 'name':
+                continue
+            b = self.bind_of(e, scope)
+            if b is None or b.kind != 'tasks':
+                continue
+            if sum(1 for x in exprs if x is not None and e.name in names_in(x)) != 1:
+                continue
+            ie = exprs[S.index(ix)] if S.index(ix) >= 0 else None
+            if S.index(ix) >= 0 and ie is None:
+                continue
+            self.take_quiet.add(id(e))
+            takes.append((b, expr_text(ie) if ie is not None else ix,
+                          self.take_index(ie, scope) if ie is not None else ix))
         infos = []
         for p, e, pt, mut in zip(S.params, exprs, ptypes, muts):
             if e is None:
@@ -1326,6 +1369,14 @@ class Analysis:
             else:
                 c = self.carry(e, pt, st, scope, line, by_ref=mut)
             infos.append((c, self.place_of(e, scope), self.root_bind(e, scope), lams))
+        for b, text, own in takes:
+            # the call is an `await` or a `take()` of the caller's element
+            key = (b.uid, text)
+            if key in st.awaited_elems:
+                self.violate(line, B2, f'`{b.name}[{text}]` was already awaited')
+            st.awaited_elems = st.awaited_elems | {key}
+            if b.param and own is not None:
+                st.taken = st.taken | {(b.name, own)}
         names = [p.name for p in S.params]
         # what the callee does with the function arguments it calls
         for i, p in enumerate(S.params):
@@ -1566,7 +1617,22 @@ class Analysis:
             if not any(o in hs for k, hs in st.holds.items() if k != b.uid):
                 st.ended = st.ended | {o}
 
+    def take_index(self, e, scope):
+        """The index of an element a summary can name: an integer literal
+        or a value parameter of the function, else None."""
+        if e.kind == 'int':
+            return expr_text(e)
+        if e.kind == 'name':
+            b = self.bind_of(e, scope)
+            if b is not None and b.param and b.kind == 'scalar' and not b.mut:
+                return b.name
+        return None
+
     def consume_task(self, e, st, scope, line):
+        if e.kind == 'call':
+            # the handle a call returns: nothing of this function ends
+            self.ev(e, st, scope)
+            return
         if e.kind == 'name':
             b = self.bind_of(e, scope)
             if b is None:
@@ -1587,6 +1653,9 @@ class Analysis:
             if key in st.awaited_elems:
                 self.violate(line, B2, f'`{expr_text(e)}` was already awaited')
             st.awaited_elems = st.awaited_elems | {key}
+            own = self.take_index(e.index, scope)
+            if b.param and b.kind == 'tasks' and own is not None:
+                st.taken = st.taken | {(b.name, own)}
             return
         raise Outside('await of an expression')
 
@@ -1965,6 +2034,13 @@ class Analysis:
             if any(o[0] in ('local', 'elem') for o in st.loans.get(b.uid, ())):
                 self.violate(self.node.line, B1, f'the `var` parameter `{b.name}` still '
                              'borrows from a local when the function returns')
+        # the elements ended on every way out, in a list parameter that
+        # is used for nothing else afterwards and that no closure mentions
+        outs = [r for r in rets + [st] if not r.dead]
+        if outs:
+            taken = frozenset.intersection(*[r.taken for r in outs])
+            self.summary.takes = sorted(t for t in taken if t[0] not in self.take_opaque
+                                        and t[0] not in self.lambda_names)
         # `detaches`: a task may still be running at some way out (6.9.9)
         if self.moved_tasks or any(not r.dead and (r.running or r.lost) for r in rets + [st]):
             self.summary.detaches = True

@@ -1,0 +1,17 @@
+// The call that takes the handle is written inside the text of another
+// call: `println` gets the task's result, not the list, so the element
+// stays ended across it and across the calls that follow.
+func start(n: Int) -> Task[Int] {
+    val h = spawn("worker") { return n }
+    return h.take()
+}
+func get(jobs: [Task[Int]], index: Int) -> Task[Int] {
+    return jobs[index].take()
+}
+//iron:borrow
+func main() {
+    val jobs = [start(2), start(3)]
+    println("{await get(jobs, 1)}")
+    println("between")
+    println("{await jobs[1]}")
+}

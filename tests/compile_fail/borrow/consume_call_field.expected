@@ -1,0 +1,1 @@
+error[E0375]: `h.job` is used after it was moved

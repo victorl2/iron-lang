@@ -31,8 +31,9 @@ static const Iron_BorrowRuleEligibility k_rules[IRON_BORROW_RULE_COUNT] = {
       "shared object kept in a list; a drop value in a generic container; a guard kept in a "
       "field" },
     { "B2", "a consumed binding is dead", false,
-      "open gaps (#1110): a task handle returned by a call or indexed by a general function; a "
-      "lambda kept by a function value or by a function without a body" },
+      "open gaps (#1110): a task handle a callee ends on some paths only or at a computed "
+      "index, or indexed by a general function; a lambda kept by a function value or by a "
+      "function without a body" },
     { "B3", "no structural change while borrowed", false,
       "open gaps (#1110): an interface variable replaced during one of its methods; a list "
       "reached through a mutable pointer field, an opaque constructor or a function value" },

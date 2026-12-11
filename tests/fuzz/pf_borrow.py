@@ -21,7 +21,8 @@ it needs. The families:
            meanwhile through a closure, a named function, a `var` parameter
            or a method (clear, pop, remove, growth, reassignment)
   consume  heap values freed and used, freed twice, freed by a closure or
-           `defer`; task handles awaited twice (in a list, by index);
+           `defer`; task handles awaited twice (in a list, by index, by
+           a helper that is given the list);
            `Box` used inside `//iron:noborrow` functions
   pinned   a method running on an arena receiver while a callback resets
            the arena; an interface variable replaced while one of its
@@ -549,7 +550,7 @@ class BorrowGen:
     def consume(self):
         self.family = 'consume'
         b = Body()
-        kind = self.pick('free', 'free', 'double', 'tasks', 'task', 'box', 'box')
+        kind = self.pick('free', 'free', 'double', 'tasks', 'tasks_call', 'task', 'box', 'box')
         self.tag(kind)
         if kind == 'free':
             b.line(f'val c = heap Cell({self.rng.randrange(1, 99)})')
@@ -600,6 +601,58 @@ class BorrowGen:
             b.line('println("{await ts[k]}")')
             b.close()
             b.close()
+        elif kind == 'tasks_call':
+            # a helper ends the handle of an element of the list it is given
+            # (6.9.3): the element is then awaited here, or another one is
+            b.line('var ts: [Task[Int]] = []')
+            b.open('for i in range(3)')
+            b.line('val t = spawn("t") {\n    return i\n}')
+            b.line('ts.push(t.take())')
+            b.close()
+            i, j = self.rng.randrange(3), self.rng.randrange(3)
+            how = self.pick('tget', 'tlog', 'tfin', 'twrap', 'tlit', 'teither')
+            self.tag(how)
+            lst = 'ts: [Task[Int]]'
+            get = f'func tget({lst}, i: Int) -> Task[Int] {{\n    return ts[i].take()\n}}'
+            if how == 'tget':
+                self.tops.append(get)
+            elif how == 'tlog':
+                self.tops.append(f'func tlog({lst}, i: Int) -> Task[Int] {{\n    println("take")\n'
+                                 '    val t = ts[i].take()\n    println("{ts.len()}")\n'
+                                 '    return t.take()\n}')
+            elif how == 'tfin':
+                self.tops.append(f'func tfin({lst}, i: Int) -> Task[Int] {{\n'
+                                 '    val v = await ts[i]\n    println("{v}")\n'
+                                 '    val t = spawn("u") {\n        return 5\n    }\n'
+                                 '    return t.take()\n}')
+            elif how == 'twrap':
+                self.tops.append(get)
+                self.tops.append(f'func twrap({lst}, i: Int) -> Task[Int] {{\n    println("wrap")\n'
+                                 '    return tget(ts, i)\n}')
+            elif how == 'tlit':
+                i = 1
+                self.tops.append(f'func tlit({lst}, i: Int) -> Task[Int] {{\n    println("{{i}}")\n'
+                                 '    return ts[1].take()\n}')
+            else:
+                # ended on one path only: not followed (KNOWN_GAPS)
+                self.tag('task_call_cond')
+                i = 0
+                self.tops.append(f'func teither({lst}, i: Int) -> Task[Int] {{\n'
+                                 f'    if cond({self.k()}) {{\n        return ts[i].take()\n    }}\n'
+                                 '    return ts[2].take()\n}')
+            # the helper with a literal index ends `ts[1]`, as written
+            arg = 'lit' if how == 'tlit' else self.pick('lit', 'local')
+            if arg == 'local':
+                b.line(f'val i = {i}')
+            b.line(f'println("{{await {how}(ts, {"i" if arg == "local" else i})}}")')
+            if self.chance(0.5):
+                b.line('println("between")')
+            # the same element is the same index written the same way
+            if arg == 'local':
+                b.line('println("{await ts[i]}")' if self.chance(0.5) else
+                       f'println("{{await ts[{(i + 1) % 3}]}}")')
+            else:
+                b.line(f'println("{{await ts[{j}]}}")')
         elif kind == 'box':
             free = self.chance(0.5)
             self.safe = True
@@ -908,7 +961,10 @@ FAILING = ('disagree', 'switch', 'elide', 'cfail', 'ironc_crash', 'timeout', 'mi
 #               into `shared` objects whose last handle cannot be identified")
 #   rc_cond     the only `shared` handle assigned under a condition (B1: an
 #               uncertain holder at a join hides the release)
-KNOWN_GAPS = ('rc_closure', 'rc_cond')
+#   task_call_cond  a helper that takes a task handle out of the list it is
+#               given on one of its paths only (B2: a summary lists what a
+#               function ends on every way out)
+KNOWN_GAPS = ('rc_closure', 'rc_cond', 'task_call_cond')
 
 
 def known_gap(tags):

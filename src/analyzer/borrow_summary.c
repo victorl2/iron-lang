@@ -816,9 +816,9 @@ static const Iron_BorrowSummary *contract_view(Iron_BorrowSummary *c, const Iron
     c->reads_elements = own->reads_elements;
     c->appends_element = own->appends_element;
     c->returns_pointer_arg = own->returns_pointer_arg;
-    c->take_list = own->take_list;
-    c->take_index = own->take_index;
-    c->take_literal = own->take_literal;
+    memcpy(c->takes, own->takes, sizeof(c->takes));
+    c->take_count = own->take_count;
+    c->takes_only = own->takes_only;
     c->incomplete = own->incomplete;
     return c;
 }

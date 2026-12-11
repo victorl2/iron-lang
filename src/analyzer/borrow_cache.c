@@ -821,6 +821,29 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
     return h;
 }
 
+/* A take: its place as a path of fields and one index, which is a literal
+ * or a slot. */
+static uint64_t take_sig(uint64_t h, const Iron_BorrowTake *t) {
+    h = mix(h, (uint64_t)t->slot);
+    h = mix(h, (uint64_t)(t->index_slot + 1));
+    h = mix(h, t->awaited ? 1u : 0u);
+    for (const Iron_Node *e = t->place; e;) {
+        if (e->kind == IRON_NODE_FIELD_ACCESS) {
+            h = mix_str(h, ((const Iron_FieldAccess *)e)->field);
+            e = ((const Iron_FieldAccess *)e)->object;
+        } else if (e->kind == IRON_NODE_INDEX) {
+            const Iron_Node *index = ((const Iron_IndexExpr *)e)->index;
+            h = mix(h, 0x5b5d);
+            if (t->index_slot < 0 && index && index->kind == IRON_NODE_INT_LIT)
+                h = mix_str(h, ((const Iron_IntLit *)index)->value);
+            e = ((const Iron_IndexExpr *)e)->object;
+        } else {
+            break;
+        }
+    }
+    return h;
+}
+
 /* Everything a rule reads from a summary but the positions of its causes,
  * which only appear in the text of a diagnostic (iron_borrow_key_layout). */
 static uint64_t summary_sig(const Iron_BorrowSummary *s) {
@@ -835,9 +858,9 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->returns_pointer_arg ? 2048u : 0u));
     /* The label is in the text of the report. */
     h = mix_str(h, s->calls_field);
-    h = mix(h, (uint64_t)s->take_list);
-    h = mix(h, (uint64_t)s->take_index);
-    if (s->take_literal) h = mix_str(h, ((const Iron_IntLit *)s->take_literal)->value);
+    h = mix(h, (uint64_t)s->take_count);
+    h = mix(h, s->takes_only);
+    for (int i = 0; i < s->take_count; i++) h = take_sig(h, &s->takes[i]);
     if (s->main_thread) h = mix_str(h, s->main_thread);
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];

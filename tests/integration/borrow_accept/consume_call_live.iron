@@ -1,0 +1,111 @@
+// Near misses of compile_fail/borrow/consume_call_*: calls that leave the
+// caller's task handle usable, or end another one than the caller uses next.
+object Holder {
+    var job: Task[Int]
+    init(n: Int) { self.job = start(n) }
+}
+func start(n: Int) -> Task[Int] {
+    val h = spawn("worker") { return n }
+    return h.take()
+}
+func get(jobs: [Task[Int]], index: Int) -> Task[Int] {
+    return jobs[index].take()
+}
+// Awaits the element and puts a new task in its place.
+func cycle(var jobs: [Task[Int]], index: Int) -> Int {
+    val v = await jobs[index]
+    jobs[index] = start(9)
+    return v
+}
+// Takes one of two elements: the caller knows which.
+func either(jobs: [Task[Int]], first: Bool) -> Task[Int] {
+    if first {
+        return jobs[0].take()
+    }
+    return jobs[1].take()
+}
+// Awaits the field and gives it a new task.
+func renew(var h: Holder) -> Int {
+    val v = await h.job
+    h.job = start(v + 1)
+    return v
+}
+func count(jobs: [Task[Int]]) -> Int {
+    return jobs.len()
+}
+func counted(jobs: [Task[Int]], index: Int) -> Task[Int] {
+    println("{jobs.len()} {count(jobs)}")
+    return jobs[index].take()
+}
+var pending: [Task[Int]] = []
+// Takes from the list it is given, and fills the global by its name.
+func take_and_fill(jobs: [Task[Int]]) -> Task[Int] {
+    val t = jobs[0].take()
+    pending[0] = start(8)
+    return t.take()
+}
+func global_refilled() {
+    pending.push(start(1))
+    val a = await take_and_fill(pending)
+    val b = await pending[0]
+    println("{a} {b}")
+}
+func refilled() {
+    var jobs = [start(2), start(3)]
+    val a = cycle(jobs, 0)
+    val b = await jobs[0]
+    println("{a} {b}")
+}
+func other_element() {
+    val jobs = [start(2), start(3), start(4)]
+    val a = await either(jobs, true)
+    val b = await jobs[1]
+    val c = await get(jobs, 2)
+    println("{a} {b} {c}")
+}
+func assigned_after() {
+    var jobs = [start(2), start(3)]
+    val a = await get(jobs, 0)
+    jobs[0] = start(5)
+    val b = await jobs[0]
+    println("{a} {b}")
+}
+func index_moves() {
+    val jobs = [start(2), start(3)]
+    var i = 0
+    val a = await get(jobs, i)
+    i = 1
+    val b = await jobs[i]
+    println("{a} {b}")
+}
+func field_renewed() {
+    var h = Holder(6)
+    val a = renew(h)
+    val b = await h.job
+    println("{a} {b}")
+}
+func each_once() {
+    val jobs = [start(2), start(3)]
+    var total = 0
+    for i in range(2) {
+        total += await counted(jobs, i)
+    }
+    println("{total}")
+}
+// The call inside the text awaits the element and gives it a new task.
+func inside_text() {
+    var jobs = [start(2), start(3)]
+    println("{cycle(jobs, 1)} of {jobs.len()}")
+    val b = await jobs[1]
+    println("{b}")
+}
+func main() {
+    inside_text()
+    global_refilled()
+    refilled()
+    other_element()
+    assigned_after()
+    index_moves()
+    field_renewed()
+    each_once()
+}

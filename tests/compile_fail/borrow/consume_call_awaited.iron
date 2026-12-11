@@ -1,0 +1,22 @@
+// A function that awaits an element of the list it is given ends the
+// caller's element, whatever it returns and whatever else it is passed.
+func start(n: Int) -> Task[Int] {
+    val h = spawn("worker") { return n }
+    return h.take()
+}
+func finish(jobs: [Task[Int]], index: Int, label: String) -> Int {
+    println("{label}: {jobs.len()} jobs")
+    val v = await jobs[index]
+    return v + 1
+}
+func note(s: String) {
+    println(s)
+}
+//iron:borrow
+func main() {
+    val jobs = [start(2), start(3)]
+    val a = finish(jobs, 0, "first")
+    note("between")
+    val b = await jobs[0]
+    println("{a} {b}")
+}
