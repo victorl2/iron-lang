@@ -114,9 +114,9 @@ static void test_declaration_matches_definition(void) {
 static void test_type_definition_object(void) {
     const char *src =
         "object Foo { val x: Int }\n"
-        "func main() { val y: Foo = Foo { x: 1 } }\n";
+        "func main() { val y: Foo = Foo(1) }\n";
     fx_t f;
-    fx_init(&f, "/tmp/t_td_obj.iron", src);
+    fx_init(&f, "file:///tmp/t_td_obj.iron", src);
 
     /* Cursor on "y" in line 1 at "val y". "func main() { " is 14 chars,
      * "val " is 4, so "y" is at col 18. */
@@ -127,16 +127,11 @@ static void test_type_definition_object(void) {
     ilsp_facade_nav_type_definition(&f.server, f.doc, pos, NULL, &arena,
                                       &links, &n);
 
-    /* Accept either: found the object decl span at line 0, OR empty
-     * (when the analyzer didn't produce a resolved_sym for the val
-     * binding). The key invariant is that we never crash and never
-     * return garbage. */
-    if (n == 1) {
-        TEST_ASSERT_NOT_NULL(links);
-        TEST_ASSERT_NOT_NULL(links[0].target_uri);
-    } else {
-        TEST_ASSERT_EQUAL_size_t(0, n);
-    }
+    TEST_ASSERT_EQUAL_size_t(1, n);
+    TEST_ASSERT_EQUAL_STRING(f.doc->uri, links[0].target_uri);
+    TEST_ASSERT_EQUAL_UINT32(0, links[0].target_selection_range.start.line);
+    TEST_ASSERT_EQUAL_UINT32(7, links[0].target_selection_range.start.character);
+    TEST_ASSERT_EQUAL_UINT32(10, links[0].target_selection_range.end.character);
 
     iron_arena_free(&arena);
     fx_destroy(&f);

@@ -77,20 +77,19 @@ static Iron_Node *type_decl_node(const Iron_Type *t) {
     return NULL;
 }
 
-static const Iron_Symbol *ident_sym_at_cursor(
-    IronLsp_Document         *doc,
-    const Iron_Program       *program,
-    IronLsp_Position          pos,
-    IronLsp_PositionEncoding  enc,
-    Iron_Node               **out_ident) {
-    if (out_ident) *out_ident = NULL;
-    Iron_Node *n = ilsp_nav_node_at(doc, program, pos, enc);
-    if (!n) return NULL;
-    if (out_ident) *out_ident = n;
-    if (n->kind == IRON_NODE_IDENT) {
-        return ((const Iron_Ident *)n)->resolved_sym;
+static const Iron_Type *binding_type(const Iron_Node *node) {
+    if (!node) return NULL;
+    switch ((int)node->kind) {
+        case IRON_NODE_IDENT: {
+            const Iron_Ident *id = (const Iron_Ident *)node;
+            if (id->resolved_type) return id->resolved_type;
+            return id->resolved_sym ? id->resolved_sym->type : NULL;
+        }
+        case IRON_NODE_VAL_DECL: return ((const Iron_ValDecl *)node)->declared_type;
+        case IRON_NODE_VAR_DECL: return ((const Iron_VarDecl *)node)->declared_type;
+        case IRON_NODE_PARAM:    return ((const Iron_Param *)node)->resolved_type;
+        default:                 return NULL;
     }
-    return NULL;
 }
 
 void ilsp_facade_nav_type_definition(IronLsp_Server        *server,
@@ -116,29 +115,13 @@ void ilsp_facade_nav_type_definition(IronLsp_Server        *server,
     if (!program) goto done;
     if (cancel && atomic_load(cancel)) goto done;
 
-    Iron_Node *ident = NULL;
-    const Iron_Symbol *sym = ident_sym_at_cursor(doc, program, pos, enc, &ident);
-    if (!sym || !ident) goto done;
+    Iron_Node *ident = ilsp_nav_node_at(doc, program, pos, enc);
+    Iron_Node *tdecl = type_decl_node(binding_type(ident));
+    if (!tdecl) goto done;
 
-    Iron_Node *tdecl = type_decl_node(sym->type);
-    if (!tdecl) goto done;   /* primitive / func / tuple / generic */
-
-    /* NEW Phase 10 VIS-03: gate type-definition target on cross-module
-     * visibility. tdecl is the type's declaration node. Stdlib carve-out
-     * (D-08) flows through ilsp_vis_can_see automatically. Note: ObjectDecl
-     * / InterfaceDecl / EnumDecl have no is_pub axis (parser drops the
-     * `private` keyword for them per parser.c:4047) so the predicate
-     * default-trues for those kinds; the gate effectively fires only for
-     * decl kinds that DO carry a visibility bit (per RESEARCH Conflict 3
-     * resolution in Plan 10-01). */
-    {
-        const char *td_decl_path =
-            (tdecl->span.filename) ? tdecl->span.filename : "";
-        const char *td_requester = (doc && doc->uri) ? doc->uri : "";
-        if (!ilsp_vis_can_see(td_decl_path, td_requester, tdecl)) {
-            goto done;  /* empty result */
-        }
-    }
+    const char *filename = tdecl->span.filename;
+    bool same = ilsp_nav_same_file(filename, doc->uri, arena);
+    if (!same && !ilsp_vis_can_see(filename, doc->uri, tdecl)) goto done;
 
     IronLsp_LocationLink *arr = (IronLsp_LocationLink *)iron_arena_alloc(
         arena, sizeof(*arr), _Alignof(IronLsp_LocationLink));
@@ -148,9 +131,10 @@ void ilsp_facade_nav_type_definition(IronLsp_Server        *server,
     memset(&L, 0, sizeof(L));
     L.origin_selection_range = ilsp_span_to_lsp_range(ident->span, doc, enc);
 
-    if (ilsp_nav_same_file(tdecl->span.filename, doc->uri, arena)) {
+    if (same) {
         L.target_range           = ilsp_span_to_lsp_range(tdecl->span, doc, enc);
-        L.target_selection_range = L.target_range;
+        L.target_selection_range = ilsp_span_to_lsp_range(
+            ilsp_nav_decl_name_span(tdecl, doc->text, doc->text_len), doc, enc);
         L.target_uri = doc->uri
             ? iron_arena_strdup(arena, doc->uri, strlen(doc->uri)) : "";
     } else {
@@ -161,7 +145,8 @@ void ilsp_facade_nav_type_definition(IronLsp_Server        *server,
         }
         if (entry) {
             L.target_range           = ilsp_nav_entry_span_to_range(entry, tdecl->span, enc);
-            L.target_selection_range = L.target_range;
+            L.target_selection_range = ilsp_nav_entry_span_to_range(entry,
+                ilsp_nav_decl_name_span(tdecl, entry->source_bytes, entry->source_len), enc);
             L.target_uri             = ilsp_nav_path_to_uri(entry->canonical_path, arena);
         } else {
             L.target_range           = ilsp_span_to_lsp_range(tdecl->span, doc, enc);
