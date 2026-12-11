@@ -1,0 +1,37 @@
+-- B7: the task sends the handle to a thread nothing joins; awaiting the
+-- task does not order that thread with a read through a field (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func drain(ch: Channel[shared Cell]) {
+    spawn("drainer") {
+        val c: shared Cell = ch.recv()
+        c.v = 9
+        return 0
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val holder = shared Holder(cell)
+    val ch = Channel[shared Cell](4)
+    drain(ch)
+    val t = spawn("sender") {
+        ch.send(cell)
+        return 0
+    }
+    await t
+    println("{holder.c.v}")
+}

@@ -1,0 +1,26 @@
+-- B7: a method called on the handle may write the object, and the
+-- starter reads it through a copy of the handle (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val mine = cell
+    val task = spawn("method") {
+        cell.bump()
+        return 0
+    }
+    println("{mine.peek()}")
+    await task
+}

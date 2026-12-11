@@ -101,37 +101,6 @@ func deferred_read() {
     defer await task
 }
 
-func disjoint_task_paths(write: Bool) -> Int {
-    val worker = shared Point(0)
-    var mine = shared Point(2)
-    mine = worker
-    val task = spawn("conditional") {
-        if write {
-            worker.x = 8
-        }
-        return 0
-    }
-    var result = 0
-    if not write {
-        result = mine.x
-    }
-    await task
-    return result
-}
-
-func conditional_method() -> Int {
-    val worker = shared Point(5)
-    var mine = shared Point(2)
-    mine = worker
-    val task = spawn("method") {
-        worker.maybe_write(false)
-        return 0
-    }
-    val n = mine.x
-    await task
-    return n
-}
-
 func sibling_element() -> Int {
     val safe = Point(19)
     var a = shared BoxedPoint(Point(1))
@@ -143,6 +112,6 @@ func sibling_element() -> Int {
 }
 
 func main() {
-    println("{stored()} {last_in_outer_scope()} {conditional(false)} {conditional(true)} {task_after_reassignment()} {two_iterations()} {disjoint_task_paths(false)} {sibling_element()} {conditional_method()}")
+    println("{stored()} {last_in_outer_scope()} {conditional(false)} {conditional(true)} {task_after_reassignment()} {two_iterations()} {sibling_element()}")
     deferred_read()
 }

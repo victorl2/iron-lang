@@ -1,0 +1,33 @@
+-- B7: the task of every turn writes an object it reaches through a
+-- field: no lock orders the turns (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val holder = shared Holder(cell)
+    for i in range(2) {
+        spawn("turn") {
+            holder.c.bump()
+            return 0
+        }
+    }
+}

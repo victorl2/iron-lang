@@ -1,0 +1,40 @@
+-- B7: every user of the object goes through one lock, in the task
+-- through a function that is given the lock, and a readonly method on a
+-- copy of the handle is no write (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+func locked(m: Mutex[shared Cell]) {
+    val g = m.lock()
+    g.get().v += 1
+}
+
+func main() {
+    val m = Mutex(shared Cell(0))
+    for i in range(3) {
+        val task = spawn("locker") {
+            locked(m)
+            return 0
+        }
+        locked(m)
+        await task
+    }
+    val g = m.lock()
+    println("{g.get().v}")
+    val cell = shared Cell(4)
+    val mine = cell
+    val reader = spawn("reader") {
+        return cell.peek()
+    }
+    println("{mine.peek() + await reader}")
+}

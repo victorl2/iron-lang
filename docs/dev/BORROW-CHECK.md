@@ -230,8 +230,8 @@ release are atomic read-modify-writes and the final release fences before
 at once after each wait over 3,000 turns, and lets the task hold the last
 handle, clean under the thread sanitizer. The near misses
 (`thread_publish_*.iron` in `tests/compile_fail/borrow`) keep each
-condition necessary. The reference model has no thread rule, so it is
-unchanged. `litmus_atomic.iron` now checks the accepted shape under the
+condition necessary. (The thread rule has had a reference model of its
+own since #1211: "The reference model of the thread rule" below.) `litmus_atomic.iron` now checks the accepted shape under the
 thread sanitizer too, and keeps the shape that stays out of reach (one
 flag, a new value per turn) in a `//iron:noborrow` function.
 
@@ -985,6 +985,160 @@ well: no `disagree` and no `missed` among the 11,097.
 infer `detaches` only for a task that may still run at a way out (6.9.9).
 Seeds 1 to 1,500 then gave 411 `agree`, 0 `known`, 0 `outside` and 0
 `disagree`.
+
+## The reference model of the thread rule
+
+`tests/fuzz/thread_model.py` states the thread rule (B7, manual 6.9.8) a
+second time, without reading `borrow_threads.c` (#1211). It makes two
+statements about one program, which is a small tree that the generator
+of `tests/fuzz/thread_fuzz.py` builds and that `render` writes as Iron.
+
+**What the rule is for (`races`).** The tree is run as a set of threads.
+Every access to an object or to a captured `var` is an event, and the
+order between events is the happens-before relation of manual 7.5.2 and
+nothing else: the order of one thread; a `spawn` before what its task
+does; what a task did before the `await` of its handle returns; an atomic
+store before the load that reads its value; a `send` before the `recv`
+that takes its value. Two accesses to one place by two threads, one of
+them a write, not ordered by that relation and not both made under one
+lock (a read lock orders only against writers of the lock), are a data
+race (7.5.3). Objects are the real ones of the run, so this statement
+knows nothing of what the checker can or cannot follow. A program the
+checker accepts must have no race.
+
+**What the checker is documented to accept (`verdict`).** B7 for objects,
+as the model states it:
+
+1. *Tasks that may run.* A task may run from its `spawn` until an end the
+   checker follows. An `await` of its `val` handle is one, unless the
+   spawn was reached again while the task might run (the earlier task is
+   lost) or the task leaves something running: a task it does not join,
+   at any depth, a callee that `detaches`, a handle it sent on a channel
+   another thread can reach. The atomic or channel signal of 6.9.8 is the
+   other, in its one shape (a single store or send, a statement of the
+   task's own body, one task per signal, only `h.f` on captured handles
+   before it and nothing after), and only when every object the task
+   reaches is published that way.
+2. *Accesses.* An access has an object, which has an identity or none, a
+   kind (read or write) and at most one lock.
+   - Identity: a local strong handle, followed by name through copies
+     (`val b = a`). One declaration is one object, and a new one on each
+     turn of a loop only when its value is new and the binding is
+     confined (only reached through; a `send` hands it over). Reached any
+     other way (a field, a list element, a tuple part, a `weak` upgrade,
+     a `recv`, what a guard's `get()` hands out, what a lock given to a
+     call holds, what a value given to a call reaches beyond its own
+     handle) the object has no identity.
+   - Write: an assignment to a field; a call of a method that is not
+     `readonly` or `pure`; a call or a constructor given the handle, or
+     given a value that reaches the object; a `send` of the handle (the
+     thread that takes it may write). Anything else that touches the
+     object is a read. What may happen counts.
+   - Lock: `l.lock().get()` in one expression, a named `val` guard with
+     the handle kept in a local `val`, and a call given the lock `l`. A
+     write through what a read guard hands out has no lock.
+3. *Conflict.* Two accesses conflict when the threads that make them may
+   run at the same time (the code being walked and a task that may run;
+   two tasks that may run, the two tasks of one spawn in a loop
+   included), they are of one type, one of them writes, they are not made
+   under one lock, and they may be the same object: both identities are
+   known and equal, or one of the two has none. A known object that only
+   its own thread holds (a new object, never copied, stored or captured
+   by another thread) conflicts with nothing that has no identity.
+4. *The same binding.* Code that may run beside a task may not use a
+   binding the task captured, whatever either does with it, when the
+   binding's type reaches a `shared` object that can be written. This is
+   coarser than 3 (two readers of one binding are rejected) and is what
+   `shared_use` has always done; two tasks of one spawn hold the same
+   bindings and are compared by 3 only.
+5. *Hand-over.* After `ch.send(h)` on a channel another thread can reach,
+   a thread that never ends may write the object: the sender may not use
+   `h` again (4), nor reach the object any other way (3), and a task
+   running at the send is in conflict with it unless the task's access
+   is to a handle it received from that same channel.
+6. *A callee that starts a task* with a handle it is given (`task(a)`) is
+   rejected at the call when the object can be written: the task is not
+   in view.
+7. *Captured `var`s* are one cell per declaration, a new one per turn,
+   written by an assignment and compared by 3.
+
+**The oracle.** `thread_fuzz.py` runs both statements and `ironc check
+--borrow-check` on each program:
+
+| Result | Meaning | In `suite` |
+|---|---|---|
+| `ok` | accepted and race-free with `verdict` accepting, or rejected with a race or with `verdict` rejecting | |
+| `MISSED` | accepted with a race, and `verdict` rejects: a hole | fails |
+| `gap` | accepted with a race `verdict` accepts too: a gap the manual lists (6.9.12) | counted |
+| `loose` | accepted and race-free in this run, but `verdict` rejects: the checker follows more than the manual says | fails |
+| `strict` | rejected with no race where `verdict` accepts: the checker rejects more than the manual says | listed |
+
+`thread_fuzz` (the stored cases and seeds 1 to 400) runs in every suite,
+and the `threads` job of `fuzz.yml` runs 40,000 new programs a night and
+reduces what it finds. The generator's shapes: accesses beside one task
+or two, tasks in loops with bindings declared again on each turn and
+awaits that are skipped, tasks started by tasks (awaited, named or
+bare), a callee that starts a task, aggregates that hold the handle (an
+object, a `var` object, a list, a tuple, a `weak` handle), `Mutex` and
+`RWLock` guards and functions given the lock, with and without a handle
+kept outside the lock, atomic and channel signals followed by an access,
+and handles sent on a channel to a task in view or to one a callee
+started.
+
+**Calibration.** The stored cases are the races of #1263, #1268 and
+#1296, one program each. The model finds the race in every one, and each
+compiler from before a fix accepts the cases that fix was for:
+
+| Compiler | Stored cases accepted | Generated programs accepted with a race (of 6,000) |
+|---|---|---|
+| before #1278 (the fix of #1263) | the three of #1263, the five of #1268, three of #1296 (the two signal cases were rejected: signals were not followed yet) | 1,134: an aggregate holding the handle 461, what a lock holds 259, a handle sent on a channel 240, a method or a call on a handle 129, a loop, a lost or an unjoined task through the handle itself 37, a captured `var` 8 |
+| before #1293 (the fix of #1268) | four of #1268 (the task that sends was fixed with #1263), the five of #1296 | 815: aggregate 360, lock 239, sent 141, method or call 71, direct 4 |
+| before #1311 (the fix of #1296) | the five of #1296 | 613: aggregate 239, lock 214, sent 87, method or call 69, direct 4 |
+| main with #1311 and #1316 | none of those; the nine `1211_*` cases | 331 with this generator (268 before it had the hidden receiver): lock 123, aggregate 74, sent 69, method or call 61, direct 4 |
+| with the fixes of #1211 | none | 0 |
+
+So the oracle finds the seven races of #1263 and #1296 and the container
+holes of #1268 from generated programs alone, on the compiler that had
+each, and the class counts fall with each fix. The stored cases keep
+them found. The one case every compiler accepts, `1299_guard_released`,
+is the gap of manual 6.9.12 that #1299 tracks, and `verdict` accepts it
+too, so it counts as `gap` (46 of 6,000), not as a hole.
+
+**What it found on main** (after #1311 and #1316; rules version 108 has
+the fixes). 331 of 6,000 generated programs were accepted with a race.
+Reduced, they were these holes, each now a stored case (`1211_*`) and a
+fixture:
+
+| Hole | Example | Fix |
+|---|---|---|
+| A second task started in the window was not code around the first unless it captured the same binding: a second binding of the object, or an object reached with no identity, raced unseen | `spawn { cell.v = 7 }` and `spawn { alias.v = 8 }`; `spawn { list[0].v = 7 }` and `spawn { cell.peek() }` | `window_closure` compares the captures of the other task by object (`window_alias`) and walks its body in the holder window (`body_access`) |
+| What a method or a callee may write counted as a read for a known handle: two turns of a loop, or the starter through a copy, raced with it | `for … { val again = cell; spawn { again.bump() } }`; `spawn { alias.peek() }` then `cell.bump()` | `task_may_write` and the alias path count `call_accesses`; a `readonly` or `pure` receiver is a read |
+| A second local was compared with the capture only when the allocation was certain and the task wrote on every path | `Holder(cell)` earlier made the identity uncertain; `if c { worker.x = 8 }` beside `mine.x` | `iron_rc_may_same`: the two may hold one allocation, and names copied from one another |
+| Two turns of one spawn were never compared for objects without an identity | `for … { spawn { holder.c.bump() } }` | the holder window compares the task's uses with themselves when the spawn is reached again |
+| A function given a lock reached nothing | `spawn { locked(m) }` beside `cell.v` with `val m = Mutex(cell)` | `value_accesses`: a write of what the lock holds, under that lock, with no identity |
+| A sent handle was only followed by its binding | `ch.send(cell)` then `holder.c.v`; `ch.send(holder.c)`; a task that sends, awaited, then `holder.c.v` | `check_sent_holders`; the task's holder scan and `task_may_write` count a send as a write |
+
+Two programs B7 used to accept on purpose are now rejected, because a
+write that may happen is a write (`disjoint_task_paths` and
+`conditional_method` of `rc_local_handles.iron`, now
+`thread_alias_may_write.iron` and `thread_alias_method_write.iron`).
+Three things the model showed to be stricter than the rule were relaxed:
+a new object captured by a task and by the tasks that task starts is
+still its own (`confine_visit`), a capture another task keeps to itself
+is not what the first reaches through a field (`runner`), and the
+holder window closes at a signal when everything the task reaches is
+published by it.
+
+Measured on every `.iron` file under tests/, examples/, apps/ and the
+standard library (3,201 files, `ironc check --borrow-check`, main against
+the branch): one program that is not a fixture changes result,
+`apps/inventory/stub/src/main.iron`. Its request tasks all call
+`serve_one(st, …)` with one `shared StubState`, which they write under a
+global `Mutex(0)` taken by convention; the object is not in the lock, so
+nothing the checker sees orders the writes (manual 6.9.12 now lists the
+shape). The stub is not built with the borrow checker. After the fixes
+6,000 generated programs give 5,954 `ok`, 46 `gap`, and no `MISSED`,
+`loose` or `strict`.
 
 ## Nothing set changes nothing
 

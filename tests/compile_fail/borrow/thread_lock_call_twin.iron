@@ -1,0 +1,31 @@
+-- B7: a function given a lock reaches what the lock holds under its
+-- guards, which orders nothing against a handle held outside it (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+func locked(m: Mutex[shared Cell]) {
+    val g = m.lock()
+    g.get().v += 1
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val m = Mutex(cell)
+    val task = spawn("locker") {
+        locked(m)
+        return 0
+    }
+    println("{cell.v}")
+    await task
+}

@@ -1,0 +1,30 @@
+-- B7: two tasks write one object, each through its own copy of the
+-- handle (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val alias = cell
+    val a = spawn("first") {
+        cell.v = 7
+        return 0
+    }
+    val b = spawn("second") {
+        alias.v = 8
+        return 0
+    }
+    await a
+    await b
+}

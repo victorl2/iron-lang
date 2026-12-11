@@ -1,0 +1,1 @@
+error[E0379]: a `shared Cell` was sent on a channel, and the `Cell` used here may be the same object

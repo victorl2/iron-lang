@@ -1,0 +1,34 @@
+-- B7: a write the task may make counts: the starter reads the object
+-- through a second handle while the task may run (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val worker = shared Cell(0)
+    var mine = shared Cell(2)
+    mine = worker
+    val flag = mine.v > 5
+    val task = spawn("conditional") {
+        if flag {
+            worker.v = 8
+        }
+        return 0
+    }
+    var result = 0
+    if not flag {
+        result = mine.v
+    }
+    await task
+    println("{result}")
+}

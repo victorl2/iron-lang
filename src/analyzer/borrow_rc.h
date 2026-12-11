@@ -21,6 +21,9 @@ const Iron_Node *iron_rc_release_arg(Iron_RcLocals *rc, const Iron_Node *arg);
 bool iron_rc_copy(Iron_RcLocals *rc, const Iron_Node *ident);
 bool iron_rc_access(Iron_RcLocals *rc, const Iron_Node *ident);
 int iron_rc_identity(Iron_RcLocals *rc, void *state, const Iron_Node *decl);
+/* May the two local handles hold one object here? True only for an object
+ * made at a site in view; a handle of unknown origin shows nothing. */
+bool iron_rc_may_same(Iron_RcLocals *rc, void *state, const Iron_Node *a, const Iron_Node *b);
 /* Replace (or drop, for NULL) the binding. Returns the site whose last
  * local handle this released, or -1. */
 int iron_rc_bind(Iron_RcLocals *rc, void *state, const Iron_Node *decl, const Iron_Node *value);

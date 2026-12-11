@@ -2393,6 +2393,15 @@ if(Python3_EXECUTABLE)
         set_tests_properties(shape_fuzz_regressions PROPERTIES
             LABELS "fuzz;codegen" TIMEOUT 900)
     endif()
+    # The thread rule against its reference model (#1211,
+    # tests/fuzz/thread_fuzz.py): the stored races, each still rejected, and
+    # fixed seeds. A program the checker accepts must have no data race
+    # under the happens-before relation of manual 7.5.2.
+    add_test(NAME thread_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/thread_fuzz.py
+            suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/thread_fuzz -j4)
+    set_tests_properties(thread_fuzz PROPERTIES
+        LABELS "fuzz;borrow;ordering" PROCESSORS 4 TIMEOUT 900)
     # The same for numeric types, generics, pointers and Box, and comptime
     # (expected compile errors and panics included).
     # layout: soa lists: the v4/soa fixtures print the same with the layout

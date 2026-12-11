@@ -1,0 +1,936 @@
+"""A reference model of the thread rule (B7, manual 6.9.8), stated as
+happens-before (manual 7.5.2) instead of as the checker's windows (#1211).
+
+A program here is a small tree (`Prog`), not text: the generator of
+thread_fuzz.py builds the tree, `render` writes it as Iron, and the two
+statements of the rule below read the same tree, so neither depends on a
+parser.
+
+1. `races(prog)`: what the rule is for. The program is run once as a set of
+   threads; every access to an object or to a captured `var`, and every
+   operation that orders threads, is an event. The order between events is
+   the happens-before relation of manual 7.5.2 and nothing else:
+
+     - the order of one thread;
+     - a `spawn` before everything its task does;
+     - everything a task did before the `await` of its handle returns;
+     - an atomic store before the load that reads its value (the load of a
+       waiting loop that ends on that value);
+     - a `send` before the `recv` that takes its value.
+
+   Two accesses to the same place by different threads, one of them a
+   write, that are not ordered by that relation and do not both hold the
+   same lock, are a data race (7.5.3). The programs branch on nothing a
+   thread could change for another (loop counters and constants only), so
+   one run has the events of every run. Objects are the real ones of that
+   run: there is no notion here of which object a name "may" hold.
+
+   A program the checker accepts must have no race. That direction needs no
+   knowledge of how the checker decides, which is why it is the one the
+   fuzzer fails on.
+
+2. `verdict(prog)`: what the checker is documented to accept. The same
+   question asked with what the checker can know instead of with the real
+   run: which object a name holds is known only for local strong handles
+   followed by name, an object reached any other way may be any object of
+   its type, and only the orderings the manual lists as followed count
+   (a sure `await` of a task that leaves nothing running, the atomic and
+   channel signals in their one shape, one lock). It answers 'accept' or
+   'reject' with the reason. A race-free program the checker rejects that
+   this statement accepts, or the reverse, is a difference in precision:
+   thread_fuzz.py reports those by class and fails only on a class it does
+   not know (KNOWN there).
+
+The fragment: `shared Cell` objects, reached directly, through a copy of
+the handle, a field of a `Holder`, a list element, a tuple part, a `weak`
+handle made strong again, a `Mutex`, or a call; captured `var`s; tasks
+(named and awaited, or not), nested tasks, tasks started by a callee;
+`for` loops with bindings declared again on each turn; atomic flags and
+channels used as signals, with accesses before and after the signal.
+"""
+
+PRELUDE = '''import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func bump() {
+        self.c.v += 1
+    }
+}
+
+func eat(n: Int) {
+}
+'''
+
+HELPERS = {
+    'touch': '''func touch(c: shared Cell) {
+    c.v = c.v + 1
+}
+''',
+    'detach': '''func detach(c: shared Cell) {
+    spawn("detached") {
+        c.v = 3
+        return 0
+    }
+}
+''',
+    'locked': '''func locked(m: Mutex[shared Cell]) {
+    val g = m.lock()
+    val q: shared Cell = g.get()
+    q.v = q.v + 1
+}
+''',
+    'drain': '''func drain(ch: Channel[shared Cell]) {
+    spawn("drainer") {
+        val c: shared Cell = ch.recv()
+        c.v = 9
+        return 0
+    }
+}
+''',
+    'slip': '''func slip(m: Mutex[shared Cell]) {
+    val q: shared Cell = m.lock().get()
+    q.v = q.v + 1
+}
+''',
+}
+
+# ------------------------------------------------------------------ tree
+#
+# A statement is a tuple; the first item is its kind.
+#
+#   ('decl', how, name, of)   how: new | alias | holder | vholder | list |
+#                             tuple | weak | var | flag | chan | mutex |
+#                             mutexof | rwlock | hchan ; `of` is the name
+#                             it is made from
+#   ('acc', form, name, rw)   form: direct | method | field | fmethod |
+#                             hmethod | elem | tuple | weak | guard | touch |
+#                             locked | slip | detach | var | rguard |
+#                             wguard | recvh ; rw: 'r' or 'w'
+#   ('spawn', handle, body)   handle: a name, or None for a task nobody can
+#                             await
+#   ('await', handle)
+#   ('set', flag)  ('wait', flag, style)   style: while | break
+#   ('send', chan) ('recv', chan)
+#   ('sendh', chan, name)     a handle sent on a `Channel[shared Cell]`; the
+#                             `recvh` access takes one and writes through it
+#   ('loop', body)            `for i in range(2)`
+#   ('if0', body)             `if i == 0`, in a loop
+#   ('continue',)
+
+WRITE_ONLY = {'hmethod', 'touch', 'locked', 'slip', 'detach'}
+
+
+class Prog:
+    def __init__(self, body, note=''):
+        self.body = body
+        self.note = note
+
+
+def _acc_lines(form, name, rw, uid):
+    w = rw == 'w'
+    if form == 'direct':
+        return [f'{name}.v = 7'] if w else [f'eat({name}.v)']
+    if form == 'method':
+        return [f'{name}.bump()'] if w else [f'eat({name}.peek())']
+    if form == 'field':
+        return [f'{name}.c.v = 7'] if w else [f'eat({name}.c.v)']
+    if form == 'fmethod':
+        return [f'{name}.c.bump()'] if w else [f'eat({name}.c.peek())']
+    if form == 'hmethod':
+        return [f'{name}.bump()']
+    if form == 'elem':
+        return [f'{name}[0].v = 7'] if w else [f'eat({name}[0].v)']
+    if form == 'tuple':
+        a, k = f'part{uid}', f'num{uid}'
+        return [f'val ({a}, {k}) = {name}', f'{a}.v = {k}' if w else f'eat({a}.v + {k})']
+    if form == 'weak':
+        s = f'strong{uid}'
+        return [f'val {s} = {name}.shared()', f'if {s} != null {{',
+                f'    {s}.v = 7' if w else f'    eat({s}.v)', '}']
+    if form == 'guard':
+        g, q = f'guard{uid}', f'held{uid}'
+        return ['{', f'    val {g} = {name}.lock()', f'    val {q}: shared Cell = {g}.get()',
+                f'    {q}.v = 7' if w else f'    eat({q}.v)', '}']
+    if form == 'recvh':
+        q = f'got{uid}'
+        return [f'val {q}: shared Cell = {name}.recv()', f'{q}.v = 7' if w else f'eat({q}.v)']
+    if form in ('rguard', 'wguard'):
+        g, q = f'guard{uid}', f'held{uid}'
+        how = 'read' if form == 'rguard' else 'write'
+        return ['{', f'    val {g} = {name}.{how}()', f'    val {q}: shared Cell = {g}.get()',
+                f'    {q}.v = 7' if w else f'    eat({q}.v)', '}']
+    if form in ('touch', 'locked', 'slip', 'detach'):
+        return [f'{form}({name})']
+    if form == 'var':
+        return [f'{name} = {name} + 1'] if w else [f'eat({name})']
+    raise ValueError(form)
+
+
+def _decl_line(how, name, of):
+    return {
+        'new': f'val {name} = shared Cell(0)',
+        'alias': f'val {name} = {of}',
+        'holder': f'val {name} = shared Holder({of})',
+        'vholder': f'var {name} = Holder({of})',
+        'list': f'val {name} = shared [{of}]',
+        'tuple': f'val {name} = ({of}, 1)',
+        'weak': f'val {name} = {of}.weak()',
+        'var': f'var {name} = 0',
+        'flag': f'val {name} = AtomicBool.new(false)',
+        'chan': f'val {name} = Channel[Int](4)',
+        'mutex': f'val {name} = Mutex(shared Cell(0))',
+        'mutexof': f'val {name} = Mutex({of})',
+        'rwlock': f'val {name} = RWLock(shared Cell(0))',
+        'hchan': f'val {name} = Channel[shared Cell](4)',
+    }[how]
+
+
+def render(prog):
+    """The program as Iron source, and the line of every statement (by
+    identity of its tuple)."""
+    out = PRELUDE.split('\n')
+
+    def helpers(stmts):
+        for s in stmts:
+            if s[0] == 'acc' and s[1] in HELPERS:
+                yield s[1]
+            elif s[0] == 'drain':
+                yield 'drain'
+            elif s[0] == 'spawn':
+                yield from helpers(s[2])
+            elif s[0] in ('loop', 'if0'):
+                yield from helpers(s[1])
+    for h in sorted(set(helpers(prog.body))):
+        out += HELPERS[h].split('\n')
+    out += ['//iron:borrow', 'func main() {']
+    uid = [0]
+    lines = {}
+
+    def block(stmts, ind, depth, task):
+        pad = '    ' * ind
+        for s in stmts:
+            lines[id(s)] = len(out) + 1
+            k = s[0]
+            if k == 'decl':
+                out.append(pad + _decl_line(s[1], s[2], s[3]))
+            elif k == 'acc':
+                uid[0] += 1
+                out.extend(pad + ln for ln in _acc_lines(s[1], s[2], s[3], uid[0]))
+            elif k == 'spawn':
+                uid[0] += 1
+                head = f'val {s[1]} = ' if s[1] else ''
+                out.append(pad + f'{head}spawn("task{uid[0]}") {{')
+                block(s[2], ind + 1, depth, True)
+                out.append(pad + '    return 0')
+                out.append(pad + '}')
+            elif k == 'await':
+                out.append(pad + f'await {s[1]}')
+            elif k == 'set':
+                out.append(pad + f'{s[1]}.set(true)')
+            elif k == 'wait':
+                if s[2] == 'while':
+                    out.extend([pad + f'while not {s[1]}.get() {{', pad + '}'])
+                else:
+                    out.extend([pad + 'while true {', pad + f'    if {s[1]}.get() {{',
+                                pad + '        break', pad + '    }', pad + '}'])
+            elif k == 'send':
+                out.append(pad + f'{s[1]}.send(0)')
+            elif k == 'sendh':
+                out.append(pad + f'{s[1]}.send({s[2]})')
+            elif k == 'recv':
+                out.append(pad + f'{s[1]}.recv()')
+            elif k == 'drain':
+                out.append(pad + f'drain({s[1]})')
+            elif k == 'loop':
+                out.append(pad + f'for {"ijk"[depth]} in range(2) {{')
+                block(s[1], ind + 1, depth + 1, task)
+                out.append(pad + '}')
+            elif k == 'if0':
+                out.append(pad + f'if {"ijk"[depth - 1]} == 0 {{')
+                block(s[1], ind + 1, depth, task)
+                out.append(pad + '}')
+            elif k == 'continue':
+                out.append(pad + 'continue')
+            else:
+                raise ValueError(k)
+
+    block(prog.body, 1, 0, False)
+    out.append('}')
+    return '\n'.join(out) + '\n', lines
+
+
+# ------------------------------------------------- 1. the run and its races
+
+class _Cell:
+    n = 0
+
+    def __init__(self):
+        _Cell.n += 1
+        self.id = _Cell.n
+
+
+class _Var(_Cell):
+    pass
+
+
+class _Holder:
+    def __init__(self, c):
+        self.c = c
+
+
+class _List:
+    def __init__(self, c):
+        self.c = c
+
+
+class _Tuple:
+    def __init__(self, c):
+        self.c = c
+
+
+class _Weak:
+    def __init__(self, c):
+        self.c = c
+
+
+class _Mutex(_Cell):
+    def __init__(self, c):
+        super().__init__()
+        self.c = c
+
+
+class _Flag:
+    def __init__(self):
+        self.sets = []
+        self.waits = []
+
+
+class _Chan:
+    def __init__(self):
+        self.sends = []
+        self.recvs = []
+
+
+class _Task:
+    def __init__(self, tid):
+        self.tid = tid
+        self.last = None
+        self.done = False
+        self.locks = frozenset()
+
+
+class Event:
+    __slots__ = ('id', 'tid', 'place', 'write', 'locks', 'line', 'what', 'form')
+
+    def __init__(self, i, tid, place, write, locks, line, what):
+        self.id, self.tid, self.place, self.write = i, tid, place, write
+        self.locks, self.line, self.what = locks, line, what
+        self.form = ''
+
+
+class Run:
+    """One run of a program: its events and the happens-before edges."""
+
+    def __init__(self, prog, lines=None):
+        self.events = []
+        self.after = {}          # event id -> ids that happen after it, directly
+        self.tasks = []
+        self.flags = []
+        self.chans = []
+        self.lines = lines or {}
+        self.stuck = False
+        main = _Task(0)
+        self.tasks.append(main)
+        live = [self._thread(main, prog.body, {}, 0)]
+        self._spawned = live
+        while live:
+            before = len(self.events)
+            done_before = sum(t.done for t in self.tasks)
+            for co in list(live):
+                try:
+                    next(co)
+                except StopIteration:
+                    live.remove(co)
+            if len(self.events) == before and sum(t.done for t in self.tasks) == done_before \
+                    and live:
+                # every thread left is waiting for ever; a task that only
+                # waits for a handle nobody sends is no fault of the program
+                self.stuck = any(not t.done and not getattr(t, 'idle', False) for t in self.tasks)
+                break
+        self._signals()
+
+    # -- events
+    def _event(self, task, stmt, place=None, write=False, what=''):
+        e = Event(len(self.events), task.tid, place, write, task.locks,
+                  self.lines.get(id(stmt), 0), what)
+        if stmt is not None and stmt[0] == 'acc':
+            e.form = stmt[1]
+        self.events.append(e)
+        self.after[e.id] = set()
+        if task.last is not None:
+            self.after[task.last].add(e.id)
+        task.last = e.id
+        return e
+
+    def _thread(self, task, body, env, depth):
+        self._event(task, None, what='start')
+        yield from self._block(task, body, dict(env), [])
+        self._event(task, None, what='end')
+        task.done = True
+
+    def _block(self, task, stmts, env, counters):
+        """Runs STMTS; returns 'continue' when one was reached."""
+        for s in stmts:
+            k = s[0]
+            if k == 'decl':
+                how, name, of = s[1], s[2], s[3]
+                src = env.get(of)
+                env[name] = {
+                    'new': lambda: _Cell(), 'alias': lambda: src,
+                    'holder': lambda: _Holder(src), 'vholder': lambda: _Holder(src),
+                    'list': lambda: _List(src), 'tuple': lambda: _Tuple(src),
+                    'weak': lambda: _Weak(src), 'var': lambda: _Var(),
+                    'flag': lambda: self._new(_Flag(), self.flags),
+                    'chan': lambda: self._new(_Chan(), self.chans),
+                    'mutex': lambda: _Mutex(_Cell()), 'mutexof': lambda: _Mutex(src),
+                    'rwlock': lambda: _Mutex(_Cell()),
+                    'hchan': lambda: self._new(_Chan(), self.chans),
+                }[how]()
+            elif k == 'acc':
+                yield from self._access(task, s, env)
+            elif k == 'spawn':
+                child = _Task(len(self.tasks))
+                self.tasks.append(child)
+                e = self._event(task, s, what='spawn')
+                child.last = e.id
+                if s[1]:
+                    env[s[1]] = child
+                self._spawned.append(self._thread(child, s[2], dict(env), 0))
+            elif k == 'await':
+                child = env[s[1]]
+                while not child.done:
+                    yield
+                e = self._event(task, s, what='await')
+                self.after[child.last].add(e.id)
+            elif k == 'set':
+                env[s[1]].sets.append(self._event(task, s, what='set'))
+            elif k == 'wait':
+                flag = env[s[1]]
+                while not flag.sets:
+                    yield
+                flag.waits.append(self._event(task, s, what='wait'))
+            elif k == 'send':
+                env[s[1]].sends.append(self._event(task, s, what='send'))
+            elif k == 'sendh':
+                e = self._event(task, s, what='send')
+                e.form = env[s[2]]              # what the value is
+                env[s[1]].sends.append(e)
+            elif k == 'recv':
+                ch = env[s[1]]
+                while len(ch.sends) <= len(ch.recvs):
+                    yield
+                ch.recvs.append(self._event(task, s, what='recv'))
+            elif k == 'drain':
+                # a callee starts a task nobody joins, which takes one
+                # handle from the channel and writes through it
+                child = _Task(len(self.tasks))
+                child.idle = True
+                self.tasks.append(child)
+                child.last = self._event(task, s, what='spawn').id
+
+                def body(child=child, ch=env[s[1]], s=s):
+                    self._event(child, None, what='start')
+                    while len(ch.sends) <= len(ch.recvs):
+                        yield
+                    cell = ch.sends[len(ch.recvs)].form
+                    ch.recvs.append(self._event(child, s, what='recv'))
+                    self._event(child, s, ('cell', cell.id), True, 'write').form = 'drained'
+                    child.done = True
+                self._spawned.append(body())
+            elif k == 'loop':
+                for i in range(2):
+                    yield from self._block(task, s[1], dict(env), counters + [i])
+            elif k == 'if0':
+                if counters[-1] == 0:
+                    r = yield from self._block(task, s[1], dict(env), counters)
+                    if r == 'continue':
+                        return r
+            elif k == 'continue':
+                return 'continue'
+        return None
+
+    def _new(self, x, where):
+        where.append(x)
+        return x
+
+    def _access(self, task, s, env):
+        form, name, rw = s[1], s[2], s[3]
+        x = env[name]
+        w = rw == 'w'
+        if form == 'recvh':
+            while len(x.sends) <= len(x.recvs):
+                yield
+            cell = x.sends[len(x.recvs)].form
+            x.recvs.append(self._event(task, s, what='recv'))
+            self._event(task, s, ('cell', cell.id), w, 'write' if w else 'read').form = form
+        elif form == 'var':
+            if w:
+                self._event(task, s, ('var', x.id), False, 'read')
+            self._event(task, s, ('var', x.id), w, 'write' if w else 'read')
+        elif form in ('guard', 'locked', 'rguard', 'wguard'):
+            # a lock held to write excludes every other holder; held to
+            # read, only the writers
+            held = task.locks
+            task.locks = held | {(x.id, 'r' if form == 'rguard' else 'w')}
+            self._event(task, s, ('cell', x.c.id), w or form == 'locked', 'locked access')
+            task.locks = held
+        elif form == 'detach':
+            child = _Task(len(self.tasks))
+            self.tasks.append(child)
+            e = self._event(task, s, what='spawn')
+            child.last = e.id
+            cell = x
+
+            def body(child=child, cell=cell, s=s):
+                self._event(child, None, what='start')
+                self._event(child, s, ('cell', cell.id), True, 'write in detached task')
+                self._event(child, None, what='end')
+                child.done = True
+                yield
+            self._spawned.append(body())
+        else:
+            # `slip` takes the handle out of the lock and writes after the
+            # temporary guard is gone: an access that holds no lock.
+            cell = x.c if not isinstance(x, _Cell) or isinstance(x, _Mutex) else x
+            write = w or form in WRITE_ONLY
+            self._event(task, s, ('cell', cell.id), write, 'write' if write else 'read')
+        yield from ()
+
+    # -- the signal edges, known once every thread has run
+    def _signals(self):
+        for f in self.flags:
+            # A load that returns the stored value read *a* store of it. With
+            # one store it is that one; with several, the first of one
+            # thread's, and none when two threads store.
+            if f.sets and len({e.tid for e in f.sets}) == 1:
+                for wait in f.waits:
+                    self.after[f.sets[0].id].add(wait.id)
+        for c in self.chans:
+            if len({e.tid for e in c.sends}) == 1 and len({e.tid for e in c.recvs}) <= 1:
+                for send, recv in zip(c.sends, c.recvs):
+                    self.after[send.id].add(recv.id)
+
+    def _reach(self):
+        memo = {}
+
+        def go(i):
+            if i not in memo:
+                memo[i] = set()
+                acc = set()
+                for j in self.after[i]:
+                    acc.add(j)
+                    acc |= go(j)
+                memo[i] = acc
+            return memo[i]
+        import sys
+        sys.setrecursionlimit(max(10000, sys.getrecursionlimit()))
+        return {e.id: go(e.id) for e in self.events}
+
+    def races(self):
+        """Every pair of accesses that is a data race, as (event, event)."""
+        reach = self._reach()
+        by_place = {}
+        for e in self.events:
+            if e.place is not None:
+                by_place.setdefault(e.place, []).append(e)
+        out = []
+        for evs in by_place.values():
+            for i, a in enumerate(evs):
+                for b in evs[i + 1:]:
+                    if a.tid == b.tid or not (a.write or b.write):
+                        continue
+                    if any(i == j and 'w' in (m, n) for i, m in a.locks for j, n in b.locks):
+                        continue
+                    if b.id in reach[a.id] or a.id in reach[b.id]:
+                        continue
+                    out.append((a, b))
+        return out
+
+
+def races(prog, lines=None):
+    """The data races of PROG as [(line, line, how)], without repeats; `how`
+    names the two ways the place was reached, the task-side one last when
+    one side is the first thread."""
+    seen, out = set(), []
+    for a, b in Run(prog, lines).races():
+        if a.tid > b.tid:
+            a, b = b, a
+        key = (a.line, b.line, f'{a.form}/{b.form}' + ('' if a.tid == 0 else ' (two tasks)'))
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
+    return sorted(out)
+
+
+# ------------------------------------- 2. what the checker is documented to do
+#
+# The same question, with what the checker can know. One thread is walked
+# statement by statement along one path (each `if` either way, a loop for
+# up to three turns); `open` holds the tasks that may still be running,
+# which is every task started and not ended by an ordering the manual says
+# is followed. An access conflicts with an access of a task in `open` when
+# the two places may be the same, one of them writes, and they do not hold
+# the same lock.
+#
+# Which place an access names:
+#   - a local strong handle, or a copy of one by name: the object of its
+#     declaration (one object per declaration; one per turn of a loop only
+#     when the declaration makes a new object that nothing else holds);
+#   - reached through a field, an element, a tuple part, a `weak` handle or
+#     a guard: some object of the type, which may be any object except one
+#     that a confined local holds;
+#   - a `var`: its cell, a new one for each turn.
+
+_UNKNOWN = None
+
+
+class _Access:
+    __slots__ = ('kind', 'key', 'write', 'lock', 'line', 'form', 'name', 'own', 'free', 'via')
+
+    def __init__(self, kind, key, write, lock, line, form, name=None, own=(False, False),
+                 via=None):
+        self.kind, self.key, self.write = kind, key, write
+        self.lock, self.line, self.form = lock, line, form
+        # A new object only this thread (and the tasks it starts) holds: no
+        # other thread reaches it by any path. `free`: as the thread being
+        # walked sees it, where an object it sends on a channel is handed
+        # over. `own`: as a task still running holds it, where a handle
+        # that was sent anywhere may come back.
+        self.free, self.own = own
+        # the channel a received handle came from
+        self.via = via
+        # the binding it goes through, when that binding can reach a
+        # `shared` object that can be written
+        self.name = name
+
+
+class _Inst:
+    """One task that was started."""
+
+    def __init__(self, stmt):
+        self.stmt = stmt
+        self.accs = []        # its accesses and those of the tasks it started
+        self.unended = False  # it may leave a task running
+        self.signal = None    # (signal id, True when in the followed shape)
+        self.gone = []        # the objects it handed to another thread
+
+
+class _Stop(Exception):
+    pass
+
+
+class _Paths:
+    """Every way through the branches: `choose()` answers each `if` in
+    turn, and `more()` moves to the next combination."""
+
+    def __init__(self):
+        self.bits, self.at = [], 0
+
+    def choose(self):
+        if self.at == len(self.bits):
+            self.bits.append(False)
+        self.at += 1
+        return self.bits[self.at - 1]
+
+    def more(self):
+        self.bits = self.bits[:self.at]
+        while self.bits and self.bits[-1]:
+            self.bits.pop()
+        if not self.bits:
+            return False
+        self.bits[-1] = True
+        self.at = 0
+        return True
+
+
+def _uses(prog):
+    """name -> how often it is copied, stored or handed to a task that is
+    never joined, and the spawns that capture it."""
+    kept, captured, users, sent = {}, {}, {}, set()
+
+    def go(stmts, spawn):
+        for s in stmts:
+            if s[0] == 'decl' and s[3]:
+                kept[s[3]] = kept.get(s[3], 0) + 1
+            elif s[0] == 'sendh':
+                # handed over, not kept: nothing of the sender holds it after
+                sent.add(s[2])
+                users.setdefault(s[1], set()).add(spawn)
+                if spawn is not None:
+                    captured.setdefault(s[2], set()).add(spawn)
+            elif s[0] == 'drain':
+                users.setdefault(s[1], set()).add('a task of the callee')
+            elif s[0] == 'acc':
+                if s[1] == 'recvh':
+                    users.setdefault(s[2], set()).add(spawn)
+                if s[1] == 'detach':
+                    kept[s[2]] = kept.get(s[2], 0) + 1
+                if spawn is not None:
+                    captured.setdefault(s[2], set()).add(spawn)
+            elif s[0] == 'spawn':
+                go(s[2], id(s) if spawn is None else spawn)
+            elif s[0] in ('loop', 'if0'):
+                go(s[1], spawn)
+    go(prog.body, None)
+    return kept, captured, users, sent
+
+
+def verdict(prog, lines=None):
+    """('accept', '') or ('reject', why) as manual 6.9.8 states the rule."""
+    lines = lines or {}
+    kept, captured, users, sent = _uses(prog)
+    sets = {}                   # signal name -> number of set/send statements
+
+    def count(stmts):
+        for s in stmts:
+            if s[0] in ('set', 'send'):
+                sets[s[1]] = sets.get(s[1], 0) + 1
+            elif s[0] == 'spawn':
+                count(s[2])
+            elif s[0] in ('loop', 'if0'):
+                count(s[1])
+    count(prog.body)
+    serial = [0]
+
+    def fresh():
+        serial[0] += 1
+        return serial[0]
+
+    def confined(name):
+        return not kept.get(name) and len(captured.get(name, ())) <= 1
+
+    def same(a, b, named=True):
+        # The same binding on both sides: the checker does not ask what
+        # either does with it.
+        if named and a.kind == b.kind and a.name is not None and a.name == b.name:
+            return True
+        if a.kind != b.kind or not (a.write or b.write):
+            return False
+        if a.lock is not None and b.lock is not None and a.lock[0] == b.lock[0] \
+                and 'w' in (a.lock[1], b.lock[1]):
+            return False
+        if a.kind == 'var':
+            return a.key == b.key
+        if a.key is _UNKNOWN or b.key is _UNKNOWN:
+            known = a if b.key is _UNKNOWN else b
+            if known.key is _UNKNOWN:
+                return True
+            return not (known.free if known is a else known.own)
+        return a.key[0] == b.key[0]
+
+    def hand_over(gone, open_):
+        """The thread that takes a sent handle may write the object beside
+        every task still running, except through the handle it takes."""
+        a = gone.accs[0]
+        for inst in open_:
+            for b in inst.accs:
+                if b.via != a.via and same(a, b):
+                    clash(a, b, 'sent while a task may run')
+        open_.append(gone)
+
+    def clash(a, b, what):
+        raise _Stop(f'{what}: {a.form} at line {a.line} and {b.form} at line {b.line}')
+
+    def own(name, who):
+        """Does only the thread WHO (the outermost task it belongs to, None
+        for the first thread) reach the object NAME was declared with?"""
+        free = not kept.get(name) and captured.get(name, set()) <= {who}
+        return free, free and name not in sent
+
+    def access(s, env, who):
+        """The abstract accesses of one access statement, and the task it
+        leaves running, if any."""
+        form, name, rw = s[1], s[2], s[3]
+        v = env[name]
+        line = lines.get(id(s), 0)
+        w = rw == 'w' or form in WRITE_ONLY
+        if form == 'var':
+            return [_Access('var', v[1], w, None, line, form)], None
+        if form in ('locked', 'slip'):
+            # A callee given a lock uses what the lock holds under its
+            # guards. That orders it with the other users of the lock and
+            # with nothing else: the object has no identity, since a handle
+            # to it may be held outside the lock.
+            return [_Access('cell', _UNKNOWN, True, (v[1], 'w'), line, form)], None
+        if form == 'recvh':
+            return [_Access('cell', _UNKNOWN, w, None, line, form, via=v[1])], None
+        if form in ('guard', 'wguard', 'rguard'):
+            # a write through what a read guard hands out is ordered with
+            # nothing
+            lock = None if form == 'rguard' and w else (v[1], 'r' if form == 'rguard' else 'w')
+            return [_Access('cell', _UNKNOWN, w, lock, line, form)], None
+        if form == 'detach':
+            # A handle to an object that can be written, given to a
+            # function that hands it to a task: the task is not in view, so
+            # no ordering of it can be shown.
+            raise _Stop(f'given to a task by a callee: detach at line {line}')
+        named = (name, v[1] if v[0] == 'cell' else None)
+        if v[0] == 'cell':
+            return [_Access('cell', v[1], w, None, line, form, named, own(v[2], who))], None
+        return [_Access('cell', _UNKNOWN, w, None, line, form, named)], None
+
+    def walk(stmts, env, open_, me, paths, depth, turn):
+        """Walks one thread. `me` is the task being walked (None for the
+        first thread). Returns 'continue' when one was reached."""
+        who = me.root if me is not None else None
+
+        def seen(a):
+            for inst in open_:
+                for b in inst.accs:
+                    if same(a, b):
+                        clash(a, b, 'used while a task may run')
+            if me is not None:
+                me.accs.append(a)
+                if me.signal is not None and me.signal[2]:
+                    me.signal[1] = False      # an access after the signal
+                elif a.form != 'direct':
+                    me.plain = False
+
+        for s in stmts:
+            k = s[0]
+            if k == 'decl':
+                how, name, of = s[1], s[2], s[3]
+                if how in ('holder', 'vholder', 'mutexof'):
+                    # a constructor is a function given the handle: it may
+                    # write the object
+                    v = env[of]
+                    seen(_Access('cell', v[1], True, None, lines.get(id(s), 0), 'constructor',
+                                 (of, v[1])))
+                if how == 'new':
+                    # one object per declaration; per turn when confined
+                    env[name] = ('cell', (fresh() if confined(name) else id(s), confined(name)), name)
+                elif how == 'alias':
+                    env[name] = env[of]
+                elif how in ('mutex', 'mutexof', 'rwlock'):
+                    env[name] = ('lock', id(s), env[of][1] if how == 'mutexof' else None)
+                elif how == 'var':
+                    env[name] = ('var', fresh())
+                elif how in ('flag', 'chan', 'hchan'):
+                    env[name] = ('signal', name, turn)
+                else:
+                    env[name] = ('wrap',)
+            elif k == 'acc':
+                accs, child = access(s, env, who)
+                for a in accs:
+                    seen(a)
+                if child:
+                    for inst in open_:
+                        for a in child.accs:
+                            for b in inst.accs:
+                                if same(a, b):
+                                    clash(a, b, 'two tasks')
+                    open_.append(child)
+                    if me is not None:
+                        me.unended = True
+                        me.accs += child.accs
+            elif k == 'spawn':
+                inst = _Inst(s)
+                inst.plain = True
+                inst.turn = turn
+                inst.root = me.root if me is not None else id(s)
+                inner = []
+                walk(s[2], dict(env), inner, inst, paths, 0, turn + ('task',))
+                inst.unended = inst.unended or bool(inner)
+                for old in open_:
+                    for a in inst.accs:
+                        for b in old.accs:
+                            # two tasks of one spawn hold the same bindings
+                            if same(a, b, old.stmt is not s):
+                                clash(b, a, 'two tasks')
+                for gone in inst.gone:      # handed on by the time anyone looks
+                    hand_over(gone, open_)
+                open_.append(inst)
+                if s[1]:
+                    env[s[1]] = ('task', inst)
+                if me is not None:
+                    me.accs += inst.accs    # what its task does, it may do meanwhile
+                    me.gone += inst.gone
+                    me.plain = False
+            elif k == 'await':
+                inst = env[s[1]][1]
+                if inst in open_ and not inst.unended:
+                    open_.remove(inst)
+            elif k in ('set', 'send'):
+                if me is not None:
+                    sig = env[s[1]]
+                    top = depth == 0 and sets.get(s[1]) == 1 and me.signal is None
+                    # the followed shape: one store, a statement of the
+                    # task's own body, the spawn in the block of the flag,
+                    # only `h.f` before it
+                    ok = top and me.plain and sig[2] == me.turn
+                    me.signal = [sig[1], ok, True]
+            elif k == 'sendh':
+                # The handle is handed to whoever receives it: from here on
+                # some other thread may use the object, ordered with nothing
+                # the sender does next. A channel only one thread uses hands
+                # it to nobody.
+                if len(users.get(s[1], ())) > 1:
+                    gone = _Inst(s)
+                    v = env[s[2]]
+                    gone.accs = [_Access('cell', v[1], True, None, lines.get(id(s), 0), 'sent',
+                                         (s[2], v[1]), (own(v[2], who)[0],) * 2, env[s[1]][1])]
+                    gone.unended = True
+                    hand_over(gone, open_)
+                    if me is not None:
+                        # to the code around the task it is a handle that
+                        # was sent, whoever held it
+                        far = _Inst(s)
+                        far.accs = [_Access('cell', v[1], True, None, lines.get(id(s), 0), 'sent',
+                                            (s[2], v[1]), (False, False), env[s[1]][1])]
+                        far.unended = True
+                        me.unended = True
+                        me.gone.append(far)
+                        me.plain = False
+            elif k in ('wait', 'recv'):
+                sig = env[s[1]]
+                for inst in list(open_):
+                    if inst.signal and inst.signal[0] == sig[1] and inst.signal[1] \
+                            and not inst.unended:
+                        open_.remove(inst)
+            elif k == 'loop':
+                for n in range(3):
+                    r = walk(s[1], dict(env), open_, me, paths, depth + 1, turn + (id(s), n))
+            elif k == 'if0':
+                if paths.choose():
+                    r = walk(s[1], dict(env), open_, me, paths, depth + 1, turn)
+                    if r == 'continue':
+                        return r
+            elif k == 'continue':
+                return 'continue'
+        return None
+
+    paths = _Paths()
+    while True:
+        try:
+            walk(prog.body, {}, [], None, paths, 0, ())
+        except _Stop as e:
+            return 'reject', str(e)
+        if not paths.more():
+            return 'accept', ''

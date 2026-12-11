@@ -4254,11 +4254,19 @@ stores to a field or implementations of an interface requires a written
   copied, stored, passed on to be kept or captured by a closure. A copy
   of an outer handle, a handle read from a field or a list, a parameter,
   a loop variable and a pattern binding may be the same object on every
-  turn, so the earlier task still counts. For direct local strong handles, the checker follows
-  copies and
-  reassignments. A write through a handle in the task conflicts with an
-  access through another local that still holds that object. Assigning the
-  local a different object before the access ends that alias.
+  turn, so the earlier task still counts. For direct local strong handles,
+  the checker follows copies and reassignments. While the task may run,
+  another local that may still hold the object may not be used to write
+  it, and may not be used at all when the task may write it. Assigning
+  the local a different object before the access ends that alias. A write
+  here is anything that may write: an assignment to a field, a call of a
+  method that is not `readonly` or `pure`, a call that is given the
+  handle, and a `send` of the handle, since the thread that receives it
+  may write the object. What may happen counts, not only what must: a
+  write under an `if` in the task is a write. Another task started while
+  the first may run is code around the first too: it may not capture the
+  same binding, nor a second binding of the object when either task may
+  write it.
 - **Objects reached another way.** The checker knows which object a
   local strong handle holds, and follows copies of it by name. An object
   reached any other way has no identity it can follow: through a field
@@ -4274,7 +4282,14 @@ stores to a field or implementations of an interface requires a written
   on any value, and a function given one, may also write every object the
   value reaches through the `shared` and `weak` handles it holds: in its
   fields, list elements, tuple parts and enum payloads, and in the
-  objects those handles share, at any depth. Those objects are reached
+  objects those handles share, at any depth. A `readonly` or `pure`
+  method reads the object it is called on; a constructor is a function
+  given its arguments. What another task started in the window does
+  counts as done by the code around the first task, and a closure that
+  code calls is followed. Two tasks of one spawn in a loop are checked
+  against each other the same way: the spawn may not be reached again,
+  while the task of an earlier turn may run, when the task writes an
+  object it has no identity for (and no lock orders the two turns). Those objects are reached
   with no identity either, so `h.bump()` on an object `h` that holds a
   `shared T` counts as a write of some `T`, on either side. A method of a
   list, a map or a set, of a lock, a channel or an atomic, and a built-in
@@ -4298,7 +4313,9 @@ stores to a field or implementations of an interface requires a written
   Against any other access the object a lock holds has no identity: a
   handle to it may also be held outside the lock (`Mutex(cell)` with
   `cell` used again, or a handle taken out with `get()` and kept), and
-  the mutex orders only its own users. The message says which way the object was
+  the mutex orders only its own users. A function that is given a lock
+  reaches what the lock holds under the lock's guards: the call counts as
+  a write, made under that lock, of an object with no identity. The message says which way the object was
   reached; `await` the task first, share the object as `Mutex[T]`, or give
   the task a copy of what it needs. Correct shapes are rejected where the
   checker cannot show that two objects of one type differ: the task
@@ -4333,7 +4350,16 @@ stores to a field or implementations of an interface requires a written
 - **Channels.** A value sent on a channel may not hold a checked pointer or
   a view, and a `shared` handle to an object that can be written may not be
   sent from a binding the sender uses again, itself or through a second
-  binding of the handle. A channel that stays a local of one thread is
+  binding of the handle. The thread that takes the handle may write the
+  object, ordered with nothing the sender does after the send. So after
+  sending a `shared T` the sender may not reach a `T` with no identity (a
+  field, a list element, what a lock holds, and the other ways listed
+  above), and when what it sent has no identity itself (`ch.send(b.c)`),
+  it may not reach any `T` that is not a new object of its own. A task
+  that has received a handle from the channel is not in conflict with the
+  send that gave it the object. A local holding a new object that is only
+  reached through and then sent is handed over: nothing of the sender
+  reaches it afterwards. A channel that stays a local of one thread is
   exempt.
 
 **Publishing through an atomic flag.** An atomic store happens before
@@ -4394,6 +4420,12 @@ anywhere only by `recv()` and by one `send(x)` that is a statement of the
 task's own body, the spawn runs once per channel, the task reaches the
 object only as `h.f` before the send, and in the send and after it names
 nothing the flag's rule excludes after the store.
+
+A signal orders everything the task did. When every object the task
+reaches is one it publishes this way through the same signal, the code
+that started it may, after the wait, also use objects it has no identity
+for (`results[i].v`); when the task reaches any object another way, those
+stay in conflict until the task is awaited.
 
 ```iron
 object Cell {
@@ -4944,7 +4976,13 @@ body. It is not a proof about the program, for these reasons:
     uses the object only while a guard of the lock is held. A function
     that takes a handle out with `l.lock().get()` and writes through it
     after that temporary guard is gone races with the other users of the
-    lock, unreported.
+    lock, unreported. A lock held in a field of what a call is given is
+    not counted as reached by the call at all.
+  - In the thread rule, a lock the program takes by convention around an
+    object that is not inside it (`val g = STATE.lock()` and then a write
+    of an unrelated `shared` object). The checker sees the write and no
+    lock that orders it, and rejects a correct program; put the object in
+    the lock (`Mutex(state)`).
   - In the thread rule, a write of a global made through a pointer to it
     that was first stored somewhere (a field, a list, a local of another
     function). A method that assigns a field of its receiver, grows a list

@@ -273,6 +273,47 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # The thread rule against its reference model (#1211,
+  # tests/fuzz/thread_fuzz.py): task programs from a first seed that moves
+  # with the run number. The model runs each program and lists its data
+  # races under the happens-before relation of manual 7.5.2; a program the
+  # checker accepts with a race fails the job, reduced. Programs the rule
+  # rejects without a race are counted by class in the log.
+  threads:
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/toolchain
+
+      - name: Install dependencies
+        run: |
+          (sudo apt-get update -o Acquire::Retries=3 || true)
+          sudo apt-get install -y cmake ninja-build clang
+
+      - name: Build ironc (Release)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -G Ninja
+          cmake --build build --target ironc
+
+      - name: Check 40000 task programs against the model
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          first=$((3000000 + RUN * 40000))
+          echo "seeds $first to $((first + 39999))"
+          python3 tests/fuzz/thread_fuzz.py cases build/ironc fuzz-threads
+          python3 tests/fuzz/thread_fuzz.py run build/ironc fuzz-threads "$first" 40000 -j4 --reduce
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-threads-${{ github.run_id }}
+          path: fuzz-threads/
+          retention-days: 30
+
   # Data shapes combined with operations (#1194, tests/fuzz/shape_fuzz.py):
   # programs from a first seed that moves with the run number, each built
   # with every pipeline and run under valgrind. Failures are reduced and

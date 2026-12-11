@@ -1,0 +1,26 @@
+-- B7: the task of every turn calls a method that may write the one
+-- object they all hold (#1211).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    for i in range(2) {
+        val again = cell
+        spawn("turn") {
+            again.bump()
+            return 0
+        }
+    }
+}
