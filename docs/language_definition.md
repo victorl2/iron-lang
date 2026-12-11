@@ -2046,7 +2046,11 @@ func main() {
 
 A written thread-safety promise is checked on every build. A
 `threadsafe object` must have thread-safe fields. Each object implementing
-a `threadsafe interface` must meet the same requirement. A
+a `threadsafe interface` must meet the same requirement. State such an
+object changes goes behind a lock or an atomic: a `Mutex[T]` field, or a
+`shared Mutex[T]`, `shared RWLock[T]` or `shared` atomic field when
+copies of the object are to share it, is thread-safe when `T` may be
+shared under a lock (6.9.8). A
 `threadsafe func(A) -> R` accepts a named function or a closure whose
 captures are all thread-safe and immutable. The parameter and result types
 describe calls to the function. They are independent of its captures.

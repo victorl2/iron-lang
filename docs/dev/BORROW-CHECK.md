@@ -1257,7 +1257,11 @@ it as it judges the object: `shared Channel[T]` and the atomics are
 sendable, `shared Mutex[T]` and `shared RWLock[T]` when `T` is sendable
 under a lock (`in_lock`: handles allowed, pointers and views not). The
 same answer holds for a field (`frozen` already let a sync field
-through), for the `ThreadSafe` bound and for a `task(parameter)` fact.
+through), for the `ThreadSafe` bound, for a field of a `threadsafe
+object` (#1403: `shared Mutex[Int]` was `E0840`,
+`thread_threadsafe_shared_lock_field.iron`) and for a `task(parameter)`
+fact (#1407: a `shared Channel[Job]` given to a function that starts a
+task, `thread_shared_channel_given.iron`).
 
 **What had to see through the handle** (borrow_threads.c, guard_rules.c),
 each found by a probe or by the model:
