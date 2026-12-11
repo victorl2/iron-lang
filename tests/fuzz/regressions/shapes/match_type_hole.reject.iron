@@ -1,0 +1,17 @@
+// #1260: a match on a generic variant without payload has no type to
+// match: rejected with E0229 at the subject, not with the arm binding
+// taking the enum's type parameter.
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func main() {
+    match Mb.No {
+        Mb.No -> println("no")
+        Mb.So(v) -> {
+            val w = v
+            println("so {w}")
+        }
+    }
+}

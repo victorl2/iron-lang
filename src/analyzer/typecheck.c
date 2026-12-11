@@ -961,6 +961,22 @@ static void tc_define_pattern_bindings(TypeCtx *ctx,
     if (!pattern_node || pattern_node->kind != IRON_NODE_PATTERN) return;
     Iron_Pattern *pat = (Iron_Pattern *)pattern_node;
 
+    /* A subject that failed to check (reported already): the bindings take
+     * the error type, not the payload types of the enum the pattern names,
+     * which for a generic enum are its type parameters (`T`, #1260). */
+    if (enum_type && enum_type->kind == IRON_TYPE_ERROR) {
+        for (int j = 0; j < pat->binding_count; j++) {
+            const char *bname = pat->binding_names ? pat->binding_names[j] : NULL;
+            Iron_Node *nested = pat->nested_patterns ? pat->nested_patterns[j] : NULL;
+            if (bname)
+                tc_define(ctx, bname, IRON_SYM_VARIABLE, pattern_node, pat->span, false,
+                          enum_type);
+            else if (nested)
+                tc_define_pattern_bindings(ctx, enum_type, nested);
+        }
+        return;
+    }
+
     Iron_EnumDecl *ed = NULL;
     Iron_Type     *pat_enum_type = enum_type;
 
@@ -13200,6 +13216,24 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             Iron_MatchStmt *ms = (Iron_MatchStmt *)node;
             if (ms->is_comptime) break;
             Iron_Type *subject_type = check_expr(ctx, ms->subject);
+            /* A subject with no complete type of its own (`match Mb.No`,
+             * an `Mb[<null>]`) is E0229, as an unannotated binding of it
+             * is (#1208): the bindings of an arm (`Mb.So(v)`) would take
+             * the template's `T` (#1260). */
+            if (subject_type && subject_type->kind == IRON_TYPE_ENUM &&
+                type_has_hole(subject_type)) {
+                const char *en = subject_type->enu.decl && subject_type->enu.decl->name
+                                     ? subject_type->enu.decl->name : "E";
+                char help[320];
+                snprintf(help, sizeof(help),
+                         "the value has no type of its own (a variant without payload): "
+                         "bind it with a type first, e.g. `val m: %s[T] = ...`, then `match m`",
+                         en);
+                emit_error(ctx, IRON_ERR_EMPTY_LITERAL_NO_TYPE, ms->subject->span,
+                           "cannot infer the type of the matched value",
+                           iron_arena_strdup(ctx->arena, help, strlen(help)));
+                subject_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+            }
             /* v4 hole-closure (E0323): HIR->LIR lowers `match` to a C
              * `switch`, which only implements integer-literal patterns and
              * enum-variant patterns. Any other subject type miscompiles
