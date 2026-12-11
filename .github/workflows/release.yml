@@ -979,7 +979,10 @@ jobs:
     needs: [scope, stamp, package, build-windows, runtime-bundles, ml-bridges, release-wasm]
     if: >-
       !cancelled() && needs.stamp.outputs.channel != '' &&
-      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'skipped')
+      needs.scope.result == 'success' && needs.stamp.result == 'success' &&
+      needs.package.result == 'success' && needs.build-windows.result == 'success' &&
+      needs.runtime-bundles.result == 'success' && needs.ml-bridges.result == 'success' &&
+      needs.release-wasm.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
