@@ -1346,7 +1346,8 @@ class Gen:
             code.append(f'println("{kname(key)} " + {self.show_fn(el)}({m}.get({kexpr(key)})))')
             out.append(f'{kname(key)} ' + self.show(el, ent[key]))
         n, hs = self.fresh('n'), self.fresh('h')
-        code += [f'var {n} = 0', f'var {hs} = 0', f'for (k, v) in {m} {{',
+        alts = [(len(code) + 2, f'for (k, v) in {m} {{', IMPLICIT_COPY)]
+        code += [f'var {n} = 0', f'var {hs} = 0', f'for k in {m}.keys() {{',
                  f'    {n} += 1', f'    {hs} += k.hash()', '}',
                  f'println("{{{n}}} {{{hs}}}")']
         out.append(f'{len(ent)} {sum(khash(k) for k in ent)}')
@@ -1367,10 +1368,11 @@ class Gen:
         out.append(('true' if key in items else 'false') + f' {len(items - {key})}')
         items.discard(key)
         n2 = self.fresh('n')
-        code += [f'var {n2} = 0', f'for k in {s} {{', f'    {n2} += k.hash() + 1', '}',
+        alts.append((len(code) + 1, f'for k in {s} {{', IMPLICIT_COPY))
+        code += [f'var {n2} = 0', f'for k in {s}.values() {{', f'    {n2} += k.hash() + 1', '}',
                  f'println("{{{n2}}}")']
         out.append(str(sum(khash(k) + 1 for k in items)))
-        return Probe('push', [t], code, out)
+        return Probe('push', [t], code, out, alts)
 
     def p_return(self):
         r = self.r

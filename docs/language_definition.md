@@ -878,7 +878,7 @@ lists pass between generic and other code as they are; so are `T?`,
 `(T, Int)`, `Map[K, T]` and a field of type `T`. An interface value is
 never copied implicitly (section 6.8), in generic code as elsewhere: an
 instance with `T` = an interface whose body copies a `T` value (binds one
-from a binding, stores or returns a parameter) is `E0328`, reported in the
+from a binding or a lending getter, stores or returns a parameter) is `E0328`, reported in the
 generic body, and `E0286` when an implementor of the interface is `nocopy`
 (section 6.7). Each of the following
 keeps an interface type from satisfying a constraint, and `E0206` names
@@ -3319,8 +3319,8 @@ that implements the interface (its own `impl`, or a `patch` of it, in the
 program or a module it imports) is `nocopy` or holds a `nocopy` value,
 those copies are `E0286`, as is every place that would copy the value
 implicitly, and the diagnostic names the implementor and where it is
-declared. Moving a fresh value in and lending (parameters, `get`, `for`
-over a list, method calls) keep working. Use the concrete type where
+declared. Moving a fresh value in and lending (parameters, list and map `get`, list elements and map values in a `for`
+loop, method calls) keep working. Use the concrete type where
 values must be copied.
 
 A parameter of a `nocopy` type, or of a type holding one by value, borrows
@@ -3475,8 +3475,14 @@ The rules, all enforced at compile time with `E0328`:
   each element, as it does for a list of lists, and a `match` arm views
   the payload of its subject (`E.A(s) -> ...` with a payload that is or
   holds an interface value): neither copies, and binding the element or
-  the payload to another owner is the same error. A loop over a map binds
-  each value to a copy (9.10), and `xs.get(i)` and `m.get(k)` return one.
+  the payload to another owner is the same error. For these types
+  `xs.get(i)`, `xs.get_unchecked(i)` and `m.get(k)` lend the element for
+  the expression. A map loop lends its value for the iteration (9.10).
+  Use `m.get(k).copy()` to keep a copy. A map's `get_or` and a mutex or
+  read/write guard's `get` produce owned results. Write
+  `m.get_or(k, d).copy()` or `g.get().copy()` to request that result.
+  Removing an element with `pop` or `remove` from a list or `recv`
+  from a channel moves it.
 - A function or method receives a list argument by reference for the
   duration of the call; it may read it, and mutate it only through a `var`
   parameter. A pointer to one of its elements may only be passed to a call,
@@ -7293,15 +7299,21 @@ false 2
 A map or set owns its keys and values exactly as a list owns its elements
 (section 6.8): `put` and `add` take ownership of their arguments (a value
 copied out of a binding is retained or cloned first), `get` and `get_or`
-hand out a copy that the caller owns (a value that is or holds a `nocopy`
+ordinarily hand out a copy that the caller owns. For an interface value or
+a value holding one by value, `get` lends the element and `get_or`
+requires an explicit `.copy()` on the result (6.8). A value that is or holds a `nocopy`
 value such as a `Box` cannot be copied: `get` lends it for the expression,
 `m.get(k).unwrap()`, and binding, storing or returning it, `get_or`,
-`values()` and `copy()` are `E0286`, section 6.7), `remove`, `clear` and scope exit
+`values()` and `copy()` are `E0286` (section 6.7). `remove`, `clear` and scope exit
 drop what they remove, and a map binding is never duplicated implicitly
 (`E0328`): write `copy()` or `take()`, or share it as `shared Map[K, V]`.
 `put`, `remove`, `clear`, `add` and `take` need a `var` binding (`E0235`).
 `for (k, v) in m` visits every entry with read-only copies of the key and
-the value (a value holding a `nocopy` value is lent instead); `for x in s` visits every item.
+the value, except that a value holding an interface or a `nocopy` part
+is lent to the body. The body cannot change the table while it lends the
+value. `for x in s` visits every item. When keys hold an interface value,
+request their snapshot explicitly with `m.keys()` or `s.values()`
+(`E0328`).
 Iterating a map or set whose keys hold a `nocopy` value, and `keys()` of one, is `E0286`. Iteration order is unspecified,
 and the loop body must not add or remove entries of the map it iterates.
 `get` on a missing key is a panic ("key not found in map"), so test with

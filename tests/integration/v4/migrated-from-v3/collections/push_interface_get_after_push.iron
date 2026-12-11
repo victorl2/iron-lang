@@ -55,10 +55,10 @@ func main() {
   -- .get(1) -> Square(2).area() = 4
   -- .get(2) -> Circle(3).area() = 27
   -- .get(3) -> Square(4).area() = 16
-  var a = shapes.get(0)
-  var b = shapes.get(1)
-  var c = shapes.get(2)
-  var d = shapes.get(3)
+  var a = shapes.get(0).copy()
+  var b = shapes.get(1).copy()
+  var c = shapes.get(2).copy()
+  var d = shapes.get(3).copy()
 
   println("{a.area()}")
   println("{b.area()}")

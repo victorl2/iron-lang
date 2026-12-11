@@ -1,0 +1,60 @@
+interface Read {
+    readonly func read() -> Int
+}
+object Count impl Read {
+    val n: Int
+    copy { println("copy {self.n}") }
+    drop { println("drop {self.n}") }
+    readonly func read() -> Int { return self.n }
+}
+object Holder {
+    val value: Read
+}
+
+func table() -> Map[Int, Read] {
+    var m = Map[Int, Read]()
+    m.put(1, Count(10))
+    return m
+}
+
+func first(m: Map[Int, Read]) -> Int {
+    for (k, v) in m {
+        if k == 1 { return v.read() }
+    }
+    return 0
+}
+
+func items() -> [Read] { return [Count(32)] }
+
+func main() {
+    var m = table()
+    for (k, v) in m { println("{k} {v.read()}") }
+    println("{table().get(1).read()}")
+    match table().get(1) {
+        Count(n) -> println("matched {n.n}")
+        else -> println("other")
+    }
+    println("first {first(m)}")
+    m.put(2, m.get(1).copy())
+    println("read {m.get(1).read()} removed {m.remove(2)}")
+    val c = m.get(1).copy()
+    println("{c.read()}")
+    var hs = Map[Int, Holder]()
+    hs.put(2, Holder(Count(20)))
+    for (k, v) in hs { println("{k} {v.value.read()}") }
+    println("{hs.get(2).value.read()}")
+    val xs: [Read] = [Count(30)]
+    println("{xs.get(0).read()}")
+    match items().get(0) {
+        Count(n) -> println("list match {n.n}")
+        else -> println("other")
+    }
+    val item = xs.get(0).copy()
+    println("{item.read()}")
+    val choice = m.get_or(1, Count(31)).copy()
+    println("choice {choice.read()}")
+    val lock = Mutex[Read](Count(40))
+    val g = lock.lock()
+    val owned = g.get().copy()
+    println("{owned.read()}")
+}

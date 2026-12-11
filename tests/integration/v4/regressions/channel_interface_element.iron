@@ -16,5 +16,5 @@ func main() {
     val mu = Mutex[Shape](first)
     val g = mu.lock()
     g.set(Sq(5, "another square with a long heap allocated name"))
-    println("{g.get().area()}")
+    println("{g.get().copy().area()}")
 }

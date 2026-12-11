@@ -62,7 +62,8 @@ func main() {
     println("{m.len()} {m.get(Pt(2))} {m.get(Loose(2))}")
 
     var total = 0
-    for (k, v) in m {
+    for k in m.keys() {
+        val v = m.get(k.copy())
         total = total + v + k.hash()
     }
     println("total {total}")
@@ -72,7 +73,7 @@ func main() {
     var s = Set[Hashable]()
     println("{s.add(Pt(1))} {s.add(Tag("a"))} {s.add(Pt(1))} {s.add(Tag("a"))} {s.add(Loose(1))} {s.len()}")
     var hs = 0
-    for k in s {
+    for k in s.values() {
         hs = hs + k.hash()
     }
     println("set hashes {hs}")

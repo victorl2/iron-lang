@@ -367,6 +367,7 @@ typedef struct IronLIR_DropEntry_s {
 } IronLIR_DropEntry;
 /* scope_leave value of the entry that ends a for loop's pin on its list. */
 #define DROP_ENTRY_ITER_UNPIN (-1)
+#define DROP_ENTRY_MAP_UNPIN (-2)
 
 /* An owned temporary passed as a call argument, released / dropped after
  * the call (value is the rc value, or the slot holding the object). */
@@ -813,30 +814,6 @@ static bool hir_type_owns_list(const Iron_Type *t, int depth) {
     return false;
 }
 
-/* A type that holds an interface value by value (an object field, a tuple
- * part, either through an optional): never copied implicitly (#1376). */
-static bool hir_type_holds_interface(const Iron_Type *t, int depth) {
-    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
-    if (!t || depth > 16) return false;
-    if (t->kind == IRON_TYPE_INTERFACE) return true;
-    if (t->kind == IRON_TYPE_TUPLE) {
-        for (int i = 0; i < t->tuple.elem_count; i++)
-            if (hir_type_holds_interface(t->tuple.elem_types[i], depth + 1)) return true;
-        return false;
-    }
-    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
-    if (t->object.elem && t->object.decl->name &&
-        (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
-        return false;
-    Iron_ObjectDecl *od = t->object.decl;
-    for (int i = 0; i < od->field_count; i++) {
-        Iron_Field *f = (Iron_Field *)od->fields[i];
-        Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-        if (hir_type_holds_interface(ft, depth + 1)) return true;
-    }
-    return false;
-}
-
 /* Fix up the copy stored at `slot` when it was copied out of a place. */
 static void emit_copy_fixup_at(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *src,
                                Iron_Type *t, IronLIR_ValueId slot,
@@ -1016,28 +993,39 @@ static IronLIR_ValueId register_statement_temp(HIR_to_LIR_Ctx *ctx, Iron_Type *t
     return slot;
 }
 
-static void finish_statement_temps(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
-    while (arrlen(ctx->statement_temps)) {
-        StatementTemp temp = arrpop(ctx->statement_temps);
-        if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-        IronLIR_Block *next = NULL;
-        if (temp.active != IRON_LIR_VALUE_INVALID) {
-            Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
-            IronLIR_Instr *active = iron_lir_load(ctx->current_func, ctx->current_block,
-                                                  temp.active, bt, span);
-            IronLIR_Block *drop = new_block(ctx, make_label(ctx, "temp_drop"));
-            next = new_block(ctx, make_label(ctx, "temp_done"));
-            iron_lir_branch(ctx->current_func, ctx->current_block, active->id, drop->id, next->id, span);
-            switch_block(ctx, drop);
-            IronLIR_Instr *no = iron_lir_const_bool(ctx->current_func, drop, false, bt, span);
-            iron_lir_store(ctx->current_func, drop, temp.active, no->id, span);
-        }
-        emit_owned_drop(ctx, temp.slot, temp.type, span);
-        if (next) {
-            iron_lir_jump(ctx->current_func, ctx->current_block, next->id, span);
-            switch_block(ctx, next);
-        }
+static IronLIR_ValueId intr_call(HIR_to_LIR_Ctx *ctx, const char *base, const char *suffix,
+                                 IronLIR_ValueId *args, int argc, Iron_Type *type,
+                                 bool by_addr, Iron_Span span);
+
+static void finish_statement_temp(HIR_to_LIR_Ctx *ctx, StatementTemp temp, Iron_Span span) {
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    IronLIR_Block *next = NULL;
+    if (temp.active != IRON_LIR_VALUE_INVALID) {
+        Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
+        IronLIR_Instr *active = iron_lir_load(ctx->current_func, ctx->current_block,
+                                              temp.active, bt, span);
+        IronLIR_Block *drop = new_block(ctx, make_label(ctx, "temp_drop"));
+        next = new_block(ctx, make_label(ctx, "temp_done"));
+        iron_lir_branch(ctx->current_func, ctx->current_block, active->id, drop->id, next->id, span);
+        switch_block(ctx, drop);
+        IronLIR_Instr *no = iron_lir_const_bool(ctx->current_func, drop, false, bt, span);
+        iron_lir_store(ctx->current_func, drop, temp.active, no->id, span);
     }
+    if (!temp.type) /* token for a map value lent through this expression */
+        intr_call(ctx, "iron_list_iter_unpin", NULL, &temp.slot, 1, NULL, false, span);
+    else if (type_is_rc_like(temp.type))
+        emit_rc_release_for_type(ctx, temp.type, temp.slot, span);
+    else
+        emit_owned_drop(ctx, temp.slot, temp.type, span);
+    if (next) {
+        iron_lir_jump(ctx->current_func, ctx->current_block, next->id, span);
+        switch_block(ctx, next);
+    }
+}
+
+static void finish_statement_temps(HIR_to_LIR_Ctx *ctx, Iron_Span span) {
+    while (arrlen(ctx->statement_temps))
+        finish_statement_temp(ctx, arrpop(ctx->statement_temps), span);
 }
 
 static bool is_nocopy_object(const Iron_Type *t) {
@@ -1174,6 +1162,11 @@ static void emit_drop_entries_at_depth(HIR_to_LIR_Ctx *ctx, int d, Iron_Span spa
         }
         /* The end of a `for` loop's pin on the list it iterates (#734);
          * alloca_id is the list value. */
+        if (entry->scope_leave == DROP_ENTRY_MAP_UNPIN) {
+            if (ctx->current_block && !block_is_terminated(ctx->current_block))
+                intr_call(ctx, "iron_list_iter_unpin", NULL, &entry->alloca_id, 1, NULL, false, span);
+            continue;
+        }
         if (entry->scope_leave == DROP_ENTRY_ITER_UNPIN) {
             if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
             IronLIR_Instr *uref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
@@ -2387,6 +2380,42 @@ static IronLIR_ValueId intr_call(HIR_to_LIR_Ctx *ctx, const char *base, const ch
     return call->id;
 }
 
+/* A receiver that owns the borrowed element must live as long as its
+ * loan. Ordinarily this is the full expression. For a loop binding or
+ * match subject it is the scope containing the body. */
+static void keep_getter_temps(HIR_to_LIR_Ctx *ctx, TempOwned *temps, bool scoped, Iron_Span span) {
+    for (int i = 0; i < (int)arrlen(temps); i++) {
+        if (temps[i].statement_lifetime) continue;
+        if (scoped) {
+            IronLIR_DropEntry owner = {0};
+            owner.alloca_id = temps[i].value;
+            owner.object_type = temps[i].type;
+            owner.is_direct_value = !temps[i].is_slot;
+            arrput(ctx->drop_stacks[ctx->defer_depth - 1], owner);
+        } else {
+            register_statement_temp(ctx, temps[i].type, temps[i].value, span);
+        }
+        temps[i].statement_lifetime = true;
+    }
+}
+
+static void pin_map_get(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_ValueId receiver,
+                        TempOwned *temps, bool by_addr, Iron_Span span) {
+    if (!iron_hir_map_get_lends(expr)) return;
+    if (!expr->method_call.scoped_loan && !iron_type_holds_interface(expr->type)) return;
+    keep_getter_temps(ctx, temps, expr->method_call.scoped_loan, span);
+    Iron_Type *token_t = iron_type_make_ptr(ctx->lir_arena, iron_type_make_primitive(IRON_TYPE_UINT8), true);
+    IronLIR_ValueId token = intr_call(ctx, "__hash.pin", NULL, &receiver, 1, token_t, by_addr, span);
+    if (expr->method_call.scoped_loan) {
+        IronLIR_DropEntry entry = {0};
+        entry.alloca_id = token;
+        entry.scope_leave = DROP_ENTRY_MAP_UNPIN;
+        arrput(ctx->drop_stacks[ctx->defer_depth - 1], entry);
+    } else {
+        register_statement_temp(ctx, NULL, token, span);
+    }
+}
+
 static IronLIR_ValueId intr_tuple(HIR_to_LIR_Ctx *ctx, Iron_Type *type,
                                   IronLIR_ValueId a, IronLIR_ValueId b, Iron_Span span) {
     IronLIR_ValueId vals[2] = { a, b };
@@ -2658,7 +2687,7 @@ static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, Iron
     return place;
 }
 
-static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     if (!expr) return IRON_LIR_VALUE_INVALID;
     if (!ctx->current_block) return IRON_LIR_VALUE_INVALID; /* dead code after return */
 
@@ -3362,7 +3391,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
              strcmp(expr->method_call.object->type->rc.inner->object.decl->name, "Set") == 0) &&
             expr->method_call.method) {
             const char *m = expr->method_call.method;
-            /* (a value holding a nocopy part is lent, not copied, #1313) */
+            /* A map lends values holding an interface or nocopy part. */
             const char *tm = strcmp(m, "copy") == 0 ? "clone"
                            : iron_hir_map_get_lends(expr) ? "lend" : m;
             size_t nl = strlen(tm) + 8;
@@ -3392,6 +3421,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             IronLIR_Instr *ccall = iron_lir_call(ctx->current_func, ctx->current_block, NULL,
                                                  cref->id, cargs, cargc, type, span);
             ccall->call.self_by_addr = false;   /* the rc handle is the table pointer */
+            pin_map_get(ctx, expr, self_val, htemps, false, span);
             release_owned_temps(ctx, &htemps, span);
             arrfree(cargs);
             return ccall->id;
@@ -3510,6 +3540,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 /* helpers take T* / Iron_***; a `shared` handle is that
                  * address already */
                 ccall->call.self_by_addr = !res_through_handle;
+                if (is_hash) pin_map_get(ctx, expr, self_val, htemps, true, span);
                 release_owned_temps(ctx, &htemps, span);
                 arrfree(cargs);
                 return ccall->id;
@@ -3627,13 +3658,20 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                     }
                 }
                 if (expr->method_call.method &&
-                    strcmp(expr->method_call.method, "get_unchecked") == 0 &&
+                    (strcmp(expr->method_call.method, "get_unchecked") == 0 ||
+                     (strcmp(expr->method_call.method, "get") == 0 && iron_type_holds_interface(type))) &&
                     expr->method_call.arg_count == 1) {
                     IronLIR_ValueId u_arr = lower_expr(ctx, expr->method_call.object);
                     IronLIR_ValueId u_idx = lower_expr(ctx, expr->method_call.args[0]);
                     IronLIR_Instr *u_get = iron_lir_get_index(ctx->current_func,
                         ctx->current_block, u_arr, u_idx, type, span);
-                    u_get->index.bounds_unchecked = true;
+                    u_get->index.bounds_unchecked = strcmp(expr->method_call.method, "get_unchecked") == 0;
+                    if (iron_type_holds_interface(type)) {
+                        TempOwned *temps = NULL;
+                        note_owned_temp(ctx, &temps, expr->method_call.object, u_arr, span);
+                        keep_getter_temps(ctx, temps, expr->method_call.scoped_loan, span);
+                        arrfree(temps);
+                    }
                     return u_get->id;
                 }
                 if (expr->method_call.method &&
@@ -4671,6 +4709,26 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
     }
 }
 
+/* A scalar read or an explicit copy has consumed its operand. Release the
+ * pins from that operand before a sibling expression can mutate the map.
+ * A pin for an outer argument remains live across the consuming call. */
+static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
+    ptrdiff_t first = arrlen(ctx->statement_temps);
+    IronLIR_ValueId result = lower_expr_inner(ctx, expr);
+    if (arrlen(ctx->statement_temps) <= first || !expr || !expr->type) return result;
+    bool copy = expr->kind == IRON_HIR_EXPR_METHOD_CALL && expr->method_call.method &&
+                strcmp(expr->method_call.method, "$copy") == 0;
+    if (copy || expr->type->kind == IRON_TYPE_BOOL || iron_type_is_numeric(expr->type)) {
+        for (ptrdiff_t i = arrlen(ctx->statement_temps); i-- > first;) {
+            StatementTemp temp = ctx->statement_temps[i];
+            if (temp.type) continue;
+            arrdel(ctx->statement_temps, i);
+            finish_statement_temp(ctx, temp, expr->span);
+        }
+    }
+    return result;
+}
+
 /* ── Emit defer cleanup blocks ───────────────────────────────────────────── */
 static void emit_defer_cleanup(HIR_to_LIR_Ctx *ctx, IronLIR_Block *after_block,
                                 Iron_Span span) {
@@ -5028,7 +5086,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                     /* an interface value is never copied
                                      * implicitly (#1376): the payload is
                                      * viewed too */
-                                    hir_type_holds_interface(type, 0) ||
+                                    iron_type_holds_interface(type) ||
                                     /* a nocopy payload has the subject as its
                                      * single owner, likewise */
                                     iron_type_held_nocopy_part(type) != NULL);

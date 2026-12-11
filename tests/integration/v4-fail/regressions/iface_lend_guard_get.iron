@@ -1,0 +1,18 @@
+interface Read {
+    readonly func read() -> Int
+}
+object Count impl Read {
+    val n: Int
+    copy { println("copy {self.n}") }
+    drop { println("drop {self.n}") }
+    readonly func read() -> Int { return self.n }
+}
+object Holder {
+    val value: Read
+}
+
+func main() {
+    val m = Mutex[Read](Count(1))
+    val g = m.lock()
+    val owned = g.get()
+}

@@ -28,6 +28,7 @@ typedef struct {
     Iron_Arena    *arena;
     Iron_DiagList *diags;
     Iron_MethodIndex *methods;  /* the program's methods by name */
+    Iron_Node *explicit_getter;
 } ListOwnCtx;
 
 /* A Map or Set owns its table exactly like a list owns its buffer (#193):
@@ -67,30 +68,6 @@ static const Iron_Type *strip_nullable(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
 }
 
-/* An interface value, or a value that holds one by value (an object field,
- * a tuple part, either through an optional): what it holds, and so what a
- * copy costs, cannot be seen where it is used, so it is never duplicated
- * implicitly (#1376). `x.copy()` is the copy. A shared handle, a heap
- * pointer and a list are handles here: a list has its own rule. */
-static bool holds_interface(const Iron_Type *t, int depth) {
-    t = strip_nullable(t);
-    if (!t || depth > 16) return false;
-    if (t->kind == IRON_TYPE_INTERFACE) return true;
-    if (t->kind == IRON_TYPE_TUPLE) {
-        for (int i = 0; i < t->tuple.elem_count; i++)
-            if (holds_interface(t->tuple.elem_types[i], depth + 1)) return true;
-        return false;
-    }
-    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || is_hash_container(t)) return false;
-    Iron_ObjectDecl *od = t->object.decl;
-    for (int i = 0; i < od->field_count; i++) {
-        Iron_Field *f = (Iron_Field *)od->fields[i];
-        Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-        if (ft && holds_interface(ft, depth + 1)) return true;
-    }
-    return false;
-}
-
 /* (A tuple holding a list is copied by copying the list too.) */
 static bool owns_list(const Iron_Type *t) {
     t = strip_nullable(t);
@@ -109,7 +86,7 @@ static bool tuple_owns_list(const Iron_Type *t) {
 }
 
 static bool tuple_holds_interface(const Iron_Type *t) {
-    return t && t->kind == IRON_TYPE_TUPLE && holds_interface(t, 0);
+    return t && t->kind == IRON_TYPE_TUPLE && iron_type_holds_interface(t);
 }
 
 static bool declared_primitive(const Iron_Type *t) {
@@ -122,6 +99,7 @@ static Iron_Type *node_type(Iron_Node *n) {
     switch ((int)n->kind) {  /* only the ownership-relevant kinds */
         case IRON_NODE_IDENT:        return ((Iron_Ident *)n)->resolved_type;
         case IRON_NODE_FIELD_ACCESS: return ((Iron_FieldAccess *)n)->resolved_type;
+        case IRON_NODE_METHOD_CALL:  return iron_is_lending_getter(n) ? ((Iron_MethodCallExpr *)n)->resolved_type : NULL;
         case IRON_NODE_INDEX:        return ((Iron_IndexExpr *)n)->resolved_type;
         default:                     return NULL;
     }
@@ -131,14 +109,16 @@ static Iron_Type *node_type(Iron_Node *n) {
  * element. Literals, calls and method calls (copy / take included) produce
  * fresh lists and are not places. */
 static bool is_list_place(Iron_Node *n) {
-    if (!n || !(owns_list(node_type(n)) || holds_interface(node_type(n), 0))) return false;
+    const Iron_Type *type = node_type(n);
+    if (!owns_list(type) && !iron_type_holds_interface(type)) return false;
     if (n->kind == IRON_NODE_IDENT) {
         Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
         return sym && (sym->sym_kind == IRON_SYM_VARIABLE ||
                        sym->sym_kind == IRON_SYM_PARAM ||
                        sym->sym_kind == IRON_SYM_FIELD);
     }
-    return n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX;
+    return n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX ||
+           (n->kind == IRON_NODE_METHOD_CALL && iron_type_holds_interface(type));
 }
 
 const char *iron_ownership_expr(Iron_Node *expr, Iron_Arena *arena) {
@@ -201,7 +181,23 @@ bool iron_is_lending_getter(Iron_Node *n) {
     return receiver && receiver->kind == IRON_TYPE_OBJECT && receiver->object.decl &&
            receiver->object.decl->name && strcmp(receiver->object.decl->name, "Map") == 0 &&
            strcmp(mc->method, "get") == 0 && receiver->object.elem2 &&
-           iron_type_held_nocopy_part(receiver->object.elem2) != NULL;
+           iron_type_map_value_lends(receiver->object.elem2);
+}
+
+/* These accessors own their result even when the caller only reads it.
+ * A following explicit copy requests the copy already made by the getter. */
+bool iron_is_owned_element_getter(Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_METHOD_CALL) return false;
+    Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+    if (!mc->object || !mc->method || !iron_type_holds_interface(mc->resolved_type)) return false;
+    const Iron_Type *t = ((Iron_ExprNode *)mc->object)->resolved_type;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.elem) return false;
+    const char *name = t->object.decl->name;
+    if (!name) return false;
+    if (strcmp(name, "Map") == 0) return strcmp(mc->method, "get_or") == 0;
+    return strcmp(mc->method, "get") == 0 && (strcmp(name, "MutexGuard") == 0 ||
+           strcmp(name, "RWReadGuard") == 0 || strcmp(name, "RWWriteGuard") == 0);
 }
 
 static Iron_Symbol *place_root_symbol(Iron_Node *n) {
@@ -589,7 +585,8 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
              * temporary (`mk().t`) has no other owner (#1190). */
             else if (vd->init && (vd->init->kind == IRON_NODE_IDENT ||
                                   vd->init->kind == IRON_NODE_FIELD_ACCESS ||
-                                  vd->init->kind == IRON_NODE_INDEX) &&
+                                  vd->init->kind == IRON_NODE_INDEX ||
+                                  (iron_is_lending_getter(vd->init) && tuple_holds_interface(node_type(vd->init)))) &&
                      !field_of_temporary(vd->init) &&
                      (tuple_owns_list(((Iron_ExprNode *)vd->init)->resolved_type) ||
                       tuple_holds_interface(((Iron_ExprNode *)vd->init)->resolved_type))) {
@@ -603,6 +600,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                 iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
                                IRON_ERR_LIST_IMPLICIT_COPY, vd->span,
                                iron_arena_strdup(c->arena, msg, strlen(msg)),
+                               iron_is_lending_getter(vd->init) ? "write .copy() on the tuple before destructuring it" :
                                "take the tuple apart where it is made (`val (a, b) = f()`), "
                                "or pass the list separately using copy(), take() on a mutable list, or a shared handle");
             }
@@ -671,6 +669,18 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_METHOD_CALL: {
             /* push / insert / set store their last argument in the list. */
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+            if (mc->is_builtin_copy && iron_is_owned_element_getter(mc->object))
+                c->explicit_getter = mc->object;
+            if (iron_is_owned_element_getter(n) && !iron_type_held_nocopy_part(mc->resolved_type)) {
+                if (c->explicit_getter == n) c->explicit_getter = NULL;
+                else {
+                    const char *expr = iron_ownership_expr(n, c->arena);
+                    char help[256];
+                    snprintf(help, sizeof(help), "write %s.copy() to request the owned result", expr);
+                    iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR, IRON_ERR_LIST_IMPLICIT_COPY,
+                                   n->span, "this accessor copies an interface value from a kept element", help);
+                }
+            }
             /* Generated `T.__fields(...)` stores its arguments in the new
              * value, as positional construction does. */
             if (mc->is_memberwise && mc->object && mc->object->kind == IRON_NODE_IDENT) {
@@ -723,7 +733,7 @@ void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
                                Iron_DiagList *diags,
                                const _Atomic bool *cancel_flag) {
     if (!program || !diags) return;
-    ListOwnCtx c = { program, arena, diags, iron_method_index_new(program->decls, program->decl_count) };
+    ListOwnCtx c = { program, arena, diags, iron_method_index_new(program->decls, program->decl_count), NULL };
     Iron_Visitor v = { &c, visit, NULL };
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load(cancel_flag)) break;

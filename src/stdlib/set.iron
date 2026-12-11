@@ -18,7 +18,7 @@
 --   s.values() -> [T]                fresh list of copies, any order
 --   s.copy() -> Set[T]               independent table
 --   s.take() -> Set[T]               moves the contents out; needs var
---   for x in s { ... }               read-only copy of each item
+--   for x in s { ... }               interface keys require an explicit s.values() snapshot
 --
 -- Ownership follows lists: the set owns its items and a set binding is
 -- never duplicated implicitly (E0328).

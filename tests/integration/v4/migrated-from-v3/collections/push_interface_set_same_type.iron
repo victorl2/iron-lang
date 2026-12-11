@@ -53,9 +53,9 @@ func main() {
   shapes.set(0, Circle(5))
   shapes.set(1, Square(10))
 
-  var a = shapes.get(0)
-  var b = shapes.get(1)
-  var c = shapes.get(2)
+  var a = shapes.get(0).copy()
+  var b = shapes.get(1).copy()
+  var c = shapes.get(2).copy()
 
   -- Circle(5).area() = 5*5*3 = 75
   println("{a.area()}")

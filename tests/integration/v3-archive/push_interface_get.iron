@@ -48,9 +48,9 @@ func main() {
   var shapes = [Circle(1), Square(2), Circle(3)]
 
   -- Read each element by index via .get().
-  var a = shapes.get(0)
-  var b = shapes.get(1)
-  var c = shapes.get(2)
+  var a = shapes.get(0).copy()
+  var b = shapes.get(1).copy()
+  var c = shapes.get(2).copy()
 
   -- Circle(1).area() = 1*1*3 = 3
   println("{a.area()}")

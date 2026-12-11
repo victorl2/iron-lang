@@ -1,0 +1,17 @@
+interface Read {
+    readonly func read() -> Int
+}
+object Count impl Read {
+    val n: Int
+    copy { println("copy {self.n}") }
+    drop { println("drop {self.n}") }
+    readonly func read() -> Int { return self.n }
+}
+object Holder {
+    val value: Read
+}
+
+func main() {
+    var m = Map[Int, Read]()
+    for (k, v) in m { m.put(k, Count(2)) }
+}

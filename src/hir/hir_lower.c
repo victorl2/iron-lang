@@ -20,6 +20,7 @@
  */
 
 #include "hir/hir_lower.h"
+#include "analyzer/list_ownership.h"
 #include "analyzer/global_order.h"
 #include "analyzer/typecheck.h"
 #include "hir/stdlib_origin.h"
@@ -1759,9 +1760,12 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 gargs[0] = iron_hir_expr_ident(mod, loop_var, fs->var_name, it_t->object.elem, span);
                 IronHIR_Expr *get = iron_hir_expr_method_call(mod, map_again, "get", gargs, 1, val_t, span);
                 IronHIR_Stmt *let = iron_hir_stmt_let(mod, vv, val_t, get, false, span);
-                /* A value holding a nocopy part is lent to the body, as a
+                /* A value holding an interface or nocopy part is lent to the body, as a
                  * list element is: the table keeps owning it (#1313). */
-                if (iron_hir_map_get_lends(get)) let->let.borrows = true;
+                if (iron_hir_map_get_lends(get)) {
+                    let->let.borrows = true;
+                    get->method_call.scoped_loan = true;
+                }
                 iron_hir_block_add_stmt(body_blk, let);
                 declare_var(ctx, fs->var_name2, vv);
             }
@@ -1787,6 +1791,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              * evaluated once into a temporary; each arm's binding is a
              * read-only view of the payload. */
             Iron_Type *bool_ty = iron_type_make_primitive(IRON_TYPE_BOOL);
+            IronHIR_Block *subject_block = blk;
             IronHIR_VarId subj = IRON_HIR_VAR_INVALID;
             const char *subj_name = "__type_match";
             if (ms->subject && ms->subject->kind == IRON_NODE_IDENT) {
@@ -1797,8 +1802,13 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj_name = "__type_match";
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
                 IronHIR_Expr *sv = lower_expr_hir(ctx, ms->subject);
-                iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, subj, scrut_ty, sv,
-                                                               false, span));
+                IronHIR_Stmt *let = iron_hir_stmt_let(mod, subj, scrut_ty, sv, false, span);
+                if (iron_hir_expr_is_borrowed_elem(sv) && iron_type_holds_interface(sv->type)) {
+                    subject_block = iron_hir_block_create(mod);
+                    sv->method_call.scoped_loan = true;
+                    let->let.borrows = true;
+                }
+                iron_hir_block_add_stmt(subject_block, let);
             }
             IronHIR_Block *else_blk = NULL;
             if (ms->else_body) {
@@ -1845,7 +1855,9 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 else_blk = chain;
             }
             if (else_blk)
-                iron_hir_block_add_stmt(blk, iron_hir_stmt_block(mod, else_blk, span));
+                iron_hir_block_add_stmt(subject_block, iron_hir_stmt_block(mod, else_blk, span));
+            if (subject_block != blk)
+                iron_hir_block_add_stmt(blk, iron_hir_stmt_block(mod, subject_block, span));
             return NULL;
         }
         IronHIR_Expr   *scrut = lower_expr_hir(ctx, ms->subject);
@@ -2636,6 +2648,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         }
 
         if (mc->is_builtin_copy) {
+            if (iron_is_owned_element_getter(mc->object)) return lower_expr_hir(ctx, mc->object);
             /* Explicit object duplicate: lowered by hir_to_lir as the
              * copy glue applied to the receiver's value. */
             return iron_hir_expr_method_call(mod, lower_expr_hir(ctx, mc->object),

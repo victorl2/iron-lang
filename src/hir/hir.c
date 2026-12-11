@@ -872,13 +872,13 @@ bool iron_hir_map_get_lends(const IronHIR_Expr *e) {
     if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
     return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
            strcmp(t->object.decl->name, "Map") == 0 && t->object.elem2 &&
-           iron_type_held_nocopy_part(t->object.elem2) != NULL;
+           iron_type_map_value_lends(t->object.elem2);
 }
 
 bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e) {
     if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
     /* `m.get(k)` on a Map hands out an owned copy (#193), not a view,
-     * unless the value holds a nocopy part: then it lends the value in
+     * unless the value holds an interface or nocopy part: then it lends in
      * place, like a list element (#1313). */
     if (iron_hir_map_get_lends(e)) return true;
     if (e->method_call.object && e->method_call.object->type &&
