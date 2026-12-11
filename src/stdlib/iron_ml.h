@@ -177,4 +177,14 @@ Iron_MlHandleResult Iron_mlnative_plateau_new(int64_t o, bool max_mode, double f
 void Iron_mlnative_scheduler_release(int64_t s);
 Iron_MlStatusResult Iron_mlnative_scheduler_step(int64_t s, bool has_metric, double metric);
 
+/* ml_data.iron */
+Iron_MlHandleResult Iron_mlnative_sampler_new(int64_t kind, int64_t size, int64_t replicas, int64_t rank, bool allow_duplicates);
+void Iron_mlnative_sampler_release(int64_t s);
+Iron_MlStatusResult Iron_mlnative_sampler_reset(int64_t s, bool has_size, int64_t size);
+Iron_MlIntsResult Iron_mlnative_sampler_next(int64_t s, int64_t batch_size);
+Iron_MlStatusResult Iron_mlnative_sampler_set_epoch(int64_t s, int64_t epoch);
+Iron_MlStatusResult Iron_mlnative_sampler_save(int64_t s, int64_t a);
+Iron_MlStatusResult Iron_mlnative_sampler_load(int64_t s, int64_t a);
+Iron_MlHandlesResult Iron_mlnative_mnist_load(Iron_String root, bool train);
+
 #endif /* IRON_ML_H */

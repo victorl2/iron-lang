@@ -1,0 +1,316 @@
+// data.iron -- datasets, samplers, transforms and the data loader of the ml
+// module (#1100, slice 3d).
+//
+//   data write PATH   the samplers' orders; loaders over a tensor dataset
+//                     with Normalize (workers 2 in order, and on this
+//                     thread) and over an Iron-defined dataset (workers 3,
+//                     in any order, printed sorted); MNIST read from idx
+//                     files written to PATH.mnist; then a random sampler
+//                     saved to PATH mid-epoch
+//   data read PATH    in a second process, from another seed: the sampler
+//                     loaded from PATH continues where the saved one was
+//
+// data_ref.cpp does the same with LibTorch's C++ API and must print the
+// same lines.
+import io
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func must_floats(r: MlResult[[Float]]) -> [Float] {
+    match r {
+        MlResult.Ok(v) -> return v.copy()
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return []
+}
+
+func must_examples(r: MlResult[[MlExample]]) -> [MlExample] {
+    match r {
+        MlResult.Ok(v) -> return v.copy()
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return []
+}
+
+// The sampler's next indices; empty at the end of the epoch.
+func next_indices(s: MlSampler, batch: Int) -> [Int] {
+    match s.next(batch) {
+        MlResult.Ok(v) -> {
+            if v != null {
+                return v.copy()
+            }
+            return []
+        }
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return []
+}
+
+// An example from two results, the first error being the result.
+func pair(x: MlResult[Tensor], y: MlResult[Tensor]) -> MlResult[MlExample] {
+    match x {
+        MlResult.Ok(a) -> {
+            match y {
+                MlResult.Ok(b) -> {
+                    val ok: MlResult[MlExample] = MlResult.Ok(MlExample(a, b))
+                    return ok
+                }
+                MlResult.Err(e) -> {
+                    val err: MlResult[MlExample] = MlResult.Err(e)
+                    return err
+                }
+            }
+        }
+        MlResult.Err(e) -> {
+            val err: MlResult[MlExample] = MlResult.Err(e)
+            return err
+        }
+    }
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> bits.push("error")
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] values=[{" ".join(bits)}]")
+}
+
+func cpu() -> MlDevice {
+    return MlDevice.cpu()
+}
+
+// Every batch of the sampler's epoch, one line each.
+func drain(label: String, s: MlSampler, batch: Int) {
+    while true {
+        val next = next_indices(s, batch)
+        if next.len() == 0 {
+            break
+        }
+        var parts: [String] = []
+        for i in next {
+            parts.push("{i}")
+        }
+        println("{label}: {" ".join(parts)}")
+    }
+}
+
+func batch_line(label: String, b: MlResult[[MlExample]]) {
+    val stacked = must(MlExample.stack(must_examples(b)))
+    show("{label} data", stacked.data)
+    show("{label} target", stacked.target)
+}
+
+// Ten examples of shape [1, 2, 2] and their Int64 labels.
+func tensors() -> MlTensorDataset {
+    var xs: [Float32] = []
+    for i in range(40) {
+        xs.push(Float32(i) * Float32(0.25))
+    }
+    var ys: [Int] = []
+    for i in range(10) {
+        ys.push(i % 3)
+    }
+    return MlTensorDataset(must(Ml.from_float32s(xs, [10, 1, 2, 2], cpu())), must(Ml.from_ints(ys, [10], cpu())))
+}
+
+// An Iron-defined dataset: example i is ([i, 2i], [i * i]).
+threadsafe object Squares impl MlDataset {
+    val n: Int
+
+    readonly func get(index: Int) -> MlResult[MlExample] {
+        return pair(Ml.from_floats([Float(index), Float(2 * index)], [2], MlDevice.cpu()), Ml.from_floats([Float(index * index)], [1], MlDevice.cpu()))
+    }
+
+    readonly func size() -> Int? {
+        return self.n
+    }
+}
+
+func samplers() {
+    drain("sequential", must(MlSampler.sequential(7)), 3)
+    Ml.manual_seed(0)
+    val r = must(MlSampler.random(7))
+    drain("random", r, 3)
+    expect_ok(r.reset(5))
+    drain("random 5", r, 2)
+    val d = must(MlSampler.distributed_random(10, 3, 1, true))
+    drain("distributed random", d, 2)
+    expect_ok(d.set_epoch(2))
+    expect_ok(d.reset(null))
+    drain("distributed random epoch 2", d, 2)
+    drain("distributed sequential", must(MlSampler.distributed_sequential(10, 3, 2, false)), 2)
+}
+
+func loaders() {
+    Ml.manual_seed(1)
+    val normalized = MlMapDataset.new(tensors(), MlTransforms.normalize([0.5], [2.0]))
+    var loader = MlDataLoader.new(normalized, must(MlSampler.random(10)), MlDataLoaderOptions(3, 2, null, true, true))
+    for epoch in range(2) {
+        var k = 0
+        while true {
+            val b = loader.next()
+            if b == null {
+                break
+            }
+            batch_line("epoch {epoch} batch {k}", b)
+            k += 1
+        }
+        loader.reset()
+    }
+
+    var here = MlDataLoader.new(tensors(), must(MlSampler.sequential(10)), MlDataLoaderOptions.of(4))
+    var k = 0
+    while true {
+        val b = here.next()
+        if b == null {
+            break
+        }
+        batch_line("main thread batch {k}", b)
+        k += 1
+    }
+
+    var any_order = MlDataLoader.new(Squares(9), must(MlSampler.sequential(9)), MlDataLoaderOptions(2, 3, null, false, false))
+    var lines: [String] = []
+    while true {
+        val b = any_order.next()
+        if b == null {
+            break
+        }
+        val stacked = must(MlExample.stack(must_examples(b)))
+        var parts: [String] = []
+        for v in must_floats(stacked.data.to_floats()) {
+            parts.push("{Int(v)}")
+        }
+        for v in must_floats(stacked.target.to_floats()) {
+            parts.push("{Int(v)}")
+        }
+        lines.push("unordered batch: {" ".join(parts)}")
+    }
+    lines.sort()
+    for l in lines {
+        println(l)
+    }
+}
+
+// The four idx files of MNIST's test set (10000 images of 28 x 28), with
+// pixel (i + 3p) % 256 of image i and label i % 10.
+func write_mnist(dir: String) {
+    IO.create_dir(dir)
+    var images = StringBuilder.with_capacity(16 + 10000 * 784)
+    write_be(images, 2051)
+    write_be(images, 10000)
+    write_be(images, 28)
+    write_be(images, 28)
+    for i in range(10000) {
+        for p in range(784) {
+            images.push_byte(UInt8((i + 3 * p) % 256))
+        }
+    }
+    IO.write_bytes(IO.join_path(dir, "t10k-images-idx3-ubyte"), images.finish())
+    var labels = StringBuilder.with_capacity(8 + 10000)
+    write_be(labels, 2049)
+    write_be(labels, 10000)
+    for i in range(10000) {
+        labels.push_byte(UInt8(i % 10))
+    }
+    IO.write_bytes(IO.join_path(dir, "t10k-labels-idx1-ubyte"), labels.finish())
+}
+
+func write_be(var sb: StringBuilder, v: Int) {
+    sb.push_byte(UInt8((v / 16777216) % 256))
+    sb.push_byte(UInt8((v / 65536) % 256))
+    sb.push_byte(UInt8((v / 256) % 256))
+    sb.push_byte(UInt8(v % 256))
+}
+
+func mnist(dir: String) {
+    write_mnist(dir)
+    val ds = must(MlMnist.load(dir, false))
+    val n = ds.size()
+    if n != null {
+        println("mnist size: {n}")
+    }
+    val e = must(ds.get(9999))
+    show("mnist 9999 target", e.target)
+    show("mnist 9999 sum", must(e.data.sum()))
+    var loader = MlDataLoader.new(ds, must(MlSampler.sequential(10000)), MlDataLoaderOptions(4, 2, null, true, false))
+    batch_line("mnist batch 0", must_batch(loader.next()))
+}
+
+func must_batch(b: MlResult[[MlExample]]?) -> MlResult[[MlExample]] {
+    if b != null {
+        return b
+    }
+    println("unexpected end of the epoch")
+    OS.exit(2)
+    return must_batch(b)
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: data write|read PATH")
+        OS.exit(2)
+    }
+    val path = args[1]
+    if args[0] == "write" {
+        samplers()
+        loaders()
+        mnist(path + ".mnist")
+        Ml.manual_seed(3)
+        val s = must(MlSampler.random(10))
+        drain_one("before", s)
+        expect_ok(s.save_to(path))
+        drain_one("continue", s)
+    } else {
+        Ml.manual_seed(9)
+        val s = must(MlSampler.random(10))
+        expect_ok(s.load_from(path))
+        drain_one("continue", s)
+    }
+    println("live tensors: {Ml.live_tensors()}")
+}
+
+func drain_one(label: String, s: MlSampler) {
+    var parts: [String] = []
+    for i in next_indices(s, 4) {
+        parts.push("{i}")
+    }
+    println("{label}: {" ".join(parts)}")
+}

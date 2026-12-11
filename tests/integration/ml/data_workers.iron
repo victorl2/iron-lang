@@ -1,0 +1,174 @@
+// The data loader's workers (#1100, slice 3d), run by run_ml_tests.sh and
+// under ThreadSanitizer: batches in order and in any order, an epoch
+// restarted in the middle, a dataset error followed by more batches, and
+// the loader dropped while its workers are idle, busy in the dataset, or
+// done with a full result queue, and by an early return out of the loop.
+// After each drop every tensor the workers made is released.
+import ml
+import time
+
+// Example i is ([i], [i * i]); example 5 fails, and each get takes
+// `delay` milliseconds.
+threadsafe object Numbers impl MlDataset {
+    val n: Int
+    val failing: Int
+    val delay: Int
+
+    readonly func get(index: Int) -> MlResult[MlExample] {
+        if self.delay > 0 {
+            Time.sleep(self.delay)
+        }
+        if index == self.failing {
+            val err: MlResult[MlExample] = MlResult.Err(MlError(MlErrorKind.Value, "Numbers.get", "example {index} fails"))
+            return err
+        }
+        match Ml.from_floats([Float(index)], [1], MlDevice.cpu()) {
+            MlResult.Ok(x) -> {
+                match Ml.from_floats([Float(index * index)], [1], MlDevice.cpu()) {
+                    MlResult.Ok(y) -> {
+                        val ok: MlResult[MlExample] = MlResult.Ok(MlExample(x, y))
+                        return ok
+                    }
+                    MlResult.Err(e) -> {
+                        val err: MlResult[MlExample] = MlResult.Err(e)
+                        return err
+                    }
+                }
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[MlExample] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func size() -> Int? {
+        return self.n
+    }
+}
+
+func sequential(n: Int) -> MlSampler {
+    match MlSampler.sequential(n) {
+        MlResult.Ok(s) -> return s
+        MlResult.Err(e) -> {
+            println("sampler: {e.to_string()}")
+            return sequential(n)
+        }
+    }
+}
+
+// The indices of a batch, "error: ..." for a failed one.
+func text(b: MlResult[[MlExample]]) -> String {
+    match b {
+        MlResult.Ok(examples) -> {
+            var parts: [String] = []
+            for e in examples {
+                match e.data.to_floats() {
+                    MlResult.Ok(v) -> parts.push("{Int(v[0])}")
+                    MlResult.Err(x) -> parts.push("?")
+                }
+            }
+            return " ".join(parts)
+        }
+        MlResult.Err(e) -> return "error: {e.message}"
+    }
+}
+
+// Every batch of one epoch; sorted when the order is not enforced.
+func epoch(label: String, var loader: MlDataLoader, sorted: Bool) {
+    var lines: [String] = []
+    while true {
+        val b = loader.next()
+        if b == null {
+            break
+        }
+        lines.push(text(b))
+    }
+    if sorted {
+        lines.sort()
+    }
+    println("{label}: {" | ".join(lines)}")
+}
+
+// Two batches, then out of the loop and the function: the loader drops on
+// the way out, with the rest of the epoch requested from the workers.
+func two_batches(workers: Int) -> String {
+    var loader = MlDataLoader.new(Numbers(20, -1, 1), sequential(20), MlDataLoaderOptions(2, workers, null, true, false))
+    var got: [String] = []
+    while true {
+        val b = loader.next()
+        if b == null {
+            break
+        }
+        got.push(text(b))
+        if got.len() == 2 {
+            return " | ".join(got)
+        }
+    }
+    return "short"
+}
+
+func main() {
+    val base = Ml.live_tensors()
+    for workers in [0, 2] {
+        var ordered = MlDataLoader.new(Numbers(9, 5, 0), sequential(9), MlDataLoaderOptions(2, workers, null, true, false))
+        epoch("workers {workers} in order", ordered, false)
+        // The null that ends an epoch ends it: the next call starts another.
+        epoch("workers {workers} again", ordered, false)
+        // Restart in the middle of an epoch: the next epoch starts again
+        // from the beginning, and nothing of the abandoned one comes back.
+        val first = ordered.next()
+        if first != null {
+            println("workers {workers} first batch: {text(first)}")
+        }
+        ordered.reset()
+        epoch("workers {workers} after reset", ordered, false)
+    }
+
+    any_order()
+
+    println("early return, workers 0: {two_batches(0)}")
+    println("early return, workers 2: {two_batches(2)}")
+
+    // Dropped while the workers are busy in slow gets.
+    drop_busy()
+    // Dropped with every requested batch made and waiting in the queue.
+    drop_full()
+    // Dropped before the first batch: the workers wait for a job.
+    drop_idle()
+    println("after the drops: {Ml.live_tensors() - base} live tensors")
+}
+
+func any_order() {
+    var unordered = MlDataLoader.new(Numbers(9, 5, 1), sequential(9), MlDataLoaderOptions(2, 3, null, false, true))
+    epoch("any order, drop_last", unordered, true)
+    val one = unordered.next()
+    if one != null {
+        println("any order: a batch")
+    }
+    unordered.reset()
+    epoch("any order after reset", unordered, true)
+}
+
+func drop_busy() {
+    var loader = MlDataLoader.new(Numbers(40, -1, 30), sequential(40), MlDataLoaderOptions(2, 2, null, true, false))
+    val b = loader.next()
+    if b != null {
+        println("busy: {text(b)}")
+    }
+}
+
+func drop_full() {
+    var loader = MlDataLoader.new(Numbers(40, -1, 0), sequential(40), MlDataLoaderOptions(2, 2, 3, true, false))
+    val b = loader.next()
+    if b != null {
+        println("full: {text(b)}")
+    }
+    Time.sleep(200)
+}
+
+func drop_idle() {
+    val loader = MlDataLoader.new(Numbers(4, -1, 0), sequential(4), MlDataLoaderOptions(2, 2, null, true, false))
+    Time.sleep(50)
+    println("idle: dropped")
+}

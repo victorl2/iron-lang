@@ -3,6 +3,8 @@
 #
 #   run_ml_tests.sh IRON SRC_DIR            CPU acceptance programs
 #   run_ml_tests.sh IRON SRC_DIR --asan     the same under AddressSanitizer
+#   run_ml_tests.sh IRON SRC_DIR --tsan     the data loader's workers under
+#                                           ThreadSanitizer
 #   run_ml_tests.sh IRON SRC_DIR --gpu      GPU acceptance (CUDA package)
 #
 # Each program in tests/integration/ml is built with `iron build`, the
@@ -91,7 +93,7 @@ check() {
 
 case "$MODE" in
 cpu)
-    for name in acceptance shape_error view_lifetime ownership loop element_types; do
+    for name in acceptance shape_error view_lifetime ownership loop element_types data_workers; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
     # `iron run` builds in a temporary directory and runs from there.
@@ -132,15 +134,43 @@ cpu)
             fails=$((fails + 1))
         fi
     fi
+    # The same for a panic in a dataset's get on a data loader worker.
+    if build data_panic "$HERE/data_panic.iron"; then
+        (cd / && "$WORK/elsewhere/data_panic") >"$WORK/data_panic.actual" 2>"$WORK/data_panic.stderr"
+        rc=$?
+        if [ $rc -eq 134 ] && diff -u "$HERE/data_panic.out" "$WORK/data_panic.actual" &&
+           grep -q "the dataset panics" "$WORK/data_panic.stderr"; then
+            echo "ok data_panic"
+        else
+            echo "FAIL data_panic: exit $rc"
+            cat "$WORK/data_panic.actual" "$WORK/data_panic.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
     ;;
 --asan)
     IRON_CFLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
     export IRON_CFLAGS
     # With leak checking: every program frees every handle and payload.
     RUN_ASAN_OPTIONS=detect_leaks=1
-    for name in acceptance shape_error view_lifetime ownership loop element_types; do
+    for name in acceptance shape_error view_lifetime ownership loop element_types data_workers; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
+    ;;
+--tsan)
+    # The Iron side (the loader, its workers and the channels between
+    # them) is instrumented; LibTorch is not. A report makes the program
+    # exit with 66, which check counts as a failure.
+    IRON_CFLAGS="-fsanitize=thread -g"
+    export IRON_CFLAGS
+    if build data_workers "$HERE/data_workers.iron"; then
+        check data_workers
+        if grep -q "ThreadSanitizer" "$WORK/data_workers.stderr"; then
+            echo "FAIL data_workers: ThreadSanitizer report"
+            cat "$WORK/data_workers.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
     ;;
 --gpu)
     build gpu "$HERE/gpu/gpu.iron" || exit 1
@@ -175,7 +205,7 @@ cpu)
     fi
     ;;
 *)
-    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--gpu]" >&2
+    echo "usage: run_ml_tests.sh IRON SRC_DIR [--asan|--tsan|--gpu]" >&2
     exit 2
     ;;
 esac
