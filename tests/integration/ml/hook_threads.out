@@ -1,0 +1,12 @@
+-- two tasks, one hook
+gradients: 500 500
+hook calls: 100
+-- apply here, backward there
+gradient: 3
+backward calls: 1
+caller's f applied again, backward calls through its field: 2
+-- released on another thread
+tasks: 8
+hook calls: 8
+backward calls: 8
+live tensors: 0

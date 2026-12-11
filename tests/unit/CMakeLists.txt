@@ -1537,6 +1537,15 @@ target_link_libraries(test_runtime_gen_table iron_runtime unity)
 add_test(NAME test_runtime_gen_table COMMAND test_runtime_gen_table)
 set_tests_properties(test_runtime_gen_table PROPERTIES LABELS "unit" TIMEOUT 60)
 
+# iron_thread_adopt: a foreign thread gives its stack scope number back at
+# exit (#1100). Uses pthreads directly, as a native library's thread would.
+if(NOT WIN32)
+    add_executable(test_runtime_thread_adopt test_runtime_thread_adopt.c)
+    target_link_libraries(test_runtime_thread_adopt iron_runtime unity)
+    add_test(NAME test_runtime_thread_adopt COMMAND test_runtime_thread_adopt)
+    set_tests_properties(test_runtime_thread_adopt PROPERTIES LABELS "unit" TIMEOUT 30)
+endif()
+
 add_executable(test_runtime_stack_pointer_dangling test_runtime_stack_pointer_dangling.c)
 target_link_libraries(test_runtime_stack_pointer_dangling iron_runtime unity)
 add_test(NAME test_runtime_stack_pointer_dangling COMMAND test_runtime_stack_pointer_dangling)

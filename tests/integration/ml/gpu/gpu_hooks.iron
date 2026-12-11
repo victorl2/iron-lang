@@ -1,0 +1,157 @@
+// gpu_hooks.iron -- hooks and custom functions on CUDA tensors (#1100,
+// slice 3e), run by run_ml_tests.sh --gpu. LibTorch's engine runs them on
+// its device thread, which the Iron runtime did not start: the gradients
+// must be right, a shared Mutex must lock there while Iron tasks lock it
+// too, and the closures must be released cleanly. Each check prints
+// `true`.
+import ml
+import os
+
+object T {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> {
+                println("FAIL: {e.to_string()}")
+                OS.exit(1)
+            }
+        }
+        return T.ok(r)
+    }
+
+    static func must(e: MlError?) {
+        if e != null {
+            println("FAIL: {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+
+    static func values(t: Tensor?) -> [Float] {
+        if t == null {
+            return []
+        }
+        match T.ok(t.to(MlDevice.cpu())).to_floats() {
+            MlResult.Ok(vs) -> return vs.copy()
+            MlResult.Err(e) -> {
+                println("FAIL: {e.to_string()}")
+                OS.exit(1)
+            }
+        }
+        return []
+    }
+}
+
+threadsafe object Tripled impl MlFunction {
+    val calls: shared Mutex[Int]
+
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        match inputs[0].mul_scalar(MlScalar.int(3)) {
+            MlResult.Ok(y) -> {
+                val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[[Tensor]] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val c = self.calls.lock()
+        c.set(c.get() + 1)
+        val g = grads[0]
+        if g == null {
+            val none: MlResult[[Tensor?]] = MlResult.Ok([null])
+            return none
+        }
+        val device_ok = g.device().kind == MlDeviceKind.Cuda
+        match g.mul_scalar(MlScalar.int(3)) {
+            MlResult.Ok(r) -> {
+                if not device_ok {
+                    val err: MlResult[[Tensor?]] = MlResult.Err(MlError(MlErrorKind.Backend, "Tripled", "gradient not on cuda"))
+                    return err
+                }
+                val ok: MlResult[[Tensor?]] = MlResult.Ok([r])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[[Tensor?]] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+}
+
+func main() {
+    if not Ml.cuda_is_available() {
+        println("SKIP: no CUDA device")
+        return
+    }
+    val cuda = MlDevice.cuda(0)
+    val counter = shared Mutex(0)
+    val x = T.ok(T.ok(Ml.from_floats([1.0, 2.0, 3.0], [3], cuda)).requires_grad_())
+
+    // A task locking the counter while hooks on the device thread do.
+    val busy = spawn("ml-gpu-locker") {
+        for i in range(2000) {
+            val c = counter.lock()
+            c.set(c.get() + 1)
+        }
+        return 0
+    }
+    var rounds = 0
+    var doubled = true
+    for i in range(50) {
+        val y = T.ok(x.mul_tensor(x))
+        match y.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+            val c = counter.lock()
+            c.set(c.get() + 1)
+            val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.mul_scalar(MlScalar.int(2))))
+            return r
+        }) {
+            MlResult.Ok(id) -> {}
+            MlResult.Err(e) -> {
+                println("FAIL: {e.to_string()}")
+                OS.exit(1)
+            }
+        }
+        T.must(x.set_grad(null))
+        T.must(T.ok(y.sum()).backward())
+        val gs = T.values(x.grad())
+        if gs.len() != 3 or gs[0] != 4.0 or gs[1] != 8.0 or gs[2] != 12.0 {
+            doubled = false
+        }
+        rounds += 1
+    }
+    val done = await busy
+    println("hook gradients on cuda:0 doubled: {doubled}")
+    println("counter locked by hooks and a task: {counter.lock().get() == 2000 + rounds}")
+
+    val calls = shared Mutex(0)
+    T.must(x.set_grad(null))
+    match Ml.apply(Tripled(calls), [x]) {
+        MlResult.Ok(ys) -> {
+            println("custom output on cuda: {ys[0].device().kind == MlDeviceKind.Cuda}")
+            T.must(T.ok(ys[0].sum()).backward())
+        }
+        MlResult.Err(e) -> {
+            println("FAIL: {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    val gs = T.values(x.grad())
+    println("custom backward on cuda: {gs.len() == 3 and gs[0] == 3.0 and calls.lock().get() == 1}")
+
+    // A hook's error on the device thread is backward's error here.
+    val z = T.ok(x.mul_scalar(MlScalar.int(2)))
+    match z.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        val err: MlResult[Tensor?] = MlResult.Err(MlError(MlErrorKind.Value, "gpu_hook", "refused on cuda"))
+        return err
+    }) {
+        MlResult.Ok(id) -> {}
+        MlResult.Err(e) -> println("FAIL: {e.to_string()}")
+    }
+    val e = T.ok(z.sum()).backward()
+    println("hook error on cuda reaches the caller: {e != null and e.kind == MlErrorKind.Value and e.message.contains("refused on cuda")}")
+}

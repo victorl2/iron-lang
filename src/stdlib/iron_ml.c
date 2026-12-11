@@ -407,6 +407,171 @@ int64_t Iron_mlnative_guard_new(int64_t kind, bool on) {
 
 void Iron_mlnative_guard_release(int64_t g) { iron_ml_guard_release(AS_GUARD(g)); }
 
+/* Hooks and custom functions: an Iron `func(Int) -> Int` the bridge calls
+ * as an IronMlCallbackFn. A kept one is a retained copy of the closure,
+ * released by the bridge, on whatever thread frees the autograd node. The
+ * thread may be one the Iron runtime did not start (LibTorch's device
+ * threads), so it is adopted before any Iron code runs on it. */
+static int64_t callback_call(void *ctx, int64_t arg) {
+    iron_thread_adopt();
+    Iron_Closure *c = (Iron_Closure *)ctx;
+    int64_t (*fn)(void *, int64_t);
+    memcpy(&fn, &c->fn, sizeof fn);
+    return fn(c->env, arg);
+}
+
+static void callback_release(void *ctx) {
+    Iron_Closure *c = (Iron_Closure *)ctx;
+    iron_closure_release(*c);
+    free(c);
+}
+
+static Iron_Closure *callback_keep(Iron_Closure c) {
+    Iron_Closure *k = (Iron_Closure *)malloc(sizeof *k);
+    if (!k) return NULL;
+    iron_closure_retain(c);
+    *k = c;
+    return k;
+}
+
+void Iron_mlnative_callback_fail(int64_t code, Iron_String message) {
+    iron_ml_callback_fail((int32_t)code, STR_ARG(message));
+}
+
+Iron_MlHandleResult Iron_mlnative_register_hook(int64_t t, Iron_Closure hook) {
+    char *message = NULL;
+    int64_t id = -1;
+    IronMlStatus st;
+    Iron_Closure *k = callback_keep(hook);
+    if (!k) {
+        st = IRON_ML_ERR_OUT_OF_MEMORY;
+    } else {
+        st = iron_ml_tensor_register_hook(AS_TENSOR(t), callback_call, k, callback_release, &id, &message);
+    }
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? id : -1;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_remove_hook(int64_t t, int64_t id) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_tensor_remove_hook(AS_TENSOR(t), id, &message);
+    return status_result(st, message);
+}
+
+/* forward runs during the call: it is borrowed, not kept. */
+Iron_MlHandlesResult Iron_mlnative_function_apply(Iron_Closure forward, Iron_Closure backward,
+                                                  Iron_List_int64_t inputs) {
+    char *message = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st;
+    Iron_Closure *k = callback_keep(backward);
+    if (!k) {
+        st = IRON_ML_ERR_OUT_OF_MEMORY;
+    } else {
+        st = iron_ml_function_apply(callback_call, &forward, callback_call, k, callback_release,
+                                    (IronMlTensor *const *)inputs.items, inputs.count, &items, &n,
+                                    &message);
+    }
+    Iron_MlHandlesResult r = handles_result(st, items, n, message);
+    iron_ml_handles_free(items);
+    return r;
+}
+
+#define AS_CALL(h) ((IronMlFunctionCall *)(intptr_t)(h))
+
+Iron_MlHandlesResult Iron_mlnative_call_inputs(int64_t c) {
+    char *message = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_call_inputs(AS_CALL(c), &items, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, items, n, message);
+    iron_ml_handles_free(items);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_call_set_results(int64_t c, Iron_List_int64_t items) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_call_set_results(AS_CALL(c), (IronMlTensor *const *)items.items, items.count,
+                                               &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_call_save_for_backward(int64_t c, Iron_List_int64_t items) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_call_save_for_backward(AS_CALL(c), (IronMlTensor *const *)items.items,
+                                                     items.count, &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandlesResult Iron_mlnative_call_saved(int64_t c) {
+    char *message = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_call_saved(AS_CALL(c), &items, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, items, n, message);
+    iron_ml_handles_free(items);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_call_mark_dirty(int64_t c, Iron_List_int64_t items) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_call_mark_dirty(AS_CALL(c), (IronMlTensor *const *)items.items, items.count,
+                                              &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_call_mark_non_differentiable(int64_t c, Iron_List_int64_t items) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_call_mark_non_differentiable(AS_CALL(c), (IronMlTensor *const *)items.items,
+                                                           items.count, &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_call_set_materialize_grads(int64_t c, bool on) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_call_set_materialize_grads(AS_CALL(c), on ? 1 : 0, &message);
+    return status_result(st, message);
+}
+
+Iron_MlBoolResult Iron_mlnative_call_needs_input_grad(int64_t c, int64_t i) {
+    char *message = NULL;
+    int32_t v = 0;
+    IronMlStatus st = iron_ml_call_needs_input_grad(AS_CALL(c), i, &v, &message);
+    return bool_result(st, v, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_call_set_data(int64_t c, Iron_String key, int64_t kind, int64_t i, double f,
+                                                Iron_String s) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_call_set_data(AS_CALL(c), STR_ARG(key), (int32_t)kind, i, f, STR_ARG(s),
+                                            &message);
+    return status_result(st, message);
+}
+
+/* (Int, Float, String, code, message); code -1 when the key holds no
+ * value of the kind asked for. */
+Iron_MlValueResult Iron_mlnative_call_data(int64_t c, Iron_String key, int64_t want) {
+    char *message = NULL;
+    int32_t kind = IRON_ML_DATA_NONE;
+    int64_t i = 0;
+    double f = 0.0;
+    char *s = NULL;
+    int64_t s_len = 0;
+    IronMlStatus st = iron_ml_call_data(AS_CALL(c), STR_ARG(key), (int32_t)want, &kind, &i, &f, &s, &s_len,
+                                        &message);
+    Iron_MlValueResult r;
+    r.v0 = i;
+    r.v1 = f;
+    r.v2 = take_message(s);
+    r.v3 = st == IRON_ML_OK && kind == IRON_ML_DATA_NONE ? -1 : st;
+    r.v4 = take_message(message);
+    return r;
+}
+
 /* ── ml_serialize.iron ───────────────────────────────────────────────── */
 
 Iron_MlHandleResult Iron_mlnative_output_archive_new(void) {

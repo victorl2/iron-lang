@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 7
+#define IRON_ML_ABI_VERSION 8
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -303,6 +303,90 @@ enum {
 typedef struct IronMlGuard IronMlGuard;
 IRON_ML_API IronMlGuard *iron_ml_guard_new(int32_t kind, int32_t on);
 IRON_ML_API void         iron_ml_guard_release(IronMlGuard *g);
+
+/* ── Hooks and custom functions (stdlib/ml_autograd.iron) ────────────── */
+
+/* A callback into Iron. The bridge calls fn(ctx, arg) and, for a callback
+ * it keeps, release(ctx) exactly once when it no longer needs it: when the
+ * hook is removed or the autograd node holding it is freed, which may be
+ * on any thread. fn returns -1 after reporting its error with
+ * iron_ml_callback_fail on the same thread; the bridge then throws, and
+ * the operation that ran the callback (backward, Ml.grad, apply) returns
+ * that status and message.
+ *
+ * A hook's arg is the gradient (a handle the callback borrows); it returns
+ * 0 to keep the gradient or a handle the bridge takes over to replace it.
+ * A custom function's forward and backward get an IronMlFunctionCall
+ * (as an integer) and return 0 on success.
+ *
+ * Hooks and backward run where LibTorch's autograd engine runs them: on
+ * the thread that called backward for CPU work, on the engine's device
+ * thread for GPU work. Forward runs on the thread that called apply. */
+typedef int64_t (*IronMlCallbackFn)(void *ctx, int64_t arg);
+typedef void (*IronMlReleaseFn)(void *ctx);
+
+/* Records the error a callback returns -1 for, on the calling thread. */
+IRON_ML_API void iron_ml_callback_fail(int32_t code, const char *text, int64_t len);
+
+/* Upstream Tensor::register_hook and remove_hook. The bridge owns ctx
+ * from the call on, also when registering fails (it is released then). */
+IRON_ML_API IronMlStatus iron_ml_tensor_register_hook(IronMlTensor *t, IronMlCallbackFn fn, void *ctx,
+                                                      IronMlReleaseFn release, int64_t *id,
+                                                      char **message);
+IRON_ML_API IronMlStatus iron_ml_tensor_remove_hook(IronMlTensor *t, int64_t id, char **message);
+
+/* One call of a custom function's forward or backward, upstream's
+ * AutogradContext with the call's inputs and results. It is valid only
+ * while that callback runs, on its thread; any other use is
+ * IRON_ML_ERR_ARGUMENT. */
+typedef struct IronMlFunctionCall IronMlFunctionCall;
+
+/* Upstream Function<T>::apply: forward(fwd_ctx, call) runs now, on this
+ * thread, with gradients off; backward(bwd_ctx, call) when a gradient
+ * flows back. The bridge owns bwd_ctx from the call on (bwd_release). */
+IRON_ML_API IronMlStatus iron_ml_function_apply(IronMlCallbackFn forward, void *fwd_ctx,
+                                                IronMlCallbackFn backward, void *bwd_ctx,
+                                                IronMlReleaseFn bwd_release,
+                                                IronMlTensor *const *inputs, int64_t n,
+                                                IronMlTensor ***out, int64_t *count, char **message);
+/* The call's inputs: forward's inputs, or backward's gradients (NULL for
+ * an undefined gradient). Handles and array are the caller's. */
+IRON_ML_API IronMlStatus iron_ml_call_inputs(IronMlFunctionCall *c, IronMlTensor ***out,
+                                             int64_t *count, char **message);
+/* The call's results: forward's outputs, or one gradient per input
+ * (NULL for none). The handles stay the caller's. */
+IRON_ML_API IronMlStatus iron_ml_call_set_results(IronMlFunctionCall *c, IronMlTensor *const *items,
+                                                  int64_t n, char **message);
+IRON_ML_API IronMlStatus iron_ml_call_save_for_backward(IronMlFunctionCall *c,
+                                                        IronMlTensor *const *items, int64_t n,
+                                                        char **message);
+IRON_ML_API IronMlStatus iron_ml_call_saved(IronMlFunctionCall *c, IronMlTensor ***out,
+                                            int64_t *count, char **message);
+IRON_ML_API IronMlStatus iron_ml_call_mark_dirty(IronMlFunctionCall *c, IronMlTensor *const *items,
+                                                 int64_t n, char **message);
+IRON_ML_API IronMlStatus iron_ml_call_mark_non_differentiable(IronMlFunctionCall *c,
+                                                              IronMlTensor *const *items, int64_t n,
+                                                              char **message);
+IRON_ML_API IronMlStatus iron_ml_call_set_materialize_grads(IronMlFunctionCall *c, int32_t on,
+                                                            char **message);
+IRON_ML_API IronMlStatus iron_ml_call_needs_input_grad(IronMlFunctionCall *c, int64_t i, int32_t *out,
+                                                       char **message);
+/* ctx->saved_data: a value of kind IRON_ML_DATA_* under a key. */
+enum {
+    IRON_ML_DATA_NONE   = 0,
+    IRON_ML_DATA_INT    = 1,
+    IRON_ML_DATA_FLOAT  = 2,
+    IRON_ML_DATA_BOOL   = 3,
+    IRON_ML_DATA_STRING = 4
+};
+IRON_ML_API IronMlStatus iron_ml_call_set_data(IronMlFunctionCall *c, const char *key, int64_t key_len,
+                                               int32_t kind, int64_t i, double f, const char *s,
+                                               int64_t s_len, char **message);
+/* *kind is IRON_ML_DATA_NONE when the key is missing or holds another
+ * kind than asked; *s is the caller's (free). */
+IRON_ML_API IronMlStatus iron_ml_call_data(IronMlFunctionCall *c, const char *key, int64_t key_len,
+                                           int32_t want, int32_t *kind, int64_t *i, double *f, char **s,
+                                           int64_t *s_len, char **message);
 
 /* ── Serialization (stdlib/ml_serialize.iron) ─────────────────────────── */
 

@@ -193,11 +193,31 @@ static void reach_method(Reach *r, const char *name) {
         for (ptrdiff_t k = 0; k < shlen(r->dispatched); k++) reach_dispatch(r, r->dispatched[k].key, name);
 }
 
-/* Whether every interface declaring method `name` is one `type` declares
- * it implements. Otherwise the method may satisfy an interface by its
- * shape alone (a constraint), and a call through that interface is not
- * followed here: the method stays a root. */
-static bool implements_all(Reach *r, const char *type, const char *name) {
+/* The parameters of a method, its receiver left out. */
+static int method_arity(const Iron_MethodDecl *m) {
+    return m->param_count - (m->is_receiver_form ? 1 : 0);
+}
+
+/* The parameters interface `id` gives its method `name`, or -1. */
+static int interface_arity(const Iron_InterfaceDecl *id, const char *name) {
+    for (int i = 0; i < id->method_count; i++) {
+        const Iron_Node *s = id->method_sigs[i];
+        if (s && s->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)s)->name &&
+            strcmp(((const Iron_FuncDecl *)s)->name, name) == 0)
+            return ((const Iron_FuncDecl *)s)->param_count;
+    }
+    return -1;
+}
+
+/* Whether every interface declaring method `name` with m's number of
+ * parameters is one `type` declares it implements. Otherwise the method
+ * may satisfy an interface by its shape alone (a constraint), and a call
+ * through that interface is not followed here: the method stays a root.
+ * A method with another number of parameters cannot satisfy that
+ * interface's (MlLayer.forward(x) and MlFunction.forward(ctx, inputs)). */
+static bool implements_all(Reach *r, const Iron_MethodDecl *m) {
+    const char *type = m->type_name;
+    const char *name = m->method_name;
     ptrdiff_t f = shgeti(r->iface_of, name);
     ptrdiff_t t = shgeti(r->types, type);
     if (f < 0 || t < 0) return false;
@@ -209,6 +229,7 @@ static bool implements_all(Reach *r, const char *type, const char *name) {
     if (!o) return false;
     for (ptrdiff_t k = 0; k < arrlen(r->iface_of[f].value); k++) {
         const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)r->program->decls[r->iface_of[f].value[k]];
+        if (interface_arity(id, name) != method_arity(m)) continue;
         bool found = false;
         for (int j = 0; j < o->implements_count && !found; j++)
             found = o->implements_names[j] && id->name && strcmp(o->implements_names[j], id->name) == 0;
@@ -435,8 +456,7 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
             candidate = !((Iron_MethodDecl *)d)->method_name ||
                         shgeti(r.iface_names, ((Iron_MethodDecl *)d)->method_name) < 0 ||
                         (((Iron_MethodDecl *)d)->type_name &&
-                         implements_all(&r, ((Iron_MethodDecl *)d)->type_name,
-                                        ((Iron_MethodDecl *)d)->method_name));
+                         implements_all(&r, (Iron_MethodDecl *)d));
         if (!candidate && !all) { keep(&r, i); continue; }
         if (d->kind == IRON_NODE_FUNC_DECL) {
             const char *name = ((Iron_FuncDecl *)d)->name;

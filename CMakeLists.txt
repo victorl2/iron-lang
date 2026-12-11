@@ -4139,7 +4139,7 @@ install(PROGRAMS src/ml/build_backend.sh DESTINATION lib/ml COMPONENT iron)
 file(GLOB _ml_ops_sources ${CMAKE_SOURCE_DIR}/src/ml/bridge/iron_ml_ops_*.cpp)
 install(FILES src/ml/bridge/CMakeLists.txt src/ml/bridge/iron_ml_bridge.cpp src/ml/bridge/iron_ml_frontend.cpp
               src/ml/bridge/iron_ml_module.cpp src/ml/bridge/iron_ml_layers.cpp src/ml/bridge/iron_ml_optim.cpp
-              src/ml/bridge/iron_ml_data.cpp
+              src/ml/bridge/iron_ml_data.cpp src/ml/bridge/iron_ml_function.cpp
               src/ml/bridge/iron_ml_bridge_internal.h src/ml/bridge/iron_ml_module_internal.h ${_ml_ops_sources}
         DESTINATION lib/ml/bridge COMPONENT iron)
 # #312, #347: `iron dap`, the debug adapter editors run, driven by a DAP

@@ -1,0 +1,327 @@
+// hooks.iron -- what an Iron hook or custom function does around the
+// numbers (#1100, slice 3e): errors from a hook, a forward or a backward
+// become the outer operation's error with the callback's kind; a hook may
+// remove itself and may run another backward; a released hook lets go of
+// what it captured; bad ids and tensors without gradients are errors.
+import ml
+import os
+
+object T {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.ok(r)
+    }
+
+    static func id(r: MlResult[Int]) -> Int {
+        match r {
+            MlResult.Ok(i) -> return i
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.id(r)
+    }
+
+    static func must(e: MlError?) {
+        if e != null {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+
+    static func leaf(xs: [Float]) -> Tensor {
+        val t = T.ok(Ml.from_floats(xs, [xs.len()], MlDevice.cpu()))
+        return T.ok(t.requires_grad_())
+    }
+
+    static func kind(k: MlErrorKind) -> String {
+        match k {
+            MlErrorKind.Torch -> return "Torch"
+            MlErrorKind.Index -> return "Index"
+            MlErrorKind.Value -> return "Value"
+            MlErrorKind.Type -> return "Type"
+            MlErrorKind.NotImplemented -> return "NotImplemented"
+            MlErrorKind.OutOfMemory -> return "OutOfMemory"
+            MlErrorKind.InvalidArgument -> return "InvalidArgument"
+            MlErrorKind.Backend -> return "Backend"
+            MlErrorKind.DeviceUnavailable -> return "DeviceUnavailable"
+        }
+    }
+
+    static func error(label: String, e: MlError?) {
+        if e == null {
+            println("{label}: no error")
+            return
+        }
+        println("{label}: {T.kind(e.kind)} {e.op}: {e.message}")
+    }
+
+    static func error_of(label: String, r: MlResult[[Tensor]]) {
+        match r {
+            MlResult.Ok(ts) -> println("{label}: no error")
+            MlResult.Err(e) -> T.error(label, e)
+        }
+    }
+
+    static func values(t: Tensor?) -> String {
+        if t == null {
+            return "null"
+        }
+        var parts: [String] = []
+        match t.to_floats() {
+            MlResult.Ok(vs) -> {
+                for v in vs {
+                    parts.push("{v}")
+                }
+            }
+            MlResult.Err(e) -> parts.push("error")
+        }
+        return "[{", ".join(parts)}]"
+    }
+}
+
+threadsafe object Ident impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        match inputs[0].mul_scalar(MlScalar.int(1)) {
+            MlResult.Ok(y) -> {
+                val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[[Tensor]] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val ok: MlResult[[Tensor?]] = MlResult.Ok([grads[0]])
+        return ok
+    }
+}
+
+threadsafe object FailingForward impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        val err: MlResult[[Tensor]] = MlResult.Err(MlError(MlErrorKind.Value, "FailingForward", "no outputs today"))
+        return err
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val ok: MlResult[[Tensor?]] = MlResult.Ok([grads[0]])
+        return ok
+    }
+}
+
+threadsafe object FailingBackward impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        return Ident().forward(ctx, inputs)
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val err: MlResult[[Tensor?]] = MlResult.Err(MlError(MlErrorKind.Index, "FailingBackward", "lost the gradient"))
+        return err
+    }
+}
+
+threadsafe object TooManyGradients impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        return Ident().forward(ctx, inputs)
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val ok: MlResult[[Tensor?]] = MlResult.Ok([grads[0], grads[0]])
+        return ok
+    }
+}
+
+// Saves its input, which the caller then changes in place.
+threadsafe object SavesInput impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        val e = ctx.save_for_backward([inputs[0]])
+        if e != null {
+            val err: MlResult[[Tensor]] = MlResult.Err(e)
+            return err
+        }
+        return Ident().forward(ctx, inputs)
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        match ctx.saved() {
+            MlResult.Ok(ts) -> {
+                val ok: MlResult[[Tensor?]] = MlResult.Ok([grads[0]])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[[Tensor?]] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+}
+
+// Context calls in the wrong half, and saved_data of another type.
+threadsafe object WrongHalf impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        var notes = ""
+        match ctx.saved() {
+            MlResult.Ok(ts) -> notes = "saved in forward: ok"
+            MlResult.Err(e) -> notes = "saved in forward: {e.message}"
+        }
+        match ctx.needs_input_grad(0) {
+            MlResult.Ok(b) -> notes = "{notes}; needs_input_grad in forward: ok"
+            MlResult.Err(e) -> notes = "{notes}; needs_input_grad in forward: {e.message}"
+        }
+        val e1 = ctx.set_int("n", 7)
+        val e2 = ctx.set_string("s", "seven")
+        if e1 != null or e2 != null {
+            val err: MlResult[[Tensor]] = MlResult.Err(MlError(MlErrorKind.Backend, "WrongHalf", "set failed"))
+            return err
+        }
+        val n = ctx.int("n")
+        val nf = ctx.float("n")
+        val s = ctx.string("s")
+        val missing = ctx.bool("missing")
+        notes = "{notes}; int {n}, as float {nf}, string {s}, missing {missing}"
+        val err: MlResult[[Tensor]] = MlResult.Err(MlError(MlErrorKind.Value, "WrongHalf", notes))
+        return err
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val ok: MlResult[[Tensor?]] = MlResult.Ok([grads[0]])
+        return ok
+    }
+}
+
+func errors() {
+    println("-- errors")
+    val x = T.leaf([1.0, 2.0])
+    val y = T.ok(x.mul_scalar(MlScalar.int(2)))
+    val h = T.id(y.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        val err: MlResult[Tensor?] = MlResult.Err(MlError(MlErrorKind.InvalidArgument, "my_hook", "refused"))
+        return err
+    }))
+    T.error("hook error", T.ok(y.sum()).backward())
+    println("no gradient after the error: {x.grad() == null}")
+
+    val noop = func(g: Tensor) -> MlResult[Tensor?] {
+        val r: MlResult[Tensor?] = MlResult.Ok(null)
+        return r
+    }
+    val c = T.ok(Ml.from_floats([1.0], [1], MlDevice.cpu()))
+    match c.register_hook(noop) {
+        MlResult.Ok(i) -> println("hook on a constant: no error")
+        MlResult.Err(e) -> T.error("hook on a constant", e)
+    }
+    T.error("remove a hook never registered", x.remove_hook(12))
+    T.error("remove a negative id", x.remove_hook(-1))
+
+    T.error_of("forward error", Ml.apply(FailingForward(), [x]))
+    match Ml.apply(FailingBackward(), [x]) {
+        MlResult.Ok(ys) -> T.error("backward error", T.ok(ys[0].sum()).backward())
+        MlResult.Err(e) -> T.error("backward error (apply)", e)
+    }
+    match Ml.apply(TooManyGradients(), [x]) {
+        MlResult.Ok(ys) -> T.error("too many gradients", T.ok(ys[0].sum()).backward())
+        MlResult.Err(e) -> T.error("too many gradients (apply)", e)
+    }
+    val z = T.ok(x.mul_scalar(MlScalar.int(1)))
+    match Ml.apply(SavesInput(), [z]) {
+        MlResult.Ok(ys) -> {
+            val changed = T.ok(z.add_scalar_(MlScalar.int(1)))
+            val e = T.ok(ys[0].sum()).backward()
+            println("saved tensor changed in place: {e != null and e.kind == MlErrorKind.Torch}")
+        }
+        MlResult.Err(e) -> T.error("saved (apply)", e)
+    }
+    T.error_of("wrong half", Ml.apply(WrongHalf(), [x]))
+}
+
+func reentrant() {
+    println("-- reentrant")
+    // A hook that removes itself: the running call finishes, the next
+    // backward does not call it.
+    val x = T.leaf([1.0, 2.0])
+    val id = shared Mutex(-1)
+    val calls = shared Mutex(0)
+    val h = T.id(x.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        val c = calls.lock()
+        c.set(c.get() + 1)
+        val e = x.remove_hook(id.lock().get())
+        if e != null {
+            val err: MlResult[Tensor?] = MlResult.Err(e)
+            return err
+        }
+        val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.mul_scalar(MlScalar.int(10))))
+        return r
+    }))
+    {
+        val i = id.lock()
+        i.set(h)
+    }
+    T.must(T.ok(T.ok(x.mul_scalar(MlScalar.int(3))).sum()).backward())
+    println("first backward, hook applied: {T.values(x.grad())}")
+    T.must(x.set_grad(null))
+    T.must(T.ok(T.ok(x.mul_scalar(MlScalar.int(3))).sum()).backward())
+    println("second backward, hook gone: {T.values(x.grad())}")
+    println("hook calls: {calls.lock().get()}")
+    // As upstream, removing a removed hook does nothing.
+    T.error("removing it again", x.remove_hook(h))
+
+    // A hook that runs a backward of its own on another graph.
+    val p = T.leaf([5.0])
+    val q = T.leaf([1.0, 1.0])
+    // The engine runs hooks with gradients off, as upstream; the hook
+    // turns them on for its own graph.
+    val inner = T.id(q.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        println("gradients on in the hook: {Ml.is_grad_enabled()}")
+        val on = MlGradModeGuard.new(true)
+        val e = T.ok(T.ok(p.mul_tensor(p)).sum()).backward()
+        if e != null {
+            val err: MlResult[Tensor?] = MlResult.Err(e)
+            return err
+        }
+        val r: MlResult[Tensor?] = MlResult.Ok(null)
+        return r
+    }))
+    T.must(T.ok(T.ok(q.mul_scalar(MlScalar.int(2))).sum()).backward())
+    println("outer gradient: {T.values(q.grad())}")
+    println("inner gradient: {T.values(p.grad())}")
+    println("gradients on after the backward: {Ml.is_grad_enabled()}")
+}
+
+func lifetime() {
+    println("-- lifetime")
+    val before = Ml.live_tensors()
+    {
+        val x = T.leaf([1.0, 2.0])
+        val captured = T.ok(Ml.from_floats([100.0], [1], MlDevice.cpu()))
+        val y = T.ok(x.mul_scalar(MlScalar.int(2)))
+        val h = T.id(y.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+            val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.add_tensor(captured)))
+            return r
+        }))
+        T.must(T.ok(y.sum()).backward())
+        println("hook used its capture: {T.values(x.grad())}")
+        match Ml.apply(Ident(), [x]) {
+            MlResult.Ok(ys) -> {
+                val z = T.ok(ys[0].mul_scalar(MlScalar.int(1)))
+                println("a custom node in the graph: {z.grad_fn_name() != null}")
+            }
+            MlResult.Err(e) -> T.error("apply", e)
+        }
+    }
+    println("tensors released with the graph and the hook: {Ml.live_tensors() == before}")
+}
+
+func main() {
+    errors()
+    reentrant()
+    lifetime()
+}

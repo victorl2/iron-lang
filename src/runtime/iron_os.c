@@ -314,6 +314,23 @@ static DWORD WINAPI iron_thread_proc(void *p) {
 }
 uint64_t iron_thread_os_id(void) { return (uint64_t)GetCurrentThreadId(); }
 
+/* iron_thread_adopt (iron_runtime.h): a fiber-local slot whose callback
+ * runs when the thread exits. */
+static DWORD s_adopt_slot = FLS_OUT_OF_INDEXES;
+static iron_once_t s_adopt_once = IRON_ONCE_INIT;
+static _Thread_local bool t_adopted;
+static void WINAPI adopt_exit(void *v) {
+    (void)v;
+    iron_stack_thread_exit();
+}
+static void adopt_init(void) { s_adopt_slot = FlsAlloc(adopt_exit); }
+void iron_thread_adopt(void) {
+    if (t_adopted) return;
+    t_adopted = true;
+    iron_once(&s_adopt_once, adopt_init);
+    if (s_adopt_slot != FLS_OUT_OF_INDEXES) FlsSetValue(s_adopt_slot, (void *)1);
+}
+
 void iron_thread_set_name(const char *name) {
     /* SetThreadDescription is Windows 10 1607 and later: looked up, so
      * older systems still run the program. */
@@ -433,6 +450,24 @@ void iron_thread_set_name(const char *name) {
     buf[n] = 0;
     pthread_setname_np(pthread_self(), buf);
 #endif
+}
+
+/* iron_thread_adopt (iron_runtime.h): a thread-specific key whose
+ * destructor runs when the thread exits. */
+static pthread_key_t s_adopt_key;
+static bool s_adopt_ok;
+static iron_once_t s_adopt_once = IRON_ONCE_INIT;
+static _Thread_local bool t_adopted;
+static void adopt_exit(void *v) {
+    (void)v;
+    iron_stack_thread_exit();
+}
+static void adopt_init(void) { s_adopt_ok = pthread_key_create(&s_adopt_key, adopt_exit) == 0; }
+void iron_thread_adopt(void) {
+    if (t_adopted) return;
+    t_adopted = true;
+    iron_once(&s_adopt_once, adopt_init);
+    if (s_adopt_ok) pthread_setspecific(s_adopt_key, (void *)1);
 }
 
 typedef struct { void *(*fn)(void *); void *arg; } iron_thread_start;

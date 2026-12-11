@@ -1,0 +1,40 @@
+// A program with one hook and one custom function, for check_budget.sh.
+import ml
+
+threadsafe object Twice impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        match inputs[0].mul_scalar(MlScalar.int(2)) {
+            MlResult.Ok(y) -> {
+                val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[[Tensor]] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val ok: MlResult[[Tensor?]] = MlResult.Ok([grads[0]])
+        return ok
+    }
+}
+
+func main() {
+    match Ml.from_floats([1.0, 2.0], [2], MlDevice.cpu()) {
+        MlResult.Ok(t) -> {
+            match Ml.apply(Twice(), [t]) {
+                MlResult.Ok(ys) -> {
+                    val id = ys[0].register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+                        val r: MlResult[Tensor?] = MlResult.Ok(null)
+                        return r
+                    })
+                    println("{ys.len()}")
+                }
+                MlResult.Err(e) -> println(e.to_string())
+            }
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}

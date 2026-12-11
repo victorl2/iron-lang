@@ -27,7 +27,9 @@ abi=$(sed -n 's/^#define IRON_ML_ABI_VERSION \([0-9]*\).*/\1/p' "$SRC/src/stdlib
 host=$("$IRONC" toolchain info 2>/dev/null | sed -n 's/^host //p')
 printf 'iron-ml-backend 1\nbridge-abi %s\nhost %s\nlibtorch 0\nbridge lib/libiron_ml_bridge.so\n' \
     "$abi" "$host" >"$FAKE/manifest.txt"
-files=$(cd "$SRC" && grep -rlE '^import ml$' --include='*.iron' tests examples apps 2>/dev/null | sort)
+# Not the programs that must fail to check (tests/integration/ml/fail).
+files=$(cd "$SRC" && grep -rlE '^import ml$' --include='*.iron' tests examples apps 2>/dev/null |
+        grep -v '^tests/integration/ml/fail/' | sort)
 for f in $files; do
     n=$((n + 1))
     for mode in pruned whole; do

@@ -23,7 +23,7 @@ module list.iron verified=0 vouched=0 foreign=5
 module log.iron verified=0 vouched=0 foreign=5
 module math.iron verified=0 vouched=0 foreign=21
 module ml.iron verified=119 vouched=0 foreign=45
-module ml_autograd.iron verified=23 vouched=0 foreign=12
+module ml_autograd.iron verified=45 vouched=0 foreign=26
 module ml_data.iron verified=42 vouched=0 foreign=10
 module ml_nn.iron verified=486 vouched=0 foreign=24
 module ml_ops.iron verified=4612 vouched=0 foreign=2250

@@ -87,12 +87,25 @@ inline IronMlStatus fail(char **message, IronMlStatus code, const std::string &t
     return code;
 }
 
+// An Iron callback's own error (a hook, a custom function): thrown in the
+// trampoline after the callback has returned, carried through LibTorch's
+// autograd engine (which keeps any std::exception and rethrows it on the
+// thread that called backward), and reported with the callback's status.
+struct CallbackError : std::exception {
+    IronMlStatus code;
+    std::string text;
+    CallbackError(IronMlStatus c, std::string t) : code(c), text(std::move(t)) {}
+    const char *what() const noexcept override { return text.c_str(); }
+};
+
 template <typename F>
 IronMlStatus guarded(char **message, F &&body) {
     if (message) *message = nullptr;
     try {
         body();
         return IRON_ML_OK;
+    } catch (const CallbackError &e) {
+        return fail(message, e.code, e.text);
     } catch (const c10::IndexError &e) {
         return fail(message, IRON_ML_ERR_INDEX, e.what_without_backtrace());
     } catch (const c10::ValueError &e) {

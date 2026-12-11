@@ -1,0 +1,203 @@
+// hook_threads.iron -- hooks and custom functions across threads (#1100,
+// slice 3e), also run under ThreadSanitizer: one hook value on graphs
+// that two tasks run backward on at once, counting in a shared Mutex; a
+// custom function applied on one thread and differentiated on another;
+// and hooks and functions released on another thread than the one that
+// made them, while the first thread still holds what they captured.
+import ml
+import os
+
+object T {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.ok(r)
+    }
+
+    static func all(r: MlResult[[Tensor]]) -> [Tensor] {
+        match r {
+            MlResult.Ok(ts) -> return ts.copy()
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.all(r)
+    }
+
+    static func must(e: MlError?) {
+        if e != null {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+
+    static func leaf(xs: [Float]) -> Tensor {
+        val t = T.ok(Ml.from_floats(xs, [xs.len()], MlDevice.cpu()))
+        return T.ok(t.requires_grad_())
+    }
+
+    static func first(t: Tensor?) -> Float {
+        if t == null {
+            return -1.0
+        }
+        match t.to_floats() {
+            MlResult.Ok(vs) -> return vs[0]
+            MlResult.Err(e) -> return -2.0
+        }
+    }
+}
+
+// Counts its backward calls in a shared field.
+threadsafe object Counted impl MlFunction {
+    val calls: shared Mutex[Int]
+
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        match inputs[0].mul_scalar(MlScalar.int(3)) {
+            MlResult.Ok(y) -> {
+                val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[[Tensor]] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val c = self.calls.lock()
+        c.set(c.get() + 1)
+        val g = grads[0]
+        if g == null {
+            val none: MlResult[[Tensor?]] = MlResult.Ok([null])
+            return none
+        }
+        match g.mul_scalar(MlScalar.int(3)) {
+            MlResult.Ok(r) -> {
+                val ok: MlResult[[Tensor?]] = MlResult.Ok([r])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[[Tensor?]] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+}
+
+// Rounds of backward on a fresh graph, each with the shared hook.
+func rounds(n: Int, hook: threadsafe func(Tensor) -> MlResult[Tensor?]) -> Float {
+    var total = 0.0
+    for i in range(n) {
+        val x = T.leaf([Float(i), 1.0])
+        val y = T.ok(x.mul_scalar(MlScalar.int(2)))
+        match y.register_hook(hook) {
+            MlResult.Ok(id) -> {}
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        T.must(T.ok(y.sum()).backward())
+        total += T.first(x.grad())
+    }
+    return total
+}
+
+func concurrent_backward() {
+    println("-- two tasks, one hook")
+    val seen = shared Mutex(0)
+    val hook = func(g: Tensor) -> MlResult[Tensor?] {
+        val s = seen.lock()
+        s.set(s.get() + 1)
+        val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.mul_scalar(MlScalar.int(5))))
+        return r
+    }
+    val a = spawn("ml-backward-a") {
+        return rounds(50, hook)
+    }
+    val b = spawn("ml-backward-b") {
+        return rounds(50, hook)
+    }
+    val ta = await a
+    val tb = await b
+    println("gradients: {ta} {tb}")
+    println("hook calls: {seen.lock().get()}")
+}
+
+func function_across_threads() {
+    println("-- apply here, backward there")
+    val calls = shared Mutex(0)
+    val f = Counted(calls)
+    val x = T.leaf([2.0])
+    val ys = T.all(Ml.apply(f, [x]))
+    val y = ys[0]
+    val t = spawn("ml-backward") {
+        T.must(T.ok(y.sum()).backward())
+        return 0
+    }
+    val r = await t
+    println("gradient: {T.first(x.grad())}")
+    println("backward calls: {calls.lock().get()}")
+    // apply kept a copy: the caller's f is still usable, and its shared
+    // field is the cell the copy counted in.
+    val zs = T.all(Ml.apply(f, [x]))
+    T.must(T.ok(zs[0].sum()).backward())
+    println("caller's f applied again, backward calls through its field: {f.calls.lock().get()}")
+    T.must(x.set_grad(null))
+}
+
+// The graph (with its hook and its custom node) is made here and handed
+// to a task; this thread drops its own references first, so the task's
+// last reference frees the node, and with it the hook's closure and the
+// function object, on the task's thread. This thread keeps the shared
+// counters they captured and reads them afterwards.
+func release_elsewhere() {
+    println("-- released on another thread")
+    val seen = shared Mutex(0)
+    val calls = shared Mutex(0)
+    var tasks: [Task[Int]] = []
+    for i in range(8) {
+        val x = T.leaf([1.0])
+        val mid = T.ok(x.mul_scalar(MlScalar.int(2)))
+        val ys = T.all(Ml.apply(Counted(calls), [mid]))
+        val y = ys[0]
+        match mid.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+            val s = seen.lock()
+            s.set(s.get() + 1)
+            val r: MlResult[Tensor?] = MlResult.Ok(null)
+            return r
+        }) {
+            MlResult.Ok(id) -> {}
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        val h = spawn("ml-release") {
+            T.must(T.ok(y.sum()).backward())
+            return 1
+        }
+        tasks.push(h.take())
+    }
+    var done = 0
+    for i in range(tasks.len()) {
+        done += await tasks[i]
+    }
+    println("tasks: {done}")
+    println("hook calls: {seen.lock().get()}")
+    println("backward calls: {calls.lock().get()}")
+    println("live tensors: {Ml.live_tensors()}")
+}
+
+func main() {
+    concurrent_backward()
+    function_across_threads()
+    release_elsewhere()
+}
