@@ -8,6 +8,10 @@
 typedef struct { const Iron_ObjectDecl *key; int value; } DeclMemo;
 typedef struct {
     DeclMemo *sendable, *frozen;
+    /* Objects entered inside a lock, where a handle is no part: a type met
+     * there says nothing about the same type met outside one. */
+    DeclMemo *sendable_locked;
+    int in_lock;
     const char *writable_field;
     bool allow_ro_ptr, proof;
 } Ctx;
@@ -109,12 +113,14 @@ static bool part_of_object(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int
     const Iron_ObjectDecl *od = t->object.decl;
     if (!od) return false;
     if (iron_sync_type(t) && (is_named_object(t, "Mutex") || is_named_object(t, "RWLock"))) {
-        const Iron_Type *inner = t->object.elem;
-        /* The lock guards the object an `rc` handle directly inside it
-         * shares. */
-        if (inner && inner->kind == IRON_TYPE_RC) inner = inner->rc.inner;
-        if (inner && t->object.elem->kind == IRON_TYPE_WEAK_RC) inner = inner->weak_rc.inner;
-        return part_of(c, inner, out, depth + 1);
+        /* The lock guards what it holds, and every object reached from
+         * that through `shared` and `weak` handles: all of it is used
+         * under a guard, and B7 lets none of it outlive one (6.9.8). */
+        int was = c->in_lock;
+        c->in_lock = 1;
+        bool bad = part_of(c, t->object.elem, out, depth + 1);
+        c->in_lock = was;
+        return bad;
     }
     if (iron_sync_type(t)) return false;
     /* Box[T], Map[K, V], Set[T]: what they hold. */
@@ -123,8 +129,13 @@ static bool part_of_object(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int
 
     /* A type the question has entered already adds nothing: had it held a
      * part that is not sendable, the question would have ended there. */
-    if (hmgeti(c->sendable, od) >= 0) return false;
-    hmput(c->sendable, od, 1);
+    if (c->in_lock) {
+        if (hmgeti(c->sendable_locked, od) >= 0) return false;
+        hmput(c->sendable_locked, od, 1);
+    } else {
+        if (hmgeti(c->sendable, od) >= 0) return false;
+        hmput(c->sendable, od, 1);
+    }
     for (int i = 0; i < od->field_count; i++) {
         const Iron_Field *f = (const Iron_Field *)od->fields[i];
         if (!f || !f->resolved_type) continue;
@@ -151,8 +162,10 @@ static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth)
             return part_leaf(out, IRON_THREAD_PART_POINTER, t);
         case IRON_TYPE_VIEW:     return part_leaf(out, IRON_THREAD_PART_VIEW, t);
         case IRON_TYPE_RC:
+            if (c->in_lock) return part_of(c, t->rc.inner, out, depth + 1);
             return handle_is_frozen(c, t->rc.inner) ? false : part_leaf(out, IRON_THREAD_PART_RC, t);
         case IRON_TYPE_WEAK_RC:
+            if (c->in_lock) return part_of(c, t->weak_rc.inner, out, depth + 1);
             return handle_is_frozen(c, t->weak_rc.inner) ? false : part_leaf(out, IRON_THREAD_PART_WEAK, t);
         case IRON_TYPE_NULLABLE: return part_of(c, t->nullable.inner, out, depth + 1);
         case IRON_TYPE_ARRAY:    return part_of(c, t->array.elem, out, depth + 1);
@@ -196,6 +209,7 @@ bool iron_thread_unsafe_type(const Iron_Type *t, bool allow_ro_ptr, bool require
     out->writable_field = c->writable_field;
     hmfree(c->frozen);
     hmfree(c->sendable);
+    hmfree(c->sendable_locked);
     return bad;
 }
 

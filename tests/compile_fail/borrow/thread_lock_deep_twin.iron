@@ -1,0 +1,41 @@
+-- B7 (#1324): the lock holds an object that holds the handle, and a second
+-- handle to the same cell is used outside the lock.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    var c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func bump() {
+        self.c.v += 1
+    }
+    func put(c: shared Cell) {
+        self.c = c
+    }
+    func expose() -> shared Cell {
+        return self.c
+    }
+}
+
+//iron:borrow
+func main() {
+    val c = shared Cell(0)
+    val m = Mutex(Holder(c))
+    val t = spawn("w") {
+        val g = m.lock()
+        g.get().bump()
+        return 0
+    }
+    c.v = 9
+    await t
+}

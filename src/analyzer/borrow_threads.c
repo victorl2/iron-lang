@@ -16,8 +16,9 @@
  * writes (the count itself is atomic, runtime/iron_rc.c), so it is sendable
  * when the object cannot be written at all: every field a `val`, all the
  * way down. `Mutex`, `RWLock`, `Channel`, `Arena`, `Pool` and the atomic
- * types are what tasks share on purpose, and an `rc` handle directly
- * inside a `Mutex` or `RWLock` is guarded by it.
+ * types are what tasks share on purpose, and a `Mutex` or `RWLock` guards
+ * what it holds and everything that reaches through `shared` and `weak`
+ * handles (the guard rule keeps those handles in the lock, #1299, #1324).
  *
  * The type alone would reject programs that are correct, so three cases
  * also look at when the task runs. The flow engine opens the window at a spawn
@@ -36,8 +37,11 @@
  * borrow_rc.c. For a handle sent on a channel or carried in an aggregate,
  * a second binding made by name is followed if neither is reassigned. What the
  * type does not show is left alone: a closure (its captures are not in its
- * type), an interface value (its implementors are not known here) and a
- * generic parameter count as sendable.
+ * type) and an interface value (its implementors are not known here)
+ * count as sendable here and are followed by the hidden-reach table. A
+ * generic function is checked once per instantiation, where a value of a
+ * type parameter has the type it was given (#1323); a template that is
+ * never instantiated is never run.
  *
  * A call made by a task is read through the callee's summary, which lists
  * the globals it may write and may read, itself or through its callees.
@@ -622,8 +626,9 @@ static const void *object_of_handle(const Iron_Node *x) {
  * handles it holds, in its fields, elements, tuple parts and payloads and
  * through the objects those handles share, that can be written: what a
  * method called on it, or a function it is given, may write (#1296). A
- * closure, an interface value and a generic parameter show nothing here
- * (manual 6.9.12). What a lock holds counts when `locks` is set; a call
+ * closure and an interface value show nothing here (the hidden-reach
+ * table below follows them); a type parameter does not occur, since each
+ * instantiation is checked with its own types. What a lock holds counts when `locks` is set; a call
  * given a lock reaches what it holds under its guards, which order the
  * call against the other users of the lock. */
 static void reach_types_in(const Iron_Type *t, const void ***out, const void ***seen, bool locks,
@@ -931,6 +936,9 @@ typedef struct {
     /* The receiver of a `readonly` or `pure` method: it assigns no field
      * of the object it is called on. */
     bool reads;
+    /* For an object reached beyond a handle: the value it is reached
+     * from (the receiver, the argument). */
+    const Iron_Node *root;
 } CallAccess;
 
 static const Iron_Node *lock_place(const Iron_Node *n);
@@ -940,11 +948,11 @@ static void value_accesses(const Iron_Node *v, CallAccess **out) {
     const Iron_Type *t = v ? ((const Iron_ExprNode *)v)->resolved_type : NULL;
     if (!t) return;
     const void *own = object_of_type(t);
-    if (own) arrput(*out, ((CallAccess){ v, own, NULL, false }));
+    if (own) arrput(*out, ((CallAccess){ v, own, NULL, false, NULL }));
     const void **types = NULL, **seen = NULL;
     reach_types(t, &types, &seen, 0);
     for (ptrdiff_t i = 0; i < arrlen(types); i++)
-        if (types[i] != own) arrput(*out, ((CallAccess){ NULL, types[i], NULL, false }));
+        if (types[i] != own) arrput(*out, ((CallAccess){ NULL, types[i], NULL, false, v }));
     arrfree(types);
     arrfree(seen);
     /* A lock given to a call: the callee reaches what it holds, under its
@@ -957,7 +965,7 @@ static void value_accesses(const Iron_Node *v, CallAccess **out) {
         reach_types_in(lt, &types, &seen, true, 0);
         const Iron_Node *lock = lock_place(v);
         for (ptrdiff_t i = 0; i < arrlen(types); i++)
-            arrput(*out, ((CallAccess){ NULL, types[i], lock, false }));
+            arrput(*out, ((CallAccess){ NULL, types[i], lock, false, NULL }));
         arrfree(types);
         arrfree(seen);
         return;
@@ -975,7 +983,7 @@ static void value_accesses(const Iron_Node *v, CallAccess **out) {
     for (ptrdiff_t i = 0; i < arrlen(types); i++) {
         bool had = types[i] == own;
         for (ptrdiff_t j = 0; !had && j < arrlen(plain); j++) had = plain[j] == types[i];
-        if (!had) arrput(*out, ((CallAccess){ NULL, types[i], NULL, false }));
+        if (!had) arrput(*out, ((CallAccess){ NULL, types[i], NULL, false, v }));
     }
     arrfree(plain);
     arrfree(types);
@@ -1023,7 +1031,7 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
         const void **types = NULL, **seen = NULL;
         reach_types_in(global_type(locks[g]), &types, &seen, true, 0);
         for (ptrdiff_t i = 0; i < arrlen(types); i++)
-            arrput(*out, ((CallAccess){ NULL, types[i], locks[g], false }));
+            arrput(*out, ((CallAccess){ NULL, types[i], locks[g], false, NULL }));
         arrfree(types);
         arrfree(seen);
     }
@@ -1106,7 +1114,9 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
 
 static bool rebound(Ctx *c, const Iron_Node *decl);
 static const Iron_Node *guard_lock(Ctx *c, const Iron_Node *x, bool *read_guard);
-static bool fresh_value(const Iron_BorrowSummaries *summaries, const Iron_Node *n, int depth);
+static const Iron_Node *reach_lock(Ctx *c, const Iron_Node *v, bool *read_guard);
+static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep);
+static bool fresh_value(Ctx *c, const Iron_Node *n) { return fresh_in(c, n, 0, false); }
 
 typedef struct {
     const Iron_Node *decl;
@@ -1150,7 +1160,7 @@ static const char *starter_how(Ctx *c, const Iron_Node *task, const Iron_Node *y
         iron_ast_walk((Iron_Node *)c->fn->decl, &vis);
         for (ptrdiff_t i = 0; i < arrlen(vv.values); i++) {
             const Iron_Node *x = vv.values[i];
-            const char *how = fresh_value(c->summaries, x, 0) ? NULL
+            const char *how = fresh_value(c, x) ? NULL
                             : x->kind == IRON_NODE_IDENT ? starter_how(c, task, x, depth + 1)
                             : "a `var` given other values";
             if (how) { arrfree(vv.values); return how; }
@@ -1163,7 +1173,7 @@ static const char *starter_how(Ctx *c, const Iron_Node *task, const Iron_Node *y
         return "another binding";
     }
     if (!init) return "another binding";
-    if (fresh_value(c->summaries, init, 0)) return NULL;
+    if (fresh_value(c, init)) return NULL;
     if (init->kind == IRON_NODE_IDENT) return starter_how(c, task, init, depth + 1);
     if (init->kind == IRON_NODE_FIELD_ACCESS) return "a field";
     if (init->kind == IRON_NODE_INDEX) return "a list element";
@@ -1178,6 +1188,8 @@ static const char *starter_how(Ctx *c, const Iron_Node *task, const Iron_Node *y
 
 static bool binding_renews(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start);
 static bool binding_confined(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start, bool sends);
+static bool reached_privately(Ctx *c, const Iron_Node *v, const Iron_Node *start);
+static bool private_root(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start);
 
 static bool channel_stays_local(Ctx *c, const Iron_Node *receiver);
 static const char *holder_how(const Iron_Node *x);
@@ -1269,14 +1281,14 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
         if (n->kind == IRON_NODE_FIELD_ACCESS) {
             const Iron_Node *y = ((const Iron_FieldAccess *)n)->object;
             const void *type = object_of_handle(y);
-            if (type) arrput(acc, ((CallAccess){ y, type, NULL, false }));
+            if (type) arrput(acc, ((CallAccess){ y, type, NULL, false, NULL }));
             writes = false;
         } else if (n->kind == IRON_NODE_ASSIGN) {
             const Iron_Node *t = ((const Iron_AssignStmt *)n)->target;
             const Iron_Node *y = t && t->kind == IRON_NODE_FIELD_ACCESS
                                      ? ((const Iron_FieldAccess *)t)->object : NULL;
             const void *type = object_of_handle(y);
-            if (type) arrput(acc, ((CallAccess){ y, type, NULL, false }));
+            if (type) arrput(acc, ((CallAccess){ y, type, NULL, false, NULL }));
         } else {
             call_accesses(w->c, n, &acc);
             const Iron_Node *sent = sent_value(w->c, n);
@@ -1294,12 +1306,18 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
         for (ptrdiff_t i = 0; i < arrlen(acc) && !w->found; i++) {
             const Iron_Node *y = acc[i].x;
             bool read_guard = false;
-            const Iron_Node *lock = y ? guard_lock(w->c, y, &read_guard) : acc[i].lock;
+            const Iron_Node *lock = y ? reach_lock(w->c, y, &read_guard)
+                                    : acc[i].lock ? acc[i].lock
+                                    : reach_lock(w->c, acc[i].root, &read_guard);
+            /* Reached from a local that keeps everything it reaches to
+             * itself: not what the task reaches. */
+            const Iron_Node *from_value = y ? (y->kind != IRON_NODE_IDENT ? y : NULL) : acc[i].root;
+            if (from_value && !lock && reached_privately(w->c, from_value, runner)) continue;
             /* A write through what a read guard hands out is not ordered
              * against the other readers. */
             bool wr = writes && !acc[i].reads;
             if (lock && read_guard && wr) lock = NULL;
-            const char *how = !y ? "what a call is given" : lock ? "a lock guard"
+            const char *how = lock ? "a lock guard" : !y ? "what a call is given"
                                  : starter_how(w->c, w->start, y, 0);
             const HolderUse *u = holder_match(w->holders, acc[i].type, wr, how != NULL, lock, sent_on);
             /* A local that holds a new object no one else holds is not the
@@ -1608,6 +1626,7 @@ static void spawn_path_post(Iron_Visitor *v, Iron_Node *n) {
  * task names no binding that may reach the object (#1296). */
 typedef struct {
     Ctx *c;
+    const Iron_SpawnStmt *task;
     const Iron_Symbol *sym;
     bool after;                 /* in or after the store */
     int nested;                 /* inside a closure, a task or a defer */
@@ -1678,7 +1697,17 @@ static bool task_uses_visit(Iron_Visitor *v, Iron_Node *n) {
              * named there, which this checks. */
             const Iron_Type *t = ((const Iron_Ident *)n)->resolved_type;
             if (!t) t = sym->type;
-            if (!t || may_reach_object(t)) u->bad = true;
+            if (!t || may_reach_object(t)) {
+                /* Unless it is another object altogether: a local that
+                 * holds new objects and keeps all it reaches to itself and
+                 * to this task (#1324). The starter's uses of it are for
+                 * that capture's own window. */
+                bool captured = false;
+                for (int i = 0; u->task && i < u->task->capture_count; i++)
+                    captured |= u->task->captures[i].sym == sym;
+                if (u->nested || !private_root(u->c, sym, captured ? (const Iron_Node *)u->task : NULL))
+                    u->bad = true;
+            }
         }
     }
     return !u->bad;
@@ -1724,7 +1753,7 @@ static bool publication(Ctx *c, const Iron_SpawnStmt *task, const Iron_CaptureEn
         arrfree(sp.path);
         if (!sp.once) continue;
         /* The task: plain field accesses before the store, none after. */
-        TaskUses tu = { .c = c, .sym = cap->sym };
+        TaskUses tu = { .c = c, .task = task, .sym = cap->sym };
         Iron_Visitor tv = { &tu, task_uses_visit, task_uses_post };
         for (int i = 0; i < body->stmt_count && !tu.bad; i++) {
             if (i == k) tu.after = true;
@@ -1814,23 +1843,178 @@ static void window_loop_exit(Iron_Flow *f, void *state, Iron_Node *loop) {
 /* A value that is a new object, and holds no handle to an old one: a
  * literal, `null`, `shared T(...)`, a construction or a list of such
  * values, a factory call, or anything whose type holds no handle. */
-static bool fresh_value(const Iron_BorrowSummaries *summaries, const Iron_Node *n, int depth) {
+/* A value that holds nothing another thread could use to reach an object:
+ * numbers, text, and objects, tuples, lists and enums of those. No handle,
+ * pointer, view, closure, interface value or generic value, and no lock,
+ * channel or other shared primitive, at any depth. */
+static bool type_inert_in(const Iron_Type *t, const void ***seen, int depth) {
+    if (!t) return false;
+    if (depth > 32) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_PTR: case IRON_TYPE_VIEW: case IRON_TYPE_FUNC:
+        case IRON_TYPE_INTERFACE: case IRON_TYPE_GENERIC_PARAM:
+        case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC:
+            return false;
+        case IRON_TYPE_NULLABLE: return type_inert_in(t->nullable.inner, seen, depth + 1);
+        case IRON_TYPE_ARRAY:    return type_inert_in(t->array.elem, seen, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (!type_inert_in(t->tuple.elem_types[i], seen, depth + 1)) return false;
+            return true;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl || !t->enu.variant_payload_types) return true;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+                if (!ev || !t->enu.variant_payload_types[v]) continue;
+                for (int k = 0; k < ev->payload_count; k++)
+                    if (!type_inert_in(t->enu.variant_payload_types[v][k], seen, depth + 1))
+                        return false;
+            }
+            return true;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || iron_sync_type(t)) return false;
+            if (t->object.elem && !type_inert_in(t->object.elem, seen, depth + 1)) return false;
+            if (t->object.elem2 && !type_inert_in(t->object.elem2, seen, depth + 1)) return false;
+            for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+                if ((*seen)[i] == (const void *)od) return true;
+            arrput(*seen, (const void *)od);
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (f && !type_inert_in(f->resolved_type, seen, depth + 1)) return false;
+            }
+            return true;
+        }
+        default:
+            return ((int)t->kind >= (int)IRON_TYPE_INT && (int)t->kind <= (int)IRON_TYPE_STRING) ||
+                   t->kind == IRON_TYPE_SIMD || t->kind == IRON_TYPE_VOID || t->kind == IRON_TYPE_NULL;
+    }
+}
+
+static bool type_inert(const Iron_Type *t) {
+    const void **seen = NULL;
+    bool ok = type_inert_in(t, &seen, 0);
+    arrfree(seen);
+    return ok;
+}
+
+/* The one mention of a local in the function, and whether it runs as often
+ * as the declaration: no loop and no closure begins between the two. */
+typedef struct {
+    const Iron_Node *decl;
+    const Iron_Node **nest;       /* stb_ds: loops and closures around the node */
+    const Iron_Node *decl_nest, *use_nest, *use;
+    int uses;
+    bool declared;
+} OneUse;
+
+static bool one_use_visit(Iron_Visitor *v, Iron_Node *n) {
+    OneUse *u = v->ctx;
+    const Iron_Node *top = arrlen(u->nest) ? arrlast(u->nest) : NULL;
+    if (n == u->decl) { u->declared = true; u->decl_nest = top; }
+    if (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == u->decl) {
+        u->uses++;
+        u->use = n;
+        u->use_nest = top;
+    }
+    if (n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_LAMBDA ||
+        n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_DEFER)
+        arrput(u->nest, (const Iron_Node *)n);
+    return true;
+}
+
+static void one_use_post(Iron_Visitor *v, Iron_Node *n) {
+    OneUse *u = v->ctx;
+    if (arrlen(u->nest) && arrlast(u->nest) == n) (void)arrpop(u->nest);
+}
+
+typedef struct {
+    const Iron_Node *decl, *task;
+    const Iron_Node **nest;       /* stb_ds: loops and closures around the node */
+    ptrdiff_t decl_depth;
+    bool decl_seen, task_seen, once;
+} OncePer;
+
+static bool once_per_visit(Iron_Visitor *v, Iron_Node *n) {
+    OncePer *t = v->ctx;
+    if (n == t->decl) { t->decl_seen = true; t->decl_depth = arrlen(t->nest); }
+    if (n == t->task && t->decl_seen && !t->task_seen) {
+        t->task_seen = true;
+        /* What lies between the declaration and the spawn: tasks only,
+         * and no loop inside the innermost of them. */
+        t->once = t->decl_depth <= arrlen(t->nest);
+        for (ptrdiff_t i = t->decl_depth; t->once && i < arrlen(t->nest); i++) {
+            const Iron_Node *x = t->nest[i];
+            if (x->kind == IRON_NODE_SPAWN) continue;
+            bool loop = x->kind == IRON_NODE_WHILE ||
+                        (x->kind == IRON_NODE_FOR && !((const Iron_ForStmt *)x)->is_parallel);
+            bool spawn_after = false;
+            for (ptrdiff_t k = i + 1; k < arrlen(t->nest); k++)
+                spawn_after |= t->nest[k]->kind == IRON_NODE_SPAWN;
+            if (!loop || !spawn_after) t->once = false;
+        }
+    }
+    if (n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_LAMBDA ||
+        n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_DEFER)
+        arrput(t->nest, (const Iron_Node *)n);
+    return true;
+}
+
+static void once_per_post(Iron_Visitor *v, Iron_Node *n) {
+    OncePer *t = v->ctx;
+    if (arrlen(t->nest) && arrlast(t->nest) == n) (void)arrpop(t->nest);
+}
+
+/* Is the task of `task` started at most once, in the body that starts it,
+ * for each time `decl` is declared? Then the tasks of that spawn that are
+ * running at one time, in one run of that body, hold different objects
+ * through it. A loop around an enclosing task starts that task again,
+ * which is for the check of that task; a closure or a parallel `for` in
+ * between runs at times nothing here follows. */
+static bool once_per(Ctx *c, const Iron_Node *decl, const Iron_Node *task) {
+    OncePer t = { .decl = decl, .task = task };
+    Iron_Visitor v = { &t, once_per_visit, once_per_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(t.nest);
+    return t.task_seen && t.once;
+}
+
+/* `x`, a local `val` of the function that is mentioned nowhere else: the
+ * value it was declared with moves to where it is named. */
+static const Iron_Node *moved_local(Ctx *c, const Iron_Node *x) {
+    if (!c || !c->fn || !x || x->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Node *d = iron_flow_ident_binding(x).decl;
+    if (!d || d->kind != IRON_NODE_VAL_DECL) return NULL;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+    if (vd->is_global || vd->binding_count || !vd->init) return NULL;
+    OneUse u = { .decl = d };
+    Iron_Visitor v = { &u, one_use_visit, one_use_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(u.nest);
+    return u.declared && u.uses == 1 && u.use == x && u.decl_nest == u.use_nest ? vd->init : NULL;
+}
+
+/* With `deep`, the value also brings nothing that could carry a handle
+ * out later: what is not new is inert (type_inert), not merely free of
+ * handles (a channel is neither). */
+static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
     if (!n || depth > 32) return false;
+    const Iron_BorrowSummaries *summaries = c->summaries;
     const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
     Iron_ThreadPart part;
     if (n->kind == IRON_NODE_NULL_LIT || n->kind == IRON_NODE_INT_LIT ||
         n->kind == IRON_NODE_FLOAT_LIT || n->kind == IRON_NODE_STRING_LIT ||
         n->kind == IRON_NODE_BOOL_LIT)
         return true;
-    if (t && !iron_thread_unsafe_type(t, false, false, &part)) return true;
+    if (deep ? type_inert(t) : (t && !iron_thread_unsafe_type(t, false, false, &part))) return true;
     switch ((int)n->kind) {
         case IRON_NODE_RC:
-            return fresh_value(summaries, ((const Iron_RcExpr *)n)->inner, depth + 1);
+            return fresh_in(c, ((const Iron_RcExpr *)n)->inner, depth + 1, deep);
         case IRON_NODE_CONSTRUCT: {
             const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
             if (ce->desugared) return false;
             for (int i = 0; i < ce->arg_count; i++)
-                if (!fresh_value(summaries, ce->args[i], depth + 1)) return false;
+                if (!fresh_in(c, ce->args[i], depth + 1, deep)) return false;
             /* A constructor may keep a handle it reaches some other way. */
             const Iron_Node *d = iron_borrow_call_target(summaries, n);
             const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(summaries, d) : NULL;
@@ -1840,11 +2024,35 @@ static bool fresh_value(const Iron_BorrowSummaries *summaries, const Iron_Node *
         case IRON_NODE_ARRAY_LIT: {
             const Iron_ArrayLit *a = (const Iron_ArrayLit *)n;
             for (int i = 0; i < a->element_count; i++)
-                if (!fresh_value(summaries, a->elements[i], depth + 1)) return false;
+                if (!fresh_in(c, a->elements[i], depth + 1, deep)) return false;
             return true;
         }
-        case IRON_NODE_CALL:
-            return iron_loan_rc_factory(summaries, n);
+        case IRON_NODE_CALL: {
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+            const Iron_Symbol *type = !ce->desugared && !ce->is_primitive_cast && ce->callee &&
+                                      ce->callee->kind == IRON_NODE_IDENT
+                                          ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
+            if (type && type->sym_kind == IRON_SYM_TYPE) {
+                /* `T(...)`: a construction, like IRON_NODE_CONSTRUCT. */
+                for (int i = 0; i < ce->arg_count; i++)
+                    if (!fresh_in(c, ce->args[i], depth + 1, deep)) return false;
+                const Iron_Node *d = iron_borrow_call_target(summaries, n);
+                const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(summaries, d) : NULL;
+                return !d || (s && !s->incomplete && !s->detaches && !s->reads_globals &&
+                              !s->writes_globals && !s->written_global_count &&
+                              !s->read_global_count);
+            }
+            if (!iron_loan_rc_factory(summaries, n)) return false;
+            for (int i = 0; deep && i < ce->arg_count; i++)
+                if (!ce->args[i] || !type_inert(((const Iron_ExprNode *)ce->args[i])->resolved_type))
+                    return false;
+            return true;
+        }
+        case IRON_NODE_IDENT: {
+            /* A local named this once: its new object is now held here. */
+            const Iron_Node *init = moved_local(c, n);
+            return init && fresh_in(c, init, depth + 1, deep);
+        }
         default:
             return false;
     }
@@ -1859,7 +2067,42 @@ typedef struct {
     const Iron_Node *home;        /* the closure the binding is declared in */
     bool homed, escapes;
     bool sends;                   /* a send on a channel hands the object over */
+    /* Everything the binding reaches stays with it too (private_root). */
+    bool deep;
 } Confine;
+
+/* A value put into what the binding reaches, or given to a call beside
+ * it: nothing through which a handle could come in or go out. */
+static bool deep_value_ok(Confine *k, const Iron_Node *v) {
+    if (!v) return false;
+    return type_inert(((const Iron_ExprNode *)v)->resolved_type) || fresh_in(k->c, v, 0, true);
+}
+
+/* A call on the binding, or given it: the callee keeps nothing of what it
+ * reaches. It touches no global and leaves no task, its result is inert,
+ * and so is everything else it is given. */
+static bool deep_call_ok(Confine *k, const Iron_Node *call, const Iron_Node *child) {
+    const Iron_Node *d = iron_borrow_call_target(k->c->summaries, call);
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(k->c->summaries, d) : NULL;
+    if (!s || s->incomplete || s->detaches || s->reads_globals || s->writes_globals ||
+        s->written_global_count || s->read_global_count || s->touches_guarded || s->handle_lock)
+        return false;
+    if (!type_inert(((const Iron_ExprNode *)call)->resolved_type)) return false;
+    Iron_Node **args = NULL;
+    int argc = 0;
+    if (call->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+        if (mc->object != child && !deep_value_ok(k, mc->object)) return false;
+        args = mc->args;
+        argc = mc->arg_count;
+    } else {
+        args = ((const Iron_CallExpr *)call)->args;
+        argc = ((const Iron_CallExpr *)call)->arg_count;
+    }
+    for (int i = 0; i < argc; i++)
+        if (args[i] != child && !deep_value_ok(k, args[i])) return false;
+    return true;
+}
 
 static bool is_closure_node(const Iron_Node *n) {
     return n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
@@ -1892,7 +2135,8 @@ static bool use_confined(Confine *k) {
     }
     if (parent && parent->kind == IRON_NODE_ASSIGN) {
         const Iron_AssignStmt *a = (const Iron_AssignStmt *)parent;
-        if (a->target == child) return place;  /* `h = x` gives the binding another object */
+        /* `h = x` gives the binding another object */
+        if (a->target == child) return place && (!k->deep || deep_value_ok(k, a->value));
     }
     if (parent && parent->kind == IRON_NODE_BINARY) {
         const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)parent;
@@ -1909,12 +2153,14 @@ static bool use_confined(Confine *k) {
                 mc->arg_count >= 1 && mc->args[0] == child)
                 return true;
         }
-        if (!place && iron_loan_rc_local_call(k->c->summaries, parent, child)) return true;
+        if (!place && iron_loan_rc_local_call(k->c->summaries, parent, child))
+            return !k->deep || deep_call_ok(k, parent, child);
         if (place && parent->kind == IRON_NODE_METHOD_CALL &&
             ((const Iron_MethodCallExpr *)parent)->object == child &&
             iron_loan_rc_local_call(k->c->summaries, parent, child))
-            return true;
+            return !k->deep || deep_call_ok(k, parent, child);
     }
+    if (k->deep) return place && type_inert(((const Iron_ExprNode *)child)->resolved_type);
     return place && holds_no_handle(child);
 }
 
@@ -1978,7 +2224,7 @@ static bool binding_confined(Ctx *c, const Iron_Symbol *sym, const Iron_Node *st
     } else {
         return false;
     }
-    if (!init || !fresh_value(c->summaries, init, 0)) return false;
+    if (!init || !fresh_value(c, init)) return false;
     Confine k = { .c = c, .decl = d, .start = start, .sends = sends };
     Iron_Visitor v = { &k, confine_visit, confine_post };
     iron_ast_walk((Iron_Node *)c->fn->decl, &v);
@@ -1987,13 +2233,49 @@ static bool binding_confined(Ctx *c, const Iron_Symbol *sym, const Iron_Node *st
     return k.homed && !k.escapes;
 }
 
+/* A local that holds a new value, built from nothing but new objects, and
+ * every use of which keeps what it reaches where it is: the objects
+ * reached through it (its fields, its elements, what a method called on it
+ * writes) are reached through nothing else (#1324). `start` is the one
+ * task that may use it beside the body that declares it. */
+static bool private_root(Ctx *c, const Iron_Symbol *sym, const Iron_Node *start) {
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    const Iron_Node *init = NULL;
+    if (!d) return false;
+    if (d->kind == IRON_NODE_VAL_DECL) {
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (vd->is_global || vd->binding_count) return false;
+        init = vd->init;
+    } else if (d->kind == IRON_NODE_VAR_DECL) {
+        const Iron_VarDecl *vd = (const Iron_VarDecl *)d;
+        if (vd->is_global) return false;
+        init = vd->init;
+    } else {
+        return false;
+    }
+    if (!init || !fresh_in(c, init, 0, true)) return false;
+    Confine k = { .c = c, .decl = d, .start = start, .deep = true };
+    Iron_Visitor v = { &k, confine_visit, confine_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(k.parents);
+    arrfree(k.closures);
+    return k.homed && !k.escapes;
+}
+
+/* The local at the root of the value `v` an object is reached from (`a`,
+ * `a.f`, `a[i]`), when it is a private_root. */
+static bool reached_privately(Ctx *c, const Iron_Node *v, const Iron_Node *start) {
+    const Iron_Ident *id = v ? place_root(v) : NULL;
+    return id && id->resolved_sym && private_root(c, id->resolved_sym, start);
+}
+
 /* A `val` of the task holding a new object that it keeps to itself or
  * hands over on a channel (check_send reports a use after the send): no
  * other thread reaches it while the task does (#1268). */
 static bool task_local_private(Ctx *c, const Iron_Node *d) {
     if (!d || d->kind != IRON_NODE_VAL_DECL) return false;
     const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
-    if (vd->is_global || vd->binding_count || !vd->init || !fresh_value(c->summaries, vd->init, 0))
+    if (vd->is_global || vd->binding_count || !vd->init || !fresh_value(c, vd->init))
         return false;
     Confine k = { .c = c, .decl = d, .sends = true };
     Iron_Visitor v = { &k, confine_visit, confine_post };
@@ -2082,6 +2364,17 @@ static const Iron_Node *guard_lock(Ctx *c, const Iron_Node *x, bool *read_guard)
     Iron_Visitor v = { &gu, guard_uses_visit, NULL };
     iron_ast_walk((Iron_Node *)c->fn->decl, &v);
     return gu.bad ? NULL : locked_by(gv->init, read_guard);
+}
+
+/* The lock under whose guard an object is reached from the value `v`:
+ * `g.get().f`, `g.get()[i]`, `x.f` with `val x = g.get()`. Everything
+ * reached from what a guard hands out is reached under that guard, since
+ * the guard rule lets none of it outlive the guard (#1324). */
+static const Iron_Node *reach_lock(Ctx *c, const Iron_Node *v, bool *read_guard) {
+    while (v && (v->kind == IRON_NODE_FIELD_ACCESS || v->kind == IRON_NODE_INDEX))
+        v = v->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)v)->object
+                                              : ((const Iron_IndexExpr *)v)->object;
+    return v ? guard_lock(c, v, read_guard) : NULL;
 }
 
 /* ── Tasks a task leaves behind (#1263) ──────────────────────────────────── */
@@ -2483,11 +2776,25 @@ static const char *holder_how(const Iron_Node *x) {
 /* One access of the task: through the handle expression `x`, or, when `x`
  * is NULL, to an object reached beyond one (call_accesses). */
 static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *x, const void *type,
-                          bool write, const Iron_Node *given) {
+                          bool write, const Iron_Node *given, const Iron_Node *root) {
     const char *how = !given ? "what a call is given"
                       : given->kind == IRON_NODE_VAL_DECL ? "a lock global that a function it calls uses"
                       : "a lock a call is given";
     const Iron_Node *lock = given;
+    /* Reached from a local that keeps everything it reaches to itself and
+     * to this task: no other thread reaches the object, and a use of that
+     * local by the starter is found by the capture's own window. */
+    const Iron_Node *from_value = x ? (x->kind != IRON_NODE_IDENT ? x : NULL) : root;
+    if (from_value && !given) {
+        const Iron_Ident *rid = place_root(from_value);
+        bool own = rid && iron_flow_binding_index(hs->inside, iron_flow_ident_binding(
+                                                                  (const Iron_Node *)rid)) >= 0;
+        /* A capture from outside a loop the spawn is in is the same one
+         * for the task of every turn. */
+        if (rid && (own || (rid->resolved_sym && once_per(hs->c, rid->resolved_sym->decl_node, hs->task))) &&
+            reached_privately(hs->c, (const Iron_Node *)rid, own ? NULL : hs->task))
+            return;
+    }
     if (x) {
         /* A binding from outside the task is a capture, whose identity the
          * capture's own window follows. */
@@ -2498,7 +2805,7 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
             /* A capture holding a new object nothing but the task holds. */
             if (binding_renews(hs->c, ((const Iron_Ident *)x)->resolved_sym, hs->task)) return;
             how = NULL;
-        } else if ((lock = guard_lock(hs->c, x, &read_guard)) && !(read_guard && write)) {
+        } else if ((lock = reach_lock(hs->c, x, &read_guard)) && !(read_guard && write)) {
             how = "a lock guard";
         } else if (lock) {
             /* A write through what a read guard hands out is not ordered
@@ -2510,6 +2817,16 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
             if (x->kind == IRON_NODE_IDENT && task_local_private(hs->c, iron_flow_ident_binding(x).decl))
                 return;
             how = holder_how(x);
+        }
+    } else if (!given && root) {
+        /* Reached from what a guard hands out. */
+        bool read_guard = false;
+        const Iron_Node *held = reach_lock(hs->c, root, &read_guard);
+        if (held && !(read_guard && write)) {
+            lock = held;
+            how = "a lock guard";
+        } else if (held) {
+            how = "a read guard";
         }
     }
     const Iron_Node *from = NULL;
@@ -2565,7 +2882,7 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     write = true;
                 break;
             }
-            holder_record(hs, n, x, type, write, NULL);
+            holder_record(hs, n, x, type, write, NULL, NULL);
         }
     }
     /* A method called on a handle, or a handle given to a function, may
@@ -2575,7 +2892,7 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     /* What the task sends, the thread that takes it may write. */
     value_accesses(sent_value(hs->c, n), &acc);
     for (ptrdiff_t i = 0; i < arrlen(acc); i++)
-        holder_record(hs, n, acc[i].x, acc[i].type, !acc[i].reads, acc[i].lock);
+        holder_record(hs, n, acc[i].x, acc[i].type, !acc[i].reads, acc[i].lock, acc[i].root);
     arrfree(acc);
     arrput(hs->parents, (const Iron_Node *)n);
     return true;
@@ -2802,7 +3119,7 @@ static bool check_sent_holders(Ctx *c, const Iron_MethodCallExpr *mc) {
             if (binding_confined(c, ((const Iron_Ident *)x)->resolved_sym, in, true)) continue;
             how = starter_how(c, (const Iron_Node *)mc, x, 0);
         } else if (x) {
-            if (fresh_value(c->summaries, x, 0)) continue;
+            if (fresh_value(c, x)) continue;
             how = holder_how(x);
         }
         HolderUse u = { acc[i].type, arg, how, NULL, true, NULL, NULL };
@@ -3102,6 +3419,23 @@ static bool holds_handle(const Iron_Type *t) {
     return any;
 }
 
+/* Does what the guard hands out reach an object beyond the one a handle
+ * directly in the lock shares? Then a method or a callee could hand such
+ * an inner handle out, and every use is held to keeping all of it
+ * (private_root's test of a use). */
+static bool guard_holds_deep(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t) return false;
+    const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner
+                        : t->kind == IRON_TYPE_WEAK_RC ? t->weak_rc.inner : t;
+    const void **types = NULL, **seen = NULL;
+    reach_types(in, &types, &seen, 0);
+    bool any = arrlen(types) > 0;
+    arrfree(types);
+    arrfree(seen);
+    return any;
+}
+
 static bool guard_type(const Iron_Type *t, bool *read) {
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     *read = is_named_object(t, "RWReadGuard");
@@ -3152,7 +3486,7 @@ static bool handle_use_writes(Ctx *c, const Iron_Node **parents) {
     call_accesses(c, parent, &acc);
     bool writes = false;
     for (ptrdiff_t k = 0; k < arrlen(acc); k++)
-        if (acc[k].x == child && !acc[k].reads) writes = true;
+        if ((acc[k].x == child || acc[k].root == child) && !acc[k].reads) writes = true;
     arrfree(acc);
     return writes;
 }
@@ -3299,6 +3633,14 @@ static bool guard_scan_visit(Iron_Visitor *v, Iron_Node *n) {
         return true;
     ptrdiff_t top = arrlen(gs->parents) - 1;
     const Iron_Node *parent = top > 0 ? gs->parents[top - 1] : NULL;
+    const char *deep_msg =
+        "what this lock holds reaches other objects through the handles in it, and this use "
+        "may take one of those handles out of the lock, or leave in the lock a handle that "
+        "is also used outside it: that object is then used with no lock held";
+    const char *deep_help =
+        "under the guard, read and write what it reaches in place, call only methods and "
+        "functions that take and return plain values or new objects, and copy out the "
+        "fields you need";
     const char *keep = "use it where it is taken (`g.get().f`), or bind it with `val x = g.get()` "
                        "from a guard held in a `val` and only reach through `x`; to keep a value "
                        "past the guard, copy out the fields you need";
@@ -3319,11 +3661,23 @@ static bool guard_scan_visit(Iron_Visitor *v, Iron_Node *n) {
                          "`val x = g.get()`");
             return true;
         }
-        Confine k = { .c = c, .decl = parent };
+        Confine k = { .c = c, .decl = parent,
+                      .deep = guard_holds_deep(((const Iron_ExprNode *)n)->resolved_type) };
         Iron_Visitor cv = { &k, confine_visit, confine_post };
         iron_ast_walk((Iron_Node *)c->fn->decl, &cv);
         arrfree(k.parents);
         arrfree(k.closures);
+        if (k.deep && (!k.homed || k.escapes)) {
+            Confine flat = { .c = c, .decl = parent };
+            Iron_Visitor fv = { &flat, confine_visit, confine_post };
+            iron_ast_walk((Iron_Node *)c->fn->decl, &fv);
+            arrfree(flat.parents);
+            arrfree(flat.closures);
+            if (flat.homed && !flat.escapes) {
+                guard_report(c, n, deep_msg, "taken from the guard here", NULL, NULL, deep_help);
+                return true;
+            }
+        }
         if (!k.homed || k.escapes) {
             guard_report(c, n,
                          "this handle is taken from a lock guard and then copied, stored, "
@@ -3346,8 +3700,12 @@ static bool guard_scan_visit(Iron_Visitor *v, Iron_Node *n) {
         }
         return true;
     }
-    Confine k = { .c = c, .parents = gs->parents };
-    if (!use_confined(&k)) {
+    Confine k = { .c = c, .parents = gs->parents,
+                  .deep = guard_holds_deep(((const Iron_ExprNode *)n)->resolved_type) };
+    Confine flat = { .c = c, .parents = gs->parents };
+    if (k.deep && !use_confined(&k) && use_confined(&flat)) {
+        guard_report(c, n, deep_msg, "taken from the guard here", NULL, NULL, deep_help);
+    } else if (!use_confined(&k)) {
         guard_report(c, n,
                      "this handle is taken from a lock guard and kept: it may be used after the "
                      "guard is released, with no lock held",

@@ -32,8 +32,9 @@ parser.
 2. `verdict(prog)`: what the checker is documented to accept. The same
    question asked with what the checker can know instead of with the real
    run: which object a name holds is known only for local strong handles
-   followed by name, an object reached any other way may be any object of
-   its type, and only the orderings the manual lists as followed count
+   followed by name and for what a local reaches that was built from new
+   objects and is only used in place (a private object); an object reached
+   any other way may be any object of its type, and only the orderings the manual lists as followed count
    (a sure `await` of a task that leaves nothing running, the atomic and
    channel signals in their one shape, one lock). It answers 'accept' or
    'reject' with the reason. A race-free program the checker rejects that
@@ -43,7 +44,8 @@ parser.
 
 The fragment: `shared Cell` objects, reached directly, through a copy of
 the handle, a field of a `Holder`, a list element, a tuple part, a `weak`
-handle made strong again, a `Mutex`, or a call; captured `var`s; tasks
+handle made strong again, a `Mutex` (holding the handle, or an object
+that holds it), or a call; captured `var`s; tasks
 (named and awaited, or not), nested tasks, tasks started by a callee;
 `for` loops with bindings declared again on each turn; atomic flags and
 channels used as signals, with accesses before and after the signal.
@@ -141,12 +143,12 @@ object Job impl Work {
 #
 #   ('decl', how, name, of)   how: new | alias | holder | vholder | list |
 #                             tuple | weak | var | flag | chan | mutex |
-#                             mutexof | rwlock | hchan ; `of` is the name
-#                             it is made from
+#                             mutexof | mutexh | rwlock | hchan ; `of` is
+#                             the name it is made from
 #   ('acc', form, name, rw)   form: direct | method | field | fmethod |
-#                             hmethod | elem | tuple | weak | guard | touch |
-#                             locked | slip | detach | var | rguard |
-#                             wguard | recvh ; rw: 'r' or 'w'
+#                             hmethod | take | elem | tuple | weak | guard |
+#                             gheld | touch | locked | slip | detach | var |
+#                             rguard | wguard | recvh ; rw: 'r' or 'w'
 #   ('spawn', handle, body)   handle: a name, or None for a task nobody can
 #                             await
 #   ('await', handle)
@@ -192,6 +194,16 @@ def _acc_lines(form, name, rw, uid):
         g, q = f'guard{uid}', f'held{uid}'
         return ['{', f'    val {g} = {name}.lock()', f'    val {q}: shared Cell = {g}.get()',
                 f'    {q}.v = 7' if w else f'    eat({q}.v)', '}']
+    if form == 'gheld':
+        # through an object the lock holds by value: all it reaches is
+        # reached under the guard
+        g = f'guard{uid}'
+        return ['{', f'    val {g} = {name}.lock()',
+                f'    {g}.get().bump()' if w else f'    eat({g}.get().c.v)', '}']
+    if form == 'take':
+        # the handle taken out of the aggregate, and used
+        q = f'taken{uid}'
+        return [f'val {q} = {name}.c', f'{q}.v = 7' if w else f'eat({q}.v)']
     if form == 'recvh':
         q = f'got{uid}'
         return [f'val {q}: shared Cell = {name}.recv()', f'{q}.v = 7' if w else f'eat({q}.v)']
@@ -224,6 +236,7 @@ def _decl_line(how, name, of):
         'chan': f'val {name} = Channel[Int](4)',
         'mutex': f'val {name} = Mutex(shared Cell(0))',
         'mutexof': f'val {name} = Mutex({of})',
+        'mutexh': f'val {name} = Mutex(Holder({of}))',
         'rwlock': f'val {name} = RWLock(shared Cell(0))',
         'hchan': f'val {name} = Channel[shared Cell](4)',
         # an interface value whose object holds the handle, and its channel
@@ -442,6 +455,7 @@ class Run:
                     'flag': lambda: self._new(_Flag(), self.flags),
                     'chan': lambda: self._new(_Chan(), self.chans),
                     'mutex': lambda: _Mutex(_Cell()), 'mutexof': lambda: _Mutex(src),
+                    'mutexh': lambda: _Mutex(src),
                     'rwlock': lambda: _Mutex(_Cell()),
                     'hchan': lambda: self._new(_Chan(), self.chans),
                     'wchan': lambda: self._new(_Chan(), self.chans),
@@ -531,7 +545,7 @@ class Run:
             if w:
                 self._event(task, s, ('var', x.id), False, 'read')
             self._event(task, s, ('var', x.id), w, 'write' if w else 'read')
-        elif form in ('guard', 'locked', 'rguard', 'wguard'):
+        elif form in ('guard', 'gheld', 'locked', 'rguard', 'wguard'):
             # a lock held to write excludes every other holder; held to
             # read, only the writers
             held = task.locks
@@ -677,6 +691,8 @@ class _Inst:
         self.unended = False  # it may leave a task running
         self.signal = None    # (signal id, True when in the followed shape)
         self.gone = []        # the objects it handed to another thread
+        self.late = []        # its accesses after its signal, to objects of its own
+        self.rest = None      # what stays open of it once its signal was seen
 
 
 class _Stop(Exception):
@@ -707,13 +723,33 @@ class _Paths:
         return True
 
 
+# The ways to use an aggregate that keep what it reaches where it is.
+IN_PLACE = {'field', 'fmethod', 'hmethod', 'elem'}
+
+
 def _uses(prog):
     """name -> how often it is copied, stored or handed to a task that is
-    never joined, and the spawns that capture it."""
+    never joined, and the spawns that capture it; and `seen`: for each
+    name, how it was declared, the loops and tasks around its declaration,
+    how often it is named, and the forms of its accesses."""
     kept, captured, users, sent = {}, {}, {}, set()
+    seen = {}
 
-    def go(stmts, spawn):
+    def note(name):
+        return seen.setdefault(name, {'how': None, 'of': None, 'at': None, 'named': 0,
+                                      'forms': set()})
+
+    def go(stmts, spawn, path=()):
         for s in stmts:
+            if s[0] == 'decl':
+                note(s[2]).update(how=s[1], of=s[3], at=path)
+                if s[3]:
+                    note(s[3])['named'] += 1
+            elif s[0] == 'acc':
+                note(s[2])['named'] += 1
+                note(s[2])['forms'].add(s[1])
+            elif s[0] == 'sendh':
+                note(s[2])['named'] += 1
             if s[0] == 'decl' and s[3]:
                 kept[s[3]] = kept.get(s[3], 0) + 1
                 if spawn is not None:
@@ -734,17 +770,19 @@ def _uses(prog):
                 if spawn is not None:
                     captured.setdefault(s[2], set()).add(spawn)
             elif s[0] == 'spawn':
-                go(s[2], id(s) if spawn is None else spawn)
-            elif s[0] in ('loop', 'if0'):
-                go(s[1], spawn)
+                go(s[2], id(s) if spawn is None else spawn, path + (id(s),))
+            elif s[0] == 'loop':
+                go(s[1], spawn, path + (id(s),))
+            elif s[0] == 'if0':
+                go(s[1], spawn, path)
     go(prog.body, None)
-    return kept, captured, users, sent
+    return kept, captured, users, sent, seen
 
 
 def verdict(prog, lines=None):
     """('accept', '') or ('reject', why) as manual 6.9.8 states the rule."""
     lines = lines or {}
-    kept, captured, users, sent = _uses(prog)
+    kept, captured, users, sent, decls = _uses(prog)
     sets = {}                   # signal name -> number of set/send statements
 
     def count(stmts):
@@ -764,6 +802,22 @@ def verdict(prog, lines=None):
 
     def confined(name):
         return not kept.get(name) and len(captured.get(name, ())) <= 1
+
+    def private(name, of):
+        """An aggregate built from a new object that is named nowhere else
+        (declared beside it, so once for each time the aggregate is made),
+        itself never copied, held by one task at most, and used only in
+        place: what it reaches is reached through nothing else, so it is
+        known the way a local handle is (6.9.8)."""
+        box = decls[name]
+        return moved(of, box['at']) and confined(name) and box['forms'] <= IN_PLACE
+
+    def moved(of, at):
+        """A new object whose handle is named once, here, beside its
+        declaration: from here on this is its only holder."""
+        d = decls.get(of)
+        return (d is not None and d['named'] == 1 and d['at'] == at
+                and (d['how'] == 'new' or (d['how'] == 'alias' and moved(d['of'], at))))
 
     def same(a, b, named=True):
         # The same binding on both sides: the checker does not ask what
@@ -830,7 +884,7 @@ def verdict(prog, lines=None):
             # a method of an interface value writes what its implementors
             # reach: some `Cell`
             return [_Access('cell', _UNKNOWN, True, None, line, form, via=v[1])], None
-        if form in ('guard', 'wguard', 'rguard'):
+        if form in ('guard', 'gheld', 'wguard', 'rguard'):
             # a write through what a read guard hands out is ordered with
             # nothing
             lock = None if form == 'rguard' and w else (v[1], 'r' if form == 'rguard' else 'w')
@@ -858,7 +912,12 @@ def verdict(prog, lines=None):
             if me is not None:
                 me.accs.append(a)
                 if me.signal is not None and me.signal[2]:
-                    me.signal[1] = False      # an access after the signal
+                    # an access after the signal, unless to a `var` or to an
+                    # object that only this task reaches
+                    if a.free or a.kind == 'var':
+                        me.late.append(a)
+                    else:
+                        me.signal[1] = False
                 elif a.form != 'direct':
                     me.plain = False
 
@@ -866,19 +925,21 @@ def verdict(prog, lines=None):
             k = s[0]
             if k == 'decl':
                 how, name, of = s[1], s[2], s[3]
-                if how in ('holder', 'vholder', 'mutexof', 'work'):
+                if how in ('holder', 'vholder', 'mutexof', 'mutexh', 'work'):
                     # a constructor is a function given the handle: it may
                     # write the object
                     v = env[of]
                     seen(_Access('cell', v[1], True, None, lines.get(id(s), 0), 'constructor',
                                  (of, v[1])))
-                if how == 'new':
+                if how == 'new' or (how == 'alias' and moved(of, decls[name]['at'])):
                     # one object per declaration; per turn when confined
                     env[name] = ('cell', (fresh() if confined(name) else id(s), confined(name)), name)
+                elif how in ('holder', 'vholder', 'list') and private(name, of):
+                    env[name] = ('cell', (fresh(), True), name)
                 elif how == 'alias':
                     env[name] = env[of]
-                elif how in ('mutex', 'mutexof', 'rwlock'):
-                    env[name] = ('lock', id(s), env[of][1] if how == 'mutexof' else None)
+                elif how in ('mutex', 'mutexof', 'mutexh', 'rwlock'):
+                    env[name] = ('lock', id(s), env[of][1] if how in ('mutexof', 'mutexh') else None)
                 elif how == 'var':
                     env[name] = ('var', fresh())
                 elif how in ('flag', 'chan', 'hchan', 'wchan'):
@@ -926,6 +987,8 @@ def verdict(prog, lines=None):
                 inst = env[s[1]][1]
                 if inst in open_ and not inst.unended:
                     open_.remove(inst)
+                if inst.rest in open_ and not inst.unended:
+                    open_.remove(inst.rest)
             elif k in ('set', 'send'):
                 if me is not None:
                     sig = env[s[1]]
@@ -969,6 +1032,11 @@ def verdict(prog, lines=None):
                     if inst.signal and inst.signal[0] == sig[1] and inst.signal[1] \
                             and not inst.unended:
                         open_.remove(inst)
+                        if inst.late:
+                            # what it does after the signal is not over
+                            inst.rest = _Inst(inst.stmt)
+                            inst.rest.accs = inst.late
+                            open_.append(inst.rest)
             elif k == 'loop':
                 for n in range(3):
                     r = walk(s[1], dict(env), open_, me, paths, depth + 1, turn + (id(s), n))
