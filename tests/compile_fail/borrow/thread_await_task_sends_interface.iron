@@ -1,0 +1,42 @@
+-- B7: the task sends a value of an interface type whose object holds the
+-- handle; awaiting the task does not order what the receiver does with
+-- it (#1296).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+interface Work {
+    func run()
+}
+
+object Job impl Work {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func run() {
+        self.c.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val ch = Channel[Work](4)
+    val r = spawn("r") {
+        var w = ch.recv()
+        w.run()
+        return 0
+    }
+    val outer = spawn("outer") {
+        val job: Work = Job(cell)
+        ch.send(job)
+        return 0
+    }
+    await outer
+    println("{cell.v}")
+    await r
+}

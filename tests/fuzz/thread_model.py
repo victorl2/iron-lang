@@ -104,6 +104,20 @@ HELPERS = {
     }
 }
 ''',
+    'work': '''interface Work {
+    func run()
+}
+
+object Job impl Work {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func run() {
+        self.c.v += 1
+    }
+}
+''',
     'slip': '''func slip(m: Mutex[shared Cell]) {
     val q: shared Cell = m.lock().get()
     q.v = q.v + 1
@@ -171,6 +185,9 @@ def _acc_lines(form, name, rw, uid):
     if form == 'recvh':
         q = f'got{uid}'
         return [f'val {q}: shared Cell = {name}.recv()', f'{q}.v = 7' if w else f'eat({q}.v)']
+    if form == 'recvw':
+        q = f'job{uid}'
+        return [f'var {q}: Work = {name}.recv()', f'{q}.run()']
     if form in ('rguard', 'wguard'):
         g, q = f'guard{uid}', f'held{uid}'
         how = 'read' if form == 'rguard' else 'write'
@@ -199,6 +216,9 @@ def _decl_line(how, name, of):
         'mutexof': f'val {name} = Mutex({of})',
         'rwlock': f'val {name} = RWLock(shared Cell(0))',
         'hchan': f'val {name} = Channel[shared Cell](4)',
+        # an interface value whose object holds the handle, and its channel
+        'work': f'val {name}: Work = Job({of})',
+        'wchan': f'val {name} = Channel[Work](4)',
     }[how]
 
 
@@ -213,6 +233,8 @@ def render(prog):
                 yield s[1]
             elif s[0] == 'drain':
                 yield 'drain'
+            elif s[0] == 'decl' and s[1] in ('work', 'wchan'):
+                yield 'work'
             elif s[0] == 'spawn':
                 yield from helpers(s[2])
             elif s[0] in ('loop', 'if0'):
@@ -412,6 +434,8 @@ class Run:
                     'mutex': lambda: _Mutex(_Cell()), 'mutexof': lambda: _Mutex(src),
                     'rwlock': lambda: _Mutex(_Cell()),
                     'hchan': lambda: self._new(_Chan(), self.chans),
+                    'wchan': lambda: self._new(_Chan(), self.chans),
+                    'work': lambda: _Holder(src),
                 }[how]()
             elif k == 'acc':
                 yield from self._access(task, s, env)
@@ -460,6 +484,7 @@ class Run:
                     while len(ch.sends) <= len(ch.recvs):
                         yield
                     cell = ch.sends[len(ch.recvs)].form
+                    cell = cell if isinstance(cell, _Cell) else cell.c
                     ch.recvs.append(self._event(child, s, what='recv'))
                     self._event(child, s, ('cell', cell.id), True, 'write').form = 'drained'
                     child.done = True
@@ -484,10 +509,12 @@ class Run:
         form, name, rw = s[1], s[2], s[3]
         x = env[name]
         w = rw == 'w'
-        if form == 'recvh':
+        if form in ('recvh', 'recvw'):
             while len(x.sends) <= len(x.recvs):
                 yield
             cell = x.sends[len(x.recvs)].form
+            cell = cell if isinstance(cell, _Cell) else cell.c
+            w = w or form == 'recvw'
             x.recvs.append(self._event(task, s, what='recv'))
             self._event(task, s, ('cell', cell.id), w, 'write' if w else 'read').form = form
         elif form == 'var':
@@ -679,6 +706,8 @@ def _uses(prog):
         for s in stmts:
             if s[0] == 'decl' and s[3]:
                 kept[s[3]] = kept.get(s[3], 0) + 1
+                if spawn is not None:
+                    captured.setdefault(s[3], set()).add(spawn)
             elif s[0] == 'sendh':
                 # handed over, not kept: nothing of the sender holds it after
                 sent.add(s[2])
@@ -688,7 +717,7 @@ def _uses(prog):
             elif s[0] == 'drain':
                 users.setdefault(s[1], set()).add('a task of the callee')
             elif s[0] == 'acc':
-                if s[1] == 'recvh':
+                if s[1] in ('recvh', 'recvw'):
                     users.setdefault(s[2], set()).add(spawn)
                 if s[1] == 'detach':
                     kept[s[2]] = kept.get(s[2], 0) + 1
@@ -781,6 +810,9 @@ def verdict(prog, lines=None):
             return [_Access('cell', _UNKNOWN, True, (v[1], 'w'), line, form)], None
         if form == 'recvh':
             return [_Access('cell', _UNKNOWN, w, None, line, form, via=v[1])], None
+        if form == 'recvw':
+            # what an interface value reaches is not seen (manual 6.9.12)
+            return [], None
         if form in ('guard', 'wguard', 'rguard'):
             # a write through what a read guard hands out is ordered with
             # nothing
@@ -817,7 +849,7 @@ def verdict(prog, lines=None):
             k = s[0]
             if k == 'decl':
                 how, name, of = s[1], s[2], s[3]
-                if how in ('holder', 'vholder', 'mutexof'):
+                if how in ('holder', 'vholder', 'mutexof', 'work'):
                     # a constructor is a function given the handle: it may
                     # write the object
                     v = env[of]
@@ -832,7 +864,7 @@ def verdict(prog, lines=None):
                     env[name] = ('lock', id(s), env[of][1] if how == 'mutexof' else None)
                 elif how == 'var':
                     env[name] = ('var', fresh())
-                elif how in ('flag', 'chan', 'hchan'):
+                elif how in ('flag', 'chan', 'hchan', 'wchan'):
                     env[name] = ('signal', name, turn)
                 else:
                     env[name] = ('wrap',)
@@ -891,7 +923,13 @@ def verdict(prog, lines=None):
                 # some other thread may use the object, ordered with nothing
                 # the sender does next. A channel only one thread uses hands
                 # it to nobody.
-                if len(users.get(s[1], ())) > 1:
+                if env[s[2]][0] != 'cell':
+                    # An interface value: the handle in it is not seen, but
+                    # the task that sends it has handed something on.
+                    if me is not None and len(users.get(s[1], ())) > 1:
+                        me.unended = True
+                        me.plain = False
+                elif len(users.get(s[1], ())) > 1:
                     gone = _Inst(s)
                     v = env[s[2]]
                     gone.accs = [_Access('cell', v[1], True, None, lines.get(id(s), 0), 'sent',

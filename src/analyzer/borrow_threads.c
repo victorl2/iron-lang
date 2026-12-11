@@ -1858,6 +1858,16 @@ static bool lambda_only_called(Ctx *c, const Iron_Node *lambda, const Iron_Node 
     return k.uses == k.calls;
 }
 
+/* Does a value of this type hand a `shared` or `weak` handle to whoever
+ * takes it? Also when the handle cannot be seen: an interface value, a
+ * closure and a value of a generic type may hold one (#1296). */
+static bool sends_handle(const Iron_Type *t, Iron_ThreadPart *part) {
+    if (iron_thread_unsafe_type(t, false, false, part))
+        return part->kind == IRON_THREAD_PART_RC || part->kind == IRON_THREAD_PART_WEAK;
+    return iron_thread_unsafe_type(t, false, true, part) &&
+           part->kind != IRON_THREAD_PART_POINTER && part->kind != IRON_THREAD_PART_VIEW;
+}
+
 static bool leaves_visit(Iron_Visitor *v, Iron_Node *n);
 static void leaves_post(Iron_Visitor *v, Iron_Node *n);
 
@@ -1915,9 +1925,7 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
             Iron_ThreadPart part;
             if (is_named_object(recv, "Channel") && mc->method && strcmp(mc->method, "send") == 0 &&
                 mc->arg_count >= 1 && mc->args[0] &&
-                iron_thread_unsafe_type(((const Iron_ExprNode *)mc->args[0])->resolved_type, false,
-                                        false, &part) &&
-                (part.kind == IRON_THREAD_PART_RC || part.kind == IRON_THREAD_PART_WEAK) &&
+                sends_handle(((const Iron_ExprNode *)mc->args[0])->resolved_type, &part) &&
                 !channel_stays_local(l->c, mc->object))
                 l->unended = true;
         }

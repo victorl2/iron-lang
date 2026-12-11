@@ -359,6 +359,13 @@ CASES = {
         ('decl', 'new', C, None), ('decl', 'vholder', 'box', C),
         ('spawn', 't', [('acc', 'hmethod', 'box', 'w')]),
         ('acc', 'direct', C, 'w'), ('await', 't')),
+    # #1296: the handle is inside a value of an interface type.
+    '1296_interface_handoff': _case(
+        ('decl', 'new', C, None), ('decl', 'wchan', 'pipe', None),
+        ('spawn', 'r', [('acc', 'recvw', 'pipe', 'w')]),
+        ('spawn', 'outer', [('decl', 'work', 'job', C), ('sendh', 'pipe', 'job')]),
+        ('await', 'outer'),
+        ('acc', 'direct', C, 'r'), ('await', 'r')),
     # #1211, found by this oracle on the compiler that had the fixes above.
     # Two tasks, each with its own binding of the object.
     '1211_sibling_alias': _case(
