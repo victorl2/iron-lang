@@ -5572,7 +5572,11 @@ object: `{"status": "confirmed", "panic", "function", "rule", "via",
 started: `main`, `test "name"` or ``a harness that calls `f` ``) or
 `{"status": "none", "reason", "via", "note"}` (`via` null when no run was
 made), with `stopped` (`panic`, `function`, `rule`) when a check of
-another rule or chain stopped the run.
+another rule or chain stopped the run, and, when a run was made,
+`exit_code` and `timed_out`. The build may take 120 seconds and each run
+20 (`IRON_WITNESS_BUILD_SECONDS` and `IRON_WITNESS_RUN_SECONDS` change
+them); `timed_out` is true when a build or a run was killed at its limit,
+which says nothing about the rejection, and the reason says so.
 
 ```text
 witness: none for E0375 at consume_double_free.iron:10 (the run from main did not stop at a run-time check (it exited with code 134)): the rejection may be conservative
