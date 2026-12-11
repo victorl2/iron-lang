@@ -703,6 +703,7 @@ static uint64_t object_sig(Iron_BorrowKeys *k, const Iron_ObjectDecl *od, int de
     if (reached_again(k, od)) return h;
     arrput(k->open, (const void *)od);
     h = mix(h, od->is_nocopy ? 1 : 0);
+    h = mix_str(h, od->extends_name);
     h = mix(h, od->hints & IRON_HINT_NOBORROW);
     h = mix(h, od->name && hmgeti(k->drop_types, mix_str(0, od->name)) >= 0 ? 1 : 0);
     h = mix(h, (uint64_t)od->field_count);
@@ -767,6 +768,7 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
                 h = mix(h, type_sig(k, t->tuple.elem_types[i], depth + 1));
             break;
         case IRON_TYPE_OBJECT:
+            h = mix(h, t->has_user_copy_cached && !t->has_user_copy_transitive);
             h = mix(h, object_sig(k, t->object.decl, depth + 1));
             h = mix(h, type_sig(k, t->object.elem, depth + 1));
             h = mix(h, type_sig(k, t->object.elem2, depth + 1));
@@ -964,6 +966,13 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
         if (contract) h = mix(mix(h, 0xc0de), summary_sig(contract));
     }
     h = mix_str(h, iron_borrow_direct_store_field(d));
+    const Iron_Ident *global = NULL;
+    const Iron_Field *field = iron_borrow_stored_global_write(d, &global);
+    if (field) {
+        h = mix_str(h, global->name);
+        h = mix_str(h, global->resolved_sym->decl_node->span.filename);
+        h = mix_str(h, field->name);
+    }
     /* B3 reads the body of a callee that takes a function: does it only
      * call it? */
     {

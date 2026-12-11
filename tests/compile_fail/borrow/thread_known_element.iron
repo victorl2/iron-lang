@@ -1,0 +1,22 @@
+object Cell {
+    var n: Int
+    var m: Int
+    init(n: Int) {
+        self.n = n
+        self.m = 0
+    }
+}
+object Parcel { val c: shared Cell }
+//iron:borrow
+func main() {
+    val other = shared Cell(3)
+    val cell = shared Cell(0)
+    val items = [other, cell]
+    val alias = items[1]
+    val t = spawn("writer") {
+        alias.n = 7
+        return 0
+    }
+    val x = cell.n
+    println("{x} {await t}")
+}

@@ -88,6 +88,15 @@ func eat(n: Int) {
 '''
 
 HELPERS = {
+    'parcel': 'object Parcel { val c: shared Cell }\n',
+    'global_read': """var global_cell = Cell(0)
+
+//iron:noborrow
+func write_global_cell() {
+    val p = Ptr.cast[Cell](Ptr.of(global_cell))
+    p.v = 7
+}
+""",
     'touch': '''func touch(c: shared Cell) {
     c.v = c.v + 1
 }
@@ -192,6 +201,10 @@ class Prog:
 
 def _acc_lines(form, name, rw, uid):
     w = rw == 'w'
+    if form == 'global_read':
+        return ['eat(global_cell.v)']
+    if form == 'global_store':
+        return ['write_global_cell()']
     if form == 'direct':
         return [f'{name}.v = 7'] if w else [f'eat({name}.v)']
     if form == 'method':
@@ -256,6 +269,9 @@ def _decl_line(how, name, of, handles=False):
     return {
         'new': f'val {name} = shared Cell(0)',
         'alias': f'val {name} = {of}',
+        'parcel': f'val {name} = Parcel({of})',
+        'field_alias': f'val {name} = {of}.c',
+        'element_alias': f'val {name} = {of}[0]',
         'holder': f'val {name} = shared Holder({of})',
         'vholder': f'var {name} = Holder({of})',
         'list': f'val {name} = shared [{of}]',
@@ -284,6 +300,8 @@ def render(prog):
         for s in stmts:
             if s[0] == 'acc' and s[1] in HELPERS:
                 yield s[1]
+            elif s[0] == 'decl' and s[1] in ('global', 'parcel'):
+                yield 'global_read' if s[1] == 'global' else 'parcel'
             elif s[0] == 'drain':
                 yield 'drain'
             elif s[0] == 'decl' and s[1] in ('work', 'wchan'):
@@ -309,7 +327,8 @@ def render(prog):
             lines[id(s)] = len(out) + 1
             k = s[0]
             if k == 'decl':
-                out.append(pad + _decl_line(s[1], s[2], s[3], prog.handles))
+                if s[1] != 'global':
+                    out.append(pad + _decl_line(s[1], s[2], s[3], prog.handles))
             elif k == 'acc':
                 uid[0] += 1
                 out.extend(pad + ln for ln in _acc_lines(s[1], s[2], s[3], uid[0]))
@@ -485,7 +504,9 @@ class Run:
                 how, name, of = s[1], s[2], s[3]
                 src = env.get(of)
                 env[name] = {
-                    'new': lambda: _Cell(), 'alias': lambda: src,
+                    'new': lambda: _Cell(), 'alias': lambda: src, 'global': lambda: _Cell(),
+                    'parcel': lambda: _Holder(src), 'field_alias': lambda: src.c,
+                    'element_alias': lambda: src.c,
                     'holder': lambda: _Holder(src), 'vholder': lambda: _Holder(src),
                     'list': lambda: _List(src), 'tuple': lambda: _Tuple(src),
                     'weak': lambda: _Weak(src), 'var': lambda: _Var(),
@@ -1009,6 +1030,12 @@ def verdict(prog, lines=None):
                     env[name] = ('cell', (fresh() if confined(name) else id(s), confined(name)), name)
                 elif how in ('holder', 'vholder', 'list') and private(name, of):
                     env[name] = ('cell', (fresh(), True), name)
+                elif how == 'global':
+                    env[name] = ('cell', (id(s), False), name)
+                elif how == 'parcel':
+                    env[name] = ('wrap',)
+                elif how in ('field_alias', 'element_alias'):
+                    env[name] = env[decls[of]['of']]
                 elif how == 'alias':
                     env[name] = env[of]
                 elif how in ('mutex', 'mutexof', 'mutexh', 'rwlock'):

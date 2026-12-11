@@ -1,0 +1,20 @@
+object Cell {
+    var n: Int
+    var m: Int
+    init(n: Int) {
+        self.n = n
+        self.m = 0
+    }
+}
+object Parcel { val c: shared Cell }
+func main() {
+    val cell = shared Cell(4)
+    val box = Parcel(cell)
+    val alias = box.c
+    val t = spawn("writer") {
+        alias.n = 7
+        return 0
+    }
+    val x = cell.m
+    println("{x} {await t} {cell.n}")
+}

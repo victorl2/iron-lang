@@ -1,0 +1,1 @@
+error[E0379]: task `writer` and its starter access the same field `n` through two handles of the same object

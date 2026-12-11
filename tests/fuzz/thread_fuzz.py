@@ -387,6 +387,24 @@ CASES = {
         ('acc', 'direct', C, 'r'), ('await', 'r')),
     # #1296: an access after the signal, a method on a field's handle, a
     # handle from a lock that has an unguarded twin.
+    'stored_element_alias': _case(
+        ('decl', 'new', C, None), ('decl', 'list', 'items', C),
+        ('decl', 'element_alias', 'a', 'items'),
+        ('spawn', 't', [('acc', 'direct', 'a', 'w')]), ('acc', 'direct', C, 'r'), ('await', 't')),
+    'stored_field_alias': _case(
+        ('decl', 'new', C, None), ('decl', 'parcel', 'box', C),
+        ('decl', 'field_alias', 'a', 'box'),
+        ('spawn', 't', [('acc', 'direct', 'a', 'w')]), ('acc', 'direct', C, 'r'), ('await', 't')),
+    'stored_field_ordered': _case(
+        ('decl', 'new', C, None), ('decl', 'parcel', 'box', C),
+        ('decl', 'field_alias', 'a', 'box'),
+        ('spawn', 't', [('acc', 'direct', 'a', 'w')]), ('await', 't'), ('acc', 'direct', C, 'r')),
+    'stored_global': _case(
+        ('decl', 'global', 'g', None), ('spawn', 't', [('acc', 'global_read', 'g', 'r')]),
+        ('acc', 'global_store', 'g', 'w'), ('await', 't')),
+    'stored_global_ordered': _case(
+        ('decl', 'global', 'g', None), ('spawn', 't', [('acc', 'global_read', 'g', 'r')]),
+        ('await', 't'), ('acc', 'global_store', 'g', 'w')),
     '1296_after_flag': _case(
         ('decl', 'flag', 'ready', None), ('decl', 'new', C, None),
         ('decl', 'vholder', 'box', C),
@@ -678,7 +696,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False):
 
 # Stored cases the checker is documented to accept though they race.
 # Stored cases with no race: what the rule accepts must stay accepted.
-NO_RACE = {'1408_workers_send_new', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
+NO_RACE = {'stored_field_ordered', 'stored_global_ordered', '1408_workers_send_new', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
            '1324_lock_holds_holder', '1343_lock_twice'}
 GAPS = {}
 

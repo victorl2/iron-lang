@@ -1,0 +1,17 @@
+object Counter {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var count = Counter(0)
+//iron:noborrow
+func bump() {
+    val p = Ptr.cast[Counter](Ptr.of(count))
+    p.n += 1
+}
+//iron:borrow
+func main() {
+    val t = spawn("reader") { return count.n }
+    val n = await t
+    bump()
+    println("{n} {count.n}")
+}
