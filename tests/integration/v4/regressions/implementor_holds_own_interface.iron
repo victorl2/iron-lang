@@ -1,0 +1,219 @@
+-- An implementor of an interface may hold a list or a table of that
+-- interface: the list and the table keep their elements out of line. The
+-- interface's union holds the implementor inline, so it comes after the
+-- implementor's struct, and the list or table the implementor holds was
+-- declared with the union: the C did not compile (#1281). The split list's
+-- struct and the table's struct only point to their elements, so they are
+-- declared before the implementor and their functions follow the union.
+enum Mb[T] {
+    So(T),
+    No,
+}
+
+interface Node {
+    readonly func n() -> Int
+}
+
+object Leaf impl Node {
+    val v: Int
+    val tag: String
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+-- [Node]
+object Branch impl Node {
+    val kids: [Node]
+    readonly func n() -> Int {
+        var t = 0
+        for k in self.kids {
+            t += k.n()
+        }
+        return t
+    }
+}
+
+-- Map[String, Node]
+object Named impl Node {
+    val kids: Map[String, Node]
+    readonly func n() -> Int {
+        var t = 0
+        for k in self.kids.values() {
+            t += k.n()
+        }
+        return t
+    }
+}
+
+-- [[Node]], Map[String, [Node]], [Map[String, Node]] and Mb[[Node]]
+object Deep impl Node {
+    val rows: [[Node]]
+    val groups: Map[String, [Node]]
+    val tables: [Map[String, Node]]
+    val maybe: Mb[[Node]]
+    readonly func n() -> Int {
+        var t = 0
+        for r in self.rows {
+            for k in r {
+                t += k.n()
+            }
+        }
+        for g in self.groups.values() {
+            for k in g {
+                t += k.n()
+            }
+        }
+        for m in self.tables {
+            for k in m.values() {
+                t += k.n()
+            }
+        }
+        match self.maybe {
+            Mb.So(ks) -> {
+                for k in ks {
+                    t += k.n()
+                }
+            }
+            Mb.No -> {}
+        }
+        return t
+    }
+}
+
+-- through an object held inline
+object Holder {
+    val kids: [Node]
+    val named: Map[String, Node]
+}
+
+object Wrapped impl Node {
+    val h: Holder
+    readonly func n() -> Int {
+        var t = 0
+        for k in self.h.kids {
+            t += k.n()
+        }
+        for k in self.h.named.values() {
+            t += k.n()
+        }
+        return t
+    }
+}
+
+-- two interfaces, each implementor holding the other's list or table
+interface Left {
+    readonly func l() -> Int
+}
+
+interface Right {
+    readonly func r() -> Int
+}
+
+object Both impl Left, Right {
+    val v: Int
+    readonly func l() -> Int {
+        return self.v
+    }
+    readonly func r() -> Int {
+        return self.v * 10
+    }
+}
+
+object LeftOfRights impl Left {
+    val rs: [Right]
+    readonly func l() -> Int {
+        var t = 0
+        for x in self.rs {
+            t += x.r()
+        }
+        return t
+    }
+}
+
+object RightOfLefts impl Right {
+    val ls: Map[String, Left]
+    readonly func r() -> Int {
+        var t = 0
+        for x in self.ls.values() {
+            t += x.l()
+        }
+        return t
+    }
+}
+
+-- an implementor with fields the list never reads, beside one holding the list
+interface Small {
+    readonly func n() -> Int
+}
+
+object Wide impl Small {
+    val v: Int
+    val unused: Int
+    val other: Float
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+object Many impl Small {
+    val items: [Small]
+    readonly func n() -> Int {
+        var t = 0
+        for x in self.items {
+            t += x.n()
+        }
+        return t
+    }
+}
+
+func leaf(v: Int) -> Node {
+    return Leaf(v, "leaf {v}")
+}
+
+func main() {
+    val b: Node = Branch([leaf(3), Branch([leaf(5), leaf(7)])])
+    println("branch {b.n()}")
+
+    var inner = Map[String, Node]()
+    inner.put("a", leaf(5))
+    var outer = Map[String, Node]()
+    outer.put("x", leaf(3))
+    outer.put("y", Named(inner.take()))
+    outer.put("x", leaf(4))
+    val m: Node = Named(outer.take())
+    println("named {m.n()}")
+
+    var groups = Map[String, [Node]]()
+    groups.put("g", [leaf(1), Branch([leaf(2)])])
+    var t1 = Map[String, Node]()
+    t1.put("k", leaf(4))
+    val d: Node = Deep([[leaf(10)], [leaf(20), leaf(30)]], groups.take(), [t1.take()],
+                       Mb.So([leaf(100)]))
+    val again = d
+    println("deep {d.n()} {again.n()}")
+
+    var named = Map[String, Node]()
+    named.put("n", leaf(8))
+    val w: Node = Wrapped(Holder([leaf(1), Wrapped(Holder([leaf(2)], Map[String, Node]()))],
+                                 named.take()))
+    println("wrapped {w.n()}")
+
+    var ls = Map[String, Left]()
+    ls.put("a", Both(1))
+    ls.put("b", LeftOfRights([Both(2), RightOfLefts(Map[String, Left]())]))
+    val r: Right = RightOfLefts(ls.take())
+    val l: Left = LeftOfRights([Both(3), r])
+    println("cross {l.l()} {r.r()}")
+
+    var xs: [Small] = []
+    for i in range(50) {
+        xs.push(Wide(i, i * 2, 1.5))
+    }
+    xs.push(Many([Wide(7, 0, 0.0), Many([])]))
+    var t = 0
+    for x in xs {
+        t += x.n()
+    }
+    println("small {t}")
+}

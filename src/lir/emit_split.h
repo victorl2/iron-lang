@@ -30,11 +30,13 @@ void emit_split_arena_helpers(EmitCtx *ctx);
  * for a single interface entry. Called from emit_type_decls for each
  * interface with alive implementors.
  *
- * Writes to ctx->struct_bodies (struct + push + free).
+ * Writes to ctx->struct_bodies (struct + push + free). With struct_only,
+ * only the reduced storage typedefs and the list's struct, which an
+ * implementor holding the list needs before the union (#1281).
  * iface_mangled: mangled interface name (e.g., "Iron_Shape")
  * entry: interface registry entry with implementor info
  */
 void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
-                                      Iron_IfaceEntry *entry);
+                                      Iron_IfaceEntry *entry, bool struct_only);
 
 #endif /* IRON_EMIT_SPLIT_H */

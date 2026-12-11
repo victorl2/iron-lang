@@ -2794,6 +2794,48 @@ static void hash_elem_protos(EmitCtx *ctx, const Iron_Type *t, Iron_StrBuf *prot
     }
 }
 
+/* The interfaces a table's key or value holds whose union is not emitted
+ * yet: the table is named by an implementor of one of them (#1281), and
+ * its functions, which take the values by size, wait for the union. */
+static void hash_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char ***out, int depth) {
+    if (!t || depth > 12) return;
+    if (t->kind == IRON_TYPE_NULLABLE) {
+        hash_waiting_ifaces(ctx, t->nullable.inner, out, depth + 1);
+    } else if (t->kind == IRON_TYPE_ARRAY) {
+        hash_waiting_ifaces(ctx, t->array.elem, out, depth + 1);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            hash_waiting_ifaces(ctx, t->tuple.elem_types[i], out, depth + 1);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+               t->object.elem && (strcmp(t->object.decl->name, "Map") == 0 ||
+                                  strcmp(t->object.decl->name, "Set") == 0)) {
+        hash_waiting_ifaces(ctx, t->object.elem, out, depth + 1);
+        hash_waiting_ifaces(ctx, t->object.elem2, out, depth + 1);
+    } else if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && t->interface.decl->name &&
+               ctx->iface_reg && iron_iface_lookup(ctx->iface_reg, t->interface.decl->name)) {
+        const char *m = emit_mangle_name(t->interface.decl->name, ctx->arena);
+        if (shgeti(ctx->emitted_unions, m) < 0) arrput(*out, m);
+    }
+}
+
+static void emit_hash_glue(EmitCtx *ctx, const Iron_Type *t, const char *name, bool declared);
+
+/* Emits the table functions whose unions are all emitted now (all of them
+ * with force, once every union is out). */
+void emit_flush_pending_tables(EmitCtx *ctx, bool force) {
+    for (int i = 0; i < (int)arrlen(ctx->pending_tables); i++) {
+        struct EmitPendingTable pt = ctx->pending_tables[i];
+        bool ready = true;
+        for (int j = 0; j < (int)arrlen(pt.ifaces) && ready && !force; j++)
+            if (shgeti(ctx->emitted_unions, pt.ifaces[j]) < 0) ready = false;
+        if (!ready) continue;
+        arrfree(pt.ifaces);
+        arrdel(ctx->pending_tables, i);
+        i--;
+        emit_hash_glue(ctx, pt.t, pt.name, true);
+    }
+}
+
 const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.elem) return NULL;
     bool is_map = strcmp(t->object.decl->name, "Map") == 0;
@@ -2813,6 +2855,34 @@ const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t) {
         if (strcmp(ctx->emitted_hashes[i], name) == 0) return name;
     arrput(ctx->emitted_hashes, (char *)name);
 
+    /* A table naming an interface whose union is not out yet declares its
+     * struct now, for the type holding it; its functions, and the glue
+     * they call, wait for the union (#1281). */
+    const char **waiting = NULL;
+    hash_waiting_ifaces(ctx, K, &waiting, 0);
+    if (V) hash_waiting_ifaces(ctx, V, &waiting, 0);
+    if (arrlen(waiting) > 0) {
+        if (V)
+            iron_strbuf_appendf(&ctx->struct_bodies, "IRON_HMAP_TYPE(%s, %s, %s)\n", name, k_c, v_c);
+        else
+            iron_strbuf_appendf(&ctx->struct_bodies, "IRON_HSET_TYPE(%s, %s)\n", name, k_c);
+        struct EmitPendingTable pt = { t, name, waiting };
+        arrput(ctx->pending_tables, pt);
+        return name;
+    }
+    emit_hash_glue(ctx, t, name, false);
+    return name;
+}
+
+/* The functions of table `name` (and its struct unless declared). */
+static void emit_hash_glue(EmitCtx *ctx, const Iron_Type *t, const char *name, bool declared) {
+    bool is_map = strcmp(t->object.decl->name, "Map") == 0;
+    const Iron_Type *K = t->object.elem;
+    const Iron_Type *V = is_map ? t->object.elem2 : NULL;
+    const char *k_c = emit_type_to_c(K, ctx);
+    const char *v_c = V ? emit_type_to_c(V, ctx) : NULL;
+    bool defer = declared;
+
     /* The glue below frees and clones a list key or value (`Map[String,
      * [Gb[Bool]]]` in a list, a local or a field) through its _free and
      * _clone, which must be declared before it. */
@@ -2825,7 +2895,7 @@ const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t) {
     Iron_StrBuf protos = iron_strbuf_create(256);
     const char *k_hash = hash_key_expr(ctx, K, &protos);
     const char *k_eq = hash_key_eq_expr(ctx, K, &protos);
-    if (!k_hash || !k_eq) { iron_strbuf_free(&protos); return name; }
+    if (!k_hash || !k_eq) { iron_strbuf_free(&protos); return; }
     hash_elem_protos(ctx, K, &protos);
     if (V) hash_elem_protos(ctx, V, &protos);
 
@@ -2868,11 +2938,13 @@ const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t) {
         iron_strbuf_appendf(&body, "static inline void %s_vdrop(%s *v) { %s%s }\n",
                             name, v_c, strcmp(v_drop, "NULL") == 0 ? "(void)v;" : v_drop,
                             strcmp(v_drop, "NULL") == 0 ? "" : "(v);");
-        iron_strbuf_appendf(&body, "IRON_HMAP_DEFINE(%s, %s, %s)\n", name, k_c, v_c);
+        iron_strbuf_appendf(&body, "%s(%s, %s, %s)\n",
+                            defer ? "IRON_HMAP_FUNCS" : "IRON_HMAP_DEFINE", name, k_c, v_c);
         iron_strbuf_appendf(&body,
             "#define %s_get(m, ...) %s_get_at((m), (__VA_ARGS__), IRON_SITE)\n", name, name);
     } else {
-        iron_strbuf_appendf(&body, "IRON_HSET_DEFINE(%s, %s)\n", name, k_c);
+        iron_strbuf_appendf(&body, "%s(%s, %s)\n",
+                            defer ? "IRON_HSET_FUNCS" : "IRON_HSET_DEFINE", name, k_c);
     }
     /* The lifecycle entry points the drop pump and copy glue call. */
     iron_strbuf_appendf(&body,
@@ -2881,7 +2953,6 @@ const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t) {
         name, name, name, name, name, name);
     iron_strbuf_appendf(&ctx->struct_bodies, "%s", iron_strbuf_get(&body));
     iron_strbuf_free(&body);
-    return name;
 }
 
 /* `<table>_keys` / `<table>_values`: a fresh list of copies of the keys or

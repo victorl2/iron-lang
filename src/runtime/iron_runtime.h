@@ -2336,8 +2336,13 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
 #define IRON_HT_CHECK_FN IRON_HT_FN
 #endif
 
-#define IRON_HMAP_DEFINE(NAME, K, V) \
-    typedef struct NAME { K *keys; V *vals; uint8_t *st; int64_t count; int64_t used; int64_t cap; } NAME; \
+/* The table's struct holds only pointers to its keys and values, so it can
+ * be declared before they are complete (an implementor of I holding a
+ * Map[K, I], #1281); the functions follow once they are. */
+#define IRON_HMAP_DEFINE(NAME, K, V) IRON_HMAP_TYPE(NAME, K, V) IRON_HMAP_FUNCS(NAME, K, V)
+#define IRON_HMAP_TYPE(NAME, K, V) \
+    typedef struct NAME { K *keys; V *vals; uint8_t *st; int64_t count; int64_t used; int64_t cap; } NAME;
+#define IRON_HMAP_FUNCS(NAME, K, V) \
     IRON_HT_FN NAME NAME##_create(void) { NAME m; iron_mem_set(&m, 0, sizeof m); return m; } \
     IRON_HT_FN int64_t NAME##_find(const NAME *m, const K *k) { \
         if (m->cap == 0) return -1; \
@@ -2424,8 +2429,10 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
     } \
     IRON_HT_FN NAME NAME##_take(NAME *src) { NAME out = *src; iron_mem_set(src, 0, sizeof *src); return out; }
 
-#define IRON_HSET_DEFINE(NAME, T) \
-    typedef struct NAME { T *items; uint8_t *st; int64_t count; int64_t used; int64_t cap; } NAME; \
+#define IRON_HSET_DEFINE(NAME, T) IRON_HSET_TYPE(NAME, T) IRON_HSET_FUNCS(NAME, T)
+#define IRON_HSET_TYPE(NAME, T) \
+    typedef struct NAME { T *items; uint8_t *st; int64_t count; int64_t used; int64_t cap; } NAME;
+#define IRON_HSET_FUNCS(NAME, T) \
     IRON_HT_FN NAME NAME##_create(void) { NAME s; iron_mem_set(&s, 0, sizeof s); return s; } \
     IRON_HT_FN int64_t NAME##_find(const NAME *s, const T *k) { \
         if (s->cap == 0) return -1; \
