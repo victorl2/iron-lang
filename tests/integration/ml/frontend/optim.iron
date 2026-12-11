@@ -1,0 +1,212 @@
+// optim.iron -- optimizers and schedulers of the ml module (#1100, slice 3c),
+// and the end-to-end training example of milestone 3.
+//
+//   optim write PATH   train a model with Adam from seed 0, save the model to
+//                      PATH and the optimizer to PATH.opt, take one more step;
+//                      then SGD with parameter groups, the schedulers and LBFGS
+//   optim read PATH    in a second process: build the model from another seed,
+//                      load both checkpoints, take the same next step and
+//                      predict
+//
+// optim_ref.cpp does the same with LibTorch's C++ API; run_frontend.sh reads
+// the checkpoints each side wrote with both, and every output must be the
+// same. The read side's "next step" lines equal the write side's: a resumed
+// run continues exactly where the saved one was.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> bits.push("error")
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] values=[{" ".join(bits)}]")
+}
+
+func show_value(label: String, v: Float) {
+    println("{label}: {v.to_bits()}")
+}
+
+func show_params(label: String, m: MlLayer) {
+    for p in m.named_parameters() {
+        show("{label} {p.name}", p.tensor)
+    }
+}
+
+func cpu() -> MlDevice {
+    return MlDevice.cpu()
+}
+
+func model() -> MlSequential {
+    var seq = MlSequential.new()
+    expect_ok(seq.push(must(MlLinear.new(3, 4))))
+    expect_ok(seq.push(must(MlTanh.new())))
+    expect_ok(seq.push(must(MlLinear.new(4, 1))))
+    return seq
+}
+
+func data_x() -> Tensor {
+    return must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(2.0), Float32(1.5), Float32(0.25), Float32(-0.5), Float32(-2.0), Float32(1.0), Float32(0.0), Float32(0.75), Float32(-1.5), Float32(1.25), Float32(-0.25), Float32(2.5), Float32(0.5), Float32(1.0), Float32(1.0), Float32(-1.0)], [6, 3], cpu()))
+}
+
+func data_y() -> Tensor {
+    return must(Ml.from_float32s([Float32(1.0), Float32(-0.5), Float32(0.25), Float32(2.0), Float32(-1.0), Float32(0.5)], [6, 1], cpu()))
+}
+
+// One Adam step on the data; the loss before it.
+func train_step(net: MlSequential, opt: MlOptimizer, loss_fn: MlMSELoss) -> Tensor {
+    expect_ok(opt.zero_grad())
+    val loss = must(loss_fn.forward(must(net.forward(data_x())), data_y()))
+    expect_ok(loss.backward())
+    expect_ok(opt.step())
+    return loss
+}
+
+func write(path: String) {
+    Ml.manual_seed(0)
+    val net = model()
+    val loss_fn = must(MlMSELoss.new())
+    val opt = must(MlOptimizer.adam(net.parameters(), MlAdamOptions.defaults()))
+    var i = 0
+    while i < 5 {
+        show("adam loss {i}", train_step(net, opt, loss_fn))
+        i += 1
+    }
+    show_params("trained", net)
+    expect_ok(net.save_to(path))
+    expect_ok(opt.save_to("{path}.opt"))
+    show("next step loss", train_step(net, opt, loss_fn))
+    show_params("next step", net)
+    show("prediction", must(net.forward(data_x())))
+
+    // SGD with momentum and a second parameter group of its own.
+    Ml.manual_seed(1)
+    val a = must(MlLinear.new(3, 2))
+    val b = must(MlLinear.new(2, 1))
+    val sgd = must(MlOptimizer.sgd(a.parameters(), MlSGDOptions(0.1, 0.9, 0.0, 0.01, true)))
+    expect_ok(sgd.add_param_group_sgd(b.parameters(), MlSGDOptions.of(0.5)))
+    println("groups {sgd.group_count()}")
+    var k = 0
+    while k < 2 {
+        expect_ok(sgd.zero_grad())
+        val out = must(b.forward(must(a.forward(data_x()))))
+        val l = must(loss_fn.forward(out, data_y()))
+        expect_ok(l.backward())
+        expect_ok(sgd.step())
+        k += 1
+    }
+    show_params("sgd a", a)
+    show_params("sgd b", b)
+
+    // StepLR halves every two steps.
+    val sched = must(MlScheduler.step_lr(sgd, 2, 0.5))
+    var s = 0
+    while s < 5 {
+        expect_ok(sched.step())
+        show_value("step_lr {s} lr0", must(sgd.lr(0)))
+        show_value("step_lr {s} lr1", must(sgd.lr(1)))
+        s += 1
+    }
+
+    // ReduceLROnPlateau: no improvement for more than one step.
+    val other = must(MlOptimizer.rmsprop(a.parameters(), MlRMSpropOptions.defaults()))
+    var po = MlPlateauOptions.defaults()
+    po.patience = 1
+    po.factor = 0.5
+    val plateau = must(MlScheduler.reduce_on_plateau(other, po))
+    for metric in [1.0, 0.5, 0.6, 0.7, 0.8] {
+        expect_ok(plateau.step_on(metric))
+        show_value("plateau lr", must(other.lr(0)))
+    }
+
+    // Adagrad and AdamW, one step each.
+    val c = must(MlLinear.new(3, 1))
+    val ada = must(MlOptimizer.adagrad(c.parameters(), MlAdagradOptions.defaults()))
+    val adw = must(MlOptimizer.adamw(c.parameters(), MlAdamOptions.adamw_defaults()))
+    val lc = must(loss_fn.forward(must(c.forward(data_x())), data_y()))
+    expect_ok(lc.backward())
+    expect_ok(ada.step())
+    expect_ok(adw.step())
+    show_params("adagrad adamw", c)
+
+    // LBFGS: minimize sum((w - t)^2) from w = 0.
+    val w0 = must(Ml.from_floats([0.0, 0.0], [2], cpu()))
+    val w = must(w0.requires_grad_())
+    val t = must(Ml.from_floats([3.0, -1.0], [2], cpu()))
+    val lbfgs = must(MlOptimizer.lbfgs([w], MlLBFGSOptions.defaults()))
+    val first = must(lbfgs.step_with(func() -> MlResult[Tensor] {
+        expect_ok(lbfgs.zero_grad())
+        val d = must(w.sub_tensor(t))
+        val q = must(must(d.mul_tensor(d)).sum())
+        expect_ok(q.backward())
+        val ok: MlResult[Tensor] = MlResult.Ok(q)
+        return ok
+    }))
+    show_value("lbfgs first loss", first)
+    show("lbfgs w", w)
+
+    // An error in the closure is the step's result.
+    match lbfgs.step_with(func() -> MlResult[Tensor] {
+        return w.reshape([5])
+    }) {
+        MlResult.Ok(_) -> println("closure error: none")
+        MlResult.Err(e) -> println("closure error: {e.op}")
+    }
+    // LBFGS needs a closure.
+    if lbfgs.step() != null {
+        println("lbfgs step without closure: error")
+    }
+}
+
+func read(path: String) {
+    Ml.manual_seed(7)
+    val net = model()
+    val loss_fn = must(MlMSELoss.new())
+    expect_ok(net.load_from(path))
+    show_params("trained", net)
+    val opt = must(MlOptimizer.adam(net.parameters(), MlAdamOptions.defaults()))
+    expect_ok(opt.load_from("{path}.opt"))
+    show("next step loss", train_step(net, opt, loss_fn))
+    show_params("next step", net)
+    expect_ok(net.eval())
+    show("prediction", must(net.forward(data_x())))
+}
+
+func main(args: [String]) {
+    if args.len() != 2 {
+        println("usage: optim write|read PATH")
+        OS.exit(2)
+    }
+    if args[0] == "write" {
+        write(args[1])
+    } else {
+        read(args[1])
+    }
+}

@@ -1,0 +1,31 @@
+// A panic in an optimizer's loss closure, run by run_ml_tests.sh: LBFGS
+// calls the closure from inside its C++ step, and the panic must stop the
+// program as any panic does (language definition 7.5): the standard
+// output written so far is flushed, the message goes to standard error
+// and the process aborts (exit status 134).
+import ml
+
+func main() {
+    println("before the step")
+    match Ml.from_floats([0.0, 0.0], [2], MlDevice.cpu()) {
+        MlResult.Ok(w0) -> {
+            match w0.requires_grad_() {
+                MlResult.Ok(w) -> {
+                    match MlOptimizer.lbfgs([w], MlLBFGSOptions.defaults()) {
+                        MlResult.Ok(opt) -> {
+                            val r = opt.step_with(func() -> MlResult[Tensor] {
+                                println("in the closure")
+                                assert(false, "the loss closure panics")
+                                return w.sum()
+                            })
+                            println("after the step: {r != null}")
+                        }
+                        MlResult.Err(e) -> println(e.to_string())
+                    }
+                }
+                MlResult.Err(e) -> println(e.to_string())
+            }
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}

@@ -48,12 +48,12 @@ use: the first `iron build`, `iron run` or `iron test` of such a program
 downloads it, and later builds use it.
 
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 5); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 6); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 6.1.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi5 (prebuilt bridge)
+iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi6 (prebuilt bridge)
 ```
 
 Two downloads make a package, each checked before it is used:
@@ -127,7 +127,7 @@ runtime bundles as well. A missing package is then an error that names the
 command to run:
 
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 5, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi5; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 6, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi6; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
 ```
 
@@ -502,6 +502,40 @@ inventory; their functional forms are operators.
 without recording it for autograd. `Ml.clip_grad_norm`,
 `Ml.clip_grad_value`, `Ml.parameters_to_vector` and
 `Ml.vector_to_parameters` are `torch::nn::utils`.
+
+## Optimizers
+
+`src/stdlib/ml_optim.iron` binds upstream's `torch::optim` classes, so a
+step, the state it keeps and the checkpoint it writes are upstream's: an
+optimizer saved by C++ with `torch::save(optimizer, path)` loads in Iron,
+and the other way round.
+
+| Iron | Upstream |
+| --- | --- |
+| `MlOptimizer.sgd(params, MlSGDOptions)` | `SGD` (`MlSGDOptions.of(lr)`) |
+| `MlOptimizer.adam`, `MlOptimizer.adamw` with `MlAdamOptions` | `Adam`, `AdamW` (`defaults()`, `adamw_defaults()`) |
+| `MlOptimizer.adagrad(params, MlAdagradOptions)` | `Adagrad` |
+| `MlOptimizer.rmsprop(params, MlRMSpropOptions)` | `RMSprop` |
+| `MlOptimizer.lbfgs(params, MlLBFGSOptions)` | `LBFGS` (`strong_wolfe` selects the line search) |
+| `step()`, `step_with(closure)`, `zero_grad()` | `step(closure)`, `zero_grad(true)` |
+| `add_param_group(params)`, `add_param_group_sgd(params, options)`, ... | `add_param_group` |
+| `group_count()`, `lr(group)`, `set_lr(group, lr)`, `group_params(group)` | `param_groups()` |
+| `save(archive)`, `load(archive)`, `save_to(path)`, `load_from(path)` | `save`, `load`, `torch::save` / `torch::load` |
+| `MlScheduler.step_lr(opt, step_size, gamma)`, `step()` | `StepLR` |
+| `MlScheduler.reduce_on_plateau(opt, MlPlateauOptions)`, `step_on(metric)` | `ReduceLROnPlateauScheduler` |
+
+`step_with` takes a loss closure, `func() -> MlResult[Tensor]`: it zeroes
+the gradients, runs the model, calls `backward` and returns the loss.
+LBFGS needs one (its `step()` is an `InvalidArgument` error) and calls it
+several times; the other optimizers call it once. The bridge calls the
+closure on the thread that called `step_with`, during the call, and never
+after it returns, so the closure may capture anything a local function
+could. An error the closure returns ends the step: the bridge stops it
+and `step_with` returns that error. A panic in the closure stops the
+program, as a panic anywhere does (section 7.5 of the language
+definition); no C++ exception crosses the closure, since every ml call
+it makes reports failures as values. The result is the loss of the first
+evaluation.
 
 ## Ownership
 

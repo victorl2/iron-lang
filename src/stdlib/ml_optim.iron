@@ -1,0 +1,495 @@
+// ml_optim.iron -- optimizers and learning rate schedulers of the ml
+// module (#1100): upstream's torch::optim classes, so a step, the state it
+// keeps and the archive it writes are upstream's. Prepended with ml.iron
+// and pruned like ml_ops.iron. See docs/ml.md#optimizers.
+
+nocopy object MlOptimizerOwner {
+    val raw: Int
+
+    drop {
+        MlNative.optimizer_release(self.raw)
+    }
+}
+
+nocopy object MlSchedulerOwner {
+    val raw: Int
+
+    drop {
+        MlNative.scheduler_release(self.raw)
+    }
+}
+
+// Options of MlOptimizer.sgd (upstream SGDOptions).
+object MlSGDOptions {
+    var lr: Float
+    var momentum: Float
+    var dampening: Float
+    var weight_decay: Float
+    var nesterov: Bool
+
+    init(lr: Float, momentum: Float, dampening: Float, weight_decay: Float, nesterov: Bool) {
+        self.lr = lr
+        self.momentum = momentum
+        self.dampening = dampening
+        self.weight_decay = weight_decay
+        self.nesterov = nesterov
+    }
+
+    static func of(lr: Float) -> MlSGDOptions {
+        return MlSGDOptions(lr, 0.0, 0.0, 0.0, false)
+    }
+
+    static func pack(o: MlSGDOptions) -> MlOptimPack {
+        var p = MlOptimPack.new(0)
+        p.num(o.lr)
+        p.num(o.momentum)
+        p.num(o.dampening)
+        p.num(o.weight_decay)
+        p.flag(o.nesterov)
+        return p
+    }
+}
+
+// Options of MlOptimizer.adam and MlOptimizer.adamw (upstream AdamOptions
+// and AdamWOptions; AdamW's weight decay defaults to 0.01, Adam's to 0).
+object MlAdamOptions {
+    var lr: Float
+    var beta1: Float
+    var beta2: Float
+    var eps: Float
+    var weight_decay: Float
+    var amsgrad: Bool
+
+    init(lr: Float, beta1: Float, beta2: Float, eps: Float, weight_decay: Float, amsgrad: Bool) {
+        self.lr = lr
+        self.beta1 = beta1
+        self.beta2 = beta2
+        self.eps = eps
+        self.weight_decay = weight_decay
+        self.amsgrad = amsgrad
+    }
+
+    static func defaults() -> MlAdamOptions {
+        return MlAdamOptions(0.001, 0.9, 0.999, 0.00000001, 0.0, false)
+    }
+
+    static func adamw_defaults() -> MlAdamOptions {
+        return MlAdamOptions(0.001, 0.9, 0.999, 0.00000001, 0.01, false)
+    }
+
+    static func pack_kind(o: MlAdamOptions, kind: Int) -> MlOptimPack {
+        var p = MlOptimPack.new(kind)
+        p.num(o.lr)
+        p.num(o.beta1)
+        p.num(o.beta2)
+        p.num(o.eps)
+        p.num(o.weight_decay)
+        p.flag(o.amsgrad)
+        return p
+    }
+}
+
+// Options of MlOptimizer.adagrad (upstream AdagradOptions).
+object MlAdagradOptions {
+    var lr: Float
+    var lr_decay: Float
+    var weight_decay: Float
+    var initial_accumulator_value: Float
+    var eps: Float
+
+    init(lr: Float, lr_decay: Float, weight_decay: Float, initial_accumulator_value: Float, eps: Float) {
+        self.lr = lr
+        self.lr_decay = lr_decay
+        self.weight_decay = weight_decay
+        self.initial_accumulator_value = initial_accumulator_value
+        self.eps = eps
+    }
+
+    static func defaults() -> MlAdagradOptions {
+        return MlAdagradOptions(0.01, 0.0, 0.0, 0.0, 0.0000000001)
+    }
+
+    static func pack(o: MlAdagradOptions) -> MlOptimPack {
+        var p = MlOptimPack.new(3)
+        p.num(o.lr)
+        p.num(o.lr_decay)
+        p.num(o.weight_decay)
+        p.num(o.initial_accumulator_value)
+        p.num(o.eps)
+        return p
+    }
+}
+
+// Options of MlOptimizer.rmsprop (upstream RMSpropOptions).
+object MlRMSpropOptions {
+    var lr: Float
+    var alpha: Float
+    var eps: Float
+    var weight_decay: Float
+    var momentum: Float
+    var centered: Bool
+
+    init(lr: Float, alpha: Float, eps: Float, weight_decay: Float, momentum: Float, centered: Bool) {
+        self.lr = lr
+        self.alpha = alpha
+        self.eps = eps
+        self.weight_decay = weight_decay
+        self.momentum = momentum
+        self.centered = centered
+    }
+
+    static func defaults() -> MlRMSpropOptions {
+        return MlRMSpropOptions(0.01, 0.99, 0.00000001, 0.0, 0.0, false)
+    }
+
+    static func pack(o: MlRMSpropOptions) -> MlOptimPack {
+        var p = MlOptimPack.new(4)
+        p.num(o.lr)
+        p.num(o.alpha)
+        p.num(o.eps)
+        p.num(o.weight_decay)
+        p.num(o.momentum)
+        p.flag(o.centered)
+        return p
+    }
+}
+
+// Options of MlOptimizer.lbfgs (upstream LBFGSOptions); strong_wolfe
+// selects upstream's "strong_wolfe" line search.
+object MlLBFGSOptions {
+    var lr: Float
+    var max_iter: Int
+    var max_eval: Int?
+    var tolerance_grad: Float
+    var tolerance_change: Float
+    var history_size: Int
+    var strong_wolfe: Bool
+
+    init(lr: Float, max_iter: Int, max_eval: Int?, tolerance_grad: Float, tolerance_change: Float, history_size: Int, strong_wolfe: Bool) {
+        self.lr = lr
+        self.max_iter = max_iter
+        self.max_eval = max_eval
+        self.tolerance_grad = tolerance_grad
+        self.tolerance_change = tolerance_change
+        self.history_size = history_size
+        self.strong_wolfe = strong_wolfe
+    }
+
+    static func defaults() -> MlLBFGSOptions {
+        return MlLBFGSOptions(1.0, 20, null, 0.0000001, 0.000000001, 100, false)
+    }
+
+    static func pack(o: MlLBFGSOptions) -> MlOptimPack {
+        var p = MlOptimPack.new(5)
+        p.num(o.lr)
+        p.num(o.tolerance_grad)
+        p.num(o.tolerance_change)
+        p.int(o.max_iter)
+        p.flag(o.max_eval != null)
+        p.int(MlSupport.int_value(o.max_eval))
+        p.int(o.history_size)
+        p.flag(o.strong_wolfe)
+        return p
+    }
+}
+
+// An optimizer (upstream torch::optim::Optimizer): SGD, Adam, AdamW,
+// Adagrad, RMSprop or LBFGS over parameter groups. Copies share it.
+object MlOptimizer {
+    val owner: shared MlOptimizerOwner
+    val kind: Int
+
+    static func sgd(params: [Tensor], options: MlSGDOptions) -> MlResult[MlOptimizer] {
+        return MlOptimSupport.make(params, MlSGDOptions.pack(options), "MlOptimizer.sgd")
+    }
+
+    static func adam(params: [Tensor], options: MlAdamOptions) -> MlResult[MlOptimizer] {
+        return MlOptimSupport.make(params, MlAdamOptions.pack_kind(options, 1), "MlOptimizer.adam")
+    }
+
+    static func adamw(params: [Tensor], options: MlAdamOptions) -> MlResult[MlOptimizer] {
+        return MlOptimSupport.make(params, MlAdamOptions.pack_kind(options, 2), "MlOptimizer.adamw")
+    }
+
+    static func adagrad(params: [Tensor], options: MlAdagradOptions) -> MlResult[MlOptimizer] {
+        return MlOptimSupport.make(params, MlAdagradOptions.pack(options), "MlOptimizer.adagrad")
+    }
+
+    static func rmsprop(params: [Tensor], options: MlRMSpropOptions) -> MlResult[MlOptimizer] {
+        return MlOptimSupport.make(params, MlRMSpropOptions.pack(options), "MlOptimizer.rmsprop")
+    }
+
+    static func lbfgs(params: [Tensor], options: MlLBFGSOptions) -> MlResult[MlOptimizer] {
+        return MlOptimSupport.make(params, MlLBFGSOptions.pack(options), "MlOptimizer.lbfgs")
+    }
+
+    // One step from the gradients the parameters hold. LBFGS needs
+    // step_with.
+    readonly func step() -> MlError? {
+        val (code, message) = MlNative.optimizer_step(self.owner.raw)
+        return MlSupport.status(code, message, "MlOptimizer.step")
+    }
+
+    // One step that calls closure to evaluate the loss (it zeroes the
+    // gradients, runs the model and calls backward, and returns the loss);
+    // LBFGS calls it several times. The closure runs on this thread,
+    // during the call; an error it returns ends the step and is the
+    // result. The result is the loss of the first evaluation.
+    readonly func step_with(closure: func() -> MlResult[Tensor]) -> MlResult[Float] {
+        return MlOptimSupport.step_closure(self.owner.raw, closure)
+    }
+
+    readonly func zero_grad() -> MlError? {
+        val (code, message) = MlNative.optimizer_zero_grad(self.owner.raw, true)
+        return MlSupport.status(code, message, "MlOptimizer.zero_grad")
+    }
+
+    // Add a parameter group with the optimizer's default options.
+    readonly func add_param_group(params: [Tensor]) -> MlError? {
+        val (code, message) = MlNative.optimizer_add_param_group(self.owner.raw, MlSupport.handles(params), false, [], [])
+        return MlSupport.status(code, message, "MlOptimizer.add_param_group")
+    }
+
+    // Add a parameter group with its own options, of the optimizer's kind
+    // (MlSGDOptions for SGD, ...).
+    readonly func add_param_group_sgd(params: [Tensor], options: MlSGDOptions) -> MlError? {
+        return MlOptimSupport.group(self, params, MlSGDOptions.pack(options), "MlOptimizer.add_param_group_sgd")
+    }
+
+    readonly func add_param_group_adam(params: [Tensor], options: MlAdamOptions) -> MlError? {
+        return MlOptimSupport.group(self, params, MlAdamOptions.pack_kind(options, self.kind), "MlOptimizer.add_param_group_adam")
+    }
+
+    readonly func add_param_group_adagrad(params: [Tensor], options: MlAdagradOptions) -> MlError? {
+        return MlOptimSupport.group(self, params, MlAdagradOptions.pack(options), "MlOptimizer.add_param_group_adagrad")
+    }
+
+    readonly func add_param_group_rmsprop(params: [Tensor], options: MlRMSpropOptions) -> MlError? {
+        return MlOptimSupport.group(self, params, MlRMSpropOptions.pack(options), "MlOptimizer.add_param_group_rmsprop")
+    }
+
+    readonly func group_count() -> Int {
+        return MlNative.optimizer_group_count(self.owner.raw)
+    }
+
+    readonly func lr(group: Int) -> MlResult[Float] {
+        val (v, code, message) = MlNative.optimizer_group_lr(self.owner.raw, group)
+        return MlSupport.float_result(v, code, message, "MlOptimizer.lr")
+    }
+
+    readonly func set_lr(group: Int, lr: Float) -> MlError? {
+        val (code, message) = MlNative.optimizer_set_group_lr(self.owner.raw, group, lr)
+        return MlSupport.status(code, message, "MlOptimizer.set_lr")
+    }
+
+    readonly func group_params(group: Int) -> MlResult[[Tensor]] {
+        val (hs, code, message) = MlNative.optimizer_group_params(self.owner.raw, group)
+        return MlSupport.tensor_list(hs, code, message, "MlOptimizer.group_params")
+    }
+
+    // Write the optimizer's state and options into archive (upstream
+    // Optimizer::save), as a checkpoint.
+    readonly func save(archive: MlOutputArchive) -> MlError? {
+        val (code, message) = MlNative.optimizer_save(self.owner.raw, archive.owner.raw)
+        return MlSupport.status(code, message, "MlOptimizer.save")
+    }
+
+    readonly func load(archive: MlInputArchive) -> MlError? {
+        val (code, message) = MlNative.optimizer_load(self.owner.raw, archive.owner.raw)
+        return MlSupport.status(code, message, "MlOptimizer.load")
+    }
+
+    readonly func save_to(path: String) -> MlError? {
+        val a = MlOutputArchive.new()
+        val e = self.save(a)
+        if e != null {
+            return e
+        }
+        return a.save_to(path)
+    }
+
+    readonly func load_from(path: String) -> MlError? {
+        match MlInputArchive.load_from(path) {
+            MlResult.Ok(a) -> {
+                return self.load(a)
+            }
+            MlResult.Err(e) -> {
+                return e
+            }
+        }
+    }
+}
+
+// A learning rate schedule over an optimizer (upstream StepLR and
+// ReduceLROnPlateauScheduler); it keeps the optimizer alive.
+object MlScheduler {
+    val owner: shared MlSchedulerOwner
+    val plateau: Bool
+
+    // Multiply each group's learning rate by gamma every step_size steps.
+    static func step_lr(optimizer: MlOptimizer, step_size: Int, gamma: Float) -> MlResult[MlScheduler] {
+        val (h, code, message) = MlNative.step_lr_new(optimizer.owner.raw, step_size, gamma)
+        return MlOptimSupport.scheduler(h, false, code, message, "MlScheduler.step_lr")
+    }
+
+    // Multiply the learning rates by factor when the metric has not
+    // improved for patience steps (upstream ReduceLROnPlateauScheduler).
+    static func reduce_on_plateau(optimizer: MlOptimizer, options: MlPlateauOptions) -> MlResult[MlScheduler] {
+        var max_mode = false
+        if options.mode == MlPlateauMode.Max {
+            max_mode = true
+        }
+        val (h, code, message) = MlNative.plateau_new(optimizer.owner.raw, max_mode, options.factor, options.patience, options.threshold, options.absolute_threshold, options.cooldown, options.min_lr, options.eps)
+        return MlOptimSupport.scheduler(h, true, code, message, "MlScheduler.reduce_on_plateau")
+    }
+
+    // One step of a StepLR schedule.
+    readonly func step() -> MlError? {
+        val (code, message) = MlNative.scheduler_step(self.owner.raw, false, 0.0)
+        return MlSupport.status(code, message, "MlScheduler.step")
+    }
+
+    // One step of a plateau schedule, on the epoch's metric.
+    readonly func step_on(metric: Float) -> MlError? {
+        val (code, message) = MlNative.scheduler_step(self.owner.raw, true, metric)
+        return MlSupport.status(code, message, "MlScheduler.step_on")
+    }
+}
+
+enum MlPlateauMode {
+    Min,
+    Max,
+}
+
+// Options of MlScheduler.reduce_on_plateau, with upstream's defaults;
+// absolute_threshold is upstream's abs threshold mode (rel otherwise).
+object MlPlateauOptions {
+    var mode: MlPlateauMode
+    var factor: Float
+    var patience: Int
+    var threshold: Float
+    var absolute_threshold: Bool
+    var cooldown: Int
+    var min_lr: [Float]
+    var eps: Float
+
+    init(mode: MlPlateauMode, factor: Float, patience: Int, threshold: Float, absolute_threshold: Bool, cooldown: Int, min_lr: [Float], eps: Float) {
+        self.mode = mode
+        self.factor = factor
+        self.patience = patience
+        self.threshold = threshold
+        self.absolute_threshold = absolute_threshold
+        self.cooldown = cooldown
+        self.min_lr = min_lr.copy()
+        self.eps = eps
+    }
+
+    static func defaults() -> MlPlateauOptions {
+        return MlPlateauOptions(MlPlateauMode.Min, 0.1, 10, 0.0001, false, 0, [], 0.00000001)
+    }
+}
+
+// Not part of the API.
+object MlOptimPack {
+    val kind: Int
+    var nums: [Float]
+    var ints: [Int]
+
+    init(kind: Int) {
+        self.kind = kind
+        self.nums = []
+        self.ints = []
+    }
+
+    static func new(kind: Int) -> MlOptimPack {
+        return MlOptimPack(kind)
+    }
+
+    func num(v: Float) {
+        self.nums.push(v)
+    }
+
+    func int(v: Int) {
+        self.ints.push(v)
+    }
+
+    func flag(v: Bool) {
+        if v {
+            self.ints.push(1)
+        } else {
+            self.ints.push(0)
+        }
+    }
+}
+
+// Not part of the API.
+//iron:caps none
+object MlOptimSupport {
+    // MlOptimizer.step_with: the closure's error is kept here and becomes
+    // the step's result (the bridge sees only that the evaluation failed).
+    static func step_closure(raw: Int, closure: func() -> MlResult[Tensor]) -> MlResult[Float] {
+        var failed: MlError? = null
+        val call = func() -> Int {
+            match closure() {
+                MlResult.Ok(t) -> return MlNative.tensor_retain(t.owner.raw)
+                MlResult.Err(e) -> {
+                    failed = e
+                    return 0
+                }
+            }
+        }
+        val (loss, code, message) = MlNative.optimizer_step_closure(raw, call)
+        if failed != null {
+            val err: MlResult[Float] = MlResult.Err(failed)
+            return err
+        }
+        return MlSupport.float_result(loss, code, message, "MlOptimizer.step_with")
+    }
+
+    static func make(params: [Tensor], p: MlOptimPack, op: String) -> MlResult[MlOptimizer] {
+        val (h, code, message) = MlNative.optimizer_new(p.kind, MlSupport.handles(params), p.nums, p.ints)
+        if code != 0 {
+            val err: MlResult[MlOptimizer] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[MlOptimizer] = MlResult.Ok(MlOptimizer(shared MlOptimizerOwner(h), p.kind))
+        return ok
+    }
+
+    static func group(o: MlOptimizer, params: [Tensor], p: MlOptimPack, op: String) -> MlError? {
+        if p.kind != o.kind {
+            return MlError(MlErrorKind.InvalidArgument, op, "the options are not of the optimizer's kind")
+        }
+        val (code, message) = MlNative.optimizer_add_param_group(o.owner.raw, MlSupport.handles(params), true, p.nums, p.ints)
+        return MlSupport.status(code, message, op)
+    }
+
+    static func scheduler(h: Int, plateau: Bool, code: Int, message: String, op: String) -> MlResult[MlScheduler] {
+        if code != 0 {
+            val err: MlResult[MlScheduler] = MlResult.Err(MlSupport.error(code, op, message))
+            return err
+        }
+        val ok: MlResult[MlScheduler] = MlResult.Ok(MlScheduler(shared MlSchedulerOwner(h), plateau))
+        return ok
+    }
+}
+
+patch object MlNative {
+    static func tensor_retain(h: Int) -> Int {}
+    static func optimizer_new(kind: Int, params: [Int], nums: [Float], ints: [Int]) -> (Int, Int, String) {}
+    static func optimizer_release(o: Int) {}
+    static func optimizer_add_param_group(o: Int, params: [Int], has_options: Bool, nums: [Float], ints: [Int]) -> (Int, String) {}
+    static func optimizer_group_count(o: Int) -> Int {}
+    static func optimizer_group_lr(o: Int, group: Int) -> (Float, Int, String) {}
+    static func optimizer_set_group_lr(o: Int, group: Int, lr: Float) -> (Int, String) {}
+    static func optimizer_group_params(o: Int, group: Int) -> ([Int], Int, String) {}
+    static func optimizer_zero_grad(o: Int, set_to_none: Bool) -> (Int, String) {}
+    static func optimizer_step(o: Int) -> (Int, String) {}
+    static func optimizer_step_closure(o: Int, closure: func() -> Int) -> (Float, Int, String) {}
+    static func optimizer_save(o: Int, a: Int) -> (Int, String) {}
+    static func optimizer_load(o: Int, a: Int) -> (Int, String) {}
+    static func step_lr_new(o: Int, step_size: Int, gamma: Float) -> (Int, Int, String) {}
+    static func plateau_new(o: Int, max_mode: Bool, factor: Float, patience: Int, threshold: Float, absolute_threshold: Bool, cooldown: Int, min_lr: [Float], eps: Float) -> (Int, Int, String) {}
+    static func scheduler_release(s: Int) {}
+    static func scheduler_step(s: Int, has_metric: Bool, metric: Float) -> (Int, String) {}
+}

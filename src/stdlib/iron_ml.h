@@ -158,4 +158,23 @@ Iron_MlStatusResult Iron_mlnative_clip_grad_value(Iron_List_int64_t params, doub
 Iron_MlHandleResult Iron_mlnative_parameters_to_vector(Iron_List_int64_t params);
 Iron_MlStatusResult Iron_mlnative_vector_to_parameters(int64_t vec, Iron_List_int64_t params);
 
+/* ml_optim.iron */
+int64_t Iron_mlnative_tensor_retain(int64_t h);
+Iron_MlHandleResult Iron_mlnative_optimizer_new(int64_t kind, Iron_List_int64_t params, Iron_List_double nums, Iron_List_int64_t ints);
+void Iron_mlnative_optimizer_release(int64_t o);
+Iron_MlStatusResult Iron_mlnative_optimizer_add_param_group(int64_t o, Iron_List_int64_t params, bool has_options, Iron_List_double nums, Iron_List_int64_t ints);
+int64_t Iron_mlnative_optimizer_group_count(int64_t o);
+Iron_MlFloatResult Iron_mlnative_optimizer_group_lr(int64_t o, int64_t group);
+Iron_MlStatusResult Iron_mlnative_optimizer_set_group_lr(int64_t o, int64_t group, double lr);
+Iron_MlHandlesResult Iron_mlnative_optimizer_group_params(int64_t o, int64_t group);
+Iron_MlStatusResult Iron_mlnative_optimizer_zero_grad(int64_t o, bool set_to_none);
+Iron_MlStatusResult Iron_mlnative_optimizer_step(int64_t o);
+Iron_MlFloatResult Iron_mlnative_optimizer_step_closure(int64_t o, Iron_Closure closure);
+Iron_MlStatusResult Iron_mlnative_optimizer_save(int64_t o, int64_t a);
+Iron_MlStatusResult Iron_mlnative_optimizer_load(int64_t o, int64_t a);
+Iron_MlHandleResult Iron_mlnative_step_lr_new(int64_t o, int64_t step_size, double gamma);
+Iron_MlHandleResult Iron_mlnative_plateau_new(int64_t o, bool max_mode, double factor, int64_t patience, double threshold, bool absolute_threshold, int64_t cooldown, Iron_List_double min_lr, double eps);
+void Iron_mlnative_scheduler_release(int64_t s);
+Iron_MlStatusResult Iron_mlnative_scheduler_step(int64_t s, bool has_metric, double metric);
+
 #endif /* IRON_ML_H */

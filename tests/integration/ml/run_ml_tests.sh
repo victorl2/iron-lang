@@ -116,6 +116,22 @@ cpu)
         cat "$WORK/project.log"
         fails=$((fails + 1))
     fi
+    # A panic in a loss closure, with LBFGS's C++ step on the stack, stops
+    # the program as any panic does: what was printed is flushed, the
+    # message is on standard error, and the exit status is 134 (abort).
+    if build closure_panic "$HERE/closure_panic.iron"; then
+        (cd / && "$WORK/elsewhere/closure_panic") >"$WORK/closure_panic.actual" \
+            2>"$WORK/closure_panic.stderr"
+        rc=$?
+        if [ $rc -eq 134 ] && diff -u "$HERE/closure_panic.out" "$WORK/closure_panic.actual" &&
+           grep -q "the loss closure panics" "$WORK/closure_panic.stderr"; then
+            echo "ok closure_panic"
+        else
+            echo "FAIL closure_panic: exit $rc"
+            cat "$WORK/closure_panic.actual" "$WORK/closure_panic.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
     ;;
 --asan)
     IRON_CFLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
