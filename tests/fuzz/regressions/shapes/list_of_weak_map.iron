@@ -1,0 +1,20 @@
+// #1254: push, remove and take on a list of Map[String, weak P2] called
+// functions named without the map's weak_.
+object P2 {
+}
+
+func f(xs: [Map[String, weak P2]]) -> Int {
+    return xs.len()
+}
+
+func main() {
+    var xs: [Map[String, weak P2]] = []
+    var m = Map[String, weak P2]()
+    xs.push(m.take())
+    var m6 = Map[String, weak P2]()
+    var m8 = Map[String, weak P2]()
+    var x11: [Map[String, weak P2]] = [m6.take(), m8.take()]
+    println("{xs.len()} {f(x11.take())} {x11.len()}")
+    val r = xs.remove(0)
+    println("{r.len()} {xs.len()}")
+}
