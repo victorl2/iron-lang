@@ -36,6 +36,11 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         LABELS "smoke;lsp_smoke"
         TIMEOUT 300)
 
+    add_test(NAME lsp_watched_diagnostics
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/watched_diagnostics.py
+            $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_watched_diagnostics PROPERTIES LABELS "smoke;lsp_smoke" TIMEOUT 120)
+
     add_test(NAME lsp_workspace_alias
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/workspace_alias.py
             $<TARGET_FILE:ironls>)

@@ -26,6 +26,8 @@
 #include "lsp/facade/nav/nav_common.h"
 #include "lsp/server/cancel.h"
 #include "lsp/server/server.h"
+#include "lsp/store/workspace_index.h"
+#include "vendor/stb_ds.h"
 #include "lsp/transport/json.h"
 #include "lsp/transport/types.h"
 #include "lsp/transport/writer.h"
@@ -59,13 +61,6 @@ void ilsp_handle_workspace_diagnostic(struct IronLsp_Server *s,
     yyjson_val *root   = yyjson_doc_get_root(doc);
     yyjson_val *id_v   = yyjson_obj_get(root, "id");
     yyjson_val *params = yyjson_obj_get(root, "params");
-
-    /* Optional params.previousResultId (from a prior resultId). */
-    const char *prev_result_id = NULL;
-    if (params) {
-        yyjson_val *pr = yyjson_obj_get(params, "previousResultId");
-        if (pr && yyjson_is_str(pr)) prev_result_id = yyjson_get_str(pr);
-    }
 
     /* Register a cancel flag keyed on the stringified id so the
      * facade polls it between files (D-16). */
@@ -106,8 +101,20 @@ void ilsp_handle_workspace_diagnostic(struct IronLsp_Server *s,
     Iron_Arena fac_arena = iron_arena_create(32 * 1024);
     IronLsp_WsDiagFileReport *reports = NULL;
     size_t n_reports = 0;
-    ilsp_facade_workspace_diagnostic(s, prev_result_id, cancel, rd,
+    yyjson_val *prior = yyjson_obj_get(params, "previousResultIds");
+    IronLsp_PreviousReport *previous = NULL;
+    size_t idx, count;
+    yyjson_val *item;
+    yyjson_arr_foreach(prior, idx, count, item) {
+        const char *uri = yyjson_get_str(yyjson_obj_get(item, "uri"));
+        const char *id = yyjson_get_str(yyjson_obj_get(item, "value"));
+        const char *key = ilsp_document_key(uri, &fac_arena);
+        if (key && id) shput(previous, key, id);
+    }
+    ilsp_facade_workspace_diagnostic(s, previous, cancel, rd,
                                       &fac_arena, &reports, &n_reports);
+
+    shfree(previous);
 
     /* If cancelled, drop silently (HARD-05). */
     if (cancel && atomic_load(cancel)) {
@@ -129,6 +136,8 @@ void ilsp_handle_workspace_diagnostic(struct IronLsp_Server *s,
                                     ilsp_editor_uri(s, rep->uri, &fac_arena));
         if (rep->version >= 0) {
             yyjson_mut_obj_add_int(rd, rep_obj, "version", rep->version);
+        } else {
+            yyjson_mut_obj_add_null(rd, rep_obj, "version");
         }
         yyjson_mut_obj_add_strcpy(rd, rep_obj, "resultId",
                                     rep->result_id ? rep->result_id : "");
@@ -136,6 +145,19 @@ void ilsp_handle_workspace_diagnostic(struct IronLsp_Server *s,
             yyjson_mut_obj_add_val(rd, rep_obj, "items", rep->items_json);
         }
         yyjson_mut_arr_append(items_arr, rep_obj);
+    }
+    /* A client keeps its old diagnostics until it receives an empty full
+     * report. Its previousResultIds are the list to clear even when every
+     * file in the workspace was deleted. An absent resultId ends the cycle. */
+    yyjson_arr_foreach(prior, idx, count, item) {
+        const char *uri = yyjson_get_str(yyjson_obj_get(item, "uri"));
+        if (!uri || ilsp_workspace_index_lookup(s->workspace_index, uri)) continue;
+        yyjson_mut_val *removed = yyjson_mut_obj(rd);
+        yyjson_mut_obj_add_strcpy(rd, removed, "uri", uri);
+        yyjson_mut_obj_add_strcpy(rd, removed, "kind", "full");
+        yyjson_mut_obj_add_null(rd, removed, "version");
+        yyjson_mut_obj_add_arr(rd, removed, "items");
+        yyjson_mut_arr_append(items_arr, removed);
     }
     yyjson_mut_obj_add_val(rd, result, "items", items_arr);
     yyjson_mut_obj_add_val(rd, root_obj, "result", result);

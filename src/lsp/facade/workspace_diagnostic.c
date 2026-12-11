@@ -281,13 +281,12 @@ static yyjson_mut_val *build_items_array_for_entry(
 /* ── Facade entry: workspace_diagnostic walker ───────────────────── */
 
 void ilsp_facade_workspace_diagnostic(struct IronLsp_Server    *server,
-                                        const char               *previous_result_id,
+                                        IronLsp_PreviousReport   *previous,
                                         _Atomic bool             *cancel,
                                         struct yyjson_mut_doc    *json_doc,
                                         Iron_Arena               *arena,
                                         IronLsp_WsDiagFileReport **out_reports,
                                         size_t                   *out_n) {
-    (void)previous_result_id;  /* reserved; D-12 cache already handles staleness. */
     if (out_reports) *out_reports = NULL;
     if (out_n)       *out_n       = 0;
     if (!server || !arena || !json_doc || !out_reports || !out_n) return;
@@ -348,8 +347,9 @@ void ilsp_facade_workspace_diagnostic(struct IronLsp_Server    *server,
         char resultid_buf[32];
         format_result_id(resultid_buf, ws_version, content_hash);
 
+        const char *previous_id = previous ? shget(previous, uri) : NULL;
         bool cache_hit = false;
-        const Iron_DiagList *cached_diags_ptr = NULL;
+        yyjson_mut_val *cached_items = NULL;
 
         IRON_MUTEX_LOCK(cache->lock);
         ptrdiff_t slot_idx = shgeti(cache->slots, canon);
@@ -361,7 +361,9 @@ void ilsp_facade_workspace_diagnostic(struct IronLsp_Server    *server,
                 /* The cached resultId is stable for (path, hash). */
                 snprintf(resultid_buf, sizeof(resultid_buf), "%s",
                           slot->result_id ? slot->result_id : resultid_buf);
-                cached_diags_ptr = &slot->cached_diags;
+                if (!previous_id || strcmp(previous_id, resultid_buf) != 0)
+                    cached_items = build_items_array_for_entry(json_doc, &slot->cached_diags,
+                                                               entry, enc);
             }
         }
         IRON_MUTEX_UNLOCK(cache->lock);
@@ -377,22 +379,13 @@ void ilsp_facade_workspace_diagnostic(struct IronLsp_Server    *server,
         rep->result_id = resultid_arena;
 
         if (cache_hit) {
-            rep->kind       = "unchanged";
-            rep->items_json = NULL;
+            rep->kind       = cached_items ? "full" : "unchanged";
+            rep->items_json = cached_items;
             filled++;
             continue;
         }
 
-        if (deadline_hit) {
-            /* Over budget -- return unchanged with previousResultId if
-             * available. The cache miss + deadline means we don't have
-             * a cached resultId; fall back to the synthetic one so the
-             * client can correlate later. */
-            rep->kind       = "unchanged";
-            rep->items_json = NULL;
-            filled++;
-            continue;
-        }
+        if (deadline_hit) continue;
 
         /* ── Cache miss: run facade analyze and cache the result ─── */
         /* Synthesize a minimal IronLsp_Document for the facade seam
@@ -439,7 +432,6 @@ void ilsp_facade_workspace_diagnostic(struct IronLsp_Server    *server,
                     evict_lru_locked(cache);
                 }
                 IRON_MUTEX_UNLOCK(cache->lock);
-                (void)cached_diags_ptr;
             } else {
                 free(new_slot);
             }

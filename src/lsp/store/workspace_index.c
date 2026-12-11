@@ -280,6 +280,7 @@ static void add_or_replace_owned_entry(IronLsp_WorkspaceIndex *wi,
     IRON_MUTEX_LOCK(wi->lock);
     invalidate_path_locked(wi, e->canonical_path);
     shput(wi->entries, e->canonical_path, e);
+    wi->bulk_analyze_done = false;
     IRON_MUTEX_UNLOCK(wi->lock);
 }
 

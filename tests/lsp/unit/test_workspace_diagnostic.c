@@ -222,8 +222,12 @@ static void test_cache_hit_on_second_call(void) {
     yyjson_mut_doc *d2 = yyjson_mut_doc_new(&alc2);
     IronLsp_WsDiagFileReport *reports2 = NULL;
     size_t n2 = 0;
-    ilsp_facade_workspace_diagnostic(&f.server, NULL, NULL, d2, &arena2,
+    IronLsp_PreviousReport *previous = NULL;
+    for (size_t i = 0; i < n1; i++)
+        shput(previous, reports1[i].uri, reports1[i].result_id);
+    ilsp_facade_workspace_diagnostic(&f.server, previous, NULL, d2, &arena2,
                                        &reports2, &n2);
+    shfree(previous);
     TEST_ASSERT_TRUE(n2 >= 2);
     int unchanged_count_2 = 0;
     for (size_t i = 0; i < n2; i++) {
