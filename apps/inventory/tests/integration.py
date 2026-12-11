@@ -434,7 +434,25 @@ def new_item(client, **over):
         "quantity": 5,
     }
     body.update(over)
-    r = client.post("/v1/items", body=body)
+    # A test's own item, not what it checks. The service answers 503 with
+    # Retry-After when a statement runs past INVENTORY_DB_TIMEOUT_MS (2 s
+    # here), which a loaded CI machine reached on the INSERT or COMMIT; as a
+    # client is told to, try again. Anything else, or 503 every time, fails.
+    retried = False
+    for _ in range(5):
+        r = client.post("/v1/items", body=body)
+        if r.status == 409 and retried:
+            # The COMMIT of an earlier attempt applied before its answer
+            # was lost: the item exists.
+            q = urllib.parse.urlencode({"category": body["category"], "q": body["name"].strip(), "limit": 100})
+            found = [x for x in expect(client.get(f"/v1/items?{q}"), 200, "find a created item")
+                     .json["items"] if x["sku"] == body["sku"]]
+            eq(len(found), 1, f"create {body['sku']}: 409 after a 503, and the item is there")
+            return found[0]
+        if r.status != 503 or r.headers.get("retry-after") != "1":
+            break
+        retried = True
+        time.sleep(1)
     expect(r, 201, f"create {body['sku']}")
     return r.json
 
@@ -1104,6 +1122,10 @@ def main():
                 status = 1
                 detail = str(e) if isinstance(e, Fail) else traceback.format_exc()
                 print(f"[FAIL] {t.__name__[2:]} ({time.time() - start:.1f}s): {detail}", flush=True)
+                # What the service logged around the failure (its own view
+                # of the database and upstream errors).
+                tail = E.svc.output().splitlines()[-40:]
+                print("    service log (last %d lines):\n%s" % (len(tail), "\n".join("    " + l for l in tail)), flush=True)
             if E.svc.proc.poll() is not None:
                 print(f"[FAIL] service exited with {E.svc.proc.returncode}; stderr:\n{E.svc.stderr()[-4000:]}", flush=True)
                 status = 1
