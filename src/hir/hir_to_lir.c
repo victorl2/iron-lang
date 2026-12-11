@@ -4122,6 +4122,17 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
          * above), a readonly or pure one takes the value it points to. */
         if (iface_through_handle && iface_sig && !callee_is_mut_receiver)
             call->call.self_through_handle = true;
+        /* A String or number method through a `shared` handle takes the
+         * value the handle points to (#1305), like one through a pointer. */
+        {
+            Iron_Type *rt = expr->method_call.object ? expr->method_call.object->type : NULL;
+            if (!is_static_call && !call->call.self_by_addr && rt && rt->kind == IRON_TYPE_RC &&
+                rt->rc.inner && rt->rc.inner->kind != IRON_TYPE_OBJECT &&
+                rt->rc.inner->kind != IRON_TYPE_INTERFACE && rt->rc.inner->kind != IRON_TYPE_PTR &&
+                rt->rc.inner->kind != IRON_TYPE_ENUM && rt->rc.inner->kind != IRON_TYPE_ARRAY &&
+                rt->rc.inner->kind != IRON_TYPE_NULLABLE)
+                call->call.self_through_handle = true;
+        }
         call->call.args_by_addr = m_by_addr;
         call->call.var_scopes = var_scopes;
         arrfree(args);

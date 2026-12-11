@@ -1,0 +1,5 @@
+// #1305: a String method on a shared String passed the handle, not the value.
+func main() {
+    val s = shared "a string"
+    println("{s.len()}")
+}
