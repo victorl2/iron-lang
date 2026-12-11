@@ -15,16 +15,16 @@ on:
         description: 'Release tag (e.g. v0.0.2-alpha)'
         required: false
       scratch_tag:
-        description: 'Publish the rolling build of this ref to dev-test'
+        description: 'Development channel (dev requires main; dev-test verifies a branch)'
         type: choice
-        options: ['', dev-test]
+        options: ['', dev-test, dev]
       dry_run:
         description: 'Build and smoke-test everything, publish nothing (no assets, no release, no pages)'
         type: boolean
         default: false
 
 concurrency:
-  group: release-${{ github.event_name == 'push' && 'rolling-dev' || inputs.scratch_tag || github.ref }}
+  group: release-${{ (github.event_name == 'push' || inputs.scratch_tag == 'dev') && 'rolling-dev' || inputs.scratch_tag || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -39,7 +39,7 @@ jobs:
     if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     uses: ./.github/workflows/ci-scope.yml
     with:
-      full_release: ${{ github.event_name == 'push' || inputs.scratch_tag == 'dev-test' }}
+      full_release: ${{ github.event_name == 'push' || inputs.scratch_tag != '' }}
     permissions:
       contents: read
 
@@ -68,8 +68,9 @@ jobs:
           channel=
           if [[ $GITHUB_EVENT_NAME == push ]]; then channel=dev; fi
           if [[ -n $SCRATCH ]]; then
-            [[ $SCRATCH == dev-test && $GITHUB_EVENT_NAME == workflow_dispatch && $DRY_RUN != true ]]
-            channel=dev-test
+            [[ $GITHUB_EVENT_NAME == workflow_dispatch && $DRY_RUN != true ]]
+            [[ $SCRATCH == dev-test || ( $SCRATCH == dev && $GITHUB_REF == refs/heads/main ) ]]
+            channel=$SCRATCH
           fi
           version=$(cmake -P cmake/IronVersion.cmake)
           if [[ -z $channel && $GITHUB_EVENT_NAME != pull_request && $DRY_RUN != true ]]; then
@@ -983,6 +984,9 @@ jobs:
       needs.package.result == 'success' && needs.build-windows.result == 'success' &&
       needs.runtime-bundles.result == 'success' && needs.ml-bridges.result == 'success' &&
       needs.release-wasm.result == 'success'
+    concurrency:
+      group: iron-release-handoff-${{ needs.stamp.outputs.channel }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -994,6 +998,8 @@ jobs:
         with:
           pattern: rolling-*
           path: incoming
+      - name: Check interrupted handoffs
+        run: python3 scripts/ci/test_publish_development.py
       - name: Publish the complete build
         env:
           GH_TOKEN: ${{ github.token }}

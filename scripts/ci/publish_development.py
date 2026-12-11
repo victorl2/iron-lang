@@ -3,10 +3,13 @@ import datetime
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
+import time
 import urllib.request
 
 
@@ -64,62 +67,172 @@ def stage(version, commit, date):
     return out
 
 
-def main():
-    channel = os.environ["CHANNEL"]
-    if channel not in ("dev", "dev-test"):
-        raise ValueError("invalid development channel")
-    repo = os.environ["GITHUB_REPOSITORY"]
-    commit = os.environ["GITHUB_SHA"]
-    version = os.environ["ARTIFACT_TAG"].removeprefix("v")
-    date = datetime.datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]),
-                                           datetime.timezone.utc).date().isoformat()
-    out = stage(version, commit, date)
-    if channel == "dev" and gh("api", f"repos/{repo}/git/ref/heads/main", "--jq", ".object.sha") != commit:
-        raise SystemExit("main moved during the build")
+def upload(release, out):
+    # Upload the manifest last. A draft interrupted before that point is incomplete.
+    for path in sorted(out.iterdir(), key=lambda p: (p.name == "manifest.json", p.name)):
+        url = release["upload_url"].split("{")[0] + "?name=" + path.name
+        with path.open("rb") as stream:
+            req = urllib.request.Request(url, data=stream, method="POST", headers={
+                "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(path.stat().st_size),
+            })
+            with urllib.request.urlopen(req, timeout=300) as response:
+                asset = json.load(response)
+        if (asset["name"], asset["size"], asset["digest"]) != (
+                path.name, path.stat().st_size, "sha256:" + digest(path)):
+            raise ValueError(f"upload verification failed: {path.name}")
 
-    def lookup(path):
+
+class Channel:
+    def __init__(self, repo, name):
+        if name not in ("dev", "dev-test"):
+            raise ValueError("invalid development channel")
+        self.repo = repo
+        self.name = name
+        self.pending = name + "-staging"
+        self.backup = name + "-rollback"
+
+    def api(self, path, *args):
+        value = gh("api", f"repos/{self.repo}/{path}", *args)
+        return json.loads(value) if value else None
+
+    def find_ref(self, name):
         try:
-            return json.loads(gh("api", f"repos/{repo}/{path}"))
+            return self.api(f"git/ref/tags/{name}")["object"]["sha"]
         except subprocess.CalledProcessError as err:
             if "HTTP 404" in err.output:
                 return None
             raise
 
-    if lookup(f"releases/tags/{channel}"):
-        raise SystemExit("Existing published release retained: atomic replacement is unavailable")
-    ref = lookup(f"git/ref/tags/{channel}")
-    if ref and ref["object"]["sha"] != commit:
-        raise SystemExit(f"{channel} points at a different commit")
-    target = [] if ref else ["-f", f"target_commitish={commit}"]
-    release = json.loads(gh("api", f"repos/{repo}/releases", "-f", f"tag_name={channel}",
-                            *target, "-f", f"name=Iron {version}",
-                            "-f", f"body=Iron {version} was built from {commit} on {date} (UTC).",
-                            "-F", "draft=true", "-F", "prerelease=true", "-f", "make_latest=false"))
-    endpoint = f"repos/{repo}/releases/{release['id']}"
-    try:
-        # Address the draft by ID; a tag-based upload can select another release.
-        for path in sorted(out.iterdir()):
-            url = release["upload_url"].split("{")[0] + "?name=" + path.name
-            with path.open("rb") as stream:
-                req = urllib.request.Request(url, data=stream, method="POST", headers={
-                    "Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                    "Content-Type": "application/octet-stream",
-                    "Content-Length": str(path.stat().st_size),
-                })
-                with urllib.request.urlopen(req, timeout=300) as response:
-                    asset = json.load(response)
-            if (asset["name"], asset["size"], asset["digest"]) != (
-                    path.name, path.stat().st_size, "sha256:" + digest(path)):
-                raise ValueError(f"upload verification failed: {path.name}")
-        if channel == "dev" and lookup("git/ref/heads/main")["object"]["sha"] != commit:
-            raise RuntimeError("main moved during staging")
-        gh("api", endpoint, "-X", "PATCH", "-F", "draft=false", "-F", "prerelease=true",
-           "-f", "make_latest=false")
-    except BaseException:
-        # An ambiguous publish response may already have made the draft live.
-        if json.loads(gh("api", endpoint))["draft"]:
-            gh("api", endpoint, "-X", "DELETE")
-        raise
+    def point(self, commit):
+        current = self.find_ref(self.name)
+        if current is None:
+            self.api("git/refs", "-f", "ref=refs/tags/" + self.name, "-f", "sha=" + commit)
+        elif current != commit:
+            self.api("git/refs/tags/" + self.name, "-X", "PATCH", "-f", "sha=" + commit,
+                     "-F", "force=true")
+
+    def releases(self):
+        # GET by tag omits drafts. Enumerate all pages, including interrupted first publishes.
+        names = json.dumps([self.name, self.backup, self.pending])
+        selected = gh("api", f"repos/{self.repo}/releases?per_page=100", "--paginate",
+                      "--jq", f".[] | select(.tag_name as $t | {names} | index($t)) | .id")
+        return [self.api("releases/" + rid) for rid in selected.splitlines()]
+
+    def move(self, release, tag, draft):
+        return self.api(f"releases/{release['id']}", "-X", "PATCH", "-f", "tag_name=" + tag,
+                        "-F", "draft=" + str(draft).lower(), "-F", "prerelease=true",
+                        "-f", "make_latest=false")
+
+    def remove(self, release):
+        self.api(f"releases/{release['id']}", "-X", "DELETE")
+
+    def manifest(self, release):
+        assets = {a["name"]: a for a in release["assets"]}
+        manifest = assets.pop("manifest.json", None)
+        if not manifest or manifest["state"] != "uploaded":
+            return None
+        raw = gh("api", f"repos/{self.repo}/releases/assets/{manifest['id']}",
+                 "-H", "Accept: application/octet-stream")
+        try:
+            data = json.loads(raw)
+            inventory = {a["name"]: (a["size"], "sha256:" + a["sha256"]) for a in data["assets"]}
+            remote = {name: (a["size"], a["digest"]) for name, a in assets.items()
+                      if a["state"] == "uploaded"}
+            if (inventory and len(inventory) == len(data["assets"]) == len(assets)
+                    and inventory == remote and re.fullmatch("[a-f0-9]{40}", data["commit"])
+                    and data["version"] and data["date"]):
+                return data
+        except (KeyError, TypeError, ValueError):
+            pass
+        return None
+
+    def recover(self):
+        releases = self.releases()
+        # A complete public build always wins. During a handoff, prefer the
+        # parked previous build to a pending draft. If only a complete pending
+        # draft survives a first publication, it can finish the publication.
+        priority = {self.name: 0, self.backup: 1, self.pending: 2}
+        releases.sort(key=lambda r: (priority[r["tag_name"]], r["draft"], -r["id"]))
+        for winner in releases:
+            data = self.manifest(winner)
+            if not data:
+                continue
+            removed = set()
+            if winner["tag_name"] != self.name or winner["draft"]:
+                for other in releases:
+                    if other["id"] != winner["id"] and other["tag_name"] == self.name:
+                        self.remove(other)
+                        removed.add(other["id"])
+                self.point(data["commit"])
+                winner = self.move(winner, self.name, False)
+            else:
+                self.point(data["commit"])
+            for other in releases:
+                if other["id"] != winner["id"] and other["id"] not in removed:
+                    self.remove(other)
+            self.clean_refs()
+            return winner
+        # No complete generation exists. Discard incomplete drafts, but keep
+        # an incomplete public release until its verified replacement is ready.
+        for other in releases:
+            if other["draft"]:
+                self.remove(other)
+        self.clean_refs()
+        return next((r for r in releases if not r["draft"] and r["tag_name"] == self.name), None)
+
+    def clean_refs(self):
+        for name in (self.pending, self.backup):
+            if self.find_ref(name):
+                self.api("git/refs/tags/" + name, "-X", "DELETE")
+
+    def current_head(self, commit):
+        if self.name == "dev" and self.api("git/ref/heads/main")["object"]["sha"] != commit:
+            raise RuntimeError("main moved during the build")
+
+    def promote(self, out, version, commit, date):
+        previous = self.recover()
+        self.current_head(commit)
+        release = self.api("releases", "-f", "tag_name=" + self.pending,
+                           "-f", "name=Iron " + version, "-f",
+                           f"body=Iron {version} was built from {commit} on {date} (UTC).",
+                           "-F", "draft=true", "-F", "prerelease=true", "-f", "make_latest=false")
+        try:
+            upload(release, out)
+            staged = self.api(f"releases/{release['id']}")
+            if self.manifest(staged) != json.loads((out / "manifest.json").read_bytes()):
+                raise RuntimeError("remote draft differs from the verified build")
+            self.current_head(commit)
+            start = time.monotonic()
+            if previous:
+                self.move(previous, self.backup, True)
+            self.point(commit)
+            public = self.move(staged, self.name, False)
+            if public["draft"] or public["tag_name"] != self.name or not public["prerelease"]:
+                raise RuntimeError("unexpected release after promotion")
+            print(f"Published release {public['id']} at {datetime.datetime.now(datetime.timezone.utc)}; "
+                  f"handoff API operations took {time.monotonic() - start:.3f}s", flush=True)
+            if previous:
+                self.remove(previous)
+            self.clean_refs()
+        except BaseException:
+            # Read after ambiguous writes. The independent recovery workflow
+            # uses this same routine when a runner dies before reaching here.
+            self.recover()
+            raise
+
+
+def main():
+    channel = Channel(os.environ["GITHUB_REPOSITORY"], os.environ["CHANNEL"])
+    if sys.argv[1:] == ["--recover"]:
+        channel.recover()
+        return
+    commit = os.environ["GITHUB_SHA"]
+    version = os.environ["ARTIFACT_TAG"].removeprefix("v")
+    date = datetime.datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]),
+                                           datetime.timezone.utc).date().isoformat()
+    channel.promote(stage(version, commit, date), version, commit, date)
 
 
 if __name__ == "__main__":
