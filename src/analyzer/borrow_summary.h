@@ -362,6 +362,14 @@ void iron_borrow_guard_setter(const Iron_Node *decl, Iron_BorrowSummary *s, cons
 const char *iron_borrow_forwarded_field(const Iron_Node *decl, const Iron_BorrowSummaries *table);
 Iron_Node *iron_borrow_kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_BorrowSummaries *table,
                                    const Iron_BorrowSummary *runner);
+/* `h.f(...)` on a function-typed field `f` of an object: the field's name,
+ * or NULL. */
+const char *iron_borrow_field_call(const Iron_BorrowSummaries *table, const Iron_Node *call);
+/* The lambda `h.f(...)` runs: the one stored in `f` of the local `h` on
+ * every path to the call, when every use of `h` is known (as for
+ * iron_borrow_kept_lambda); NULL otherwise. */
+Iron_Node *iron_borrow_field_call_lambda(Iron_Node *root, Iron_Node *call,
+                                         const Iron_BorrowSummaries *table);
 
 void iron_borrow_resource_exit(const Iron_Node *decl, Iron_BorrowSummary *s,
                                const Iron_BorrowSummaries *table, const _Atomic bool *cancel);

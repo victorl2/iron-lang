@@ -1,0 +1,16 @@
+-- @expect-panic: stale pointer dereference
+-- A closure stored in a field by a direct assignment resets the arena the
+-- value lives in when it is called through the field.
+object P { val hp: Int }
+object Holder {
+    var cb: func() -> Void
+    init(f: func() -> Void) { self.cb = f }
+}
+func main() {
+    val a = Arena(4096)
+    val x = heap(in: a) P(7)
+    var h = Holder(func() {})
+    h.cb = func() { a.reset() }
+    h.cb()
+    println("{x.hp}")
+}

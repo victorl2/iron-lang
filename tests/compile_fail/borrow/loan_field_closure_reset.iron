@@ -1,0 +1,15 @@
+-- A closure kept in a field of a local and called through it: every path
+-- to the call stores the same lambda, so what it resets is known.
+object P { val hp: Int }
+object Holder {
+    var cb: func() -> Void
+    init(f: func() -> Void) { self.cb = f }
+}
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val x = heap(in: a) P(7)
+    val h = Holder(func() { a.reset() })
+    h.cb()
+    println("{x.hp}")
+}

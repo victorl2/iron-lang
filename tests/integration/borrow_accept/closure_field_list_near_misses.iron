@@ -1,0 +1,58 @@
+-- Closures read from a field or a list and called. The checker follows
+-- one only when the lambda is known; each program below is correct.
+object P { val hp: Int }
+object Holder {
+    var cb: func() -> Void
+    init(f: func() -> Void) { self.cb = f }
+}
+func keep(h: Holder) -> Int { return 1 }
+
+-- The field is given a harmless lambda before the call.
+func replaced() {
+    val a = Arena(4096)
+    val x = heap(in: a) P(1)
+    var h = Holder(func() { a.reset() })
+    h.cb = func() {}
+    h.cb()
+    println("{x.hp}")
+}
+
+-- The value is read after the closure that resets runs, but it is
+-- allocated again first.
+func allocated_again() {
+    val a = Arena(4096)
+    var h = Holder(func() { a.reset() })
+    h.cb()
+    val x = heap(in: a) P(2)
+    println("{x.hp}")
+}
+
+-- Another element of the list is called.
+func other_element() {
+    val a = Arena(4096)
+    val x = heap(in: a) P(3)
+    val fs = [func() { a.reset() }, func() {}]
+    fs[1]()
+    println("{x.hp}")
+}
+
+-- The holder is handed on, and the element is read without a call: the
+-- lambda that runs is not known, and nothing that resets is called.
+func handed_on() {
+    val a = Arena(4096)
+    val x = heap(in: a) P(4)
+    var h = Holder(func() {})
+    println("{keep(h)}")
+    h.cb()
+    val fs = [func() {}, func() { a.reset() }]
+    val g = fs[0]
+    g()
+    println("{x.hp}")
+}
+
+func main() {
+    replaced()
+    allocated_again()
+    other_element()
+    handed_on()
+}
