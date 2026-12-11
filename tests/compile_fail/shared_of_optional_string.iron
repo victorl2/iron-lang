@@ -1,0 +1,6 @@
+// #1306: a String? cannot be shared either; share the String it holds.
+func main() {
+    val s: String? = "a{1}"
+    val h = shared s
+    println("x")
+}

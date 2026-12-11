@@ -1,0 +1,51 @@
+-- `shared S?` is an optional handle: null, or a handle to an S (#1306). A
+-- value of type S? is shared by testing it first; `shared T` with T = S?
+-- in a generic object is the optional handle too.
+object S {
+    val v: Int
+    val tag: String
+}
+
+object Cell[T] {
+    var h: shared T
+    init(h: shared T) {
+        self.h = h
+    }
+}
+
+func sho(x: S?) -> shared S? {
+    if x != null {
+        return shared x
+    }
+    return null
+}
+
+func label(s: String?) -> shared String? {
+    if s != null {
+        return shared s
+    }
+    return null
+}
+
+func main() {
+    val a = sho(S(1, "a{1}"))
+    val n = sho(null)
+    if a != null {
+        println("a {a.v} {a.tag}")
+    }
+    println("n {n == null}")
+    val l = label("x{2}")
+    val m = label(null)
+    println("label {l != null} {m != null}")
+    var c = Cell[S?](sho(S(3, "c")))
+    val ch = c.h
+    if ch != null {
+        println("cell {ch.v}")
+    }
+    c.h = null
+    println("cleared {c.h == null}")
+    val w = shared S(4, "w")
+    val weak_w = w.weak()
+    val back: shared S? = weak_w.shared()
+    println("back {back != null}")
+}
