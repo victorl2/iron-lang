@@ -1299,18 +1299,11 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
         val values = strings | (starts & range_mask) | opens
         val tokens = values | closes | colons | commas
         val block_start = base
+        // Blocks stay 64 bytes apart even when one ends in indentation.
+        // Skipping the spaces made each block's address depend on the data
+        // of the previous one, and the skip branch mispredicted on indented
+        // text (Twitter, GSOC).
         base = next_base
-        if range_mask == 0xffffffffffffffff and string_carry == 0 and block[63] == 32 and UInt64(base) < UInt64(n) {
-            if Target.has(CpuFeature.Avx2) {
-                // One AVX2 comparison skips an indentation run. The sentinel
-                // caps the advance at 32 even when every lane is a space.
-                val padding = U8x32.load_or(data, base, UInt8(0))
-                val non_space = (padding != 32).bits() | (UInt64(1) << 32)
-                base += non_space.trailing_zeros()
-            } else {
-                base = Json.skip_space(data, base)
-            }
-        }
         if tokens == 0 { continue }
         if objects_only and not Json.string_object_depth(opens, closes, tokens, max_depth, stack.depth, root_closed) {
             return 0
