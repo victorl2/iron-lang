@@ -1,0 +1,93 @@
+// Near misses of compile_fail/borrow/shared_cond_release: the release of a
+// `shared` object under a condition, and a read of what pointed into it
+// only where the same condition did not hold.
+object Cell {
+    val v: Int
+}
+object Pair {
+    val c: Cell
+}
+object View {
+    val p: *Cell
+}
+// The same parameter is tested twice.
+func same_test(replace: Bool) -> Int {
+    var s = shared Pair(Cell(5))
+    val view = View(s.c)
+    if replace {
+        s = shared Pair(Cell(6))
+    }
+    if replace {
+        return s.c.v
+    }
+    return view.p.v
+}
+// Tested once, then left early on the path that released.
+func early_return(n: Int) -> Int {
+    var s = shared Pair(Cell(7))
+    val view = View(s.c)
+    val big = n > 2
+    if big {
+        s = shared Pair(Cell(8))
+    }
+    if big {
+        return s.c.v
+    }
+    return view.p.v
+}
+// The negation, and a comparison written twice.
+func negated(n: Int) -> Int {
+    var s = shared Pair(Cell(9))
+    val view = View(s.c)
+    if n == 0 {
+        s = shared Pair(Cell(10))
+    }
+    if not (n == 0) {
+        return view.p.v
+    }
+    return s.c.v
+}
+// Both sides of an `and` held where the object was released.
+func both(a: Bool, b: Bool) -> Int {
+    var s = shared Pair(Cell(11))
+    val view = View(s.c)
+    if a and b {
+        s = shared Pair(Cell(12))
+    }
+    if not a {
+        return view.p.v
+    }
+    return s.c.v
+}
+// The pointer is taken again from the new object on the path that released.
+func retaken(replace: Bool) -> Int {
+    var s = shared Pair(Cell(13))
+    var view = View(s.c)
+    if replace {
+        s = shared Pair(Cell(14))
+        view = View(s.c)
+    }
+    return view.p.v
+}
+// Each turn of the loop asks its own question.
+func per_turn() -> Int {
+    var total = 0
+    for i in range(3) {
+        var s = shared Pair(Cell(i))
+        val view = View(s.c)
+        if i == 1 {
+            s = shared Pair(Cell(20))
+        }
+        if i == 1 {
+            total += s.c.v
+        } else {
+            total += view.p.v
+        }
+    }
+    return total
+}
+func main() {
+    println("{same_test(true)} {same_test(false)} {early_return(1)} {early_return(5)}")
+    println("{negated(0)} {negated(3)} {both(true, true)} {both(false, true)}")
+    println("{retaken(true)} {retaken(false)} {per_turn()}")
+}

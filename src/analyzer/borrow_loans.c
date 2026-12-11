@@ -110,6 +110,9 @@ typedef struct {
 
 enum { LAMBDA_INLINE = 1, LAMBDA_AT_CALL };
 
+/* How many conditions of a function are followed along its paths. */
+#define IRON_LOAN_COND_MAX 8
+
 enum { NONUSE_WRITE = 1, NONUSE_PLAIN_READ = 2 };
 
 /* Is a local the only holder of the `rc` object in one of its fields? */
@@ -146,6 +149,15 @@ typedef struct {
     int                *rc_aggregates; /* rows with no single identifiable pointer slot */
     int                 rc_first;    /* first column of the direct local handles */
     size_t              rc_offset;   /* their holder sets follow the loan state */
+    /* The conditions an `if` tests whose value cannot change between two
+     * tests (path_conditions). Literal 2i is "conds[i] held", 2i + 1 "it
+     * did not". In the state, at word cond_offset: one word of the
+     * literals known on this path, then one set of rows per literal: the
+     * rows that dangle only by the release of a `shared` object on paths
+     * where the literal held. */
+    const Iron_Node    *conds[IRON_LOAN_COND_MAX];
+    int                 cond_count;
+    size_t              cond_offset;
     bool                elems;       /* place_loans: the address is what is asked for */
     const char         *elem_list;   /* the list of the element last lent */
     uint8_t            *kind;        /* per binding: OriginKind */
@@ -279,6 +291,228 @@ static void *rc_sets(const Loans *c, void *state) {
     return (unsigned char *)state + c->rc_offset;
 }
 
+/* ── Path conditions ─────────────────────────────────────────────────────── */
+
+/* The release of a `shared` object under a condition leaves what borrowed
+ * from it dangling on some paths only. A later `if` on the same condition
+ * selects those paths again: on its other side the borrow is live.
+ *
+ *     if choose { b = a }          -- the object `p` points into is released
+ *     if choose { return b.x }
+ *     return p.x                   -- not after the release
+ *
+ * A condition is followed when nothing can change its value between two
+ * tests: literals and plain values held by a `val`, a parameter that is not
+ * `var` or a loop variable, under `not`, `-`, comparisons, arithmetic, `and`
+ * and `or`. Declaring one of its bindings again (the next turn of a loop)
+ * forgets it. */
+
+static uint64_t *cond_known(const Loans *c, void *state) {
+    return (uint64_t *)state + c->cond_offset;
+}
+static uint64_t *cond_rows(const Loans *c, void *state, int lit) {
+    return cond_known(c, state) + 1 + (size_t)lit * (size_t)c->row_words;
+}
+
+static bool cond_plain_type(const Iron_Type *t) {
+    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_ENUM);
+}
+
+/* An expression whose value is the same each time it is evaluated while
+ * its bindings are in scope. */
+static bool cond_fixed(const Loans *c, const Iron_Node *e) {
+    if (!e) return false;
+    switch ((int)e->kind) {
+        case IRON_NODE_INT_LIT:
+        case IRON_NODE_BOOL_LIT:
+            return true;
+        case IRON_NODE_IDENT: {
+            Iron_FlowBinding b = iron_flow_ident_binding(e);
+            if (!b.decl || iron_flow_binding_index(c->table, b) < 0 ||
+                !cond_plain_type(((const Iron_ExprNode *)e)->resolved_type)) return false;
+            if (b.decl->kind == IRON_NODE_PARAM) return !((const Iron_Param *)b.decl)->is_var;
+            if (b.decl->kind == IRON_NODE_VAL_DECL) return !((const Iron_ValDecl *)b.decl)->is_global;
+            return b.decl->kind == IRON_NODE_FOR;
+        }
+        case IRON_NODE_UNARY: {
+            const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
+            return (u->op == (Iron_OpKind)IRON_TOK_NOT || u->op == (Iron_OpKind)IRON_TOK_MINUS) &&
+                   cond_fixed(c, u->operand);
+        }
+        case IRON_NODE_BINARY: {
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
+            return cond_fixed(c, b->left) && cond_fixed(c, b->right);
+        }
+        default:
+            return false;
+    }
+}
+
+static bool cond_same(const Iron_Node *a, const Iron_Node *b) {
+    if (!a || !b || a->kind != b->kind) return false;
+    switch ((int)a->kind) {
+        case IRON_NODE_INT_LIT: {
+            const char *x = ((const Iron_IntLit *)a)->value, *y = ((const Iron_IntLit *)b)->value;
+            return x && y && strcmp(x, y) == 0;
+        }
+        case IRON_NODE_BOOL_LIT:
+            return ((const Iron_BoolLit *)a)->value == ((const Iron_BoolLit *)b)->value;
+        case IRON_NODE_IDENT:
+            return iron_flow_binding_eq(iron_flow_ident_binding(a), iron_flow_ident_binding(b));
+        case IRON_NODE_UNARY:
+            return ((const Iron_UnaryExpr *)a)->op == ((const Iron_UnaryExpr *)b)->op &&
+                   cond_same(((const Iron_UnaryExpr *)a)->operand, ((const Iron_UnaryExpr *)b)->operand);
+        case IRON_NODE_BINARY:
+            return ((const Iron_BinaryExpr *)a)->op == ((const Iron_BinaryExpr *)b)->op &&
+                   cond_same(((const Iron_BinaryExpr *)a)->left, ((const Iron_BinaryExpr *)b)->left) &&
+                   cond_same(((const Iron_BinaryExpr *)a)->right, ((const Iron_BinaryExpr *)b)->right);
+        default:
+            return false;
+    }
+}
+
+static int cond_index(const Loans *c, const Iron_Node *e) {
+    for (int i = 0; i < c->cond_count; i++)
+        if (cond_same(c->conds[i], e)) return i;
+    return -1;
+}
+
+static bool cond_splits(const Iron_Node *e) {
+    if (e->kind == IRON_NODE_UNARY) return ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_TOK_NOT;
+    if (e->kind != IRON_NODE_BINARY) return false;
+    Iron_OpKind op = ((const Iron_BinaryExpr *)e)->op;
+    return op == (Iron_OpKind)IRON_TOK_AND || op == (Iron_OpKind)IRON_TOK_OR;
+}
+
+/* The conditions of one `if`: the whole of it, and what `not`, `and` and
+ * `or` are made of. */
+static void cond_register(Loans *c, const Iron_Node *e) {
+    if (!e) return;
+    if (!(e->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_TOK_NOT) &&
+        e->kind != IRON_NODE_BOOL_LIT && cond_fixed(c, e) && cond_index(c, e) < 0 &&
+        c->cond_count < IRON_LOAN_COND_MAX)
+        c->conds[c->cond_count++] = e;
+    if (!cond_splits(e)) return;
+    if (e->kind == IRON_NODE_UNARY) {
+        cond_register(c, ((const Iron_UnaryExpr *)e)->operand);
+    } else {
+        cond_register(c, ((const Iron_BinaryExpr *)e)->left);
+        cond_register(c, ((const Iron_BinaryExpr *)e)->right);
+    }
+}
+
+static bool cond_scan(Iron_Visitor *v, Iron_Node *n) {
+    Loans *c = v->ctx;
+    if (n->kind == IRON_NODE_IF) {
+        const Iron_IfStmt *is = (const Iron_IfStmt *)n;
+        cond_register(c, is->condition);
+        for (int i = 0; i < is->elif_count; i++) cond_register(c, is->elif_conds[i]);
+    }
+    return true;
+}
+
+/* `row` dangles from here on this path. `rc`: by the release of a
+ * `shared` object, the one end the conditions of the path qualify; `was`:
+ * it dangled already. A row is qualified by a literal while every end that
+ * reached it happened where the literal held. */
+static void cond_mark(const Loans *c, void *state, int row, bool rc, bool was) {
+    if (!c->cond_count) return;
+    uint64_t known = cond_known(c, state)[0];
+    for (int lit = 0; lit < 2 * c->cond_count; lit++) {
+        uint64_t *rows = cond_rows(c, state, lit);
+        if (rc && ((known >> lit) & 1) && (!was || test(rows, row))) set(rows, row);
+        else clear(rows, row);
+    }
+}
+
+static void cond_copy(const Loans *c, void *state, int to, int from) {
+    for (int lit = 0; lit < 2 * c->cond_count; lit++) {
+        uint64_t *rows = cond_rows(c, state, lit);
+        if (test(rows, from)) set(rows, to); else clear(rows, to);
+    }
+}
+
+static uint64_t *dang_some(const Loans *c, void *state);
+static uint64_t *dang_all(const Loans *c, void *state);
+
+/* The literal holds from here: what dangles only where its opposite held
+ * does not dangle on this path. */
+static void cond_hold(const Loans *c, void *state, int lit) {
+    uint64_t *opposite = cond_rows(c, state, lit ^ 1);
+    uint64_t *some = dang_some(c, state), *all = dang_all(c, state);
+    for (int w = 0; w < c->row_words; w++) {
+        some[w] &= ~opposite[w];
+        all[w] &= ~opposite[w];
+        opposite[w] = 0;
+    }
+    cond_known(c, state)[0] |= UINT64_C(1) << lit;
+}
+
+static void cond_assume(const Loans *c, void *state, const Iron_Node *e, bool truth) {
+    if (!e) return;
+    int i = cond_index(c, e);
+    if (i >= 0) cond_hold(c, state, 2 * i + (truth ? 0 : 1));
+    if (e->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_TOK_NOT) {
+        cond_assume(c, state, ((const Iron_UnaryExpr *)e)->operand, !truth);
+    } else if (e->kind == IRON_NODE_BINARY) {
+        const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
+        /* Both sides of a true `and`, and of a false `or`. */
+        if ((b->op == (Iron_OpKind)IRON_TOK_AND && truth) || (b->op == (Iron_OpKind)IRON_TOK_OR && !truth)) {
+            cond_assume(c, state, b->left, truth);
+            cond_assume(c, state, b->right, truth);
+        }
+    }
+}
+
+static void ls_assume(Iron_Flow *f, void *state, const Iron_Node *condition, bool truth) {
+    Loans *c = (Loans *)iron_flow_ctx(f);
+    if (c->cond_count) cond_assume(c, state, condition, truth);
+}
+
+typedef struct { Iron_FlowBinding binding; bool found; } CondMention;
+
+static bool cond_mention_visit(Iron_Visitor *v, Iron_Node *n) {
+    CondMention *m = v->ctx;
+    if (n->kind == IRON_NODE_IDENT && iron_flow_binding_eq(iron_flow_ident_binding(n), m->binding))
+        m->found = true;
+    return !m->found;
+}
+
+/* The binding is declared: a condition over it is a new question. */
+static void cond_declare(const Loans *c, void *state, Iron_FlowBinding b) {
+    for (int i = 0; i < c->cond_count; i++) {
+        CondMention m = { b, false };
+        Iron_Visitor v = { &m, cond_mention_visit, NULL };
+        iron_ast_walk((Iron_Node *)c->conds[i], &v);
+        if (!m.found) continue;
+        cond_known(c, state)[0] &= ~(UINT64_C(3) << (2 * i));
+        memset(cond_rows(c, state, 2 * i), 0, sizeof(uint64_t) * 2 * (size_t)c->row_words);
+    }
+}
+
+/* At a join a row stays qualified by a literal when it is on each side
+ * where it dangles. */
+static bool cond_join(const Loans *c, void *dst, const void *src) {
+    if (!c->cond_count) return false;
+    bool changed = false;
+    uint64_t *known = cond_known(c, dst);
+    const uint64_t *other = cond_known(c, (void *)src);
+    uint64_t both = known[0] & other[0];
+    if (both != known[0]) { known[0] = both; changed = true; }
+    const uint64_t *d_some = dang_some(c, dst), *d_all = dang_all(c, dst);
+    const uint64_t *s_some = dang_some(c, (void *)src), *s_all = dang_all(c, (void *)src);
+    for (int lit = 0; lit < 2 * c->cond_count; lit++) {
+        uint64_t *d = cond_rows(c, dst, lit);
+        const uint64_t *s = cond_rows(c, (void *)src, lit);
+        for (int w = 0; w < c->row_words; w++) {
+            uint64_t dd = d_some[w] | d_all[w], sd = s_some[w] | s_all[w];
+            uint64_t next = (d[w] & s[w]) | (d[w] & ~sd) | (s[w] & ~dd);
+            if (next != d[w]) { d[w] = next; changed = true; }
+        }
+    }
+    return changed;
+}
+
 static void ls_init(Iron_Flow *f, void *state) {
     Loans *c = (Loans *)iron_flow_ctx(f);
     memset(state, 0, c->state_bytes);
@@ -309,7 +543,8 @@ static bool ls_join(Iron_Flow *f, void *dst, const void *src) {
     const uint64_t *s = (const uint64_t *)src;
     size_t all_from = (size_t)c->rows * (size_t)c->col_words + (size_t)c->row_words;
     size_t total = c->guard_offset / sizeof(uint64_t);
-    bool changed = false;
+    /* Before the dangling sets of dst change. */
+    bool changed = cond_join(c, dst, src);
     for (size_t i = 0; i < total; i++) {
         /* Dangling on every path only if it is on both. */
         uint64_t next = i >= all_from ? (d[i] & s[i]) : (d[i] | s[i]);
@@ -1557,9 +1792,11 @@ static void end_named_origin(Loans *c, void *state, int col, Iron_Span where, Ir
         uint64_t *loans = row_loans(c, state, row);
         if (!test(loans, col)) continue;
         clear(loans, col);
-        /* For a local rc end keep only the definite dangling fact, so
-         * paths on opposite sides of a later join cannot invent a use. */
-        if (!c->rc_locals || col < c->rc_first) set(dang_some(c, state), row);
+        /* The release of a `shared` object under a condition is a fact of
+         * the paths where the condition held (cond_mark). */
+        cond_mark(c, state, row, c->rc_locals && col >= c->rc_first,
+                  test(dang_some(c, state), row) || test(dang_all(c, state), row));
+        set(dang_some(c, state), row);
         set(dang_all(c, state), row);
         c->dangle[row].where = where;
         c->dangle[row].origin = name;
@@ -1600,6 +1837,7 @@ static void settle_elements(Loans *c, void *state, Iron_Span where) {
             fact(c, c->slot_of_row[row], IRON_BORROW_FACT_STALE, -1, false, where);
         /* The result, storage of the caller: not read here. */
         if (row >= c->n && !is_frow(c, row)) continue;
+        cond_mark(c, state, row, false, true);
         set(dang_some(c, state), row);
         set(dang_all(c, state), row);
         c->dangle[row].where = where;
@@ -1943,8 +2181,12 @@ static void sum_fields(Loans *c, void *state, int idx) {
     uint64_t *row = row_loans(c, state, idx);
     memset(row, 0, sizeof(uint64_t) * (size_t)c->col_words);
     bool some = false, all = false;
+    uint64_t qualified = ~UINT64_C(0);
     for (int r = c->frow_first[idx]; r < c->rows && c->frows[r - c->frow_base].owner == idx; r++) {
         or_into(c, row, row_loans(c, state, r));
+        if (test(dang_some(c, state), r) || test(dang_all(c, state), r))
+            for (int lit = 0; lit < 2 * c->cond_count; lit++)
+                if (!test(cond_rows(c, state, lit), r)) qualified &= ~(UINT64_C(1) << lit);
         if (test(dang_some(c, state), r)) {
             if (!some) c->dangle[idx] = c->dangle[r];
             some = true;
@@ -1956,6 +2198,10 @@ static void sum_fields(Loans *c, void *state, int idx) {
     }
     if (some) set(dang_some(c, state), idx); else clear(dang_some(c, state), idx);
     if (all) set(dang_all(c, state), idx); else clear(dang_all(c, state), idx);
+    for (int lit = 0; lit < 2 * c->cond_count; lit++) {
+        if ((some || all) && ((qualified >> lit) & 1)) set(cond_rows(c, state, lit), idx);
+        else clear(cond_rows(c, state, lit), idx);
+    }
 }
 
 /* `idx` was just given the value of `from`. When that is a construction
@@ -2043,6 +2289,7 @@ static void ls_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
     if (idx < 0) return;
     probe_event(c, f, state, b.decl);
     probe_set(c, f, idx, b.decl->span);
+    cond_declare(c, state, b);
     iron_rc_bind(c->rc_locals, rc_sets(c, state), b.decl, init);
     uint64_t *loans = scratch(c);
     if (!loans) return;
@@ -2483,6 +2730,7 @@ static void apply_call(Iron_Flow *f, void *state, Iron_Node *e) {
                 if (c->infer && c->slot_of_row[row] >= 0)
                     fact(c, c->slot_of_row[row], IRON_BORROW_FACT_STALE, -1, false, e->span);
                 if (row >= c->n || c->infer) continue;
+                cond_mark(c, state, row, false, true);
                 set(dang_some(c, state), row);
                 c->dangle[row].where = e->span;
                 c->dangle[row].origin = decl_name(c, k.decl);
@@ -2671,6 +2919,7 @@ static void inherit_lent(Loans *c, void *state, int idx, const Iron_Node *value)
     if (from < 0 || from == idx || !test(dang_some(c, state), from)) return;
     set(dang_some(c, state), idx);
     if (test(dang_all(c, state), from)) set(dang_all(c, state), idx);
+    cond_copy(c, state, idx, from);
     c->dangle[idx] = c->dangle[from];
 }
 
@@ -4883,6 +5132,17 @@ static void loans_run(Loans *c) {
     size_t rc_bytes = iron_rc_bytes(c->rc_locals);
     if (rc_bytes > SIZE_MAX - c->state_bytes) iron_oom_abort("borrow rc holder sets");
     c->state_bytes += rc_bytes;
+    if (iron_rc_sites(c->rc_locals)) {
+        Iron_Visitor conds = { c, cond_scan, NULL };
+        iron_ast_walk(root, &conds);
+    }
+    if (c->cond_count) {
+        size_t words = 1 + 2 * (size_t)c->cond_count * (size_t)c->row_words;
+        if (c->state_bytes > SIZE_MAX - 8 - words * sizeof(uint64_t)) iron_oom_abort("borrow path conditions");
+        c->state_bytes = (c->state_bytes + 7) & ~(size_t)7;
+        c->cond_offset = c->state_bytes / sizeof(uint64_t);
+        c->state_bytes += words * sizeof(uint64_t);
+    }
     for (int i = 0; i < c->n; i++) c->kind[i] = (uint8_t)kind_of(c, i);
     if (!c->infer) find_dying_cells(c);
 
@@ -4893,14 +5153,14 @@ static void loans_run(Loans *c) {
                                ls_init, ls_copy, ls_join, ls_declare, ls_expr, ls_stmt,
                                ls_scope_exit, ls_closure, NULL, NULL };
     probe_start(c, root);
-    bool ok = iron_flow_run(&client, root, arena, c->cancel);
+    bool ok = iron_flow_run_assuming(&client, root, arena, c->cancel, ls_assume);
     /* Closures found on the way; analyzing one may find more. What a
      * closure does when it runs later says nothing about the call that
      * made it, so a summary does not look. */
     for (int i = 0; ok && !c->infer && i < (int)arrlen(c->pending); i++) {
         c->cur_return = NULL;
         probe_start(c, c->pending[i]);
-        ok = iron_flow_run(&client, c->pending[i], arena, c->cancel);
+        ok = iron_flow_run_assuming(&client, c->pending[i], arena, c->cancel, ls_assume);
     }
     probe_done(c, ok);
     if (!ok) loans_incomplete(c);

@@ -959,12 +959,10 @@ FAILING = ('disagree', 'switch', 'elide', 'cfail', 'ironc_crash', 'timeout', 'mi
 #   rc_closure  the only `shared` handle assigned in a closure: a captured
 #               handle loses the proof that it is the last one (B1, "pointers
 #               into `shared` objects whose last handle cannot be identified")
-#   rc_cond     the only `shared` handle assigned under a condition (B1: an
-#               uncertain holder at a join hides the release)
 #   task_call_cond  a helper that takes a task handle out of the list it is
 #               given on one of its paths only (B2: a summary lists what a
 #               function ends on every way out)
-KNOWN_GAPS = ('rc_closure', 'rc_cond', 'task_call_cond')
+KNOWN_GAPS = ('rc_closure', 'task_call_cond')
 
 
 def known_gap(tags):

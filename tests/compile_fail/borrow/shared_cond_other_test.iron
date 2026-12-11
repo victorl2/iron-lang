@@ -1,0 +1,26 @@
+// The release is under one condition and the read under another: the two
+// can hold together, and then the read is of a released object.
+object Cell {
+    val v: Int
+}
+object Pair {
+    val c: Cell
+}
+object View {
+    val p: *Cell
+}
+//iron:borrow
+func pick(first: Bool, second: Bool) -> Int {
+    var s = shared Pair(Cell(5))
+    val view = View(s.c)
+    if first {
+        s = shared Pair(Cell(0))
+    }
+    if second {
+        return view.p.v
+    }
+    return s.c.v
+}
+func main() {
+    println("{pick(true, true)}")
+}
