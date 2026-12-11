@@ -596,6 +596,11 @@ target_link_libraries(test_borrow_loans iron_compiler unity)
 add_test(NAME test_borrow_loans COMMAND test_borrow_loans)
 set_tests_properties(test_borrow_loans PROPERTIES LABELS "unit")
 
+add_executable(test_borrow_places test_borrow_places.c)
+target_link_libraries(test_borrow_places iron_compiler unity)
+add_test(NAME test_borrow_places COMMAND test_borrow_places)
+set_tests_properties(test_borrow_places PROPERTIES LABELS "unit")
+
 if(UNIX)
     add_executable(test_borrow_allocation test_borrow_allocation.c)
     target_link_libraries(test_borrow_allocation iron_compiler unity)

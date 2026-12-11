@@ -1409,6 +1409,50 @@ generator extended by `Mutex(Holder(x))` and by a handle taken out of a
 holder: accepted with a race 0 before and after; rejected without a race
 1,243 before, 1,106 (137 more correct programs accepted) after. Over the 3,262 `.iron` files under tests/, examples/, apps/ and the standard library (`ironc check --borrow-check`, main against the change) no program changes result besides the new fixtures. One existing fixture, `thread_holder_param.iron`, a correct program kept as a known rejection, became accepted (its holder was built from a new cell); it now builds the holder from a parameter, which is still rejected.
 
+### Places of a local aggregate (#1110)
+
+A rule that follows a value into a list, an object or a map keeps one fact
+for the whole aggregate unless it can tell the parts apart. `borrow_places.c`
+gives each element, field and entry of a local one identity, a *place*,
+when the local cannot change in a way the rule does not see. It decides
+nothing about what a place holds: the rule keeps a row or a holder per
+place on its own state. It is shared, so that every rule that needs the
+parts of an aggregate names them the same way.
+
+| Local | Its places | What stores into a place |
+|---|---|---|
+| a list `[a, b]` or `[]`, not a fixed-size repetition | element i, for each value stored | the literal's elements, then each `push(v)` that is a statement of the declaring block or of plain blocks nested in it, in order |
+| an object built by a positional construction of a type without type parameters or `init`, `copy` and `drop` blocks | one per field | the construction's argument for the field |
+| `Map[Int, V]()`, empty | one per key used | `put(k, v)`, a statement of the declaring block or of plain blocks nested in it; `remove(k)` and `clear()` end entries |
+
+An index or a key is a nonnegative decimal literal or a `val` chain to
+one. A map may instead use one immutable binding (a `val` or a value
+parameter) as the key of every operation: that is one entry, whatever its
+value. A map that uses a literal key and a binding, or two bindings, may
+have two names for one entry, and is not followed.
+
+An access `xs[i]` or `o.f` is one of:
+
+- *through*: a field selection on the part when it is a pointer or a
+  `shared` handle, or a method call on it when it is a pointer: what is
+  used is what the part points to;
+- *call*: the part is called;
+- *copy*: the part, or a part of it held in place, is read as a value: an
+  initializer, an assigned value, an operand, an argument, an element of a
+  literal, a result, a condition.
+
+Any other use of the local gives it up: it has no places, and the rule
+keeps its whole-aggregate fact. That covers passing or copying the local,
+assigning it, iterating it, any other method on it (`len()` and
+`is_empty()` of a list excepted), an index that is not a constant,
+assigning a part or a part of it, taking its address, a method call on a
+part held by value, a use inside a closure, a task or a `defer`, and a
+local declared inside a closure of the function. An access past the last
+element stored names no place: it fails at run time. A function has at
+most `IRON_PLACE_LIMIT` (128) places; a local that would pass it is not
+followed. A rule passes the part types it cares about, so locals of other
+types cost one pass over the bindings and no walk.
+
 ## Nothing set changes nothing
 
 With no flag, manifest key or hint the compiler must behave as it did
