@@ -244,7 +244,7 @@ runtime	checkpoint: across devices	MlInputArchive.load_from_to	verified	test_ml_
 runtime	checkpoint: across bridge ABI versions and LibTorch builds	MlInputArchive.load_from	verified	test_ml_backend archive_fixture	repro	fixtures/archive_2_15.pt, written by native C++ with the bridge ABI 4 package, loads with every value checked
 runtime	data: sampler state resume	MlSampler.save_to	verified	test_ml_frontend frontend/data	repro	a saved random sampler continues the same order in Iron and in C++
 runtime	data: ordered batches with workers	MlDataLoaderOptions	verified	test_ml_frontend frontend/data	repro	enforce_ordering with 2 workers gives the order of the sampler
-runtime	CUBLAS_WORKSPACE_CONFIG	Ml.set_cublas_workspace_config, Ml.cublas_workspace_config, Ml.cuda_work_started	verified	test_ml_gpu gpu/switches_gpu	repro	checked and set before the first CUDA work; after it a different value is an error (cuBLAS has already read it)
+runtime	CUBLAS_WORKSPACE_CONFIG	Ml.set_cublas_workspace_config, Ml.cublas_workspace_config, Ml.cuda_work_started	verified	test_ml_backend switches	repro	checked and set before the first CUDA work; after it a different value is an error (cuBLAS has already read it)
 runtime	training: two runs, a restart, inference	Ml.enable_full_determinism	verified	test_ml_backend repro	repro	the same bits run to run and from the step-10 checkpoint on the CPU and cuda:0; repro_cpu.out holds the CPU bits (1 thread, AVX2)
 runtime	torch::cuda::amp GradScaler		missing		repro	no gradient scaler: Float16 autocast training scales the loss by hand
 device	torch::Device	MlDevice	verified	test_ml_gpu gpu/gpu		

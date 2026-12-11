@@ -111,7 +111,7 @@ func leaf(r: Run, sizes: [Int]) -> Tensor {
     return r.t(r.t(Ml.randn_with(sizes, f32())).requires_grad_())
 }
 
-func idx(r: Run, high: Int, n: Int) -> Tensor {
+func random_index(r: Run, high: Int, n: Int) -> Tensor {
     return r.t(Ml.randint_with(high, [n], MlRandintOpOptions(MlDtype.Int64, null, cuda(), null)))
 }
 
@@ -125,34 +125,34 @@ func cases() -> [Case] {
     cs.push(Case("index_add", func(r: Run) -> [Tensor] {
         val src = r.t(Ml.randn_with([65536, 16], f32()))
         val z = r.t(Ml.zeros_with([32, 16], f32()))
-        return [r.t(z.index_add(0, idx(r, 32, 65536), src))]
+        return [r.t(z.index_add(0, random_index(r, 32, 65536), src))]
     }))
     cs.push(Case("index_add backward", func(r: Run) -> [Tensor] {
         val x = leaf(r, [4096, 64])
         val z = r.t(Ml.zeros_with([64, 64], f32()))
-        return r.grads(r.t(z.index_add(0, idx(r, 64, 4096), x)), [x])
+        return r.grads(r.t(z.index_add(0, random_index(r, 64, 4096), x)), [x])
     }))
     cs.push(Case("scatter_add", func(r: Run) -> [Tensor] {
         val src = r.t(Ml.randn_with([65536], f32()))
         val z = r.t(Ml.zeros_with([32], f32()))
-        return [r.t(z.scatter_add(0, idx(r, 32, 65536), src))]
+        return [r.t(z.scatter_add(0, random_index(r, 32, 65536), src))]
     }))
     cs.push(Case("index_put_ accumulate", func(r: Run) -> [Tensor] {
         val v = r.t(Ml.randn_with([65536], f32()))
         val z = r.t(Ml.zeros_with([32], f32()))
-        return [r.t(z.index_put_with_([idx(r, 32, 65536)], v, MlIndexPutOpOptions(true)))]
+        return [r.t(z.index_put_with_([random_index(r, 32, 65536)], v, MlIndexPutOpOptions(true)))]
     }))
     cs.push(Case("put_ accumulate", func(r: Run) -> [Tensor] {
         val v = r.t(Ml.randn_with([65536], f32()))
         val z = r.t(Ml.zeros_with([32], f32()))
-        return [r.t(z.put_with_(idx(r, 32, 65536), v, MlPutOpOptions(true)))]
+        return [r.t(z.put_with_(random_index(r, 32, 65536), v, MlPutOpOptions(true)))]
     }))
     cs.push(Case("cumsum", func(r: Run) -> [Tensor] {
         return [r.t(r.t(Ml.randn_with([1048576], f32())).cumsum(0))]
     }))
     cs.push(Case("bincount with weights", func(r: Run) -> [Tensor] {
         val w = r.t(Ml.randn_with([65536], f32()))
-        return [r.t(idx(r, 100, 65536).bincount_with(MlBincountOpOptions(w, 0)))]
+        return [r.t(random_index(r, 100, 65536).bincount_with(MlBincountOpOptions(w, 0)))]
     }))
     cs.push(Case("histc", func(r: Run) -> [Tensor] {
         return [r.t(r.t(Ml.randn_with([65536], f32())).histc())]
@@ -162,12 +162,12 @@ func cases() -> [Case] {
     }))
     cs.push(Case("embedding backward", func(r: Run) -> [Tensor] {
         val w = leaf(r, [64, 32])
-        return r.grads(r.t(Ml.embedding(w, idx(r, 64, 8192))), [w])
+        return r.grads(r.t(Ml.embedding(w, random_index(r, 64, 8192))), [w])
     }))
     cs.push(Case("embedding_bag max backward", func(r: Run) -> [Tensor] {
         val w = leaf(r, [64, 32])
         val off = r.t(r.t(Ml.arange_start_with(MlScalar.int(0), MlScalar.int(1024), i64())).mul_scalar(MlScalar.int(8)))
-        val out = r.pair4(Ml.embedding_bag_with(w, idx(r, 64, 8192), off, MlEmbeddingBagOpOptions(false, 2, false, null, false)))
+        val out = r.pair4(Ml.embedding_bag_with(w, random_index(r, 64, 8192), off, MlEmbeddingBagOpOptions(false, 2, false, null, false)))
         return r.grads(out, [w])
     }))
     cs.push(Case("gather backward", func(r: Run) -> [Tensor] {
@@ -177,7 +177,7 @@ func cases() -> [Case] {
     }))
     cs.push(Case("cross_entropy backward", func(r: Run) -> [Tensor] {
         val x = leaf(r, [4096, 10])
-        return r.grads(r.t(Ml.cross_entropy_loss(x, idx(r, 10, 4096))), [x])
+        return r.grads(r.t(Ml.cross_entropy_loss(x, random_index(r, 10, 4096))), [x])
     }))
     cs.push(Case("nll_loss2d", func(r: Run) -> [Tensor] {
         val x = r.t(Ml.randn_with([8, 10, 32, 32], f32()))
