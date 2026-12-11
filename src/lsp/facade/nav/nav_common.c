@@ -530,15 +530,18 @@ static bool name_byte(char c) {
            (c >= '0' && c <= '9') || c == '_';
 }
 
-Iron_Span ilsp_nav_decl_name_span(const Iron_Node *decl, const char *text,
-                                  size_t text_len) {
+static Iron_Span decl_name_span(const Iron_Node *decl, const char *text, size_t text_len,
+                                const IronLsp_LineIndex *lines) {
     Iron_Span sp = decl ? decl->span : (Iron_Span){0};
     const char *name = decl ? decl_own_name(decl) : NULL;
     if (!name || !*name || !text || sp.line == 0 || sp.col == 0) return sp;
-    /* Byte offset of the span's start: walk to its line. */
     size_t off = 0;
-    for (uint32_t l = 1; l < sp.line && off < text_len; off++) {
-        if (text[off] == '\n') l++;
+    if (lines) {
+        off = ilsp_byte_of_line(lines, sp.line - 1);
+    } else {
+        for (uint32_t l = 1; l < sp.line && off < text_len; off++) {
+            if (text[off] == '\n') l++;
+        }
     }
     off += sp.col - 1;
     size_t n = strlen(name);
@@ -556,6 +559,14 @@ Iron_Span ilsp_nav_decl_name_span(const Iron_Node *decl, const char *text,
         return r;
     }
     return sp;
+}
+
+Iron_Span ilsp_nav_decl_name_span(const Iron_Node *decl, const char *text, size_t text_len) {
+    return decl_name_span(decl, text, text_len, NULL);
+}
+
+Iron_Span ilsp_nav_entry_decl_name_span(const IronLsp_IndexEntry *entry, const Iron_Node *decl) {
+    return decl_name_span(decl, entry->source_bytes, entry->source_len, &entry->line_idx);
 }
 
 /* ── Names in a document and what they name ──────────────────────── */

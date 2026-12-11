@@ -127,6 +127,8 @@ struct Iron_Symbol *ilsp_nav_symbol_of_decl(const Iron_Program *program,
 Iron_Span ilsp_nav_decl_name_span(const Iron_Node *decl, const char *text,
                                   size_t text_len);
 
+Iron_Span ilsp_nav_entry_decl_name_span(const IronLsp_IndexEntry *entry, const Iron_Node *decl);
+
 /* ── Names in a document and what they name ──────────────────────── */
 
 /* One written name in the document: a use (`total`, the `x` of `p.x`,

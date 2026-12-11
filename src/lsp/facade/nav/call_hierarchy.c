@@ -43,7 +43,7 @@ static yyjson_mut_val *call_item(CallQuery *q, Iron_Node *decl) {
     yyjson_mut_obj_add_strcpy(d, item, "uri", ilsp_editor_uri(q->server, uri, q->arena));
     IronLsp_PositionEncoding enc = q->server->position_encoding;
     ilsp_nav_attach_range(d, item, "range", ilsp_nav_entry_span_to_range(owner, decl->span, enc));
-    Iron_Span selection = ilsp_nav_decl_name_span(decl, owner->source_bytes, owner->source_len);
+    Iron_Span selection = ilsp_nav_entry_decl_name_span(owner, decl);
     ilsp_nav_attach_range(d, item, "selectionRange", ilsp_nav_entry_span_to_range(owner, selection, enc));
     yyjson_mut_val *data = yyjson_mut_obj_add_obj(d, item, "data");
     yyjson_mut_obj_add_uint(d, data, "line", decl->span.line);
