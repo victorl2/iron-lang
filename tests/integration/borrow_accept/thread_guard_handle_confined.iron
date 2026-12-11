@@ -60,10 +60,13 @@ func readers(l: RWLock[shared Cell]) -> Int {
 }
 
 func writer(l: RWLock[shared Cell]) {
-    val g = l.write()
-    val x: shared Cell = g.get()
-    x.v += 1
-    g.get().bump()
+    if true {
+        val g = l.write()
+        val x: shared Cell = g.get()
+        x.v += 1
+        g.get().bump()
+    }
+    -- Taken again only once `g` is gone: a write lock is not reentrant.
     l.write().get().v += 1
 }
 

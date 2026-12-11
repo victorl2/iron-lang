@@ -1,0 +1,17 @@
+-- @expect-panic: RWLock read lock already held by this thread
+-- A thread holding an RWLock for writing takes it for reading through a
+-- helper (#1373): a POSIX rwlock fails with EDEADLK (ignored before), an
+-- SRW lock deadlocks.
+val table = RWLock(5)
+
+func peek() -> Int {
+    return table.read().get()
+}
+
+func main() {
+    var g = table.write()
+    g.set(1)
+    println("held {g.get()}")
+    println("{peek()}")
+    println("not reached")
+}

@@ -5801,6 +5801,12 @@ enters the selected body, on every evaluation. A `return` computes its
 value before releasing temporaries. Storing or returning the guard itself
 transfers ownership to the destination.
 
+A lock is not reentrant. A thread that takes a `Mutex`, or an `RWLock` it
+holds for writing, again while it still holds it (through a function it
+calls, or under another name) would wait for itself; the program panics
+instead, with `Mutex lock already held by this thread` (or
+`RWLock read lock ...`, `RWLock write lock ...`).
+
 ```iron
 func main() {
     val ch = Channel[Int](4)

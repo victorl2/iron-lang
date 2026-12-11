@@ -1,0 +1,19 @@
+-- @expect-panic: RWLock write lock already held by this thread
+-- A thread holding an RWLock for writing takes it for writing again
+-- through a helper (#1373). pthread_rwlock_wrlock returned EDEADLK, which
+-- was ignored: the program went on as if it held two write locks and
+-- unlocked twice. On Windows the SRW lock deadlocked.
+val table = RWLock(0)
+
+func touch() {
+    var g = table.write()
+    g.set(g.get() + 1)
+}
+
+func main() {
+    var g = table.write()
+    g.set(1)
+    println("held {g.get()}")
+    touch()
+    println("not reached")
+}
