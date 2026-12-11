@@ -105,7 +105,7 @@ static bool word_at(const IronLsp_Document *doc, size_t off, const char *name) {
 static size_t find_word_on_line(const IronLsp_Document *doc, size_t off, const char *name) {
     if (off == SIZE_MAX || !name || !*name) return SIZE_MAX;
     for (size_t i = off; i < doc->text_len && doc->text[i] != '\n'; i++) {
-        if (word_at(doc, i, name)) return i;
+        if (doc->text[i] == name[0] && word_at(doc, i, name)) return i;
     }
     return SIZE_MAX;
 }
@@ -348,6 +348,27 @@ static int cmp_tok(const void *a, const void *b) {
     return 0;
 }
 
+/* Most AST nodes visit their tokens in source order. Repair local inversions
+ * in one pass, falling back when synthesized declarations are far out of order. */
+static void sort_tokens(SemTok *tokens, size_t n) {
+    size_t shifts = 0;
+    for (size_t i = 1; i < n; i++) {
+        if (tokens[i - 1].off <= tokens[i].off) continue;
+        SemTok token = tokens[i];
+        size_t j = i;
+        do {
+            tokens[j] = tokens[j - 1];
+            j--;
+        } while (j && tokens[j - 1].off > token.off);
+        tokens[j] = token;
+        shifts += i - j;
+        if (shifts > n) {
+            qsort(tokens, n, sizeof(*tokens), cmp_tok);
+            return;
+        }
+    }
+}
+
 /* Position of a byte offset in the client's encoding. */
 static void lsp_pos(const IronLsp_Document *doc, size_t off, IronLsp_PositionEncoding enc,
                     uint32_t *line, uint32_t *character) {
@@ -386,7 +407,7 @@ uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *
                 iron_ast_walk(d, &v);
         }
         size_t n = (size_t)arrlen(c.toks);
-        if (n > 0) qsort(c.toks, n, sizeof(SemTok), cmp_tok);
+        sort_tokens(c.toks, n);
 
         data = (uint32_t *)iron_arena_alloc(arena, sizeof(uint32_t) * 5 * (n ? n : 1),
                                             _Alignof(uint32_t));
@@ -666,9 +687,7 @@ static _Atomic bool *cancel_flag_for(IronLsp_Server *s, yyjson_val *id_v) {
 }
 
 static yyjson_mut_val *token_array(yyjson_mut_doc *reply, const uint32_t *data, size_t n) {
-    yyjson_mut_val *array = yyjson_mut_arr(reply);
-    for (size_t i = 0; i < n; i++) yyjson_mut_arr_add_uint(reply, array, data[i]);
-    return array;
+    return yyjson_mut_arr_with_uint32(reply, data, n);
 }
 
 static yyjson_mut_val *token_range(yyjson_mut_doc *reply, const uint32_t *data, size_t n,
