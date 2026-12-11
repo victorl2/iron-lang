@@ -1,0 +1,18 @@
+-- @expect-panic: Mutex lock already held by this thread
+-- A function called while the thread holds a guard takes the same lock
+-- (#1373). The checker cannot see both ends; the runtime used to wait for
+-- itself forever.
+val counter = Mutex(0)
+
+func bump() {
+    var g = counter.lock()
+    g.set(g.get() + 1)
+}
+
+func main() {
+    var g = counter.lock()
+    g.set(1)
+    println("held {g.get()}")
+    bump()
+    println("not reached")
+}

@@ -181,6 +181,11 @@ IRON_NORETURN void iron_abort(void);
 char  *iron_cstr_format(const char *fmt, ...);
 /* Box.unwrap() on a null box. */
 IRON_NORETURN void iron_panic_null_box(void);
+/* A Mutex, or an RWLock held for writing, taken again by the thread that
+ * holds it (it would wait for itself); `kind` names the lock. */
+IRON_NORETURN void iron_panic_lock_reentry(const char *kind);
+/* A system lock call that failed (`code` is its error number). */
+IRON_NORETURN void iron_panic_lock_failed(const char *kind, const char *what, int code);
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_null_box(void) {
     if (iron_debug_panic_stop(0, 0, "unwrap() on null Box")) IRON_DEBUG_BREAK();
@@ -1749,9 +1754,10 @@ typedef struct {
     void           *value;
     size_t          value_size;
     iron_atomic_u64 refs;       /* the owner's and each spawned task's */
-    /* The OS id of the thread holding the lock, 0 when free: written by its
-     * holder while it holds it, read by debuggers (src/debug). */
-    volatile uint64_t holder;
+    /* The OS id of the thread holding the lock, 0 when free: stored by its
+     * holder while it holds it, read by Iron_mutex_lock to turn a lock the
+     * thread already holds into a panic, and by debuggers (src/debug). */
+    iron_atomic_u64 holder;
 } Iron_Mutex;
 
 /* Mutex API */

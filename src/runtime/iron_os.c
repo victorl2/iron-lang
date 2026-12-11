@@ -253,16 +253,54 @@ void iron_once(iron_once_t *once, void (*fn)(void)) {
     IRON_HB_AFTER(&once->state);
 }
 
+/* ── A lock taken again by the thread that holds it ────────────────────────
+ * A Mutex, or an RWLock held for writing, taken again by the same thread
+ * would wait for itself forever (a POSIX rwlock fails with EDEADLK). A
+ * Mutex (Iron_mutex_lock) and a Windows rwlock record the holder's OS
+ * thread id while it holds the lock; only the holder stores its own id, so
+ * a relaxed read by any thread finds its own id there exactly when it
+ * holds the lock. */
+void iron_panic_lock_reentry(const char *kind) {
+    fflush(stdout);
+    fprintf(stderr, "iron: panic: %s lock already held by this thread\n", kind);
+    fflush(stderr);
+    abort();
+}
+
+void iron_panic_lock_failed(const char *kind, const char *what, int code) {
+    fflush(stdout);
+    fprintf(stderr, "iron: panic: %s %s failed: %s (%d)\n", kind, what, strerror(code), code);
+    fflush(stderr);
+    abort();
+}
+
 #ifdef _WIN32
 
 _Static_assert(sizeof(CRITICAL_SECTION) <= sizeof(((iron_mutex_t *)0)->opaque), "iron_mutex_t storage");
 _Static_assert(sizeof(CONDITION_VARIABLE) <= sizeof(((iron_cond_t *)0)->opaque), "iron_cond_t storage");
-_Static_assert(sizeof(SRWLOCK) <= sizeof(((iron_rwlock_t *)0)->opaque), "iron_rwlock_t storage");
+_Static_assert(sizeof(SRWLOCK) + sizeof(uint64_t) <= sizeof(((iron_rwlock_t *)0)->opaque), "iron_rwlock_t storage");
 _Static_assert(sizeof(HANDLE) <= sizeof(uintptr_t), "iron_thread_t storage");
 
 #define MUTEX(m)  ((CRITICAL_SECTION *)(m)->opaque)
 #define COND(c)   ((CONDITION_VARIABLE *)(c)->opaque)
 #define RWLOCK(l) ((SRWLOCK *)(l)->opaque)
+
+/* An SRW lock taken again by the thread holding it for writing deadlocks
+ * without a word, so the writer's id is kept in the last 8 bytes of the
+ * rwlock storage, past the SRWLOCK, and checked before each acquire. */
+#define RWLOCK_WRITER(l) ((_Atomic uint64_t *)((l)->opaque + sizeof((l)->opaque) - sizeof(uint64_t)))
+
+static void rwlock_reentry(const char *how) {
+    char kind[64];
+    snprintf(kind, sizeof(kind), "RWLock %s", how);
+    iron_panic_lock_reentry(kind);
+}
+static uint64_t rwlock_check_writer(iron_rwlock_t *l, const char *how) {
+    uint64_t self = iron_thread_os_id();
+    if (atomic_load_explicit(RWLOCK_WRITER(l), memory_order_relaxed) == self)
+        rwlock_reentry(how);
+    return self;
+}
 
 typedef struct { void *(*fn)(void *); void *arg; } iron_thread_start;
 static DWORD WINAPI iron_thread_proc(void *p) {
@@ -320,11 +358,24 @@ void iron_cond_wait(iron_cond_t *c, iron_mutex_t *m) { SleepConditionVariableCS(
 void iron_cond_signal(iron_cond_t *c)    { WakeConditionVariable(COND(c)); }
 void iron_cond_broadcast(iron_cond_t *c) { WakeAllConditionVariable(COND(c)); }
 void iron_cond_destroy(iron_cond_t *c)   { (void)c; }
-void iron_rwlock_init(iron_rwlock_t *l)     { InitializeSRWLock(RWLOCK(l)); }
-void iron_rwlock_rdlock(iron_rwlock_t *l)   { AcquireSRWLockShared(RWLOCK(l)); }
-void iron_rwlock_wrlock(iron_rwlock_t *l)   { AcquireSRWLockExclusive(RWLOCK(l)); }
+void iron_rwlock_init(iron_rwlock_t *l) {
+    atomic_init(RWLOCK_WRITER(l), 0);
+    InitializeSRWLock(RWLOCK(l));
+}
+void iron_rwlock_rdlock(iron_rwlock_t *l) {
+    rwlock_check_writer(l, "read");
+    AcquireSRWLockShared(RWLOCK(l));
+}
+void iron_rwlock_wrlock(iron_rwlock_t *l) {
+    uint64_t self = rwlock_check_writer(l, "write");
+    AcquireSRWLockExclusive(RWLOCK(l));
+    atomic_store_explicit(RWLOCK_WRITER(l), self, memory_order_relaxed);
+}
 void iron_rwlock_rdunlock(iron_rwlock_t *l) { ReleaseSRWLockShared(RWLOCK(l)); }
-void iron_rwlock_wrunlock(iron_rwlock_t *l) { ReleaseSRWLockExclusive(RWLOCK(l)); }
+void iron_rwlock_wrunlock(iron_rwlock_t *l) {
+    atomic_store_explicit(RWLOCK_WRITER(l), 0, memory_order_relaxed);
+    ReleaseSRWLockExclusive(RWLOCK(l));
+}
 void iron_rwlock_destroy(iron_rwlock_t *l)  { (void)l; }
 
 int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) {
@@ -352,16 +403,22 @@ int pthread_setname_np(pthread_t thread, const char *name);
 #include <unistd.h>
 #endif
 
+/* Asked on every Mutex lock (the holder check), so each thread asks the
+ * system once: on Linux it is a system call. A thread's id does not change
+ * while it runs, and the runtime does not fork. */
 uint64_t iron_thread_os_id(void) {
+    static _Thread_local uint64_t cached;
+    if (cached) return cached;
 #if defined(__APPLE__)
     uint64_t id = 0;
     pthread_threadid_np(NULL, &id);
-    return id;
+    cached = id;
 #elif defined(__linux__)
-    return (uint64_t)syscall(SYS_gettid);
+    cached = (uint64_t)syscall(SYS_gettid);
 #else
-    return (uint64_t)(uintptr_t)pthread_self();
+    cached = (uint64_t)(uintptr_t)pthread_self();
 #endif
+    return cached;
 }
 
 void iron_thread_set_name(const char *name) {
@@ -454,11 +511,28 @@ void iron_cond_wait(iron_cond_t *c, iron_mutex_t *m) { pthread_cond_wait(COND(c)
 void iron_cond_signal(iron_cond_t *c)    { pthread_cond_signal(COND(c)); }
 void iron_cond_broadcast(iron_cond_t *c) { pthread_cond_broadcast(COND(c)); }
 void iron_cond_destroy(iron_cond_t *c)   { pthread_cond_destroy(COND(c)); }
-void iron_rwlock_init(iron_rwlock_t *l)     { pthread_rwlock_init(RWLOCK(l), NULL); }
-void iron_rwlock_rdlock(iron_rwlock_t *l)   { pthread_rwlock_rdlock(RWLOCK(l)); }
-void iron_rwlock_wrlock(iron_rwlock_t *l)   { pthread_rwlock_wrlock(RWLOCK(l)); }
-void iron_rwlock_rdunlock(iron_rwlock_t *l) { pthread_rwlock_unlock(RWLOCK(l)); }
-void iron_rwlock_wrunlock(iron_rwlock_t *l) { pthread_rwlock_unlock(RWLOCK(l)); }
+/* glibc and macOS report a lock the thread already holds for writing with
+ * EDEADLK, for a read as for a write; it used to be ignored, and the
+ * program went on as if it held the lock and later unlocked it twice. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline, cold))
+#endif
+static void rwlock_fail(int rc, const char *how) {
+    if (rc == EDEADLK) {
+        char kind[64];
+        snprintf(kind, sizeof(kind), "RWLock %s", how);
+        iron_panic_lock_reentry(kind);
+    }
+    iron_panic_lock_failed("RWLock", how, rc);
+}
+static inline void rwlock_check(int rc, const char *how) {
+    if (rc != 0) rwlock_fail(rc, how);
+}
+void iron_rwlock_init(iron_rwlock_t *l)     { rwlock_check(pthread_rwlock_init(RWLOCK(l), NULL), "create"); }
+void iron_rwlock_rdlock(iron_rwlock_t *l)   { rwlock_check(pthread_rwlock_rdlock(RWLOCK(l)), "read"); }
+void iron_rwlock_wrlock(iron_rwlock_t *l)   { rwlock_check(pthread_rwlock_wrlock(RWLOCK(l)), "write"); }
+void iron_rwlock_rdunlock(iron_rwlock_t *l) { rwlock_check(pthread_rwlock_unlock(RWLOCK(l)), "read unlock"); }
+void iron_rwlock_wrunlock(iron_rwlock_t *l) { rwlock_check(pthread_rwlock_unlock(RWLOCK(l)), "write unlock"); }
 void iron_rwlock_destroy(iron_rwlock_t *l)  { pthread_rwlock_destroy(RWLOCK(l)); }
 
 /* Bounded wait on CLOCK_REALTIME (may jump during an NTP slew; accepted). */
