@@ -20,8 +20,9 @@ runs:
       working-directory: editors/vscode
       env:
         SERVER: ${{ inputs.server }}
-        PLATFORM: ${{ inputs.platform }}
+        IRON_VSIX_PLATFORM: ${{ inputs.platform }}
       run: |
+        set -eu
         npm ci
         export IRONLS_PATH="$GITHUB_WORKSPACE/$SERVER"
         npm run package
@@ -31,4 +32,4 @@ runs:
         with zipfile.ZipFile("iron-lsp.vsix") as package:
             assert package.read("extension/server/bin/" + server.name) == server.read_bytes()
         PY
-        mv iron-lsp.vsix "$GITHUB_WORKSPACE/iron-lsp-$PLATFORM.vsix"
+        mv iron-lsp.vsix "$GITHUB_WORKSPACE/iron-lsp-$IRON_VSIX_PLATFORM.vsix"

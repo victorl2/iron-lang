@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import urllib.request
 
@@ -76,18 +77,23 @@ def main():
     if channel == "dev" and gh("api", f"repos/{repo}/git/ref/heads/main", "--jq", ".object.sha") != commit:
         raise SystemExit("main moved during the build")
 
-    try:
-        gh("api", f"repos/{repo}/releases/tags/{channel}")
-    except subprocess.CalledProcessError as err:
-        if "HTTP 404" not in err.output:
+    def lookup(path):
+        try:
+            return json.loads(gh("api", f"repos/{repo}/{path}"))
+        except subprocess.CalledProcessError as err:
+            if "HTTP 404" in err.output:
+                return None
             raise
-    else:
+
+    if lookup(f"releases/tags/{channel}"):
         raise SystemExit("Existing published release retained: atomic replacement is unavailable")
-    # Creating a fresh draft fails on a conflicting published release.
-    # Never edit or delete a previously published build during staging.
+    ref = lookup(f"git/ref/tags/{channel}")
+    if ref and ref["object"]["sha"] != commit:
+        raise SystemExit(f"{channel} points at a different commit")
+    target = [] if ref else ["-f", f"target_commitish={commit}"]
     release = json.loads(gh("api", f"repos/{repo}/releases", "-f", f"tag_name={channel}",
-                            "-f", f"target_commitish={commit}", "-f", f"name=Iron {version}",
-                            "-f", f"body=Version {version}\n\nCommit {commit}\n\nBuilt {date}",
+                            *target, "-f", f"name=Iron {version}",
+                            "-f", f"body=Version {version}\\n\\nCommit {commit}\\n\\nBuilt {date}",
                             "-F", "draft=true", "-F", "prerelease=true", "-f", "make_latest=false"))
     endpoint = f"repos/{repo}/releases/{release['id']}"
     try:
@@ -105,6 +111,8 @@ def main():
             if (asset["name"], asset["size"], asset["digest"]) != (
                     path.name, path.stat().st_size, "sha256:" + digest(path)):
                 raise ValueError(f"upload verification failed: {path.name}")
+        if channel == "dev" and lookup("git/ref/heads/main")["object"]["sha"] != commit:
+            raise RuntimeError("main moved during staging")
         gh("api", endpoint, "-X", "PATCH", "-F", "draft=false", "-F", "prerelease=true",
            "-f", "make_latest=false")
     except BaseException:
@@ -115,4 +123,8 @@ def main():
 
 
 if __name__ == "__main__":
+    def cancel(signum, frame):
+        raise InterruptedError("Publication cancelled")
+
+    signal.signal(signal.SIGTERM, cancel)
     main()
