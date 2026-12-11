@@ -1,0 +1,22 @@
+-- Of the interface types only `Hashable` is a Map or Set key (#1214): a
+-- Shape value converts to no `Hashable`, even when every implementor of
+-- Shape declares `impl Hashable` (a whole-program property).
+interface Shape {
+    pure func area() -> Int
+}
+object Sq impl Shape, Hashable {
+    val s: Int
+    pure func area() -> Int { return self.s * self.s }
+    pure func hash() -> Int { return self.s }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Sq {
+            return self.s == other.s
+        }
+        return false
+    }
+}
+func main() {
+    var m = Map[Shape, Int]()
+    m.put(Sq(2), 4)
+    println("{m.len()}")
+}

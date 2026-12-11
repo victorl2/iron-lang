@@ -1,0 +1,1 @@
+type 'shared Hashable' does not satisfy constraint 'Hashable': a `shared` type is not a key type

@@ -2766,6 +2766,12 @@ static const char *hash_method_prefix(EmitCtx *ctx, const char *type_name) {
     return buf;
 }
 
+/* The interface `Hashable`, the one interface type that is a key type. */
+static bool hash_key_is_hashable_iface(const Iron_Type *k) {
+    return k && k->kind == IRON_TYPE_INTERFACE && k->interface.decl &&
+           k->interface.decl->name && strcmp(k->interface.decl->name, "Hashable") == 0;
+}
+
 /* The hash expression for a key of type k held at `*k`. NULL when the type
  * cannot be a key (the type checker enforces Hashable, so this is only
  * reached for the kinds it admits). */
@@ -2792,6 +2798,12 @@ static const char *hash_key_expr(EmitCtx *ctx, const Iron_Type *k, Iron_StrBuf *
             iron_strbuf_free(&sb);
             return r;
         }
+        case IRON_TYPE_INTERFACE:
+            /* A `Hashable` key (#1214): through the hash() dispatcher,
+             * declared with the dispatchers in the prototypes. */
+            if (hash_key_is_hashable_iface(k))
+                return "iron_hash_u64((uint64_t)Iron_hashable_hash(*k))";
+            return NULL;
         default: return NULL;
     }
 }
@@ -2800,6 +2812,12 @@ static const char *hash_key_expr(EmitCtx *ctx, const Iron_Type *k, Iron_StrBuf *
  * `equals(other: Hashable)`, which takes the interface box. */
 static const char *hash_key_eq_expr(EmitCtx *ctx, const Iron_Type *k, Iron_StrBuf *protos) {
     if (k->kind == IRON_TYPE_STRING) return "iron_string_equals(a, b)";
+    /* A `Hashable` key (#1214): keys of two concrete types are never
+     * equal, and an implementor's equals sees only its own type. */
+    if (hash_key_is_hashable_iface(k))
+        return "((a->tag & ~IRON_IFACE_REF) == (b->tag & ~IRON_IFACE_REF) && "
+               "Iron_hashable_equals(*a, *b))";
+    if (k->kind == IRON_TYPE_INTERFACE) return NULL;
     if (k->kind != IRON_TYPE_OBJECT) return "(*a == *b)";
     if (!k->object.decl || !k->object.decl->name) return NULL;
     const char *tc = emit_type_to_c(k, ctx);
@@ -2995,9 +3013,10 @@ static void emit_hash_glue(EmitCtx *ctx, const Iron_Type *t, const char *name, b
                         name, is_map ? "Map[K, V] hash table" : "Set[T] hash table",
                         iron_strbuf_get(&protos));
     iron_strbuf_free(&protos);
-    if (K->kind == IRON_TYPE_OBJECT) {
+    if (K->kind == IRON_TYPE_OBJECT || K->kind == IRON_TYPE_INTERFACE) {
         /* An object key is compared through its equals(other: Hashable),
-         * which takes the Iron_Hashable union by value: a table emitted
+         * which takes the Iron_Hashable union by value, and a `Hashable`
+         * key through the dispatchers (#1214): a table emitted
          * with the struct of an object that holds it (a generic
          * `Counter[Pt]` with a Map[K, Int] field) came before that union
          * was complete. Declare the helpers here, define them with the

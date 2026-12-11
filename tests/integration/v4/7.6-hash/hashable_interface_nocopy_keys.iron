@@ -1,0 +1,29 @@
+-- section: 7.6-hash
+-- @req: STDLIB-03, STDLIB-04 (#1214)
+-- A nocopy implementor as a key of interface type `Hashable`: the tables
+-- own the keys and find and remove them through the dispatchers. (Copying
+-- a key out, by iteration or keys(), is #1341.)
+nocopy object Tok impl Hashable {
+    val id: Int
+    pure func hash() -> Int {
+        return self.id
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Tok {
+            return self.id == other.id
+        }
+        return false
+    }
+}
+
+func main() {
+    var s = Set[Hashable]()
+    s.add(Tok(1))
+    s.add(Tok(2))
+    s.add(Tok(1))
+    println("{s.len()} {s.has(Tok(1))} {s.remove(Tok(2))} {s.len()}")
+    var m = Map[Hashable, Int]()
+    m.put(Tok(7), 70)
+    m.put(Tok(7), 71)
+    println("{m.len()} {m.get(Tok(7))} {m.remove(Tok(7))} {m.len()}")
+}
