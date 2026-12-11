@@ -1,0 +1,12 @@
+-- A static call to a method the object does not declare is E0220 with a
+-- suggestion, also on an object without fields and when the value is
+-- unused; it used to be typed Void (#1374).
+object Tools {
+    static func twice(n: Int) -> Int {
+        return n * 2
+    }
+}
+func main() {
+    Tools.twise(4)
+    println("{Tools.twice(2)}")
+}

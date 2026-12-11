@@ -9635,14 +9635,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                            obj_id->resolved_type->object.decl &&
                            obj_id->resolved_type->object.decl->name &&
                            obj_id->resolved_type->object.decl->generic_param_count == 0 &&
-                           obj_id->resolved_type->object.decl->field_count > 0 &&
                            (!result || result->kind == IRON_TYPE_VOID)) {
-                    /* `Q.nothing(1)` on a user object: a static call to a
+                    /* `Q.nothing(1)` on an object: a static call to a
                      * method the type does not declare was typed Void and
-                     * failed later ("'Void' cannot be interpolated"). Only
-                     * objects with fields: the stdlib namespaces (Math,
-                     * Time, ...) are fieldless and some of their calls are
-                     * dispatched by name. */
+                     * failed later ("'Void' cannot be interpolated"), or
+                     * passed when the value was unused (#1374). */
                     const char *tn = obj_id->resolved_type->object.decl->name;
                     char msg[256];
                     snprintf(msg, sizeof(msg), "no method '%s' on type '%s'", mc->method, tn);
