@@ -64,6 +64,13 @@ typedef struct IronLsp_Document {
     uint32_t           generation;   /* changes when the URI is reopened */
     int32_t            version;      /* last applied textDocument version. */
 
+    /* Last full semantic-token stream, retained across edits for delta
+     * requests. Owned by the dispatcher and freed at didClose. */
+    uint32_t          *token_data;
+    size_t             token_count;
+    uint32_t           token_serial;
+    bool               tokens_current;
+
     char              *text;         /* malloc'd + realloc'd UTF-8 buffer. */
     size_t             text_len;     /* live byte count (not including cap slack). */
     size_t             text_cap;     /* allocated capacity. */

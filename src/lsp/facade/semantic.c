@@ -70,7 +70,9 @@ void ilsp_semantic_tokens_legend(yyjson_mut_doc *d, yyjson_mut_val *provider) {
     yyjson_mut_obj_add_val(d, legend, "tokenTypes", types);
     yyjson_mut_obj_add_val(d, legend, "tokenModifiers", mods);
     yyjson_mut_obj_add_val(d, provider, "legend", legend);
-    yyjson_mut_obj_add_bool(d, provider, "full", true);
+    yyjson_mut_val *full = yyjson_mut_obj_add_obj(d, provider, "full");
+    yyjson_mut_obj_add_bool(d, full, "delta", true);
+    yyjson_mut_obj_add_bool(d, provider, "range", true);
 }
 
 /* ── Source positions ─────────────────────────────────────────────── */
@@ -648,40 +650,106 @@ static _Atomic bool *cancel_flag_for(IronLsp_Server *s, yyjson_val *id_v) {
     return flag;
 }
 
-void ilsp_handle_text_document_semantic_tokens_full(IronLsp_Server    *s,
-                                                    struct yyjson_doc *doc,
-                                                    Iron_Arena        *arena) {
-    (void)arena;
-    if (!s || !doc) return;
-    yyjson_val *root   = yyjson_doc_get_root(doc);
-    yyjson_val *id_v   = yyjson_obj_get(root, "id");
-    yyjson_val *params = yyjson_obj_get(root, "params");
-    if (!params) return;
+static yyjson_mut_val *token_array(yyjson_mut_doc *reply, const uint32_t *data, size_t n) {
+    yyjson_mut_val *array = yyjson_mut_arr(reply);
+    for (size_t i = 0; i < n; i++) yyjson_mut_arr_add_uint(reply, array, data[i]);
+    return array;
+}
 
-    Iron_Arena      body_arena = iron_arena_create(16 * 1024);
-    yyjson_alc      alc        = ilsp_json_alc(&body_arena);
-    yyjson_mut_doc *rd         = yyjson_mut_doc_new(&alc);
-    if (!rd) { iron_arena_free(&body_arena); return; }
-
-    IronLsp_Document *d = ilsp_open_document(s, ilsp_nav_parse_uri(params));
-    Iron_Arena work_arena = iron_arena_create(16 * 1024);
-    size_t n = 0;
-    uint32_t *data = NULL;
-    if (d) {
-        _Atomic bool *cancel = cancel_flag_for(s, id_v);
-        data = ilsp_facade_semantic_tokens(s, d, cancel, &work_arena, &n);
-        if (cancel && atomic_load(cancel)) goto out;
+static yyjson_mut_val *token_range(yyjson_mut_doc *reply, const uint32_t *data, size_t n,
+                                   yyjson_val *range) {
+    yyjson_mut_val *out = yyjson_mut_arr(reply);
+    yyjson_val *start = yyjson_obj_get(range, "start");
+    yyjson_val *end = yyjson_obj_get(range, "end");
+    uint32_t first = yyjson_get_uint(yyjson_obj_get(start, "line"));
+    uint32_t last = yyjson_get_uint(yyjson_obj_get(end, "line"));
+    uint32_t left = yyjson_get_uint(yyjson_obj_get(start, "character"));
+    uint32_t right = yyjson_get_uint(yyjson_obj_get(end, "character"));
+    uint32_t line = 0, column = 0, prev_line = 0, prev_column = 0;
+    for (size_t i = 0; i + 4 < n; i += 5) {
+        line += data[i];
+        column = (data[i] ? 0 : column) + data[i + 1];
+        if (line < first) continue;
+        if (line > last) break;
+        uint32_t begin = line == first && column < left ? left : column;
+        uint32_t stop = column + data[i + 2];
+        if (line == last && stop > right) stop = right;
+        if (stop <= begin) continue;
+        yyjson_mut_arr_add_uint(reply, out, line - prev_line);
+        yyjson_mut_arr_add_uint(reply, out, line == prev_line ? begin - prev_column : begin);
+        yyjson_mut_arr_add_uint(reply, out, stop - begin);
+        yyjson_mut_arr_add_uint(reply, out, data[i + 3]);
+        yyjson_mut_arr_add_uint(reply, out, data[i + 4]);
+        prev_line = line;
+        prev_column = begin;
     }
-    yyjson_mut_val *result = yyjson_mut_obj(rd);
-    yyjson_mut_val *arr = yyjson_mut_arr(rd);
-    for (size_t i = 0; data && i < n; i++) yyjson_mut_arr_add_uint(rd, arr, data[i]);
-    yyjson_mut_obj_add_val(rd, result, "data", arr);
-    respond(s, &body_arena, id_v, rd, result);
+    return out;
+}
 
-out:
-    yyjson_mut_doc_free(rd);
-    iron_arena_free(&work_arena);
-    iron_arena_free(&body_arena);
+static yyjson_mut_val *token_edits(yyjson_mut_doc *reply, const IronLsp_Document *doc,
+                                   const uint32_t *data, size_t n) {
+    yyjson_mut_val *edits = yyjson_mut_arr(reply);
+    if (doc->tokens_current) return edits;
+    size_t start = 0, old_end = doc->token_count, end = n;
+    while (start < old_end && start < end && doc->token_data[start] == data[start]) start++;
+    while (old_end > start && end > start && doc->token_data[old_end - 1] == data[end - 1]) {
+        old_end--;
+        end--;
+    }
+    if (old_end != start || end != start) {
+        yyjson_mut_val *edit = yyjson_mut_obj(reply);
+        yyjson_mut_obj_add_uint(reply, edit, "start", start);
+        yyjson_mut_obj_add_uint(reply, edit, "deleteCount", old_end - start);
+        if (end > start)
+            yyjson_mut_obj_add_val(reply, edit, "data", token_array(reply, data + start, end - start));
+        yyjson_mut_arr_append(edits, edit);
+    }
+    return edits;
+}
+
+void ilsp_handle_text_document_semantic_tokens_full(IronLsp_Server *s, yyjson_doc *request,
+                                                    Iron_Arena *arena) {
+    yyjson_val *root = yyjson_doc_get_root(request);
+    yyjson_val *params = yyjson_obj_get(root, "params");
+    yyjson_val *id = yyjson_obj_get(root, "id");
+    const char *method = yyjson_get_str(yyjson_obj_get(root, "method"));
+    IronLsp_Document *doc = ilsp_open_document(s, ilsp_nav_parse_uri(params));
+    bool range = strcmp(method, "textDocument/semanticTokens/range") == 0;
+    bool delta = strcmp(method, "textDocument/semanticTokens/full/delta") == 0;
+    _Atomic bool *cancel = cancel_flag_for(s, id);
+    size_t n = doc ? doc->token_count : 0;
+    const uint32_t *data = doc ? doc->token_data : NULL;
+    if (doc && !doc->tokens_current) data = ilsp_facade_semantic_tokens(s, doc, cancel, arena, &n);
+    if (cancel && atomic_load(cancel)) return;
+    yyjson_alc alc = ilsp_json_alc(arena);
+    yyjson_mut_doc *reply = yyjson_mut_doc_new(&alc);
+    if (!reply) return;
+    yyjson_mut_val *result = yyjson_mut_obj(reply);
+    if (range) {
+        yyjson_mut_obj_add_val(reply, result, "data", token_range(reply, data, n, yyjson_obj_get(params, "range")));
+    } else {
+        const char *previous = yyjson_get_str(yyjson_obj_get(params, "previousResultId"));
+        char key[32];
+        snprintf(key, sizeof(key), "%u-%u", doc ? doc->generation : 0, doc ? doc->token_serial : 0);
+        if (delta && doc && doc->token_data && previous && strcmp(key, previous) == 0)
+            yyjson_mut_obj_add_val(reply, result, "edits", token_edits(reply, doc, data, n));
+        else
+            yyjson_mut_obj_add_val(reply, result, "data", token_array(reply, data, n));
+        if (doc && !doc->tokens_current) {
+            /* Retain one baseline per document, capped at four MiB. */
+            uint32_t *copy = n <= 1024 * 1024 ? malloc((n ? n : 1) * sizeof(*copy)) : NULL;
+            if (copy && n) memcpy(copy, data, n * sizeof(*copy));
+            free(doc->token_data);
+            doc->token_data = copy;
+            doc->token_count = copy ? n : 0;
+            doc->tokens_current = copy != NULL;
+            doc->token_serial++;
+            snprintf(key, sizeof(key), "%u-%u", doc->generation, doc->token_serial);
+        }
+        if (doc) yyjson_mut_obj_add_strcpy(reply, result, "resultId", key);
+    }
+    respond(s, arena, id, reply, result);
+    yyjson_mut_doc_free(reply);
 }
 
 void ilsp_handle_text_document_inlay_hint(IronLsp_Server    *s,

@@ -128,6 +128,7 @@ IronLsp_Document *ilsp_document_create(const char *uri,
 
 void ilsp_document_destroy(IronLsp_Document *doc) {
     if (!doc) return;
+    free(doc->token_data);
     free(doc->editor_uri);
     free(doc->uri);
     if (doc->text) free(doc->text);
@@ -210,6 +211,7 @@ bool ilsp_document_apply_full_replace(IronLsp_Document *doc,
     doc->text[new_len] = '\0';
     doc->text_len = new_len;
     doc->version  = new_version;
+    doc->tokens_current = false;
     ilsp_line_index_rebuild(&doc->line_idx, doc->text, doc->text_len);
     ilsp_sha256((const uint8_t *)doc->text, doc->text_len, doc->sha256);
     return true;
@@ -271,6 +273,7 @@ bool ilsp_document_apply_incremental(IronLsp_Document        *doc,
     doc->text[final_len] = '\0';
     doc->text_len = final_len;
     doc->version  = new_version;
+    doc->tokens_current = false;
 
     ilsp_line_index_rebuild(&doc->line_idx, doc->text, doc->text_len);
     ilsp_sha256((const uint8_t *)doc->text, doc->text_len, doc->sha256);

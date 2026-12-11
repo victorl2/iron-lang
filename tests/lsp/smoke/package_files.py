@@ -321,6 +321,34 @@ def main():
                               x["to"]["name"] == "item_label" for x in outgoing),
                           "outgoing calls return the resolved function")
 
+            # Range coordinates are relative to the document, in UTF-16.
+            rel = "tokens.iron"
+            initial = 'func main() { println("😀"); val reading = 5; println(reading) }\n'
+            (Path(root) / rel).write_text(initial)
+            c.open(rel)
+            td = {"textDocument": {"uri": c.uri(rel)}}
+            method = "textDocument/semanticTokens/"
+            full = c.request(method + "full", td)
+            start = len(initial[:initial.index("reading")].encode("utf-16-le")) // 2
+            selection = {"start": {"line": 0, "character": start + 1},
+                         "end": {"line": 0, "character": start + 5}}
+            clipped = c.request(method + "range", dict(td, range=selection))
+            check(clipped["data"][:3] == [0, start + 1, 4] and len(clipped["data"]) == 5,
+                  "token clipped at both UTF-16 range boundaries")
+            c.notify("textDocument/didChange", {
+                "textDocument": dict(td["textDocument"], version=2),
+                "contentChanges": [{"text": initial.replace("reading", "n")}]})
+            delta = c.request(method + "full/delta", dict(td, previousResultId=full["resultId"]))
+            rebuilt = full["data"][:]
+            for e in reversed(delta["edits"]):
+                rebuilt[e["start"]:e["start"] + e["deleteCount"]] = e.get("data", [])
+            latest = c.request(method + "full", td)
+            check(bool(delta["edits"]) and rebuilt == latest["data"], "delta reconstructs full stream")
+            c.notify("textDocument/didClose", td)
+            c.open(rel)
+            fresh = c.request(method + "full/delta", dict(td, previousResultId=latest["resultId"]))
+            check("data" in fresh and fresh["resultId"] != latest["resultId"], "reopen invalidates token ID")
+
             # Hover and definition reach the other file.
             h = c.request("textDocument/hover", c.at("src/main.iron", "item_label", 2))
             check(bool(h) and "pub func item_label(it: Item) -> String" in h["contents"]["value"],
