@@ -11,7 +11,7 @@ Given a release tag (e.g. v1.0.0-alpha):
      entry for this tag, prepend one using the same formatting rule
      that built the initial CHANGELOG (see docstring of `build_entry`).
   3. If CMakeLists.txt's `project(iron VERSION X.Y.Z ...)` or
-     `set(IRON_VERSION_FULL "X.Y.Z[-suffix]")` do not match the tag,
+     the VERSION file do not match the tag,
      rewrite them in place.
 
 Exit codes:
@@ -37,6 +37,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
 CMAKE_PATH = REPO_ROOT / "CMakeLists.txt"
+VERSION_PATH = REPO_ROOT / "VERSION"
 
 TAG_RE = re.compile(r"^v?(\d+\.\d+\.\d+)(-[A-Za-z0-9.+-]+)?$")
 
@@ -45,16 +46,11 @@ TAG_RE = re.compile(r"^v?(\d+\.\d+\.\d+)(-[A-Za-z0-9.+-]+)?$")
 # suffix (dropped once a stable v1.x.y ships). This is stricter than TAG_RE
 # above — TAG_RE still parses legacy internal tags for backwards compat in
 # the parse_tag helper; _validate_tag_format below is the enforcement gate.
-_CANONICAL_TAG_REGEX = re.compile(r"^v[1-9][0-9]*\.[0-9]+\.[0-9]+(-alpha)?$")
+_CANONICAL_TAG_REGEX = re.compile(r"^v[1-9][0-9]*\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$")
 
 # Matches: project(iron VERSION X.Y.Z[.W] LANGUAGES C)
 CMAKE_PROJECT_RE = re.compile(
     r"^(project\(\s*iron\s+VERSION\s+)(\d+\.\d+\.\d+(?:\.\d+)?)(\b[^)]*\))",
-    re.MULTILINE,
-)
-# Matches: set(IRON_VERSION_FULL "X.Y.Z-anything")
-CMAKE_FULL_RE = re.compile(
-    r'^(set\(\s*IRON_VERSION_FULL\s+")([^"]*)("\s*\))',
     re.MULTILINE,
 )
 
@@ -192,32 +188,10 @@ def prepend_entry(current: str, entry: str) -> str:
 
 # ── CMakeLists.txt update ───────────────────────────────────────────────
 
-def update_cmake(text: str, numeric: str, display_full: str) -> tuple[str, bool]:
-    """Rewrite project(VERSION) and IRON_VERSION_FULL. Returns (new_text, changed)."""
-    changed = False
-
-    def replace_project(m: re.Match[str]) -> str:
-        nonlocal changed
-        if m.group(2) != numeric:
-            changed = True
-            return m.group(1) + numeric + m.group(3)
-        return m.group(0)
-
-    def replace_full(m: re.Match[str]) -> str:
-        nonlocal changed
-        if m.group(2) != display_full:
-            changed = True
-            return m.group(1) + display_full + m.group(3)
-        return m.group(0)
-
+def update_cmake(text: str, numeric: str) -> str:
     if not CMAKE_PROJECT_RE.search(text):
-        raise SystemExit("error: could not find 'project(iron VERSION ...)' in CMakeLists.txt")
-    if not CMAKE_FULL_RE.search(text):
-        raise SystemExit("error: could not find 'set(IRON_VERSION_FULL ...)' in CMakeLists.txt")
-
-    text = CMAKE_PROJECT_RE.sub(replace_project, text, count=1)
-    text = CMAKE_FULL_RE.sub(replace_full, text, count=1)
-    return text, changed
+        raise SystemExit("missing project version in CMakeLists.txt")
+    return CMAKE_PROJECT_RE.sub(lambda m: m[1] + numeric + m[3], text, count=1)
 
 
 # ── Main ────────────────────────────────────────────────────────────────
@@ -251,12 +225,14 @@ def main() -> int:
 
     # --- CMakeLists.txt ---
     cmake_text = CMAKE_PATH.read_text()
-    new_cmake, cmake_changed = update_cmake(cmake_text, numeric, display_full)
+    new_cmake = update_cmake(cmake_text, numeric)
+    cmake_changed = new_cmake != cmake_text or VERSION_PATH.read_text().strip() != display_full
     if cmake_changed:
         if args.dry_run:
             print(f"--- CMakeLists.txt would update to VERSION {numeric} / FULL {display_full} ---")
         else:
             CMAKE_PATH.write_text(new_cmake)
+            VERSION_PATH.write_text(display_full + '\n')
             print(f"CMakeLists.txt: updated VERSION={numeric} IRON_VERSION_FULL={display_full}")
     else:
         print(f"CMakeLists.txt already at VERSION {numeric} / FULL {display_full}, skipping.")

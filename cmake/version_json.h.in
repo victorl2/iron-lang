@@ -1,0 +1,11 @@
+#ifndef IRON_VERSION_JSON_H
+#define IRON_VERSION_JSON_H
+
+#include <stdio.h>
+
+static inline void iron_print_version_json(void) {
+    puts("{\"version\":\"@IRON_VERSION_FULL@\",\"base\":\"@IRON_VERSION_BASE@\","
+         "\"dev\":@IRON_VERSION_DEV@,\"commit\":\"@IRON_COMMIT@\",\"date\":\"@IRON_BUILD_DATE@\"}");
+}
+
+#endif

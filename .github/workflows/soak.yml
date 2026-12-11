@@ -40,6 +40,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/toolchain
       - name: Install build deps (Linux)
         if: matrix.os == 'ubuntu-latest'
@@ -74,6 +76,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/toolchain
       - name: Install build deps
         run: (sudo apt-get update -o Acquire::Retries=3 || true) && sudo apt-get install -y ninja-build clang cmake

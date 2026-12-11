@@ -46,6 +46,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.tag || github.sha }}
 
       - uses: ./.github/actions/toolchain
 
@@ -100,6 +103,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.tag || github.sha }}
 
       - uses: ./.github/actions/toolchain
 
@@ -309,6 +315,9 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.tag || github.sha }}
 
       - uses: ./.github/actions/toolchain
 
@@ -442,6 +451,9 @@ jobs:
       BUNDLE_TARGET: ${{ matrix.platform }}-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.tag || github.sha }}
 
       - uses: ./.github/actions/toolchain
 
@@ -553,6 +565,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.tag || github.sha }}
 
       - uses: ./.github/actions/toolchain
 
@@ -594,7 +609,7 @@ jobs:
           set -euo pipefail
           image=$(sed -n "s/^${{ matrix.host }} //p" scripts/toolchain/linux-images)
           archive="${{ steps.pin.outputs.archive }}"
-          docker run --rm -e JOBS=4 -v "$PWD:/w" -v "$(dirname "$archive"):/dl:ro" -w /w "$image" \
+          docker run --rm -e JOBS=4 -e IRON_PACKAGE_VERSION="$(cmake -P cmake/IronVersion.cmake)" -v "$PWD:/w" -v "$(dirname "$archive"):/dl:ro" -w /w "$image" \
             bash scripts/ml/release_bridge.sh "${{ matrix.flavor }}" "/dl/$(basename "$archive")" /w/dist
           sudo chown -R "$(id -u):$(id -g)" dist
           # Nothing newer than glibc 2.28, the floor of LibTorch and of the
@@ -697,6 +712,9 @@ jobs:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.tag || github.sha }}
 
       - name: Download unsigned macOS ironls tarball
         uses: actions/download-artifact@v4
@@ -767,6 +785,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.tag || github.sha }}
 
       - name: Upload install script
         uses: softprops/action-gh-release@v2
@@ -790,6 +811,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && inputs.tag || github.sha }}
 
       - uses: actions/setup-node@v4
         with:

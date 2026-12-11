@@ -14,13 +14,6 @@ name: Changelog on Release
 # initial CHANGELOG.md was populated (PR #16), and it is idempotent: re-runs
 # on an already-synced release are a no-op (exit code 2).
 #
-# NOTE: previous revisions of this workflow also re-dispatched release.yml
-# when CMakeLists.txt drifted from the tag, so the uploaded release binaries
-# got rebuilt with the correct `iron --version` output. That step lived
-# immediately after the direct push to main; in the PR flow the rebuild can
-# only happen *after* the PR merges, which is out of scope for this workflow.
-# The PR body calls out the manual rebuild step when CMake drift is detected.
-
 on:
   release:
     types: [published]
@@ -42,7 +35,7 @@ jobs:
   sync:
     # Toolchain bundles (toolchain.yml) are releases too, but not compiler
     # versions: nothing to sync for them.
-    if: ${{ !startsWith(github.event.release.tag_name || github.event.inputs.tag, 'toolchain-') }}
+    if: ${{ startsWith(github.event.release.tag_name || github.event.inputs.tag, 'v') }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - name: Resolve release tag
@@ -103,20 +96,11 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
-          git add CHANGELOG.md CMakeLists.txt
+          git add CHANGELOG.md CMakeLists.txt VERSION
           git commit -m "docs: sync CHANGELOG and version for ${TAG}"
           git push --force-with-lease origin "$BRANCH"
 
-          # Build the PR body. If CMakeLists.txt drifted from the tag, flag
-          # it loudly so the user remembers to re-dispatch release.yml after
-          # merging (so the release binaries are rebuilt with the correct
-          # iron --version output).
-          NOTE=""
-          if [ "$CMAKE_CHANGED" = "true" ]; then
-              NOTE=$'\n\n> [!IMPORTANT]\n> **CMakeLists.txt drifted from the tag.** The binaries already uploaded to the '"$TAG"' release were built with the wrong version string. After merging this PR, re-dispatch `release.yml` so the release artifacts are rebuilt:\n> \n> ```\n> gh workflow run release.yml --ref main -f tag='"$TAG"'\n> ```'
-          fi
-
-          BODY=$'Automated changelog + version sync for release ['"$TAG"'](https://github.com/'"$GITHUB_REPOSITORY"'/releases/tag/'"$TAG"').\n\nOpened by `changelog-on-release.yml` on release publish. Prepends a new `CHANGELOG.md` entry built from the release body and bumps `CMakeLists.txt` (`project(VERSION ...)` and `IRON_VERSION_FULL`) to match the release tag.'"$NOTE"
+          BODY="Update CHANGELOG.md, VERSION and the CMake project version for ${TAG}."
 
           # Re-runs of this workflow for the same tag are safe: the feature
           # branch is force-pushed above. Skip PR creation if one is already

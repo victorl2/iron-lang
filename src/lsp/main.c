@@ -49,6 +49,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include "version_json.h"
 #include <stdlib.h>
 #include <string.h>
 #include "util/os.h"
@@ -141,6 +142,10 @@ int main(int argc, char **argv) {
     /* ── 1. argv parse (Phase 7 Plan 07-01 Task 02: centralised) ─────── */
     IlspArgs args = ilsp_args_parse(argc, argv);
     if (args.want_version) {
+        if (argc == 3 && strcmp(argv[2], "--json") == 0) {
+            iron_print_version_json();
+            return 0;
+        }
         /* Phase 7 Plan 07-07 (HARD-22, D-10): route the --version print
          * through ilsp_server_version() so it reads the same compile-time
          * IRON_VERSION_STRING bytes that the initialize response's

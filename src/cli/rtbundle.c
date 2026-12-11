@@ -10,7 +10,7 @@
 
 #ifndef IRON_RT_URL
 /* Base URL of the release assets; the archive name is appended. */
-#define IRON_RT_URL "https://github.com/victorl2/iron-lang/releases/download/v" IRON_VERSION_STRING "/"
+#define IRON_RT_URL "https://github.com/victorl2/iron-lang/releases/download/" IRON_RELEASE_TAG "/"
 #endif
 
 static void native_separators(char *p) {
@@ -85,7 +85,10 @@ static int install(const char *dest, const IronCrossTarget *target) {
     char archive_name[256];
     snprintf(archive_name, sizeof(archive_name), "iron-rt-%s-%s.tar.gz", IRON_VERSION_STRING, target->name);
     const char *base = getenv("IRON_RT_URL");
-    if (!base || !*base) base = IRON_RT_URL;
+    if (!base || !*base) {
+        base = IRON_RT_URL;
+        iron_release_asset_name(archive_name);
+    }
     char url[1024], sidecar[1100], label[256];
     snprintf(url, sizeof(url), "%s%s", base, archive_name);
     snprintf(sidecar, sizeof(sidecar), "%s.sha256", url);

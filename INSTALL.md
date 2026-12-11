@@ -10,7 +10,10 @@ the C compiler is the toolchain Iron pins, which the build instructions
 below download. The Iron runtime is linked into compiled programs; applications
 may still depend on system or external libraries they use.
 
-After a successful build, `./build/iron --version` and `./build/ironc --version` will both print `4.0.0-alpha (<git-sha>, <utc-date>)`. If the version line does not start with `4.0`, your checkout is out of date or on a stale branch — `git pull` and rebuild.
+Run `iron --version`, `ironc --version` or `ironls --version` to see the
+installed version. Add `--json` for the release base, first-parent commit
+distance, commit ID and UTC build date. Full version history is described
+in the [release runbook](docs/dev/release-runbook.md#versions).
 
 ## Requirements
 

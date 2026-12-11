@@ -24,4 +24,14 @@
 #define IRON_VERSION_STRING "0.1.1"
 #endif
 
+#ifndef IRON_RELEASE_TAG
+#define IRON_RELEASE_TAG "v" IRON_VERSION_STRING
+#endif
+
+/* GitHub release filenames use a dot for SemVer's metadata separator. */
+static inline void iron_release_asset_name(char *name) {
+    for (; *name; name++)
+        if (*name == '+') *name = '.';
+}
+
 #endif /* IRON_CLI_VERSION_H */

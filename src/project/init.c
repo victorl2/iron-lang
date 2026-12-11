@@ -75,14 +75,13 @@ static char *compute_minor_floor_version(void) {
     if (sscanf(IRON_VERSION_STRING, "%d.%d.", &major, &minor) != 2) {
         return NULL;
     }
-    char buf[64];
     /* A pre-release compiler (4.2.0-alpha) sorts below 4.2.0, so a
      * major.minor.0 floor would reject the compiler that wrote it; pin
      * the running version itself instead. */
     if (strchr(IRON_VERSION_STRING, '-'))
-        snprintf(buf, sizeof(buf), "%s", IRON_VERSION_STRING);
-    else
-        snprintf(buf, sizeof(buf), "%d.%d.0", major, minor);
+        return strdup(IRON_VERSION_STRING);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%d.%d.0", major, minor);
     char *out = (char *)malloc(strlen(buf) + 1);
     if (!out) return NULL;
     strcpy(out, buf);

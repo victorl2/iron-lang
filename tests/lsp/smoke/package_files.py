@@ -234,9 +234,11 @@ def main():
         c = Client(ironls, root)
         try:
             root_uri = Path(root).as_uri()
-            c.request("initialize", {
+            initialized = c.request("initialize", {
                 "processId": os.getpid(), "rootUri": root_uri, "capabilities": {},
                 "workspaceFolders": [{"uri": root_uri, "name": "shop"}]})
+            stamp = json.loads(subprocess.check_output([ironls, "--version", "--json"]))
+            check(initialized["serverInfo"]["version"] == stamp["version"], "serverInfo.version matches CLI")
             c.notify("initialized", {})
 
             # Names of the other files resolve.

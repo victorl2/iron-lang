@@ -33,11 +33,14 @@ concurrency:
 
 jobs:
   slos:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/toolchain
 
       - name: Install deps

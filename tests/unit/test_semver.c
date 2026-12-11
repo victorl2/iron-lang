@@ -212,6 +212,14 @@ void test_v95_satisfies_uses_pre_release_precedence(void) {
     TEST_ASSERT_TRUE(iron_semver_satisfies(c, "3.2.1-alpha"));
     iron_semver_free(c);
 
+    c = iron_semver_parse("> 6.0.0-alpha.dev.9+gaaaaaaaa, < 6.0.0-beta");
+    TEST_ASSERT_NOT_NULL(c);
+    TEST_ASSERT_TRUE(iron_semver_satisfies(c, "6.0.0-alpha.dev.10+gbbbbbbbb"));
+    TEST_ASSERT_FALSE(iron_semver_satisfies(c, "6.0.0-alpha"));
+    TEST_ASSERT_FALSE(iron_semver_satisfies(c, "6.0.0-alpha.dev.9+gcccccccc"));
+    TEST_ASSERT_FALSE(iron_semver_satisfies(c, "6.0.0"));
+    iron_semver_free(c);
+
     /* Identifier ordering from the semver spec:
      * alpha < alpha.1 < alpha.beta < beta < beta.2 < beta.11 < rc.1 */
     const char *order[] = { "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta",

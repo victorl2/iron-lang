@@ -4,6 +4,7 @@
 #include "analyzer/borrow_summary.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
+#include "cli/version.h"
 #include "util/os.h"
 #include "util/pthread_compat.h"
 #include "vendor/stb_ds.h"
@@ -1150,6 +1151,7 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
     k->cacheable[u] = tokens != 0;
     k->cur = u;
     k->h = mix(mix(0x1b0c, iron_borrow_cache_rules_version()), tokens);
+    k->h = mix_str(k->h, IRON_VERSION_STRING);
     k->h = mix_str(k->h, fn->name);
     k->h = mix_str(k->h, fn->summary);
     k->h = mix(k->h, summary_sig(iron_borrow_summary_of(k->summaries, d)));

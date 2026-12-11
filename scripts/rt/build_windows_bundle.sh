@@ -35,7 +35,7 @@
 # environment:
 #   IRON_TOOLCHAIN   the pinned toolchain bundle to compile with (required)
 #   IRON_COMMIT      the short commit hash recorded in the manifest
-#                    (default: git rev-parse --short HEAD)
+#                    (default: git rev-parse --short=8 HEAD)
 #   OPENSSL_VERSION  OpenSSL release for TLS (default 3.5.9)
 #   PERL             a native Windows perl for OpenSSL's Configure
 #                    (default: Strawberry Perl in C:\Strawberry)
@@ -255,7 +255,7 @@ for d in $dlls; do [ -f "$dest/lib/$d.lib" ] && libs+=("$dest/lib/$d.lib"); done
 got=$("$work/smoke.exe" | tr -d '\r')
 [ "$got" = "bundle ok" ] || { echo "build_windows_bundle.sh: smoke test printed '$got'" >&2; exit 1; }
 
-commit=${IRON_COMMIT:-$(cd "$here" && git rev-parse --short HEAD 2>/dev/null || echo unknown)}
+commit=${IRON_COMMIT:-$(cd "$here" && git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)}
 cat > "$dest/rt.txt" <<MANIFEST
 iron-rt 2
 version $version
