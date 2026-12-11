@@ -87,6 +87,10 @@ typedef struct {
     const Iron_Node *operand;
     Kind             kind;
     bool             taken, only, conditional;
+    /* A take the callee makes when its Bool parameter has `when_truth`,
+     * given here as the immutable binding `when`. */
+    const Iron_Node *when;
+    bool             when_truth;
 } Site;
 
 /* Something consumed that is not a local binding: a global, or a field
@@ -130,11 +134,20 @@ typedef struct {
     const Iron_BorrowSummaries *summaries;
     NodeNode          *lambda_call; /* a lambda written as an argument -> the call */
     uint64_t          *shared;      /* per binding: a closure mentions it, or `&` is taken of it */
+    /* Per binding: the one condition of the calls that end it only when a
+     * binding has a value (Site.when), and the call; `cond_mixed`: calls
+     * with different conditions end it, and none is followed. */
+    const Iron_Node  **cond_decl;
+    const Iron_Node  **cond_site;
+    uint64_t          *cond_truth;
+    uint64_t          *cond_mixed;
 } Consume;
 
 /* The state: sets of bindings, one after the other. AWAITED: a task
- * handle that was awaited on every path, so its task has ended. */
-enum { SOME = 0, ALL = 1, CAPTURED = 2, AWAITED = 3, CALL_END = 4, SETS = 5 };
+ * handle that was awaited on every path, so its task has ended. COND: on
+ * every path a call ended it if its condition binding has the value the
+ * call needs; a branch that tests the binding decides which. */
+enum { SOME = 0, ALL = 1, CAPTURED = 2, AWAITED = 3, CALL_END = 4, COND = 5, SETS = 6 };
 
 static uint64_t *set_of(const Consume *c, void *state, int which) {
     return (uint64_t *)state + (size_t)which * (size_t)c->words;
@@ -161,7 +174,8 @@ static bool cs_join(Iron_Flow *f, void *dst, const void *src) {
         const uint64_t *s = set_of(c, (void *)src, which);
         for (int i = 0; i < c->words; i++) {
             /* Consumed on every path only if it is on both. */
-            uint64_t next = which == ALL || which == AWAITED || which == CALL_END ? (d[i] & s[i]) : (d[i] | s[i]);
+            uint64_t next = which == ALL || which == AWAITED || which == CALL_END || which == COND
+                                ? (d[i] & s[i]) : (d[i] | s[i]);
             if (next != d[i]) { d[i] = next; changed = true; }
         }
     }
@@ -841,6 +855,10 @@ static void cs_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
     }
     if (b.decl && b.decl->kind == IRON_NODE_SPAWN) hmput(c->spawn_decl, b.decl, idx);
     forget(c, state, idx);
+    /* A new instance of a condition binding says nothing of the call that
+     * read the old one. */
+    for (int i = 0; b.decl && c->cond_decl && i < c->locals + (int)arrlen(c->slots); i++)
+        if (c->cond_decl[i] == b.decl) clear(set_of(c, state, COND), i);
     forget_slots_of(c, state, b);
 }
 
@@ -912,6 +930,39 @@ static void take_by_call(Iron_Flow *f, void *state, const Site *site) {
     c->site[idx] = site->node;
 }
 
+/* A call ended the handle if its condition binding has the needed value.
+ * The handle may still be live, so this is no use of it. */
+static void take_when(Iron_Flow *f, void *state, const Site *site) {
+    Consume *c = iron_flow_ctx(f);
+    int idx = target_index(c, site->operand);
+    if (idx < 0 || test(c->cond_mixed, idx)) return;
+    set(set_of(c, state, COND), idx);
+}
+
+/* A branch decides a condition binding: the handles its calls ended under
+ * the same value are ended here, the others were not touched by them. */
+static void cs_assume(Iron_Flow *f, void *state, const Iron_Node *cond, bool truth) {
+    Consume *c = iron_flow_ctx(f);
+    while (cond && cond->kind == IRON_NODE_UNARY &&
+           ((const Iron_UnaryExpr *)cond)->op == (Iron_OpKind)IRON_TOK_NOT) {
+        cond = ((const Iron_UnaryExpr *)cond)->operand;
+        truth = !truth;
+    }
+    if (!cond || cond->kind != IRON_NODE_IDENT || !c->cond_decl) return;
+    const Iron_Node *d = iron_flow_ident_binding(cond).decl;
+    if (!d) return;
+    uint64_t *when = set_of(c, state, COND);
+    for (int idx = 0; idx < c->locals + (int)arrlen(c->slots); idx++) {
+        if (!test(when, idx) || c->cond_decl[idx] != d) continue;
+        clear(when, idx);
+        if (test(c->cond_truth, idx) != truth) continue;
+        c->site[idx] = c->cond_site[idx];
+        set(set_of(c, state, ALL), idx);
+        if (kind_at(c, idx) == K_AWAIT) set(set_of(c, state, AWAITED), idx);
+        else clear(set_of(c, state, AWAITED), idx);
+    }
+}
+
 static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
     Consume *c = (Consume *)iron_flow_ctx(f);
     bool slots = arrlen(c->slots) > 0;
@@ -954,7 +1005,8 @@ static void cs_expr(Iron_Flow *f, void *state, Iron_Node *e) {
                 forget_slots(c, state, e);
                 forgot = true;
             }
-            take_by_call(f, state, site);
+            if (site->when) take_when(f, state, site);
+            else take_by_call(f, state, site);
         }
         return;
     }
@@ -1009,6 +1061,7 @@ static void cs_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
             clear(set_of(c, state, SOME), idx);
             clear(set_of(c, state, ALL), idx);
             clear(set_of(c, state, AWAITED), idx);
+            clear(set_of(c, state, COND), idx);
         } else {
             use(f, state, idx, a->target);   /* `x += 1` reads x */
         }
@@ -1100,7 +1153,7 @@ static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *re
         const Iron_Node *x = resource_operand(s, slot, receiver, args, argc);
         if (x) {
             Site site = { call, x, hmgeti(c->var_args, x) >= 0 ? K_VAR_RESOURCE : K_RESOURCE,
-                          false, false, false };
+                          false, false, false, NULL, false };
             arrput(c->sites, site);
         }
     }
@@ -1109,7 +1162,11 @@ static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *re
      * could be changed through its other name, so nothing is known of it. */
     for (int k = 0; s && k < s->take_count; k++) {
         const Iron_BorrowTake *t = &s->takes[k];
-        if (!iron_borrow_take_applies(s, t, call)) continue;
+        bool when_truth = false;
+        const Iron_Node *when = NULL;
+        if (!iron_borrow_take_applies(s, t, call) &&
+            !(when = iron_borrow_take_condition(s, t, call, &when_truth)))
+            continue;
         const Iron_Node *root = iron_borrow_take_arg(s, t->slot, call);
         const Iron_Node *index = t->index_slot >= 0 ? iron_borrow_take_arg(s, t->index_slot, call)
                                                     : NULL;
@@ -1129,7 +1186,7 @@ static void scan_consumes(Consume *c, const Iron_Node *call, const Iron_Node *re
         const Iron_Node *x = iron_borrow_take_place(t->place, root, index, call->span, c->arena);
         if (!x) continue;
         Site site = { call, x, t->awaited ? K_AWAIT : K_MOVE, true,
-                      (s->takes_only >> t->slot) & 1u, t->condition != 0 };
+                      (s->takes_only >> t->slot) & 1u, t->condition != 0, when, when_truth };
         arrput(c->sites, site);
     }
     if (arrlen(c->sites) > start) hmput(c->call_sites, call, start);
@@ -1229,7 +1286,7 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_SPAWN || (n->kind == IRON_NODE_FOR && ((Iron_ForStmt *)n)->is_parallel))
         c->concurrent = true;
     if (x) {
-        Site site = { n, x, kind, false, false, false };
+        Site site = { n, x, kind, false, false, false, NULL, false };
         arrput(c->sites, site);
         hmput(c->operands, x, (char)(1 + (int)kind));
     }
@@ -1485,8 +1542,34 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
                                                   _Alignof(uint64_t));
         c.escapes = (uint64_t *)iron_arena_alloc(arena, sizeof(uint64_t) * (size_t)c.words,
                                                  _Alignof(uint64_t));
+        c.cond_decl = (const Iron_Node **)iron_arena_alloc(arena, sizeof(void *) * (size_t)n, _Alignof(void *));
+        c.cond_site = (const Iron_Node **)iron_arena_alloc(arena, sizeof(void *) * (size_t)n, _Alignof(void *));
+        c.cond_truth = (uint64_t *)iron_arena_alloc(arena, sizeof(uint64_t) * (size_t)c.words,
+                                                    _Alignof(uint64_t));
+        c.cond_mixed = (uint64_t *)iron_arena_alloc(arena, sizeof(uint64_t) * (size_t)c.words,
+                                                    _Alignof(uint64_t));
     }
-    if (n > 0 && c.site && c.capturer && c.reported && c.escapes) {
+    if (n > 0 && c.site && c.capturer && c.reported && c.escapes && c.cond_decl && c.cond_site &&
+        c.cond_truth && c.cond_mixed) {
+        memset(c.cond_decl, 0, sizeof(void *) * (size_t)n);
+        memset(c.cond_site, 0, sizeof(void *) * (size_t)n);
+        memset(c.cond_truth, 0, sizeof(uint64_t) * (size_t)c.words);
+        memset(c.cond_mixed, 0, sizeof(uint64_t) * (size_t)c.words);
+        /* Each handle keeps a condition only while every call that ends
+         * it under one names the same binding and value. */
+        for (int i = 0; i < (int)arrlen(c.sites); i++) {
+            const Site *site = &c.sites[i];
+            int idx = site->when ? target_index(&c, site->operand) : -1;
+            if (idx < 0) continue;
+            if (!c.cond_decl[idx]) {
+                c.cond_decl[idx] = site->when;
+                c.cond_site[idx] = site->node;
+                if (site->when_truth) set(c.cond_truth, idx);
+            } else if (c.cond_decl[idx] != site->when || test(c.cond_truth, idx) != site->when_truth ||
+                       c.cond_site[idx] != site->node) {
+                set(c.cond_mixed, idx);
+            }
+        }
         memset(c.escapes, 0, sizeof(uint64_t) * (size_t)c.words);
         Iron_Visitor esc = { &c, escape_visit, NULL };
         iron_ast_walk(root, &esc);
@@ -1496,12 +1579,12 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
         Iron_FlowClient client = { &c, sizeof(uint64_t) * (size_t)c.words * SETS,
                                    cs_init, cs_copy, cs_join, cs_declare, cs_expr, cs_stmt,
                                    NULL, cs_closure, NULL, NULL };
-        bool ok = iron_flow_run(&client, root, arena, cancel_flag);
+        bool ok = iron_flow_run_assuming(&client, root, arena, cancel_flag, cs_assume);
         /* A spawned body runs on its own thread: what it frees, awaits and
          * then uses of its own is checked from a clean state. Analyzing
          * one may find more. */
         for (int i = 0; ok && i < (int)arrlen(c.pending); i++)
-            ok = iron_flow_run(&client, c.pending[i], arena, cancel_flag);
+            ok = iron_flow_run_assuming(&client, c.pending[i], arena, cancel_flag, cs_assume);
         if (!ok) fn->incomplete = true;
     }
     if (c.live_failed) fn->incomplete = true;

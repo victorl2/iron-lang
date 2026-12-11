@@ -1,0 +1,17 @@
+func start(n: Int) -> Task[Int] {
+    val t = spawn("job") { return n }
+    return t.take()
+}
+func finish(jobs: [Task[Int]], run: Bool) {
+    if run {
+        println("{await jobs[0]}")
+    }
+}
+//iron:borrow
+func main() {
+    val jobs = [start(7), start(9)]
+    val run = jobs.len() > 1
+    finish(jobs, run)
+    if run { println("{await jobs[0]}") }
+    println("{await jobs[1]}")
+}

@@ -388,6 +388,12 @@ const Iron_Node *iron_borrow_take_arg(const Iron_BorrowSummary *s, int slot,
                                       const Iron_Node *call);
 bool iron_borrow_take_applies(const Iron_BorrowSummary *s, const Iron_BorrowTake *take,
                               const Iron_Node *call);
+/* A conditional take whose Bool argument at `call` is a local `val` or a
+ * value parameter: that binding's declaration, and in `truth` the value
+ * for which the callee ends the place. NULL otherwise. */
+const Iron_Node *iron_borrow_take_condition(const Iron_BorrowSummary *s,
+                                            const Iron_BorrowTake *take,
+                                            const Iron_Node *call, bool *truth);
 /* `place` of a take with its root replaced by `root` and, when `index` is
  * not NULL, its index by `index`: the place as the caller names it. */
 const Iron_Node *iron_borrow_take_place(const Iron_Node *place, const Iron_Node *root,
