@@ -1,0 +1,1 @@
+error[E0376]: `p` is used after the `shared` object it points into was released: `s` held the only handle to it

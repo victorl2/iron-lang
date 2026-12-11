@@ -428,6 +428,31 @@ static void map_use(Scan *s, Owner *o, const Iron_Node *id) {
 
 static void list_use(Scan *s, Owner *o, const Iron_Node *id) {
     const Iron_Node *p = above(s, 0);
+    /* Given whole to a helper the summaries describe: `append(xs, v)`, one
+     * `push` of v; `total(xs)`, a read through each element. */
+    int depth = 0;
+    const Iron_Node *arg = id;
+    if (p && p->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)p)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
+        arg = p;
+        depth = 1;
+    }
+    const Iron_Node *call = above(s, depth);
+    if (call && call->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+        const Iron_BorrowSummary *sum =
+            ce->desugared ? NULL
+                          : iron_borrow_summary_of(s->summaries, iron_borrow_callee_of(s->summaries, call));
+        if (sum && ce->arg_count == 2 && ce->args[0] == arg && sum->appends_element &&
+            once(s, arrlen(s->parents) - 2 - depth, o) && arrlen(o->stores) < IRON_PLACE_LIMIT) {
+            arrput(o->stores, ce->args[1]);
+            return;
+        }
+        if (sum && ce->arg_count == 1 && ce->args[0] == arg && sum->reads_elements) {
+            access(s, o, call, IRON_PLACE_EVERY, -1, NULL, call);
+            return;
+        }
+    }
     if (p && p->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)p)->object == id) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)p;
         if (!mc->method || iron_borrow_method_decl(s->summaries, "__Array", mc->method)) {
@@ -590,7 +615,8 @@ Iron_LocalPlaces *iron_local_places(Iron_Node *root, const Iron_FlowBindings *bi
             bool full = false;
             for (ptrdiff_t a = 0; a < arrlen(s.accesses) && !full; a++) {
                 const Access *ac = &s.accesses[a];
-                if (ac->owner != o->key || ac->use == IRON_PLACE_CLEAR) continue;
+                if (ac->owner != o->key || ac->use == IRON_PLACE_CLEAR || ac->use == IRON_PLACE_EVERY)
+                    continue;
                 int count = (int)arrlen(p->places) - first;
                 if (slot_of(p, first, count, ac) >= 0) continue;
                 if (arrlen(p->places) >= IRON_PLACE_LIMIT) { full = true; break; }
@@ -612,7 +638,7 @@ Iron_LocalPlaces *iron_local_places(Iron_Node *root, const Iron_FlowBindings *bi
             const Access *ac = &s.accesses[a];
             if (ac->owner != o->key) continue;
             Iron_PlaceEvent ev = { ac->use, -1, o->key, ac->top };
-            if (ac->use != IRON_PLACE_CLEAR) {
+            if (ac->use != IRON_PLACE_CLEAR && ac->use != IRON_PLACE_EVERY) {
                 ev.slot = slot_of(p, first, count, ac);
                 if (ev.slot < 0) continue;
             }

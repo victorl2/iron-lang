@@ -78,12 +78,16 @@ typedef enum {
     IRON_PLACE_REMOVE,
     /* `m.clear()`: every entry of the map is destroyed now. No slot. */
     IRON_PLACE_CLEAR,
+    /* `total(xs)`, a callee whose summary says it reads through each
+     * element of the list it is given: every element is gone through.
+     * No slot. */
+    IRON_PLACE_EVERY,
     IRON_PLACE_USE_COUNT
 } Iron_PlaceUse;
 
 typedef struct {
     Iron_PlaceUse    use;
-    int              slot;    /* -1 for IRON_PLACE_CLEAR */
+    int              slot;    /* -1 for IRON_PLACE_CLEAR and IRON_PLACE_EVERY */
     const Iron_Node *owner;
     /* An access: the outermost expression still inside the part, which is
      * what is gone through, called or copied (`xs[0].p` in `xs[0].p.v`).

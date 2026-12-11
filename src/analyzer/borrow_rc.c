@@ -4,6 +4,7 @@
  * definite holder ends the object only if every row is then absent. */
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_alloc.h"
+#include "analyzer/borrow_places.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -19,6 +20,9 @@ enum { ABSENT = 1, PRESENT = 2 }; /* at a join a row can contain both bits */
 
 struct Iron_RcLocals {
     Index *row, *site, *use, *captured, *copied;
+    /* The rows of handles kept in a place of a local aggregate: the
+     * expression stored there (borrow_places.c). */
+    Index *holders;
     struct { const Iron_Node *key, *value; } *release_args; /* argument -> local identifier */
     const Iron_Node **owners;
     /* `h2 = h` between two local handles: the pairs, in order. */
@@ -48,6 +52,7 @@ static bool local_handle(const Iron_Node *d) {
 typedef struct {
     Iron_RcLocals *rc;
     const Iron_BorrowSummaries *summaries;
+    const Iron_LocalPlaces *places;
     const Iron_Node *root, *task;
     bool has_weak;
     const Iron_Node **parents;
@@ -153,6 +158,18 @@ static void site(Scan *s, const Iron_Node *value, const Iron_Node *owner) {
     arrput(s->rc->owners, owner);
 }
 
+/* Is the identifier the value stored in a place whose aggregate holds the
+ * handle until it goes out of scope? Only an access through the handle is
+ * allowed: no copy of it can be made from the place. */
+static bool holder_store(const Scan *s, const Iron_Node *id) {
+    int slot = iron_place_store(s->places, id);
+    if (slot < 0 || arrlen(s->closures)) return false;
+    const Iron_Place *p = iron_place_at(s->places, slot);
+    if (p->kind == IRON_PLACE_ENTRY || !p->type || p->type->kind != IRON_TYPE_RC) return false;
+    return iron_place_owner_uses(s->places, p->owner) == (1u << IRON_PLACE_THROUGH) ||
+           iron_place_owner_uses(s->places, p->owner) == 0;
+}
+
 static bool visit(Iron_Visitor *v, Iron_Node *n) {
     Scan *s = v->ctx;
     Iron_RcLocals *rc = s->rc;
@@ -200,7 +217,17 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                        (parent && hmget(rc->release_args, parent) == n);
         if (takes_weak(parent, n)) s->has_weak = true;
         int use = 0;
-        if (null_test(parent, n) || local ||
+        bool held = !s->task && holder_store(s, n);
+        if (held) {
+            /* A copy into a place that keeps it to itself until the
+             * aggregate goes out of scope, as a copy into a local would. */
+            int row = (int)hmlen(rc->row);
+            hmput(rc->row, (const Iron_Node *)n, row);
+            hmput(rc->holders, (const Iron_Node *)n, 1);
+            arrput(rc->copies, d);
+            arrput(rc->copies, (const Iron_Node *)n);
+            use = COPY;
+        } else if (null_test(parent, n) || local ||
             (parent && parent->kind == IRON_NODE_ASSIGN &&
              ((const Iron_AssignStmt *)parent)->target == n))
             use = COPY;
@@ -223,10 +250,10 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             use = parent->kind == IRON_NODE_METHOD_CALL &&
                           ((const Iron_MethodCallExpr *)parent)->object == n
                       ? ACCESS : ARGUMENT;
-        if (owner && local && use == COPY && owner != d) {
+        if (!held && owner && local && use == COPY && owner != d) {
             arrput(rc->copies, d);
             arrput(rc->copies, owner);
-        } else if (!use || owner) {
+        } else if (!held && (!use || owner)) {
             hmput(rc->copied, d, 1);
         }
         if (use) hmput(rc->use, (const Iron_Node *)n, use);
@@ -265,22 +292,28 @@ static void dispose(void *data) {
     hmfree(rc->site);
     hmfree(rc->captured);
     hmfree(rc->copied);
+    hmfree(rc->holders);
     arrfree(rc->copies);
     hmfree(rc->use);
     arrfree(rc->owners);
 }
 
 Iron_RcLocals *iron_rc_locals(Iron_Node *root, const Iron_Node *task,
-                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena) {
+                              const Iron_BorrowSummaries *summaries,
+                              const Iron_LocalPlaces *places, Iron_Arena *arena) {
     Iron_RcLocals *rc = BORROW_ARRAY(arena, Iron_RcLocals, 1);
-    Scan s = { .rc = rc, .summaries = summaries, .root = root, .task = task };
+    Scan s = { .rc = rc, .summaries = summaries, .places = places, .root = root, .task = task };
     Iron_Visitor v = { &s, visit, leave };
     iron_ast_walk(root, &v);
     /* A weak upgrade can keep the old allocation alive across a releasing
      * call. Without its identity, give up the last-holder proof. */
-    if (s.has_weak)
+    if (s.has_weak) {
         for (ptrdiff_t i = 0; i < hmlen(rc->release_args); i++)
             hmput(rc->captured, binding(rc->release_args[i].value), 1);
+        /* A strong handle made from a weak one is no holder in view. */
+        for (ptrdiff_t i = 0; i < hmlen(rc->holders); i++)
+            hmput(rc->captured, rc->holders[i].key, 1);
+    }
     arrfree(s.parents);
     arrfree(s.closures);
     hmfree(s.home);
@@ -361,6 +394,10 @@ void iron_rc_use(Iron_RcLocals *rc, void *state, const Iron_Node *id) {
     unsigned char *set = state;
     for (int i = 0; i < iron_rc_sites(rc); i++, set += rc->stride)
         if (set[row] & PRESENT) set[rc->stride - 1] = PRESENT;
+}
+
+bool iron_rc_holder(Iron_RcLocals *rc, const Iron_Node *store) {
+    return rc && index_of(rc->holders, store) >= 0;
 }
 
 int iron_rc_identity(Iron_RcLocals *rc, void *state, const Iron_Node *d) {

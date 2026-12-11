@@ -1,0 +1,25 @@
+// An entry of a local map whose value has a `drop` that reads a pointer
+// outlives the local it points to: the map destroys the entry when it goes
+// out of scope, after `t` (#1110). E0376. Removing another key changes
+// nothing; replacing or removing this one in time is accepted
+// (borrow_accept/map_drop_entries.iron).
+object Target {
+    val n: Int
+}
+
+object Reader {
+    val p: *Target
+    drop {
+        println("drop {self.p.n}")
+    }
+}
+
+//iron:borrow
+func main() {
+    var m = Map[Int, Reader]()
+    {
+        val t = Target(42)
+        m.put(4, Reader(t))
+        m.remove(5)
+    }
+}

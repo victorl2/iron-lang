@@ -1,0 +1,84 @@
+// Near misses of the list cases in compile_fail/borrow/shared_list_*.iron
+// (#1110): each element of a confined local list is followed on its own.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+object View {
+    val p: *Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+func append(var ps: [*Cell], p: *Cell) {
+    ps.push(p)
+}
+
+func total(ps: [*Cell]) -> Int {
+    var n = 0
+    for p in ps {
+        n += p.v
+    }
+    return n
+}
+
+// The element read points into the object that is still held.
+func sibling_index() -> Int {
+    val safe = shared Pair(Cell(19))
+    var s = shared Pair(Cell(74))
+    var ps: [*Cell] = []
+    ps.push(ptr(safe.c))
+    ps.push(ptr(s.c))
+    s = shared Pair(Cell(0))
+    val index = 0
+    return ps[index].v
+}
+
+// Another handle keeps the object alive.
+func kept() -> Int {
+    var s = shared Pair(Cell(74))
+    val keep = s
+    val views = [View(s.c)]
+    s = shared Pair(Cell(0))
+    return views[0].p.v + keep.c.v
+}
+
+// Read before the release; only the length after.
+func read_before() -> Int {
+    var s = shared Pair(Cell(5))
+    val ps: [*Cell] = [s.c]
+    val n = ps[0].v
+    s = shared Pair(Cell(0))
+    return n + ps.len()
+}
+
+// A copy of the live element, read after the other object is released.
+func copied_sibling() -> Int {
+    val safe = shared Pair(Cell(19))
+    var s = shared Pair(Cell(74))
+    val ps: [*Cell] = [safe.c, s.c]
+    val p = ps[0]
+    s = shared Pair(Cell(0))
+    return p.v
+}
+
+// Filled by a helper, read whole before the release and by length after.
+func helpers() -> Int {
+    var s = shared Pair(Cell(8))
+    var ps: [*Cell] = []
+    append(ps, ptr(s.c))
+    val first = ps[0].v
+    val n = total(ps)
+    s = shared Pair(Cell(0))
+    return n + first + ps.len()
+}
+
+func main() {
+    println("{sibling_index()} {kept()} {read_before()} {copied_sibling()} {helpers()}")
+}

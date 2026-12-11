@@ -1,0 +1,1 @@
+error[E0376]: `m[4]` still borrows from `t` when its `drop` block runs, and `t` is destroyed first

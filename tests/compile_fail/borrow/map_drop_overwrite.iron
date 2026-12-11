@@ -1,0 +1,24 @@
+// `put` over an entry destroys the value it held: here after the local that
+// value points to went out of scope (#1110). E0376, once: the entry is what
+// borrows from `t`, not the map.
+object Target {
+    val n: Int
+}
+
+object Reader {
+    val p: *Target
+    drop {
+        println("drop {self.p.n}")
+    }
+}
+
+//iron:borrow
+func main() {
+    val safe = Target(1)
+    var m = Map[Int, Reader]()
+    {
+        val t = Target(42)
+        m.put(4, Reader(t))
+    }
+    m.put(4, Reader(safe))
+}

@@ -1,0 +1,1 @@
+error[E0376]: `ps[1]` is used after the `shared` object it points into was released: `s` held the only handle to it

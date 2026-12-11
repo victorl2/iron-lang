@@ -1,0 +1,28 @@
+// A `shared` handle kept in an element of a local list becomes the last
+// handle when the variable it was copied from is assigned. The object ends
+// when the list goes out of scope, under a pointer into it (#1110): E0376.
+// With a second handle kept alive the program is accepted
+// (borrow_accept/shared_holder_places.iron).
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+object View {
+    val p: *Cell
+}
+
+//iron:borrow
+func main() {
+    var s = shared Pair(Cell(42))
+    var view = View(s.c)
+    {
+        val saved = [s]
+        s = shared Pair(Cell(0))
+        view = View(saved[0].c)
+    }
+    println("{view.p.v}")
+}

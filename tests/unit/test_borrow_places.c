@@ -68,6 +68,7 @@ static const char *use_name(Iron_PlaceUse u) {
         case IRON_PLACE_PUT:     return "put";
         case IRON_PLACE_REMOVE:  return "remove";
         case IRON_PLACE_CLEAR:   return "clear";
+        case IRON_PLACE_EVERY:   return "every";
         case IRON_PLACE_NO_USE:
         case IRON_PLACE_USE_COUNT: break;
     }
@@ -88,8 +89,8 @@ static bool trace_visit(Iron_Visitor *v, Iron_Node *n) {
         say(t, buf);
     }
     Iron_PlaceEvent ev = iron_place_event(t->p, n);
-    if (ev.use == IRON_PLACE_CLEAR) {
-        say(t, "clear");
+    if (ev.use == IRON_PLACE_CLEAR || ev.use == IRON_PLACE_EVERY) {
+        say(t, use_name(ev.use));
     } else if (ev.use != IRON_PLACE_NO_USE) {
         /* The part of the part that is read, when it is not the whole. */
         const char *sub = ev.top && ev.top != n && ev.top->kind == IRON_NODE_FIELD_ACCESS

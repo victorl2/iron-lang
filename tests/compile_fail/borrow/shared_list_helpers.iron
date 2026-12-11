@@ -1,0 +1,38 @@
+// A list of pointers filled through a helper that appends its argument,
+// read at an index and then by a helper that reads every element (#1110).
+// The index read keeps the list from standing for one pointer
+// (ptr_shared_in_list_released.iron); its element still has a row of its
+// own, and the whole-list read after the release reaches it: E0376.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+func append(var ps: [*Cell], p: *Cell) {
+    ps.push(p)
+}
+
+func total(ps: [*Cell]) -> Int {
+    var n = 0
+    for p in ps {
+        n += p.v
+    }
+    return n
+}
+
+//iron:borrow
+func main() {
+    var s = shared Pair(Cell(74))
+    var ps: [*Cell] = []
+    append(ps, ptr(s.c))
+    val first = ps[0].v
+    s = shared Pair(Cell(0))
+    println("{total(ps)} {first}")
+}

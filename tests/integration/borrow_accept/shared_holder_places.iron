@@ -1,0 +1,70 @@
+// Near misses of compile_fail/borrow/shared_element_last.iron and
+// shared_field_last.iron (#1110): a handle kept in an element or a field of
+// a confined local is one holder of its object among the others.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+object Saved {
+    val handle: shared Pair
+}
+
+object View {
+    val p: *Cell
+}
+
+// A second handle outlives the list.
+func element_kept() -> Int {
+    var s = shared Pair(Cell(42))
+    val keep = s
+    var view = View(s.c)
+    {
+        val saved = [s]
+        s = shared Pair(Cell(0))
+        view = View(saved[0].c)
+    }
+    return view.p.v + keep.c.v
+}
+
+// A second handle outlives the object holding the first.
+func field_kept() -> Int {
+    var s = shared Pair(Cell(42))
+    val keep = s
+    var view = View(s.c)
+    {
+        val saved = Saved(s)
+        s = shared Pair(Cell(0))
+        view = View(saved.handle.c)
+    }
+    return view.p.v + keep.c.v
+}
+
+// The pointer is used while the list still holds the object.
+func used_inside() -> Int {
+    var s = shared Pair(Cell(7))
+    var n = 0
+    {
+        val saved = [s]
+        s = shared Pair(Cell(0))
+        val view = View(saved[0].c)
+        n = view.p.v
+    }
+    return n + s.c.v
+}
+
+// Assigning the variable the handle was copied from leaves the field's.
+func field_holds() -> Int {
+    var s = shared Pair(Cell(3))
+    val saved = Saved(s)
+    val view = View(saved.handle.c)
+    s = shared Pair(Cell(0))
+    return view.p.v
+}
+
+func main() {
+    println("{element_kept()} {field_kept()} {used_inside()} {field_holds()}")
+}
