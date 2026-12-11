@@ -1,0 +1,30 @@
+// A `shared` handle kept in a field of a local object is the last one to
+// its object; a pointer into the object is returned, and the object ends
+// with the local on the way out (#1110). E0376.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+object Saved {
+    val handle: shared Pair
+}
+
+object View {
+    val p: *Cell
+}
+
+//iron:borrow
+func make() -> View {
+    var s = shared Pair(Cell(1))
+    val saved = Saved(s)
+    s = shared Pair(Cell(0))
+    return View(saved.handle.c)
+}
+
+func main() {
+    println("{make().p.v}")
+}

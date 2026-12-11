@@ -1,0 +1,24 @@
+// An entry of a local map whose value has a `drop` that reads a pointer
+// into an arena: the arena is reset, then the entry is removed and its
+// destructor reads the storage the reset ended (#1110). E0376 at the
+// entry, the one place that still borrows from the arena.
+object Target {
+    val n: Int
+}
+
+object Reader {
+    val p: *Target
+    drop {
+        println("drop {self.p.n}")
+    }
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val t = heap(in: a) Target(1)
+    var m = Map[Int, Reader]()
+    m.put(4, Reader(t))
+    a.reset()
+    m.remove(4)
+}

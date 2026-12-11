@@ -3281,9 +3281,9 @@ static void drop_entry(Loans *c, Iron_Flow *f, void *state, int slot, const Iron
                        Iron_Span at) {
     int row = c->place_row ? c->place_row[slot] : -1;
     if (row < 0) return;
-    if (iron_flow_final(f) && (test(dang_some(c, state), row) || test(dang_all(c, state), row)) &&
-        c->dangle[row].why == IRON_LOAN_END_SCOPE)
-        report_use(c, state, row, at, true);
+    /* Whatever ended what it borrows: a scope, a `free`, an arena reset. */
+    if (iron_flow_final(f) && (test(dang_some(c, state), row) || test(dang_all(c, state), row)))
+        report_use(c, state, row, at, c->dangle[row].why == IRON_LOAN_END_SCOPE);
     uint64_t *loans = scratch(c);
     if (!loans) return;
     if (value) loans_of(c, state, value, loans, 0);
@@ -3359,7 +3359,7 @@ static void place_expr(Loans *c, Iron_Flow *f, void *state, Iron_Node *e) {
 /* The aggregate `decl` is destroyed: its entries' destructors run, and the
  * handles it holds are released. */
 static void place_scope_exit(Loans *c, Iron_Flow *f, void *state, const Iron_Node *decl,
-                             Iron_Span at) {
+                             Iron_Span at, bool returning) {
     if (!iron_place_owner(c->places, decl)) return;
     for (int i = 0; i < iron_place_count(c->places); i++) {
         const Iron_Place *p = iron_place_at(c->places, i);
@@ -3370,8 +3370,13 @@ static void place_scope_exit(Loans *c, Iron_Flow *f, void *state, const Iron_Nod
         }
         if (!iron_rc_holder(c->rc_locals, p->store)) continue;
         int released = iron_rc_bind(c->rc_locals, rc_sets(c, state), p->store, NULL);
-        if (released >= 0)
-            end_named_origin(c, state, c->rc_first + released, at, IRON_LOAN_END_SCOPE, p->name);
+        if (released < 0) continue;
+        int col = c->rc_first + released;
+        /* The result points into the object the aggregate held last. */
+        bool returned = returning && iron_flow_final(f) && test(row_loans(c, state, c->n), col);
+        end_named_origin(c, state, col, at, IRON_LOAN_END_SCOPE, p->name);
+        int owner = iron_flow_binding_index(c->table, (Iron_FlowBinding){ decl, p->owner_name });
+        if (returned && owner >= 0) report_return(c, owner, IRON_LOAN_END_SCOPE, at);
     }
 }
 
@@ -3691,7 +3696,8 @@ static void ls_scope_exit(Iron_Flow *f, void *state, const Iron_Node *scope,
     for (int k = 0; k < count; k++) {
         int idx = iron_flow_binding_index(c->table, locals[k]);
         if (idx < 0) continue;
-        if (c->places) place_scope_exit(c, f, state, locals[k].decl, end_of(scope));
+        if (c->places)
+            place_scope_exit(c, f, state, locals[k].decl, end_of(scope), kind == IRON_FLOW_EXIT_RETURN);
         /* Its `drop` block runs now and may read what it holds. */
         if (final && (test(dang_some(c, state), idx) || test(dang_all(c, state), idx)) &&
             c->kind[idx] == KIND_STACK &&
