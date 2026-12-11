@@ -1,0 +1,21 @@
+// #1359: the standard library reach closure walks the type arguments of a
+// method call (`w.echo[T](...)`), with function and optional types.
+object W {
+    val n: Int
+    func echo[T](x: T) -> T {
+        return x
+    }
+}
+
+func inc(x: Int) -> Int {
+    return x + 1
+}
+
+func main() {
+    var w = W(1)
+    println("{w.echo[Int](3)}")
+    val f = w.echo[func(Int) -> Int](inc)
+    println("{f(2)}")
+    val o = w.echo[Int?](null)
+    println("{o == null}")
+}
