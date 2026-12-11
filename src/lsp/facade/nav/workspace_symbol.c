@@ -357,13 +357,11 @@ void ilsp_facade_nav_workspace_symbol(IronLsp_Server         *server,
     open_source_t *open_sources = snapshot_open_sources(
         server, arena);
 
-    /* Iterate workspace_index entries. Coarse read -- the workspace
-     * index owns its own mutex, but we take a snapshot under our own
-     * discipline by reading the entries array once. */
-    size_t n_entries = (size_t)hmlenu(wi->entries);
+    size_t n_entries = 0;
+    char **paths = ilsp_workspace_index_snapshot_paths(wi, &n_entries);
     for (size_t i = 0; i < n_entries; i++) {
         if (cancel && atomic_load(cancel)) break;
-        IronLsp_IndexEntry *entry = wi->entries[i].value;
+        IronLsp_IndexEntry *entry = ilsp_workspace_index_lookup(wi, paths[i]);
         if (!entry || !entry->program || !ilsp_workspace_folder_for(wi, entry->canonical_path)) continue;
         /* Open overlays missing from the index are parsed below. */
         if (has_open_source(open_sources, entry->canonical_path)) continue;
@@ -371,6 +369,9 @@ void ilsp_facade_nav_workspace_symbol(IronLsp_Server         *server,
         score_program(server, entry, source, rest,
                        prefix, prefix_len, arena, &cands);
     }
+
+    for (size_t i = 0; i < n_entries; i++) free(paths[i]);
+    free(paths);
 
     for (ptrdiff_t i = 0; i < arrlen(open_sources); i++) {
         if (cancel && atomic_load(cancel)) break;

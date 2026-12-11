@@ -76,6 +76,9 @@ typedef struct IronLsp_IndexEntry {
 
     Iron_AnalyzeResult last_analyze;     /* valid when .analyzed == true */
     bool               analyzed;
+    bool               open_buffer;      /* unsaved editor overlay survives folder removal */
+    bool               loading;          /* dispatcher registered this file for background parsing */
+    bool               discarded;        /* removed or superseded while loading */
 
     int64_t            last_used_tick;   /* LRU stamp */
 
@@ -107,6 +110,11 @@ typedef struct IronLsp_WorkspaceIndex {
     struct { char *key; IronLsp_IndexEntry *value; } *entries;
     int                         analyzed_count;   /* for LRU cap */
     iron_mutex_t                lock;             /* coarse lock */
+    IronLsp_IndexEntry        **parse_queue;      /* guarded by lock */
+    iron_cond_t                 parse_changed;
+    iron_thread_t               parse_thread;
+    bool                        parse_started;
+    _Atomic bool                parse_stop;
     _Atomic int_least64_t       tick;             /* monotonic LRU counter */
     struct IronLsp_StdlibCache *stdlib;           /* process-lifetime singleton ptr */
 

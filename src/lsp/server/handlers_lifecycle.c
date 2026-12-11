@@ -113,14 +113,6 @@ void ilsp_handle_workspace_folders(IronLsp_Server *s, yyjson_doc *request, Iron_
     yyjson_val *added = yyjson_obj_get(event, "added");
     yyjson_arr_foreach(added, i, n, folder)
         add_folder(s, yyjson_get_str(yyjson_obj_get(folder, "uri")), true);
-    /* Keep open buffers from removed folders available for document requests. */
-    for (ptrdiff_t j = 0; s->documents && j < shlen(s->documents); j++) {
-        IronLsp_Document *doc = s->documents[j].value;
-        char *path = ilsp_workspace_path_from_uri(doc->uri);
-        if (path && !ilsp_workspace_index_lookup(s->workspace_index, path))
-            ilsp_workspace_index_update_buffer(s->workspace_index, path, doc->text, doc->text_len);
-        free(path);
-    }
     ilsp_send_workspace_diagnostic_refresh(s);
     (void)arena;
 }

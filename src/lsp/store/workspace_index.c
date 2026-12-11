@@ -196,8 +196,9 @@ static void invalidate_path_locked(IronLsp_WorkspaceIndex *wi,
     /* Plan 05 Task 01 (D-07): drop this entry's iface-workspace
      * contributions before freeing its arena. */
     if (e && wi->iface_ws) ilsp_iface_ws_drop_for_entry(wi->iface_ws, e);
-    free_entry(e);
     shdel(wi->entries, canonical_path);
+    if (e && e->loading) e->discarded = true;  /* parser owns it until completion */
+    else free_entry(e);
     if (was_analyzed && wi->analyzed_count > 0) wi->analyzed_count--;
 }
 
@@ -231,29 +232,27 @@ typedef struct {
     bool                    skip_indexed;
 } WalkCtx;
 
-/* Insert or replace an entry from owned path and source buffers. Takes
- * wi->lock internally and consumes both buffers on every return path. */
-static void add_or_replace_owned_entry(IronLsp_WorkspaceIndex *wi,
-                                        char *canon,
-                                        char *src,
-                                        size_t src_len) {
+/* Consume path and source on every return path. The resulting entry is private
+ * until its complete syntax tree and line index can be published together. */
+static IronLsp_IndexEntry *parse_entry(char *canon, char *src, size_t src_len,
+                                       const _Atomic bool *cancel) {
     /* 1. Allocate heap arena (entry owns it). */
     Iron_Arena *arena = (Iron_Arena *)malloc(sizeof(Iron_Arena));
-    if (!arena) { free(src); free(canon); return; }
+    if (!arena) { free(src); free(canon); return NULL; }
     *arena = iron_arena_create(64 * 1024);
 
     /* 2. Throw-away diaglist for parse-only; we don't emit to the client
      *    at warm-seed time (D-01 leaves analyze for on-demand). */
     Iron_DiagList diags = iron_diaglist_create();
     Iron_Program *prog  = ilsp_workspace_index_parse_buffer(
-        src, src_len, canon, arena, &diags, NULL);
+        src, src_len, canon, arena, &diags, cancel);
     iron_diaglist_free(&diags);
     if (!prog) {
         iron_arena_free(arena);
         free(arena);
         free(src);
         free(canon);
-        return;
+        return NULL;
     }
 
     /* 3. LineIndex for span translation. */
@@ -263,7 +262,7 @@ static void add_or_replace_owned_entry(IronLsp_WorkspaceIndex *wi,
         free(arena);
         free(src);
         free(canon);
-        return;
+        return NULL;
     }
     ilsp_line_index_init(&e->line_idx);
     ilsp_line_index_rebuild(&e->line_idx, src, src_len);
@@ -276,8 +275,15 @@ static void add_or_replace_owned_entry(IronLsp_WorkspaceIndex *wi,
     e->program          = prog;
     e->content_hash     = hash_prefix_from_bytes(src, src_len);
     e->analyzed         = false;
-    e->last_used_tick   = atomic_fetch_add(&wi->tick, 1);
+    return e;
+}
 
+static void add_or_replace_owned_entry(IronLsp_WorkspaceIndex *wi, char *canon,
+                                       char *src, size_t len, bool open_buffer) {
+    IronLsp_IndexEntry *e = parse_entry(canon, src, len, NULL);
+    if (!e) return;
+    e->open_buffer = open_buffer;
+    e->last_used_tick = atomic_fetch_add(&wi->tick, 1);
     /* 4. Insert under mutex; replace if already present. */
     IRON_MUTEX_LOCK(wi->lock);
     invalidate_path_locked(wi, e->canonical_path);
@@ -297,7 +303,71 @@ static void add_or_replace_entry(IronLsp_WorkspaceIndex *wi,
     char *src = slurp_file(canon, &src_len);
     if (!src) { free(canon); return; }
 
-    add_or_replace_owned_entry(wi, canon, src, src_len);
+    add_or_replace_owned_entry(wi, canon, src, src_len, false);
+}
+
+/* Folder notifications register paths immediately. Parsing a new folder does
+ * not block requests for documents already indexed. A reader of a newly
+ * discovered file waits for its own entry to become available. */
+static void *parse_queued_files(void *argument) {
+    IronLsp_WorkspaceIndex *wi = argument;
+    IRON_MUTEX_LOCK(wi->lock);
+    for (;;) {
+        while (!arrlen(wi->parse_queue) && !atomic_load(&wi->parse_stop))
+            IRON_COND_WAIT(wi->parse_changed, wi->lock);
+        if (!arrlen(wi->parse_queue)) break;
+        IronLsp_IndexEntry *slot = arrpop(wi->parse_queue);
+        char *path = !slot->discarded && !atomic_load(&wi->parse_stop)
+            ? strdup(slot->canonical_path) : NULL;
+        IRON_MUTEX_UNLOCK(wi->lock);
+
+        size_t len = 0;
+        char *source = path ? slurp_file(path, &len) : NULL;
+        IronLsp_IndexEntry *parsed = source ? parse_entry(path, source, len, &wi->parse_stop) : NULL;
+        if (!source) free(path);
+
+        IRON_MUTEX_LOCK(wi->lock);
+        if (slot->discarded) {
+            free_entry(parsed);
+            free_entry(slot);
+        } else if (parsed) {
+            free(slot->canonical_path);
+            *slot = *parsed;
+            free(parsed);
+        } else {
+            slot->loading = false;
+        }
+        IRON_COND_BROADCAST(wi->parse_changed);
+    }
+    IRON_MUTEX_UNLOCK(wi->lock);
+    return NULL;
+}
+
+static void queue_file(IronLsp_WorkspaceIndex *wi, const char *path) {
+    char *key = ilsp_workspace_canonical_path(path);
+    if (!key) return;
+    IRON_MUTEX_LOCK(wi->lock);
+    if (shgeti(wi->entries, key) >= 0) {
+        IRON_MUTEX_UNLOCK(wi->lock);
+        free(key);
+        return;
+    }
+    if (!wi->parse_started)
+        wi->parse_started = IRON_THREAD_CREATE(wi->parse_thread, parse_queued_files, wi) == 0;
+    IronLsp_IndexEntry *slot = wi->parse_started ? calloc(1, sizeof(*slot)) : NULL;
+    if (slot) {
+        slot->canonical_path = key;
+        slot->loading = true;
+        shput(wi->entries, key, slot);
+        arrput(wi->parse_queue, slot);
+        wi->bulk_analyze_done = false;
+        IRON_COND_SIGNAL(wi->parse_changed);
+    }
+    IRON_MUTEX_UNLOCK(wi->lock);
+    if (!slot) {
+        free(key);
+        add_or_replace_entry(wi, path);
+    }
 }
 
 /* Recursive readdir walker. Follows directories (skipping excluded
@@ -328,8 +398,8 @@ static void walk_dir(WalkCtx *ctx, const char *dir_path) {
                 ctx->cap_hit = true;
                 break;
             }
-            if (ctx->skip_indexed && ilsp_workspace_index_lookup(ctx->wi, child)) continue;
-            add_or_replace_entry(ctx->wi, child);
+            if (ctx->skip_indexed) queue_file(ctx->wi, child);
+            else add_or_replace_entry(ctx->wi, child);
             ctx->files_seen++;
         }
     }
@@ -345,6 +415,8 @@ IronLsp_WorkspaceIndex *ilsp_workspace_index_create(const char *workspace_root) 
     wi->entries        = NULL;
     sh_new_strdup(wi->entries);
     IRON_MUTEX_INIT(wi->lock);
+    IRON_COND_INIT(wi->parse_changed);
+    atomic_init(&wi->parse_stop, false);
     atomic_store(&wi->tick, 0);
     wi->analyzed_count = 0;
     wi->stdlib = NULL;
@@ -361,6 +433,15 @@ IronLsp_WorkspaceIndex *ilsp_workspace_index_create(const char *workspace_root) 
 
 void ilsp_workspace_index_destroy(IronLsp_WorkspaceIndex *wi) {
     if (!wi) return;
+    if (wi->parse_started) {
+        IRON_MUTEX_LOCK(wi->lock);
+        atomic_store(&wi->parse_stop, true);
+        IRON_COND_BROADCAST(wi->parse_changed);
+        IRON_MUTEX_UNLOCK(wi->lock);
+        IRON_THREAD_JOIN(wi->parse_thread);
+    }
+    arrfree(wi->parse_queue);
+    IRON_COND_DESTROY(wi->parse_changed);
     IRON_MUTEX_LOCK(wi->lock);
     if (wi->entries) {
         for (ptrdiff_t i = 0; i < shlen(wi->entries); i++) {
@@ -412,6 +493,8 @@ IronLsp_IndexEntry *ilsp_workspace_index_lookup(IronLsp_WorkspaceIndex *wi,
     }
     ptrdiff_t idx = shgeti(wi->entries, key);
     IronLsp_IndexEntry *e = (idx >= 0) ? wi->entries[idx].value : NULL;
+    while (e && e->loading) IRON_COND_WAIT(wi->parse_changed, wi->lock);
+    if (e && !e->program) e = NULL;
     if (e) {
         e->last_used_tick = atomic_fetch_add(&wi->tick, 1);
     }
@@ -447,7 +530,7 @@ void ilsp_workspace_index_update_buffer(IronLsp_WorkspaceIndex *wi,
     if (!src) { free(canon); return; }
     memcpy(src, source, source_len);
     src[source_len] = '\0';
-    add_or_replace_owned_entry(wi, canon, src, source_len);
+    add_or_replace_owned_entry(wi, canon, src, source_len, true);
 }
 
 void ilsp_workspace_index_refresh_path(IronLsp_WorkspaceIndex *wi,
@@ -689,8 +772,12 @@ void ilsp_workspace_remove_folder(IronLsp_WorkspaceIndex *wi, const char *path) 
         size_t n = 0;
         char **paths = ilsp_workspace_index_snapshot_paths(wi, &n);
         for (size_t j = 0; j < n; j++) {
-            if (inside(paths[j], path) && !ilsp_workspace_folder_for(wi, paths[j]))
-                ilsp_workspace_index_invalidate_path(wi, paths[j]);
+            if (inside(paths[j], path) && !ilsp_workspace_folder_for(wi, paths[j])) {
+                IRON_MUTEX_LOCK(wi->lock);
+                IronLsp_IndexEntry *entry = shget(wi->entries, paths[j]);
+                if (entry && !entry->open_buffer) invalidate_path_locked(wi, paths[j]);
+                IRON_MUTEX_UNLOCK(wi->lock);
+            }
             free(paths[j]);
         }
         free(paths);
