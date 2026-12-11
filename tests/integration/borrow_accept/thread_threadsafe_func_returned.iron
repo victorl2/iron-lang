@@ -1,0 +1,56 @@
+-- A function declared to return `threadsafe func` returns a lambda, a local
+-- holding one, or a named function: the promise is checked at the
+-- `return` and the value is an ordinary function value, which a task may
+-- then call (#1402).
+func adder(k: Int) -> threadsafe func(Int) -> Int {
+    val f = func(x: Int) -> Int {
+        return x + k
+    }
+    return f
+}
+
+func bound_adder(k: Int) -> threadsafe func(Int) -> Int {
+    val f: threadsafe func(Int) -> Int = func(x: Int) -> Int {
+        return x + k
+    }
+    return f
+}
+
+func direct_adder(k: Int) -> threadsafe func(Int) -> Int {
+    return func(x: Int) -> Int {
+        return x + k
+    }
+}
+
+func twice(n: Int) -> Int {
+    return n * 2
+}
+
+func named() -> threadsafe func(Int) -> Int {
+    return twice
+}
+
+func pick(flag: Bool, k: Int) -> threadsafe func(Int) -> Int {
+    if flag {
+        return func(x: Int) -> Int {
+            return x + k
+        }
+    }
+    return twice
+}
+
+//iron:borrow
+func main() {
+    val f = adder(2)
+    val g = named()
+    val h = pick(true, 10)
+    val i = pick(false, 10)
+    val t = spawn("w") {
+        return f(3) + g(4) + h(5) + i(6)
+    }
+    val r = await t
+    println("{r}")
+    val b = bound_adder(2)
+    val d = direct_adder(2)
+    println("{b(3)} {d(3)}")
+}

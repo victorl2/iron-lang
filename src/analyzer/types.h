@@ -274,6 +274,11 @@ Iron_Type *iron_type_make_tuple(Iron_Arena *a, Iron_Type **elem_types, int count
 /* Structural equality — two types are equal iff they have the same structure.
  * Primitive singletons compare by pointer, compound types compare recursively. */
 bool iron_type_equals(const Iron_Type *a, const Iron_Type *b);
+/* The same type but for the `threadsafe` promise of a function type, at
+ * any depth: the promise is checked where a value is stored (manual
+ * 5.3.1) and changes nothing about the value, so code after the type
+ * checker compares with this. */
+bool iron_type_same_value(const Iron_Type *a, const Iron_Type *b);
 
 /* Return a human-readable string for the type (arena-allocated).
  * Examples: "Int", "Bool", "Int?", "[Int; 5]", "func(Int, Bool) -> String"

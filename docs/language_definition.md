@@ -2052,7 +2052,9 @@ object changes goes behind a lock or an atomic: a `Mutex[T]` field, or a
 copies of the object are to share it, is thread-safe when `T` may be
 shared under a lock (6.9.8). A
 `threadsafe func(A) -> R` accepts a named function or a closure whose
-captures are all thread-safe and immutable. The parameter and result types
+captures are all thread-safe and immutable, wherever one is stored,
+passed or returned (`func make() -> threadsafe func(Int) -> Int` may
+`return` a lambda or a local that holds one). The parameter and result types
 describe calls to the function. They are independent of its captures.
 
 A field can carry a promise, for example `var job: threadsafe func() -> Int`.

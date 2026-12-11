@@ -1,0 +1,14 @@
+-- The promise of a `threadsafe func` return type is checked at the
+-- `return` (#1402).
+func counter() -> threadsafe func() -> Int {
+    var n = 0
+    return func() -> Int {
+        n += 1
+        return n
+    }
+}
+
+func main() {
+    val f = counter()
+    println("{f()}")
+}
