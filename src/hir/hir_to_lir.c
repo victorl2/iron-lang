@@ -6185,6 +6185,10 @@ static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block) {
 /* ── Pass 1: Flatten an HIR function to pre-SSA CFG ────────────────────── */
 static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     if (hir_func->is_extern) return; /* extern functions have no body */
+    /* Block labels are numbered within each function (a C label is unique
+     * by its block id), so that the functions lowered before this one, and
+     * dropped later as unreachable, do not change its C (#1287). */
+    ctx->label_counter = 0;
 
     /* Empty-body stub functions (e.g., stdlib wrappers like Time.now() -> Float {},
      * Time.sleep(ms: Int) {}) are treated as extern stubs — the C implementation

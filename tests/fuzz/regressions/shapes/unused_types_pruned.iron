@@ -1,0 +1,51 @@
+// #1287: types nothing emitted uses (one with a drop, an enum, one only a
+// dead function names) are left out of the C; the used ones, a drop through
+// a field and an interface implementor still work.
+object Unused {
+    val name: String
+    drop {
+        println("drop unused")
+    }
+}
+
+enum UnusedColor { Red, Green }
+
+object OnlyInDeadCode {
+    val items: [Int]
+}
+
+object Inner {
+    val n: Int
+}
+
+object Outer {
+    val inner: Inner
+    drop {
+        println("drop outer {self.inner.n}")
+    }
+}
+
+interface Named {
+    readonly func name() -> String
+}
+
+object Tagged impl Named {
+    val label: String
+    readonly func name() -> String {
+        return self.label
+    }
+}
+
+func dead_path() -> Int {
+    val o = OnlyInDeadCode([1, 2])
+    return o.items.len()
+}
+
+func main() {
+    {
+        val o = Outer(Inner(4))
+        println("outer {o.inner.n}")
+    }
+    val n: Named = Tagged("t")
+    println("named {n.name()}")
+}

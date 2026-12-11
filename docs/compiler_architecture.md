@@ -220,13 +220,31 @@ program cannot call (#1123): the prelude and imported modules (`ml` declares
 thousands of operators) were otherwise optimized, emitted with external
 linkage and compiled by clang. Roots are `main`, the test functions,
 lifted functions (closures, task and parallel-for bodies, module init and
-deinit), extern functions and runtime stubs, the methods the emitter calls by
-name (`drop`, `copy`, `clone`, `hash`, `equals`, `to_string`, and any method
-named like an interface method, for the dispatchers), and in a library
-archive every function that is not the standard library's. Edges are the
-function names instructions carry (direct calls, FUNC_REF, MAKE_CLOSURE,
-SPAWN, PARALLEL_FOR), compared case-insensitively without the `Iron_` prefix,
-so a mismatch keeps a function rather than dropping one.
+deinit), the hooks the emitter calls by name (`drop`, `copy`, `hash`,
+`equals`, `to_string`, and any method named like an interface method, for
+the dispatchers), and in a library archive every function that is not the
+standard library's. Edges are the function names instructions carry (direct
+calls, FUNC_REF, MAKE_CLOSURE, SPAWN, PARALLEL_FOR), compared
+case-insensitively without the `Iron_` prefix, so a mismatch keeps a
+function rather than dropping one. Extern functions and runtime stubs are
+pruned like the rest.
+
+A hook of a declared type is a root only once a live function uses the type
+(#1287): the pass alternates between the function closure and the types the
+live functions use until neither grows. A name that only ends like a hook
+(`Ml.as_strided_copy`, key `ml_as_strided_copy`, where `Ml` is a declared
+type) is not one; a hook with no declared type before it (a builtin's) is
+always kept.
+
+After optimization, `iron_lir_prune_unused_types` removes the type
+declarations nothing left uses: a type is used when a function signature,
+an instruction, a global or an extern declaration names it, directly or
+through a field, a payload, an element, a parameter or an interface
+implementor of a type in use. The emitter then writes no struct, enum or
+helper for the others, and numbers type tags (`IRON_TAG_T`) and string
+literals over what remains. Block labels are numbered per function, so the
+C of a function does not depend on the functions before it. `c_names.c`
+stays the one place that spells a type's C name.
 
 ---
 

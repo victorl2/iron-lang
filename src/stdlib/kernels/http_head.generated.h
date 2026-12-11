@@ -77,8 +77,8 @@ IRON_ARCHIVE_LOCAL void __iron_module_init(void);
 
 IRON_ARCHIVE_LOCAL void __iron_module_init(void) {
 entry_b1:;
-    goto return_exit_266_b2;
-return_exit_266_b2:;
+    goto return_exit_0_b2;
+return_exit_0_b2:;
     return;
 }
 
@@ -253,12 +253,12 @@ entry_b1:;
     _v78 = _v2;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 37
-    goto while_header_27_b2;
-while_header_27_b2:;
+    goto while_header_0_b2;
+while_header_0_b2:;
     int64_t _v77 = _v78;
     int64_t _v6 = _v1.len;
-    if ((_v6 - _v5) >= ((int64_t)16LL)) goto while_body_28_b3; else goto while_exit_29_b4;
-while_body_28_b3:;
+    if ((_v6 - _v5) >= ((int64_t)16LL)) goto while_body_1_b3; else goto while_exit_2_b4;
+while_body_1_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 38
     Iron_Simd_uint8_tx16 _v13 = iron_t_simd_load(Iron_Simd_uint8_tx16, _v1, _v5);
@@ -269,12 +269,12 @@ while_body_28_b3:;
     uint64_t _v20 = iron_simd_bits(_v18);
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 40
-    if (_v20 != ((uint64_t)0LL)) goto if_then_30_b5; else goto if_merge_31_b6;
-while_exit_29_b4:;
+    if (_v20 != ((uint64_t)0LL)) goto if_then_3_b5; else goto if_merge_4_b6;
+while_exit_2_b4:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 50
-    goto while_header_40_b15;
-if_then_30_b5:;
+    goto while_header_13_b15;
+if_then_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 41
     Iron_Simd_uint8_tx16 _v25 = iron_t_simd_splat(Iron_Simd_uint8_tx16, ((uint8_t)10LL));
@@ -283,8 +283,8 @@ if_then_30_b5:;
     uint64_t _v32 = _v20 & (_v29 >> 1);
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 42
-    if (_v32 != ((uint64_t)0LL)) goto if_then_32_b7; else goto if_merge_33_b8;
-if_merge_31_b6:;
+    if (_v32 != ((uint64_t)0LL)) goto if_then_5_b7; else goto if_merge_6_b8;
+if_merge_4_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 48
     int64_t _v50 = _v5 + ((int64_t)16LL);
@@ -292,28 +292,28 @@ if_merge_31_b6:;
     _v78 = _v50;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 37
-    goto while_header_27_b2;
-if_then_32_b7:;
+    goto while_header_0_b2;
+if_then_5_b7:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 42
     int64_t _v37 = iron_ctz_u64(_v32);
     int64_t _v38 = _v5 + _v37;
-    goto drop_cleanup_35_b10;
-if_merge_33_b8:;
+    goto drop_cleanup_8_b10;
+if_merge_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 43
-    if ((_v20 & ((uint64_t)32768LL)) != ((uint64_t)0LL)) goto if_then_38_b13; else goto if_merge_39_b14;
-return_exit_34_b9:;
+    if ((_v20 & ((uint64_t)32768LL)) != ((uint64_t)0LL)) goto if_then_11_b13; else goto if_merge_12_b14;
+return_exit_7_b9:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 42
     return _v38;
-drop_cleanup_35_b10:;
-    goto drop_cleanup_36_b11;
-drop_cleanup_36_b11:;
-    goto drop_cleanup_37_b12;
-drop_cleanup_37_b12:;
-    goto return_exit_34_b9;
-if_then_38_b13:;
+drop_cleanup_8_b10:;
+    goto drop_cleanup_9_b11;
+drop_cleanup_9_b11:;
+    goto drop_cleanup_10_b12;
+drop_cleanup_10_b12:;
+    goto return_exit_7_b9;
+if_then_11_b13:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 44
     int64_t _v47 = _v5 + ((int64_t)15LL);
@@ -321,53 +321,53 @@ if_then_38_b13:;
     _v78 = _v47;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 45
-    goto while_header_27_b2;
-if_merge_39_b14:;
+    goto while_header_0_b2;
+if_merge_12_b14:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 40
-    goto if_merge_31_b6;
-while_header_40_b15:;
+    goto if_merge_4_b6;
+while_header_13_b15:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 50
     int64_t _v54 = _v1.len;
-    if ((_v5 + ((int64_t)1LL)) < _v54) goto while_body_41_b16; else goto while_exit_42_b17;
-while_body_41_b16:;
+    if ((_v5 + ((int64_t)1LL)) < _v54) goto while_body_14_b16; else goto while_exit_15_b17;
+while_body_14_b16:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 51
     uint8_t _v57 = _v1.ptr[iron_bounds_idx(_v5, _v1.len, IRON_SITE)];
     bool _v59 = _v57 == ((uint8_t)13LL);
     _v80 = _v67;
-    if (_v59) goto and_rhs_43_b18; else goto and_merge_44_b19;
-while_exit_42_b17:;
+    if (_v59) goto and_rhs_16_b18; else goto and_merge_17_b19;
+while_exit_15_b17:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 54
     return (-(((int64_t)1LL)));
-and_rhs_43_b18:;
+and_rhs_16_b18:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 51
     uint8_t _v63 = _v1.ptr[iron_bounds_idx((_v5 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
     _v80 = (_v63 == ((uint8_t)10LL));
-    goto and_merge_44_b19;
-and_merge_44_b19:;
-    if (_v80) goto if_then_45_b20; else goto if_merge_46_b21;
-if_then_45_b20:;
+    goto and_merge_17_b19;
+and_merge_17_b19:;
+    if (_v80) goto if_then_18_b20; else goto if_merge_19_b21;
+if_then_18_b20:;
     int64_t _v68 = _v5;
-    goto drop_cleanup_48_b23;
-if_merge_46_b21:;
+    goto drop_cleanup_21_b23;
+if_merge_19_b21:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 52
     _v5 = (_v5 + ((int64_t)1LL));
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 50
-    goto while_header_40_b15;
-return_exit_47_b22:;
+    goto while_header_13_b15;
+return_exit_20_b22:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 51
     return _v68;
-drop_cleanup_48_b23:;
-    goto drop_cleanup_49_b24;
-drop_cleanup_49_b24:;
-    goto return_exit_47_b22;
+drop_cleanup_21_b23:;
+    goto drop_cleanup_22_b24;
+drop_cleanup_22_b24:;
+    goto return_exit_20_b22;
 }
 
 int64_t Iron_http_kernel_find_byte(Iron_View_uint8_t _v1, int64_t _v2, uint8_t _v3) {
@@ -389,12 +389,12 @@ entry_b1:;
     _v47 = _v2;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 62
-    goto while_header_50_b2;
-while_header_50_b2:;
+    goto while_header_0_b2;
+while_header_0_b2:;
     int64_t _v46 = _v47;
     int64_t _v10 = _v1.len;
-    if ((_v10 - _v7) >= ((int64_t)16LL)) goto while_body_51_b3; else goto while_exit_52_b4;
-while_body_51_b3:;
+    if ((_v10 - _v7) >= ((int64_t)16LL)) goto while_body_1_b3; else goto while_exit_2_b4;
+while_body_1_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 63
     Iron_Simd_uint8_tx16 _v17 = iron_t_simd_load(Iron_Simd_uint8_tx16, _v1, _v7);
@@ -402,19 +402,19 @@ while_body_51_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 64
     bool _v21 = iron_simd_any(_v19);
-    if (_v21) goto if_then_53_b5; else goto if_merge_54_b6;
-while_exit_52_b4:;
+    if (_v21) goto if_then_3_b5; else goto if_merge_4_b6;
+while_exit_2_b4:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 67
-    goto while_header_58_b10;
-if_then_53_b5:;
+    goto while_header_8_b10;
+if_then_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 64
     uint64_t _v24 = iron_simd_bits(_v19);
     int64_t _v26 = iron_ctz_u64(_v24);
     int64_t _v27 = _v7 + _v26;
-    goto drop_cleanup_56_b8;
-if_merge_54_b6:;
+    goto drop_cleanup_6_b8;
+if_merge_4_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 65
     int64_t _v32 = _v7 + ((int64_t)16LL);
@@ -422,37 +422,37 @@ if_merge_54_b6:;
     _v47 = _v32;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 62
-    goto while_header_50_b2;
-return_exit_55_b7:;
+    goto while_header_0_b2;
+return_exit_5_b7:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 64
     return _v27;
-drop_cleanup_56_b8:;
-    goto drop_cleanup_57_b9;
-drop_cleanup_57_b9:;
-    goto return_exit_55_b7;
-while_header_58_b10:;
+drop_cleanup_6_b8:;
+    goto drop_cleanup_7_b9;
+drop_cleanup_7_b9:;
+    goto return_exit_5_b7;
+while_header_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 67
     int64_t _v34 = _v1.len;
     bool _v35 = _v7 < _v34;
     _v49 = _v40;
-    if (_v35) goto and_rhs_61_b13; else goto and_merge_62_b14;
-while_body_59_b11:;
+    if (_v35) goto and_rhs_11_b13; else goto and_merge_12_b14;
+while_body_9_b11:;
     _v7 = (_v7 + ((int64_t)1LL));
-    goto while_header_58_b10;
-while_exit_60_b12:;
+    goto while_header_8_b10;
+while_exit_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 68
     return _v7;
-and_rhs_61_b13:;
+and_rhs_11_b13:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 67
     uint8_t _v37 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     _v49 = (_v37 != _v3);
-    goto and_merge_62_b14;
-and_merge_62_b14:;
-    if (_v49) goto while_body_59_b11; else goto while_exit_60_b12;
+    goto and_merge_12_b14;
+and_merge_12_b14:;
+    if (_v49) goto while_body_9_b11; else goto while_exit_10_b12;
 }
 
 bool Iron_http_kernel_tchar(uint8_t _v1) {
@@ -503,105 +503,105 @@ entry_b1:;
     bool _v62 = true;
     bool _v66 = true;
     _v67 = false;
-    if (_v6) goto and_rhs_63_b2; else goto and_merge_64_b3;
-and_rhs_63_b2:;
+    if (_v6) goto and_rhs_0_b2; else goto and_merge_1_b3;
+and_rhs_0_b2:;
     _v67 = (_v1 <= ((uint8_t)57LL));
-    goto and_merge_64_b3;
-and_merge_64_b3:;
+    goto and_merge_1_b3;
+and_merge_1_b3:;
     _v68 = _v18;
-    if (_v67) goto or_merge_66_b5; else goto or_rhs_65_b4;
-or_rhs_65_b4:;
+    if (_v67) goto or_merge_3_b5; else goto or_rhs_2_b4;
+or_rhs_2_b4:;
     bool _v12 = _v4 >= ((uint8_t)97LL);
     _v69 = _v16;
-    if (_v12) goto and_rhs_67_b6; else goto and_merge_68_b7;
-or_merge_66_b5:;
+    if (_v12) goto and_rhs_4_b6; else goto and_merge_5_b7;
+or_merge_3_b5:;
     _v70 = _v22;
-    if (_v68) goto or_merge_70_b9; else goto or_rhs_69_b8;
-and_rhs_67_b6:;
+    if (_v68) goto or_merge_7_b9; else goto or_rhs_6_b8;
+and_rhs_4_b6:;
     _v69 = (_v4 <= ((uint8_t)122LL));
-    goto and_merge_68_b7;
-and_merge_68_b7:;
+    goto and_merge_5_b7;
+and_merge_5_b7:;
     _v68 = _v69;
-    goto or_merge_66_b5;
-or_rhs_69_b8:;
+    goto or_merge_3_b5;
+or_rhs_6_b8:;
     _v70 = (_v1 == ((uint8_t)33LL));
-    goto or_merge_70_b9;
-or_merge_70_b9:;
+    goto or_merge_7_b9;
+or_merge_7_b9:;
     _v71 = _v30;
-    if (_v70) goto or_merge_72_b11; else goto or_rhs_71_b10;
-or_rhs_71_b10:;
+    if (_v70) goto or_merge_9_b11; else goto or_rhs_8_b10;
+or_rhs_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 75
     bool _v24 = _v1 >= ((uint8_t)35LL);
     _v72 = _v28;
-    if (_v24) goto and_rhs_73_b12; else goto and_merge_74_b13;
-or_merge_72_b11:;
+    if (_v24) goto and_rhs_10_b12; else goto and_merge_11_b13;
+or_merge_9_b11:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 74
     _v73 = _v34;
-    if (_v71) goto or_merge_76_b15; else goto or_rhs_75_b14;
-and_rhs_73_b12:;
+    if (_v71) goto or_merge_13_b15; else goto or_rhs_12_b14;
+and_rhs_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 75
     _v72 = (_v1 <= ((uint8_t)39LL));
-    goto and_merge_74_b13;
-and_merge_74_b13:;
+    goto and_merge_11_b13;
+and_merge_11_b13:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 74
     _v71 = _v72;
-    goto or_merge_72_b11;
-or_rhs_75_b14:;
+    goto or_merge_9_b11;
+or_rhs_12_b14:;
     _v73 = (_v1 == ((uint8_t)42LL));
-    goto or_merge_76_b15;
-or_merge_76_b15:;
+    goto or_merge_13_b15;
+or_merge_13_b15:;
     _v74 = _v38;
-    if (_v73) goto or_merge_78_b17; else goto or_rhs_77_b16;
-or_rhs_77_b16:;
+    if (_v73) goto or_merge_15_b17; else goto or_rhs_14_b16;
+or_rhs_14_b16:;
     _v74 = (_v1 == ((uint8_t)43LL));
-    goto or_merge_78_b17;
-or_merge_78_b17:;
+    goto or_merge_15_b17;
+or_merge_15_b17:;
     _v75 = _v42;
-    if (_v74) goto or_merge_80_b19; else goto or_rhs_79_b18;
-or_rhs_79_b18:;
+    if (_v74) goto or_merge_17_b19; else goto or_rhs_16_b18;
+or_rhs_16_b18:;
     _v75 = (_v1 == ((uint8_t)45LL));
-    goto or_merge_80_b19;
-or_merge_80_b19:;
+    goto or_merge_17_b19;
+or_merge_17_b19:;
     _v76 = _v46;
-    if (_v75) goto or_merge_82_b21; else goto or_rhs_81_b20;
-or_rhs_81_b20:;
+    if (_v75) goto or_merge_19_b21; else goto or_rhs_18_b20;
+or_rhs_18_b20:;
     _v76 = (_v1 == ((uint8_t)46LL));
-    goto or_merge_82_b21;
-or_merge_82_b21:;
+    goto or_merge_19_b21;
+or_merge_19_b21:;
     _v77 = _v50;
-    if (_v76) goto or_merge_84_b23; else goto or_rhs_83_b22;
-or_rhs_83_b22:;
+    if (_v76) goto or_merge_21_b23; else goto or_rhs_20_b22;
+or_rhs_20_b22:;
     _v77 = (_v1 == ((uint8_t)94LL));
-    goto or_merge_84_b23;
-or_merge_84_b23:;
+    goto or_merge_21_b23;
+or_merge_21_b23:;
     _v78 = _v54;
-    if (_v77) goto or_merge_86_b25; else goto or_rhs_85_b24;
-or_rhs_85_b24:;
+    if (_v77) goto or_merge_23_b25; else goto or_rhs_22_b24;
+or_rhs_22_b24:;
     _v78 = (_v1 == ((uint8_t)95LL));
-    goto or_merge_86_b25;
-or_merge_86_b25:;
+    goto or_merge_23_b25;
+or_merge_23_b25:;
     _v79 = _v58;
-    if (_v78) goto or_merge_88_b27; else goto or_rhs_87_b26;
-or_rhs_87_b26:;
+    if (_v78) goto or_merge_25_b27; else goto or_rhs_24_b26;
+or_rhs_24_b26:;
     _v79 = (_v1 == ((uint8_t)96LL));
-    goto or_merge_88_b27;
-or_merge_88_b27:;
+    goto or_merge_25_b27;
+or_merge_25_b27:;
     _v80 = _v62;
-    if (_v79) goto or_merge_90_b29; else goto or_rhs_89_b28;
-or_rhs_89_b28:;
+    if (_v79) goto or_merge_27_b29; else goto or_rhs_26_b28;
+or_rhs_26_b28:;
     _v80 = (_v1 == ((uint8_t)124LL));
-    goto or_merge_90_b29;
-or_merge_90_b29:;
+    goto or_merge_27_b29;
+or_merge_27_b29:;
     _v81 = _v66;
-    if (_v80) goto or_merge_92_b31; else goto or_rhs_91_b30;
-or_rhs_91_b30:;
+    if (_v80) goto or_merge_29_b31; else goto or_rhs_28_b30;
+or_rhs_28_b30:;
     _v81 = (_v1 == ((uint8_t)126LL));
-    goto or_merge_92_b31;
-or_merge_92_b31:;
+    goto or_merge_29_b31;
+or_merge_29_b31:;
     return _v81;
 }
 
@@ -623,12 +623,12 @@ entry_b1:;
     _v67 = _v2;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 84
-    goto while_header_93_b2;
-while_header_93_b2:;
+    goto while_header_0_b2;
+while_header_0_b2:;
     int64_t _v66 = _v67;
     int64_t _v6 = _v1.len;
-    if ((_v6 - _v5) >= ((int64_t)16LL)) goto while_body_94_b3; else goto while_exit_95_b4;
-while_body_94_b3:;
+    if ((_v6 - _v5) >= ((int64_t)16LL)) goto while_body_1_b3; else goto while_exit_2_b4;
+while_body_1_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 85
     Iron_Simd_uint8_tx16 _v13 = iron_t_simd_load(Iron_Simd_uint8_tx16, _v1, _v5);
@@ -645,19 +645,19 @@ while_body_94_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 87
     bool _v34 = iron_simd_any(_v32);
-    if (_v34) goto if_then_96_b5; else goto if_merge_97_b6;
-while_exit_95_b4:;
+    if (_v34) goto if_then_3_b5; else goto if_merge_4_b6;
+while_exit_2_b4:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 90
-    goto while_header_101_b10;
-if_then_96_b5:;
+    goto while_header_8_b10;
+if_then_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 87
     uint64_t _v37 = iron_simd_bits(_v32);
     int64_t _v39 = iron_ctz_u64(_v37);
     int64_t _v40 = _v5 + _v39;
-    goto drop_cleanup_99_b8;
-if_merge_97_b6:;
+    goto drop_cleanup_6_b8;
+if_merge_4_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 88
     int64_t _v45 = _v5 + ((int64_t)16LL);
@@ -665,21 +665,21 @@ if_merge_97_b6:;
     _v67 = _v45;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 84
-    goto while_header_93_b2;
-return_exit_98_b7:;
+    goto while_header_0_b2;
+return_exit_5_b7:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 87
     return _v40;
-drop_cleanup_99_b8:;
-    goto drop_cleanup_100_b9;
-drop_cleanup_100_b9:;
-    goto return_exit_98_b7;
-while_header_101_b10:;
+drop_cleanup_6_b8:;
+    goto drop_cleanup_7_b9;
+drop_cleanup_7_b9:;
+    goto return_exit_5_b7;
+while_header_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 90
     int64_t _v47 = _v1.len;
-    if (_v5 < _v47) goto while_body_102_b11; else goto while_exit_103_b12;
-while_body_102_b11:;
+    if (_v5 < _v47) goto while_body_9_b11; else goto while_exit_10_b12;
+while_body_9_b11:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 91
     uint8_t _v50 = _v1.ptr[iron_bounds_idx(_v5, _v1.len, IRON_SITE)];
@@ -687,34 +687,34 @@ while_body_102_b11:;
 #define IRON_SITE "http_head.iron", 92
     bool _v52 = _v50 == ((uint8_t)127LL);
     _v69 = _v60;
-    if (_v52) goto or_merge_105_b14; else goto or_rhs_104_b13;
-while_exit_103_b12:;
+    if (_v52) goto or_merge_12_b14; else goto or_rhs_11_b13;
+while_exit_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 95
     return _v5;
-or_rhs_104_b13:;
+or_rhs_11_b13:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 92
     bool _v54 = _v50 < ((uint8_t)32LL);
     _v70 = _v58;
-    if (_v54) goto and_rhs_106_b15; else goto and_merge_107_b16;
-or_merge_105_b14:;
-    if (_v69) goto if_then_108_b17; else goto if_merge_109_b18;
-and_rhs_106_b15:;
+    if (_v54) goto and_rhs_13_b15; else goto and_merge_14_b16;
+or_merge_12_b14:;
+    if (_v69) goto if_then_15_b17; else goto if_merge_16_b18;
+and_rhs_13_b15:;
     _v70 = (_v50 != ((uint8_t)9LL));
-    goto and_merge_107_b16;
-and_merge_107_b16:;
+    goto and_merge_14_b16;
+and_merge_14_b16:;
     _v69 = _v70;
-    goto or_merge_105_b14;
-if_then_108_b17:;
-    goto while_exit_103_b12;
-if_merge_109_b18:;
+    goto or_merge_12_b14;
+if_then_15_b17:;
+    goto while_exit_10_b12;
+if_merge_16_b18:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 93
     _v5 = (_v5 + ((int64_t)1LL));
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 90
-    goto while_header_101_b10;
+    goto while_header_8_b10;
 }
 
 int64_t Iron_http_kernel_version(Iron_View_uint8_t _v1, int64_t _v2) {
@@ -724,59 +724,59 @@ entry_b1:;
     bool _v30;
     bool _v6 = _v2 < ((int64_t)0LL);
     _v30 = true;
-    if (_v6) goto or_merge_111_b3; else goto or_rhs_110_b2;
-or_rhs_110_b2:;
+    if (_v6) goto or_merge_1_b3; else goto or_rhs_0_b2;
+or_rhs_0_b2:;
     int64_t _v7 = _v1.len;
     _v30 = ((_v7 - _v2) < ((int64_t)8LL));
-    goto or_merge_111_b3;
-or_merge_111_b3:;
-    if (_v30) goto if_then_112_b4; else goto if_merge_113_b5;
-if_then_112_b4:;
+    goto or_merge_1_b3;
+or_merge_1_b3:;
+    if (_v30) goto if_then_2_b4; else goto if_merge_3_b5;
+if_then_2_b4:;
     int8_t _v13 = (int64_t)0LL;
-    goto drop_cleanup_115_b7;
-if_merge_113_b5:;
+    goto drop_cleanup_5_b7;
+if_merge_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 100
     uint64_t _v18 = iron_view_load_u64_le_or(_v1, _v2, ((uint8_t)0LL));
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 101
-    if (_v18 == ((uint64_t)3471766442030158920LL)) goto if_then_116_b8; else goto if_merge_117_b9;
-return_exit_114_b6:;
+    if (_v18 == ((uint64_t)3471766442030158920LL)) goto if_then_6_b8; else goto if_merge_7_b9;
+return_exit_4_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 99
     return ((int64_t)_v13);
-drop_cleanup_115_b7:;
-    goto return_exit_114_b6;
-if_then_116_b8:;
+drop_cleanup_5_b7:;
+    goto return_exit_4_b6;
+if_then_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 101
     int8_t _v21 = (int64_t)10LL;
-    goto drop_cleanup_119_b11;
-if_merge_117_b9:;
+    goto drop_cleanup_9_b11;
+if_merge_7_b9:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 102
-    if (_v18 == ((uint64_t)3543824036068086856LL)) goto if_then_120_b12; else goto if_merge_121_b13;
-return_exit_118_b10:;
+    if (_v18 == ((uint64_t)3543824036068086856LL)) goto if_then_10_b12; else goto if_merge_11_b13;
+return_exit_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 101
     return ((int64_t)_v21);
-drop_cleanup_119_b11:;
-    goto return_exit_118_b10;
-if_then_120_b12:;
+drop_cleanup_9_b11:;
+    goto return_exit_8_b10;
+if_then_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 102
     int8_t _v26 = (int64_t)11LL;
-    goto drop_cleanup_123_b15;
-if_merge_121_b13:;
+    goto drop_cleanup_13_b15;
+if_merge_11_b13:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 103
     return ((int64_t)0LL);
-return_exit_122_b14:;
+return_exit_12_b14:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 102
     return ((int64_t)_v26);
-drop_cleanup_123_b15:;
-    goto return_exit_122_b14;
+drop_cleanup_13_b15:;
+    goto return_exit_12_b14;
 }
 
 int64_t Iron_http_kernel_request_line(Iron_View_uint8_t _v1, int64_t *_v2, int64_t *_v3) {
@@ -824,11 +824,11 @@ entry_b1:;
     bool _v85 = true;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 107
-    if (_v7 < ((int64_t)12LL)) goto if_then_124_b2; else goto if_merge_125_b3;
-if_then_124_b2:;
+    if (_v7 < ((int64_t)12LL)) goto if_then_0_b2; else goto if_merge_1_b3;
+if_then_0_b2:;
     int8_t _v10 = (int64_t)0LL;
-    goto drop_cleanup_127_b5;
-if_merge_125_b3:;
+    goto drop_cleanup_3_b5;
+if_merge_1_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 108
     int8_t _v14 = (int64_t)0LL;
@@ -846,86 +846,86 @@ if_merge_125_b3:;
 #define IRON_SITE "http_head.iron", 112
     bool _v24 = _v20 == ((uint64_t)542393671LL);
     _v98 = _v28;
-    if (_v24) goto or_merge_129_b7; else goto or_rhs_128_b6;
-return_exit_126_b4:;
+    if (_v24) goto or_merge_5_b7; else goto or_rhs_4_b6;
+return_exit_2_b4:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 107
     return ((int64_t)_v10);
-drop_cleanup_127_b5:;
-    goto return_exit_126_b4;
-or_rhs_128_b6:;
+drop_cleanup_3_b5:;
+    goto return_exit_2_b4;
+or_rhs_4_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 112
     _v98 = (_v20 == ((uint64_t)542397776LL));
-    goto or_merge_129_b7;
-or_merge_129_b7:;
-    if (_v98) goto if_then_130_b8; else goto if_else_132_b10;
-if_then_130_b8:;
+    goto or_merge_5_b7;
+or_merge_5_b7:;
+    if (_v98) goto if_then_6_b8; else goto if_else_8_b10;
+if_then_6_b8:;
     _v13 = ((int64_t)3LL);
-    goto if_merge_131_b9;
-if_merge_131_b9:;
+    goto if_merge_7_b9;
+if_merge_7_b9:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 120
     bool _v59 = _v13 == ((int64_t)0LL);
     _v104 = _v64;
-    if (_v59) goto or_merge_151_b29; else goto or_rhs_150_b28;
-if_else_132_b10:;
+    if (_v59) goto or_merge_27_b29; else goto or_rhs_26_b28;
+if_else_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 113
     bool _v31 = _v22 == ((uint64_t)138853699408LL);
     _v100 = _v35;
-    if (_v31) goto or_merge_134_b12; else goto or_rhs_133_b11;
-or_rhs_133_b11:;
+    if (_v31) goto or_merge_10_b12; else goto or_rhs_9_b11;
+or_rhs_9_b11:;
     _v100 = (_v22 == ((uint64_t)138584081736LL));
-    goto or_merge_134_b12;
-or_merge_134_b12:;
-    if (_v100) goto if_then_135_b13; else goto if_else_137_b15;
-if_then_135_b13:;
+    goto or_merge_10_b12;
+or_merge_10_b12:;
+    if (_v100) goto if_then_11_b13; else goto if_else_13_b15;
+if_then_11_b13:;
     int8_t _v36 = (int64_t)4LL;
     _v13 = ((int64_t)_v36);
     _v101 = ((int64_t)_v36);
-    goto if_merge_136_b14;
-if_merge_136_b14:;
+    goto if_merge_12_b14;
+if_merge_12_b14:;
     int64_t _v96 = _v101;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 112
-    goto if_merge_131_b9;
-if_else_137_b15:;
+    goto if_merge_7_b9;
+if_else_13_b15:;
     _v102 = ((int64_t)_v14);
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 115
-    goto while_header_138_b16;
-while_header_138_b16:;
+    goto while_header_14_b16;
+while_header_14_b16:;
     int64_t _v95 = _v102;
     int64_t _v38 = _v1.len;
     bool _v39 = _v13 < _v38;
     _v103 = _v45;
-    if (_v39) goto and_rhs_141_b19; else goto and_merge_142_b20;
-while_body_139_b17:;
+    if (_v39) goto and_rhs_17_b19; else goto and_merge_18_b20;
+while_body_15_b17:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 116
     uint8_t _v47 = _v1.ptr[iron_bounds_idx(_v13, _v1.len, IRON_SITE)];
     bool _v49 = Iron_http_kernel_tchar(_v47);
-    if ((!(_v49))) goto if_then_143_b21; else goto if_merge_144_b22;
-while_exit_140_b18:;
+    if ((!(_v49))) goto if_then_19_b21; else goto if_merge_20_b22;
+while_exit_16_b18:;
     _v101 = _v95;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 113
-    goto if_merge_136_b14;
-and_rhs_141_b19:;
+    goto if_merge_12_b14;
+and_rhs_17_b19:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 115
     uint8_t _v41 = _v1.ptr[iron_bounds_idx(_v13, _v1.len, IRON_SITE)];
     _v103 = (_v41 != ((uint8_t)32LL));
-    goto and_merge_142_b20;
-and_merge_142_b20:;
-    if (_v103) goto while_body_139_b17; else goto while_exit_140_b18;
-if_then_143_b21:;
+    goto and_merge_18_b20;
+and_merge_18_b20:;
+    if (_v103) goto while_body_15_b17; else goto while_exit_16_b18;
+if_then_19_b21:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 116
     int8_t _v51 = (int64_t)0LL;
-    goto drop_cleanup_146_b24;
-if_merge_144_b22:;
+    goto drop_cleanup_22_b24;
+if_merge_20_b22:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 117
     int64_t _v56 = _v13 + ((int64_t)1LL);
@@ -933,31 +933,31 @@ if_merge_144_b22:;
     _v102 = _v56;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 115
-    goto while_header_138_b16;
-return_exit_145_b23:;
+    goto while_header_14_b16;
+return_exit_21_b23:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 116
     return ((int64_t)_v51);
-drop_cleanup_146_b24:;
-    goto drop_cleanup_147_b25;
-drop_cleanup_147_b25:;
-    goto drop_cleanup_148_b26;
-drop_cleanup_148_b26:;
-    goto drop_cleanup_149_b27;
-drop_cleanup_149_b27:;
-    goto return_exit_145_b23;
-or_rhs_150_b28:;
+drop_cleanup_22_b24:;
+    goto drop_cleanup_23_b25;
+drop_cleanup_23_b25:;
+    goto drop_cleanup_24_b26;
+drop_cleanup_24_b26:;
+    goto drop_cleanup_25_b27;
+drop_cleanup_25_b27:;
+    goto return_exit_21_b23;
+or_rhs_26_b28:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 120
     int64_t _v61 = _v1.len;
     _v104 = (_v13 >= _v61);
-    goto or_merge_151_b29;
-or_merge_151_b29:;
-    if (_v104) goto if_then_152_b30; else goto if_merge_153_b31;
-if_then_152_b30:;
+    goto or_merge_27_b29;
+or_merge_27_b29:;
+    if (_v104) goto if_then_28_b30; else goto if_merge_29_b31;
+if_then_28_b30:;
     int8_t _v65 = (int64_t)0LL;
-    goto drop_cleanup_155_b33;
-if_merge_153_b31:;
+    goto drop_cleanup_31_b33;
+if_merge_29_b31:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 121
     _v5 = _v13;
@@ -973,25 +973,25 @@ if_merge_153_b31:;
 #define IRON_SITE "http_head.iron", 125
     bool _v78 = _v71 == _v76;
     _v105 = _v85;
-    if (_v78) goto or_merge_157_b35; else goto or_rhs_156_b34;
-return_exit_154_b32:;
+    if (_v78) goto or_merge_33_b35; else goto or_rhs_32_b34;
+return_exit_30_b32:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 120
     return ((int64_t)_v65);
-drop_cleanup_155_b33:;
-    goto return_exit_154_b32;
-or_rhs_156_b34:;
+drop_cleanup_31_b33:;
+    goto return_exit_30_b32;
+or_rhs_32_b34:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 125
     int64_t _v79 = _v1.len;
     _v105 = ((_v79 - _v13) != ((int64_t)9LL));
-    goto or_merge_157_b35;
-or_merge_157_b35:;
-    if (_v105) goto if_then_158_b36; else goto if_merge_159_b37;
-if_then_158_b36:;
+    goto or_merge_33_b35;
+or_merge_33_b35:;
+    if (_v105) goto if_then_34_b36; else goto if_merge_35_b37;
+if_then_34_b36:;
     int8_t _v86 = (int64_t)0LL;
-    goto drop_cleanup_161_b39;
-if_merge_159_b37:;
+    goto drop_cleanup_37_b39;
+if_merge_35_b37:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 126
     _v6 = _v13;
@@ -999,12 +999,12 @@ if_merge_159_b37:;
 #define IRON_SITE "http_head.iron", 127
     int64_t _v94 = Iron_http_kernel_version(_v1, (_v13 + ((int64_t)1LL)));
     return _v94;
-return_exit_160_b38:;
+return_exit_36_b38:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 125
     return ((int64_t)_v86);
-drop_cleanup_161_b39:;
-    goto return_exit_160_b38;
+drop_cleanup_37_b39:;
+    goto return_exit_36_b38;
 }
 #undef _v5
 #undef _v6
@@ -1041,42 +1041,42 @@ entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 131
     _v85 = true;
-    if (_v7) goto or_merge_163_b3; else goto or_rhs_162_b2;
-or_rhs_162_b2:;
+    if (_v7) goto or_merge_1_b3; else goto or_rhs_0_b2;
+or_rhs_0_b2:;
     uint8_t _v9 = _v1.ptr[iron_bounds_idx(((int64_t)8LL), _v1.len, IRON_SITE)];
     _v85 = (_v9 != ((uint8_t)32LL));
-    goto or_merge_163_b3;
-or_merge_163_b3:;
+    goto or_merge_1_b3;
+or_merge_1_b3:;
     _v86 = _v19;
-    if (_v85) goto or_merge_165_b5; else goto or_rhs_164_b4;
-or_rhs_164_b4:;
+    if (_v85) goto or_merge_3_b5; else goto or_rhs_2_b4;
+or_rhs_2_b4:;
     uint8_t _v15 = _v1.ptr[iron_bounds_idx(((int64_t)12LL), _v1.len, IRON_SITE)];
     _v86 = (_v15 != ((uint8_t)32LL));
-    goto or_merge_165_b5;
-or_merge_165_b5:;
-    if (_v86) goto if_then_166_b6; else goto if_merge_167_b7;
-if_then_166_b6:;
+    goto or_merge_3_b5;
+or_merge_3_b5:;
+    if (_v86) goto if_then_4_b6; else goto if_merge_5_b7;
+if_then_4_b6:;
     int8_t _v20 = (int64_t)0LL;
-    goto drop_cleanup_169_b9;
-if_merge_167_b7:;
+    goto drop_cleanup_7_b9;
+if_merge_5_b7:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 132
     int64_t _v25 = Iron_http_kernel_version(_v1, ((int64_t)0LL));
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 133
-    if (_v25 == ((int64_t)0LL)) goto if_then_170_b10; else goto if_merge_171_b11;
-return_exit_168_b8:;
+    if (_v25 == ((int64_t)0LL)) goto if_then_8_b10; else goto if_merge_9_b11;
+return_exit_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 131
     return ((int64_t)_v20);
-drop_cleanup_169_b9:;
-    goto return_exit_168_b8;
-if_then_170_b10:;
+drop_cleanup_7_b9:;
+    goto return_exit_6_b8;
+if_then_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 133
     int8_t _v28 = (int64_t)0LL;
-    goto drop_cleanup_173_b13;
-if_merge_171_b11:;
+    goto drop_cleanup_11_b13;
+if_merge_9_b11:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 134
     _v31 = ((int64_t)0LL);
@@ -1084,18 +1084,18 @@ if_merge_171_b11:;
 #define IRON_SITE "http_head.iron", 135
     int64_t _v35 = Iron_range(((int64_t)3LL));
     _v36 = ((int64_t)0LL);
-    goto while_header_174_b14;
-return_exit_172_b12:;
+    goto while_header_12_b14;
+return_exit_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 133
     return ((int64_t)_v28);
-drop_cleanup_173_b13:;
-    goto return_exit_172_b12;
-while_header_174_b14:;
+drop_cleanup_11_b13:;
+    goto return_exit_10_b12;
+while_header_12_b14:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 135
-    if (_v36 < _v35) goto while_body_175_b15; else goto while_exit_176_b16;
-while_body_175_b15:;
+    if (_v36 < _v35) goto while_body_13_b15; else goto while_exit_14_b16;
+while_body_13_b15:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 136
     uint8_t _v43 = _v1.ptr[iron_bounds_idx((_v36 + ((int64_t)9LL)), _v1.len, IRON_SITE)];
@@ -1104,85 +1104,85 @@ while_body_175_b15:;
 #define IRON_SITE "http_head.iron", 137
     bool _v48 = _v46 < ((int64_t)0LL);
     _v89 = _v52;
-    if (_v48) goto or_merge_179_b19; else goto or_rhs_178_b18;
-while_exit_176_b16:;
+    if (_v48) goto or_merge_17_b19; else goto or_rhs_16_b18;
+while_exit_14_b16:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 140
     bool _v65 = _v31 < ((int64_t)100LL);
     _v90 = _v70;
-    if (_v65) goto or_merge_187_b27; else goto or_rhs_186_b26;
-while_step_177_b17:;
+    if (_v65) goto or_merge_25_b27; else goto or_rhs_24_b26;
+while_step_15_b17:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 135
     _v36 = (_v36 + ((int64_t)1LL));
-    goto while_header_174_b14;
-or_rhs_178_b18:;
+    goto while_header_12_b14;
+or_rhs_16_b18:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 137
     _v89 = (_v46 > ((int64_t)9LL));
-    goto or_merge_179_b19;
-or_merge_179_b19:;
-    if (_v89) goto if_then_180_b20; else goto if_merge_181_b21;
-if_then_180_b20:;
+    goto or_merge_17_b19;
+or_merge_17_b19:;
+    if (_v89) goto if_then_18_b20; else goto if_merge_19_b21;
+if_then_18_b20:;
     int8_t _v53 = (int64_t)0LL;
-    goto drop_cleanup_183_b23;
-if_merge_181_b21:;
+    goto drop_cleanup_21_b23;
+if_merge_19_b21:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 138
     _v31 = ((_v31 * ((int64_t)10LL)) + _v46);
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 135
-    goto while_step_177_b17;
-return_exit_182_b22:;
+    goto while_step_15_b17;
+return_exit_20_b22:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 137
     return ((int64_t)_v53);
-drop_cleanup_183_b23:;
-    goto drop_cleanup_184_b24;
-drop_cleanup_184_b24:;
-    goto drop_cleanup_185_b25;
-drop_cleanup_185_b25:;
-    goto return_exit_182_b22;
-or_rhs_186_b26:;
+drop_cleanup_21_b23:;
+    goto drop_cleanup_22_b24;
+drop_cleanup_22_b24:;
+    goto drop_cleanup_23_b25;
+drop_cleanup_23_b25:;
+    goto return_exit_20_b22;
+or_rhs_24_b26:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 140
     _v90 = (_v31 > ((int64_t)599LL));
-    goto or_merge_187_b27;
-or_merge_187_b27:;
-    if (_v90) goto if_then_188_b28; else goto if_merge_189_b29;
-if_then_188_b28:;
+    goto or_merge_25_b27;
+or_merge_25_b27:;
+    if (_v90) goto if_then_26_b28; else goto if_merge_27_b29;
+if_then_26_b28:;
     int8_t _v71 = (int64_t)0LL;
-    goto drop_cleanup_191_b31;
-if_merge_189_b29:;
+    goto drop_cleanup_29_b31;
+if_merge_27_b29:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 141
     int64_t _v76 = Iron_http_kernel_value_end(_v1, ((int64_t)13LL));
     int64_t _v77 = _v1.len;
-    if (_v76 != _v77) goto if_then_192_b32; else goto if_merge_193_b33;
-return_exit_190_b30:;
+    if (_v76 != _v77) goto if_then_30_b32; else goto if_merge_31_b33;
+return_exit_28_b30:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 140
     return ((int64_t)_v71);
-drop_cleanup_191_b31:;
-    goto return_exit_190_b30;
-if_then_192_b32:;
+drop_cleanup_29_b31:;
+    goto return_exit_28_b30;
+if_then_30_b32:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 141
     int8_t _v79 = (int64_t)0LL;
-    goto drop_cleanup_195_b35;
-if_merge_193_b33:;
+    goto drop_cleanup_33_b35;
+if_merge_31_b33:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 142
     _v4 = _v31;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 143
     return _v25;
-return_exit_194_b34:;
+return_exit_32_b34:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 141
     return ((int64_t)_v79);
-drop_cleanup_195_b35:;
-    goto return_exit_194_b34;
+drop_cleanup_33_b35:;
+    goto return_exit_32_b34;
 }
 #undef _v4
 
@@ -1306,34 +1306,34 @@ entry_b1:;
     _v253 = ((int64_t)_v8);
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 157
-    goto while_header_196_b2;
-while_header_196_b2:;
+    goto while_header_0_b2;
+while_header_0_b2:;
     int64_t _v247 = _v250;
     int64_t _v243 = _v251;
     int64_t _v239 = _v252;
     int64_t _v233 = _v253;
     int64_t _v27 = _v1.len;
-    if (_v7 < _v27) goto while_body_197_b3; else goto while_exit_198_b4;
-while_body_197_b3:;
+    if (_v7 < _v27) goto while_body_1_b3; else goto while_exit_2_b4;
+while_body_1_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 158
     int64_t _v29 = _v7;
     _v254 = _v233;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
-    goto while_header_199_b5;
-while_exit_198_b4:;
+    goto while_header_3_b5;
+while_exit_2_b4:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 192
     return _v9;
-while_header_199_b5:;
+while_header_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
     int64_t _v30 = _v1.len;
     bool _v34 = (_v30 - _v7) >= ((int64_t)16LL);
     _v255 = _v254;
-    if (_v34) goto while_body_200_b6; else goto while_exit_201_b7;
-while_body_200_b6:;
+    if (_v34) goto while_body_4_b6; else goto while_exit_5_b7;
+while_body_4_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 160
     Iron_Simd_uint8_tx16 _v37 = iron_t_simd_load(Iron_Simd_uint8_tx16, _v1, _v7);
@@ -1348,13 +1348,13 @@ while_body_200_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 162
     bool _v53 = iron_simd_any(_v51);
-    if (_v53) goto if_then_202_b8; else goto if_merge_203_b9;
-while_exit_201_b7:;
+    if (_v53) goto if_then_6_b8; else goto if_merge_7_b9;
+while_exit_5_b7:;
     int64_t _v236 = _v255;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
-    goto while_header_204_b10;
-if_then_202_b8:;
+    goto while_header_8_b10;
+if_then_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 163
     uint64_t _v56 = iron_simd_bits(_v51);
@@ -1364,8 +1364,8 @@ if_then_202_b8:;
     _v255 = _v59;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 164
-    goto while_exit_201_b7;
-if_merge_203_b9:;
+    goto while_exit_5_b7;
+if_merge_7_b9:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 166
     int64_t _v62 = _v7 + ((int64_t)16LL);
@@ -1373,104 +1373,104 @@ if_merge_203_b9:;
     _v254 = _v62;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
-    goto while_header_199_b5;
-while_header_204_b10:;
+    goto while_header_3_b5;
+while_header_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
     int64_t _v64 = _v1.len;
     bool _v65 = _v7 < _v64;
     _v257 = _v71;
-    if (_v65) goto and_rhs_207_b13; else goto and_merge_208_b14;
-while_body_205_b11:;
+    if (_v65) goto and_rhs_11_b13; else goto and_merge_12_b14;
+while_body_9_b11:;
     _v7 = (_v7 + ((int64_t)1LL));
-    goto while_header_204_b10;
-while_exit_206_b12:;
+    goto while_header_8_b10;
+while_exit_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     bool _v76 = _v7 == _v29;
     _v258 = _v81;
-    if (_v76) goto or_merge_210_b16; else goto or_rhs_209_b15;
-and_rhs_207_b13:;
+    if (_v76) goto or_merge_14_b16; else goto or_rhs_13_b15;
+and_rhs_11_b13:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
     uint8_t _v67 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     bool _v69 = Iron_http_kernel_tchar(_v67);
     _v257 = _v69;
-    goto and_merge_208_b14;
-and_merge_208_b14:;
-    if (_v257) goto while_body_205_b11; else goto while_exit_206_b12;
-or_rhs_209_b15:;
+    goto and_merge_12_b14;
+and_merge_12_b14:;
+    if (_v257) goto while_body_9_b11; else goto while_exit_10_b12;
+or_rhs_13_b15:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     int64_t _v78 = _v1.len;
     _v258 = (_v7 == _v78);
-    goto or_merge_210_b16;
-or_merge_210_b16:;
+    goto or_merge_14_b16;
+or_merge_14_b16:;
     _v259 = _v87;
-    if (_v258) goto or_merge_212_b18; else goto or_rhs_211_b17;
-or_rhs_211_b17:;
+    if (_v258) goto or_merge_16_b18; else goto or_rhs_15_b17;
+or_rhs_15_b17:;
     uint8_t _v83 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     _v259 = (_v83 != ((uint8_t)58LL));
-    goto or_merge_212_b18;
-or_merge_212_b18:;
-    if (_v259) goto if_then_213_b19; else goto if_merge_214_b20;
-if_then_213_b19:;
+    goto or_merge_16_b18;
+or_merge_16_b18:;
+    if (_v259) goto if_then_17_b19; else goto if_merge_18_b20;
+if_then_17_b19:;
     int64_t _v89 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_216_b22;
-if_merge_214_b20:;
+    goto drop_cleanup_20_b22;
+if_merge_18_b20:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     bool _v95 = (_v7 - _v29) == ((int64_t)4LL);
     _v260 = _v102;
-    if (_v95) goto and_rhs_218_b24; else goto and_merge_219_b25;
-return_exit_215_b21:;
+    if (_v95) goto and_rhs_22_b24; else goto and_merge_23_b25;
+return_exit_19_b21:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     return _v89;
-drop_cleanup_216_b22:;
-    goto drop_cleanup_217_b23;
-drop_cleanup_217_b23:;
-    goto return_exit_215_b21;
-and_rhs_218_b24:;
+drop_cleanup_20_b22:;
+    goto drop_cleanup_21_b23;
+drop_cleanup_21_b23:;
+    goto return_exit_19_b21;
+and_rhs_22_b24:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     uint8_t _v96 = _v1.ptr[iron_bounds_idx(_v29, _v1.len, IRON_SITE)];
     _v260 = ((_v96 | ((uint8_t)32LL)) == ((uint8_t)104LL));
-    goto and_merge_219_b25;
-and_merge_219_b25:;
+    goto and_merge_23_b25;
+and_merge_23_b25:;
     _v261 = _v111;
-    if (_v260) goto and_rhs_220_b26; else goto and_merge_221_b27;
-and_rhs_220_b26:;
+    if (_v260) goto and_rhs_24_b26; else goto and_merge_25_b27;
+and_rhs_24_b26:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 171
     uint8_t _v105 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v261 = ((_v105 | ((uint8_t)32LL)) == ((uint8_t)111LL));
-    goto and_merge_221_b27;
-and_merge_221_b27:;
+    goto and_merge_25_b27;
+and_merge_25_b27:;
     _v262 = _v120;
-    if (_v261) goto and_rhs_222_b28; else goto and_merge_223_b29;
-and_rhs_222_b28:;
+    if (_v261) goto and_rhs_26_b28; else goto and_merge_27_b29;
+and_rhs_26_b28:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 171
     uint8_t _v114 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)2LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v262 = ((_v114 | ((uint8_t)32LL)) == ((uint8_t)115LL));
-    goto and_merge_223_b29;
-and_merge_223_b29:;
+    goto and_merge_27_b29;
+and_merge_27_b29:;
     _v263 = _v129;
-    if (_v262) goto and_rhs_224_b30; else goto and_merge_225_b31;
-and_rhs_224_b30:;
+    if (_v262) goto and_rhs_28_b30; else goto and_merge_29_b31;
+and_rhs_28_b30:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 172
     uint8_t _v123 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)3LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v263 = ((_v123 | ((uint8_t)32LL)) == ((uint8_t)116LL));
-    goto and_merge_225_b31;
-and_merge_225_b31:;
+    goto and_merge_29_b31;
+and_merge_29_b31:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 173
     int64_t _v132 = _v7 + ((int64_t)1LL);
@@ -1484,15 +1484,15 @@ and_merge_225_b31:;
     _v266 = _v239;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 176
-    if (_v263) goto if_then_226_b32; else goto if_merge_227_b33;
-if_then_226_b32:;
+    if (_v263) goto if_then_30_b32; else goto if_merge_31_b33;
+if_then_30_b32:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 177
     bool _v139 = _v9 == ((int64_t)0LL);
     _v267 = _v247;
     _v268 = _v243;
-    if (_v139) goto if_then_228_b34; else goto if_merge_229_b35;
-if_merge_227_b33:;
+    if (_v139) goto if_then_32_b34; else goto if_merge_33_b35;
+if_merge_31_b33:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 186
     int64_t _v246 = _v264;
@@ -1501,8 +1501,8 @@ if_merge_227_b33:;
     int64_t _v193 = _v1.len;
     bool _v194 = _v7 < _v193;
     _v276 = _v136;
-    if (_v194) goto if_then_246_b52; else goto if_merge_247_b53;
-if_then_228_b34:;
+    if (_v194) goto if_then_50_b52; else goto if_merge_51_b53;
+if_then_32_b34:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 178
     _v140 = _v132;
@@ -1513,61 +1513,61 @@ if_then_228_b34:;
     _v269 = _v132;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
-    goto while_header_230_b36;
-if_merge_229_b35:;
+    goto while_header_34_b36;
+if_merge_33_b35:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 184
     int64_t _v245 = _v267;
     int64_t _v241 = _v268;
     bool _v188 = _v9 < ((int64_t)2LL);
     _v275 = _v239;
-    if (_v188) goto if_then_244_b50; else goto if_merge_245_b51;
-while_header_230_b36:;
+    if (_v188) goto if_then_48_b50; else goto if_merge_49_b51;
+while_header_34_b36:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
     int64_t _v240 = _v269;
     bool _v145 = _v140 < _v141;
     _v270 = _v157;
-    if (_v145) goto and_rhs_233_b39; else goto and_merge_234_b40;
-while_body_231_b37:;
+    if (_v145) goto and_rhs_37_b39; else goto and_merge_38_b40;
+while_body_35_b37:;
     int64_t _v160 = _v140 + ((int64_t)1LL);
     _v140 = _v160;
     _v269 = _v160;
-    goto while_header_230_b36;
-while_exit_232_b38:;
+    goto while_header_34_b36;
+while_exit_36_b38:;
     _v272 = _v142;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
-    goto while_header_237_b43;
-and_rhs_233_b39:;
+    goto while_header_41_b43;
+and_rhs_37_b39:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
     uint8_t _v147 = _v1.ptr[iron_bounds_idx(_v140, _v1.len, IRON_SITE)];
     bool _v149 = _v147 == ((uint8_t)32LL);
     _v271 = _v155;
-    if (_v149) goto or_merge_236_b42; else goto or_rhs_235_b41;
-and_merge_234_b40:;
-    if (_v270) goto while_body_231_b37; else goto while_exit_232_b38;
-or_rhs_235_b41:;
+    if (_v149) goto or_merge_40_b42; else goto or_rhs_39_b41;
+and_merge_38_b40:;
+    if (_v270) goto while_body_35_b37; else goto while_exit_36_b38;
+or_rhs_39_b41:;
     uint8_t _v151 = _v1.ptr[iron_bounds_idx(_v140, _v1.len, IRON_SITE)];
     _v271 = (_v151 == ((uint8_t)9LL));
-    goto or_merge_236_b42;
-or_merge_236_b42:;
+    goto or_merge_40_b42;
+or_merge_40_b42:;
     _v270 = _v271;
-    goto and_merge_234_b40;
-while_header_237_b43:;
+    goto and_merge_38_b40;
+while_header_41_b43:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
     int64_t _v244 = _v272;
     bool _v163 = _v140 < _v141;
     _v273 = _v179;
-    if (_v163) goto and_rhs_240_b46; else goto and_merge_241_b47;
-while_body_238_b44:;
+    if (_v163) goto and_rhs_44_b46; else goto and_merge_45_b47;
+while_body_42_b44:;
     int64_t _v182 = _v141 - ((int64_t)1LL);
     _v141 = _v182;
     _v272 = _v182;
-    goto while_header_237_b43;
-while_exit_239_b45:;
+    goto while_header_41_b43;
+while_exit_43_b45:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 182
     _v6 = (_v141 - _v140);
@@ -1575,71 +1575,71 @@ while_exit_239_b45:;
     _v268 = _v240;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 177
-    goto if_merge_229_b35;
-and_rhs_240_b46:;
+    goto if_merge_33_b35;
+and_rhs_44_b46:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
     uint8_t _v167 = _v1.ptr[iron_bounds_idx((_v141 - ((int64_t)1LL)), _v1.len, IRON_SITE)];
     bool _v169 = _v167 == ((uint8_t)32LL);
     _v274 = _v177;
-    if (_v169) goto or_merge_243_b49; else goto or_rhs_242_b48;
-and_merge_241_b47:;
-    if (_v273) goto while_body_238_b44; else goto while_exit_239_b45;
-or_rhs_242_b48:;
+    if (_v169) goto or_merge_47_b49; else goto or_rhs_46_b48;
+and_merge_45_b47:;
+    if (_v273) goto while_body_42_b44; else goto while_exit_43_b45;
+or_rhs_46_b48:;
     uint8_t _v173 = _v1.ptr[iron_bounds_idx((_v141 - ((int64_t)1LL)), _v1.len, IRON_SITE)];
     _v274 = (_v173 == ((uint8_t)9LL));
-    goto or_merge_243_b49;
-or_merge_243_b49:;
+    goto or_merge_47_b49;
+or_merge_47_b49:;
     _v273 = _v274;
-    goto and_merge_241_b47;
-if_then_244_b50:;
+    goto and_merge_45_b47;
+if_then_48_b50:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 184
     int64_t _v191 = _v9 + ((int64_t)1LL);
     _v9 = _v191;
     _v275 = _v191;
-    goto if_merge_245_b51;
-if_merge_245_b51:;
+    goto if_merge_49_b51;
+if_merge_49_b51:;
     _v264 = _v245;
     _v265 = _v241;
     _v266 = _v275;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 176
-    goto if_merge_227_b33;
-if_then_246_b52:;
+    goto if_merge_31_b33;
+if_then_50_b52:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     int64_t _v195 = _v1.len;
     bool _v199 = (_v195 - _v7) < ((int64_t)2LL);
     _v277 = _v205;
-    if (_v199) goto or_merge_249_b55; else goto or_rhs_248_b54;
-if_merge_247_b53:;
+    if (_v199) goto or_merge_53_b55; else goto or_rhs_52_b54;
+if_merge_51_b53:;
     _v250 = _v246;
     _v251 = _v242;
     _v252 = _v238;
     _v253 = _v276;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 157
-    goto while_header_196_b2;
-or_rhs_248_b54:;
+    goto while_header_0_b2;
+or_rhs_52_b54:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     uint8_t _v201 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     _v277 = (_v201 != ((uint8_t)13LL));
-    goto or_merge_249_b55;
-or_merge_249_b55:;
+    goto or_merge_53_b55;
+or_merge_53_b55:;
     _v278 = _v213;
-    if (_v277) goto or_merge_251_b57; else goto or_rhs_250_b56;
-or_rhs_250_b56:;
+    if (_v277) goto or_merge_55_b57; else goto or_rhs_54_b56;
+or_rhs_54_b56:;
     uint8_t _v209 = _v1.ptr[iron_bounds_idx((_v7 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
     _v278 = (_v209 != ((uint8_t)10LL));
-    goto or_merge_251_b57;
-or_merge_251_b57:;
-    if (_v278) goto if_then_252_b58; else goto if_merge_253_b59;
-if_then_252_b58:;
+    goto or_merge_55_b57;
+or_merge_55_b57:;
+    if (_v278) goto if_then_56_b58; else goto if_merge_57_b59;
+if_then_56_b58:;
     int64_t _v215 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_255_b61;
-if_merge_253_b59:;
+    goto drop_cleanup_59_b61;
+if_merge_57_b59:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 188
     int64_t _v220 = _v7 + ((int64_t)2LL);
@@ -1649,42 +1649,42 @@ if_merge_253_b59:;
     int64_t _v222 = _v1.len;
     bool _v223 = _v220 == _v222;
     _v279 = _v226;
-    if (_v223) goto and_rhs_258_b64; else goto and_merge_259_b65;
-return_exit_254_b60:;
+    if (_v223) goto and_rhs_62_b64; else goto and_merge_63_b65;
+return_exit_58_b60:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     return _v215;
-drop_cleanup_255_b61:;
-    goto drop_cleanup_256_b62;
-drop_cleanup_256_b62:;
-    goto drop_cleanup_257_b63;
-drop_cleanup_257_b63:;
-    goto return_exit_254_b60;
-and_rhs_258_b64:;
+drop_cleanup_59_b61:;
+    goto drop_cleanup_60_b62;
+drop_cleanup_60_b62:;
+    goto drop_cleanup_61_b63;
+drop_cleanup_61_b63:;
+    goto return_exit_58_b60;
+and_rhs_62_b64:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 189
     _v279 = (!(_v2));
-    goto and_merge_259_b65;
-and_merge_259_b65:;
-    if (_v279) goto if_then_260_b66; else goto if_merge_261_b67;
-if_then_260_b66:;
+    goto and_merge_63_b65;
+and_merge_63_b65:;
+    if (_v279) goto if_then_64_b66; else goto if_merge_65_b67;
+if_then_64_b66:;
     int64_t _v228 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_263_b69;
-if_merge_261_b67:;
+    goto drop_cleanup_67_b69;
+if_merge_65_b67:;
     _v276 = _v220;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 186
-    goto if_merge_247_b53;
-return_exit_262_b68:;
+    goto if_merge_51_b53;
+return_exit_66_b68:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 189
     return _v228;
-drop_cleanup_263_b69:;
-    goto drop_cleanup_264_b70;
-drop_cleanup_264_b70:;
-    goto drop_cleanup_265_b71;
-drop_cleanup_265_b71:;
-    goto return_exit_262_b68;
+drop_cleanup_67_b69:;
+    goto drop_cleanup_68_b70;
+drop_cleanup_68_b70:;
+    goto drop_cleanup_69_b71;
+drop_cleanup_69_b71:;
+    goto return_exit_66_b68;
 }
 #undef _v6
 
@@ -1810,34 +1810,34 @@ entry_b1:;
     _v253 = ((int64_t)_v8);
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 157
-    goto while_header_196_b2;
-while_header_196_b2:;
+    goto while_header_0_b2;
+while_header_0_b2:;
     int64_t _v247 = _v250;
     int64_t _v243 = _v251;
     int64_t _v239 = _v252;
     int64_t _v233 = _v253;
     int64_t _v27 = _v1.len;
-    if (_v7 < _v27) goto while_body_197_b3; else goto while_exit_198_b4;
-while_body_197_b3:;
+    if (_v7 < _v27) goto while_body_1_b3; else goto while_exit_2_b4;
+while_body_1_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 158
     int64_t _v29 = _v7;
     _v254 = _v233;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
-    goto while_header_199_b5;
-while_exit_198_b4:;
+    goto while_header_3_b5;
+while_exit_2_b4:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 192
     return _v9;
-while_header_199_b5:;
+while_header_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
     int64_t _v30 = _v1.len;
     bool _v34 = (_v30 - _v7) >= ((int64_t)16LL);
     _v255 = _v254;
-    if (_v34) goto while_body_200_b6; else goto while_exit_201_b7;
-while_body_200_b6:;
+    if (_v34) goto while_body_4_b6; else goto while_exit_5_b7;
+while_body_4_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 160
     Iron_Simd_uint8_tx16 _v37 = iron_t_simd_load(Iron_Simd_uint8_tx16, _v1, _v7);
@@ -1852,13 +1852,13 @@ while_body_200_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 162
     bool _v53 = iron_simd_any(_v51);
-    if (_v53) goto if_then_202_b8; else goto if_merge_203_b9;
-while_exit_201_b7:;
+    if (_v53) goto if_then_6_b8; else goto if_merge_7_b9;
+while_exit_5_b7:;
     int64_t _v236 = _v255;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
-    goto while_header_204_b10;
-if_then_202_b8:;
+    goto while_header_8_b10;
+if_then_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 163
     uint64_t _v56 = iron_simd_bits(_v51);
@@ -1868,8 +1868,8 @@ if_then_202_b8:;
     _v255 = _v59;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 164
-    goto while_exit_201_b7;
-if_merge_203_b9:;
+    goto while_exit_5_b7;
+if_merge_7_b9:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 166
     int64_t _v62 = _v7 + ((int64_t)16LL);
@@ -1877,104 +1877,104 @@ if_merge_203_b9:;
     _v254 = _v62;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
-    goto while_header_199_b5;
-while_header_204_b10:;
+    goto while_header_3_b5;
+while_header_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
     int64_t _v64 = _v1.len;
     bool _v65 = _v7 < _v64;
     _v257 = _v71;
-    if (_v65) goto and_rhs_207_b13; else goto and_merge_208_b14;
-while_body_205_b11:;
+    if (_v65) goto and_rhs_11_b13; else goto and_merge_12_b14;
+while_body_9_b11:;
     _v7 = (_v7 + ((int64_t)1LL));
-    goto while_header_204_b10;
-while_exit_206_b12:;
+    goto while_header_8_b10;
+while_exit_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     bool _v76 = _v7 == _v29;
     _v258 = _v81;
-    if (_v76) goto or_merge_210_b16; else goto or_rhs_209_b15;
-and_rhs_207_b13:;
+    if (_v76) goto or_merge_14_b16; else goto or_rhs_13_b15;
+and_rhs_11_b13:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
     uint8_t _v67 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     bool _v69 = Iron_http_kernel_tchar(_v67);
     _v257 = _v69;
-    goto and_merge_208_b14;
-and_merge_208_b14:;
-    if (_v257) goto while_body_205_b11; else goto while_exit_206_b12;
-or_rhs_209_b15:;
+    goto and_merge_12_b14;
+and_merge_12_b14:;
+    if (_v257) goto while_body_9_b11; else goto while_exit_10_b12;
+or_rhs_13_b15:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     int64_t _v78 = _v1.len;
     _v258 = (_v7 == _v78);
-    goto or_merge_210_b16;
-or_merge_210_b16:;
+    goto or_merge_14_b16;
+or_merge_14_b16:;
     _v259 = _v87;
-    if (_v258) goto or_merge_212_b18; else goto or_rhs_211_b17;
-or_rhs_211_b17:;
+    if (_v258) goto or_merge_16_b18; else goto or_rhs_15_b17;
+or_rhs_15_b17:;
     uint8_t _v83 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     _v259 = (_v83 != ((uint8_t)58LL));
-    goto or_merge_212_b18;
-or_merge_212_b18:;
-    if (_v259) goto if_then_213_b19; else goto if_merge_214_b20;
-if_then_213_b19:;
+    goto or_merge_16_b18;
+or_merge_16_b18:;
+    if (_v259) goto if_then_17_b19; else goto if_merge_18_b20;
+if_then_17_b19:;
     int64_t _v89 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_216_b22;
-if_merge_214_b20:;
+    goto drop_cleanup_20_b22;
+if_merge_18_b20:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     bool _v95 = (_v7 - _v29) == ((int64_t)4LL);
     _v260 = _v102;
-    if (_v95) goto and_rhs_218_b24; else goto and_merge_219_b25;
-return_exit_215_b21:;
+    if (_v95) goto and_rhs_22_b24; else goto and_merge_23_b25;
+return_exit_19_b21:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     return _v89;
-drop_cleanup_216_b22:;
-    goto drop_cleanup_217_b23;
-drop_cleanup_217_b23:;
-    goto return_exit_215_b21;
-and_rhs_218_b24:;
+drop_cleanup_20_b22:;
+    goto drop_cleanup_21_b23;
+drop_cleanup_21_b23:;
+    goto return_exit_19_b21;
+and_rhs_22_b24:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     uint8_t _v96 = _v1.ptr[iron_bounds_idx(_v29, _v1.len, IRON_SITE)];
     _v260 = ((_v96 | ((uint8_t)32LL)) == ((uint8_t)104LL));
-    goto and_merge_219_b25;
-and_merge_219_b25:;
+    goto and_merge_23_b25;
+and_merge_23_b25:;
     _v261 = _v111;
-    if (_v260) goto and_rhs_220_b26; else goto and_merge_221_b27;
-and_rhs_220_b26:;
+    if (_v260) goto and_rhs_24_b26; else goto and_merge_25_b27;
+and_rhs_24_b26:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 171
     uint8_t _v105 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v261 = ((_v105 | ((uint8_t)32LL)) == ((uint8_t)111LL));
-    goto and_merge_221_b27;
-and_merge_221_b27:;
+    goto and_merge_25_b27;
+and_merge_25_b27:;
     _v262 = _v120;
-    if (_v261) goto and_rhs_222_b28; else goto and_merge_223_b29;
-and_rhs_222_b28:;
+    if (_v261) goto and_rhs_26_b28; else goto and_merge_27_b29;
+and_rhs_26_b28:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 171
     uint8_t _v114 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)2LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v262 = ((_v114 | ((uint8_t)32LL)) == ((uint8_t)115LL));
-    goto and_merge_223_b29;
-and_merge_223_b29:;
+    goto and_merge_27_b29;
+and_merge_27_b29:;
     _v263 = _v129;
-    if (_v262) goto and_rhs_224_b30; else goto and_merge_225_b31;
-and_rhs_224_b30:;
+    if (_v262) goto and_rhs_28_b30; else goto and_merge_29_b31;
+and_rhs_28_b30:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 172
     uint8_t _v123 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)3LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v263 = ((_v123 | ((uint8_t)32LL)) == ((uint8_t)116LL));
-    goto and_merge_225_b31;
-and_merge_225_b31:;
+    goto and_merge_29_b31;
+and_merge_29_b31:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 173
     int64_t _v132 = _v7 + ((int64_t)1LL);
@@ -1988,15 +1988,15 @@ and_merge_225_b31:;
     _v266 = _v239;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 176
-    if (_v263) goto if_then_226_b32; else goto if_merge_227_b33;
-if_then_226_b32:;
+    if (_v263) goto if_then_30_b32; else goto if_merge_31_b33;
+if_then_30_b32:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 177
     bool _v139 = _v9 == ((int64_t)0LL);
     _v267 = _v247;
     _v268 = _v243;
-    if (_v139) goto if_then_228_b34; else goto if_merge_229_b35;
-if_merge_227_b33:;
+    if (_v139) goto if_then_32_b34; else goto if_merge_33_b35;
+if_merge_31_b33:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 186
     int64_t _v246 = _v264;
@@ -2005,8 +2005,8 @@ if_merge_227_b33:;
     int64_t _v193 = _v1.len;
     bool _v194 = _v7 < _v193;
     _v276 = _v136;
-    if (_v194) goto if_then_246_b52; else goto if_merge_247_b53;
-if_then_228_b34:;
+    if (_v194) goto if_then_50_b52; else goto if_merge_51_b53;
+if_then_32_b34:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 178
     _v140 = _v132;
@@ -2017,61 +2017,61 @@ if_then_228_b34:;
     _v269 = _v132;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
-    goto while_header_230_b36;
-if_merge_229_b35:;
+    goto while_header_34_b36;
+if_merge_33_b35:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 184
     int64_t _v245 = _v267;
     int64_t _v241 = _v268;
     bool _v188 = _v9 < ((int64_t)2LL);
     _v275 = _v239;
-    if (_v188) goto if_then_244_b50; else goto if_merge_245_b51;
-while_header_230_b36:;
+    if (_v188) goto if_then_48_b50; else goto if_merge_49_b51;
+while_header_34_b36:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
     int64_t _v240 = _v269;
     bool _v145 = _v140 < _v141;
     _v270 = _v157;
-    if (_v145) goto and_rhs_233_b39; else goto and_merge_234_b40;
-while_body_231_b37:;
+    if (_v145) goto and_rhs_37_b39; else goto and_merge_38_b40;
+while_body_35_b37:;
     int64_t _v160 = _v140 + ((int64_t)1LL);
     _v140 = _v160;
     _v269 = _v160;
-    goto while_header_230_b36;
-while_exit_232_b38:;
+    goto while_header_34_b36;
+while_exit_36_b38:;
     _v272 = _v142;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
-    goto while_header_237_b43;
-and_rhs_233_b39:;
+    goto while_header_41_b43;
+and_rhs_37_b39:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
     uint8_t _v147 = _v1.ptr[iron_bounds_idx(_v140, _v1.len, IRON_SITE)];
     bool _v149 = _v147 == ((uint8_t)32LL);
     _v271 = _v155;
-    if (_v149) goto or_merge_236_b42; else goto or_rhs_235_b41;
-and_merge_234_b40:;
-    if (_v270) goto while_body_231_b37; else goto while_exit_232_b38;
-or_rhs_235_b41:;
+    if (_v149) goto or_merge_40_b42; else goto or_rhs_39_b41;
+and_merge_38_b40:;
+    if (_v270) goto while_body_35_b37; else goto while_exit_36_b38;
+or_rhs_39_b41:;
     uint8_t _v151 = _v1.ptr[iron_bounds_idx(_v140, _v1.len, IRON_SITE)];
     _v271 = (_v151 == ((uint8_t)9LL));
-    goto or_merge_236_b42;
-or_merge_236_b42:;
+    goto or_merge_40_b42;
+or_merge_40_b42:;
     _v270 = _v271;
-    goto and_merge_234_b40;
-while_header_237_b43:;
+    goto and_merge_38_b40;
+while_header_41_b43:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
     int64_t _v244 = _v272;
     bool _v163 = _v140 < _v141;
     _v273 = _v179;
-    if (_v163) goto and_rhs_240_b46; else goto and_merge_241_b47;
-while_body_238_b44:;
+    if (_v163) goto and_rhs_44_b46; else goto and_merge_45_b47;
+while_body_42_b44:;
     int64_t _v182 = _v141 - ((int64_t)1LL);
     _v141 = _v182;
     _v272 = _v182;
-    goto while_header_237_b43;
-while_exit_239_b45:;
+    goto while_header_41_b43;
+while_exit_43_b45:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 182
     _v6 = (_v141 - _v140);
@@ -2079,71 +2079,71 @@ while_exit_239_b45:;
     _v268 = _v240;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 177
-    goto if_merge_229_b35;
-and_rhs_240_b46:;
+    goto if_merge_33_b35;
+and_rhs_44_b46:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
     uint8_t _v167 = _v1.ptr[iron_bounds_idx((_v141 - ((int64_t)1LL)), _v1.len, IRON_SITE)];
     bool _v169 = _v167 == ((uint8_t)32LL);
     _v274 = _v177;
-    if (_v169) goto or_merge_243_b49; else goto or_rhs_242_b48;
-and_merge_241_b47:;
-    if (_v273) goto while_body_238_b44; else goto while_exit_239_b45;
-or_rhs_242_b48:;
+    if (_v169) goto or_merge_47_b49; else goto or_rhs_46_b48;
+and_merge_45_b47:;
+    if (_v273) goto while_body_42_b44; else goto while_exit_43_b45;
+or_rhs_46_b48:;
     uint8_t _v173 = _v1.ptr[iron_bounds_idx((_v141 - ((int64_t)1LL)), _v1.len, IRON_SITE)];
     _v274 = (_v173 == ((uint8_t)9LL));
-    goto or_merge_243_b49;
-or_merge_243_b49:;
+    goto or_merge_47_b49;
+or_merge_47_b49:;
     _v273 = _v274;
-    goto and_merge_241_b47;
-if_then_244_b50:;
+    goto and_merge_45_b47;
+if_then_48_b50:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 184
     int64_t _v191 = _v9 + ((int64_t)1LL);
     _v9 = _v191;
     _v275 = _v191;
-    goto if_merge_245_b51;
-if_merge_245_b51:;
+    goto if_merge_49_b51;
+if_merge_49_b51:;
     _v264 = _v245;
     _v265 = _v241;
     _v266 = _v275;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 176
-    goto if_merge_227_b33;
-if_then_246_b52:;
+    goto if_merge_31_b33;
+if_then_50_b52:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     int64_t _v195 = _v1.len;
     bool _v199 = (_v195 - _v7) < ((int64_t)2LL);
     _v277 = _v205;
-    if (_v199) goto or_merge_249_b55; else goto or_rhs_248_b54;
-if_merge_247_b53:;
+    if (_v199) goto or_merge_53_b55; else goto or_rhs_52_b54;
+if_merge_51_b53:;
     _v250 = _v246;
     _v251 = _v242;
     _v252 = _v238;
     _v253 = _v276;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 157
-    goto while_header_196_b2;
-or_rhs_248_b54:;
+    goto while_header_0_b2;
+or_rhs_52_b54:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     uint8_t _v201 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     _v277 = (_v201 != ((uint8_t)13LL));
-    goto or_merge_249_b55;
-or_merge_249_b55:;
+    goto or_merge_53_b55;
+or_merge_53_b55:;
     _v278 = _v213;
-    if (_v277) goto or_merge_251_b57; else goto or_rhs_250_b56;
-or_rhs_250_b56:;
+    if (_v277) goto or_merge_55_b57; else goto or_rhs_54_b56;
+or_rhs_54_b56:;
     uint8_t _v209 = _v1.ptr[iron_bounds_idx((_v7 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
     _v278 = (_v209 != ((uint8_t)10LL));
-    goto or_merge_251_b57;
-or_merge_251_b57:;
-    if (_v278) goto if_then_252_b58; else goto if_merge_253_b59;
-if_then_252_b58:;
+    goto or_merge_55_b57;
+or_merge_55_b57:;
+    if (_v278) goto if_then_56_b58; else goto if_merge_57_b59;
+if_then_56_b58:;
     int64_t _v215 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_255_b61;
-if_merge_253_b59:;
+    goto drop_cleanup_59_b61;
+if_merge_57_b59:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 188
     int64_t _v220 = _v7 + ((int64_t)2LL);
@@ -2153,42 +2153,42 @@ if_merge_253_b59:;
     int64_t _v222 = _v1.len;
     bool _v223 = _v220 == _v222;
     _v279 = _v226;
-    if (_v223) goto and_rhs_258_b64; else goto and_merge_259_b65;
-return_exit_254_b60:;
+    if (_v223) goto and_rhs_62_b64; else goto and_merge_63_b65;
+return_exit_58_b60:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     return _v215;
-drop_cleanup_255_b61:;
-    goto drop_cleanup_256_b62;
-drop_cleanup_256_b62:;
-    goto drop_cleanup_257_b63;
-drop_cleanup_257_b63:;
-    goto return_exit_254_b60;
-and_rhs_258_b64:;
+drop_cleanup_59_b61:;
+    goto drop_cleanup_60_b62;
+drop_cleanup_60_b62:;
+    goto drop_cleanup_61_b63;
+drop_cleanup_61_b63:;
+    goto return_exit_58_b60;
+and_rhs_62_b64:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 189
     _v279 = (!(_v2));
-    goto and_merge_259_b65;
-and_merge_259_b65:;
-    if (_v279) goto if_then_260_b66; else goto if_merge_261_b67;
-if_then_260_b66:;
+    goto and_merge_63_b65;
+and_merge_63_b65:;
+    if (_v279) goto if_then_64_b66; else goto if_merge_65_b67;
+if_then_64_b66:;
     int64_t _v228 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_263_b69;
-if_merge_261_b67:;
+    goto drop_cleanup_67_b69;
+if_merge_65_b67:;
     _v276 = _v220;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 186
-    goto if_merge_247_b53;
-return_exit_262_b68:;
+    goto if_merge_51_b53;
+return_exit_66_b68:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 189
     return _v228;
-drop_cleanup_263_b69:;
-    goto drop_cleanup_264_b70;
-drop_cleanup_264_b70:;
-    goto drop_cleanup_265_b71;
-drop_cleanup_265_b71:;
-    goto return_exit_262_b68;
+drop_cleanup_67_b69:;
+    goto drop_cleanup_68_b70;
+drop_cleanup_68_b70:;
+    goto drop_cleanup_69_b71;
+drop_cleanup_69_b71:;
+    goto return_exit_66_b68;
 }
 #undef _v6
 
@@ -2317,34 +2317,34 @@ entry_b1:;
     _v253 = ((int64_t)_v8);
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 157
-    goto while_header_196_b2;
-while_header_196_b2:;
+    goto while_header_0_b2;
+while_header_0_b2:;
     int64_t _v247 = _v250;
     int64_t _v243 = _v251;
     int64_t _v239 = _v252;
     int64_t _v233 = _v253;
     int64_t _v27 = _v1.len;
-    if (_v7 < _v27) goto while_body_197_b3; else goto while_exit_198_b4;
-while_body_197_b3:;
+    if (_v7 < _v27) goto while_body_1_b3; else goto while_exit_2_b4;
+while_body_1_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 158
     int64_t _v29 = _v7;
     _v254 = _v233;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
-    goto while_header_199_b5;
-while_exit_198_b4:;
+    goto while_header_3_b5;
+while_exit_2_b4:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 192
     return _v9;
-while_header_199_b5:;
+while_header_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
     int64_t _v30 = _v1.len;
     bool _v34 = (_v30 - _v7) >= ((int64_t)16LL);
     _v255 = _v254;
-    if (_v34) goto while_body_200_b6; else goto while_exit_201_b7;
-while_body_200_b6:;
+    if (_v34) goto while_body_4_b6; else goto while_exit_5_b7;
+while_body_4_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 160
     Iron_Simd_uint8_tx16 _v37 = iron_t_simd_load(Iron_Simd_uint8_tx16, _v1, _v7);
@@ -2359,13 +2359,13 @@ while_body_200_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 162
     bool _v53 = iron_simd_any(_v51);
-    if (_v53) goto if_then_202_b8; else goto if_merge_203_b9;
-while_exit_201_b7:;
+    if (_v53) goto if_then_6_b8; else goto if_merge_7_b9;
+while_exit_5_b7:;
     int64_t _v236 = _v255;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
-    goto while_header_204_b10;
-if_then_202_b8:;
+    goto while_header_8_b10;
+if_then_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 163
     uint64_t _v56 = iron_simd_bits(_v51);
@@ -2375,8 +2375,8 @@ if_then_202_b8:;
     _v255 = _v59;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 164
-    goto while_exit_201_b7;
-if_merge_203_b9:;
+    goto while_exit_5_b7;
+if_merge_7_b9:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 166
     int64_t _v62 = _v7 + ((int64_t)16LL);
@@ -2384,104 +2384,104 @@ if_merge_203_b9:;
     _v254 = _v62;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
-    goto while_header_199_b5;
-while_header_204_b10:;
+    goto while_header_3_b5;
+while_header_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
     int64_t _v64 = _v1.len;
     bool _v65 = _v7 < _v64;
     _v257 = _v71;
-    if (_v65) goto and_rhs_207_b13; else goto and_merge_208_b14;
-while_body_205_b11:;
+    if (_v65) goto and_rhs_11_b13; else goto and_merge_12_b14;
+while_body_9_b11:;
     _v7 = (_v7 + ((int64_t)1LL));
-    goto while_header_204_b10;
-while_exit_206_b12:;
+    goto while_header_8_b10;
+while_exit_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     bool _v76 = _v7 == _v29;
     _v258 = _v81;
-    if (_v76) goto or_merge_210_b16; else goto or_rhs_209_b15;
-and_rhs_207_b13:;
+    if (_v76) goto or_merge_14_b16; else goto or_rhs_13_b15;
+and_rhs_11_b13:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
     uint8_t _v67 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     bool _v69 = Iron_http_kernel_tchar(_v67);
     _v257 = _v69;
-    goto and_merge_208_b14;
-and_merge_208_b14:;
-    if (_v257) goto while_body_205_b11; else goto while_exit_206_b12;
-or_rhs_209_b15:;
+    goto and_merge_12_b14;
+and_merge_12_b14:;
+    if (_v257) goto while_body_9_b11; else goto while_exit_10_b12;
+or_rhs_13_b15:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     int64_t _v78 = _v1.len;
     _v258 = (_v7 == _v78);
-    goto or_merge_210_b16;
-or_merge_210_b16:;
+    goto or_merge_14_b16;
+or_merge_14_b16:;
     _v259 = _v87;
-    if (_v258) goto or_merge_212_b18; else goto or_rhs_211_b17;
-or_rhs_211_b17:;
+    if (_v258) goto or_merge_16_b18; else goto or_rhs_15_b17;
+or_rhs_15_b17:;
     uint8_t _v83 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     _v259 = (_v83 != ((uint8_t)58LL));
-    goto or_merge_212_b18;
-or_merge_212_b18:;
-    if (_v259) goto if_then_213_b19; else goto if_merge_214_b20;
-if_then_213_b19:;
+    goto or_merge_16_b18;
+or_merge_16_b18:;
+    if (_v259) goto if_then_17_b19; else goto if_merge_18_b20;
+if_then_17_b19:;
     int64_t _v89 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_216_b22;
-if_merge_214_b20:;
+    goto drop_cleanup_20_b22;
+if_merge_18_b20:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     bool _v95 = (_v7 - _v29) == ((int64_t)4LL);
     _v260 = _v102;
-    if (_v95) goto and_rhs_218_b24; else goto and_merge_219_b25;
-return_exit_215_b21:;
+    if (_v95) goto and_rhs_22_b24; else goto and_merge_23_b25;
+return_exit_19_b21:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     return _v89;
-drop_cleanup_216_b22:;
-    goto drop_cleanup_217_b23;
-drop_cleanup_217_b23:;
-    goto return_exit_215_b21;
-and_rhs_218_b24:;
+drop_cleanup_20_b22:;
+    goto drop_cleanup_21_b23;
+drop_cleanup_21_b23:;
+    goto return_exit_19_b21;
+and_rhs_22_b24:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     uint8_t _v96 = _v1.ptr[iron_bounds_idx(_v29, _v1.len, IRON_SITE)];
     _v260 = ((_v96 | ((uint8_t)32LL)) == ((uint8_t)104LL));
-    goto and_merge_219_b25;
-and_merge_219_b25:;
+    goto and_merge_23_b25;
+and_merge_23_b25:;
     _v261 = _v111;
-    if (_v260) goto and_rhs_220_b26; else goto and_merge_221_b27;
-and_rhs_220_b26:;
+    if (_v260) goto and_rhs_24_b26; else goto and_merge_25_b27;
+and_rhs_24_b26:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 171
     uint8_t _v105 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v261 = ((_v105 | ((uint8_t)32LL)) == ((uint8_t)111LL));
-    goto and_merge_221_b27;
-and_merge_221_b27:;
+    goto and_merge_25_b27;
+and_merge_25_b27:;
     _v262 = _v120;
-    if (_v261) goto and_rhs_222_b28; else goto and_merge_223_b29;
-and_rhs_222_b28:;
+    if (_v261) goto and_rhs_26_b28; else goto and_merge_27_b29;
+and_rhs_26_b28:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 171
     uint8_t _v114 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)2LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v262 = ((_v114 | ((uint8_t)32LL)) == ((uint8_t)115LL));
-    goto and_merge_223_b29;
-and_merge_223_b29:;
+    goto and_merge_27_b29;
+and_merge_27_b29:;
     _v263 = _v129;
-    if (_v262) goto and_rhs_224_b30; else goto and_merge_225_b31;
-and_rhs_224_b30:;
+    if (_v262) goto and_rhs_28_b30; else goto and_merge_29_b31;
+and_rhs_28_b30:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 172
     uint8_t _v123 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)3LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v263 = ((_v123 | ((uint8_t)32LL)) == ((uint8_t)116LL));
-    goto and_merge_225_b31;
-and_merge_225_b31:;
+    goto and_merge_29_b31;
+and_merge_29_b31:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 173
     int64_t _v132 = _v7 + ((int64_t)1LL);
@@ -2495,15 +2495,15 @@ and_merge_225_b31:;
     _v266 = _v239;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 176
-    if (_v263) goto if_then_226_b32; else goto if_merge_227_b33;
-if_then_226_b32:;
+    if (_v263) goto if_then_30_b32; else goto if_merge_31_b33;
+if_then_30_b32:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 177
     bool _v139 = _v9 == ((int64_t)0LL);
     _v267 = _v247;
     _v268 = _v243;
-    if (_v139) goto if_then_228_b34; else goto if_merge_229_b35;
-if_merge_227_b33:;
+    if (_v139) goto if_then_32_b34; else goto if_merge_33_b35;
+if_merge_31_b33:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 186
     int64_t _v246 = _v264;
@@ -2512,8 +2512,8 @@ if_merge_227_b33:;
     int64_t _v193 = _v1.len;
     bool _v194 = _v7 < _v193;
     _v276 = _v136;
-    if (_v194) goto if_then_246_b52; else goto if_merge_247_b53;
-if_then_228_b34:;
+    if (_v194) goto if_then_50_b52; else goto if_merge_51_b53;
+if_then_32_b34:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 178
     _v140 = _v132;
@@ -2524,61 +2524,61 @@ if_then_228_b34:;
     _v269 = _v132;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
-    goto while_header_230_b36;
-if_merge_229_b35:;
+    goto while_header_34_b36;
+if_merge_33_b35:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 184
     int64_t _v245 = _v267;
     int64_t _v241 = _v268;
     bool _v188 = _v9 < ((int64_t)2LL);
     _v275 = _v239;
-    if (_v188) goto if_then_244_b50; else goto if_merge_245_b51;
-while_header_230_b36:;
+    if (_v188) goto if_then_48_b50; else goto if_merge_49_b51;
+while_header_34_b36:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
     int64_t _v240 = _v269;
     bool _v145 = _v140 < _v141;
     _v270 = _v157;
-    if (_v145) goto and_rhs_233_b39; else goto and_merge_234_b40;
-while_body_231_b37:;
+    if (_v145) goto and_rhs_37_b39; else goto and_merge_38_b40;
+while_body_35_b37:;
     int64_t _v160 = _v140 + ((int64_t)1LL);
     _v140 = _v160;
     _v269 = _v160;
-    goto while_header_230_b36;
-while_exit_232_b38:;
+    goto while_header_34_b36;
+while_exit_36_b38:;
     _v272 = _v142;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
-    goto while_header_237_b43;
-and_rhs_233_b39:;
+    goto while_header_41_b43;
+and_rhs_37_b39:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
     uint8_t _v147 = _v1.ptr[iron_bounds_idx(_v140, _v1.len, IRON_SITE)];
     bool _v149 = _v147 == ((uint8_t)32LL);
     _v271 = _v155;
-    if (_v149) goto or_merge_236_b42; else goto or_rhs_235_b41;
-and_merge_234_b40:;
-    if (_v270) goto while_body_231_b37; else goto while_exit_232_b38;
-or_rhs_235_b41:;
+    if (_v149) goto or_merge_40_b42; else goto or_rhs_39_b41;
+and_merge_38_b40:;
+    if (_v270) goto while_body_35_b37; else goto while_exit_36_b38;
+or_rhs_39_b41:;
     uint8_t _v151 = _v1.ptr[iron_bounds_idx(_v140, _v1.len, IRON_SITE)];
     _v271 = (_v151 == ((uint8_t)9LL));
-    goto or_merge_236_b42;
-or_merge_236_b42:;
+    goto or_merge_40_b42;
+or_merge_40_b42:;
     _v270 = _v271;
-    goto and_merge_234_b40;
-while_header_237_b43:;
+    goto and_merge_38_b40;
+while_header_41_b43:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
     int64_t _v244 = _v272;
     bool _v163 = _v140 < _v141;
     _v273 = _v179;
-    if (_v163) goto and_rhs_240_b46; else goto and_merge_241_b47;
-while_body_238_b44:;
+    if (_v163) goto and_rhs_44_b46; else goto and_merge_45_b47;
+while_body_42_b44:;
     int64_t _v182 = _v141 - ((int64_t)1LL);
     _v141 = _v182;
     _v272 = _v182;
-    goto while_header_237_b43;
-while_exit_239_b45:;
+    goto while_header_41_b43;
+while_exit_43_b45:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 182
     _v6 = (_v141 - _v140);
@@ -2586,71 +2586,71 @@ while_exit_239_b45:;
     _v268 = _v240;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 177
-    goto if_merge_229_b35;
-and_rhs_240_b46:;
+    goto if_merge_33_b35;
+and_rhs_44_b46:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
     uint8_t _v167 = _v1.ptr[iron_bounds_idx((_v141 - ((int64_t)1LL)), _v1.len, IRON_SITE)];
     bool _v169 = _v167 == ((uint8_t)32LL);
     _v274 = _v177;
-    if (_v169) goto or_merge_243_b49; else goto or_rhs_242_b48;
-and_merge_241_b47:;
-    if (_v273) goto while_body_238_b44; else goto while_exit_239_b45;
-or_rhs_242_b48:;
+    if (_v169) goto or_merge_47_b49; else goto or_rhs_46_b48;
+and_merge_45_b47:;
+    if (_v273) goto while_body_42_b44; else goto while_exit_43_b45;
+or_rhs_46_b48:;
     uint8_t _v173 = _v1.ptr[iron_bounds_idx((_v141 - ((int64_t)1LL)), _v1.len, IRON_SITE)];
     _v274 = (_v173 == ((uint8_t)9LL));
-    goto or_merge_243_b49;
-or_merge_243_b49:;
+    goto or_merge_47_b49;
+or_merge_47_b49:;
     _v273 = _v274;
-    goto and_merge_241_b47;
-if_then_244_b50:;
+    goto and_merge_45_b47;
+if_then_48_b50:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 184
     int64_t _v191 = _v9 + ((int64_t)1LL);
     _v9 = _v191;
     _v275 = _v191;
-    goto if_merge_245_b51;
-if_merge_245_b51:;
+    goto if_merge_49_b51;
+if_merge_49_b51:;
     _v264 = _v245;
     _v265 = _v241;
     _v266 = _v275;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 176
-    goto if_merge_227_b33;
-if_then_246_b52:;
+    goto if_merge_31_b33;
+if_then_50_b52:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     int64_t _v195 = _v1.len;
     bool _v199 = (_v195 - _v7) < ((int64_t)2LL);
     _v277 = _v205;
-    if (_v199) goto or_merge_249_b55; else goto or_rhs_248_b54;
-if_merge_247_b53:;
+    if (_v199) goto or_merge_53_b55; else goto or_rhs_52_b54;
+if_merge_51_b53:;
     _v250 = _v246;
     _v251 = _v242;
     _v252 = _v238;
     _v253 = _v276;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 157
-    goto while_header_196_b2;
-or_rhs_248_b54:;
+    goto while_header_0_b2;
+or_rhs_52_b54:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     uint8_t _v201 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     _v277 = (_v201 != ((uint8_t)13LL));
-    goto or_merge_249_b55;
-or_merge_249_b55:;
+    goto or_merge_53_b55;
+or_merge_53_b55:;
     _v278 = _v213;
-    if (_v277) goto or_merge_251_b57; else goto or_rhs_250_b56;
-or_rhs_250_b56:;
+    if (_v277) goto or_merge_55_b57; else goto or_rhs_54_b56;
+or_rhs_54_b56:;
     uint8_t _v209 = _v1.ptr[iron_bounds_idx((_v7 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
     _v278 = (_v209 != ((uint8_t)10LL));
-    goto or_merge_251_b57;
-or_merge_251_b57:;
-    if (_v278) goto if_then_252_b58; else goto if_merge_253_b59;
-if_then_252_b58:;
+    goto or_merge_55_b57;
+or_merge_55_b57:;
+    if (_v278) goto if_then_56_b58; else goto if_merge_57_b59;
+if_then_56_b58:;
     int64_t _v215 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_255_b61;
-if_merge_253_b59:;
+    goto drop_cleanup_59_b61;
+if_merge_57_b59:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 188
     int64_t _v220 = _v7 + ((int64_t)2LL);
@@ -2660,42 +2660,42 @@ if_merge_253_b59:;
     int64_t _v222 = _v1.len;
     bool _v223 = _v220 == _v222;
     _v279 = _v226;
-    if (_v223) goto and_rhs_258_b64; else goto and_merge_259_b65;
-return_exit_254_b60:;
+    if (_v223) goto and_rhs_62_b64; else goto and_merge_63_b65;
+return_exit_58_b60:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     return _v215;
-drop_cleanup_255_b61:;
-    goto drop_cleanup_256_b62;
-drop_cleanup_256_b62:;
-    goto drop_cleanup_257_b63;
-drop_cleanup_257_b63:;
-    goto return_exit_254_b60;
-and_rhs_258_b64:;
+drop_cleanup_59_b61:;
+    goto drop_cleanup_60_b62;
+drop_cleanup_60_b62:;
+    goto drop_cleanup_61_b63;
+drop_cleanup_61_b63:;
+    goto return_exit_58_b60;
+and_rhs_62_b64:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 189
     _v279 = (!(_v2));
-    goto and_merge_259_b65;
-and_merge_259_b65:;
-    if (_v279) goto if_then_260_b66; else goto if_merge_261_b67;
-if_then_260_b66:;
+    goto and_merge_63_b65;
+and_merge_63_b65:;
+    if (_v279) goto if_then_64_b66; else goto if_merge_65_b67;
+if_then_64_b66:;
     int64_t _v228 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_263_b69;
-if_merge_261_b67:;
+    goto drop_cleanup_67_b69;
+if_merge_65_b67:;
     _v276 = _v220;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 186
-    goto if_merge_247_b53;
-return_exit_262_b68:;
+    goto if_merge_51_b53;
+return_exit_66_b68:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 189
     return _v228;
-drop_cleanup_263_b69:;
-    goto drop_cleanup_264_b70;
-drop_cleanup_264_b70:;
-    goto drop_cleanup_265_b71;
-drop_cleanup_265_b71:;
-    goto return_exit_262_b68;
+drop_cleanup_67_b69:;
+    goto drop_cleanup_68_b70;
+drop_cleanup_68_b70:;
+    goto drop_cleanup_69_b71;
+drop_cleanup_69_b71:;
+    goto return_exit_66_b68;
 }
 #undef _v6
 
@@ -2828,34 +2828,34 @@ entry_b1:;
     _v253 = ((int64_t)_v8);
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 157
-    goto while_header_196_b2;
-while_header_196_b2:;
+    goto while_header_0_b2;
+while_header_0_b2:;
     int64_t _v247 = _v250;
     int64_t _v243 = _v251;
     int64_t _v239 = _v252;
     int64_t _v233 = _v253;
     int64_t _v27 = _v1.len;
-    if (_v7 < _v27) goto while_body_197_b3; else goto while_exit_198_b4;
-while_body_197_b3:;
+    if (_v7 < _v27) goto while_body_1_b3; else goto while_exit_2_b4;
+while_body_1_b3:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 158
     int64_t _v29 = _v7;
     _v254 = _v233;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
-    goto while_header_199_b5;
-while_exit_198_b4:;
+    goto while_header_3_b5;
+while_exit_2_b4:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 192
     return _v9;
-while_header_199_b5:;
+while_header_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
     int64_t _v30 = _v1.len;
     bool _v34 = (_v30 - _v7) >= ((int64_t)16LL);
     _v255 = _v254;
-    if (_v34) goto while_body_200_b6; else goto while_exit_201_b7;
-while_body_200_b6:;
+    if (_v34) goto while_body_4_b6; else goto while_exit_5_b7;
+while_body_4_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 160
     Iron_Simd_uint8_tx16 _v37 = iron_t_simd_load(Iron_Simd_uint8_tx16, _v1, _v7);
@@ -2870,13 +2870,13 @@ while_body_200_b6:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 162
     bool _v53 = iron_simd_any(_v51);
-    if (_v53) goto if_then_202_b8; else goto if_merge_203_b9;
-while_exit_201_b7:;
+    if (_v53) goto if_then_6_b8; else goto if_merge_7_b9;
+while_exit_5_b7:;
     int64_t _v236 = _v255;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
-    goto while_header_204_b10;
-if_then_202_b8:;
+    goto while_header_8_b10;
+if_then_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 163
     uint64_t _v56 = iron_simd_bits(_v51);
@@ -2886,8 +2886,8 @@ if_then_202_b8:;
     _v255 = _v59;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 164
-    goto while_exit_201_b7;
-if_merge_203_b9:;
+    goto while_exit_5_b7;
+if_merge_7_b9:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 166
     int64_t _v62 = _v7 + ((int64_t)16LL);
@@ -2895,104 +2895,104 @@ if_merge_203_b9:;
     _v254 = _v62;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 159
-    goto while_header_199_b5;
-while_header_204_b10:;
+    goto while_header_3_b5;
+while_header_8_b10:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
     int64_t _v64 = _v1.len;
     bool _v65 = _v7 < _v64;
     _v257 = _v71;
-    if (_v65) goto and_rhs_207_b13; else goto and_merge_208_b14;
-while_body_205_b11:;
+    if (_v65) goto and_rhs_11_b13; else goto and_merge_12_b14;
+while_body_9_b11:;
     _v7 = (_v7 + ((int64_t)1LL));
-    goto while_header_204_b10;
-while_exit_206_b12:;
+    goto while_header_8_b10;
+while_exit_10_b12:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     bool _v76 = _v7 == _v29;
     _v258 = _v81;
-    if (_v76) goto or_merge_210_b16; else goto or_rhs_209_b15;
-and_rhs_207_b13:;
+    if (_v76) goto or_merge_14_b16; else goto or_rhs_13_b15;
+and_rhs_11_b13:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 168
     uint8_t _v67 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     bool _v69 = Iron_http_kernel_tchar(_v67);
     _v257 = _v69;
-    goto and_merge_208_b14;
-and_merge_208_b14:;
-    if (_v257) goto while_body_205_b11; else goto while_exit_206_b12;
-or_rhs_209_b15:;
+    goto and_merge_12_b14;
+and_merge_12_b14:;
+    if (_v257) goto while_body_9_b11; else goto while_exit_10_b12;
+or_rhs_13_b15:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     int64_t _v78 = _v1.len;
     _v258 = (_v7 == _v78);
-    goto or_merge_210_b16;
-or_merge_210_b16:;
+    goto or_merge_14_b16;
+or_merge_14_b16:;
     _v259 = _v87;
-    if (_v258) goto or_merge_212_b18; else goto or_rhs_211_b17;
-or_rhs_211_b17:;
+    if (_v258) goto or_merge_16_b18; else goto or_rhs_15_b17;
+or_rhs_15_b17:;
     uint8_t _v83 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     _v259 = (_v83 != ((uint8_t)58LL));
-    goto or_merge_212_b18;
-or_merge_212_b18:;
-    if (_v259) goto if_then_213_b19; else goto if_merge_214_b20;
-if_then_213_b19:;
+    goto or_merge_16_b18;
+or_merge_16_b18:;
+    if (_v259) goto if_then_17_b19; else goto if_merge_18_b20;
+if_then_17_b19:;
     int64_t _v89 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_216_b22;
-if_merge_214_b20:;
+    goto drop_cleanup_20_b22;
+if_merge_18_b20:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     bool _v95 = (_v7 - _v29) == ((int64_t)4LL);
     _v260 = _v102;
-    if (_v95) goto and_rhs_218_b24; else goto and_merge_219_b25;
-return_exit_215_b21:;
+    if (_v95) goto and_rhs_22_b24; else goto and_merge_23_b25;
+return_exit_19_b21:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 169
     return _v89;
-drop_cleanup_216_b22:;
-    goto drop_cleanup_217_b23;
-drop_cleanup_217_b23:;
-    goto return_exit_215_b21;
-and_rhs_218_b24:;
+drop_cleanup_20_b22:;
+    goto drop_cleanup_21_b23;
+drop_cleanup_21_b23:;
+    goto return_exit_19_b21;
+and_rhs_22_b24:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     uint8_t _v96 = _v1.ptr[iron_bounds_idx(_v29, _v1.len, IRON_SITE)];
     _v260 = ((_v96 | ((uint8_t)32LL)) == ((uint8_t)104LL));
-    goto and_merge_219_b25;
-and_merge_219_b25:;
+    goto and_merge_23_b25;
+and_merge_23_b25:;
     _v261 = _v111;
-    if (_v260) goto and_rhs_220_b26; else goto and_merge_221_b27;
-and_rhs_220_b26:;
+    if (_v260) goto and_rhs_24_b26; else goto and_merge_25_b27;
+and_rhs_24_b26:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 171
     uint8_t _v105 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v261 = ((_v105 | ((uint8_t)32LL)) == ((uint8_t)111LL));
-    goto and_merge_221_b27;
-and_merge_221_b27:;
+    goto and_merge_25_b27;
+and_merge_25_b27:;
     _v262 = _v120;
-    if (_v261) goto and_rhs_222_b28; else goto and_merge_223_b29;
-and_rhs_222_b28:;
+    if (_v261) goto and_rhs_26_b28; else goto and_merge_27_b29;
+and_rhs_26_b28:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 171
     uint8_t _v114 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)2LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v262 = ((_v114 | ((uint8_t)32LL)) == ((uint8_t)115LL));
-    goto and_merge_223_b29;
-and_merge_223_b29:;
+    goto and_merge_27_b29;
+and_merge_27_b29:;
     _v263 = _v129;
-    if (_v262) goto and_rhs_224_b30; else goto and_merge_225_b31;
-and_rhs_224_b30:;
+    if (_v262) goto and_rhs_28_b30; else goto and_merge_29_b31;
+and_rhs_28_b30:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 172
     uint8_t _v123 = _v1.ptr[iron_bounds_idx((_v29 + ((int64_t)3LL)), _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 170
     _v263 = ((_v123 | ((uint8_t)32LL)) == ((uint8_t)116LL));
-    goto and_merge_225_b31;
-and_merge_225_b31:;
+    goto and_merge_29_b31;
+and_merge_29_b31:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 173
     int64_t _v132 = _v7 + ((int64_t)1LL);
@@ -3006,15 +3006,15 @@ and_merge_225_b31:;
     _v266 = _v239;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 176
-    if (_v263) goto if_then_226_b32; else goto if_merge_227_b33;
-if_then_226_b32:;
+    if (_v263) goto if_then_30_b32; else goto if_merge_31_b33;
+if_then_30_b32:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 177
     bool _v139 = _v9 == ((int64_t)0LL);
     _v267 = _v247;
     _v268 = _v243;
-    if (_v139) goto if_then_228_b34; else goto if_merge_229_b35;
-if_merge_227_b33:;
+    if (_v139) goto if_then_32_b34; else goto if_merge_33_b35;
+if_merge_31_b33:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 186
     int64_t _v246 = _v264;
@@ -3023,8 +3023,8 @@ if_merge_227_b33:;
     int64_t _v193 = _v1.len;
     bool _v194 = _v7 < _v193;
     _v276 = _v136;
-    if (_v194) goto if_then_246_b52; else goto if_merge_247_b53;
-if_then_228_b34:;
+    if (_v194) goto if_then_50_b52; else goto if_merge_51_b53;
+if_then_32_b34:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 178
     _v140 = _v132;
@@ -3035,61 +3035,61 @@ if_then_228_b34:;
     _v269 = _v132;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
-    goto while_header_230_b36;
-if_merge_229_b35:;
+    goto while_header_34_b36;
+if_merge_33_b35:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 184
     int64_t _v245 = _v267;
     int64_t _v241 = _v268;
     bool _v188 = _v9 < ((int64_t)2LL);
     _v275 = _v239;
-    if (_v188) goto if_then_244_b50; else goto if_merge_245_b51;
-while_header_230_b36:;
+    if (_v188) goto if_then_48_b50; else goto if_merge_49_b51;
+while_header_34_b36:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
     int64_t _v240 = _v269;
     bool _v145 = _v140 < _v141;
     _v270 = _v157;
-    if (_v145) goto and_rhs_233_b39; else goto and_merge_234_b40;
-while_body_231_b37:;
+    if (_v145) goto and_rhs_37_b39; else goto and_merge_38_b40;
+while_body_35_b37:;
     int64_t _v160 = _v140 + ((int64_t)1LL);
     _v140 = _v160;
     _v269 = _v160;
-    goto while_header_230_b36;
-while_exit_232_b38:;
+    goto while_header_34_b36;
+while_exit_36_b38:;
     _v272 = _v142;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
-    goto while_header_237_b43;
-and_rhs_233_b39:;
+    goto while_header_41_b43;
+and_rhs_37_b39:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 180
     uint8_t _v147 = _v1.ptr[iron_bounds_idx(_v140, _v1.len, IRON_SITE)];
     bool _v149 = _v147 == ((uint8_t)32LL);
     _v271 = _v155;
-    if (_v149) goto or_merge_236_b42; else goto or_rhs_235_b41;
-and_merge_234_b40:;
-    if (_v270) goto while_body_231_b37; else goto while_exit_232_b38;
-or_rhs_235_b41:;
+    if (_v149) goto or_merge_40_b42; else goto or_rhs_39_b41;
+and_merge_38_b40:;
+    if (_v270) goto while_body_35_b37; else goto while_exit_36_b38;
+or_rhs_39_b41:;
     uint8_t _v151 = _v1.ptr[iron_bounds_idx(_v140, _v1.len, IRON_SITE)];
     _v271 = (_v151 == ((uint8_t)9LL));
-    goto or_merge_236_b42;
-or_merge_236_b42:;
+    goto or_merge_40_b42;
+or_merge_40_b42:;
     _v270 = _v271;
-    goto and_merge_234_b40;
-while_header_237_b43:;
+    goto and_merge_38_b40;
+while_header_41_b43:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
     int64_t _v244 = _v272;
     bool _v163 = _v140 < _v141;
     _v273 = _v179;
-    if (_v163) goto and_rhs_240_b46; else goto and_merge_241_b47;
-while_body_238_b44:;
+    if (_v163) goto and_rhs_44_b46; else goto and_merge_45_b47;
+while_body_42_b44:;
     int64_t _v182 = _v141 - ((int64_t)1LL);
     _v141 = _v182;
     _v272 = _v182;
-    goto while_header_237_b43;
-while_exit_239_b45:;
+    goto while_header_41_b43;
+while_exit_43_b45:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 182
     _v6 = (_v141 - _v140);
@@ -3097,71 +3097,71 @@ while_exit_239_b45:;
     _v268 = _v240;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 177
-    goto if_merge_229_b35;
-and_rhs_240_b46:;
+    goto if_merge_33_b35;
+and_rhs_44_b46:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 181
     uint8_t _v167 = _v1.ptr[iron_bounds_idx((_v141 - ((int64_t)1LL)), _v1.len, IRON_SITE)];
     bool _v169 = _v167 == ((uint8_t)32LL);
     _v274 = _v177;
-    if (_v169) goto or_merge_243_b49; else goto or_rhs_242_b48;
-and_merge_241_b47:;
-    if (_v273) goto while_body_238_b44; else goto while_exit_239_b45;
-or_rhs_242_b48:;
+    if (_v169) goto or_merge_47_b49; else goto or_rhs_46_b48;
+and_merge_45_b47:;
+    if (_v273) goto while_body_42_b44; else goto while_exit_43_b45;
+or_rhs_46_b48:;
     uint8_t _v173 = _v1.ptr[iron_bounds_idx((_v141 - ((int64_t)1LL)), _v1.len, IRON_SITE)];
     _v274 = (_v173 == ((uint8_t)9LL));
-    goto or_merge_243_b49;
-or_merge_243_b49:;
+    goto or_merge_47_b49;
+or_merge_47_b49:;
     _v273 = _v274;
-    goto and_merge_241_b47;
-if_then_244_b50:;
+    goto and_merge_45_b47;
+if_then_48_b50:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 184
     int64_t _v191 = _v9 + ((int64_t)1LL);
     _v9 = _v191;
     _v275 = _v191;
-    goto if_merge_245_b51;
-if_merge_245_b51:;
+    goto if_merge_49_b51;
+if_merge_49_b51:;
     _v264 = _v245;
     _v265 = _v241;
     _v266 = _v275;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 176
-    goto if_merge_227_b33;
-if_then_246_b52:;
+    goto if_merge_31_b33;
+if_then_50_b52:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     int64_t _v195 = _v1.len;
     bool _v199 = (_v195 - _v7) < ((int64_t)2LL);
     _v277 = _v205;
-    if (_v199) goto or_merge_249_b55; else goto or_rhs_248_b54;
-if_merge_247_b53:;
+    if (_v199) goto or_merge_53_b55; else goto or_rhs_52_b54;
+if_merge_51_b53:;
     _v250 = _v246;
     _v251 = _v242;
     _v252 = _v238;
     _v253 = _v276;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 157
-    goto while_header_196_b2;
-or_rhs_248_b54:;
+    goto while_header_0_b2;
+or_rhs_52_b54:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     uint8_t _v201 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
     _v277 = (_v201 != ((uint8_t)13LL));
-    goto or_merge_249_b55;
-or_merge_249_b55:;
+    goto or_merge_53_b55;
+or_merge_53_b55:;
     _v278 = _v213;
-    if (_v277) goto or_merge_251_b57; else goto or_rhs_250_b56;
-or_rhs_250_b56:;
+    if (_v277) goto or_merge_55_b57; else goto or_rhs_54_b56;
+or_rhs_54_b56:;
     uint8_t _v209 = _v1.ptr[iron_bounds_idx((_v7 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
     _v278 = (_v209 != ((uint8_t)10LL));
-    goto or_merge_251_b57;
-or_merge_251_b57:;
-    if (_v278) goto if_then_252_b58; else goto if_merge_253_b59;
-if_then_252_b58:;
+    goto or_merge_55_b57;
+or_merge_55_b57:;
+    if (_v278) goto if_then_56_b58; else goto if_merge_57_b59;
+if_then_56_b58:;
     int64_t _v215 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_255_b61;
-if_merge_253_b59:;
+    goto drop_cleanup_59_b61;
+if_merge_57_b59:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 188
     int64_t _v220 = _v7 + ((int64_t)2LL);
@@ -3171,42 +3171,42 @@ if_merge_253_b59:;
     int64_t _v222 = _v1.len;
     bool _v223 = _v220 == _v222;
     _v279 = _v226;
-    if (_v223) goto and_rhs_258_b64; else goto and_merge_259_b65;
-return_exit_254_b60:;
+    if (_v223) goto and_rhs_62_b64; else goto and_merge_63_b65;
+return_exit_58_b60:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
     return _v215;
-drop_cleanup_255_b61:;
-    goto drop_cleanup_256_b62;
-drop_cleanup_256_b62:;
-    goto drop_cleanup_257_b63;
-drop_cleanup_257_b63:;
-    goto return_exit_254_b60;
-and_rhs_258_b64:;
+drop_cleanup_59_b61:;
+    goto drop_cleanup_60_b62;
+drop_cleanup_60_b62:;
+    goto drop_cleanup_61_b63;
+drop_cleanup_61_b63:;
+    goto return_exit_58_b60;
+and_rhs_62_b64:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 189
     _v279 = (!(_v2));
-    goto and_merge_259_b65;
-and_merge_259_b65:;
-    if (_v279) goto if_then_260_b66; else goto if_merge_261_b67;
-if_then_260_b66:;
+    goto and_merge_63_b65;
+and_merge_63_b65:;
+    if (_v279) goto if_then_64_b66; else goto if_merge_65_b67;
+if_then_64_b66:;
     int64_t _v228 = (int64_t)(-(((int64_t)1LL)));
-    goto drop_cleanup_263_b69;
-if_merge_261_b67:;
+    goto drop_cleanup_67_b69;
+if_merge_65_b67:;
     _v276 = _v220;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 186
-    goto if_merge_247_b53;
-return_exit_262_b68:;
+    goto if_merge_51_b53;
+return_exit_66_b68:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 189
     return _v228;
-drop_cleanup_263_b69:;
-    goto drop_cleanup_264_b70;
-drop_cleanup_264_b70:;
-    goto drop_cleanup_265_b71;
-drop_cleanup_265_b71:;
-    goto return_exit_262_b68;
+drop_cleanup_67_b69:;
+    goto drop_cleanup_68_b70;
+drop_cleanup_68_b70:;
+    goto drop_cleanup_69_b71;
+drop_cleanup_69_b71:;
+    goto return_exit_66_b68;
 }
 #undef _v6
 
