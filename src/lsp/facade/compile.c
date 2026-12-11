@@ -548,15 +548,16 @@ Iron_Program *ilsp_facade_compile_for_nav(struct IronLsp_Document      *doc,
     return facade_analyze(doc, req, arena, diags);
 }
 
-/* The dispatcher and diagnostic workers share one complete checked file.
- * No compiler arena is copied. Readers pin the file while its replacement
- * is analyzed without holding the lock. Watched edits to package siblings
- * invalidate the slot even if this document's bytes have not changed. */
+/* Navigation pins checked programs also used for diagnostics. Keep recently
+ * used files so checking a second buffer does not evict the first. Apart
+ * from the largest retained program, allow 64 MiB of arena chunks and
+ * source bytes. Package invalidation drops all cache references. */
 typedef struct IronLsp_CheckedFile {
     _Atomic unsigned refs;
     char *path;
     char *text;
     size_t len;
+    size_t retained_bytes;
     Iron_Arena arena;
     Iron_DiagList diags;
     Iron_Program *program;
@@ -575,12 +576,13 @@ static void release_checked(void *ptr) {
 }
 
 void ilsp_facade_invalidate_checked(IronLsp_Server *server) {
+    IronLsp_CheckedFile *old[ILSP_CHECKED_FILE_LIMIT];
     pthread_mutex_lock(&checked_lock);
-    IronLsp_CheckedFile *old = server->checked_file;
-    server->checked_file = NULL;
+    memcpy(old, server->checked_files, sizeof(old));
+    memset(server->checked_files, 0, sizeof(old));
     server->checked_revision++;
     pthread_mutex_unlock(&checked_lock);
-    release_checked(old);
+    for (size_t i = 0; i < ILSP_CHECKED_FILE_LIMIT; i++) release_checked(old[i]);
 }
 
 static IronLsp_CheckedFile *check_file(IronLsp_Server *server, const char *path,
@@ -588,9 +590,13 @@ static IronLsp_CheckedFile *check_file(IronLsp_Server *server, const char *path,
                                        const IronLsp_CompileRequest *req, bool allow_hit) {
     pthread_mutex_lock(&checked_lock);
     uint64_t revision = server->checked_revision;
-    IronLsp_CheckedFile *file = server->checked_file;
-    if (allow_hit && file && file->len == len && strcmp(file->path, path) == 0 &&
-        memcmp(file->text, text, len) == 0) {
+    IronLsp_CheckedFile *file;
+    for (size_t i = 0; allow_hit && i < ILSP_CHECKED_FILE_LIMIT; i++) {
+        file = server->checked_files[i];
+        if (!file) break;
+        if (file->len != len || strcmp(file->path, path) || memcmp(file->text, text, len)) continue;
+        memmove(server->checked_files + 1, server->checked_files, i * sizeof(file));
+        server->checked_files[0] = file;
         atomic_fetch_add(&file->refs, 1);
         pthread_mutex_unlock(&checked_lock);
         return file;
@@ -614,16 +620,33 @@ static IronLsp_CheckedFile *check_file(IronLsp_Server *server, const char *path,
     IronLsp_Document input = { .uri = file->path, .text = file->text, .text_len = len };
     file->program = facade_analyze(&input, req, &file->arena, &file->diags);
 
-    IronLsp_CheckedFile *old = NULL;
+    file->retained_bytes = len;
+    for (Iron_ArenaChunk *chunk = file->arena.first; chunk; chunk = chunk->next)
+        file->retained_bytes += chunk->capacity;
+    IronLsp_CheckedFile *evicted[ILSP_CHECKED_FILE_LIMIT];
+    size_t evicted_count = 0;
     pthread_mutex_lock(&checked_lock);
     if (file->program && server->checked_revision == revision &&
         !(req && req->cancel_flag && atomic_load(req->cancel_flag))) {
         atomic_fetch_add(&file->refs, 1);
-        old = server->checked_file;
-        server->checked_file = file;
+        IronLsp_CheckedFile *next[ILSP_CHECKED_FILE_LIMIT] = {file};
+        size_t count = 1, largest = file->retained_bytes, extra = 0;
+        for (size_t i = 0; i < ILSP_CHECKED_FILE_LIMIT && server->checked_files[i]; i++) {
+            IronLsp_CheckedFile *old = server->checked_files[i];
+            size_t smaller = old->retained_bytes < largest ? old->retained_bytes : largest;
+            if (count == ILSP_CHECKED_FILE_LIMIT || !strcmp(old->path, path) ||
+                extra + smaller > 64u * 1024u * 1024u) {
+                evicted[evicted_count++] = old;
+                continue;
+            }
+            next[count++] = old;
+            extra += smaller;
+            if (old->retained_bytes > largest) largest = old->retained_bytes;
+        }
+        memcpy(server->checked_files, next, sizeof(next));
     }
     pthread_mutex_unlock(&checked_lock);
-    release_checked(old);
+    for (size_t i = 0; i < evicted_count; i++) release_checked(evicted[i]);
     return file;
 }
 

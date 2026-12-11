@@ -57,7 +57,7 @@ typedef struct IronLsp_CompileRequest {
     struct Iron_BorrowResult **borrow_out;
 } IronLsp_CompileRequest;
 
-/* Borrow the last checked source for navigation. The caller's arena pins
+/* Borrow the checked source for navigation. The caller's arena pins
  * the immutable result while a worker may publish another one. */
 Iron_Program *ilsp_facade_checked_program(struct IronLsp_Server *server, const char *path,
                                           const char *text, size_t len, _Atomic bool *cancel,
