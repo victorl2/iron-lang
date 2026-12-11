@@ -1,0 +1,25 @@
+-- A handle taken from a guard and pushed on a list lives past the guard
+-- (#1299).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val m = Mutex(shared Cell(0))
+    var all: [shared Cell] = []
+    if true {
+        val g = m.lock()
+        all.push(g.get())
+    }
+    all[0].v = 1
+}

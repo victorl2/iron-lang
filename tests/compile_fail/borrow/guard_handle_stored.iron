@@ -1,0 +1,32 @@
+-- A handle taken from a guard and stored in an object lives past the
+-- guard (#1299).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+object Holder {
+    var c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val m = Mutex(shared Cell(0))
+    var h = Holder(shared Cell(1))
+    if true {
+        val g = m.lock()
+        h.c = g.get()
+    }
+    h.c.v = 2
+}

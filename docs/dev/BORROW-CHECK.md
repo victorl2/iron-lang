@@ -292,8 +292,8 @@ an alias the rules did not look at:
   is not counted as reached by a call given the lock (or a value holding
   one): the callee is trusted to use it under the lock's guards, so that
   passing a mutex to a worker function (`litmus_mutex.iron`) stays
-  accepted. A callee that uses a handle taken out of a temporary guard
-  after the guard is gone is the gap this leaves (manual 6.9.12, #1299).
+  accepted. That trust is checked in the callee since #1299: a handle
+  taken from a guard cannot outlive the guard (below).
 - `guard.get()` was excluded from the holder check on the task side and
   counted as a known object on the starter side, which holds only when no
   handle to the object exists outside the lock. `Mutex(cell)` with `cell`
@@ -1100,9 +1100,10 @@ compiler from before a fix accepts the cases that fix was for:
 So the oracle finds the seven races of #1263 and #1296 and the container
 holes of #1268 from generated programs alone, on the compiler that had
 each, and the class counts fall with each fix. The stored cases keep
-them found. The one case every compiler accepts, `1299_guard_released`,
-is the gap of manual 6.9.12 that #1299 tracks, and `verdict` accepts it
-too, so it counts as `gap` (46 of 6,000), not as a hole.
+them found. The one case every one of these compilers accepts, `1299_guard_released`,
+was a documented gap when the table was made (46 of 6,000 generated
+programs, counted as `gap`). The guard rule (#1299, below) closes it, and
+`verdict` now rejects it.
 
 **What it found on main** (after #1311 and #1316; rules version 108 has
 the fixes). 331 of 6,000 generated programs were accepted with a race.
@@ -1139,6 +1140,42 @@ nothing the checker sees orders the writes (manual 6.9.12 now lists the
 shape). The stub is not built with the borrow checker. After the fixes
 6,000 generated programs give 5,954 `ok`, 46 `gap`, and no `MISSED`,
 `loose` or `strict`.
+
+### A handle taken from a guard ends before the guard (#1299)
+
+B7 counts an access as made under a lock when it goes through what a
+guard's `get()` hands out while the guard is held, and it counts a
+function that is given a lock as using what the lock holds under the
+lock's guards. Both rest on one local fact, which `guard_scan_visit`
+(borrow_threads.c) checks in every checked function, whether or not it
+starts a task: a `shared` or `weak` handle obtained from `guard.get()`
+does not outlive the guard.
+
+| Use of `g.get()` whose type holds a handle | Result |
+|---|---|
+| used in place: `g.get().f`, `l.lock().get().f = x`, a method on it, an argument of a call that does not keep it (`use_confined`) | accepted: a temporary guard lives to the end of the full expression |
+| `val x = g.get()`, `g` a local `val` guard or a guard parameter, `x` confined (`Confine`: only reached through) | accepted: `x` is declared inside `g`'s scope |
+| `val x = l.lock().get()` | `E0379`: the guard ends with the declaration |
+| `x` copied to another binding, stored in a field, an element or a `var`, returned, captured by a closure or a task, sent, passed to a callee that keeps it | `E0379` |
+| any other position: assigned, returned, sent, pushed, destructured, a `var` | `E0379` |
+| a write through it when the guard is an `RWReadGuard` (field assignment, a method that is not `readonly` or `pure`, a call that may write it) | `E0379` |
+| the type holds no handle (`Int`, `String`, an object by value) | not looked at: it is a copy |
+
+"Holds a handle" is `reach_types`: a `shared` or `weak` handle to an
+object that can be written, at any depth, through fields, elements, tuple
+and enum parts. A pointer in a lock is B1's and B4's subject, not this
+rule's. `guard.set(h)` is not restricted here: a handle put into a lock
+while a copy stays outside is the unknown-identity case of B7.
+
+Measured over the 3,203 `.iron` files of tests/, examples/, apps/ and the
+standard library: no program changes result except the fixtures written
+for the rule and three of #1311's (`thread_holder_guard_temporary`,
+`thread_holder_guard_kept`, `thread_holder_read_guard_write`), which were
+already rejected by B7 and now also get this report.
+
+The model has the two rejected shapes as access forms: `slip` (a callee
+that binds a handle from a temporary guard and writes through it) and a
+write through `rguard`; `verdict` rejects both wherever they occur.
 
 ## Nothing set changes nothing
 
