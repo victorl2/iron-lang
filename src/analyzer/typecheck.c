@@ -5977,6 +5977,13 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         if (!(rt && rt->kind == IRON_TYPE_RC))
             check_array_mutable(ctx, mc->object, mc->span, "modify");
     }
+    /* keys() / values() build a list of the keys or values: of a tuple
+     * value it is a list of tuples, which no list type names (#1312). */
+    if (result && result->kind == IRON_TYPE_ARRAY && result->array.elem &&
+        result->array.elem->kind == IRON_TYPE_TUPLE) {
+        report_tuple_list(ctx, mc->span);
+        return iron_type_make_primitive(IRON_TYPE_ERROR);
+    }
     /* A table owns its nocopy keys and values exactly as a list owns its
      * elements (#1313): `get` lends the value (list_ownership.c), and
      * anything that hands out a second owner of one is E0286: copy(),
@@ -7933,8 +7940,12 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         emit_error(ctx, IRON_ERR_ARG_TYPE, ce->args[0]->span,
                                    "fill() first argument must be Int", NULL);
                     }
-                    /* Return type is [T] where T is the type of val */
-                    if (val_t) {
+                    /* Return type is [T] where T is the type of val (not
+                     * a tuple: no list holds one, #1312) */
+                    if (val_t && val_t->kind == IRON_TYPE_TUPLE) {
+                        report_tuple_list(ctx, ce->span);
+                        result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    } else if (val_t) {
                         result = iron_type_make_array(ctx->arena, val_t, -1, false);
                     } else {
                         result = iron_type_make_array(ctx->arena,

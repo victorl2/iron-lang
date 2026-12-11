@@ -1042,6 +1042,34 @@ static void emit_ensure_enum_list(EmitCtx *ctx, const Iron_Type *et) {
                              enum_needs_glue(ctx, et, true));
 }
 
+/* `[[T; N]]` / `[[T; <=N]]`: the list of a vector stores the vectors by
+ * value (VEC-01). The vector's typedef comes first (Pitfall 5), then the
+ * list's struct, IRON_LIST_DECL and its IMPL; dropping and copying apply
+ * the vector's glue when its elements own something (#245). Once per
+ * vector type, whether a literal, a parameter or a value's type (a
+ * table's values(), fill, map, #1312) names the list. */
+static void emit_ensure_bvec_list(EmitCtx *ctx, Iron_Type *et2) {
+    emit_ensure_bvec(ctx, et2);
+    const char *bvec_name = emit_type_to_c(et2, ctx);
+    if (!bvec_name) return;
+    if (shgeti(ctx->emitted_mono_list_types, bvec_name) >= 0) return;
+    shput(ctx->emitted_mono_list_types, bvec_name, true);
+    iron_strbuf_appendf(&ctx->struct_bodies,
+        "/* Phase 23 OQ-10: Iron_List for bounded vector element %s */\n"
+        "typedef struct Iron_List_%s {\n"
+        "    %s    *items;\n"
+        "    int64_t count;\n"
+        "    int64_t capacity;\n    uint16_t storage_align;\n"
+        "} Iron_List_%s;\n",
+        bvec_name, bvec_name, bvec_name, bvec_name);
+    iron_strbuf_appendf(&ctx->struct_bodies, "IRON_LIST_DECL(%s, %s)\n", bvec_name, bvec_name);
+    bool bv_drop = bvec_needs_glue(ctx, et2, false);
+    bool bv_copy = bvec_needs_glue(ctx, et2, true);
+    if (bv_drop) emit_ensure_bvec_glue(ctx, et2, true);
+    if (bv_copy) emit_ensure_bvec_glue(ctx, et2, false);
+    emit_list_impl_lifecycle(ctx, bvec_name, bv_drop, bv_copy);
+}
+
 /* emit_ensure_enum_list / emit_ensure_object_list for every growable list
  * of an enum or object inside t. */
 static void ensure_lists_in_type(EmitCtx *ctx, const Iron_Type *t, int depth) {
@@ -1054,6 +1082,8 @@ static void ensure_lists_in_type(EmitCtx *ctx, const Iron_Type *t, int depth) {
             else if (e->kind == IRON_TYPE_OBJECT && e->object.decl &&
                      !ir_is_runtime_provided_type(e->object.decl->name))
                 emit_ensure_object_list(ctx, e);
+            else if (e->kind == IRON_TYPE_ARRAY && e->array.is_bounded && e->array.size >= 0)
+                emit_ensure_bvec_list(ctx, (Iron_Type *)e);
         }
         ensure_lists_in_type(ctx, e, depth + 1);
         break;
@@ -1227,57 +1257,7 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
                 if (et2->kind != IRON_TYPE_ARRAY) continue;
                 if (!et2->array.is_bounded || et2->array.size < 0) continue;
 
-                /* Step A: ensure Iron_BVec_T_N typedef is emitted FIRST
-                 * (Pitfall 5: typedef must precede Iron_List_Iron_BVec_T_N). */
-                emit_ensure_bvec(ctx, et2);
-
-                /* Step B: compute mangled bvec name for the list dedup key.
-                 * Must match emit_ensure_bvec naming: Iron_BVec_<elem_c>_<N>
-                 * with spaces and * replaced by _. */
-                const char *inner_c = emit_type_to_c(et2->array.elem, ctx);
-                Iron_StrBuf bvec_sb = iron_strbuf_create(64);
-                iron_strbuf_appendf(&bvec_sb, "Iron_BVec_");
-                for (const char *cp = inner_c; *cp; cp++) {
-                    if (*cp == ' ' || *cp == '*') {
-                        iron_strbuf_appendf(&bvec_sb, "_");
-                    } else {
-                        char cc[2] = { *cp, '\0' };
-                        iron_strbuf_appendf(&bvec_sb, "%s", cc);
-                    }
-                }
-                iron_strbuf_appendf(&bvec_sb, "_%d", et2->array.size);
-                const char *bvec_name = iron_arena_strdup(ctx->arena,
-                    iron_strbuf_get(&bvec_sb), bvec_sb.len);
-                iron_strbuf_free(&bvec_sb);
-                if (!bvec_name)
-                    iron_oom_abort("emit_structs.c:emit_mono_list_decls bvec_name");
-
-                if (shgeti(ctx->emitted_mono_list_types, bvec_name) >= 0) continue;
-                shput(ctx->emitted_mono_list_types, bvec_name, true);
-
-                /* Step C: emit Iron_List_Iron_BVec_T_N struct typedef +
-                 * IRON_LIST_DECL + IRON_LIST_IMPL.  The list stores bvec
-                 * structs by value (VEC-01 inline-storage guarantee). */
-                iron_strbuf_appendf(&ctx->struct_bodies,
-                    "/* Phase 23 OQ-10: Iron_List for bounded vector element %s */\n"
-                    "typedef struct Iron_List_%s {\n"
-                    "    %s    *items;\n"
-                    "    int64_t count;\n"
-                    "    int64_t capacity;\n    uint16_t storage_align;\n"
-                    "} Iron_List_%s;\n",
-                    bvec_name, bvec_name, bvec_name, bvec_name);
-
-                iron_strbuf_appendf(&ctx->struct_bodies,
-                    "IRON_LIST_DECL(%s, %s)\n",
-                    bvec_name, bvec_name);
-
-                /* Elements that own something are dropped by _free and
-                 * fixed up by _clone, like object elements (#245). */
-                bool bv_drop = bvec_needs_glue(ctx, et2, false);
-                bool bv_copy = bvec_needs_glue(ctx, et2, true);
-                if (bv_drop) emit_ensure_bvec_glue(ctx, et2, true);
-                if (bv_copy) emit_ensure_bvec_glue(ctx, et2, false);
-                emit_list_impl_lifecycle(ctx, bvec_name, bv_drop, bv_copy);
+                emit_ensure_bvec_list(ctx, et2);
             }
         }
     }
