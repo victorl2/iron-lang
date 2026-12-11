@@ -201,6 +201,7 @@ async def test_code_action_resolve_materialises_edit(client, tmp_path):
     client.text_document_did_open(types.DidOpenTextDocumentParams(
         text_document=types.TextDocumentItem(uri=other, language_id="iron", version=1,
                                              text="func other() {}\n")))
+    await _drain_diagnostics(client)
     client.text_document_did_open(
         types.DidOpenTextDocumentParams(
             text_document=types.TextDocumentItem(
@@ -256,6 +257,11 @@ async def test_code_action_resolve_materialises_edit(client, tmp_path):
         text_document=types.TextDocumentIdentifier(uri=uri)))
     closed = await asyncio.wait_for(client.code_action_resolve_async(first), timeout=5.0)
     assert closed.edit is None
+    client.text_document_did_open(types.DidOpenTextDocumentParams(
+        text_document=types.TextDocumentItem(uri=uri, language_id="iron", version=1, text=src)))
+    await _drain_diagnostics(client)
+    reopened = await asyncio.wait_for(client.code_action_resolve_async(first), timeout=5.0)
+    assert reopened.edit is None
 
 
 @pytest.mark.asyncio
