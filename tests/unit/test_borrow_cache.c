@@ -534,6 +534,23 @@ void test_global_written_elsewhere_reaches_the_task_that_reads_it(void) {
     TEST_ASSERT_EQUAL_INT(1, find(again, "user")->violations);
 }
 
+#define STORED_WRITE(FIELD) \
+    "object Pair {\n    var n: Int\n    var m: Int\n}\n" \
+    "var cell = Pair(0, 0)\n" \
+    "//iron:noborrow\nfunc update() {\n" \
+    "    val p = Ptr.cast[Pair](Ptr.of(cell))\n" \
+    "    p." FIELD " = 1\n}\n" \
+    "func user() -> Int {\n" \
+    "    val t = spawn(\"read\") { return cell.n }\n" \
+    "    update()\n    return await t\n}\n"
+
+void test_stored_global_field_is_in_the_callers_key(void) {
+    TEST_ASSERT_EQUAL_INT(0, find(run_and_compare(STORED_WRITE("m")), "user")->violations);
+    Iron_BorrowResult *changed = run_and_compare(STORED_WRITE("n"));
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_GLOBAL_RACE, find(changed, "user")->reason_code);
+    TEST_ASSERT_EQUAL_INT(0, find(run_and_compare(STORED_WRITE("m")), "user")->violations);
+}
+
 #define TOUCH(BODY) \
     "func touch(var x: Int, f: func() -> Void) {\n" \
     BODY \
@@ -752,6 +769,7 @@ int main(void) {
     RUN_TEST(test_inferred_summary_change_reaches_the_caller);
     RUN_TEST(test_edit_that_keeps_the_summary_stops_at_the_function);
     RUN_TEST(test_global_written_elsewhere_reaches_the_task_that_reads_it);
+    RUN_TEST(test_stored_global_field_is_in_the_callers_key);
     RUN_TEST(test_what_a_callee_does_with_a_function_it_is_given_is_in_the_key);
     RUN_TEST(test_mutually_recursive_functions_are_one_group);
     RUN_TEST(test_global_initializers_are_always_analyzed);

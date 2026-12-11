@@ -3048,6 +3048,197 @@ static const char *type_name_of(const void *decl) {
     return od && od->name ? od->name : "?";
 }
 
+/* Which handle was copied out of a freshly initialized local aggregate?
+ * The extraction immediately follows the construction. No call, list
+ * mutation or second execution of the construction can intervene. */
+static const Iron_Node *extracted_handle(Ctx *c, const Iron_Block *block, int before,
+                                         const Iron_Node *holder) {
+    if (before < 2 || !holder || holder->kind != IRON_NODE_VAL_DECL) return NULL;
+    const Iron_Node *x = ((const Iron_ValDecl *)holder)->init;
+    if (!x || (x->kind != IRON_NODE_INDEX && x->kind != IRON_NODE_FIELD_ACCESS) ||
+        !object_of_handle(x)) return NULL;
+    const Iron_Node *base = x->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)x)->object
+                          : ((const Iron_FieldAccess *)x)->object;
+    /* Indexing a shared list is lowered to list.items[index]. Match it
+     * below only against a shared list literal at the declaration. */
+    bool list_field = x->kind == IRON_NODE_INDEX && base && base->kind == IRON_NODE_FIELD_ACCESS;
+    if (list_field) {
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)base;
+        if (!fa->field || strcmp(fa->field, "items")) return NULL;
+        base = fa->object;
+    }
+    const Iron_Node *aggregate = iron_flow_ident_binding(base).decl;
+    if (!aggregate || aggregate->kind != IRON_NODE_VAL_DECL) return NULL;
+    if (block->stmts[before - 1] != holder || block->stmts[before - 2] != aggregate) return NULL;
+    const Iron_Node *init = ((const Iron_ValDecl *)aggregate)->init;
+    if (!init) return NULL;
+    if (list_field) {
+        if (init->kind != IRON_NODE_RC || !((const Iron_RcExpr *)init)->list_literal) return NULL;
+        init = ((const Iron_RcExpr *)init)->list_literal;
+    } else {
+        init = new_behind_handle(init);
+    }
+    const Iron_Node *value = NULL;
+    if (x->kind == IRON_NODE_INDEX && init->kind == IRON_NODE_ARRAY_LIT) {
+        const Iron_ArrayLit *list = (const Iron_ArrayLit *)init;
+        const Iron_Node *idx = ((const Iron_IndexExpr *)x)->index;
+        for (int i = 0; i < list->element_count; i++)
+            if (!list->elements[i] || list->elements[i]->kind != IRON_NODE_IDENT) return NULL;
+        long long slot;
+        if (!list->size && idx && idx->kind == IRON_NODE_INT_LIT && literal_of(idx, &slot) &&
+            slot >= 0 && slot < list->element_count) value = list->elements[slot];
+    } else if (x->kind == IRON_NODE_FIELD_ACCESS && init->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ctor = (const Iron_CallExpr *)init;
+        const Iron_Symbol *type = ctor->callee && ctor->callee->kind == IRON_NODE_IDENT
+                                    ? ((const Iron_Ident *)ctor->callee)->resolved_sym : NULL;
+        if (!type || type->sym_kind != IRON_SYM_TYPE || !type->type ||
+            !type->type->has_user_copy_cached || type->type->has_user_copy_transitive ||
+            ctor->desugared || ctor->arg_count != 1)
+            return NULL;
+        const Iron_Node *d = iron_borrow_call_target(c->summaries, init);
+        const Iron_FieldAccess *fa = (const Iron_FieldAccess *)x;
+        const Iron_Field *field = iron_thread_field(fa, NULL);
+        if (!field || field->is_var || field->is_pub) return NULL;
+        /* Without an init, the arguments initialize the fields in order. */
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)type->decl_node;
+        if (d || !od || od->kind != IRON_NODE_OBJECT_DECL || od->extends_name ||
+            od->field_count != 1 || od->fields[0] != (const Iron_Node *)field) return NULL;
+        value = ctor->args[0];
+    }
+    if (!value || value->kind != IRON_NODE_IDENT || !object_of_handle(value)) return NULL;
+    const Iron_Node *d = iron_flow_ident_binding(value).decl;
+    if (d && d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var) return d;
+    return d && d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global &&
+           !((const Iron_ValDecl *)d)->binding_count ? d : NULL;
+}
+
+/* Ptr.of and Ptr.cast are compiler builtins in the Ptr namespace. */
+static const Iron_Node *ptr_argument(const Iron_Node *x, const char *method) {
+    if (!x || x->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)x;
+    return mc->object && mc->object->kind == IRON_NODE_IDENT &&
+           !strcmp(((const Iron_Ident *)mc->object)->name, "Ptr") && mc->method &&
+           !strcmp(mc->method, method) && mc->arg_count == 1 ? mc->args[0] : NULL;
+}
+
+/* The first observable effect of this helper writes a scalar field of
+ * this particular global. Taking its address and retaining it in a val
+ * is inert. An offset, a different pointee type or a conditional store
+ * cannot establish this relation. The caller's cache key reads it too. */
+const Iron_Field *iron_borrow_stored_global_write(const Iron_Node *d, const Iron_Ident **id) {
+    if (!d || d->kind != IRON_NODE_FUNC_DECL) return NULL;
+    const Iron_FuncDecl *fn = (const Iron_FuncDecl *)d;
+    const Iron_Block *body = (const Iron_Block *)fn->body;
+    if (fn->param_count || !body || body->kind != IRON_NODE_BLOCK || body->stmt_count < 2 ||
+        body->stmts[0]->kind != IRON_NODE_VAL_DECL || body->stmts[1]->kind != IRON_NODE_ASSIGN)
+        return NULL;
+    const Iron_ValDecl *p = (const Iron_ValDecl *)body->stmts[0];
+    const Iron_AssignStmt *store = (const Iron_AssignStmt *)body->stmts[1];
+    if (p->binding_count || !p->init || !store->target || store->target->kind != IRON_NODE_FIELD_ACCESS ||
+        !store->value || store->value->kind != IRON_NODE_INT_LIT) return NULL;
+    const Iron_FieldAccess *fa = (const Iron_FieldAccess *)store->target;
+    if (iron_flow_ident_binding(fa->object).decl != body->stmts[0] || fa->is_pub_access ||
+        !iron_type_is_integer(fa->resolved_type)) return NULL;
+    const Iron_Node *cast_arg = ptr_argument(p->init, "cast");
+    const Iron_Node *arg = ptr_argument(cast_arg ? cast_arg : p->init, "of");
+    if (!arg || arg->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Ident *g = (const Iron_Ident *)arg;
+    const Iron_Type *t = ((const Iron_ExprNode *)fa->object)->resolved_type;
+    if (!global_of(g) || !t || t->kind != IRON_TYPE_PTR || !t->ptr.is_unchecked ||
+        !g->resolved_type || g->resolved_type->kind != IRON_TYPE_OBJECT ||
+        !iron_type_equals(g->resolved_type, t->ptr.pointee)) return NULL;
+    *id = g;
+    return iron_thread_field(fa, NULL);
+}
+
+typedef struct {
+    const Iron_Field *field;
+    const Iron_Node *holder;
+    bool write, through_pointer;
+} ScalarAccess;
+
+/* A statement whose first payload access is to a named scalar field.
+ * For a store, the right side cannot run code before the write. For a
+ * call, the first argument is evaluated before the call runs. */
+static ScalarAccess first_field_access(Ctx *c, const Iron_Node *stmt) {
+    ScalarAccess access = {0};
+    const Iron_Node *x = NULL;
+    access.write = stmt->kind == IRON_NODE_ASSIGN;
+    if (access.write) {
+        const Iron_AssignStmt *a = (const Iron_AssignStmt *)stmt;
+        if (!a->value || a->value->kind != IRON_NODE_INT_LIT) return access;
+        x = a->target;
+    } else if (stmt->kind == IRON_NODE_RETURN) {
+        x = ((const Iron_ReturnStmt *)stmt)->value;
+    } else if (stmt->kind == IRON_NODE_VAL_DECL) {
+        x = ((const Iron_ValDecl *)stmt)->init;
+    } else if (stmt->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *call = (const Iron_CallExpr *)stmt;
+        if (!call->arg_count) {
+            const Iron_Ident *id = NULL;
+            access.field = iron_borrow_stored_global_write(iron_borrow_callee_of(c->summaries, stmt), &id);
+            if (access.field) {
+                access.holder = global_of(id);
+                access.write = access.through_pointer = true;
+            }
+            return access;
+        }
+        const Iron_Node *callee = iron_borrow_callee_of(c->summaries, stmt);
+        if (callee && callee->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)callee)->body)
+            x = call->args[0];
+    }
+    if (!x || x->kind != IRON_NODE_FIELD_ACCESS) return access;
+    const Iron_FieldAccess *fa = (const Iron_FieldAccess *)x;
+    if (fa->is_pub_access || !fa->object || fa->object->kind != IRON_NODE_IDENT ||
+        !iron_type_is_integer(fa->resolved_type)) return access;
+    const Iron_Ident *root = (const Iron_Ident *)fa->object;
+    if (!global_of(root) && !object_of_handle(fa->object)) return access;
+    access.holder = iron_flow_ident_binding(fa->object).decl;
+    access.field = iron_thread_field(fa, NULL);
+    return access;
+}
+
+/* The first worker and starter accesses after a spawn have no intervening
+ * join or publication. Compare the actual scalar field on the actual
+ * stored object. Merely copying a handle is not a payload access. */
+static void check_first_field_conflict(Ctx *c, const Iron_SpawnStmt *sp) {
+    const Iron_Node *decl = c->fn->decl;
+    const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
+                          : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body
+                          : NULL;
+    if (!body || body->kind != IRON_NODE_BLOCK || !sp->body || sp->body->kind != IRON_NODE_BLOCK)
+        return;
+    const Iron_Block *outer = (const Iron_Block *)body, *inner = (const Iron_Block *)sp->body;
+    if (!inner->stmt_count) return;
+    ScalarAccess a = first_field_access(c, inner->stmts[0]);
+    if (!a.field || !a.holder) return;
+    for (int i = 0; i + 1 < outer->stmt_count; i++) {
+        const Iron_Node *s = outer->stmts[i];
+        if (s->kind == IRON_NODE_VAL_DECL) s = ((const Iron_ValDecl *)s)->init;
+        if (s != (const Iron_Node *)sp) continue;
+        ScalarAccess b = first_field_access(c, outer->stmts[i + 1]);
+        if (b.field != a.field || !b.holder || !(a.write || b.write)) return;
+        bool global = a.through_pointer || b.through_pointer;
+        if (global) {
+            if (a.holder != b.holder || global_is_guarded(a.holder)) return;
+        } else {
+            if (a.holder == b.holder ||
+                (extracted_handle(c, outer, i, a.holder) != b.holder &&
+                 extracted_handle(c, outer, i, b.holder) != a.holder)) return;
+        }
+        char msg[400];
+        snprintf(msg, sizeof(msg), "task `%s` and its starter access the same field `%s` %s",
+                 sp->name, a.field->name, global ? "of a global written through its stored address"
+                                                 : "through two handles of the same object");
+        iron_borrow_violation_labeled(c->fn, c->arena, c->diags,
+                                      global ? IRON_ERR_BORROW_GLOBAL_RACE : IRON_ERR_BORROW_NOT_SENDABLE,
+                                      outer->stmts[i + 1]->span, msg, "accessed here after spawn",
+                                      inner->stmts[0]->span, "accessed by the task here",
+                                      "await the task before this access");
+        return;
+    }
+}
+
 /* A task that reaches an object with no identity, and an access in the
  * window to an object of its type. */
 static void check_holders(Ctx *c, Iron_Node *task) {
@@ -3476,6 +3667,7 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
             check_captures(c, node, s->captures, s->capture_count);
             /* One report per task: a capture already reported covers it. */
             if (c->fn->violations == before) check_holders(c, node);
+            if (c->fn->violations == before) check_first_field_conflict(c, s);
             break;
         }
         case IRON_NODE_FOR: {

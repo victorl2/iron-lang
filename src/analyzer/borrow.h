@@ -282,6 +282,8 @@ uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl);
 struct Iron_Symbol;
 bool iron_borrow_call_releases(const Iron_Node *call, const struct Iron_Symbol *root,
                                const char *field, Iron_Span *cause, bool *kept);
+/* The global and scalar field written at entry through a local raw pointer. */
+const Iron_Field *iron_borrow_stored_global_write(const Iron_Node *decl, const Iron_Ident **id);
 /* B7: a hash of every write of a global by a function or a method, with its
  * position and the writer's name (borrow_threads.c). */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program,
