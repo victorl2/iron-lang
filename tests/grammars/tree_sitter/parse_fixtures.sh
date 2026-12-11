@@ -73,7 +73,21 @@ if [ ! -f "src/parser.c" ]; then
 fi
 
 list=$(mktemp)
-trap 'rm -f "$list"' EXIT
+probe=$(mktemp -d)
+trap 'rm -rf "$list" "$probe"' EXIT
+
+# A file counts as clean when the parser prints no ERROR or MISSING node
+# for it, which is also what a parser that never ran prints (#1372: a
+# tree-sitter binary that cannot start, `GLIBC_2.39' not found). Parse a
+# known-good program first and require its tree.
+printf 'func main() {\n    println("ok")\n}\n' > "$probe/probe.iron"
+if ! probe_out=$("$TS" parse "$probe/probe.iron" 2>&1) ||
+   ! grep -q '(source_file' <<< "$probe_out" ||
+   grep -qE '\((ERROR|MISSING)' <<< "$probe_out"; then
+    echo "$probe_out" | head -20 >&2
+    echo "iron-lsp: $TS did not parse a known-good program; the parse gate cannot run" >&2
+    exit 1
+fi
 total=0
 skipped=0
 while IFS= read -r f; do
@@ -90,8 +104,16 @@ done < <(find "$REPO/tests/integration" "$REPO/src/stdlib" "$REPO/examples" \
 
 # One process for the whole list; --quiet prints only the files that hold
 # ERROR or MISSING nodes.
-out=$("$TS" parse --quiet --paths "$list" 2>&1 || true)
+status=0
+out=$("$TS" parse --quiet --paths "$list" 2>&1) || status=$?
 bad=$(echo "$out" | grep -E '\((ERROR|MISSING)' || true)
+# tree-sitter exits non-zero when a file holds an error node; a non-zero
+# exit with none listed means the parse itself failed.
+if [ "$status" -ne 0 ] && [ -z "$bad" ]; then
+    echo "$out" | head -20 >&2
+    echo "iron-lsp: tree-sitter parse exited with $status without reporting a parse error" >&2
+    exit 1
+fi
 
 if [ -n "$bad" ]; then
     fail=$(echo "$bad" | wc -l | tr -d ' ')

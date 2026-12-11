@@ -119,12 +119,23 @@ def suites_for_path(path):
     return ALL
 
 
+def parsed_by_tree_sitter_gate(path):
+    """An Iron program tests/grammars/tree_sitter/parse_fixtures.sh parses
+    (the grammar job runs it): a new fixture the grammar cannot parse
+    fails the pull request that adds it, not a later grammar change."""
+    return (path.endswith(".iron")
+            and path.startswith(("tests/integration/", "src/stdlib/", "examples/"))
+            and "/v4-fail/" not in path and "/diagnostics/" not in path)
+
+
 def classify(paths):
     if not paths:
         return ALL.copy()
     selected = set()
     for path in paths:
         selected.update(suites_for_path(path))
+        if parsed_by_tree_sitter_gate(path):
+            selected.add("grammar")
         if path in JSON_WEB_INPUTS or path.startswith(("src/stdlib/iron_json", "src/stdlib/kernels/json")):
             selected.update({"core", "json_web"})
         if selected == ALL:
