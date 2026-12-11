@@ -1,0 +1,11 @@
+// #1279: the same for an argument: the parameter's instance does not fit
+// a String argument, so the call reports the inferred instance.
+object Gb[T] {
+    val v: T
+}
+func take(g: Gb[Int?]) -> Int {
+    return 0
+}
+func main() {
+    println("{take(Gb("x"))}")
+}

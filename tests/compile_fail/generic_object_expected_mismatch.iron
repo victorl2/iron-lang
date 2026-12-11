@@ -1,0 +1,9 @@
+// #1279: arguments that do not fit the expected instance keep the instance
+// they infer, and the mismatch names both.
+object Gb[T] {
+    val v: T
+}
+func main() {
+    val g: Gb[String] = Gb(1)
+    println("{g.v}")
+}

@@ -1,0 +1,140 @@
+// #1279: a generic object constructed without type arguments is the
+// expected instance when its arguments fit it, as a generic enum construct
+// is; with no expected type its arguments still decide.
+interface I1 {
+    readonly func val_of() -> Int
+}
+
+object A impl I1 {
+    val v: Int
+
+    readonly func val_of() -> Int {
+        return self.v
+    }
+}
+
+object B impl I1 {
+    val w: Int
+
+    readonly func val_of() -> Int {
+        return self.w * 10
+    }
+}
+
+object Gb[T] {
+    val v: T
+}
+
+object Pair[K, V] {
+    val k: K
+    val v: V
+}
+
+object Cell[T] {
+    val items: [T]
+
+    init(first: T) {
+        self.items = [first]
+    }
+}
+
+object Holder {
+    val g: Gb[Int?]
+    val h: Gb[I1]
+}
+
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+func show(x: Int?) -> String {
+    if x != null {
+        return "{x}"
+    }
+    return "null"
+}
+
+func take_i(g: Gb[I1]) -> Int {
+    return g.v.val_of()
+}
+
+func take_n(g: Gb[Int?]) -> String {
+    return show(g.v)
+}
+
+func make_i(n: Int) -> Gb[I1] {
+    return Gb(B(n))
+}
+
+func make_n(n: Int) -> Gb[Int?] {
+    if n < 0 {
+        return Gb(null)
+    }
+    return Gb(n)
+}
+
+func main() {
+    // annotation
+    val g: Gb[I1] = Gb(A(1))
+    val h: Gb[Int?] = Gb(1)
+    println("{g.v.val_of()} {show(h.v)}")
+    var hv: Gb[Int?] = Gb(2)
+    hv = Gb(3)
+    println(show(hv.v))
+    val n: Gb[Int8] = Gb(4)
+    println("{n.v}")
+    val p: Pair[String?, I1] = Pair("k", B(5))
+    println("{p.k != null} {p.v.val_of()}")
+    val c: Cell[Int?] = Cell(6)
+    println("{c.items.len()} {show(c.items[0])}")
+    val sg: shared Gb[I1] = shared Gb(A(7))
+    println("{sg.v.val_of()}")
+    val og: Gb[Int?]? = Gb(8)
+    if og != null {
+        println(show(og.v))
+    }
+
+    // parameter
+    println("{take_i(Gb(A(9)))} {take_n(Gb(10))}")
+
+    // return
+    println("{make_i(11).v.val_of()} {take_n(make_n(12))} {take_n(make_n(-1))}")
+
+    // field
+    val ho = Holder(Gb(13), Gb(B(14)))
+    println("{show(ho.g.v)} {ho.h.v.val_of()}")
+
+    // element: list literal, push, insert, map put
+    val xs: [Gb[I1]] = [Gb(A(15)), Gb(B(16))]
+    var ys: [Gb[Int?]] = []
+    ys.push(Gb(17))
+    ys.insert(0, Gb(18))
+    var m = Map[String, Gb[I1]]()
+    m.put("a", Gb(A(19)))
+    println("{xs[0].v.val_of()} {xs[1].v.val_of()} {show(ys[0].v)} {show(ys[1].v)} {m.get("a").v.val_of()}")
+
+    // payload
+    val e: Mb[Gb[I1]] = Mb.So(Gb(A(20)))
+    match e {
+        Mb.No -> println("no")
+        Mb.So(x) -> println("{x.v.val_of()}")
+    }
+
+    // nested generic
+    val nn: Gb[Gb[Int?]] = Gb(Gb(21))
+    println(show(nn.v.v))
+
+    // tuple component
+    val (tg, tn) = (Gb(A(22)), 1)
+    val t2: (Gb[I1], Int) = (Gb(B(23)), 2)
+    val (tg2, _) = t2
+    println("{tg.v.v} {tn} {tg2.v.val_of()}")
+
+    // no expected type: the arguments decide
+    val a = Gb(A(24))
+    println("{a.v.v}")
+    val i = Gb(25)
+    val j: Int = i.v
+    println("{j}")
+}

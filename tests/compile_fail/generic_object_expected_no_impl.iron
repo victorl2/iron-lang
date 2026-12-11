@@ -1,0 +1,20 @@
+// #1279: an object conforms to an interface only by declaring `impl`, so
+// an argument of an object with the interface's methods but no `impl`
+// does not fit an expected Gb[I1].
+interface I1 {
+    readonly func val_of() -> Int
+}
+object C {
+    val v: Int
+
+    readonly func val_of() -> Int {
+        return self.v
+    }
+}
+object Gb[T] {
+    val v: T
+}
+func main() {
+    val g: Gb[I1] = Gb(C(1))
+    println("{g.v.val_of()}")
+}
