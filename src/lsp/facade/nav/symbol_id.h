@@ -72,6 +72,10 @@ IronLsp_SymbolId ilsp_symbol_id_derive(const struct Iron_Symbol *sym,
  * different arenas. */
 bool ilsp_symbol_id_equal(IronLsp_SymbolId a, IronLsp_SymbolId b);
 
+/* Construct an identity from its wire components. Strings are borrowed. */
+IronLsp_SymbolId ilsp_symbol_id_from_parts(const char *path, const char *name_path,
+                                           Iron_SymbolKind kind);
+
 /* Accessor. Returns the precomputed FNV-1a hash from derive. */
 uint64_t ilsp_symbol_id_hash(IronLsp_SymbolId id);
 

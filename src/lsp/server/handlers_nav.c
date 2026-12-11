@@ -715,7 +715,6 @@ static yyjson_mut_val *type_hierarchy_item_to_json(
     yyjson_mut_obj_add_strcpy(rd, data, "name_path",
         it->triple.name_path ? it->triple.name_path : "");
     yyjson_mut_obj_add_int   (rd, data, "kind", (int)it->triple.kind);
-    yyjson_mut_obj_add_uint  (rd, data, "hash", it->triple.hash);
     yyjson_mut_obj_add_val(rd, o, "data", data);
     return o;
 }
@@ -724,8 +723,7 @@ static yyjson_mut_val *type_hierarchy_item_to_json(
  * zeroed triple is returned (which all facade endpoints handle as a
  * "no results" case). The hash is recomputed defensively if absent
  * so clients that strip unknown fields still work. */
-static IronLsp_SymbolId parse_item_triple(yyjson_val *item_obj,
-                                            Iron_Arena *arena) {
+static IronLsp_SymbolId parse_item_triple(yyjson_val *item_obj) {
     IronLsp_SymbolId t = { .canonical_path = "", .name_path = "",
                             .kind = 0, .hash = 0 };
     if (!item_obj) return t;
@@ -734,16 +732,10 @@ static IronLsp_SymbolId parse_item_triple(yyjson_val *item_obj,
     yyjson_val *cp = yyjson_obj_get(data, "canonical_path");
     yyjson_val *np = yyjson_obj_get(data, "name_path");
     yyjson_val *kd = yyjson_obj_get(data, "kind");
-    yyjson_val *hv = yyjson_obj_get(data, "hash");
-    const char *cps = yyjson_get_str(cp);
-    const char *nps = yyjson_get_str(np);
-    if (cps) t.canonical_path = iron_arena_strdup(arena, cps, strlen(cps));
-    if (nps) t.name_path      = iron_arena_strdup(arena, nps, strlen(nps));
-    if (kd && yyjson_is_int(kd)) t.kind = (Iron_SymbolKind)yyjson_get_int(kd);
-    if (hv && (yyjson_is_uint(hv) || yyjson_is_int(hv) || yyjson_is_sint(hv))) {
-        t.hash = yyjson_get_uint(hv);
-    }
-    return t;
+    const char *path = yyjson_get_str(cp);
+    const char *name = yyjson_get_str(np);
+    if (!path || !name || !yyjson_is_int(kd)) return t;
+    return ilsp_symbol_id_from_parts(path, name, (Iron_SymbolKind)yyjson_get_int(kd));
 }
 
 void ilsp_handle_text_document_prepare_type_hierarchy(
@@ -829,7 +821,7 @@ static void handle_type_hierarchy_followup(IronLsp_Server *s,
     _Atomic bool *cancel = register_cancel(s, id_v);
 
     Iron_Arena work_arena = iron_arena_create(64 * 1024);
-    IronLsp_SymbolId triple = parse_item_triple(item_obj, &work_arena);
+    IronLsp_SymbolId triple = parse_item_triple(item_obj);
     IronLsp_TypeHierarchyItem *items = NULL;
     size_t n = 0;
     resolver(s, triple, cancel, &work_arena, &items, &n);

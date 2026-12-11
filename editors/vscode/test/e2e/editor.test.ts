@@ -98,6 +98,11 @@ suite('Iron editor providers', () => {
     assert.equal(obj.name, 'Reading');
     const supers = await command<vscode.TypeHierarchyItem[]>('vscode.provideSupertypes', obj);
     assert.ok(supers.some(s => s.name === 'Meter'));
+    const [iface] = await command<vscode.TypeHierarchyItem[]>('vscode.prepareTypeHierarchy', uri, pos(0, 'Meter'));
+    for (const parent of [iface, supers.find(s => s.name === 'Meter')!]) {
+      const children = await command<vscode.TypeHierarchyItem[]>('vscode.provideSubtypes', parent);
+      assert.ok(children.some(c => c.name === 'Reading' && c.uri.toString() === uri.toString()));
+    }
     const subs = await command<vscode.TypeHierarchyItem[]>('vscode.provideSubtypes', obj);
     assert.ok(subs.some(s => s.name.includes('doubled')), JSON.stringify(subs));
 

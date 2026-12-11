@@ -90,7 +90,7 @@ static void test_prepare_on_interface(void) {
     const char *src =
         "interface Shape { func area() -> Int }\n";
     fx_t f;
-    fx_init(&f, "/tmp/t_th_b.iron", src);
+    fx_init(&f, "file:///tmp/t_th_b.iron", src);
 
     /* Cursor on "Shape" line 0 col 12. */
     IronLsp_Position pos = { .line = 0, .character = 12 };
@@ -99,10 +99,12 @@ static void test_prepare_on_interface(void) {
     size_t n = 0;
     ilsp_facade_nav_prepare_type_hierarchy(&f.server, f.doc, pos, NULL,
                                              &arena, &items, &n);
-    if (n > 0) {
-        TEST_ASSERT_NOT_NULL(items);
-        TEST_ASSERT_EQUAL_INT(11, items[0].kind);  /* SymbolKind.Interface */
-    }
+    TEST_ASSERT_EQUAL_size_t(1, n);
+    TEST_ASSERT_EQUAL_INT(11, items[0].kind);
+    TEST_ASSERT_EQUAL_STRING("/tmp/t_th_b.iron", items[0].triple.canonical_path);
+    IronLsp_SymbolId wire = ilsp_symbol_id_from_parts(items[0].triple.canonical_path,
+        items[0].triple.name_path, items[0].triple.kind);
+    TEST_ASSERT_TRUE(ilsp_symbol_id_equal(wire, items[0].triple));
     iron_arena_free(&arena);
     fx_destroy(&f);
 }

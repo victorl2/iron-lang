@@ -184,7 +184,7 @@ void ilsp_facade_nav_prepare_type_hierarchy(
     Iron_Node *node = ilsp_nav_node_at(doc, program, pos, enc);
     if (!node) goto done;
 
-    const char *doc_key = doc->uri ? doc->uri : "";
+    const char *doc_key = ilsp_nav_uri_to_path(doc->uri ? doc->uri : "", arena);
 
     IronLsp_TypeHierarchyItem *arr =
         (IronLsp_TypeHierarchyItem *)iron_arena_alloc(
