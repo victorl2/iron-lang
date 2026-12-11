@@ -1,0 +1,31 @@
+name: Recover development release
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  recover:
+    if: >-
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      (github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: iron-release-handoff-dev
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Restore a complete public build and discard interrupted drafts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: dev
+        run: python3 scripts/ci/publish_development.py --recover

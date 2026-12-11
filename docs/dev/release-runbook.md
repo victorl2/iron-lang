@@ -18,6 +18,40 @@ tag use `VERSION` with distance zero. A source archive reports its commit
 as `unknown`. All three programs support `--version --json`. The fields
 are `version`, `base`, integer `dev`, full `commit` and UTC build `date`.
 
+## Development builds
+
+The release workflow builds native archives and platform VSIX packages from one
+revision. Its development jobs stage the assets for one day. The publisher
+checks their names, sizes and checksums before publishing a draft as a
+prerelease. Clients read `releases/download/dev/manifest.json`.
+
+The manifest at `https://github.com/victorl2/iron-lang/releases/download/dev/manifest.json`
+contains `version` (full SemVer), `commit` (full Git SHA), `date` (UTC
+`YYYY-MM-DD`) and an `assets` array. Each item has `name`, integer byte
+`size` and lowercase hexadecimal `sha256`. Resolve names relative to the
+manifest URL. Retry later if the manifest is temporarily absent.
+
+The publisher uploads to a private staging draft and compares GitHub's digests
+with the manifest. It parks the previous release as a rollback draft, moves
+the channel tag, makes the checked draft public at the fixed URL, then deletes
+the previous release. The fixed URL can briefly return HTTP 404. Recovery
+keeps a complete public release. During a handoff it exposes the complete
+build selected by the channel tag, falling back to the rollback copy when
+the tag is missing. It restores missing tags and removes obsolete drafts. Recovery
+runs before publication and independently after a failed or cancelled main
+run, under the same publication lock.
+
+To exercise the handoff on a branch, dispatch the Release workflow twice on
+`dev-test`. Verify the manifest and its assets on both runs, then remove
+the scratch release and tag. A maintainer can precreate the scratch ref
+when testing commits with workflow changes. To republish main explicitly,
+use the same dispatch with `--ref main -f scratch_tag=dev`.
+
+```sh
+gh workflow run release.yml --ref "$(git branch --show-current)" -f scratch_tag=dev-test
+gh release delete dev-test --cleanup-tag --yes
+```
+
 ## v1.2.0-alpha.7 — first Core-Value-gated release
 
 This is the first release cut after the full LSP + editors stack lands.

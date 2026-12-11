@@ -17,6 +17,7 @@ A release tag (v4.6.0-alpha or 4.6.0-alpha). Default: the latest release.
 #>
 [CmdletBinding()]
 param(
+    [switch]$Dev,
     [string]$Version = ""
 )
 
@@ -33,13 +34,25 @@ $Target = "windows-x86_64"
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-if ($Version -eq "") {
+if ($Dev -and $Version) { throw "-Dev and -Version are mutually exclusive" }
+if ($Dev) {
+    $Manifest = Invoke-RestMethod "https://github.com/$Repo/releases/download/dev/manifest.json"
+    $Version = $Manifest.version
+    if ($Version -notmatch '^[0-9A-Za-z.+-]+$') { throw "Invalid version in dev manifest" }
+} elseif ($Version -eq "") {
     $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "iron-install" }
     $Version = $latest.tag_name
 }
 $Version = $Version.TrimStart("v")
 $Archive = "iron-$Version-$Target.zip"
 $Url = "https://github.com/$Repo/releases/download/v$Version/$Archive"
+
+if ($Dev) {
+    $Archive = "iron-$($Version.Replace('+', '.'))-$Target.zip"
+    $Asset = @($Manifest.assets | Where-Object name -eq $Archive)
+    if ($Asset.Count -ne 1 -or $Asset[0].sha256 -notmatch '^[a-f0-9]{64}$') { throw "Invalid dev manifest" }
+    $Url = "https://github.com/$Repo/releases/download/dev/$Archive"
+}
 
 Write-Host "Installing iron $Version for $Target..."
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
@@ -53,10 +66,14 @@ try {
     # Verify against the release's SHA-256 sidecar ("<hash>  <file>").
     $ShaPath = "$ZipPath.sha256"
     $HaveSha = $true
-    try {
-        Invoke-WebRequest -Uri "$Url.sha256" -OutFile $ShaPath -UseBasicParsing
-    } catch {
-        $HaveSha = $false
+    if ($Dev) {
+        Set-Content $ShaPath ($Asset[0].sha256)
+    } else {
+        try {
+            Invoke-WebRequest -Uri "$Url.sha256" -OutFile $ShaPath -UseBasicParsing
+        } catch {
+            $HaveSha = $false
+        }
     }
     if ($HaveSha) {
         $Expected = (Get-Content $ShaPath -Raw).Trim().Substring(0, 64).ToLower()
