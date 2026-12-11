@@ -36,8 +36,8 @@ import thread_model as tm  # noqa: E402
 
 VIEWS = {
     # wrapper kind -> the ways to reach the cell through it
-    'cell': ['direct', 'method', 'touch'],
-    'alias': ['direct', 'method'],
+    'cell': ['direct', 'method', 'touch', 'look'],
+    'alias': ['direct', 'method', 'look'],
     'holder': ['field', 'fmethod', 'hmethod'],
     'vholder': ['field', 'fmethod', 'hmethod'],
     'list': ['elem'],
@@ -109,6 +109,8 @@ class Gen:
         form = self.pick(VIEWS[kind])
         if form == 'detach' or form in tm.WRITE_ONLY:
             rw = 'w'
+        if form == 'look':
+            rw = 'r'
         rw = rw or self.pick('rww')
         self.tags.add(form)
         return ('acc', form, name, rw)
@@ -366,6 +368,36 @@ CASES = {
         ('spawn', 'outer', [('decl', 'work', 'job', C), ('sendh', 'pipe', 'job')]),
         ('await', 'outer'),
         ('acc', 'direct', C, 'r'), ('await', 'r')),
+    # #1318: two readers do not conflict, also through a function.
+    '1318_readers': _case(
+        ('decl', 'new', C, None), ('decl', 'holder', 'box', C),
+        ('decl', 'alias', 'twin', C),
+        ('spawn', 't', [('acc', 'look', 'twin', 'r'), ('acc', 'fmethod', 'box', 'r')]),
+        ('acc', 'look', C, 'r'), ('acc', 'method', C, 'r'), ('await', 't')),
+    '1318_reader_and_writer': _case(
+        ('decl', 'new', C, None),
+        ('spawn', 't', [('acc', 'look', C, 'r')]),
+        ('acc', 'touch', C, 'w'), ('await', 't')),
+    # #1318, limits of a rule that tells objects apart by type: no race,
+    # and rejected by the rule and the checker alike.
+    '1318_distinct_holders': _case(
+        ('decl', 'new', 'one', None), ('decl', 'holder', 'a', 'one'),
+        ('decl', 'new', 'two', None), ('decl', 'holder', 'b', 'two'),
+        ('spawn', 't', [('acc', 'hmethod', 'a', 'w')]),
+        ('acc', 'hmethod', 'b', 'w'), ('await', 't')),
+    '1318_signal_then_other_object': _case(
+        ('decl', 'chan', 'done', None), ('decl', 'new', C, None),
+        ('decl', 'new', 'mine', None),
+        ('spawn', 't', [('acc', 'direct', C, 'w'), ('send', 'done'),
+                        ('acc', 'direct', 'mine', 'w')]),
+        ('recv', 'done'),
+        ('acc', 'direct', C, 'w'), ('await', 't')),
+    # #1318: a call through an interface value hides the object it reaches.
+    '1318_interface_call': _case(
+        ('decl', 'new', C, None), ('decl', 'wchan', 'pipe', None),
+        ('decl', 'work', 'job', C), ('sendh', 'pipe', 'job'),
+        ('spawn', 't', [('acc', 'recvw', 'pipe', 'w')]),
+        ('acc', 'direct', C, 'w'), ('await', 't')),
     # #1211, found by this oracle on the compiler that had the fixes above.
     # Two tasks, each with its own binding of the object.
     '1211_sibling_alias': _case(
@@ -541,6 +573,9 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False):
 
 
 # Stored cases the checker is documented to accept though they race.
+# Stored cases with no race: what the rule accepts must stay accepted, and
+# what it rejects by type alone is rejected by the checker too.
+NO_RACE = {'1318_readers', '1318_distinct_holders', '1318_signal_then_other_object'}
 GAPS = {}
 
 
@@ -551,9 +586,13 @@ def cases(ironc, outdir):
         r = classify(ironc, outdir, 'case_' + name, prog)
         racy = bool(r.get('races'))
         line = f"case {name}: checker {r.get('checker')}, model {'race' if racy else 'no race'}"
-        if not racy:
+        if racy == (name in NO_RACE):
             bad += 1
-            line += '  <- the model no longer finds the race of this case'
+            line += ('  <- the model finds a race in a case stored as having none' if racy
+                     else '  <- the model no longer finds the race of this case')
+        elif name in NO_RACE and r['status'] != 'ok':
+            bad += 1
+            line += f"  <- {r['status']}"
         elif r['status'] == 'gap' and name in GAPS:
             line += f'  <- a gap the manual lists ({GAPS[name]})'
         elif r['status'] != 'ok':

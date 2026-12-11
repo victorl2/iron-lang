@@ -255,6 +255,10 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
  * functions only) it hands it to that does the same (borrow_structural.c)? */
 bool iron_borrow_param_only_called(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
                                    const Iron_Node *param);
+/* B7: does `decl` do nothing with its `shared T` parameter `param` but read
+ * through it (borrow_threads.c)? */
+bool iron_borrow_param_only_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                 const Iron_Node *param);
 /* Bit j: the function runs a `for` loop over its list parameter params[j]
  * and calls the function parameter `fparam` in it (borrow_structural.c). */
 uint64_t iron_borrow_param_iterated_during(const Iron_Node *decl, const Iron_Node *fparam);
@@ -286,6 +290,12 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program,
 /* A global every thread may use as it is: a `Mutex`, an `RWLock`, a
  * `Channel`, an `Arena`, an atomic. `global_decl` is its declaration. */
 bool iron_borrow_global_is_guarded(const Iron_Node *global_decl);
+/* What interface values and closures of the program reach, as one number:
+ * the result cache keys every function with a task or a send on it. */
+uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program);
+/* A global `Mutex` or `RWLock` whose contents hold a `shared` or `weak`
+ * handle to an object that can be written. */
+bool iron_borrow_global_holds_handle(const Iron_Node *global_decl);
 
 /* What each function can reach, once every stamp is known: sets
  * fully_verified and unverified_path, counts the foreign boundary, and in a

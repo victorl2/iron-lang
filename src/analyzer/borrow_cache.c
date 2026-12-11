@@ -618,6 +618,8 @@ struct Iron_BorrowKeys {
      * function that starts a task is keyed. */
     uint64_t    global_writes;
     bool        global_writes_known;
+    uint64_t    hidden_reach;
+    bool        hidden_reach_known;
     bool        cur_has_task;
 
     UnitSlot   *unit_of;      /* declaration -> unit */
@@ -827,6 +829,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     h = mix(h, (s->has_self ? 1u : 0u) | (s->has_result ? 2u : 0u) | (s->reads_globals ? 4u : 0u) |
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
+                   (s->handle_lock ? 4096u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
@@ -955,6 +958,9 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
             const Iron_Node *pn = params[i];
             if (!pn || pn->kind != IRON_NODE_PARAM) continue;
             const Iron_Type *pt = ((const Iron_Param *)pn)->resolved_type;
+            /* B7 reads whether it only reads through a `shared` parameter. */
+            if (pt && pt->kind == IRON_TYPE_RC)
+                h = mix(h, 0x726400u + (iron_borrow_param_only_read(k->summaries, d, pn) ? 1u : 0u));
             if (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
             if (!pt || pt->kind != IRON_TYPE_FUNC) continue;
             h = mix(h, 0x6f6300u + (iron_borrow_param_only_called(k->summaries, d, pn) ? 1u : 0u));
@@ -1063,6 +1069,10 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             break;
         }
         case IRON_NODE_METHOD_CALL: {
+            /* The thread rule also runs on a function that only sends. */
+            if (((const Iron_MethodCallExpr *)node)->method &&
+                strcmp(((const Iron_MethodCallExpr *)node)->method, "send") == 0)
+                k->cur_has_task = true;
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
             const Iron_Type *rt = mc->object && is_typed_expr(mc->object->kind)
                                       ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
@@ -1135,6 +1145,12 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
             k->global_writes_known = true;
         }
         k->h = mix(k->h, k->global_writes);
+        /* And what interface values and closures reach. */
+        if (!k->hidden_reach_known) {
+            k->hidden_reach = iron_borrow_hidden_reach_hash(k->program);
+            k->hidden_reach_known = true;
+        }
+        k->h = mix(k->h, k->hidden_reach);
     }
     k->local[u] = k->h;
 }

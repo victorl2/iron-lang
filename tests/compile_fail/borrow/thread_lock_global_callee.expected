@@ -1,0 +1,1 @@
+error[E0379]: task `t` reaches a `shared Cell` through a lock global that a function it calls uses

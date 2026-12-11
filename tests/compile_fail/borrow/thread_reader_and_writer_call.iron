@@ -1,0 +1,34 @@
+-- B7: a function that only reads through its parameter still conflicts
+-- with a write of the same object (#1318).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    readonly func read() -> Int {
+        return self.v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func read(c: shared Cell) -> Int {
+    return c.v
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(1)
+    val h = Holder(cell)
+    val t = spawn("t") {
+        return read(h.c)
+    }
+    cell.v = 2
+    val n = await t
+    println("{n}")
+}

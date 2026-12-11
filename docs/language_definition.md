@@ -4282,9 +4282,26 @@ stores to a field or implementations of an interface requires a written
   on any value, and a function given one, may also write every object the
   value reaches through the `shared` and `weak` handles it holds: in its
   fields, list elements, tuple parts and enum payloads, and in the
-  objects those handles share, at any depth. A `readonly` or `pure`
-  method reads the object it is called on; a constructor is a function
-  given its arguments. What another task started in the window does
+  objects those handles share, at any depth (64 levels are followed). An
+  interface value reaches what the fields of the objects that implement
+  the interface reach, and a function value what the captures of the
+  program's lambdas of the same signature reach: calling a method of the
+  one, or calling the other, is a write of those objects. A value of a
+  generic type inside a generic function shows nothing (6.9.12). A lock
+  held in a field, an element or a part of the value is reached too, with
+  what it holds. A `readonly` or `pure`
+  method reads the object it is called on, and so does a function whose
+  `shared T` parameter is only read through: fields that hold no handle,
+  `readonly` and `pure` methods, and functions it hands the parameter to
+  that do the same. Two such reads of one object do not conflict. A
+  constructor is a function given its arguments. Not counted as calls
+  that write: methods of lists, maps and sets and of the synchronization
+  types (they move handles and write none of the objects), built-in
+  functions, built-in methods (`copy()`, `to_string()`, `weak()`,
+  `shared()`), and a function called on a type name. A function that
+  uses a global `Mutex` or `RWLock` holding a handle, itself or through
+  what it calls, counts as a write of what that lock holds, made under
+  that lock. What another task started in the window does
   counts as done by the code around the first task, and a closure that
   code calls is followed. Two tasks of one spawn in a loop are checked
   against each other the same way: the spawn may not be reached again,
@@ -4409,7 +4426,10 @@ as at an `await`:
   or a function given it, could reach the object. A binding the task
   declares from the store on is exempt, since its value comes from what
   is named there, and a call to a named function is allowed: it reaches
-  an object only through what it is given and through globals (`E0380`);
+  an object only through what it is given and through globals (`E0380`).
+  The exception is a function that uses a global lock holding a handle
+  (`E0380` leaves locks alone): a handle to the same object may be held
+  outside the lock, so such a call after the store is not allowed;
 - the code that started the task waits in one of two ways. It leaves a
   `while` loop by its condition, not by `break`, and the condition is
   `flag.get() != v` or `flag.get() == i` (either side), or for an
@@ -5004,8 +5024,19 @@ body. It is not a proof about the program, for these reasons:
     function). A method that assigns a field of its receiver, grows a list
     of it or stores an argument in it is followed, and so is a function
     given `global`.
-- **Some values count as safe.** In the thread rule a closure, an interface
-  value and a value of a generic type count as safe to share.
+- **A value of a generic type counts as safe.** In the thread rule, inside
+  a generic function, a value whose type is a type parameter shows no
+  object it reaches. (An interface value and a closure are followed by
+  what the program's implementors and lambdas reach, 6.9.8.)
+- **Objects are told apart by type, not by identity,** once a handle is
+  reached through a field, an element or a call. Three correct shapes
+  are rejected for it: methods called on two objects that hold handles
+  to different objects of one type (`a.bump()` in the task, `b.bump()`
+  outside); a task that after its completion signal writes another
+  `shared` object of its own that the code outside never uses; and two
+  users of what one lock holds when the object is reached through an
+  object inside the lock rather than through a handle the guard hands
+  out directly.
 - **There is no "shared or mutable" rule.** Two pointers to the same
   storage may both write it. In Iron that cannot make either dangle; the
   writes that can are the list changes of 6.9.7.

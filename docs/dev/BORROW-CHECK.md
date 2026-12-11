@@ -1177,6 +1177,28 @@ The model has the two rejected shapes as access forms: `slip` (a callee
 that binds a handle from a temporary guard and writes through it) and a
 write through `rguard`; `verdict` rejects both wherever they occur.
 
+### After the third review (#1318)
+
+The eight programs of #1318 were run, and each is a stored case of the
+oracle or a fixture.
+
+| Item | On main before | Now | Fixture or case |
+|---|---|---|---|
+| 1 an interface value hides what it reaches | accepted race | `E0379`: `reach_types_in` follows an interface value to what the fields of its implementors reach, and a function value to what the captures of the program's lambdas of that signature reach (the hidden-reach table; the cache keys every function with a task or a send on `iron_borrow_hidden_reach_hash`) | `1318_interface_call`, `thread_interface_call`, `thread_closure_call` |
+| 2 a callee keeps a handle past a temporary guard | accepted race | the guard rule above (#1299) | `guard_handle_temporary` |
+| 3 a function using a lock global, after a signal | accepted race | `E0379`: the summary fact `handle_lock` (inferred, not written in hints) marks a function that uses a global lock holding a handle; such a call is an access under that lock and ends the signal's exemption of named functions. The same without a signal, and a lock in a field of a call's argument, were accepted too | `thread_lock_global_callee`, `thread_lock_global_after_signal`, `thread_lock_field_call` |
+| 4, 5 a `readonly` method or a reading function counted as a write | false rejection | accepted: `iron_borrow_param_only_read` (a fact of the callee's body, in the callers' cache key) | `1318_readers`, `thread_readers`, `thread_reader_and_writer_call` |
+| 6 methods on two distinct aggregates | false rejection | kept: objects reached through a field or a call are told apart by type. `races` finds no race; a checker that accepts it needs the identity of what a field holds (which allocation each `Holder` was built from) | `1318_distinct_holders` |
+| 7 same lock, object reached through an aggregate in the lock | rejected by the capture rule first: a `Mutex[Holder]` whose `Holder` has a `shared` field does not cross threads | kept | manual 6.9.12 |
+| 8 an unrelated object written after the signal | false rejection | kept: the signal's exemption is by type. A checker that accepts it needs to show the later object is not the published one (two fresh allocations, neither copied) | `1318_signal_then_other_object` |
+
+Cost over the 3,220 `.iron` files of tests/, examples/, apps/ and the
+standard library, and 6,000 generated programs: no program changes result
+besides the fixtures above. Treating every closure and generic value as
+reaching any object with a `var` field was measured too and rejects one
+correct program (`type_args_closures.iron`), so closures are followed by
+signature instead and generic parameters stay a listed gap.
+
 ## Nothing set changes nothing
 
 With no flag, manifest key or hint the compiler must behave as it did

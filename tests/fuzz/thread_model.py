@@ -83,6 +83,16 @@ HELPERS = {
     c.v = c.v + 1
 }
 ''',
+    # a function that only reads through its parameter, itself and through
+    # the function it hands it to (#1318)
+    'look': '''func glance(c: shared Cell) -> Int {
+    return c.v
+}
+
+func look(c: shared Cell) {
+    eat(c.v + glance(c))
+}
+''',
     'detach': '''func detach(c: shared Cell) {
     spawn("detached") {
         c.v = 3
@@ -193,7 +203,7 @@ def _acc_lines(form, name, rw, uid):
         how = 'read' if form == 'rguard' else 'write'
         return ['{', f'    val {g} = {name}.{how}()', f'    val {q}: shared Cell = {g}.get()',
                 f'    {q}.v = 7' if w else f'    eat({q}.v)', '}']
-    if form in ('touch', 'locked', 'slip', 'detach'):
+    if form in ('touch', 'look', 'locked', 'slip', 'detach'):
         return [f'{form}({name})']
     if form == 'var':
         return [f'{name} = {name} + 1'] if w else [f'eat({name})']
@@ -817,8 +827,9 @@ def verdict(prog, lines=None):
         if form == 'recvh':
             return [_Access('cell', _UNKNOWN, w, None, line, form, via=v[1])], None
         if form == 'recvw':
-            # what an interface value reaches is not seen (manual 6.9.12)
-            return [], None
+            # a method of an interface value writes what its implementors
+            # reach: some `Cell`
+            return [_Access('cell', _UNKNOWN, True, None, line, form, via=v[1])], None
         if form in ('guard', 'wguard', 'rguard'):
             # a write through what a read guard hands out is ordered with
             # nothing

@@ -142,6 +142,11 @@ typedef struct Iron_BorrowSummary {
      * syntax `globals(guarded)`. Only B1's "one local alone holds the
      * handle" reads it. */
     bool                     touches_guarded;
+    /* It uses, itself or through what it calls, a global `Mutex` or
+     * `RWLock` whose contents hold a `shared` or `weak` handle
+     * (iron_borrow_global_holds_handle). Inferred only; B7 reads it: a
+     * handle to the same object may be held outside the lock (#1318). */
+    bool                     handle_lock;
     /* It must run on the main thread, itself or through what it calls
      * outside a closure or a task of its own: the label of the function
      * that says so (`Window.init`), NULL when it runs anywhere. A library

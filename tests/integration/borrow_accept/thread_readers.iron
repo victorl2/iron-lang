@@ -1,0 +1,55 @@
+-- B7: two threads that only read one object do not conflict: through a
+-- `readonly` method, through a function that only reads through its
+-- parameter, and through a function that hands it to one (#1318). Two
+-- users of a lock global through a function are ordered by the lock.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    readonly func read() -> Int {
+        return self.v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func read(c: shared Cell) -> Int {
+    return c.v
+}
+
+func twice(c: shared Cell) -> Int {
+    return read(c) + c.read()
+}
+
+object Tally {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+}
+
+val store = Mutex(shared Tally(0))
+
+func count() {
+    store.lock().get().n += 1
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(1)
+    val h = Holder(cell)
+    val t = spawn("t") {
+        count()
+        return h.c.read() + read(h.c) + twice(h.c)
+    }
+    count()
+    val n = cell.read() + read(cell) + twice(cell)
+    val m = await t
+    println("{n} {m} {store.lock().get().n}")
+}
