@@ -1,0 +1,40 @@
+// For prune_parity.sh: the program names MlLayer but none of the ml
+// layers that implement it. Pruning keeps every implementor of a kept
+// interface (#1100): the C of an MlLayer value covers each implementor,
+// and the copy rule (#1341) and the thread rule B7 judge an interface
+// value by what its implementors hold, so leaving one out could change
+// the program's C or a verdict. The diagnostics and the C must be the
+// same with IRON_ML_NO_PRUNE=1 and without, and the pruned C must still
+// have MlSequential, which nothing here names.
+import ml
+
+object Tag impl MlLayer {
+    val n: Int
+
+    readonly func module() -> MlModule {
+        return MlModule.new("Tag")
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        val ok: MlResult[Tensor] = MlResult.Ok(x)
+        return ok
+    }
+}
+
+func pick(a: MlLayer) -> MlLayer {
+    return a
+}
+
+func main() {
+    val a: MlLayer = Tag(1)
+    val b = a
+    val c = pick(a)
+    val layers: [MlLayer] = [b, c]
+    for layer in layers {
+        println("{layer.is_training()}")
+    }
+    val h = spawn("layer") {
+        return a.is_training()
+    }
+    println("{await h}")
+}

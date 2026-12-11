@@ -48,12 +48,12 @@ use: the first `iron build`, `iron run` or `iron test` of such a program
 downloads it, and later builds use it.
 
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 4); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 5); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 6.1.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi4 (prebuilt bridge)
+iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi5 (prebuilt bridge)
 ```
 
 Two downloads make a package, each checked before it is used:
@@ -127,7 +127,7 @@ runtime bundles as well. A missing package is then an error that names the
 command to run:
 
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 4, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi4; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 5, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi5; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
 ```
 
@@ -264,6 +264,12 @@ program can reach: those whose name appears in the program (or in
 `ml_ops.iron` is left out, line breaks kept, so sites and diagnostics
 point where they would with the whole file, and a misspelled operator
 gets the same "did you mean" help (`src/analyzer/ml_prune.c`). The
+module files (`ml_nn.iron` and the others) are pruned the same way, with
+one more rule: a kept interface keeps every object that implements it,
+because an interface value's C and the copy and thread rules depend on
+all of its implementors. `ironc check` then leaves out the bodies of the
+implementors' methods that nothing calls, their constructors among them.
+The
 language server keeps the whole file for completion, hover and go to
 definition.
 
@@ -427,6 +433,76 @@ file written by a C++ program with `torch::serialize::OutputArchive` or
 
 Modules and optimizers write and read the same archives.
 
+## Modules
+
+`src/stdlib/ml_nn.iron` binds `torch::nn::Module` and the common built-in
+layers. A built-in layer is upstream's own C++ class, so a layer made in
+Iron after `Ml.manual_seed(s)` has the parameters the same layer made in
+C++ after `torch::manual_seed(s)`, and its archive has the same layout.
+
+| Iron | Upstream |
+| --- | --- |
+| `MlModule.new(name)` | `Module(name)` |
+| `register_parameter(name, t)`, `register_parameter_with(name, t, requires_grad)`, `register_buffer`, `register_module` | the same |
+| `parameters()`, `named_parameters()`, `own_parameters()`, `buffers()`, `named_buffers()`, `parameter(name)`, `buffer(name)` | `parameters(recurse)`, `named_parameters`, ... |
+| `named_children()`, `named_modules()` | `named_children()`, `named_modules("", false)` |
+| `train()`, `eval()`, `set_training(on)`, `is_training()` | `train(on)`, `eval()`, `is_training()` |
+| `to(device)`, `to_dtype(dtype)`, `zero_grad()` | `to`, `zero_grad(true)` |
+| `save(archive)`, `load(archive)`, `save_to(path)`, `load_from(path)` | `save`, `load`, `torch::save` / `torch::load` of a module |
+| `to_string()` | `operator<<` |
+
+A model is an object that implements `MlLayer`: it holds an `MlModule`,
+registers its layers as submodules, and calls their `forward` from its own.
+`MlLayer` requires `module()` and `forward(x: Tensor) -> MlResult[Tensor]`;
+`parameters`, `named_parameters`, `train`, `eval`, `is_training`, `to`,
+`zero_grad`, `save_to` and `load_from` have defaults that act on
+`module()`.
+
+<!-- doctest-skip: building installs the ml backend (LibTorch) -->
+```iron
+object Net impl MlLayer {
+    val core: MlModule
+    val fc1: MlLinear
+    val fc2: MlLinear
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        match self.fc1.forward(x) {
+            MlResult.Ok(h) -> return self.fc2.forward(h)
+            MlResult.Err(e) -> {
+                val err: MlResult[Tensor] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+}
+```
+
+`MlSequential` runs any `MlLayer`s in order, registered as `"0"`, `"1"`,
+... as upstream's `Sequential` names them.
+
+Built-in layers, each with `new(required...)` and
+`new_with(MlXOptions)` whose `of(...)` / `defaults()` are upstream's
+defaults: `MlLinear`, `MlConv1d/2d/3d`, `MlBatchNorm1d/2d/3d`,
+`MlLayerNorm`, `MlGroupNorm`, `MlDropout`, `MlDropout2d`, `MlEmbedding`,
+`MlReLU`, `MlLeakyReLU`, `MlGELU`, `MlTanh`, `MlSigmoid`, `MlSoftmax`,
+`MlLogSoftmax`, `MlIdentity`, `MlFlatten`, `MlMaxPool2d`, `MlAvgPool2d`
+(`MlLayer`s); `MlLSTM` and `MlGRU`, whose `forward` returns the output and
+final states (`forward_from` takes initial ones); and the losses
+`MlMSELoss`, `MlL1Loss`, `MlCrossEntropyLoss`, `MlNLLLoss`,
+`MlBCEWithLogitsLoss`, whose `forward` takes the input and the target.
+The other upstream modules are listed as missing in the frontend
+inventory; their functional forms are operators.
+
+`MlInit` has upstream's `torch::nn::init` functions (`xavier_uniform`,
+`kaiming_normal`, ..., `calculate_gain`), which fill a tensor in place
+without recording it for autograd. `Ml.clip_grad_norm`,
+`Ml.clip_grad_value`, `Ml.parameters_to_vector` and
+`Ml.vector_to_parameters` are `torch::nn::utils`.
+
 ## Ownership
 
 `Tensor` holds a `shared` reference to a `nocopy` owner of one native
@@ -522,7 +598,11 @@ label `ml`:
   gradient, graph retention, chosen and unused inputs, and the guards on an
   early return, two in one scope, and nested no-grad inside inference mode.
   For `serialize`, each side writes an archive and reads both, so a C++
-  archive reads in Iron and the reverse.
+  archive reads in Iron and the reverse. `nn` builds an Iron-defined model
+  and the built-in layers from the same seed as its C++ twin (same
+  parameters, outputs, gradients, clipped gradients, initializations),
+  saves the model, and loads each side's checkpoint into a model made from
+  another seed with both.
 
 The parity cases (`src/ml/gen/parity_cases.txt`) call generated overloads
 twice: through `import ml` (`tests/integration/ml/parity/parity.iron`) and

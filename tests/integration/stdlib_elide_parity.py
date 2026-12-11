@@ -29,7 +29,10 @@ analysis' output, which 1 and 2 check. Then:
      calls into json falls back, prints what the whole analysis does, and
      the borrow check's statistics (IRON_BORROW_TRACE) count one fall-back;
   5. `ironc build --emit-c` leaves nothing out: the C is made from the
-     whole library, as before.
+     whole library, as before;
+  6. a method of a library object called only through a value of an
+     interface it implements (MlLinear.forward through MlLayer) is kept,
+     or the analysis falls back: dynamic dispatch reaches it.
 """
 import argparse
 import concurrent.futures
@@ -41,6 +44,29 @@ import sys
 import tempfile
 
 TIMEOUT = 600
+
+# MlLinear.forward is called only through an MlLayer value.
+DISPATCH = """import ml
+
+func apply(l: MlLayer, x: Tensor) -> Bool {
+    match l.forward(x) {
+        MlResult.Ok(y) -> return y.numel() == 2
+        MlResult.Err(e) -> return false
+    }
+}
+
+func main() {
+    match MlLinear.new(4, 2) {
+        MlResult.Ok(l) -> {
+            match Ml.zeros([1, 4]) {
+                MlResult.Ok(x) -> println("{apply(l, x)}")
+                MlResult.Err(e) -> println(e.to_string())
+            }
+        }
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}
+"""
 
 
 def run(ironc, args, path, env_extra, cwd):
@@ -194,6 +220,26 @@ def main():
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
         if b"bodies elided" in p.stdout + p.stderr:
             print("FAIL --emit-c left standard library bodies out")
+            fails += 1
+
+        # 6. Dynamic dispatch reaches an implementor's method.
+        prog = os.path.join(cwd, "dispatch.iron")
+        with open(prog, "w") as f:
+            f.write(DISPATCH)
+        _rc, out, err = run(ironc, ["--borrow-check=on", "--report-borrow=json"], prog,
+                            {"IRON_STDLIB_TRACE": "1", "IRON_STDLIB_ELIDE_REPORT": "1"}, cwd)
+        _err, fb = strip_trace(err)
+        try:
+            stamps = {f.get("name"): f.get("stamp") for f in json.loads(out)["functions"]}
+        except (ValueError, KeyError):
+            stamps = {}
+        if fb == 0 and stamps.get("MlLinear.forward") in (None, "foreign"):
+            print("FAIL MlLinear.forward, called through MlLayer, was left out (stamp %r) "
+                  "and the analysis did not fall back" % stamps.get("MlLinear.forward"))
+            fails += 1
+        if fb == 0 and stamps.get("MlConv2d.new") not in (None, "foreign"):
+            print("FAIL MlConv2d.new, which nothing calls, was kept (stamp %r)" %
+                  stamps.get("MlConv2d.new"))
             fails += 1
 
     print("%d programs, %d analyzed again whole after reaching a left-out body%s" %

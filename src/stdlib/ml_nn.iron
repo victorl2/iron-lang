@@ -1,0 +1,2230 @@
+// ml_nn.iron -- modules of the ml module (#1100): torch::nn::Module as
+// MlModule, the MlLayer interface Iron models implement, upstream's
+// built-in layers (their own C++ classes, so initialization, random number
+// use and archive layout match a C++ program), MlSequential,
+// torch::nn::init and the gradient utilities. Prepended with ml.iron and
+// pruned like ml_ops.iron. See docs/ml.md#modules.
+
+nocopy object MlModuleOwner {
+    val raw: Int
+
+    drop {
+        MlNative.module_release(self.raw)
+    }
+}
+
+// A tensor of a module with its dotted name (`fc1.weight`).
+object MlNamedTensor {
+    val name: String
+    val tensor: Tensor
+}
+
+// A submodule with its dotted name (`encoder.0`).
+object MlNamedModule {
+    val name: String
+    val module: MlModule
+}
+
+// A module (upstream torch::nn::Module): its parameters, buffers and
+// submodules by name, its training mode, and its archive. Copies share the
+// module. MlModule.new makes an empty one for an Iron-defined model; the
+// built-in layers hold theirs.
+object MlModule {
+    val owner: shared MlModuleOwner
+
+    // An empty module named name (the name upstream prints).
+    static func new(name: String) -> MlModule {
+        val (h, code, message) = MlNative.module_new(name)
+        assert(code == 0, "MlModule.new: {message}")
+        return MlModule(shared MlModuleOwner(h))
+    }
+
+    readonly func name() -> String {
+        return MlNative.module_name(self.owner.raw)
+    }
+
+    // The module as upstream prints it: its name, options and submodules.
+    readonly func to_string() -> String {
+        return MlNative.module_describe(self.owner.raw)
+    }
+
+    // Register t as parameter name, requiring a gradient; the result is
+    // the registered tensor (t itself).
+    readonly func register_parameter(name: String, t: Tensor) -> MlResult[Tensor] {
+        return self.register_parameter_with(name, t, true)
+    }
+
+    readonly func register_parameter_with(name: String, t: Tensor, requires_grad: Bool) -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.module_register_parameter(self.owner.raw, name, t.owner.raw, requires_grad)
+        return MlSupport.tensor(h, code, message, "MlModule.register_parameter")
+    }
+
+    // Register t as buffer name: saved with the module, without a gradient.
+    readonly func register_buffer(name: String, t: Tensor) -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.module_register_buffer(self.owner.raw, name, t.owner.raw)
+        return MlSupport.tensor(h, code, message, "MlModule.register_buffer")
+    }
+
+    // Register child as submodule name; the module keeps it.
+    readonly func register_module(name: String, child: MlModule) -> MlError? {
+        val (code, message) = MlNative.module_register_module(self.owner.raw, name, child.owner.raw)
+        return MlSupport.status(code, message, "MlModule.register_module")
+    }
+
+    // The parameters of the module and of its submodules, in registration
+    // order (upstream parameters()).
+    readonly func parameters() -> [Tensor] {
+        return MlNnSupport.tensors(self.named_tensors(false, true))
+    }
+
+    readonly func named_parameters() -> [MlNamedTensor] {
+        return self.named_tensors(false, true)
+    }
+
+    // The module's own parameters, without its submodules'.
+    readonly func own_parameters() -> [MlNamedTensor] {
+        return self.named_tensors(false, false)
+    }
+
+    readonly func buffers() -> [Tensor] {
+        return MlNnSupport.tensors(self.named_tensors(true, true))
+    }
+
+    readonly func named_buffers() -> [MlNamedTensor] {
+        return self.named_tensors(true, true)
+    }
+
+    // The parameter of the module or of a submodule with this dotted
+    // name, or null.
+    readonly func parameter(name: String) -> Tensor? {
+        for p in self.named_tensors(false, true) {
+            if p.name == name {
+                return p.tensor
+            }
+        }
+        return null
+    }
+
+    readonly func buffer(name: String) -> Tensor? {
+        for p in self.named_tensors(true, true) {
+            if p.name == name {
+                return p.tensor
+            }
+        }
+        return null
+    }
+
+    // The direct submodules (upstream named_children()).
+    readonly func named_children() -> [MlNamedModule] {
+        return self.named_modules_of(false)
+    }
+
+    // Every submodule at any depth, the module itself left out (upstream
+    // named_modules("", false)).
+    readonly func named_modules() -> [MlNamedModule] {
+        return self.named_modules_of(true)
+    }
+
+    readonly func train() -> MlError? {
+        return self.set_training(true)
+    }
+
+    readonly func eval() -> MlError? {
+        return self.set_training(false)
+    }
+
+    // Training mode of the module and of every submodule (upstream
+    // train(on)).
+    readonly func set_training(on: Bool) -> MlError? {
+        val (code, message) = MlNative.module_train(self.owner.raw, on)
+        return MlSupport.status(code, message, "MlModule.set_training")
+    }
+
+    readonly func is_training() -> Bool {
+        return MlNative.module_is_training(self.owner.raw)
+    }
+
+    // Move the parameters and buffers to device.
+    readonly func to(device: MlDevice) -> MlError? {
+        val (code, message) = MlNative.module_to(self.owner.raw, true, MlSupport.device_type(device), device.index, false, 0)
+        return MlSupport.status(code, message, "MlModule.to")
+    }
+
+    // Convert the floating point parameters and buffers to dtype.
+    readonly func to_dtype(dtype: MlDtype) -> MlError? {
+        val (code, message) = MlNative.module_to(self.owner.raw, false, 0, -1, true, MlSupport.dtype_code(dtype))
+        return MlSupport.status(code, message, "MlModule.to_dtype")
+    }
+
+    // Clear the gradients: set to null (upstream's default).
+    readonly func zero_grad() -> MlError? {
+        val (code, message) = MlNative.module_zero_grad(self.owner.raw, true)
+        return MlSupport.status(code, message, "MlModule.zero_grad")
+    }
+
+    // Write the parameters, buffers and submodules into archive, as
+    // upstream Module::save does.
+    readonly func save(archive: MlOutputArchive) -> MlError? {
+        val (code, message) = MlNative.module_save(self.owner.raw, archive.owner.raw)
+        return MlSupport.status(code, message, "MlModule.save")
+    }
+
+    // Read them back from archive into the module's own tensors.
+    readonly func load(archive: MlInputArchive) -> MlError? {
+        val (code, message) = MlNative.module_load(self.owner.raw, archive.owner.raw)
+        return MlSupport.status(code, message, "MlModule.load")
+    }
+
+    // Save the module to a file (upstream torch::save(module, path)).
+    readonly func save_to(path: String) -> MlError? {
+        val a = MlOutputArchive.new()
+        val e = self.save(a)
+        if e != null {
+            return e
+        }
+        return a.save_to(path)
+    }
+
+    // Load the module from a file (upstream torch::load(module, path)).
+    readonly func load_from(path: String) -> MlError? {
+        match MlInputArchive.load_from(path) {
+            MlResult.Ok(a) -> {
+                return self.load(a)
+            }
+            MlResult.Err(e) -> {
+                return e
+            }
+        }
+    }
+
+    readonly func named_tensors(buffers: Bool, recurse: Bool) -> [MlNamedTensor] {
+        val (hs, names, code, message) = MlNative.module_named_tensors(self.owner.raw, buffers, recurse)
+        assert(code == 0, "MlModule.named_tensors: {message}")
+        var out: [MlNamedTensor] = []
+        val ns = MlNnSupport.lines(names)
+        var i = 0
+        for h in hs {
+            out.push(MlNamedTensor(ns[i], MlSupport.adopt(h)))
+            i += 1
+        }
+        return out.take()
+    }
+
+    readonly func named_modules_of(recurse: Bool) -> [MlNamedModule] {
+        val (hs, names, code, message) = MlNative.module_named_children(self.owner.raw, recurse)
+        assert(code == 0, "MlModule.named_modules: {message}")
+        var out: [MlNamedModule] = []
+        val ns = MlNnSupport.lines(names)
+        var i = 0
+        for h in hs {
+            out.push(MlNamedModule(ns[i], MlNnSupport.module_of(h)))
+            i += 1
+        }
+        return out.take()
+    }
+}
+
+// A layer: a module with a forward pass from one tensor to one tensor.
+// The built-in layers implement it, and so does an Iron model: an object
+// holding an MlModule (MlModule.new) with its layers registered as
+// submodules, whose forward calls theirs. The other methods have defaults
+// that act on module().
+interface MlLayer {
+    readonly func module() -> MlModule
+    readonly func forward(x: Tensor) -> MlResult[Tensor]
+
+    readonly func parameters() -> [Tensor] {
+        return self.module().parameters()
+    }
+
+    readonly func named_parameters() -> [MlNamedTensor] {
+        return self.module().named_parameters()
+    }
+
+    readonly func train() -> MlError? {
+        return self.module().train()
+    }
+
+    readonly func eval() -> MlError? {
+        return self.module().eval()
+    }
+
+    readonly func is_training() -> Bool {
+        return self.module().is_training()
+    }
+
+    readonly func to(device: MlDevice) -> MlError? {
+        return self.module().to(device)
+    }
+
+    readonly func zero_grad() -> MlError? {
+        return self.module().zero_grad()
+    }
+
+    readonly func save_to(path: String) -> MlError? {
+        return self.module().save_to(path)
+    }
+
+    readonly func load_from(path: String) -> MlError? {
+        return self.module().load_from(path)
+    }
+}
+
+// Layers applied in order (upstream torch::nn::Sequential): the layers are
+// registered as submodules "0", "1", ..., as upstream names them, so the
+// archive of an MlSequential and of a C++ Sequential of the same layers
+// are the same. Any MlLayer can be pushed, an Iron model too.
+object MlSequential impl MlLayer {
+    val core: MlModule
+    var layers: [MlLayer]
+
+    init(core: MlModule) {
+        self.core = core
+        self.layers = []
+    }
+
+    static func new() -> MlSequential {
+        return MlSequential(MlModule.new("torch::nn::Sequential"))
+    }
+
+    func push(layer: MlLayer) -> MlError? {
+        val e = self.core.register_module("{self.layers.len()}", layer.module())
+        if e != null {
+            return e
+        }
+        self.layers.push(layer)
+        return null
+    }
+
+    readonly func len() -> Int {
+        return self.layers.len()
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        var y = x
+        for layer in self.layers {
+            match layer.forward(y) {
+                MlResult.Ok(t) -> {
+                    y = t
+                }
+                MlResult.Err(e) -> {
+                    val err: MlResult[Tensor] = MlResult.Err(e)
+                    return err
+                }
+            }
+        }
+        val ok: MlResult[Tensor] = MlResult.Ok(y)
+        return ok
+    }
+}
+
+// How a loss combines its elements (upstream kNone, kMean, kSum).
+enum MlReduction {
+    None,
+    Mean,
+    Sum,
+}
+
+// Padding of a convolution (upstream kZeros, kReflect, kReplicate,
+// kCircular).
+enum MlPaddingMode {
+    Zeros,
+    Reflect,
+    Replicate,
+    Circular,
+}
+
+// GELU's approximation (upstream "none" and "tanh").
+enum MlGeluApproximate {
+    None,
+    Tanh,
+}
+
+// The options of a layer packed for the bridge, in the order of
+// iron_ml_layers.cpp. Not part of the API.
+object MlLayerPack {
+    var ints: [Int]
+    var floats: [Float]
+
+    init() {
+        self.ints = []
+        self.floats = []
+    }
+
+    static func new() -> MlLayerPack {
+        return MlLayerPack()
+    }
+
+    func int(v: Int) {
+        self.ints.push(v)
+    }
+
+    func bool(v: Bool) {
+        if v {
+            self.ints.push(1)
+        } else {
+            self.ints.push(0)
+        }
+    }
+
+    func float(v: Float) {
+        self.floats.push(v)
+    }
+
+    func int_list(v: [Int]) {
+        self.ints.push(v.len())
+        for x in v {
+            self.ints.push(x)
+        }
+    }
+
+    func opt_float(v: Float?) {
+        self.bool(v != null)
+        self.floats.push(MlSupport.float_value(v))
+    }
+
+    func opt_int(v: Int?) {
+        self.bool(v != null)
+        self.ints.push(MlSupport.int_value(v))
+    }
+}
+
+// What MlLSTM.forward returns: the output and the final hidden and cell
+// states.
+object MlLSTMOutput {
+    val output: Tensor
+    val h: Tensor
+    val c: Tensor
+}
+
+// What MlGRU.forward returns: the output and the final hidden state.
+object MlGRUOutput {
+    val output: Tensor
+    val h: Tensor
+}
+
+// The options of MlLinear (upstream torch::nn::LinearOptions), with upstream's
+// defaults.
+object MlLinearOptions {
+    var in_features: Int
+    var out_features: Int
+    var bias: Bool
+
+    init(in_features: Int, out_features: Int, bias: Bool) {
+        self.in_features = in_features
+        self.out_features = out_features
+        self.bias = bias
+    }
+
+    static func of(in_features: Int, out_features: Int) -> MlLinearOptions {
+        return MlLinearOptions(in_features, out_features, true)
+    }
+
+    static func pack(o: MlLinearOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.in_features)
+        p.int(o.out_features)
+        p.bool(o.bias)
+        return p
+    }
+}
+
+// MlLinear: y = x A^T + b (upstream torch::nn::Linear).
+object MlLinear impl MlLayer {
+    val core: MlModule
+
+    static func new(in_features: Int, out_features: Int) -> MlResult[MlLinear] {
+        return MlLinear.new_with(MlLinearOptions.of(in_features, out_features))
+    }
+
+    static func new_with(options: MlLinearOptions) -> MlResult[MlLinear] {
+        val p = MlLinearOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(0, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlLinear] = MlResult.Err(MlSupport.error(code, "MlLinear.new", message))
+            return err
+        }
+        val ok: MlResult[MlLinear] = MlResult.Ok(MlLinear(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlLinear.forward")
+    }
+}
+
+// The options of MlConv1d (upstream torch::nn::Conv1dOptions), with upstream's
+// defaults.
+object MlConv1dOptions {
+    var in_channels: Int
+    var out_channels: Int
+    var kernel_size: [Int]
+    var stride: [Int]
+    var padding: [Int]
+    var dilation: [Int]
+    var groups: Int
+    var bias: Bool
+    var padding_mode: MlPaddingMode
+
+    init(in_channels: Int, out_channels: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], groups: Int, bias: Bool, padding_mode: MlPaddingMode) {
+        self.in_channels = in_channels
+        self.out_channels = out_channels
+        self.kernel_size = kernel_size.copy()
+        self.stride = stride.copy()
+        self.padding = padding.copy()
+        self.dilation = dilation.copy()
+        self.groups = groups
+        self.bias = bias
+        self.padding_mode = padding_mode
+    }
+
+    static func of(in_channels: Int, out_channels: Int, kernel_size: [Int]) -> MlConv1dOptions {
+        return MlConv1dOptions(in_channels, out_channels, kernel_size, [1], [0], [1], 1, true, MlPaddingMode.Zeros)
+    }
+
+    static func pack(o: MlConv1dOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.in_channels)
+        p.int(o.out_channels)
+        p.int_list(o.kernel_size)
+        p.int_list(o.stride)
+        p.int_list(o.padding)
+        p.int_list(o.dilation)
+        p.int(o.groups)
+        p.bool(o.bias)
+        p.int(MlNnSupport.padding_mode_code(o.padding_mode))
+        return p
+    }
+}
+
+// MlConv1d: a 1D convolution; a size list of one item stands for all dimensions (upstream torch::nn::Conv1d).
+object MlConv1d impl MlLayer {
+    val core: MlModule
+
+    static func new(in_channels: Int, out_channels: Int, kernel_size: [Int]) -> MlResult[MlConv1d] {
+        return MlConv1d.new_with(MlConv1dOptions.of(in_channels, out_channels, kernel_size))
+    }
+
+    static func new_with(options: MlConv1dOptions) -> MlResult[MlConv1d] {
+        val p = MlConv1dOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(1, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlConv1d] = MlResult.Err(MlSupport.error(code, "MlConv1d.new", message))
+            return err
+        }
+        val ok: MlResult[MlConv1d] = MlResult.Ok(MlConv1d(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlConv1d.forward")
+    }
+}
+
+// The options of MlConv2d (upstream torch::nn::Conv2dOptions), with upstream's
+// defaults.
+object MlConv2dOptions {
+    var in_channels: Int
+    var out_channels: Int
+    var kernel_size: [Int]
+    var stride: [Int]
+    var padding: [Int]
+    var dilation: [Int]
+    var groups: Int
+    var bias: Bool
+    var padding_mode: MlPaddingMode
+
+    init(in_channels: Int, out_channels: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], groups: Int, bias: Bool, padding_mode: MlPaddingMode) {
+        self.in_channels = in_channels
+        self.out_channels = out_channels
+        self.kernel_size = kernel_size.copy()
+        self.stride = stride.copy()
+        self.padding = padding.copy()
+        self.dilation = dilation.copy()
+        self.groups = groups
+        self.bias = bias
+        self.padding_mode = padding_mode
+    }
+
+    static func of(in_channels: Int, out_channels: Int, kernel_size: [Int]) -> MlConv2dOptions {
+        return MlConv2dOptions(in_channels, out_channels, kernel_size, [1], [0], [1], 1, true, MlPaddingMode.Zeros)
+    }
+
+    static func pack(o: MlConv2dOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.in_channels)
+        p.int(o.out_channels)
+        p.int_list(o.kernel_size)
+        p.int_list(o.stride)
+        p.int_list(o.padding)
+        p.int_list(o.dilation)
+        p.int(o.groups)
+        p.bool(o.bias)
+        p.int(MlNnSupport.padding_mode_code(o.padding_mode))
+        return p
+    }
+}
+
+// MlConv2d: a 2D convolution; a size list of one item stands for all dimensions (upstream torch::nn::Conv2d).
+object MlConv2d impl MlLayer {
+    val core: MlModule
+
+    static func new(in_channels: Int, out_channels: Int, kernel_size: [Int]) -> MlResult[MlConv2d] {
+        return MlConv2d.new_with(MlConv2dOptions.of(in_channels, out_channels, kernel_size))
+    }
+
+    static func new_with(options: MlConv2dOptions) -> MlResult[MlConv2d] {
+        val p = MlConv2dOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(2, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlConv2d] = MlResult.Err(MlSupport.error(code, "MlConv2d.new", message))
+            return err
+        }
+        val ok: MlResult[MlConv2d] = MlResult.Ok(MlConv2d(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlConv2d.forward")
+    }
+}
+
+// The options of MlConv3d (upstream torch::nn::Conv3dOptions), with upstream's
+// defaults.
+object MlConv3dOptions {
+    var in_channels: Int
+    var out_channels: Int
+    var kernel_size: [Int]
+    var stride: [Int]
+    var padding: [Int]
+    var dilation: [Int]
+    var groups: Int
+    var bias: Bool
+    var padding_mode: MlPaddingMode
+
+    init(in_channels: Int, out_channels: Int, kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], groups: Int, bias: Bool, padding_mode: MlPaddingMode) {
+        self.in_channels = in_channels
+        self.out_channels = out_channels
+        self.kernel_size = kernel_size.copy()
+        self.stride = stride.copy()
+        self.padding = padding.copy()
+        self.dilation = dilation.copy()
+        self.groups = groups
+        self.bias = bias
+        self.padding_mode = padding_mode
+    }
+
+    static func of(in_channels: Int, out_channels: Int, kernel_size: [Int]) -> MlConv3dOptions {
+        return MlConv3dOptions(in_channels, out_channels, kernel_size, [1], [0], [1], 1, true, MlPaddingMode.Zeros)
+    }
+
+    static func pack(o: MlConv3dOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.in_channels)
+        p.int(o.out_channels)
+        p.int_list(o.kernel_size)
+        p.int_list(o.stride)
+        p.int_list(o.padding)
+        p.int_list(o.dilation)
+        p.int(o.groups)
+        p.bool(o.bias)
+        p.int(MlNnSupport.padding_mode_code(o.padding_mode))
+        return p
+    }
+}
+
+// MlConv3d: a 3D convolution; a size list of one item stands for all dimensions (upstream torch::nn::Conv3d).
+object MlConv3d impl MlLayer {
+    val core: MlModule
+
+    static func new(in_channels: Int, out_channels: Int, kernel_size: [Int]) -> MlResult[MlConv3d] {
+        return MlConv3d.new_with(MlConv3dOptions.of(in_channels, out_channels, kernel_size))
+    }
+
+    static func new_with(options: MlConv3dOptions) -> MlResult[MlConv3d] {
+        val p = MlConv3dOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(3, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlConv3d] = MlResult.Err(MlSupport.error(code, "MlConv3d.new", message))
+            return err
+        }
+        val ok: MlResult[MlConv3d] = MlResult.Ok(MlConv3d(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlConv3d.forward")
+    }
+}
+
+// The options of MlBatchNorm1d (upstream torch::nn::BatchNorm1dOptions), with upstream's
+// defaults.
+object MlBatchNorm1dOptions {
+    var num_features: Int
+    var eps: Float
+    var momentum: Float?
+    var affine: Bool
+    var track_running_stats: Bool
+
+    init(num_features: Int, eps: Float, momentum: Float?, affine: Bool, track_running_stats: Bool) {
+        self.num_features = num_features
+        self.eps = eps
+        self.momentum = momentum
+        self.affine = affine
+        self.track_running_stats = track_running_stats
+    }
+
+    static func of(num_features: Int) -> MlBatchNorm1dOptions {
+        return MlBatchNorm1dOptions(num_features, 0.00001, 0.1, true, true)
+    }
+
+    static func pack(o: MlBatchNorm1dOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.num_features)
+        p.float(o.eps)
+        p.opt_float(o.momentum)
+        p.bool(o.affine)
+        p.bool(o.track_running_stats)
+        return p
+    }
+}
+
+// MlBatchNorm1d: batch normalization over a 2D input; a null momentum is the cumulative average (upstream torch::nn::BatchNorm1d).
+object MlBatchNorm1d impl MlLayer {
+    val core: MlModule
+
+    static func new(num_features: Int) -> MlResult[MlBatchNorm1d] {
+        return MlBatchNorm1d.new_with(MlBatchNorm1dOptions.of(num_features))
+    }
+
+    static func new_with(options: MlBatchNorm1dOptions) -> MlResult[MlBatchNorm1d] {
+        val p = MlBatchNorm1dOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(4, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlBatchNorm1d] = MlResult.Err(MlSupport.error(code, "MlBatchNorm1d.new", message))
+            return err
+        }
+        val ok: MlResult[MlBatchNorm1d] = MlResult.Ok(MlBatchNorm1d(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlBatchNorm1d.forward")
+    }
+}
+
+// The options of MlBatchNorm2d (upstream torch::nn::BatchNorm2dOptions), with upstream's
+// defaults.
+object MlBatchNorm2dOptions {
+    var num_features: Int
+    var eps: Float
+    var momentum: Float?
+    var affine: Bool
+    var track_running_stats: Bool
+
+    init(num_features: Int, eps: Float, momentum: Float?, affine: Bool, track_running_stats: Bool) {
+        self.num_features = num_features
+        self.eps = eps
+        self.momentum = momentum
+        self.affine = affine
+        self.track_running_stats = track_running_stats
+    }
+
+    static func of(num_features: Int) -> MlBatchNorm2dOptions {
+        return MlBatchNorm2dOptions(num_features, 0.00001, 0.1, true, true)
+    }
+
+    static func pack(o: MlBatchNorm2dOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.num_features)
+        p.float(o.eps)
+        p.opt_float(o.momentum)
+        p.bool(o.affine)
+        p.bool(o.track_running_stats)
+        return p
+    }
+}
+
+// MlBatchNorm2d: batch normalization over a 3D input; a null momentum is the cumulative average (upstream torch::nn::BatchNorm2d).
+object MlBatchNorm2d impl MlLayer {
+    val core: MlModule
+
+    static func new(num_features: Int) -> MlResult[MlBatchNorm2d] {
+        return MlBatchNorm2d.new_with(MlBatchNorm2dOptions.of(num_features))
+    }
+
+    static func new_with(options: MlBatchNorm2dOptions) -> MlResult[MlBatchNorm2d] {
+        val p = MlBatchNorm2dOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(5, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlBatchNorm2d] = MlResult.Err(MlSupport.error(code, "MlBatchNorm2d.new", message))
+            return err
+        }
+        val ok: MlResult[MlBatchNorm2d] = MlResult.Ok(MlBatchNorm2d(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlBatchNorm2d.forward")
+    }
+}
+
+// The options of MlBatchNorm3d (upstream torch::nn::BatchNorm3dOptions), with upstream's
+// defaults.
+object MlBatchNorm3dOptions {
+    var num_features: Int
+    var eps: Float
+    var momentum: Float?
+    var affine: Bool
+    var track_running_stats: Bool
+
+    init(num_features: Int, eps: Float, momentum: Float?, affine: Bool, track_running_stats: Bool) {
+        self.num_features = num_features
+        self.eps = eps
+        self.momentum = momentum
+        self.affine = affine
+        self.track_running_stats = track_running_stats
+    }
+
+    static func of(num_features: Int) -> MlBatchNorm3dOptions {
+        return MlBatchNorm3dOptions(num_features, 0.00001, 0.1, true, true)
+    }
+
+    static func pack(o: MlBatchNorm3dOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.num_features)
+        p.float(o.eps)
+        p.opt_float(o.momentum)
+        p.bool(o.affine)
+        p.bool(o.track_running_stats)
+        return p
+    }
+}
+
+// MlBatchNorm3d: batch normalization over a 4D input; a null momentum is the cumulative average (upstream torch::nn::BatchNorm3d).
+object MlBatchNorm3d impl MlLayer {
+    val core: MlModule
+
+    static func new(num_features: Int) -> MlResult[MlBatchNorm3d] {
+        return MlBatchNorm3d.new_with(MlBatchNorm3dOptions.of(num_features))
+    }
+
+    static func new_with(options: MlBatchNorm3dOptions) -> MlResult[MlBatchNorm3d] {
+        val p = MlBatchNorm3dOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(6, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlBatchNorm3d] = MlResult.Err(MlSupport.error(code, "MlBatchNorm3d.new", message))
+            return err
+        }
+        val ok: MlResult[MlBatchNorm3d] = MlResult.Ok(MlBatchNorm3d(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlBatchNorm3d.forward")
+    }
+}
+
+// The options of MlLayerNorm (upstream torch::nn::LayerNormOptions), with upstream's
+// defaults.
+object MlLayerNormOptions {
+    var normalized_shape: [Int]
+    var eps: Float
+    var elementwise_affine: Bool
+
+    init(normalized_shape: [Int], eps: Float, elementwise_affine: Bool) {
+        self.normalized_shape = normalized_shape.copy()
+        self.eps = eps
+        self.elementwise_affine = elementwise_affine
+    }
+
+    static func of(normalized_shape: [Int]) -> MlLayerNormOptions {
+        return MlLayerNormOptions(normalized_shape, 0.00001, true)
+    }
+
+    static func pack(o: MlLayerNormOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int_list(o.normalized_shape)
+        p.float(o.eps)
+        p.bool(o.elementwise_affine)
+        return p
+    }
+}
+
+// MlLayerNorm: layer normalization (upstream torch::nn::LayerNorm).
+object MlLayerNorm impl MlLayer {
+    val core: MlModule
+
+    static func new(normalized_shape: [Int]) -> MlResult[MlLayerNorm] {
+        return MlLayerNorm.new_with(MlLayerNormOptions.of(normalized_shape))
+    }
+
+    static func new_with(options: MlLayerNormOptions) -> MlResult[MlLayerNorm] {
+        val p = MlLayerNormOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(7, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlLayerNorm] = MlResult.Err(MlSupport.error(code, "MlLayerNorm.new", message))
+            return err
+        }
+        val ok: MlResult[MlLayerNorm] = MlResult.Ok(MlLayerNorm(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlLayerNorm.forward")
+    }
+}
+
+// The options of MlGroupNorm (upstream torch::nn::GroupNormOptions), with upstream's
+// defaults.
+object MlGroupNormOptions {
+    var num_groups: Int
+    var num_channels: Int
+    var eps: Float
+    var affine: Bool
+
+    init(num_groups: Int, num_channels: Int, eps: Float, affine: Bool) {
+        self.num_groups = num_groups
+        self.num_channels = num_channels
+        self.eps = eps
+        self.affine = affine
+    }
+
+    static func of(num_groups: Int, num_channels: Int) -> MlGroupNormOptions {
+        return MlGroupNormOptions(num_groups, num_channels, 0.00001, true)
+    }
+
+    static func pack(o: MlGroupNormOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.num_groups)
+        p.int(o.num_channels)
+        p.float(o.eps)
+        p.bool(o.affine)
+        return p
+    }
+}
+
+// MlGroupNorm: group normalization (upstream torch::nn::GroupNorm).
+object MlGroupNorm impl MlLayer {
+    val core: MlModule
+
+    static func new(num_groups: Int, num_channels: Int) -> MlResult[MlGroupNorm] {
+        return MlGroupNorm.new_with(MlGroupNormOptions.of(num_groups, num_channels))
+    }
+
+    static func new_with(options: MlGroupNormOptions) -> MlResult[MlGroupNorm] {
+        val p = MlGroupNormOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(8, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlGroupNorm] = MlResult.Err(MlSupport.error(code, "MlGroupNorm.new", message))
+            return err
+        }
+        val ok: MlResult[MlGroupNorm] = MlResult.Ok(MlGroupNorm(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlGroupNorm.forward")
+    }
+}
+
+// The options of MlDropout (upstream torch::nn::DropoutOptions), with upstream's
+// defaults.
+object MlDropoutOptions {
+    var p: Float
+
+    init(p: Float) {
+        self.p = p
+    }
+
+    static func defaults() -> MlDropoutOptions {
+        return MlDropoutOptions(0.5)
+    }
+
+    static func pack(o: MlDropoutOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.float(o.p)
+        return p
+    }
+}
+
+// MlDropout: zeroes elements with probability p while training (upstream torch::nn::Dropout).
+object MlDropout impl MlLayer {
+    val core: MlModule
+
+    static func new() -> MlResult[MlDropout] {
+        return MlDropout.new_with(MlDropoutOptions.defaults())
+    }
+
+    static func new_with(options: MlDropoutOptions) -> MlResult[MlDropout] {
+        val p = MlDropoutOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(9, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlDropout] = MlResult.Err(MlSupport.error(code, "MlDropout.new", message))
+            return err
+        }
+        val ok: MlResult[MlDropout] = MlResult.Ok(MlDropout(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlDropout.forward")
+    }
+}
+
+// The options of MlDropout2d (upstream torch::nn::Dropout2dOptions), with upstream's
+// defaults.
+object MlDropout2dOptions {
+    var p: Float
+
+    init(p: Float) {
+        self.p = p
+    }
+
+    static func defaults() -> MlDropout2dOptions {
+        return MlDropout2dOptions(0.5)
+    }
+
+    static func pack(o: MlDropout2dOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.float(o.p)
+        return p
+    }
+}
+
+// MlDropout2d: zeroes whole channels with probability p while training (upstream torch::nn::Dropout2d).
+object MlDropout2d impl MlLayer {
+    val core: MlModule
+
+    static func new() -> MlResult[MlDropout2d] {
+        return MlDropout2d.new_with(MlDropout2dOptions.defaults())
+    }
+
+    static func new_with(options: MlDropout2dOptions) -> MlResult[MlDropout2d] {
+        val p = MlDropout2dOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(10, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlDropout2d] = MlResult.Err(MlSupport.error(code, "MlDropout2d.new", message))
+            return err
+        }
+        val ok: MlResult[MlDropout2d] = MlResult.Ok(MlDropout2d(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlDropout2d.forward")
+    }
+}
+
+// The options of MlEmbedding (upstream torch::nn::EmbeddingOptions), with upstream's
+// defaults.
+object MlEmbeddingOptions {
+    var num_embeddings: Int
+    var embedding_dim: Int
+    var padding_idx: Int?
+
+    init(num_embeddings: Int, embedding_dim: Int, padding_idx: Int?) {
+        self.num_embeddings = num_embeddings
+        self.embedding_dim = embedding_dim
+        self.padding_idx = padding_idx
+    }
+
+    static func of(num_embeddings: Int, embedding_dim: Int) -> MlEmbeddingOptions {
+        return MlEmbeddingOptions(num_embeddings, embedding_dim, null)
+    }
+
+    static func pack(o: MlEmbeddingOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.num_embeddings)
+        p.int(o.embedding_dim)
+        p.opt_int(o.padding_idx)
+        return p
+    }
+}
+
+// MlEmbedding: a lookup table of embeddings (upstream torch::nn::Embedding).
+object MlEmbedding impl MlLayer {
+    val core: MlModule
+
+    static func new(num_embeddings: Int, embedding_dim: Int) -> MlResult[MlEmbedding] {
+        return MlEmbedding.new_with(MlEmbeddingOptions.of(num_embeddings, embedding_dim))
+    }
+
+    static func new_with(options: MlEmbeddingOptions) -> MlResult[MlEmbedding] {
+        val p = MlEmbeddingOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(11, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlEmbedding] = MlResult.Err(MlSupport.error(code, "MlEmbedding.new", message))
+            return err
+        }
+        val ok: MlResult[MlEmbedding] = MlResult.Ok(MlEmbedding(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlEmbedding.forward")
+    }
+}
+
+// MlReLU: max(0, x) (upstream torch::nn::ReLU).
+object MlReLU impl MlLayer {
+    val core: MlModule
+
+    static func new() -> MlResult[MlReLU] {
+        val p = MlLayerPack.new()
+        val (h, code, message) = MlNative.layer_new(12, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlReLU] = MlResult.Err(MlSupport.error(code, "MlReLU.new", message))
+            return err
+        }
+        val ok: MlResult[MlReLU] = MlResult.Ok(MlReLU(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlReLU.forward")
+    }
+}
+
+// The options of MlLeakyReLU (upstream torch::nn::LeakyReLUOptions), with upstream's
+// defaults.
+object MlLeakyReLUOptions {
+    var negative_slope: Float
+
+    init(negative_slope: Float) {
+        self.negative_slope = negative_slope
+    }
+
+    static func defaults() -> MlLeakyReLUOptions {
+        return MlLeakyReLUOptions(0.01)
+    }
+
+    static func pack(o: MlLeakyReLUOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.float(o.negative_slope)
+        return p
+    }
+}
+
+// MlLeakyReLU: x, or negative_slope * x below 0 (upstream torch::nn::LeakyReLU).
+object MlLeakyReLU impl MlLayer {
+    val core: MlModule
+
+    static func new() -> MlResult[MlLeakyReLU] {
+        return MlLeakyReLU.new_with(MlLeakyReLUOptions.defaults())
+    }
+
+    static func new_with(options: MlLeakyReLUOptions) -> MlResult[MlLeakyReLU] {
+        val p = MlLeakyReLUOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(13, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlLeakyReLU] = MlResult.Err(MlSupport.error(code, "MlLeakyReLU.new", message))
+            return err
+        }
+        val ok: MlResult[MlLeakyReLU] = MlResult.Ok(MlLeakyReLU(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlLeakyReLU.forward")
+    }
+}
+
+// The options of MlGELU (upstream torch::nn::GELUOptions), with upstream's
+// defaults.
+object MlGELUOptions {
+    var approximate: MlGeluApproximate
+
+    init(approximate: MlGeluApproximate) {
+        self.approximate = approximate
+    }
+
+    static func defaults() -> MlGELUOptions {
+        return MlGELUOptions(MlGeluApproximate.None)
+    }
+
+    static func pack(o: MlGELUOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.bool(o.approximate == MlGeluApproximate.Tanh)
+        return p
+    }
+}
+
+// MlGELU: the Gaussian error linear unit (upstream torch::nn::GELU).
+object MlGELU impl MlLayer {
+    val core: MlModule
+
+    static func new() -> MlResult[MlGELU] {
+        return MlGELU.new_with(MlGELUOptions.defaults())
+    }
+
+    static func new_with(options: MlGELUOptions) -> MlResult[MlGELU] {
+        val p = MlGELUOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(14, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlGELU] = MlResult.Err(MlSupport.error(code, "MlGELU.new", message))
+            return err
+        }
+        val ok: MlResult[MlGELU] = MlResult.Ok(MlGELU(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlGELU.forward")
+    }
+}
+
+// MlTanh: tanh(x) (upstream torch::nn::Tanh).
+object MlTanh impl MlLayer {
+    val core: MlModule
+
+    static func new() -> MlResult[MlTanh] {
+        val p = MlLayerPack.new()
+        val (h, code, message) = MlNative.layer_new(15, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlTanh] = MlResult.Err(MlSupport.error(code, "MlTanh.new", message))
+            return err
+        }
+        val ok: MlResult[MlTanh] = MlResult.Ok(MlTanh(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlTanh.forward")
+    }
+}
+
+// MlSigmoid: 1 / (1 + exp(-x)) (upstream torch::nn::Sigmoid).
+object MlSigmoid impl MlLayer {
+    val core: MlModule
+
+    static func new() -> MlResult[MlSigmoid] {
+        val p = MlLayerPack.new()
+        val (h, code, message) = MlNative.layer_new(16, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlSigmoid] = MlResult.Err(MlSupport.error(code, "MlSigmoid.new", message))
+            return err
+        }
+        val ok: MlResult[MlSigmoid] = MlResult.Ok(MlSigmoid(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlSigmoid.forward")
+    }
+}
+
+// The options of MlSoftmax (upstream torch::nn::SoftmaxOptions), with upstream's
+// defaults.
+object MlSoftmaxOptions {
+    var dim: Int
+
+    init(dim: Int) {
+        self.dim = dim
+    }
+
+    static func of(dim: Int) -> MlSoftmaxOptions {
+        return MlSoftmaxOptions(dim)
+    }
+
+    static func pack(o: MlSoftmaxOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.dim)
+        return p
+    }
+}
+
+// MlSoftmax: softmax along dim (upstream torch::nn::Softmax).
+object MlSoftmax impl MlLayer {
+    val core: MlModule
+
+    static func new(dim: Int) -> MlResult[MlSoftmax] {
+        return MlSoftmax.new_with(MlSoftmaxOptions.of(dim))
+    }
+
+    static func new_with(options: MlSoftmaxOptions) -> MlResult[MlSoftmax] {
+        val p = MlSoftmaxOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(17, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlSoftmax] = MlResult.Err(MlSupport.error(code, "MlSoftmax.new", message))
+            return err
+        }
+        val ok: MlResult[MlSoftmax] = MlResult.Ok(MlSoftmax(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlSoftmax.forward")
+    }
+}
+
+// The options of MlLogSoftmax (upstream torch::nn::LogSoftmaxOptions), with upstream's
+// defaults.
+object MlLogSoftmaxOptions {
+    var dim: Int
+
+    init(dim: Int) {
+        self.dim = dim
+    }
+
+    static func of(dim: Int) -> MlLogSoftmaxOptions {
+        return MlLogSoftmaxOptions(dim)
+    }
+
+    static func pack(o: MlLogSoftmaxOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.dim)
+        return p
+    }
+}
+
+// MlLogSoftmax: log(softmax) along dim (upstream torch::nn::LogSoftmax).
+object MlLogSoftmax impl MlLayer {
+    val core: MlModule
+
+    static func new(dim: Int) -> MlResult[MlLogSoftmax] {
+        return MlLogSoftmax.new_with(MlLogSoftmaxOptions.of(dim))
+    }
+
+    static func new_with(options: MlLogSoftmaxOptions) -> MlResult[MlLogSoftmax] {
+        val p = MlLogSoftmaxOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(18, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlLogSoftmax] = MlResult.Err(MlSupport.error(code, "MlLogSoftmax.new", message))
+            return err
+        }
+        val ok: MlResult[MlLogSoftmax] = MlResult.Ok(MlLogSoftmax(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlLogSoftmax.forward")
+    }
+}
+
+// MlIdentity: its input (upstream torch::nn::Identity).
+object MlIdentity impl MlLayer {
+    val core: MlModule
+
+    static func new() -> MlResult[MlIdentity] {
+        val p = MlLayerPack.new()
+        val (h, code, message) = MlNative.layer_new(19, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlIdentity] = MlResult.Err(MlSupport.error(code, "MlIdentity.new", message))
+            return err
+        }
+        val ok: MlResult[MlIdentity] = MlResult.Ok(MlIdentity(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlIdentity.forward")
+    }
+}
+
+// The options of MlFlatten (upstream torch::nn::FlattenOptions), with upstream's
+// defaults.
+object MlFlattenOptions {
+    var start_dim: Int
+    var end_dim: Int
+
+    init(start_dim: Int, end_dim: Int) {
+        self.start_dim = start_dim
+        self.end_dim = end_dim
+    }
+
+    static func defaults() -> MlFlattenOptions {
+        return MlFlattenOptions(1, -1)
+    }
+
+    static func pack(o: MlFlattenOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.start_dim)
+        p.int(o.end_dim)
+        return p
+    }
+}
+
+// MlFlatten: dimensions start_dim to end_dim flattened into one (upstream torch::nn::Flatten).
+object MlFlatten impl MlLayer {
+    val core: MlModule
+
+    static func new() -> MlResult[MlFlatten] {
+        return MlFlatten.new_with(MlFlattenOptions.defaults())
+    }
+
+    static func new_with(options: MlFlattenOptions) -> MlResult[MlFlatten] {
+        val p = MlFlattenOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(20, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlFlatten] = MlResult.Err(MlSupport.error(code, "MlFlatten.new", message))
+            return err
+        }
+        val ok: MlResult[MlFlatten] = MlResult.Ok(MlFlatten(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlFlatten.forward")
+    }
+}
+
+// The options of MlMaxPool2d (upstream torch::nn::MaxPool2dOptions), with upstream's
+// defaults.
+object MlMaxPool2dOptions {
+    var kernel_size: [Int]
+    var stride: [Int]
+    var padding: [Int]
+    var dilation: [Int]
+    var ceil_mode: Bool
+
+    init(kernel_size: [Int], stride: [Int], padding: [Int], dilation: [Int], ceil_mode: Bool) {
+        self.kernel_size = kernel_size.copy()
+        self.stride = stride.copy()
+        self.padding = padding.copy()
+        self.dilation = dilation.copy()
+        self.ceil_mode = ceil_mode
+    }
+
+    static func of(kernel_size: [Int]) -> MlMaxPool2dOptions {
+        return MlMaxPool2dOptions(kernel_size, [], [0], [1], false)
+    }
+
+    static func pack(o: MlMaxPool2dOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int_list(o.kernel_size)
+        p.int_list(o.stride)
+        p.int_list(o.padding)
+        p.int_list(o.dilation)
+        p.bool(o.ceil_mode)
+        return p
+    }
+}
+
+// MlMaxPool2d: 2D max pooling; an empty stride is the kernel size (upstream torch::nn::MaxPool2d).
+object MlMaxPool2d impl MlLayer {
+    val core: MlModule
+
+    static func new(kernel_size: [Int]) -> MlResult[MlMaxPool2d] {
+        return MlMaxPool2d.new_with(MlMaxPool2dOptions.of(kernel_size))
+    }
+
+    static func new_with(options: MlMaxPool2dOptions) -> MlResult[MlMaxPool2d] {
+        val p = MlMaxPool2dOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(21, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlMaxPool2d] = MlResult.Err(MlSupport.error(code, "MlMaxPool2d.new", message))
+            return err
+        }
+        val ok: MlResult[MlMaxPool2d] = MlResult.Ok(MlMaxPool2d(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlMaxPool2d.forward")
+    }
+}
+
+// The options of MlAvgPool2d (upstream torch::nn::AvgPool2dOptions), with upstream's
+// defaults.
+object MlAvgPool2dOptions {
+    var kernel_size: [Int]
+    var stride: [Int]
+    var padding: [Int]
+    var ceil_mode: Bool
+    var count_include_pad: Bool
+
+    init(kernel_size: [Int], stride: [Int], padding: [Int], ceil_mode: Bool, count_include_pad: Bool) {
+        self.kernel_size = kernel_size.copy()
+        self.stride = stride.copy()
+        self.padding = padding.copy()
+        self.ceil_mode = ceil_mode
+        self.count_include_pad = count_include_pad
+    }
+
+    static func of(kernel_size: [Int]) -> MlAvgPool2dOptions {
+        return MlAvgPool2dOptions(kernel_size, [], [0], false, true)
+    }
+
+    static func pack(o: MlAvgPool2dOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int_list(o.kernel_size)
+        p.int_list(o.stride)
+        p.int_list(o.padding)
+        p.bool(o.ceil_mode)
+        p.bool(o.count_include_pad)
+        return p
+    }
+}
+
+// MlAvgPool2d: 2D average pooling; an empty stride is the kernel size (upstream torch::nn::AvgPool2d).
+object MlAvgPool2d impl MlLayer {
+    val core: MlModule
+
+    static func new(kernel_size: [Int]) -> MlResult[MlAvgPool2d] {
+        return MlAvgPool2d.new_with(MlAvgPool2dOptions.of(kernel_size))
+    }
+
+    static func new_with(options: MlAvgPool2dOptions) -> MlResult[MlAvgPool2d] {
+        val p = MlAvgPool2dOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(22, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlAvgPool2d] = MlResult.Err(MlSupport.error(code, "MlAvgPool2d.new", message))
+            return err
+        }
+        val ok: MlResult[MlAvgPool2d] = MlResult.Ok(MlAvgPool2d(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([x], self.core, "MlAvgPool2d.forward")
+    }
+}
+
+// The options of MlLSTM (upstream torch::nn::LSTMOptions), with upstream's
+// defaults.
+object MlLSTMOptions {
+    var input_size: Int
+    var hidden_size: Int
+    var num_layers: Int
+    var bias: Bool
+    var batch_first: Bool
+    var dropout: Float
+    var bidirectional: Bool
+
+    init(input_size: Int, hidden_size: Int, num_layers: Int, bias: Bool, batch_first: Bool, dropout: Float, bidirectional: Bool) {
+        self.input_size = input_size
+        self.hidden_size = hidden_size
+        self.num_layers = num_layers
+        self.bias = bias
+        self.batch_first = batch_first
+        self.dropout = dropout
+        self.bidirectional = bidirectional
+    }
+
+    static func of(input_size: Int, hidden_size: Int) -> MlLSTMOptions {
+        return MlLSTMOptions(input_size, hidden_size, 1, true, false, 0.0, false)
+    }
+
+    static func pack(o: MlLSTMOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.input_size)
+        p.int(o.hidden_size)
+        p.int(o.num_layers)
+        p.bool(o.bias)
+        p.bool(o.batch_first)
+        p.float(o.dropout)
+        p.bool(o.bidirectional)
+        return p
+    }
+}
+
+// MlLSTM: a multi-layer long short-term memory network (upstream torch::nn::LSTM).
+object MlLSTM {
+    val core: MlModule
+
+    static func new(input_size: Int, hidden_size: Int) -> MlResult[MlLSTM] {
+        return MlLSTM.new_with(MlLSTMOptions.of(input_size, hidden_size))
+    }
+
+    static func new_with(options: MlLSTMOptions) -> MlResult[MlLSTM] {
+        val p = MlLSTMOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(23, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlLSTM] = MlResult.Err(MlSupport.error(code, "MlLSTM.new", message))
+            return err
+        }
+        val ok: MlResult[MlLSTM] = MlResult.Ok(MlLSTM(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    // The output and the final hidden and cell states, from zero states.
+    readonly func forward(x: Tensor) -> MlResult[MlLSTMOutput] {
+        return MlNnSupport.lstm(self.core, [x], "MlLSTM.forward")
+    }
+
+    readonly func forward_from(x: Tensor, h0: Tensor, c0: Tensor) -> MlResult[MlLSTMOutput] {
+        return MlNnSupport.lstm(self.core, [x, h0, c0], "MlLSTM.forward_from")
+    }
+}
+
+// The options of MlGRU (upstream torch::nn::GRUOptions), with upstream's
+// defaults.
+object MlGRUOptions {
+    var input_size: Int
+    var hidden_size: Int
+    var num_layers: Int
+    var bias: Bool
+    var batch_first: Bool
+    var dropout: Float
+    var bidirectional: Bool
+
+    init(input_size: Int, hidden_size: Int, num_layers: Int, bias: Bool, batch_first: Bool, dropout: Float, bidirectional: Bool) {
+        self.input_size = input_size
+        self.hidden_size = hidden_size
+        self.num_layers = num_layers
+        self.bias = bias
+        self.batch_first = batch_first
+        self.dropout = dropout
+        self.bidirectional = bidirectional
+    }
+
+    static func of(input_size: Int, hidden_size: Int) -> MlGRUOptions {
+        return MlGRUOptions(input_size, hidden_size, 1, true, false, 0.0, false)
+    }
+
+    static func pack(o: MlGRUOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(o.input_size)
+        p.int(o.hidden_size)
+        p.int(o.num_layers)
+        p.bool(o.bias)
+        p.bool(o.batch_first)
+        p.float(o.dropout)
+        p.bool(o.bidirectional)
+        return p
+    }
+}
+
+// MlGRU: a multi-layer gated recurrent unit network (upstream torch::nn::GRU).
+object MlGRU {
+    val core: MlModule
+
+    static func new(input_size: Int, hidden_size: Int) -> MlResult[MlGRU] {
+        return MlGRU.new_with(MlGRUOptions.of(input_size, hidden_size))
+    }
+
+    static func new_with(options: MlGRUOptions) -> MlResult[MlGRU] {
+        val p = MlGRUOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(24, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlGRU] = MlResult.Err(MlSupport.error(code, "MlGRU.new", message))
+            return err
+        }
+        val ok: MlResult[MlGRU] = MlResult.Ok(MlGRU(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    // The output and the final hidden state, from a zero state.
+    readonly func forward(x: Tensor) -> MlResult[MlGRUOutput] {
+        return MlNnSupport.gru(self.core, [x], "MlGRU.forward")
+    }
+
+    readonly func forward_from(x: Tensor, h0: Tensor) -> MlResult[MlGRUOutput] {
+        return MlNnSupport.gru(self.core, [x, h0], "MlGRU.forward_from")
+    }
+}
+
+// The options of MlMSELoss (upstream torch::nn::MSELossOptions), with upstream's
+// defaults.
+object MlMSELossOptions {
+    var reduction: MlReduction
+
+    init(reduction: MlReduction) {
+        self.reduction = reduction
+    }
+
+    static func defaults() -> MlMSELossOptions {
+        return MlMSELossOptions(MlReduction.Mean)
+    }
+
+    static func pack(o: MlMSELossOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(MlNnSupport.reduction_code(o.reduction))
+        return p
+    }
+}
+
+// MlMSELoss: the mean squared error (upstream torch::nn::MSELoss).
+object MlMSELoss {
+    val core: MlModule
+
+    static func new() -> MlResult[MlMSELoss] {
+        return MlMSELoss.new_with(MlMSELossOptions.defaults())
+    }
+
+    static func new_with(options: MlMSELossOptions) -> MlResult[MlMSELoss] {
+        val p = MlMSELossOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(25, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlMSELoss] = MlResult.Err(MlSupport.error(code, "MlMSELoss.new", message))
+            return err
+        }
+        val ok: MlResult[MlMSELoss] = MlResult.Ok(MlMSELoss(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(input: Tensor, target: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([input, target], self.core, "MlMSELoss.forward")
+    }
+}
+
+// The options of MlL1Loss (upstream torch::nn::L1LossOptions), with upstream's
+// defaults.
+object MlL1LossOptions {
+    var reduction: MlReduction
+
+    init(reduction: MlReduction) {
+        self.reduction = reduction
+    }
+
+    static func defaults() -> MlL1LossOptions {
+        return MlL1LossOptions(MlReduction.Mean)
+    }
+
+    static func pack(o: MlL1LossOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(MlNnSupport.reduction_code(o.reduction))
+        return p
+    }
+}
+
+// MlL1Loss: the mean absolute error (upstream torch::nn::L1Loss).
+object MlL1Loss {
+    val core: MlModule
+
+    static func new() -> MlResult[MlL1Loss] {
+        return MlL1Loss.new_with(MlL1LossOptions.defaults())
+    }
+
+    static func new_with(options: MlL1LossOptions) -> MlResult[MlL1Loss] {
+        val p = MlL1LossOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(26, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlL1Loss] = MlResult.Err(MlSupport.error(code, "MlL1Loss.new", message))
+            return err
+        }
+        val ok: MlResult[MlL1Loss] = MlResult.Ok(MlL1Loss(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(input: Tensor, target: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([input, target], self.core, "MlL1Loss.forward")
+    }
+}
+
+// The options of MlCrossEntropyLoss (upstream torch::nn::CrossEntropyLossOptions), with upstream's
+// defaults.
+object MlCrossEntropyLossOptions {
+    var reduction: MlReduction
+    var ignore_index: Int
+    var label_smoothing: Float
+
+    init(reduction: MlReduction, ignore_index: Int, label_smoothing: Float) {
+        self.reduction = reduction
+        self.ignore_index = ignore_index
+        self.label_smoothing = label_smoothing
+    }
+
+    static func defaults() -> MlCrossEntropyLossOptions {
+        return MlCrossEntropyLossOptions(MlReduction.Mean, -100, 0.0)
+    }
+
+    static func pack(o: MlCrossEntropyLossOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(MlNnSupport.reduction_code(o.reduction))
+        p.int(o.ignore_index)
+        p.float(o.label_smoothing)
+        return p
+    }
+}
+
+// MlCrossEntropyLoss: cross entropy of logits against class indices or probabilities (upstream torch::nn::CrossEntropyLoss).
+object MlCrossEntropyLoss {
+    val core: MlModule
+
+    static func new() -> MlResult[MlCrossEntropyLoss] {
+        return MlCrossEntropyLoss.new_with(MlCrossEntropyLossOptions.defaults())
+    }
+
+    static func new_with(options: MlCrossEntropyLossOptions) -> MlResult[MlCrossEntropyLoss] {
+        val p = MlCrossEntropyLossOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(27, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlCrossEntropyLoss] = MlResult.Err(MlSupport.error(code, "MlCrossEntropyLoss.new", message))
+            return err
+        }
+        val ok: MlResult[MlCrossEntropyLoss] = MlResult.Ok(MlCrossEntropyLoss(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(input: Tensor, target: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([input, target], self.core, "MlCrossEntropyLoss.forward")
+    }
+}
+
+// The options of MlNLLLoss (upstream torch::nn::NLLLossOptions), with upstream's
+// defaults.
+object MlNLLLossOptions {
+    var reduction: MlReduction
+    var ignore_index: Int
+
+    init(reduction: MlReduction, ignore_index: Int) {
+        self.reduction = reduction
+        self.ignore_index = ignore_index
+    }
+
+    static func defaults() -> MlNLLLossOptions {
+        return MlNLLLossOptions(MlReduction.Mean, -100)
+    }
+
+    static func pack(o: MlNLLLossOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(MlNnSupport.reduction_code(o.reduction))
+        p.int(o.ignore_index)
+        return p
+    }
+}
+
+// MlNLLLoss: the negative log likelihood of log-probabilities (upstream torch::nn::NLLLoss).
+object MlNLLLoss {
+    val core: MlModule
+
+    static func new() -> MlResult[MlNLLLoss] {
+        return MlNLLLoss.new_with(MlNLLLossOptions.defaults())
+    }
+
+    static func new_with(options: MlNLLLossOptions) -> MlResult[MlNLLLoss] {
+        val p = MlNLLLossOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(28, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlNLLLoss] = MlResult.Err(MlSupport.error(code, "MlNLLLoss.new", message))
+            return err
+        }
+        val ok: MlResult[MlNLLLoss] = MlResult.Ok(MlNLLLoss(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(input: Tensor, target: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([input, target], self.core, "MlNLLLoss.forward")
+    }
+}
+
+// The options of MlBCEWithLogitsLoss (upstream torch::nn::BCEWithLogitsLossOptions), with upstream's
+// defaults.
+object MlBCEWithLogitsLossOptions {
+    var reduction: MlReduction
+
+    init(reduction: MlReduction) {
+        self.reduction = reduction
+    }
+
+    static func defaults() -> MlBCEWithLogitsLossOptions {
+        return MlBCEWithLogitsLossOptions(MlReduction.Mean)
+    }
+
+    static func pack(o: MlBCEWithLogitsLossOptions) -> MlLayerPack {
+        var p = MlLayerPack.new()
+        p.int(MlNnSupport.reduction_code(o.reduction))
+        return p
+    }
+}
+
+// MlBCEWithLogitsLoss: binary cross entropy of logits (upstream torch::nn::BCEWithLogitsLoss).
+object MlBCEWithLogitsLoss {
+    val core: MlModule
+
+    static func new() -> MlResult[MlBCEWithLogitsLoss] {
+        return MlBCEWithLogitsLoss.new_with(MlBCEWithLogitsLossOptions.defaults())
+    }
+
+    static func new_with(options: MlBCEWithLogitsLossOptions) -> MlResult[MlBCEWithLogitsLoss] {
+        val p = MlBCEWithLogitsLossOptions.pack(options)
+        val (h, code, message) = MlNative.layer_new(29, p.ints, p.floats)
+        if code != 0 {
+            val err: MlResult[MlBCEWithLogitsLoss] = MlResult.Err(MlSupport.error(code, "MlBCEWithLogitsLoss.new", message))
+            return err
+        }
+        val ok: MlResult[MlBCEWithLogitsLoss] = MlResult.Ok(MlBCEWithLogitsLoss(MlModule(shared MlModuleOwner(h))))
+        return ok
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(input: Tensor, target: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.forward_one([input, target], self.core, "MlBCEWithLogitsLoss.forward")
+    }
+}
+
+// The nonlinearity an initialization's gain is for (upstream
+// torch::nn::init::NonlinearityType).
+enum MlNonlinearity {
+    Linear,
+    Conv1d,
+    Conv2d,
+    Conv3d,
+    ConvTranspose1d,
+    ConvTranspose2d,
+    ConvTranspose3d,
+    Sigmoid,
+    Tanh,
+    ReLU,
+    LeakyReLU,
+}
+
+// Which fan Kaiming initialization keeps the variance of (upstream kFanIn,
+// kFanOut).
+enum MlFanMode {
+    FanIn,
+    FanOut,
+}
+
+// Parameter initialization (upstream torch::nn::init): each fills t in
+// place, without recording it for autograd, and returns it.
+object MlInit {
+    // The recommended gain for nonlinearity; param is LeakyReLU's negative
+    // slope (upstream's default 0.01), ignored otherwise.
+    static func calculate_gain(nonlinearity: MlNonlinearity, param: Float) -> MlResult[Float] {
+        val (v, code, message) = MlNative.init_calculate_gain(MlNnSupport.nonlinearity_code(nonlinearity), param)
+        return MlSupport.float_result(v, code, message, "MlInit.calculate_gain")
+    }
+
+    static func constant(t: Tensor, value: Float) -> MlResult[Tensor] {
+        return MlNnSupport.init(0, t, value, 0.0, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.constant")
+    }
+
+    static func dirac(t: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.init(1, t, 0.0, 0.0, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.dirac")
+    }
+
+    static func eye(t: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.init(2, t, 0.0, 0.0, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.eye")
+    }
+
+    static func normal(t: Tensor, mean: Float, std: Float) -> MlResult[Tensor] {
+        return MlNnSupport.init(3, t, mean, std, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.normal")
+    }
+
+    static func ones(t: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.init(4, t, 0.0, 0.0, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.ones")
+    }
+
+    static func orthogonal(t: Tensor, gain: Float) -> MlResult[Tensor] {
+        return MlNnSupport.init(5, t, gain, 0.0, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.orthogonal")
+    }
+
+    static func sparse(t: Tensor, sparsity: Float, std: Float) -> MlResult[Tensor] {
+        return MlNnSupport.init(6, t, sparsity, std, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.sparse")
+    }
+
+    static func uniform(t: Tensor, low: Float, high: Float) -> MlResult[Tensor] {
+        return MlNnSupport.init(7, t, low, high, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.uniform")
+    }
+
+    // a is LeakyReLU's negative slope (0 for ReLU).
+    static func kaiming_normal(t: Tensor, a: Float, mode: MlFanMode, nonlinearity: MlNonlinearity) -> MlResult[Tensor] {
+        return MlNnSupport.init(8, t, a, 0.0, mode, nonlinearity, "MlInit.kaiming_normal")
+    }
+
+    static func kaiming_uniform(t: Tensor, a: Float, mode: MlFanMode, nonlinearity: MlNonlinearity) -> MlResult[Tensor] {
+        return MlNnSupport.init(9, t, a, 0.0, mode, nonlinearity, "MlInit.kaiming_uniform")
+    }
+
+    static func xavier_normal(t: Tensor, gain: Float) -> MlResult[Tensor] {
+        return MlNnSupport.init(10, t, gain, 0.0, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.xavier_normal")
+    }
+
+    static func xavier_uniform(t: Tensor, gain: Float) -> MlResult[Tensor] {
+        return MlNnSupport.init(11, t, gain, 0.0, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.xavier_uniform")
+    }
+
+    static func zeros(t: Tensor) -> MlResult[Tensor] {
+        return MlNnSupport.init(12, t, 0.0, 0.0, MlFanMode.FanIn, MlNonlinearity.Linear, "MlInit.zeros")
+    }
+}
+
+patch object Ml {
+    // Scale the gradients of params so their norm_type norm (2.0 for the
+    // Euclidean norm) is at most max_norm; the result is the norm before
+    // (upstream torch::nn::utils::clip_grad_norm_).
+    static func clip_grad_norm(params: [Tensor], max_norm: Float, norm_type: Float) -> MlResult[Float] {
+        return Ml.clip_grad_norm_with(params, max_norm, norm_type, false)
+    }
+
+    // As clip_grad_norm, failing when the norm is not finite if
+    // error_if_nonfinite.
+    static func clip_grad_norm_with(params: [Tensor], max_norm: Float, norm_type: Float, error_if_nonfinite: Bool) -> MlResult[Float] {
+        val (v, code, message) = MlNative.clip_grad_norm(MlSupport.handles(params), max_norm, norm_type, error_if_nonfinite)
+        return MlSupport.float_result(v, code, message, "Ml.clip_grad_norm")
+    }
+
+    // Clamp every gradient of params to [-clip_value, clip_value].
+    static func clip_grad_value(params: [Tensor], clip_value: Float) -> MlError? {
+        val (code, message) = MlNative.clip_grad_value(MlSupport.handles(params), clip_value)
+        return MlSupport.status(code, message, "Ml.clip_grad_value")
+    }
+
+    // The parameters flattened into one vector.
+    static func parameters_to_vector(params: [Tensor]) -> MlResult[Tensor] {
+        val (h, code, message) = MlNative.parameters_to_vector(MlSupport.handles(params))
+        return MlSupport.tensor(h, code, message, "Ml.parameters_to_vector")
+    }
+
+    // Copy the slices of vec into params, the reverse of
+    // parameters_to_vector.
+    static func vector_to_parameters(vec: Tensor, params: [Tensor]) -> MlError? {
+        val (code, message) = MlNative.vector_to_parameters(vec.owner.raw, MlSupport.handles(params))
+        return MlSupport.status(code, message, "Ml.vector_to_parameters")
+    }
+}
+
+// Not part of the API.
+//iron:caps none
+object MlNnSupport {
+    static func lines(joined: String) -> [String] {
+        var out: [String] = []
+        for k in joined.split("\n") {
+            if k.len() > 0 {
+                out.push(k)
+            }
+        }
+        return out.take()
+    }
+
+    static func module_of(h: Int) -> MlModule {
+        return MlModule(shared MlModuleOwner(h))
+    }
+
+    static func tensors(named: [MlNamedTensor]) -> [Tensor] {
+        var out: [Tensor] = []
+        for p in named {
+            out.push(p.tensor)
+        }
+        return out.take()
+    }
+
+    static func forward(inputs: [Tensor], m: MlModule, op: String) -> MlResult[[Tensor]] {
+        val (hs, code, message) = MlNative.layer_forward(m.owner.raw, MlSupport.handles(inputs))
+        return MlSupport.tensor_list(hs, code, message, op)
+    }
+
+    static func forward_one(inputs: [Tensor], m: MlModule, op: String) -> MlResult[Tensor] {
+        match MlNnSupport.forward(inputs, m, op) {
+            MlResult.Ok(ts) -> {
+                val ok: MlResult[Tensor] = MlResult.Ok(ts[0])
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[Tensor] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    static func lstm(m: MlModule, inputs: [Tensor], op: String) -> MlResult[MlLSTMOutput] {
+        match MlNnSupport.forward(inputs, m, op) {
+            MlResult.Ok(ts) -> {
+                val ok: MlResult[MlLSTMOutput] = MlResult.Ok(MlLSTMOutput(ts[0], ts[1], ts[2]))
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[MlLSTMOutput] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    static func gru(m: MlModule, inputs: [Tensor], op: String) -> MlResult[MlGRUOutput] {
+        match MlNnSupport.forward(inputs, m, op) {
+            MlResult.Ok(ts) -> {
+                val ok: MlResult[MlGRUOutput] = MlResult.Ok(MlGRUOutput(ts[0], ts[1]))
+                return ok
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[MlGRUOutput] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+
+    static func init(kind: Int, t: Tensor, a: Float, b: Float, mode: MlFanMode, nonlinearity: MlNonlinearity, op: String) -> MlResult[Tensor] {
+        var m = 0
+        if mode == MlFanMode.FanOut {
+            m = 1
+        }
+        val (h, code, message) = MlNative.init_apply(kind, t.owner.raw, a, b, m, MlNnSupport.nonlinearity_code(nonlinearity))
+        return MlSupport.tensor(h, code, message, op)
+    }
+
+    // IRON_ML_NONLINEARITY_* of iron_ml_abi.h.
+    static func nonlinearity_code(n: MlNonlinearity) -> Int {
+        match n {
+            MlNonlinearity.Linear -> return 0
+            MlNonlinearity.Conv1d -> return 1
+            MlNonlinearity.Conv2d -> return 2
+            MlNonlinearity.Conv3d -> return 3
+            MlNonlinearity.ConvTranspose1d -> return 4
+            MlNonlinearity.ConvTranspose2d -> return 5
+            MlNonlinearity.ConvTranspose3d -> return 6
+            MlNonlinearity.Sigmoid -> return 7
+            MlNonlinearity.Tanh -> return 8
+            MlNonlinearity.ReLU -> return 9
+            MlNonlinearity.LeakyReLU -> return 10
+        }
+    }
+
+    static func reduction_code(r: MlReduction) -> Int {
+        match r {
+            MlReduction.None -> return 0
+            MlReduction.Mean -> return 1
+            MlReduction.Sum -> return 2
+        }
+    }
+
+    static func padding_mode_code(m: MlPaddingMode) -> Int {
+        match m {
+            MlPaddingMode.Zeros -> return 0
+            MlPaddingMode.Reflect -> return 1
+            MlPaddingMode.Replicate -> return 2
+            MlPaddingMode.Circular -> return 3
+        }
+    }
+}
+
+patch object MlNative {
+    static func module_new(name: String) -> (Int, Int, String) {}
+    static func module_release(m: Int) {}
+    static func module_name(m: Int) -> String {}
+    static func module_describe(m: Int) -> String {}
+    static func module_register_parameter(m: Int, name: String, t: Int, requires_grad: Bool) -> (Int, Int, String) {}
+    static func module_register_buffer(m: Int, name: String, t: Int) -> (Int, Int, String) {}
+    static func module_register_module(m: Int, name: String, child: Int) -> (Int, String) {}
+    static func module_named_tensors(m: Int, buffers: Bool, recurse: Bool) -> ([Int], String, Int, String) {}
+    static func module_named_children(m: Int, recurse: Bool) -> ([Int], String, Int, String) {}
+    static func module_train(m: Int, on: Bool) -> (Int, String) {}
+    static func module_is_training(m: Int) -> Bool {}
+    static func module_to(m: Int, has_device: Bool, device_type: Int, device_index: Int, has_dtype: Bool, dtype: Int) -> (Int, String) {}
+    static func module_zero_grad(m: Int, set_to_none: Bool) -> (Int, String) {}
+    static func module_save(m: Int, a: Int) -> (Int, String) {}
+    static func module_load(m: Int, a: Int) -> (Int, String) {}
+    static func layer_new(kind: Int, ints: [Int], floats: [Float]) -> (Int, Int, String) {}
+    static func layer_forward(m: Int, inputs: [Int]) -> ([Int], Int, String) {}
+    static func init_calculate_gain(nonlinearity: Int, param: Float) -> (Float, Int, String) {}
+    static func init_apply(kind: Int, t: Int, a: Float, b: Float, mode: Int, nonlinearity: Int) -> (Int, Int, String) {}
+    static func clip_grad_norm(params: [Int], max_norm: Float, norm_type: Float, error_if_nonfinite: Bool) -> (Float, Int, String) {}
+    static func clip_grad_value(params: [Int], clip_value: Float) -> (Int, String) {}
+    static func parameters_to_vector(params: [Int]) -> (Int, Int, String) {}
+    static func vector_to_parameters(vec: Int, params: [Int]) -> (Int, String) {}
+}

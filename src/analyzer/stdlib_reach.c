@@ -82,6 +82,9 @@ typedef struct {
     NameSet  *method_names;  /* method call and field names seen */
     NameSet  *type_names;    /* types reached */
     NameSet  *iface_names;   /* names of interface methods */
+    NameList *iface_of;      /* interface method name -> interface decls */
+    NameList *implementors;  /* interface name -> its standard library implementors */
+    NameSet  *dispatched;    /* implementors of a reached interface */
     NameSet  *all_funcs;     /* names of every free function */
     NameList *funcs;         /* candidate free functions by name */
     NameList *methods;       /* candidate methods by name */
@@ -89,10 +92,20 @@ typedef struct {
     NameList *types;         /* standard library object and enum declarations */
     int      *queue;         /* stb_ds: decls to walk */
     bool     *kept;
+    bool     *dispatch_only; /* kept only as an implementor's interface method */
+    const char *dispatch_type;  /* walking a method kept only for dispatch: its type */
 } Reach;
 
 static void keep(Reach *r, int i) {
-    if (r->kept[i]) return;
+    if (r->kept[i]) {
+        /* Kept for a call through an interface, and now reached directly:
+         * walk it again, this time reaching its type. */
+        if (r->dispatch_only[i]) {
+            r->dispatch_only[i] = false;
+            arrput(r->queue, i);
+        }
+        return;
+    }
     r->kept[i] = true;
     arrput(r->queue, i);
 }
@@ -105,9 +118,18 @@ static bool is_hook(const char *m) {
     return false;
 }
 
+static void reach_interface(Reach *r, const char *name);
+static bool is_stdlib(const Iron_Node *d);
+
 static void reach_type(Reach *r, const char *name) {
     if (!name || !*name || shgeti(r->type_names, name) >= 0) return;
+    /* A method kept for a call through an interface does not reach the
+     * rest of its own type (its constructors, its `self`): if it calls
+     * another method of its type, that one is elided, the borrow checker's
+     * call graph sees it reached, and the analysis runs again whole. */
+    if (r->dispatch_type && strcmp(r->dispatch_type, name) == 0) return;
     shput(r->type_names, (char *)name, 1);
+    reach_interface(r, name);
     ptrdiff_t t = shgeti(r->types, name);
     if (t >= 0)
         for (ptrdiff_t k = 0; k < arrlen(r->types[t].value); k++) keep(r, r->types[t].value[k]);
@@ -123,6 +145,38 @@ static void reach_type(Reach *r, const char *name) {
     }
 }
 
+/* A call through a value of interface I runs the method of every
+ * implementor: a reached interface reaches, in each of its standard library
+ * implementors, the methods of its own that the program calls. The
+ * implementors' other methods (constructors, option packs) stay unreached:
+ * no value of an implementor the program does not name can exist. */
+static void reach_dispatch(Reach *r, const char *type, const char *method) {
+    ptrdiff_t m = shgeti(r->type_methods, type);
+    if (m < 0) return;
+    for (ptrdiff_t k = 0; k < arrlen(r->type_methods[m].value); k++) {
+        int i = r->type_methods[m].value[k];
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)r->program->decls[i];
+        if (!md->method_name || shgeti(r->iface_names, md->method_name) < 0) continue;
+        if (r->kept[i]) continue;
+        if (method ? strcmp(md->method_name, method) == 0
+                   : shgeti(r->method_names, md->method_name) >= 0) {
+            keep(r, i);
+            r->dispatch_only[i] = true;
+        }
+    }
+}
+
+static void reach_interface(Reach *r, const char *name) {
+    ptrdiff_t t = shgeti(r->implementors, name);
+    if (t < 0) return;
+    for (ptrdiff_t k = 0; k < arrlen(r->implementors[t].value); k++) {
+        const Iron_ObjectDecl *o = (const Iron_ObjectDecl *)r->program->decls[r->implementors[t].value[k]];
+        if (shgeti(r->dispatched, o->name) >= 0) continue;
+        shput(r->dispatched, (char *)o->name, 1);
+        reach_dispatch(r, o->name, NULL);
+    }
+}
+
 static void reach_method(Reach *r, const char *name) {
     if (!name || !*name || shgeti(r->method_names, name) >= 0) return;
     shput(r->method_names, (char *)name, 1);
@@ -135,6 +189,32 @@ static void reach_method(Reach *r, const char *name) {
          * whatever the program names. */
         if (!tn || shgeti(r->type_names, tn) >= 0 || shgeti(r->types, tn) < 0) keep(r, i);
     }
+    if (shgeti(r->iface_names, name) >= 0)
+        for (ptrdiff_t k = 0; k < shlen(r->dispatched); k++) reach_dispatch(r, r->dispatched[k].key, name);
+}
+
+/* Whether every interface declaring method `name` is one `type` declares
+ * it implements. Otherwise the method may satisfy an interface by its
+ * shape alone (a constraint), and a call through that interface is not
+ * followed here: the method stays a root. */
+static bool implements_all(Reach *r, const char *type, const char *name) {
+    ptrdiff_t f = shgeti(r->iface_of, name);
+    ptrdiff_t t = shgeti(r->types, type);
+    if (f < 0 || t < 0) return false;
+    const Iron_ObjectDecl *o = NULL;
+    for (ptrdiff_t k = 0; k < arrlen(r->types[t].value) && !o; k++) {
+        const Iron_Node *d = r->program->decls[r->types[t].value[k]];
+        if (d->kind == IRON_NODE_OBJECT_DECL) o = (const Iron_ObjectDecl *)d;
+    }
+    if (!o) return false;
+    for (ptrdiff_t k = 0; k < arrlen(r->iface_of[f].value); k++) {
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)r->program->decls[r->iface_of[f].value[k]];
+        bool found = false;
+        for (int j = 0; j < o->implements_count && !found; j++)
+            found = o->implements_names[j] && id->name && strcmp(o->implements_names[j], id->name) == 0;
+        if (!found) return false;
+    }
+    return true;
 }
 
 static void reach_ident(Reach *r, const char *name) {
@@ -187,6 +267,10 @@ static bool collect_visit(Iron_Visitor *v, Iron_Node *n) {
         reach_annotation(r, n, 0);
     } else if (k == IRON_NODE_OBJECT_DECL) {
         Iron_ObjectDecl *o = (Iron_ObjectDecl *)n;
+        /* A standard library patch (an interface's default bodies copied
+         * into an implementor among them) adds methods, each a candidate
+         * of its own: it does not use the type it patches. */
+        if (o->is_patch && is_stdlib(n)) return true;
         reach_type(r, o->name);
         reach_type(r, o->extends_name);
         for (int i = 0; i < o->implements_count; i++) reach_type(r, o->implements_names[i]);
@@ -194,6 +278,19 @@ static bool collect_visit(Iron_Visitor *v, Iron_Node *n) {
         reach_type(r, ((Iron_MethodDecl *)n)->type_name);
     } else if (k == IRON_NODE_ENUM_DECL) {
         reach_type(r, ((Iron_EnumDecl *)n)->name);
+    } else if (k == IRON_NODE_INTERFACE_DECL && is_stdlib(n)) {
+        /* A standard library interface's default bodies are templates: the
+         * copies in its implementors are candidates of their own, walked
+         * when kept. Its signatures name what it uses. */
+        Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)n;
+        for (int i = 0; i < id->method_count; i++) {
+            Iron_Node *sn = id->method_sigs[i];
+            if (!sn || sn->kind != IRON_NODE_FUNC_DECL) continue;
+            Iron_FuncDecl *f = (Iron_FuncDecl *)sn;
+            for (int j = 0; j < f->param_count; j++) iron_ast_walk(f->params[j], v);
+            if (f->return_type) iron_ast_walk(f->return_type, v);
+        }
+        return false;
     }
     return true;
 }
@@ -275,13 +372,21 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
     sh_new_arena(r.method_names);
     sh_new_arena(r.type_names);
     sh_new_arena(r.iface_names);
+    sh_new_arena(r.iface_of);
+    sh_new_arena(r.implementors);
+    sh_new_arena(r.dispatched);
     sh_new_arena(r.all_funcs);
     sh_new_arena(r.funcs);
     sh_new_arena(r.methods);
     sh_new_arena(r.type_methods);
     sh_new_arena(r.types);
     r.kept = (bool *)calloc((size_t)n, sizeof(bool));
-    if (!r.kept) return 0;
+    r.dispatch_only = (bool *)calloc((size_t)n, sizeof(bool));
+    if (!r.kept || !r.dispatch_only) {
+        free(r.kept);
+        free(r.dispatch_only);
+        return 0;
+    }
 
     for (int i = 0; i < n; i++) {
         Iron_Node *d = program->decls[i];
@@ -290,14 +395,19 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
             Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)d;
             for (int k = 0; k < id->method_count; k++) {
                 Iron_Node *s = id->method_sigs[k];
-                if (s && s->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)s)->name)
+                if (s && s->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)s)->name) {
                     shput(r.iface_names, (char *)((Iron_FuncDecl *)s)->name, 1);
+                    list_add(&r.iface_of, ((Iron_FuncDecl *)s)->name, i);
+                }
             }
         } else if (d->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)d)->name) {
             shput(r.all_funcs, (char *)((Iron_FuncDecl *)d)->name, 1);
         } else if (is_stdlib(d) && d->kind == IRON_NODE_OBJECT_DECL &&
                    !((Iron_ObjectDecl *)d)->is_patch && ((Iron_ObjectDecl *)d)->name) {
             list_add(&r.types, ((Iron_ObjectDecl *)d)->name, i);
+            Iron_ObjectDecl *o = (Iron_ObjectDecl *)d;
+            for (int k = 0; k < o->implements_count; k++)
+                if (o->implements_names[k]) list_add(&r.implementors, o->implements_names[k], i);
         } else if (is_stdlib(d) && d->kind == IRON_NODE_ENUM_DECL && ((Iron_EnumDecl *)d)->name) {
             list_add(&r.types, ((Iron_EnumDecl *)d)->name, i);
         }
@@ -323,7 +433,10 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
         if (candidate && !all) candidate = !takes_values(&r, *slot);
         if (candidate && !all && d->kind == IRON_NODE_METHOD_DECL)
             candidate = !((Iron_MethodDecl *)d)->method_name ||
-                        shgeti(r.iface_names, ((Iron_MethodDecl *)d)->method_name) < 0;
+                        shgeti(r.iface_names, ((Iron_MethodDecl *)d)->method_name) < 0 ||
+                        (((Iron_MethodDecl *)d)->type_name &&
+                         implements_all(&r, ((Iron_MethodDecl *)d)->type_name,
+                                        ((Iron_MethodDecl *)d)->method_name));
         if (!candidate && !all) { keep(&r, i); continue; }
         if (d->kind == IRON_NODE_FUNC_DECL) {
             const char *name = ((Iron_FuncDecl *)d)->name;
@@ -345,7 +458,10 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
     if (!all) {
         while (arrlen(r.queue) > 0) {
             int i = arrpop(r.queue);
+            r.dispatch_type = r.dispatch_only[i]
+                                  ? ((Iron_MethodDecl *)program->decls[i])->type_name : NULL;
             iron_ast_walk(program->decls[i], &v);
+            r.dispatch_type = NULL;
         }
     }
 
@@ -377,6 +493,9 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
     shfree(r.method_names);
     shfree(r.type_names);
     shfree(r.iface_names);
+    list_free(&r.iface_of);
+    list_free(&r.implementors);
+    shfree(r.dispatched);
     shfree(r.all_funcs);
     list_free(&r.funcs);
     list_free(&r.methods);
@@ -384,5 +503,6 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
     list_free(&r.types);
     arrfree(r.queue);
     free(r.kept);
+    free(r.dispatch_only);
     return elided;
 }

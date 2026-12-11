@@ -1,0 +1,10 @@
+// A program using one layer, for check_budget.sh: what `ironc check` costs
+// any program that uses a layer (every implementor of MlLayer is kept).
+import ml
+
+func main() {
+    match MlLinear.new(4, 2) {
+        MlResult.Ok(l) -> println("{l.is_training()}")
+        MlResult.Err(e) -> println(e.to_string())
+    }
+}

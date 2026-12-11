@@ -19,7 +19,8 @@ typedef struct {
  * `patch object` block (or a top-level enum or interface). Its text is ops[start, end): from the end of the
  * declaration before it (its leading comments included) to its closing
  * brace. Its own text, whose names it keeps when it is kept, is
- * ops[from, to). */
+ * ops[from, to). An object's `impl` list is ops[impl_from, impl_to)
+ * (empty when it implements nothing). */
 typedef struct {
     size_t      start, end;
     const char *owner;      /* the patched type; NULL for an object */
@@ -27,6 +28,7 @@ typedef struct {
     uint32_t    line;
     size_t      from, to;
     bool        kept;
+    size_t      impl_from, impl_to;
 } Item;
 
 static _Thread_local Iron_PrunedDecl *g_pruned;   /* stb_ds */
@@ -247,6 +249,23 @@ static void add_names(NameSet **set, const char *s, size_t from, size_t to) {
     }
 }
 
+/* Whether s[from, to) names something in the set. */
+static bool names_any(NameSet *set, const char *s, size_t from, size_t to) {
+    char buf[256];
+    size_t i = from;
+    while (i < to) {
+        if (!IDENT_START(s[i])) { i++; continue; }
+        size_t b = i;
+        while (i < to && IDENT_CHAR(s[i])) i++;
+        if (i - b < sizeof(buf)) {
+            memcpy(buf, s + b, i - b);
+            buf[i - b] = '\0';
+            if (shgeti(set, buf) >= 0) return true;
+        }
+    }
+    return false;
+}
+
 static const char *intern(Iron_Arena *arena, const char *s, size_t len) {
     return iron_arena_strdup(arena, s, len);
 }
@@ -279,8 +298,19 @@ static bool split_items(const char *ops, size_t len, Item **items, Iron_Arena *a
             size_t nl = ident_len(&c);
             if (!nl) return false;
             const char *name = intern(arena, ops + c.i, nl);
-            if (!to_open_brace(&c, NULL, NULL) || !past_block(&c)) return false;
-            Item it = { prev_end, c.i, NULL, name, line, at, c.i, false };
+            size_t head = c.i + nl;
+            if (!to_open_brace(&c, NULL, NULL)) return false;
+            size_t brace = c.i, impl_from = 0, impl_to = 0;
+            for (size_t k = head; kw == 6 && k + 4 <= brace; k++) {
+                if (memcmp(ops + k, "impl", 4) == 0 && !IDENT_CHAR(ops[k - 1]) &&
+                    (k + 4 == brace || !IDENT_CHAR(ops[k + 4]))) {
+                    impl_from = k + 4;
+                    impl_to = brace;
+                    break;
+                }
+            }
+            if (!past_block(&c)) return false;
+            Item it = { prev_end, c.i, NULL, name, line, at, c.i, false, impl_from, impl_to };
             arrput(*items, it);
             prev_end = c.i;
             continue;
@@ -296,7 +326,7 @@ static bool split_items(const char *ops, size_t len, Item **items, Iron_Arena *a
         const char *owner = intern(arena, ops + c.i, ol);
         if (!to_open_brace(&c, NULL, NULL)) return false;
         c.i++;   /* the header, through its `{`, stays */
-        Item head = { prev_end, c.i, NULL, NULL, line, at, c.i, true };
+        Item head = { prev_end, c.i, NULL, NULL, line, at, c.i, true, 0, 0 };
         arrput(*items, head);
         prev_end = c.i;
         for (;;) {
@@ -309,14 +339,14 @@ static bool split_items(const char *ops, size_t len, Item **items, Iron_Arena *a
             size_t flen = 0;
             if (!to_open_brace(&c, &fname, &flen) || !past_block(&c)) return false;
             const char *name = fname ? intern(arena, fname, flen) : NULL;
-            Item m = { prev_end, c.i, owner, name, mline, mat, c.i, name == NULL };
+            Item m = { prev_end, c.i, owner, name, mline, mat, c.i, name == NULL, 0, 0 };
             arrput(*items, m);
             prev_end = c.i;
         }
         uint32_t tline = c.line;
         size_t tat = c.i;
         c.i++;
-        Item tail = { prev_end, c.i, NULL, NULL, tline, tat, c.i, true };
+        Item tail = { prev_end, c.i, NULL, NULL, tline, tat, c.i, true, 0, 0 };
         arrput(*items, tail);
         prev_end = c.i;
     }
@@ -370,7 +400,9 @@ bool iron_ml_prune_files(const char *const *texts, const size_t *lens,
     }
 
     /* Keep what the roots name, then what the kept declarations of any
-     * file name. */
+     * file name. An object implementing a kept interface is kept: the C of
+     * a list of the interface takes in every implementor, so leaving one
+     * out would change the program's C (test_ml_prune_parity). */
     bool changed = true;
     while (files && changed) {
         changed = false;
@@ -378,7 +410,11 @@ bool iron_ml_prune_files(const char *const *texts, const size_t *lens,
             PruneFile *pf = &files[f];
             for (ptrdiff_t k = 0; !pf->whole && k < arrlen(pf->items); k++) {
                 Item *it = &pf->items[k];
-                if (it->kept || shgeti(names, it->name) < 0) continue;
+                if (it->kept) continue;
+                if (shgeti(names, it->name) < 0 &&
+                    !(it->impl_to > it->impl_from &&
+                      names_any(names, pf->text, it->impl_from, it->impl_to)))
+                    continue;
                 it->kept = true;
                 changed = true;
                 add_names(&names, pf->text, it->from, it->to);
@@ -436,6 +472,7 @@ const char *const IRON_ML_PRUNED_FILES[IRON_ML_PRUNED_FILE_COUNT] = {
     "stdlib/ml_ops.iron",
     "stdlib/ml_serialize.iron",
     "stdlib/ml_autograd.iron",
+    "stdlib/ml_nn.iron",
 };
 
 int iron_ml_pruned_file_rank(const char *path) {

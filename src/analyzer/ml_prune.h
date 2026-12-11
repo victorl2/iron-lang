@@ -59,7 +59,7 @@ char *iron_ml_ops_prune(const char *ops, size_t len, const char *ops_path,
  * ml.iron follows them): the generated operators and the hand-written
  * frontend (#1100). They are pruned together, so a declaration of one that
  * a kept declaration of another names is kept. */
-#define IRON_ML_PRUNED_FILE_COUNT 3
+#define IRON_ML_PRUNED_FILE_COUNT 4
 extern const char *const IRON_ML_PRUNED_FILES[IRON_ML_PRUNED_FILE_COUNT];
 
 /* As iron_ml_ops_prune for nfiles files at once: outs[f] (out_lens[f]

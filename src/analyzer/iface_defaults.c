@@ -21,18 +21,32 @@ static Iron_InterfaceDecl *find_interface(Iron_Program *program, int limit,
     return NULL;
 }
 
-static bool has_method(Iron_Program *program, const char *type_name,
-                       const char *method_name) {
-    for (int m = 0; m < program->decl_count; m++) {
+/* "Type.method" for every method declaration: whether an implementor
+ * defines a method itself (a scan of every declaration per implementor and
+ * method cost as much as the rest of a check for a module with dozens of
+ * implementors). */
+typedef struct { char *key; int value; } MethodSet;
+
+static void method_key(char *buf, size_t n, const char *type_name, const char *method_name) {
+    snprintf(buf, n, "%s.%s", type_name, method_name);
+}
+
+static void methods_add_from(MethodSet **set, Iron_Program *program, int from) {
+    char key[512];
+    for (int m = from; m < program->decl_count; m++) {
         Iron_Node *d = program->decls[m];
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *md = (Iron_MethodDecl *)d;
-        if (md->type_name && md->method_name &&
-            strcmp(md->type_name, type_name) == 0 &&
-            strcmp(md->method_name, method_name) == 0)
-            return true;
+        if (!md->type_name || !md->method_name) continue;
+        method_key(key, sizeof(key), md->type_name, md->method_name);
+        if (shgeti(*set, key) < 0) shput(*set, key, 1);
     }
-    return false;
+}
+
+static bool has_method(MethodSet *set, const char *type_name, const char *method_name) {
+    char key[512];
+    method_key(key, sizeof(key), type_name, method_name);
+    return shgeti(set, key) >= 0;
 }
 
 /* Parse `patch object <type> { <method source> }` and append every decl the
@@ -109,6 +123,9 @@ void iron_iface_synthesize_defaults(Iron_Program *program, Iron_Arena *arena,
     /* Snapshot: only user-written declarations are candidates; the decls we
      * append are never implementors or interfaces themselves. */
     int limit = program->decl_count;
+    MethodSet *methods = NULL;
+    sh_new_strdup(methods);
+    methods_add_from(&methods, program, 0);
     for (int i = 0; i < limit; i++) {
         Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
@@ -124,9 +141,12 @@ void iron_iface_synthesize_defaults(Iron_Program *program, Iron_Arena *arena,
                 if (!sig_node || sig_node->kind != IRON_NODE_FUNC_DECL) continue;
                 Iron_FuncDecl *sig = (Iron_FuncDecl *)sig_node;
                 if (!sig->body || !sig->name) continue;
-                if (has_method(program, od->name, sig->name)) continue;
+                if (has_method(methods, od->name, sig->name)) continue;
+                int before = program->decl_count;
                 synthesize_one(program, arena, diags, od->name, iface_name, sig);
+                methods_add_from(&methods, program, before);
             }
         }
     }
+    shfree(methods);
 }
