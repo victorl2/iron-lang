@@ -1,0 +1,101 @@
+// #1273 (shape fuzzer seeds 191, 7240, 7274, 7597, 7951) and the later
+// findings on #1234 (seeds 702417, 702624, 700380): a value of an optional
+// enum whose payload owns something (a drop object, a list) is dropped
+// once per value made, in a binding, a loop, a tuple component, a map
+// value, a value copied out of a map and a discarded tuple element.
+var made = 0
+var dropped = 0
+
+object D {
+    val n: Int
+    init(n: Int) {
+        self.n = n
+        made += 1
+    }
+    copy {
+        made += 1
+    }
+    drop {
+        dropped += 1
+    }
+}
+
+enum E {
+    V(D),
+}
+
+enum E4 {
+    V1(Int, D),
+}
+
+enum Mb[T] {
+    So(T),
+    No,
+}
+
+enum E2 {
+    V0([Bool]),
+}
+
+func binding() {
+    val x: E? = E.V(D(1))
+}
+
+func plain() {
+    val y: E = E.V(D(2))
+}
+
+func in_loop() {
+    for i in range(2) {
+        val x8: E4? = E4.V1(1, D(i))
+    }
+    for i in range(2) {
+        val x: Mb[D]? = Mb.So(D(i))
+    }
+}
+
+func mk_tuple() -> (Mb[E?], Int) {
+    return (Mb.So(E.V(D(3))), 1)
+}
+
+func tuples() {
+    val (a, b) = mk_tuple()
+    val t: (Mb[E?], Int) = (Mb.So(E.V(D(4))), 2)
+}
+
+func take(x: E?) -> String {
+    return "N"
+}
+
+func maps() {
+    var m = Map[String, Mb[D]?]()
+    m.put("a", Mb.So(D(5)))
+    m.put("a", Mb.So(D(6)))
+    val v = m.get("a")
+    var m2 = Map[String, E?]()
+    m2.put("k2", E.V(D(7)))
+    println(take(m2.get("k2")))
+}
+
+func mk2() -> (E2?, Mb[Bool]) {
+    return (E2.V0([true]), Mb.So(false))
+}
+
+func discarded() {
+    val (_, d) = mk2()
+}
+
+func main() {
+    binding()
+    println("optional enum: live {made - dropped}")
+    plain()
+    println("plain enum: live {made - dropped}")
+    in_loop()
+    println("loop: live {made - dropped}")
+    tuples()
+    println("tuple: live {made - dropped}")
+    maps()
+    println("map: live {made - dropped}")
+    discarded()
+    println("live {made - dropped}")
+}
