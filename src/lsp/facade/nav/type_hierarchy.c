@@ -130,7 +130,7 @@ static bool find_decl_by_name(const Iron_Program   *program,
     if (out_obj) *out_obj = NULL;
     if (out_ifc) *out_ifc = NULL;
     if (!program || !name || !*name) return false;
-    for (int i = 0; i < program->decl_count; i++) {
+    for (int i = 0; i < program->decl_count + program->prelude_decl_count; i++) {
         Iron_Node *d = program->decls[i];
         if (!d) continue;
         if (d->kind == IRON_NODE_OBJECT_DECL) {
