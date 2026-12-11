@@ -28,6 +28,16 @@ async function toggleAndCheck(doc: vscode.TextDocument, expected: string): Promi
 }
 
 suite('iron-lsp e2e: language configuration', () => {
+  test('entry point snippet inserts an Iron declaration', async () => {
+    const doc = await vscode.workspace.openTextDocument({ language: 'iron', content: '' });
+    await vscode.window.showTextDocument(doc);
+    try {
+      await vscode.commands.executeCommand('editor.action.insertSnippet', { langId: 'iron', name: 'Entry point' });
+      assert.ok(await waitFor(() => /^func main\(\) \{\n\s*\n\}$/.test(doc.getText()), 5_000));
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    }
+  });
   test('Toggle Line Comment writes //', async function () {
     this.timeout(30_000);
     const doc = await vscode.workspace.openTextDocument({ language: 'iron', content: 'val x = 1\n' });

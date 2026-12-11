@@ -19,6 +19,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { ironCli } from './server';
 import { IRON_SESSION, registerPanicFocus } from './panicFocus';
 
 const TYPE = 'iron';
@@ -30,7 +31,10 @@ export function registerDebugger(context: vscode.ExtensionContext, output: vscod
       provideDebugConfigurations: () => [defaultConfiguration()],
     }, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
     vscode.debug.registerDebugAdapterDescriptorFactory(TYPE, {
-      createDebugAdapterDescriptor: () => new vscode.DebugAdapterExecutable(ironCli(), ['dap']),
+      createDebugAdapterDescriptor: () => {
+        const cli = ironCli();
+        return cli ? new vscode.DebugAdapterExecutable(cli, ['dap']) : undefined;
+      },
     }),
     // Run / Debug in the editor title of a .iron file, and on each test block.
     vscode.commands.registerCommand('iron.runFile', (uri?: vscode.Uri) => {
@@ -49,7 +53,7 @@ export function registerDebugger(context: vscode.ExtensionContext, output: vscod
       void vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(uri),
         { type: TYPE, request: 'launch', name: `Iron: debug test "${name}"`, program: uri.fsPath, test: name });
     }),
-    vscode.languages.registerCodeLensProvider({ language: 'iron' }, new TestLensProvider()),
+    vscode.languages.registerCodeLensProvider({ scheme: 'file', language: 'iron' }, new TestLensProvider()),
   );
   registerPanicFocus(context);
 }
@@ -64,10 +68,12 @@ function targetFile(uri?: vscode.Uri): string | undefined {
 
 /** Run the iron CLI in a terminal of its own (reused between runs). */
 function runInTerminal(args: string[], cwd: string): void {
+  const cli = ironCli();
+  if (!cli) return;
   const term = vscode.window.terminals.find((t) => t.name === 'Iron') ??
     vscode.window.createTerminal({ name: 'Iron', cwd });
   term.show(true);
-  term.sendText(terminalCommand(vscode.env.shell, [ironCli(), ...args]));
+  term.sendText(terminalCommand(vscode.env.shell, [cli, ...args]));
 }
 
 /** The command line that runs `argv` in `shell` (the terminal's default
@@ -89,8 +95,17 @@ export function terminalCommand(shell: string, argv: string[]): string {
 
 /** "Run Test | Debug Test" above every `test "name" {` line. */
 export class TestLensProvider implements vscode.CodeLensProvider {
-  provideCodeLenses(doc: vscode.TextDocument): vscode.CodeLens[] {
+  async provideCodeLenses(doc: vscode.TextDocument): Promise<vscode.CodeLens[]> {
     const lenses: vscode.CodeLens[] = [];
+    const symbols = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>('vscode.executeDocumentSymbolProvider', doc.uri);
+    const main = symbols?.find(symbol => symbol.kind === vscode.SymbolKind.Function && symbol.name === 'main');
+    if (main) {
+      const range = main.selectionRange;
+      lenses.push(
+        new vscode.CodeLens(range, { title: '$(play) Run', command: 'iron.runFile', arguments: [doc.uri] }),
+        new vscode.CodeLens(range, { title: '$(debug-alt) Debug', command: 'iron.debugFile', arguments: [doc.uri] }),
+      );
+    }
     for (let i = 0; i < doc.lineCount; i++) {
       const m = /^\s*test\s+"((?:[^"\\]|\\.)*)"\s*\{/.exec(doc.lineAt(i).text);
       if (!m) continue;
@@ -109,23 +124,13 @@ export function defaultConfiguration(): vscode.DebugConfiguration {
   return { type: TYPE, request: 'launch', name: 'Iron: debug this file', program: '${file}' };
 }
 
-/** The `iron` CLI: the iron.debug.ironPath setting, else PATH. */
-function ironCli(): string {
-  const configured = (vscode.workspace.getConfiguration('iron.debug').get<string>('ironPath') ?? '').trim();
-  if (configured) return configured;
-  const probe = process.platform === 'win32' ? 'where' : 'which';
-  const r = spawnSync(probe, ['iron'], { encoding: 'utf8' });
-  if (r.status === 0 && r.stdout) return r.stdout.trim().split(/\r?\n/)[0];
-  return 'iron';
-}
-
 /** Windows: the debugger the iron debug type uses. `iron-dap` and
  * `cppvsdbg` are taken as set; `auto` (the default) is iron dap when
  * `iron dap --check` says it is ready, else cppvsdbg. */
-export function windowsDebugger(output: vscode.OutputChannel): 'iron-dap' | 'cppvsdbg' {
+export function windowsDebugger(output: vscode.OutputChannel, cli: string): 'iron-dap' | 'cppvsdbg' {
   const setting = vscode.workspace.getConfiguration('iron.debug').get<string>('windowsDebugger') ?? 'auto';
   if (setting === 'iron-dap' || setting === 'cppvsdbg') return setting;
-  const check = spawnSync(ironCli(), ['dap', '--check'], { encoding: 'utf8', timeout: 30000 });
+  const check = spawnSync(cli, ['dap', '--check'], { encoding: 'utf8', timeout: 30000 });
   if (/^iron dap: ready/m.test(check.stdout ?? '')) return 'iron-dap';
   output.appendLine('Iron: iron dap is not ready here (`iron debug --check` says why); ' +
     'debugging with the C/C++ extension instead (setting iron.debug.windowsDebugger).');
@@ -149,10 +154,12 @@ class IronConfigurationProvider implements vscode.DebugConfigurationProvider {
   async resolveDebugConfigurationWithSubstitutedVariables(
       folder: vscode.WorkspaceFolder | undefined, config: vscode.DebugConfiguration):
       Promise<vscode.DebugConfiguration | undefined> {
+    const cli = ironCli();
+    if (!cli) return undefined;
     if (process.platform !== 'win32') return config;  // iron dap builds and launches
-    if (windowsDebugger(this.output) === 'iron-dap') return config;
+    if (windowsDebugger(this.output, cli) === 'iron-dap') return config;
     // Windows without iron dap: build here, then debug with the Visual Studio debugger.
-    const binary = await buildForWindows(config.program, this.output, Boolean(config.test));
+    const binary = await buildForWindows(cli, config.program, this.output, Boolean(config.test));
     if (!binary) return undefined;
     let args: string[] = config.args ?? [];
     if (config.test) {
@@ -186,8 +193,7 @@ class IronConfigurationProvider implements vscode.DebugConfigurationProvider {
 
 /** Windows: build `program` (a .iron file or a package directory) with
  * --debug and return the .exe, or undefined when the build failed. */
-async function buildForWindows(program: string, output: vscode.OutputChannel, test = false): Promise<string | undefined> {
-  const iron = ironCli();
+async function buildForWindows(iron: string, program: string, output: vscode.OutputChannel, test = false): Promise<string | undefined> {
   let cwd: string, args: string[], binary: string;
   if (program.endsWith('.iron')) {
     const dir = path.join(os.tmpdir(), 'iron-debug');

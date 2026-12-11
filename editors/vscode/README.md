@@ -1,217 +1,65 @@
-# Iron LSP — VSCode extension
+# Iron for Visual Studio Code
 
-Iron language support for [Visual Studio Code](https://code.visualstudio.com/):
-TextMate syntax highlighting and a full LSP 3.17 client that delegates to
-[`ironls`](https://github.com/iron-lang/iron-lang), the Iron language server.
-
-**Tracks:** Iron v6.0.0-alpha (current main-branch alpha). See the
-**Version mismatch** section below for the exact `ironls` binary the
-extension accepts.
-
-## Iron syntax overview
-
-Iron's current surface includes the following first-class features (all
-highlighted by the TextMate grammar and understood by `ironls`):
-
-- **`init` blocks** — anonymous (`init(x: Int, y: Int) { ... }`) and named
-  (`init Named(x: Int) { ... }`) constructors declared as first-class
-  object members; replaces the v2 receiver-method initializer pattern.
-- **`patch` extensions** — reopen an existing object or primitive type
-  (`patch Int { ... }`, `patch Player { ... }`) to add methods.
-- **`pub` visibility** — symbol-level export modifier distinguishing
-  module-public from module-private decls.
-- **`pure` methods** — side-effect-restricted method annotation used by
-  the compiler for memoization + reordering safety.
-- **`readonly` + `mut` mutation tiers** — transitive-readonly bindings
-  and explicit mutable bindings; the type system enforces compatibility
-  at call boundaries.
-
-The core keywords (`val`, `var`, `object`, `interface`, `impl`,
-`func`, `for`, `while`, `if/else/elif/match`, `return`, `import`,
-`comptime`, etc.) are all part of the current v4 surface. The complete
-roster is 49 keywords, drift-guarded at build time by
-`test_grammar_keyword_drift_*`.
-
-## Features
-
-- Syntax highlighting for `.iron` files via the drift-guarded TextMate
-  grammar (keywords are extracted directly from the compiler's lexer).
-- Diagnostics, hover, go-to-definition, rename, format, code actions — all
-  delivered by `ironls` via the Language Server Protocol over stdio.
-- Configurable log level + trace channel for debugging.
-- `Iron LSP: Diagnose` command (Command Palette) producing a self-contained
-  report for bug filing.
-
-## Iron schematic example
-
-```iron
-pub object Player {
-    val name: String
-    val hp: Int
-
-    init(name: String, hp: Int) {
-        self.name = name
-        self.hp = hp
-    }
-
-    pure func is_alive(self) -> Bool {
-        return self.hp > 0
-    }
-}
-
-patch Player {
-    func take_damage(mut self, amount: Int) {
-        self.hp = self.hp - amount
-    }
-}
-```
-
-## Requirements
-
-- VSCode 1.92.0 or newer.
-- `ironls` available on `$PATH` **or** configured via the
-  `iron.languageServer.path` setting. Releases of the Iron toolchain ship
-  `ironls` alongside `ironc`; follow the install instructions at
-  <https://iron-lang.dev/install>.
-- Compatible `ironls` versions: see `ironLspCompatibleIronlsRange` in
-  `package.json` (currently `>= 6.0.0, < 7.0.0`). An incompatible server
-  triggers a **hard refuse** — see the "Version mismatch" section below.
+Open an `.iron` file for completion, hover documentation, signature help and diagnostics. Use **Go to Definition**, **Find All References**, **Rename Symbol**, the Outline and workspace symbol search to navigate a package. The extension also provides type hierarchy, inlay hints, semantic highlighting, folding, selection expansion, quick fixes, import organization and formatting. Open the package folder to include unopened files in workspace results.
 
 ## Install
 
-Once published to the Marketplace:
+Install the VSIX for the operating system and architecture of your VS Code extension host. For Remote SSH, that is the remote machine. The file includes the extension, `ironls` and the Iron standard library used for analysis. Installation and editing work offline.
 
-```text
-ext install iron-lang.iron-lsp
+```sh
+code --install-extension iron-lsp.vsix
 ```
 
-Until then, package locally:
+Running, building and testing require the Iron CLI and its installed compiler toolchain. Debugging uses `iron dap`, Python and either LLDB DAP or GDB 14 or newer. Run `iron debug --check` to check the debugger installation. [Iron releases](https://github.com/victorl2/iron-lang/releases)
 
-```bash
-cd editors/vscode
-npm ci
-npm run package      # produces iron-lsp-<version>.vsix
-code --install-extension iron-lsp-*.vsix
-```
+## Write Iron
 
-## Configuration
+```iron
+// Double a measurement.
+func twice(value: Int) -> Int {
+    return value * 2
+}
 
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `iron.languageServer.path` | `""` | Absolute path to `ironls`. Empty → search `$PATH` via `which`/`where`. |
-| `iron.languageServer.trace.server` | `"off"` | LSP trace output level (`off` \| `messages` \| `verbose`). |
-| `iron.languageServer.logLevel` | `"info"` | Editor-side log severity (`error` \| `warn` \| `info` \| `debug`). |
-| `iron.inlayHints.parameterNames` | `true` | Parameter names before call arguments: `area(w: 2, h: 3)`. |
-| `iron.inlayHints.bindingTypes` | `true` | Inferred types after `val` / `var` written without one: `val n: Int = 3`. |
-| `iron.debug.ironPath` | `""` | Path to the `iron` CLI used by the `iron` debug type. Empty: search `$PATH`. |
+func main() {
+    val measure: func(Int) -> Int = twice
+    println("result={measure(21)}")
+}
 
-The `iron.inlayHints.*` settings apply without a restart. VS Code's own
-`editor.inlayHints.enabled` turns every inlay hint on or off. Other
-editors pass the same settings to `ironls` as
-`initializationOptions.inlayHints` (`{"parameterNames": false}`) or
-through `workspace/didChangeConfiguration` under `iron.inlayHints`.
-
-Changes to `iron.languageServer.*` restart the server after a 500 ms
-debounce — no manual reload required.
-
-## Debugging
-
-Press F5 in a `.iron` file, or use the Run / Debug buttons at the top
-right of the editor, to build it with `iron build --debug` and debug it
-(Run builds and runs it in a terminal): breakpoints in `.iron` files, stepping on Iron lines, the call
-stack of Iron functions, locals under their Iron names (the compiler's
-temporaries hidden), values shown as Iron values (strings, lists, maps,
-optionals, enums, `shared`, closures), and a stop on the failing Iron line
-when the program panics.
-
-While paused, hover, the Watch view and the Debug Console take Iron
-expressions (`xs.len() > 2 and not done`, `name == "ann"`,
-`ages.get("ann")`). Right-click a breakpoint to give it an Iron condition
-(`i == 7 and total > 20`), a hit count (`5`, `>= 5`, `% 5`) or a log
-message (`i = {i}, total = {total}`), which prints without stopping.
-
-Each `test "..."` block has **Run Test** and **Debug Test** above it.
-Debug Test builds the file with `--test --debug` and runs that test
-alone under the debugger, so breakpoints in the test and in the code it
-calls stop. In `launch.json` the same is `"test": "<name>"` next to a
-`.iron` file as `program`.
-
-A `launch.json` configuration of type `iron`:
-
-```jsonc
-{
-  "type": "iron",
-  "request": "launch",
-  "name": "Iron: debug the package",
-  "program": "${workspaceFolder}",   // or a .iron file, or a built binary
-  "args": [],
-  "stopOnPanic": true
+test "double a measurement" {
+    assert_eq(twice(21), 42)
 }
 ```
 
-The extension runs `iron dap`, the Iron debug adapter, which needs
-Python 3 and either `lldb-dap` (LLVM, or Xcode on macOS) or gdb 14 or
-later. On Windows that is LLVM's installer (`winget install LLVM.LLVM`,
-which includes `lldb-dap.exe`) and Python 3.10 or later (`winget install
-Python.Python.3.12`); `iron debug --check` says what is missing. Without
-them the extension builds the program and hands it to the Visual Studio
-debugger of the C/C++ extension (`ms-vscode.cpptools`), which reads the
-PDB and the natvis that `--debug` writes, but shows C function names,
-stops panics in `abort()` and evaluates C rather than Iron. The
-`iron.debug.windowsDebugger` setting (`auto`, `iron-dap`, `cppvsdbg`)
-picks one explicitly.
+Use `val` for single-assignment bindings and `var` for mutable bindings. Function types spell an empty result as `-> Void`. Function declarations and lambdas may omit that result. Place `//` comments directly above a declaration to provide hover documentation. Use `shared` for a shared handle, `weak` for a non-owning handle, `nocopy object` for a move-only object and `threadsafe` for declarations with thread-safety requirements. [Iron language definition](https://github.com/victorl2/iron-lang/blob/main/docs/language_definition.md)
 
-## Troubleshooting
+## Run, debug and check
 
-### "ironls not found"
+- Click **Run** or **Debug** above `main`, or use the buttons in the editor title. Each named test block has **Run Test** and **Debug Test** actions.
+- Press **F5** to debug the current file. A launch configuration of type `iron` can specify a file, package directory or existing binary in `program`. Add `args`, `cwd` or `env` as needed. To debug one test, set `program` to its source file and `test` to the block name.
+- Use **Tasks: Run Task** and choose **iron: build**, **iron: check** or **iron: test**. Build and test run in the workspace folder. Check uses the active file. Compiler errors and warnings appear in Problems. A task in `.vscode/tasks.json` can specify a source file explicitly.
+- Run **Iron: Explain Borrow at Cursor** or **Iron: Explain Function Borrow Summary** from the Command Palette to open the server’s explanation.
 
-If the extension cannot locate the server, you will see one of:
+```json
+{
+  "version": "2.0.0",
+  "tasks": [{ "type": "iron", "command": "check", "file": "src/main.iron" }]
+}
+```
 
-- `Iron LSP: could not find "ironls" on PATH. Install from https://iron-lang.dev/install or set "iron.languageServer.path" in settings.`
-- `Iron LSP: "iron.languageServer.path" points to "<path>" which is not executable. Check the path in settings.`
+## Server and settings
 
-Each error has an **Open Settings** button that jumps to the
-`iron.languageServer` settings scope.
+The status bar shows the server version and state. Click it to open the output channel. **Iron: Restart Language Server** rereads the executable path. **Iron LSP: Diagnose** opens a report with the resolved path, compatible version range and current session state.
 
-### Version mismatch
+| Setting | Purpose |
+| --- | --- |
+| `iron.languageServer.path` | Override the bundled server with an absolute executable path. Development installs also search PATH. |
+| `iron.languageServer.trace.server` | Record protocol messages or verbose traffic in the trace channel. |
+| `iron.languageServer.logLevel` | Minimum severity of structured extension log entries. |
+| `iron.inlayHints.parameterNames` | Show parameter names before arguments. |
+| `iron.inlayHints.bindingTypes` | Show inferred binding types. Both hint settings apply during a session. |
+| `iron.debug.ironPath` | Absolute path to the CLI for run, debug and tasks. Defaults to `iron` on PATH. |
+| `iron.debug.windowsDebugger` | Choose `auto`, `iron-dap` or `cppvsdbg`. The Visual Studio debugger requires the Microsoft C/C++ extension. |
 
-Phase 7 HARD-22 / UI-SPEC S9 — when the extension detects an `ironls`
-version outside `ironLspCompatibleIronlsRange` (`>= 6.0.0, < 7.0.0`),
-it refuses to activate the language client:
+## Build the VSIX
 
-> **Iron LSP: detected ironls X.Y.Z, but this extension requires
-> &gt;= 6.0.0 .. &lt; 7.0.0. The language server will NOT activate.
-> Install the latest ironls to continue.**
-
-Click **Update Iron LSP** in the toast to open
-<https://github.com/iron-lang/iron-lang/releases/latest>. Install the
-updated binary, then reload the window (**Developer: Reload Window**).
-
-This also triggers if the installed `ironls` is old enough that it does
-not report a version via `--version`. Upgrade to the latest release and
-the language client will activate normally.
-
-### Diagnose report
-
-Run **Iron LSP: Diagnose** from the Command Palette. The extension opens
-an untitled document with the resolved `ironls` path, reported version,
-detected workspace roots, LSP session status, and a log tail — attach the
-report to any bug filed against `iron-lang`.
-
-### Output channels
-
-- **Iron Language Server** — editor-side structured log (always on).
-- **Iron Language Server (trace)** — raw LSP traffic (lazily created when
-  `iron.languageServer.trace.server` is not `"off"`).
-
-## Contributing
-
-This extension lives inside the main Iron compiler repository at
-[iron-lang/iron-lang](https://github.com/iron-lang/iron-lang) under
-`editors/vscode/`. File issues and PRs against the main repo. The grammar
-is generated from `src/lexer/lexer.c`; see `grammars/textmate/README.md`
-for the regeneration workflow.
-
-## License
-
-Apache-2.0 — see `LICENSE` in this directory.
+Build the repository’s native `ironls` CMake target into `build/`, then run `npm ci` and `npm run package` in `editors/vscode`. For another build directory, set `IRONLS_PATH` to the native executable. The result is `iron-lsp.vsix`.

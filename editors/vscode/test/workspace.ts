@@ -1,0 +1,17 @@
+export const source = [
+  'interface Meter {}',
+  'pub object Reading impl Meter { val value: Int }',
+  '// Double a measurement.',
+  'func twice(input: Int) -> Int {',
+  '    return input * 2',
+  '}',
+  'func main() {',
+  '    val reading = Reading(3)',
+  '    val result = twice(reading.value)',
+  '    println(result)',
+  '    consume(reading)',
+  '}',
+  'pub patch object Reading { pub readonly func doubled() -> Int { return self.value * 2 } }',
+  'func consume(arg: Reading) { println(arg.value) }',
+  '',
+].join('\n');

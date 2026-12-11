@@ -1,12 +1,3 @@
-// Phase 6 Plan 06-03 Task 2 (EXT-04, UI-SPEC S3): iron-lsp.diagnose
-// command. Produces the UI-SPEC S3 payload (order-locked 9-section
-// report) and opens it in an untitled document for easy copy-paste into
-// bug reports.
-//
-// Threat model T-06-03-02: payload excludes env vars, tokens, and user
-// source by construction — only file paths, version strings, and LSP
-// capability summaries.
-
 import * as vscode from 'vscode';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -18,7 +9,7 @@ export interface DiagnoseArgs {
   ironlsVersion: string | null;
   compatibleRange: string;
   client: LanguageClient | undefined;
-  output: vscode.OutputChannel;
+  statusText: string;
 }
 
 export async function runDiagnose(a: DiagnoseArgs): Promise<void> {
@@ -28,24 +19,9 @@ export async function runDiagnose(a: DiagnoseArgs): Promise<void> {
   const ironToml =
     folder !== 'NONE' ? pathIfExists(path.join(folder, 'iron.toml')) : 'NO';
 
-  let capsSummary: string;
-  try {
-    const caps = a.client?.initializeResult?.capabilities;
-    const capsJson = caps ? JSON.stringify(caps) : '';
-    capsSummary = capsJson
-      ? capsJson.length > 120
-        ? capsJson.slice(0, 117) + '...'
-        : capsJson
-      : 'UNAVAILABLE';
-  } catch {
-    capsSummary = 'UNAVAILABLE';
-  }
-
+  const caps = a.client?.initializeResult?.capabilities;
+  const capsSummary = caps ? Object.keys(caps).sort().join(', ') : 'UNAVAILABLE';
   const status = a.client?.isRunning() ? 'running' : 'not-started';
-  const initializeTs = a.client?.isRunning() ? now : 'NOT INITIALIZED';
-  const resolutionMethod = a.ironlsPath
-    ? 'PATH or iron.languageServer.path setting'
-    : 'NONE';
 
   const payload = [
     'Iron LSP Diagnose Report',
@@ -58,10 +34,8 @@ export async function runDiagnose(a: DiagnoseArgs): Promise<void> {
     'ironls binary',
     '-------------',
     `Resolved path:       ${a.ironlsPath || 'NOT FOUND'}`,
-    `Resolution method:   ${resolutionMethod}`,
     `Version reported:    ${a.ironlsVersion ?? 'UNAVAILABLE'}`,
     `Compatible range:    ${a.compatibleRange || '(none)'}`,
-    `SHA-256 (Zed only):  n/a`,
     '',
     'Workspace',
     '---------',
@@ -71,12 +45,10 @@ export async function runDiagnose(a: DiagnoseArgs): Promise<void> {
     'LSP session',
     '-----------',
     `Server capabilities: ${capsSummary}`,
-    `Last initialize:     ${initializeTs}`,
+    `Status bar:          ${a.statusText}`,
     `Status:              ${status}`,
     '',
-    'Recent log tail (last 20 lines)',
-    '----------------------------------------------------',
-    'no log data (VSCode OutputChannel content cannot be read programmatically; open View > Output > "Iron Language Server")',
+    'Logs: View > Output > Iron Language Server',
     '',
   ].join('\n');
 
