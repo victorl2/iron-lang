@@ -1,0 +1,66 @@
+// Near misses of compile_fail/borrow/shared_closure_release: closures that
+// are given a `shared` handle to work with, and pointers into the object
+// that are not used after a release.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Pair {
+    var c: Cell
+    init(c: Cell) { self.c = c }
+}
+object View {
+    val p: *Cell
+}
+object Keeper {
+    var f: func()
+    init(f: func()) { self.f = f }
+}
+func each(n: Int, f: func()) {
+    for i in range(n) {
+        f()
+    }
+}
+// The closure only writes inside the object.
+func writes_inside() -> Int {
+    val s = shared Pair(Cell(1))
+    val view = View(s.c)
+    each(2, func() {
+        s.c.v += 1
+    })
+    return view.p.v
+}
+// The closure replaces the handle; the pointer is taken afterwards.
+func taken_after() -> Int {
+    var s = shared Pair(Cell(4))
+    each(1, func() {
+        s = shared Pair(Cell(5))
+    })
+    val view = View(s.c)
+    return view.p.v
+}
+// Another handle keeps the first object alive.
+func second_handle() -> Int {
+    var s = shared Pair(Cell(6))
+    val keep = s
+    val view = View(s.c)
+    each(1, func() {
+        s = shared Pair(Cell(7))
+    })
+    return view.p.v + keep.c.v
+}
+// A closure that is kept may run at any time: nothing is assumed, and the
+// pointer is read before it can.
+func kept_closure() -> Int {
+    var s = shared Pair(Cell(8))
+    val view = View(s.c)
+    val n = view.p.v
+    val k = Keeper(func() {
+        s = shared Pair(Cell(9))
+    })
+    k.f()
+    return n + s.c.v
+}
+func main() {
+    println("{writes_inside()} {taken_after()} {second_handle()} {kept_closure()}")
+}

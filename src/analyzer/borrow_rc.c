@@ -53,6 +53,7 @@ typedef struct {
     const Iron_Node **parents;
     const Iron_Node **closures;
     struct { const Iron_Node *key, *value; } *home;
+    Index *during_call; /* lambdas that run only while the call they are written in does */
 } Scan;
 
 typedef struct {
@@ -118,6 +119,33 @@ static bool closure(const Iron_Node *n) {
            (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel);
 }
 
+/* A lambda written as an argument of a function that calls it and keeps
+ * it nowhere: it runs during that call and never again, so what it does
+ * to a handle it mentions is done there, by this function (the flow runs
+ * its body at the call, borrow_loans.c). */
+static bool runs_during_call(const Scan *s, const Iron_Node *lambda, const Iron_Node *call) {
+    if (!call || lambda->kind != IRON_NODE_LAMBDA ||
+        (call->kind != IRON_NODE_CALL && call->kind != IRON_NODE_METHOD_CALL)) return false;
+    const Iron_Node *callee = iron_borrow_callee_of(s->summaries, call);
+    const Iron_BorrowSummary *sum = callee ? iron_borrow_summary_of(s->summaries, callee) : NULL;
+    for (int slot = 0; sum && slot < sum->param_count; slot++) {
+        if (iron_borrow_take_arg(sum, slot, call) != lambda) continue;
+        const Iron_BorrowParamSummary *p = iron_borrow_summary_param(sum, slot);
+        return p->calls && !p->to_result && !p->to_param && !p->escapes;
+    }
+    return false;
+}
+
+/* Does a use in the innermost closure reach a binding of `home` only
+ * through lambdas that run during their call? */
+static bool reached_during_call(Scan *s, const Iron_Node *home) {
+    for (ptrdiff_t i = arrlen(s->closures) - 1; i >= 0; i--) {
+        if (s->closures[i] == home) return true;
+        if (hmgeti(s->during_call, s->closures[i]) < 0) return false;
+    }
+    return home == s->root;
+}
+
 static void site(Scan *s, const Iron_Node *value, const Iron_Node *owner) {
     if (hmgeti(s->rc->site, value) >= 0) return;
     int i = (int)arrlen(s->rc->owners);
@@ -129,7 +157,10 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
     Scan *s = v->ctx;
     Iron_RcLocals *rc = s->rc;
     const Iron_Node *parent = arrlen(s->parents) ? arrlast(s->parents) : NULL;
-    if (n != s->root && closure(n)) arrput(s->closures, (const Iron_Node *)n);
+    if (n != s->root && closure(n)) {
+        if (!s->task && runs_during_call(s, n, parent)) hmput(s->during_call, (const Iron_Node *)n, 1);
+        arrput(s->closures, (const Iron_Node *)n);
+    }
     const Iron_Node *scope = arrlen(s->closures) ? arrlast(s->closures) : s->root;
     if (local_handle(n) && hmgeti(rc->row, n) < 0) {
         int row = (int)hmlen(rc->row);
@@ -210,7 +241,8 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             if (s->closures[c]->kind != IRON_NODE_SPAWN) break;
         }
         if (scope != s->root && hmget(s->home, d) != scope &&
-            !(in_task && (use == ACCESS || use == ARGUMENT)))
+            !(in_task && (use == ACCESS || use == ARGUMENT)) &&
+            !reached_during_call(s, hmget(s->home, d)))
             hmput(rc->captured, d, 1);
         if (!release && parent && parent->kind == IRON_NODE_UNARY &&
             ((const Iron_UnaryExpr *)parent)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
@@ -252,6 +284,7 @@ Iron_RcLocals *iron_rc_locals(Iron_Node *root, const Iron_Node *task,
     arrfree(s.parents);
     arrfree(s.closures);
     hmfree(s.home);
+    hmfree(s.during_call);
     if (!iron_arena_on_free(arena, dispose, rc)) iron_oom_abort("borrow rc locals");
     if (hmlen(rc->row) >= INT_MAX || arrlenu(rc->owners) > INT_MAX)
         iron_oom_abort("borrow rc holder sets");

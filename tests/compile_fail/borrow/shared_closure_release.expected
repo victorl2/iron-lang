@@ -1,0 +1,1 @@
+error[E0376]: `view` may be used after the `shared` object it points into was released

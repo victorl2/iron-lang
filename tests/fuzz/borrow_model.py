@@ -1168,7 +1168,7 @@ class Analysis:
             if b is None:
                 continue
             out |= st.loans.get(b.uid, frozenset())
-            if b.kind == 'shared':
+            if b.kind == 'shared' and id(e) not in self.during_call:
                 st.untracked = st.untracked | st.holds.get(b.uid, frozenset())
                 st.ended = st.ended - st.untracked
         return out
@@ -2016,9 +2016,22 @@ class Analysis:
         self.for_params = []
         # a `shared` handle a closure of the function mentions may have
         # another holder anywhere in it (6.9.5)
+        # ... except a closure written as an argument of a function that
+        # calls it and keeps it nowhere: it runs during that call only, and
+        # what it does to a handle is done there (6.9.5)
+        self.during_call = set()
+        for n in walk_nodes(self.node.body):
+            if n.kind != 'call' or n.fn.kind != 'name' or n.fn.name not in self.prog.funcs:
+                continue
+            if n.fn.name == self.name or n.fn.name in self.m.busy:
+                continue
+            S = self.m.summary(n.fn.name)
+            for p, a in zip(S.params, n.args):
+                if a.kind == 'lambda' and p.calls and not (p.to_result or p.to_param or p.escapes):
+                    self.during_call.add(id(a))
         self.lambda_names = set()
         for n in walk_nodes(self.node.body):
-            if n.kind == 'lambda':
+            if n.kind == 'lambda' and id(n) not in self.during_call:
                 self.lambda_names |= names_in(n.body)
         self.task_locals = set()
         st = State()
