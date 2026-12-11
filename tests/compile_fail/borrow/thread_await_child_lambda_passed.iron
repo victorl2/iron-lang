@@ -8,7 +8,7 @@ object Cell {
     }
 }
 
-func run(f: func()) {
+func run(f: func() -> Void) {
     f()
 }
 

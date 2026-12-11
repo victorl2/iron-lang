@@ -1,6 +1,6 @@
 object Button {
   val label: String
-  val on_click: func()
+  val on_click: func() -> Void
 }
 
 func main() {

@@ -3,14 +3,14 @@
 -- lambda replacing the value during the call freed the (boxed) payload the
 -- method went on reading. The value is pinned for the call (#650).
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
 }
 object Small impl Act {
     var n: Int
     init(n: Int) {
         self.n = n
     }
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         self.n += 1
         println("small {self.n}")
@@ -39,7 +39,7 @@ object Big impl Act {
         self.i = a
         self.j = a
     }
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         println("big {self.a}")
     }

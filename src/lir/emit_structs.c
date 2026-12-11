@@ -1595,7 +1595,7 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
                      * [T; N] as a list). */
                     c_type = emit_type_to_c(f->resolved_type, ctx);
                 } else if (ta->is_func) {
-                    /* func() field: emit as Iron_Closure fat pointer */
+                    /* func() -> Void field: emit as Iron_Closure fat pointer */
                     c_type = "Iron_Closure";
                 } else if (ta->is_nullable) {
                     /* Build Optional type name from annotation */

@@ -1,14 +1,14 @@
 -- B3: a closure that a method runs assigns the interface variable the
 -- method was called on: the method is still running on the old value.
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
 }
 object Small impl Act {
     var n: Int
     init(n: Int) {
         self.n = n
     }
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         self.n += 1
     }

@@ -1,4 +1,4 @@
-func apply_twice(f: func()) {
+func apply_twice(f: func() -> Void) {
   f()
   f()
 }

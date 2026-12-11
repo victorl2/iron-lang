@@ -152,7 +152,7 @@ pub object Plain {
 IRON
 "${IRON}" build > build.log 2>&1 || { cat build.log; fail "library build"; }
 STUB=target/files.iron-stub
-[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 5" ] || { cat "${STUB}"; fail "stub format"; }
+[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 6" ] || { cat "${STUB}"; fail "stub format"; }
 above() {   # $1: signature, $2: a line among the hints directly above it
     local n; n="$(grep -nF -- "$1" "${STUB}" | head -1 | cut -d: -f1)"
     [ -n "${n}" ] || { cat "${STUB}"; fail "stub has no \`$1\`"; }
@@ -205,7 +205,7 @@ grep -q '`hold` may use `io`, which its `//iron:caps none` does not allow: it us
     || { echo "${out}"; fail "stub block capabilities"; }
 grep -q '`measure` may use' <<< "${out}" && { echo "${out}"; fail "a function with no capability is reported"; }
 # A stub of an earlier format states none: its functions can do anything.
-sed 's/^-- iron-stub-borrow: 5$/-- iron-stub-borrow: 4/' lib/target/files.iron-stub > old.stub
+sed 's/^-- iron-stub-borrow: 6$/-- iron-stub-borrow: 4/' lib/target/files.iron-stub > old.stub
 printf '//iron:caps none\nfunc measure(n: Int) -> Int {\n    return twice(n)\n}\n\nfunc main() {\n    println("{measure(1)}")\n}\n' > old_use.iron
 pack old.stub old_use.iron
 out="$("${IRONC}" check --packed-source package.iron 2>&1)" && { echo "${out}"; fail "format 4 stub taken as stating capabilities"; }

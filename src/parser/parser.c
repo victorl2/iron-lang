@@ -123,7 +123,7 @@ static bool iron_parser_depth_exceeded(Iron_Parser *p) {
  * edit) and the fuzzers rely on.
  *
  * Arena arrays may be shared and moved between nodes freely (the analyzer
- * moves `args` between nodes and `[func(T)]` shares its element's
+ * moves `args` between nodes and `[func(T) -> Void]` shares its element's
  * func_params), but never grown with stb_ds: code that appends to a node
  * array after parsing uses IRON_ARENA_ARR_PUSH. arrlen() on them is
  * correct; the node's count field remains the source of truth.
@@ -166,6 +166,7 @@ static Iron_Node *iron_parse_stmt(Iron_Parser *p);
 static Iron_Node *iron_parse_block_impl(Iron_Parser *p);
 static Iron_Node *iron_parse_block(Iron_Parser *p);
 static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p);
+static const char *tokens_text(Iron_Parser *p, int from, int to);
 static Iron_Node *iron_parse_type_annotation(Iron_Parser *p);
 static Iron_Node *iron_parse_decl_impl(Iron_Parser *p, bool is_private, bool is_pub, bool is_nocopy, Iron_Node ***extra_decls_out);
 static Iron_Node *iron_parse_decl(Iron_Parser *p, int start_pos, bool is_private, bool is_pub, bool is_nocopy, Iron_Node ***extra_decls_out);
@@ -1351,6 +1352,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         /* Parse parameter types: ( [TypeAnn, ...] ) */
         ann->func_params      = NULL;
         ann->func_param_count = 0;
+        Iron_Token *signature_end = &p->tokens[p->pos - 1];
         if (iron_match(p, IRON_TOK_LPAREN)) {
             Iron_Node **params = NULL;
             int param_count = 0;
@@ -1367,15 +1369,23 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
                 if (!iron_match(p, IRON_TOK_COMMA)) break;
                 iron_skip_newlines(p);
             }
-            iron_expect(p, IRON_TOK_RPAREN);
+            signature_end = iron_expect(p, IRON_TOK_RPAREN);
             ann->func_params      = AST_ARR(params);
             ann->func_param_count = param_count;
         }
 
-        /* Parse optional return type: -> R */
-        ann->func_return = NULL;
+        /* A function type always states its result. */
         if (iron_match(p, IRON_TOK_ARROW)) {
             ann->func_return = iron_parse_type_annotation(p);
+        } else if (signature_end) {
+            Iron_Span end = iron_token_span(p, signature_end);
+            const char *signature = tokens_text(p, (int)(start - p->tokens), p->pos);
+            char message[512];
+            snprintf(message, sizeof(message), "a function type states what it returns: write `%s -> Void`",
+                     signature && strlen(signature) < 440 ? signature : "func()");
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_FUNC_TYPE_RETURN,
+                           end, message,
+                           "insert ` -> Void` after the parameter list if it returns nothing");
         }
 
         ann->span = iron_span_merge(iron_token_span(p, start),

@@ -6,7 +6,7 @@ object P {
         self.hp = hp
     }
 }
-func rd(p: *P, f: func()) -> Int {
+func rd(p: *P, f: func() -> Void) -> Int {
     f()
     return p.hp
 }

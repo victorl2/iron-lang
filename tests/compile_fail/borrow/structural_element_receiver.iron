@@ -4,7 +4,7 @@ object C {
     init(n: Int) {
         self.n = n
     }
-    func run(f: func()) {
+    func run(f: func() -> Void) {
         f()
         self.n += 1
     }

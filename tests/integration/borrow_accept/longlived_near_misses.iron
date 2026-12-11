@@ -26,7 +26,7 @@ func attach(h: shared Hub, p: *P) {
     h.p = p
 }
 
-func each(var ps: [P], f: func(*P)) {
+func each(var ps: [P], f: func(*P) -> Void) {
     var i = 0
     while i < ps.len() {
         f(ps[i])
@@ -42,7 +42,7 @@ object Ref {
     val p: *P
 }
 
-func apply(f: func()) {
+func apply(f: func() -> Void) {
     f()
 }
 

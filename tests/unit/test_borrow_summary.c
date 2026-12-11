@@ -79,7 +79,7 @@ static bool has_message(const char *part) {
 void test_call_order_guarded_and_stale_are_read_and_printed(void) {
     Iron_BorrowResult *res = analyze(
         "//iron:summary stale(a), calls(f: a b), calls(g), globals(guarded)\n"
-        "extern func mix(a: *Int, b: *Int, f: func(), g: func())\n"
+        "extern func mix(a: *Int, b: *Int, f: func() -> Void, g: func() -> Void)\n"
         "func main() {}\n",
         STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
@@ -187,11 +187,11 @@ void test_result_into_a_function_without_a_result_is_rejected(void) {
 
 void test_call_order_is_inferred_into_the_text(void) {
     Iron_BorrowResult *res = analyze(
-        "func each(p: *Int, f: func()) -> *Int {\n"
+        "func each(p: *Int, f: func() -> Void) -> *Int {\n"
         "    f()\n"
         "    return p\n"
         "}\n"
-        "func only(f: func()) {\n"
+        "func only(f: func() -> Void) {\n"
         "    f()\n"
         "}\n"
         "func main() {}\n",
@@ -214,7 +214,7 @@ void test_main_thread_is_read_printed_and_inferred(void) {
         "    frame()\n"
         "    frame()\n"
         "}\n"
-        "func plan() -> func() {\n"
+        "func plan() -> func() -> Void {\n"
         "    return func() {\n"
         "        paint(2)\n"
         "    }\n"
@@ -241,11 +241,11 @@ void test_main_thread_is_read_printed_and_inferred(void) {
 
 void test_calls_names_parameters(void) {
     analyze("//iron:summary calls(h)\n"
-            "extern func a(f: func())\n"
+            "extern func a(f: func() -> Void)\n"
             "//iron:summary calls(f: z)\n"
-            "extern func b(f: func())\n"
+            "extern func b(f: func() -> Void)\n"
             "//iron:summary calls()\n"
-            "extern func c(f: func())\n"
+            "extern func c(f: func() -> Void)\n"
             "func main() {}\n",
             STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_BORROW_SUMMARY));
@@ -318,7 +318,7 @@ void test_shared_list_and_function_value_effects_reach_the_caller(void) {
         "func mutate() {\n"
         "    grow(gxs)\n"
         "}\n"
-        "func apply(f: func()) {\n"
+        "func apply(f: func() -> Void) {\n"
         "    f()\n"
         "}\n"
         "func scenario() {\n"
@@ -1284,7 +1284,7 @@ void test_literal_short_circuit_callback(void) {
 void test_high_callback_preserves_uses_of_slot_zero(void) {
     Iron_StrBuf params = iron_strbuf_create(1024);
     for (int i = 0; i < 64; i++) iron_strbuf_appendf(&params, "p%d: Int, ", i);
-    iron_strbuf_appendf(&params, "f: func()");
+    iron_strbuf_appendf(&params, "f: func() -> Void");
     Iron_StrBuf src = iron_strbuf_create(3072);
     iron_strbuf_appendf(&src,
                         "func rd(%s) -> Int {\n    f()\n    return p0\n}\n"
@@ -1318,9 +1318,9 @@ void test_restore_summary_names_its_point(void) {
 void test_callback_order_includes_scope_exit(void) {
     Iron_BorrowResult *res = analyze(
         "func read(n: Int) {}\n"
-        "func early(p: Int, f: func()) {\n"
+        "func early(p: Int, f: func() -> Void) {\n"
         "    defer f()\n    val n = p\n}\n"
-        "func late(p: Int, f: func()) {\n"
+        "func late(p: Int, f: func() -> Void) {\n"
         "    defer read(p)\n    defer f()\n}\n"
         "func main() {}\n", "src/main.iron");
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);

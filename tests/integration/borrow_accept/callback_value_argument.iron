@@ -1,5 +1,5 @@
 object P { val n: Int }
-func sample(f: func(), n: Int) -> Int {
+func sample(f: func() -> Void, n: Int) -> Int {
     f()
     return n
 }

@@ -6,7 +6,7 @@ object Cell {
 
 var cells: [Cell] = [Cell(1), Cell(2), Cell(3)]
 
-func apply(f: func()) {
+func apply(f: func() -> Void) {
     f()
 }
 

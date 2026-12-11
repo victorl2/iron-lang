@@ -4,11 +4,11 @@ object Cell {
     val v: Int
 }
 
-func apply(f: func()) {
+func apply(f: func() -> Void) {
     f()
 }
 
-func apply2(f: func()) {
+func apply2(f: func() -> Void) {
     apply(f)
 }
 

@@ -2,7 +2,7 @@
 -- with a new cell, on every iteration. The cell was allocated once at
 -- function entry and released at the end of each iteration: the second
 -- iteration wrote through a freed cell and released it again.
-func apply(f: func(Int), x: Int) {
+func apply(f: func(Int) -> Void, x: Int) {
     f(x)
 }
 

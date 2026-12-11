@@ -776,7 +776,7 @@ void test_long_lived_near_misses(void) {
 
 #define CLOSURE_TYPES                                                        \
     "object FB {\n"                                                          \
-    "    val g: func()\n"                                                    \
+    "    val g: func() -> Void\n"                                                    \
     "}\n"
 
 void test_var_parameter_left_pointing_to_a_local(void) {
@@ -823,7 +823,7 @@ void test_cell_that_no_closure_keeps_ends_with_the_function(void) {
         "closure that captured `x` outlives the function");
     /* Stored from inside the closure, which is only ever called. */
     expect_code(
-        "func invoke(g: func()) { g() }\n"
+        "func invoke(g: func() -> Void) { g() }\n"
         "func f(var s: Slot) {\n"
         "    var x = P(5)\n"
         "    invoke(func() {\n"
@@ -918,7 +918,7 @@ void test_cell_that_no_closure_keeps_ends_with_its_block(void) {
 
 void test_address_of_a_copy_a_closure_captured(void) {
     expect_code(
-        "func invoke(g: func()) { g() }\n"
+        "func invoke(g: func() -> Void) { g() }\n"
         "func f(var s: Slot) {\n"
         "    val x = P(5)\n"
         "    invoke(func() { s.p = x })\n"
@@ -1005,7 +1005,7 @@ void test_callback_reads_lent_nocopy_storage(void) {
     expect_b1(
         "nocopy object Token { val n: Int }\n"
         "object Arena { val size: Int\n    readonly func reset() {}\n}\n"
-        "func sample(t: Token, cb: func()) -> Int { cb()\n    return t.n\n}\n"
+        "func sample(t: Token, cb: func() -> Void) -> Int { cb()\n    return t.n\n}\n"
         "func f(a: Arena) -> Int {\n"
         "    val t = heap(in: a) Token(6)\n    return sample(t, func() { a.reset() })\n}\n",
         "`sample` uses `t` after it ran the closure it is given, which resets the arena `a`, which holds its storage");
@@ -1014,7 +1014,7 @@ void test_callback_reads_lent_nocopy_storage(void) {
 void test_callback_reads_an_already_evaluated_scalar(void) {
     expect_verified(
         "object Arena { val size: Int\n    readonly func reset() {}\n}\n"
-        "func call(cb: func(), value: Int) -> Int { cb()\n    return value\n}\n"
+        "func call(cb: func() -> Void, value: Int) -> Int { cb()\n    return value\n}\n"
         "func f(a: Arena) -> Int {\n"
         "    val p = heap(in: a) P(6)\n    return call(func() { a.reset() }, p.hp)\n}\n");
 }
@@ -1070,7 +1070,7 @@ void test_narrowed_variable_kept_by_a_callee(void) {
 #define SHAPE_TYPES                                                          \
     "interface Shape {\n"                                                    \
     "    func area() -> Int\n"                                               \
-    "    func act(g: func())\n"                                              \
+    "    func act(g: func() -> Void)\n"                                              \
     "}\n"                                                                    \
     "object Sq impl Shape {\n"                                               \
     "    var s: Int\n"                                                       \
@@ -1080,7 +1080,7 @@ void test_narrowed_variable_kept_by_a_callee(void) {
     "    func area() -> Int {\n"                                             \
     "        return self.s\n"                                                \
     "    }\n"                                                                \
-    "    func act(g: func()) {\n"                                            \
+    "    func act(g: func() -> Void) {\n"                                            \
     "        g()\n"                                                          \
     "    }\n"                                                                \
     "}\n"                                                                    \
@@ -1092,7 +1092,7 @@ void test_narrowed_variable_kept_by_a_callee(void) {
     "    func area() -> Int {\n"                                             \
     "        return 3\n"                                                     \
     "    }\n"                                                                \
-    "    func act(g: func()) {\n"                                            \
+    "    func act(g: func() -> Void) {\n"                                            \
     "        self.r += 1\n"                                                  \
     "    }\n"                                                                \
     "}\n"                                                                    \
@@ -1644,14 +1644,14 @@ void test_pointer_into_rc_object_is_stale_after_a_callee_that_kept_the_handle(vo
 void test_interface_value_replaced_by_the_lambda_its_method_runs(void) {
     const char *src = TYPES
         "interface Act {\n"
-        "    func act(f: func())\n"
+        "    func act(f: func() -> Void)\n"
         "}\n"
         "object Small impl Act {\n"
         "    var n: Int\n"
         "    init(n: Int) {\n"
         "        self.n = n\n"
         "    }\n"
-        "    func act(f: func()) {\n"
+        "    func act(f: func() -> Void) {\n"
         "        f()\n"
         "        self.n += 1\n"
         "    }\n"

@@ -15,7 +15,7 @@ object Hub {
 }
 
 object FB {
-    val f: func()
+    val f: func() -> Void
 }
 
 object Buffer {
@@ -43,7 +43,7 @@ object Caller {
 }
 
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
 }
 
 object Quiet impl Act {
@@ -51,7 +51,7 @@ object Quiet impl Act {
     init(n: Int) {
         self.n = n
     }
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         self.n += 1
     }
 }
@@ -79,14 +79,14 @@ func keep(var h: HB, p: *B) {
 }
 
 -- Reads through its pointer only before it runs the closure.
-func read_then_run(p: *P, f: func()) -> Int {
+func read_then_run(p: *P, f: func() -> Void) -> Int {
     val before = p.hp
     f()
     return before
 }
 
 -- Runs the closure on a path that does not come back to the pointer.
-func run_or_read(p: *P, f: func()) -> Int {
+func run_or_read(p: *P, f: func() -> Void) -> Int {
     if p.hp > 100 {
         f()
         return 0

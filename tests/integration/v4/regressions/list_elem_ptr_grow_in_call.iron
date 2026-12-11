@@ -2,7 +2,7 @@
 -- f(xs[0], ...) borrows an element for the call; the callee growing the
 -- list moved the buffer and read freed memory. The list is pinned for
 -- the call and growing it panics (#543).
-func f(p: *Int, grow: func()) -> String {
+func f(p: *Int, grow: func() -> Void) -> String {
     grow()
     return "{p}"
 }

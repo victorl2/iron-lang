@@ -684,8 +684,9 @@ GAPS = {}
 
 
 def cases(ironc, outdir, handles=False):
+    from function_type_probe import rejects_missing_return
     os.makedirs(outdir, exist_ok=True)
-    bad = 0
+    bad = int(not handles and not rejects_missing_return(ironc, outdir, tm.PRELUDE + tm.HELPERS['look']))
     for name, prog in CASES.items():
         if handles:
             prog = tm.Prog(prog.body, prog.note, True)

@@ -26,6 +26,7 @@
 #include "lsp/facade/edit/codeaction/registry.h"
 #include "lsp/facade/edit/codeaction/organize_imports.h"
 #include "lsp/facade/compile.h"
+#include "lsp/facade/span.h"
 #include "lsp/store/document.h"
 #include "lsp/server/server.h"
 #include "lsp/server/notifications.h"
@@ -145,6 +146,11 @@ void ilsp_facade_code_action_resolve(struct IronLsp_Server   *server,
     if (data_variant_idx < 0) goto done;
     if ((size_t)data_variant_idx >= variant_n) goto done;
     *out = variants[data_variant_idx];
+    if (out->insert_after_diag) {
+        IronLsp_Position end = ilsp_span_to_lsp_range(d->span, doc, server->position_encoding).end;
+        out->edit_start_line = out->edit_end_line = end.line;
+        out->edit_start_char = out->edit_end_char = end.character;
+    }
     /* Re-stamp data_* on the returned slot for symmetry with the
      * initial codeAction response (codeaction.c does the same on
      * each emit). */

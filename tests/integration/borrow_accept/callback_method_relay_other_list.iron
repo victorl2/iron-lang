@@ -6,12 +6,12 @@ object Cell {
 
 object Runner {
     val n: Int
-    func run(f: func()) {
+    func run(f: func() -> Void) {
         f()
     }
 }
 
-func via(var r: Runner, f: func()) {
+func via(var r: Runner, f: func() -> Void) {
     r.run(f)
 }
 

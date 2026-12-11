@@ -299,6 +299,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  * wording change) emission sites — they share quickfix-target semantics
  * for Phase 34 LSP-06 (insert 'val' or 'var'). */
 #define IRON_ERR_MISSING_VAL_VAR  176   /* VAL-01, VAL-02 */
+#define IRON_ERR_FUNC_TYPE_RETURN 177
 
 /* Semantic errors */
 #define IRON_ERR_UNDEFINED_VAR        200

@@ -23,7 +23,7 @@ func clobber() -> Int {
 }
 
 object FB {
-    val f: func()
+    val f: func() -> Void
 }
 func mk(var h: Hub) -> FB {
     var x = P(5)

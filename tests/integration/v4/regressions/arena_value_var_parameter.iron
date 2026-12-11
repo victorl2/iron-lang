@@ -1,12 +1,12 @@
 object Item {
     val n: Int
-    func visit(f: func()) {
+    func visit(f: func() -> Void) {
         f()
         println("{self.n}")
     }
 }
 
-func visit_it(var x: Item, f: func()) { x.visit(f) }
+func visit_it(var x: Item, f: func() -> Void) { x.visit(f) }
 
 func main() {
     val a = Arena(4096)

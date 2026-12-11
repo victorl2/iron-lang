@@ -746,7 +746,10 @@ def run_borrow(ironc, outdir, seeds, jobs=1, rtlib=None):
     rejected-but-clean (false_reject) and site_verified programs under
     OUTDIR/fail/, OUTDIR/false_reject/ and OUTDIR/site_verified/."""
     import pf_borrow
+    from function_type_probe import rejects_missing_return
     os.makedirs(outdir, exist_ok=True)
+    if not rejects_missing_return(ironc, outdir, pf_borrow.HELPERS['apply']):
+        return 1
     # Every program carries the borrow audit's stamp table: its panic says
     # whether the check fired in code verified all the way down from main
     # (pf_borrow.classify compares that with the stamps).

@@ -1,12 +1,12 @@
 -- B3: a method runs on a global interface variable, and the closure it
 -- runs assigns that variable.
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
 }
 
 object Small impl Act {
     val n: Int
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         println("small {self.n}")
     }

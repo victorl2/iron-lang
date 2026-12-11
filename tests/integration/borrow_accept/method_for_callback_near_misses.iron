@@ -12,7 +12,7 @@ object Bag {
         self.xs = [Cell(1), Cell(2), Cell(3)]
         self.ys = []
     }
-    func each(f: func(Int)) {
+    func each(f: func(Int) -> Void) {
         for x in self.xs {
             f(x.v)
         }

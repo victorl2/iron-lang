@@ -1,7 +1,7 @@
 -- @expect-panic: dangling stack pointer
 object P { val hp: Int }
 var kept: ?*P = null
-func visit(f: func(*P)) {
+func visit(f: func(*P) -> Void) {
     val x = P(17)
     f(x)
 }

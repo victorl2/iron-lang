@@ -160,7 +160,7 @@ class Gen:
         if k == 'slist':
             return ('SList', self.rand_type(depth + 1, no_tup=True))
         if k == 'opt':
-            # (no `T??`, no optional tuple, no optional function: `(func())?`
+            # (no `T??`, no optional tuple, no optional function: `(func() -> Void)?`
             # does not parse, E0101)
             inner = self.rand_type(depth + 1, no_tup=True, no_opt=True, no_fn=True,
                                    listless=listless)
@@ -1416,10 +1416,11 @@ class Gen:
             n = self.fresh('n')
             f = self.fresh('f')
             k = r.randint(1, 4)
-            code = [f'var {n} = 0', f'val {f} = func() {{ {n} += 1 }}']
+            code = [f'var {n} = 0', f'val {f}: func() -> Void = func() {{ {n} += 1 }}']
             code += [f'{f}()'] * k
             code.append(f'println("{{{n}}}")')
-            return Probe('capture', [('Fn',)], code, [str(k)])
+            missing_return = (1, code[1].replace(' -> Void', '', 1), 'missing function return type')
+            return Probe('capture', [('Fn',)], code, [str(k)], [missing_return])
         if how == 'borrow':
             # a closure passed straight to a callee that only calls it may
             # capture any value, a list included

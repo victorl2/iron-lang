@@ -1,4 +1,4 @@
-func apply(f: func()) { f() }
+func apply(f: func() -> Void) { f() }
 
 func main() {
     var xs = Map[Int, Int]()

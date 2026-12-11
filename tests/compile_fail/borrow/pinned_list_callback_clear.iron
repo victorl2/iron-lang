@@ -1,4 +1,4 @@
-func visit(n: *Int, clear: func()) { clear() }
+func visit(n: *Int, clear: func() -> Void) { clear() }
 
 //iron:borrow
 func main() {

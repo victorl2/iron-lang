@@ -5,7 +5,7 @@
 
 object Cell {
     val v: Int
-    readonly func visit(f: func()) -> Int {
+    readonly func visit(f: func() -> Void) -> Int {
         f()
         return self.v
     }
@@ -55,7 +55,7 @@ func twice[T](x: T) -> [T] {
     return [x, x]
 }
 
-func run(f: func()) {
+func run(f: func() -> Void) {
     f()
 }
 

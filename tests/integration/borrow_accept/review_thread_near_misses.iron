@@ -18,8 +18,8 @@ object Item { val n: Int }
 var initial = 9
 func read_value(value: Int) -> Int { return value }
 
-func invoke_after(f: func(), result: Int) { f() }
-func ignore(f: func()) {}
+func invoke_after(f: func() -> Void, result: Int) { f() }
+func ignore(f: func() -> Void) {}
 func joined_callback() {
     var n = 0
     val t = spawn("callback") { n = 5

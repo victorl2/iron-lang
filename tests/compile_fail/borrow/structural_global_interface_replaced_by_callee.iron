@@ -2,12 +2,12 @@
 -- runs calls a function that, through another one, may assign that
 -- variable.
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
 }
 
 object Small impl Act {
     val n: Int
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         println("small {self.n}")
     }

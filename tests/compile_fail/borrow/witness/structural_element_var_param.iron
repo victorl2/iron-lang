@@ -1,7 +1,7 @@
 -- @expect-panic: iron: list changed while a pointer to one of its elements is in use
 -- The run that confirms structural_element_var_param.iron: `iron check --emit-witness` stored it.
 -- B3: an element passed by reference is borrowed for the entire call.
-func touch(var x: Int, f: func()) {
+func touch(var x: Int, f: func() -> Void) {
     f()
     x += 1
 }

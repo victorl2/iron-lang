@@ -105,6 +105,15 @@ void test_func_type_equals(void) {
     TEST_ASSERT_TRUE(iron_type_equals(fn1, fn2));
 }
 
+void test_void_function_type(void) {
+    Iron_Type *unit = iron_type_make_primitive(IRON_TYPE_VOID);
+    Iron_Type *lambda = iron_type_make_func(&g_arena, NULL, 0, NULL);
+    Iron_Type *written = iron_type_make_func(&g_arena, NULL, 0, unit);
+    TEST_ASSERT_EQUAL_PTR(unit, lambda->func.return_type);
+    TEST_ASSERT_TRUE(iron_type_equals(lambda, written));
+    TEST_ASSERT_EQUAL_STRING("func() -> Void", iron_type_to_string(lambda, &g_arena));
+}
+
 void test_type_to_string_int(void) {
     Iron_Type *t = iron_type_make_primitive(IRON_TYPE_INT);
     const char *s = iron_type_to_string(t, &g_arena);
@@ -230,6 +239,7 @@ int main(void) {
     RUN_TEST(test_nullable_not_equals_plain);
     RUN_TEST(test_func_type_param_count);
     RUN_TEST(test_func_type_equals);
+    RUN_TEST(test_void_function_type);
     RUN_TEST(test_type_to_string_int);
     RUN_TEST(test_type_to_string_float);
     RUN_TEST(test_type_to_string_bool);

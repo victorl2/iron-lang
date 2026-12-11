@@ -23,7 +23,7 @@ func clobber() -> Int {
     return y.hp + z.hp
 }
 
-func invoke(f: func()) { f() }
+func invoke(f: func() -> Void) { f() }
 func mk(var h: Hub) {
     var x = P(5)
     invoke(func() {

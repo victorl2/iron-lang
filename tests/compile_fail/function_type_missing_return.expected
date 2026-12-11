@@ -1,0 +1,1 @@
+a function type states what it returns: write `func(Int) -> Void`

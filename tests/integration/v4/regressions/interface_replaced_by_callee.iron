@@ -4,12 +4,12 @@
 -- function's summary says it may assign `active` as a whole, so B3 reports
 -- the call (E0377).
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
 }
 
 object Small impl Act {
     val n: Int
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         println("small {self.n}")
     }

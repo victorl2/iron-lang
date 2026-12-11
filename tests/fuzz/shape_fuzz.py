@@ -293,7 +293,8 @@ def check(ironc, d, g, probes=None, mode='valgrind', rtlib=None, parity=True, al
                     return Result('ice', f'check of {asrc}: rc {rca}\n{msg[:2000]}',
                                   'check ' + build_failure(msg, rca)[1])
                 if rca == 0 or 'error[E' not in msg or (
-                        what == shape_gen.UNANNOTATED and 'error[E0229]' not in msg):
+                        what == shape_gen.UNANNOTATED and 'error[E0229]' not in msg) or (
+                        what == 'missing function return type' and 'error[E0177]' not in msg):
                     return Result('accept', f'ill-typed variant accepted ({what}): {asrc}\n'
                                   + msg[:1000], what, alt=(pi, ai))
     return Result()

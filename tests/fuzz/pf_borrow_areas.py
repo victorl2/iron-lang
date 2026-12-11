@@ -567,16 +567,16 @@ STRUCTS = {
 }
 
 ITER_DECLS = {
-    'each_l': 'func each_l(xs: [Cell], f: func(Int)) {\n    for x in xs {\n        f(x.v)\n    }\n}',
-    'each_m': 'func each_m(m: Map[Int, Int], f: func(Int)) {\n    for (k, v) in m {\n        f(k)\n'
+    'each_l': 'func each_l(xs: [Cell], f: func(Int) -> Void) {\n    for x in xs {\n        f(x.v)\n    }\n}',
+    'each_m': 'func each_m(m: Map[Int, Int], f: func(Int) -> Void) {\n    for (k, v) in m {\n        f(k)\n'
               '    }\n}',
-    'each_s': 'func each_s(s: Set[Int], f: func(Int)) {\n    for x in s {\n        f(x)\n    }\n}',
-    'each_sh': 'func each_sh(xs: shared [Cell], f: func(Int)) {\n    for x in xs {\n        f(x.v)\n'
+    'each_s': 'func each_s(s: Set[Int], f: func(Int) -> Void) {\n    for x in s {\n        f(x)\n    }\n}',
+    'each_sh': 'func each_sh(xs: shared [Cell], f: func(Int) -> Void) {\n    for x in xs {\n        f(x.v)\n'
                '    }\n}',
-    'visit': 'patch object Cell {\n    readonly func visit(f: func()) -> Int {\n        f()\n'
+    'visit': 'patch object Cell {\n    readonly func visit(f: func() -> Void) -> Int {\n        f()\n'
              '        return self.v\n    }\n}',
     'Poker': 'interface Poker {\n    readonly func poke()\n}',
-    'apply': 'func apply_a(f: func()) {\n    f()\n}',
+    'apply': 'func apply_a(f: func() -> Void) {\n    f()\n}',
 }
 
 

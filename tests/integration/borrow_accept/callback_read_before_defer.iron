@@ -1,5 +1,5 @@
 object Item { val n: Int }
-func sample(p: *Item, cleanup: func()) -> Int {
+func sample(p: *Item, cleanup: func() -> Void) -> Int {
     defer cleanup()
     return p.n
 }

@@ -1,6 +1,6 @@
 var items: [Int] = [4, 5]
 func append(x: Int) { items.push(x) }
-func invoke(f: func()) { f() }
+func invoke(f: func() -> Void) { f() }
 //iron:borrow
 func main() {
     var visited = 0

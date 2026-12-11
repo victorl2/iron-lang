@@ -323,17 +323,14 @@ static void print_type_ann(PrintCtx *ctx, Iron_Node *node) {
         }
         if (t->is_func) {
             if (t->is_array) iron_strbuf_appendf(ctx->sb, "[");
-            /* func(A, B) -> R; the return part is omitted for Void. */
             iron_strbuf_appendf(ctx->sb, "%sfunc(", t->is_threadsafe ? "threadsafe " : "");
             for (int i = 0; i < t->func_param_count; i++) {
                 if (i > 0) iron_strbuf_appendf(ctx->sb, ", ");
                 print_type_ann(ctx, t->func_params[i]);
             }
-            iron_strbuf_appendf(ctx->sb, ")");
-            if (t->func_return) {
-                iron_strbuf_appendf(ctx->sb, " -> ");
-                print_type_ann(ctx, t->func_return);
-            }
+            iron_strbuf_appendf(ctx->sb, ") -> ");
+            if (t->func_return) print_type_ann(ctx, t->func_return);
+            else iron_strbuf_appendf(ctx->sb, "Void");
             if (t->is_array) iron_strbuf_appendf(ctx->sb, "]");
             if (t->is_nullable) iron_strbuf_appendf(ctx->sb, "?");
             return;

@@ -1,7 +1,7 @@
 -- B3: the lambda runs during the call and replaces the interface value whose
 -- method is running, which frees the value the method reads.
 interface Act {
-    func act(f: func())
+    func act(f: func() -> Void)
 }
 
 object Small impl Act {
@@ -9,7 +9,7 @@ object Small impl Act {
     init(n: Int) {
         self.n = n
     }
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         self.n += 1
         println("small {self.n}")
@@ -21,7 +21,7 @@ object Other impl Act {
     init(n: Int) {
         self.n = n
     }
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         println("other {self.n}")
     }

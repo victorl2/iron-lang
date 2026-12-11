@@ -13,10 +13,10 @@ object View {
     val p: *Cell
 }
 object Keeper {
-    var f: func()
-    init(f: func()) { self.f = f }
+    var f: func() -> Void
+    init(f: func() -> Void) { self.f = f }
 }
-func each(n: Int, f: func()) {
+func each(n: Int, f: func() -> Void) {
     for i in range(n) {
         f()
     }

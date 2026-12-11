@@ -96,17 +96,17 @@ HELPERS = {
     'keepo': 'func keepo(var h: Hub, q: ?*Cell) {\n    h.p = q\n}',
     'addp': 'func addp(var ps: [*Cell], q: *Cell) {\n    ps.push(q)\n}',
     'callf': 'func callf(f: func() -> Int) -> Int {\n    return f()\n}',
-    'apply': 'func apply(f: func()) {\n    f()\n}',
-    'apply2': 'func apply2(f: func()) {\n    apply(f)\n}',
-    'maybe': 'func maybe(n: Int, f: func()) {\n    if cond(n) {\n        f()\n    }\n}',
+    'apply': 'func apply(f: func() -> Void) {\n    f()\n}',
+    'apply2': 'func apply2(f: func() -> Void) {\n    apply(f)\n}',
+    'maybe': 'func maybe(n: Int, f: func() -> Void) {\n    if cond(n) {\n        f()\n    }\n}',
     'wipe': 'func wipe(a: Arena) {\n    a.reset()\n}',
-    'each': 'func each(xs: [Cell], f: func(Int)) {\n    for x in xs {\n        f(x.v)\n    }\n}',
-    'each2': 'func each2(xs: [Cell], f: func(Int)) {\n    each(xs, f)\n}',
-    'eachi': 'func eachi(xs: [Cell], f: func(Int)) {\n    var i = 0\n'
+    'each': 'func each(xs: [Cell], f: func(Int) -> Void) {\n    for x in xs {\n        f(x.v)\n    }\n}',
+    'each2': 'func each2(xs: [Cell], f: func(Int) -> Void) {\n    each(xs, f)\n}',
+    'eachi': 'func eachi(xs: [Cell], f: func(Int) -> Void) {\n    var i = 0\n'
              '    while i < xs.len() {\n        f(xs[i].v)\n        i += 1\n    }\n}',
-    'hold': 'func hold(p: *Cell, f: func()) -> Int {\n    f()\n    return p.v\n}',
-    'holdv': 'func holdv(var c: Cell, f: func()) -> Int {\n    f()\n    return c.v\n}',
-    'holdr': 'func holdr(c: Cell, f: func()) -> Int {\n    f()\n    return c.v\n}',
+    'hold': 'func hold(p: *Cell, f: func() -> Void) -> Int {\n    f()\n    return p.v\n}',
+    'holdv': 'func holdv(var c: Cell, f: func() -> Void) -> Int {\n    f()\n    return c.v\n}',
+    'holdr': 'func holdr(c: Cell, f: func() -> Void) -> Int {\n    f()\n    return c.v\n}',
     'grow': 'func grow(var xs: [Cell]) {\n    for i in range(64) {\n        xs.push(Cell(i))\n    }\n}',
     'shrink': 'func shrink(var xs: [Cell]) {\n    xs.clear()\n}',
     'takeh': 'func takeh(var s: shared Pair) {\n    s = shared Pair(Cell(0))\n}',
@@ -460,7 +460,7 @@ class BorrowGen:
                              '    func wipe() {\n        self.xs.clear()\n    }\n'
                              '    func fill() {\n        for i in range(64) {\n'
                              '            self.xs.push(Cell(i))\n        }\n    }\n'
-                             '    func each(f: func(Int)) {\n        for x in self.xs {\n'
+                             '    func each(f: func(Int) -> Void) {\n        for x in self.xs {\n'
                              '            f(x.v)\n        }\n    }\n}')
             b.line('var o = Bag()')
             L = 'o.xs'
@@ -505,7 +505,7 @@ class BorrowGen:
             b.line('println("{r}")')
         elif form == 'nocopy':
             self.tops.append('nocopy object Tok {\n    val n: Int\n}')
-            self.tops.append('func usetok(t: Tok, f: func()) -> Int {\n    f()\n    return t.n\n}')
+            self.tops.append('func usetok(t: Tok, f: func() -> Void) -> Int {\n    f()\n    return t.n\n}')
             b.line('var ts = [Tok(1), Tok(2)]')
             m = self.pick('ts.clear()', 'ts.pop()', 'ts.remove(0)',
                           'for i in range(64) {\n        ts.push(Tok(i))\n    }')
@@ -693,7 +693,7 @@ class BorrowGen:
         kind = self.pick('arena', 'arena', 'iface', 'iface_named')
         self.tag(kind)
         if kind in ('heap', 'arena'):
-            self.tops.append('object Item {\n    val n: Int\n    func visit(f: func()) {\n'
+            self.tops.append('object Item {\n    val n: Int\n    func visit(f: func() -> Void) {\n'
                              '        f()\n        println("{self.n}")\n    }\n}')
             if kind == 'heap':
                 b.line('var it = heap Item(7)')
@@ -710,13 +710,13 @@ class BorrowGen:
             if via == 'method':
                 b.line(f'it.visit({lam})')
             else:
-                self.tops.append('func visit_it(var x: Item, f: func()) {\n    x.visit(f)\n}')
+                self.tops.append('func visit_it(var x: Item, f: func() -> Void) {\n    x.visit(f)\n}')
                 b.line(f'visit_it(it, {lam})')
         else:
-            self.tops.append('interface Act {\n    func act(f: func())\n}')
-            self.tops.append('object Small impl Act {\n    val n: Int\n    func act(f: func()) {\n'
+            self.tops.append('interface Act {\n    func act(f: func() -> Void)\n}')
+            self.tops.append('object Small impl Act {\n    val n: Int\n    func act(f: func() -> Void) {\n'
                              '        f()\n        println("small {self.n}")\n    }\n}')
-            self.tops.append('object Other impl Act {\n    val n: Int\n    func act(f: func()) {\n'
+            self.tops.append('object Other impl Act {\n    val n: Int\n    func act(f: func() -> Void) {\n'
                              '        f()\n        println("other {self.n}")\n    }\n}')
             repl = 'x = Small(1)' if kind == 'iface' else 'gx = Small(1)'
             if kind == 'iface':

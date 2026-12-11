@@ -4,7 +4,7 @@
  * which has no bodies. The library's own build writes, above every public
  * function and method of the stub, what the checker found for it:
  *
- *     -- iron-stub-borrow: 5
+ *     -- iron-stub-borrow: 6
  *     //iron:stamp verified
  *     //iron:summary &self>result
  *     pub func first() -> *Int {
@@ -36,7 +36,8 @@
  * checked capabilities (analyzer/caps.h): `//iron:caps <list>` above every
  * public function and method, `none` included, and
  * `//iron:caps blocks <list>` above a public object whose blocks have any.
- * A function of a stub of an earlier format has every capability. */
+ * Before format 5 a function has every capability. Format 6 requires the
+ * return type in each function type printed in the stub. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -48,7 +49,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 5
+#define IRON_STUB_BORROW_VERSION 6
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
  * read (a newer format). */

@@ -922,7 +922,7 @@ module.exports = grammar({
       optional('threadsafe'), 'func', optional(seq('(',
         optional(seq($._type, repeat(seq(',', $._type)))),
       ')')),
-      optional(seq('->', $._type)),
+      '->', $._type,
     )),
 
     // (T, U)  — tuple type, arity >= 2

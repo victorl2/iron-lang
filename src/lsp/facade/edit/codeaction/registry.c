@@ -9,6 +9,26 @@
 
 #include <stdlib.h>
 
+/* The parser anchors this diagnostic on the final token of the signature.
+ * Resolve translates its inclusive byte endpoint to the client's encoding. */
+static void add_void_return(const Iron_Diagnostic *diag, struct IronLsp_Document *doc,
+                            struct IronLsp_WorkspaceIndex *wi, Iron_Arena *arena,
+                            IronLsp_CodeAction *out, size_t cap, size_t *count) {
+    (void)wi;
+    (void)arena;
+    *count = 0;
+    if (!diag || !doc || !cap || !diag->span.end_line) return;
+    out[0] = (IronLsp_CodeAction){
+        .title = "Insert ' -> Void'",
+        .kind = "quickfix",
+        .originating_diag = diag,
+        .is_preferred = true,
+        .insert_after_diag = true,
+        .edit_new_text = " -> Void",
+    };
+    *count = 1;
+}
+
 /* Sort order MUST be ASC by numeric code value (bsearch invariant; the
  * test_table_sorted_asc_by_code unit test enforces this). Note that
  * IRON_ERR_TYPE_MISMATCH_LITERAL = 292 and IRON_ERR_MISSING_RETURN = 293
@@ -16,6 +36,7 @@
  * therefore sort AFTER 262/264, not before. */
 const IronLsp_QuickfixEntry ilsp_quickfix_table[] = {
     /* 176  */ { IRON_ERR_MISSING_VAL_VAR,          ilsp_quickfix_missing_val_var          },  /* Phase 34 LSP-06 */
+    /* 177  */ { IRON_ERR_FUNC_TYPE_RETURN,         add_void_return                       },
     /* 200  */ { IRON_ERR_UNDEFINED_VAR,            ilsp_quickfix_undefined_var            },
     /* 238  */ { IRON_ERR_READONLY_WRITE_SELF,      ilsp_quickfix_readonly_write_self      },
     /* 239  */ { IRON_ERR_READONLY_CALLS_MUTATING,  ilsp_quickfix_readonly_calls_mutating  },

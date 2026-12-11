@@ -1,0 +1,10 @@
+func identity[T](x: T) -> T { return x }
+
+func say() -> Void { println("named") }
+
+func main() {
+    var fs: [func() -> Void] = []
+    fs.push(func() { println("lambda") })
+    fs.push(identity[func() -> Void](say))
+    for f in fs { f() }
+}

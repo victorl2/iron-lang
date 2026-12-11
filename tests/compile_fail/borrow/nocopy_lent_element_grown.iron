@@ -1,5 +1,5 @@
 nocopy object Token { val n: Int }
-func use(t: Token, f: func()) -> Int {
+func use(t: Token, f: func() -> Void) -> Int {
     f()
     return t.n
 }

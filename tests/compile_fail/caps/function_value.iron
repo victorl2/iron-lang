@@ -4,7 +4,7 @@ func shout() {
 }
 
 //iron:caps none
-func pick() -> func() {
+func pick() -> func() -> Void {
     return shout
 }
 

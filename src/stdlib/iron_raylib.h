@@ -1691,7 +1691,7 @@ void Iron_audiostream_set_buffer_size_default(struct Iron_AudioStream self, int3
 
 /* Phase 73-01: AUDIO-12 callback wirings (5) — close AUDIO-12 at 19/19.
  * Consume the 16-slot Iron_Closure → AudioCallback trampoline built in
- * Plan 68-01 Task 3.  Iron `func(Int, UInt32)` lowers to Iron_Closure
+ * Plan 68-01 Task 3.  Iron `func(Int, UInt32) -> Void` lowers to Iron_Closure
  * at foreign-method boundary (verified via debug-build probe). */
 void Iron_audiostream_set_callback(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb);
 void Iron_audiostream_attach_processor(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb);

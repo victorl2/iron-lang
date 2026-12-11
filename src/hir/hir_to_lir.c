@@ -2009,7 +2009,6 @@ static void lower_type_decls_from_ast(HIR_to_LIR_Ctx *ctx) {
         if (!fd->is_extern) continue;
 
         Iron_Type *ret_type = fd->resolved_return_type;
-        if (ret_type && ret_type->kind == IRON_TYPE_VOID) ret_type = NULL;
 
         /* Build param types array */
         Iron_Type **param_types = NULL;
@@ -2042,7 +2041,7 @@ static void lower_type_decls_from_ast(HIR_to_LIR_Ctx *ctx) {
         fn->is_extern     = true;
         fn->extern_c_name = fd->extern_c_name;
         iron_lir_module_add_extern(ctx->lir_module, fd->name, fd->extern_c_name,
-                                   param_types, fd->param_count, ret_type);
+                                   param_types, fd->param_count, fn->return_type);
     }
 }
 
@@ -6215,7 +6214,6 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
      * An empty pfor body is valid (e.g. parallel { } for sync-only use). */
     bool is_lifted = hir_func->name && strncmp(hir_func->name, "__", 2) == 0;
     Iron_Type *ret_type = hir_func->return_type;
-    if (ret_type && ret_type->kind == IRON_TYPE_VOID) ret_type = NULL;
 
     /* Build LIR param array */
     int param_count = hir_func->param_count;

@@ -1,17 +1,17 @@
 -- B3: a global interface variable assigned after its method returned, or
 -- by a closure the method is given but does not run.
 interface Act {
-    func act(f: func())
-    func keep(f: func())
+    func act(f: func() -> Void)
+    func keep(f: func() -> Void)
 }
 
 object Small impl Act {
     val n: Int
-    func act(f: func()) {
+    func act(f: func() -> Void) {
         f()
         println("small {self.n}")
     }
-    func keep(f: func()) {
+    func keep(f: func() -> Void) {
         println("kept {self.n}")
     }
 }

@@ -245,6 +245,30 @@ async def test_code_action_resolve_materialises_edit(client, tmp_path):
     )
 
 
+@pytest.mark.asyncio
+async def test_function_type_return_quickfix(client, tmp_path):
+    # Both closing parentheses are on this line. Insert after the type's.
+    source = "func invoke(f: func(Int)) {}\n"
+    path = tmp_path / "callback.iron"
+    path.write_text(source, encoding="utf-8")
+    uri = path.as_uri()
+    client.text_document_did_open(types.DidOpenTextDocumentParams(
+        text_document=types.TextDocumentItem(uri=uri, language_id="iron", version=1, text=source)))
+    await _drain_diagnostics(client)
+    point = types.Position(line=0, character=source.index(")") + 1)
+    actions = await client.text_document_code_action_async(types.CodeActionParams(
+        text_document=types.TextDocumentIdentifier(uri=uri),
+        range=types.Range(start=point, end=point),
+        context=types.CodeActionContext(diagnostics=[])))
+    action = next(a for a in actions if a.title == "Insert ' -> Void'")
+    resolved = await client.code_action_resolve_async(action)
+    edits = (resolved.edit.changes[uri] if resolved.edit.changes
+             else resolved.edit.document_changes[0].edits)
+    assert len(edits) == 1
+    assert edits[0].range == types.Range(start=point, end=point)
+    assert edits[0].new_text == " -> Void"
+
+
 # ── Test 4: stale version returns edit: null ──────────────────────
 
 @pytest.mark.asyncio

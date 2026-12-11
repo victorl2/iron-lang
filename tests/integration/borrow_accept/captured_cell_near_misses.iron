@@ -6,7 +6,7 @@ object P {
 }
 
 object Keep {
-    val run: func()
+    val run: func() -> Void
 }
 
 func inside_block() -> Int {

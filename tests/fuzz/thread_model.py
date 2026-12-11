@@ -98,8 +98,12 @@ HELPERS = {
     return c.v
 }
 
+func call_sink(f: func(Int) -> Void, n: Int) {
+    f(n)
+}
+
 func look(c: shared Cell) {
-    eat(c.v + glance(c))
+    call_sink(eat, c.v + glance(c))
 }
 ''',
     'detach': '''func detach(c: shared Cell) {

@@ -71,7 +71,7 @@ static void test_loop_over_a_copy(void) {
     const char *src =
         "var items: [Int] = [4, 5]\n"
         "func append(x: Int) { items.push(x) }\n"
-        "func invoke(f: func()) { f() }\n"
+        "func invoke(f: func() -> Void) { f() }\n"
         "//iron:borrow\n"
         "func main() {\n"
         "    var visited = 0\n"

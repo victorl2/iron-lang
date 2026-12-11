@@ -1,6 +1,6 @@
 object Item {
     val n: Int
-    func visit(f: func()) {
+    func visit(f: func() -> Void) {
         println("{self.n}")
         f()
     }

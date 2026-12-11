@@ -1776,24 +1776,6 @@ static bool types_assignable(const Iron_Type *decl_t, const Iron_Type *init_t) {
      * wrapping IRON_TYPE_PTR for `?*T`). */
     if (decl_t->kind == IRON_TYPE_PTR && init_t->kind != IRON_TYPE_PTR) return false;
     if (decl_t->kind != IRON_TYPE_PTR && init_t->kind == IRON_TYPE_PTR) return false;
-    /* func-type compatibility: two func types with equal param counts are compatible
-     * when their return types are both "void-like" (either IRON_TYPE_VOID or NULL).
-     * This allows lambdas with unresolved return type (NULL) to be passed to
-     * parameters typed as func() -> Void. */
-    if (decl_t->kind == IRON_TYPE_FUNC && init_t->kind == IRON_TYPE_FUNC) {
-        if (decl_t->func.param_count == init_t->func.param_count) {
-            bool decl_void = (!decl_t->func.return_type ||
-                              decl_t->func.return_type->kind == IRON_TYPE_VOID);
-            bool init_void = (!init_t->func.return_type ||
-                              init_t->func.return_type->kind == IRON_TYPE_VOID);
-            if (decl_void && init_void) {
-                for (int i = 0; i < decl_t->func.param_count; i++)
-                    if (!iron_type_equals(decl_t->func.param_types[i], init_t->func.param_types[i]))
-                        return false;
-                return true;
-            }
-        }
-    }
     /* Interface assignment: a concrete object type is assignable to an interface
      * type when the object declares `impl` for that interface. */
     if (decl_t->kind == IRON_TYPE_INTERFACE && init_t->kind == IRON_TYPE_OBJECT) {
@@ -3770,7 +3752,6 @@ static Iron_Type *array_ext_param_type(TypeCtx *ctx, Iron_Node *ann, Iron_Method
     if (ta->func_return) {
         ret = array_ext_sig_type(ctx, ta->func_return, ext, elem, bind);
         if (!ret) return NULL;
-        if (ret->kind == IRON_TYPE_VOID) ret = NULL;
     }
     return iron_type_make_func(ctx->arena, pts, ta->func_param_count, ret);
 }
@@ -4027,19 +4008,6 @@ static bool push_type_compatible(const Iron_Type *elem_type,
 
     /* Exact structural match (primitive singletons, func types, arrays, etc.) */
     if (iron_type_equals(elem_type, arg_type)) return true;
-
-    /* A lambda without a return type returns nothing: it is a
-     * `func(...) -> Void`, as an argument or a binding takes it (#1422). */
-    if (elem_type->kind == IRON_TYPE_FUNC && arg_type->kind == IRON_TYPE_FUNC &&
-        elem_type->func.is_threadsafe == arg_type->func.is_threadsafe &&
-        elem_type->func.param_count == arg_type->func.param_count &&
-        (!elem_type->func.return_type || elem_type->func.return_type->kind == IRON_TYPE_VOID) &&
-        (!arg_type->func.return_type || arg_type->func.return_type->kind == IRON_TYPE_VOID)) {
-        for (int i = 0; i < elem_type->func.param_count; i++)
-            if (!iron_type_equals(elem_type->func.param_types[i], arg_type->func.param_types[i]))
-                return false;
-        return true;
-    }
 
     /* Object == Object: same decl required. iron_type_equals should cover
      * this, but we double-check in case two Iron_Type values reference the

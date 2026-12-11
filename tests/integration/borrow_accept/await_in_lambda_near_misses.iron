@@ -1,6 +1,6 @@
 -- E0325: a lambda that awaits one task while the function awaits another;
 -- a lambda that awaits a task of its own, twice run.
-func maybe(n: Int, f: func()) {
+func maybe(n: Int, f: func() -> Void) {
     if n > 2 {
         f()
     }
