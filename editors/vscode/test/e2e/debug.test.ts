@@ -18,6 +18,20 @@ function findIron(): string | undefined {
   return r.status === 0 ? r.stdout.trim().split(/\r?\n/)[0] : undefined;
 }
 
+// Stop a session and wait until VS Code reports it ended. stopDebugging
+// resolves before that, and a test that started its own session then could
+// find the old one as vscode.debug.activeDebugSession, its adapter gone
+// ("No debugger available, can not send 'stackTrace'", #1398).
+async function stopAndWait(session: vscode.DebugSession): Promise<void> {
+  const ended = new Promise<void>((resolve) => {
+    const sub = vscode.debug.onDidTerminateDebugSession((s) => {
+      if (s.id === session.id) { sub.dispose(); resolve(); }
+    });
+  });
+  await vscode.debug.stopDebugging(session);
+  await ended;
+}
+
 suite('iron-lsp e2e: iron debug type', () => {
   test('stops on a .iron breakpoint with Iron names', async function () {
     this.timeout(180_000);
@@ -30,13 +44,15 @@ suite('iron-lsp e2e: iron debug type', () => {
     const uri = vscode.Uri.file(src);
     vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(2, 0)))]);
 
-    let stopped: (() => void) | undefined;
+    // The session that stopped is the one whose adapter sent the event,
+    // not whichever vscode.debug.activeDebugSession names (#1398).
+    let stopped: ((s: vscode.DebugSession) => void) | undefined;
     let failed: ((e: Error) => void) | undefined;
-    const stop = new Promise<void>((resolve, reject) => { stopped = resolve; failed = reject; });
+    const stop = new Promise<vscode.DebugSession>((resolve, reject) => { stopped = resolve; failed = reject; });
     const tracker = vscode.debug.registerDebugAdapterTrackerFactory('iron', {
-      createDebugAdapterTracker: () => ({
+      createDebugAdapterTracker: (session) => ({
         onDidSendMessage: (m: any) => {
-          if (m.type === 'event' && m.event === 'stopped') stopped?.();
+          if (m.type === 'event' && m.event === 'stopped') stopped?.(session);
           if (m.type === 'response' && !m.success && (m.command === 'initialize' || m.command === 'launch')) {
             failed?.(new Error(m.message ?? 'launch failed'));
           }
@@ -48,13 +64,13 @@ suite('iron-lsp e2e: iron debug type', () => {
         type: 'iron', request: 'launch', name: 'e2e', program: src,
       });
       assert.ok(ok, 'startDebugging returned false');
+      let session: vscode.DebugSession;
       try {
-        await Promise.race([stop, new Promise((_, rej) => setTimeout(() => rej(new Error('no stop within 120s')), 120_000))]);
+        session = await Promise.race([stop, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no stop within 120s')), 120_000))]);
       } catch (e) {
         if (String(e).includes('no debugger found')) this.skip();
         throw e;
       }
-      const session = vscode.debug.activeDebugSession!;
       const threads = await session.customRequest('threads');
       const tid = threads.threads[0].id;
       const st = await session.customRequest('stackTrace', { threadId: tid });
@@ -70,7 +86,7 @@ suite('iron-lsp e2e: iron debug type', () => {
       assert.strictEqual(locals.w, '0');
       assert.strictEqual(locals.h, '2');
       assert.ok(!Object.keys(locals).some((n) => n.startsWith('_')), `temporaries shown: ${Object.keys(locals)}`);
-      await vscode.debug.stopDebugging(session);
+      await stopAndWait(session);
     } finally {
       tracker.dispose();
       vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
@@ -143,25 +159,37 @@ suite('iron-lsp e2e: iron debug type', () => {
     const repo = path.resolve(__dirname, '..', '..', '..', '..', '..');
     const uri = vscode.Uri.file(path.join(repo, 'tests', 'integration', 'debug', 'conditions.iron'));
     vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(28, 0)))]);
-    let stopped: ((tid: number) => void) | undefined;
-    const stop = new Promise<number>((resolve) => { stopped = resolve; });
+    let stopped: ((at: { session: vscode.DebugSession; tid: number }) => void) | undefined;
+    let failed: ((e: Error) => void) | undefined;
+    const stop = new Promise<{ session: vscode.DebugSession; tid: number }>((resolve, reject) => {
+      stopped = resolve; failed = reject;
+    });
     const tracker = vscode.debug.registerDebugAdapterTrackerFactory('iron', {
-      createDebugAdapterTracker: () => ({
+      createDebugAdapterTracker: (session) => ({
         onDidSendMessage: (m: any) => {
-          if (m.type === 'event' && m.event === 'stopped') stopped?.(m.body.threadId);
+          if (m.type === 'event' && m.event === 'stopped') stopped?.({ session, tid: m.body.threadId });
+          if (m.type === 'response' && !m.success && (m.command === 'initialize' || m.command === 'launch')) {
+            failed?.(new Error(m.message ?? 'launch failed'));
+          }
         },
       }),
     });
     try {
       await vscode.commands.executeCommand('iron.debugTest', uri, 'sums the first ten');
-      const tid = await stop;
-      const session = vscode.debug.activeDebugSession!;
+      let at: { session: vscode.DebugSession; tid: number };
+      try {
+        at = await Promise.race([stop, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no stop within 120s')), 120_000))]);
+      } catch (e) {
+        if (String(e).includes('no debugger found')) this.skip();
+        throw e;
+      }
+      const { session, tid } = at;
       const st = await session.customRequest('stackTrace', { threadId: tid });
       assert.strictEqual(st.stackFrames[0].line, 29);
       const total = await session.customRequest('evaluate',
         { expression: 'total', frameId: st.stackFrames[0].id, context: 'watch' });
       assert.strictEqual(total.result, '45');
-      await vscode.debug.stopDebugging(session);
+      await stopAndWait(session);
     } finally {
       tracker.dispose();
       vscode.debug.removeBreakpoints(vscode.debug.breakpoints);
