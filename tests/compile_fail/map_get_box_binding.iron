@@ -1,0 +1,9 @@
+// A table owns its nocopy values as a list owns its elements: m.get(k)
+// lends the value, and binding it would give the box a second owner that
+// frees it again (#1313).
+func main() {
+    var m = Map[String, Box[Int]]()
+    m.put("a", Box(1))
+    val b = m.get("a")
+    println("{b.is_null()}")
+}

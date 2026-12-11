@@ -1,0 +1,10 @@
+// copy() of a list of lists of boxes copies the inner lists, and with them
+// the boxes (#1313).
+func main() {
+    var xs: [[Box[Int]]] = []
+    var ys: [Box[Int]] = []
+    ys.push(Box(1))
+    xs.push(ys.take())
+    val c = xs.copy()
+    println("{c.len()}")
+}

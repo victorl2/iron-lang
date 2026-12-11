@@ -3336,7 +3336,9 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
              strcmp(expr->method_call.object->type->rc.inner->object.decl->name, "Set") == 0) &&
             expr->method_call.method) {
             const char *m = expr->method_call.method;
-            const char *tm = strcmp(m, "copy") == 0 ? "clone" : m;
+            /* (a value holding a nocopy part is lent, not copied, #1313) */
+            const char *tm = strcmp(m, "copy") == 0 ? "clone"
+                           : iron_hir_map_get_lends(expr) ? "lend" : m;
             size_t nl = strlen(tm) + 8;
             char *fn = (char *)iron_arena_alloc(ctx->lir_arena, nl, 1);
             if (!fn) iron_oom_abort("hir_to_lir.c:rc_hash_method_name");
@@ -3383,7 +3385,8 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 /* Map / Set methods (#193): `__hash.<m>` is resolved to the
                  * per-type table function once the emitter knows the C names
                  * (emit_resolve_hash_calls). copy() is the table's clone. */
-                const char *tm = strcmp(m, "copy") == 0 ? "clone" : m;
+                const char *tm = strcmp(m, "copy") == 0 ? "clone"
+                               : iron_hir_map_get_lends(expr) ? "lend" : m;
                 size_t nl = strlen(tm) + 8;
                 char *fn = (char *)iron_arena_alloc(ctx->lir_arena, nl, 1);
                 if (!fn) iron_oom_abort("hir_to_lir.c:hash_method_name");
@@ -4977,7 +4980,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                    (hir_type_owns_list(type, 0) ||
                                     /* a nocopy payload has the subject as its
                                      * single owner, likewise */
-                                    iron_type_nocopy_part(type) != NULL);
+                                    iron_type_held_nocopy_part(type) != NULL);
             /* The temporary of `val (a, b) = f()` or `= (xs, 1)`: its
              * elements move into the bindings, which drop them; the
              * temporary is not dropped. */

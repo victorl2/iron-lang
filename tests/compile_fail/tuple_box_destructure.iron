@@ -1,0 +1,7 @@
+// Taking apart a tuple binding copies its elements: the box would have the
+// tuple and the new binding as owners (#1313).
+func main() {
+    val t = (Box(3), 4)
+    val (a, n) = t
+    println("{a.is_null()} {n}")
+}

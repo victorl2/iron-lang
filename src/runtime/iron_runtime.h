@@ -2281,7 +2281,9 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
  * is duplicated (string retain, rc retain, list clone, object copy glue);
  * drops are what scope exit runs. Keys and values are owned by the table:
  * put takes ownership of its arguments, remove and free drop what they
- * remove, get and get_or hand out a fixed-up copy.
+ * remove, get and get_or hand out a fixed-up copy. lend is get for a value
+ * that holds a nocopy part: the table keeps it, and the caller reads it in
+ * place for the rest of the expression (#1313).
  */
 #define IRON_HSLOT_EMPTY   0
 #define IRON_HSLOT_FULL    1
@@ -2387,6 +2389,11 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         int64_t at = NAME##_find(m, &key); NAME##_kdrop(&key); \
         if (at < 0) iron_panic_key_missing(site_file, site_line); \
         V out = m->vals[at]; NAME##_vcopy(&out); return out; \
+    } \
+    IRON_HT_CHECK_FN V NAME##_lend_at(const NAME *m, K key, const char *site_file, int site_line) { \
+        int64_t at = NAME##_find(m, &key); NAME##_kdrop(&key); \
+        if (at < 0) iron_panic_key_missing(site_file, site_line); \
+        return m->vals[at]; \
     } \
     IRON_HT_FN V NAME##_get_or(const NAME *m, K key, V dflt) { \
         int64_t at = NAME##_find(m, &key); NAME##_kdrop(&key); \

@@ -1,0 +1,6 @@
+// values() is a fresh list of copies of the values (#1313).
+func main() {
+    var m = Map[String, Box[Int]]()
+    m.put("a", Box(1))
+    println("{m.values().len()}")
+}

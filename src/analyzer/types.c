@@ -800,8 +800,8 @@ bool iron_type_is_shared_handle(const Iron_Type *t) {
 /* The nocopy object type `t` is or holds by value (through fields, fixed
  * arrays, optionals, tuples and enum payloads), or NULL. A dynamic list is
  * left to the list rule (E0328); rc, weak rc and pointers share. */
-static const Iron_Type *nocopy_part(const Iron_Type *t,
-                                    const Iron_Type **path, int depth, bool include_handles) {
+static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, int depth,
+                                    bool include_handles, bool through_containers) {
     if (!t || depth >= 64) return NULL;
     /* Recursive aggregate types are graphs, not trees.  The old depth limit
      * expanded every payload branch before reaching depth 16, making enums
@@ -811,13 +811,13 @@ static const Iron_Type *nocopy_part(const Iron_Type *t,
     path[depth] = t;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return nocopy_part(t->nullable.inner, path, depth + 1, include_handles);
+            return nocopy_part(t->nullable.inner, path, depth + 1, include_handles, through_containers);
         case IRON_TYPE_ARRAY:
-            if (t->array.size < 0 && !t->array.is_bounded) return NULL;
-            return nocopy_part(t->array.elem, path, depth + 1, include_handles);
+            if (t->array.size < 0 && !t->array.is_bounded && !through_containers) return NULL;
+            return nocopy_part(t->array.elem, path, depth + 1, include_handles, through_containers);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++) {
-                const Iron_Type *r = nocopy_part(t->tuple.elem_types[i], path, depth + 1, include_handles);
+                const Iron_Type *r = nocopy_part(t->tuple.elem_types[i], path, depth + 1, include_handles, through_containers);
                 if (r) return r;
             }
             return NULL;
@@ -828,7 +828,7 @@ static const Iron_Type *nocopy_part(const Iron_Type *t,
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
                 for (int k = 0; k < ev->payload_count; k++) {
                     const Iron_Type *r =
-                        nocopy_part(t->enu.variant_payload_types[v][k], path, depth + 1, include_handles);
+                        nocopy_part(t->enu.variant_payload_types[v][k], path, depth + 1, include_handles, through_containers);
                     if (r) return r;
                 }
             }
@@ -837,9 +837,17 @@ static const Iron_Type *nocopy_part(const Iron_Type *t,
             if (!t->object.decl || (!include_handles && iron_type_is_shared_handle(t))) return NULL;
             Iron_ObjectDecl *od = t->object.decl;
             if (od->is_nocopy) return t;
+            if (through_containers && t->object.elem && od->name &&
+                (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0)) {
+                const Iron_Type *r = nocopy_part(t->object.elem, path, depth + 1,
+                                                 include_handles, through_containers);
+                return r ? r : nocopy_part(t->object.elem2, path, depth + 1,
+                                           include_handles, through_containers);
+            }
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
-                const Iron_Type *r = f ? nocopy_part(f->resolved_type, path, depth + 1, include_handles) : NULL;
+                const Iron_Type *r = f ? nocopy_part(f->resolved_type, path, depth + 1, include_handles,
+                                                       through_containers) : NULL;
                 if (r) return r;
             }
             return NULL;
@@ -851,14 +859,19 @@ static const Iron_Type *nocopy_part(const Iron_Type *t,
 
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t) {
     const Iron_Type *path[64];
-    return nocopy_part(t, path, 0, false);
+    return nocopy_part(t, path, 0, false, false);
+}
+
+const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t) {
+    const Iron_Type *path[64];
+    return nocopy_part(t, path, 0, false, true);
 }
 
 /* Reference-counted resource handles also lend at a parameter boundary.
  * Their separate closure-capture convention retains a handle instead. */
 const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
     const Iron_Type *path[64];
-    return nocopy_part(t, path, 0, true);
+    return nocopy_part(t, path, 0, true, false);
 }
 
 bool iron_type_is_void_pointer(const Iron_Type *t) {

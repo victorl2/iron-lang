@@ -683,6 +683,9 @@ bool            iron_hir_var_is_boxed(IronHIR_Module *mod, IronHIR_VarId id);
 bool iron_hir_expr_is_place(const IronHIR_Expr *e);
 /* A list `get` / `get_unchecked` result: an element the list keeps owning. */
 bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e);
+/* `m.get(k)` on a map whose value holds a nocopy part: it lends the value
+ * (the table's `_lend`, no copy fixup) instead of copying it (#1313). */
+bool iron_hir_map_get_lends(const IronHIR_Expr *e);
 /* The temporary of a destructuring `val (a, b) = expr` whose tuple belongs
  * to nothing else (hir_lower.c names it `__tuple_mv_`): its elements move
  * into the bindings and the temporary itself is not dropped. */

@@ -1,0 +1,134 @@
+-- A table owns its nocopy values (a Box, or a value holding one) as a list
+-- owns its elements. `m.get(k)` copied the value out: the copy of a Box
+-- shared the table's heap cell, so it was freed twice, by the copy at the
+-- end of the statement or binding and again by the table (#1313). `for
+-- (k, v) in m` read each value the same way. Now `m.get(k)` of such a value
+-- lends it in place, as `xs[i]` does, and the loop lends each value; a
+-- copy (binding, values(), get_or, copy()) is E0286. A Box in an optional
+-- leaked its cell, and a Box enum payload did not compile.
+object H {
+    val b: Box[Int]
+    val s: String
+}
+
+enum E {
+    A(Box[Int]),
+    B,
+}
+
+object Opt {
+    val b: Box[Int]?
+}
+
+func peek(b: Box[Int]) -> Bool {
+    return b.is_null()
+}
+
+//iron:noborrow
+func lend_values() {
+    var m = Map[String, Box[Int]]()
+    m.put("a", Box(1))
+    m.put("b", Box(2))
+    println("get {m.get("a").unwrap()} {m.get("b").is_null()} {peek(m.get("a"))}")
+    for (k, v) in m {
+        if k == "b" {
+            println("loop {v.unwrap()}")
+        }
+    }
+    m.put("a", Box(3))
+    println("put {m.get("a").unwrap()} {m.remove("b")} {m.len()}")
+}
+
+//iron:noborrow
+func lend_holders() {
+    var m = Map[Int, H]()
+    m.put(1, H(Box(4), "x"))
+    m.put(2, H(Box(5), "y"))
+    println("holder {m.get(1).s} {m.get(2).b.unwrap()}")
+    var n = 0
+    for (k, v) in m {
+        n += k + v.s.len()
+    }
+    println("holder loop {n}")
+    var lists = Map[String, [Box[Int]]]()
+    var xs: [Box[Int]] = []
+    xs.push(Box(6))
+    lists.put("l", xs.take())
+    println("list {lists.get("l").len()} {lists.get("l")[0].unwrap()}")
+    var inner = Map[String, Box[Int]]()
+    inner.put("i", Box(7))
+    var nested = Map[String, Map[String, Box[Int]]]()
+    nested.put("n", inner.take())
+    println("nested {nested.get("n").get("i").unwrap()}")
+}
+
+//iron:noborrow
+func lend_enums() {
+    var m = Map[String, E]()
+    m.put("a", E.A(Box(8)))
+    m.put("b", E.B)
+    match m.get("a") {
+        E.A(b) -> {
+            println("enum {b.unwrap()}")
+        }
+        E.B -> {
+            println("enum B")
+        }
+    }
+    var seen = 0
+    for (k, v) in m {
+        match v {
+            E.A(b) -> {
+                seen += 1
+            }
+            E.B -> {
+                seen += 10
+            }
+        }
+    }
+    println("enum loop {seen}")
+    val e = E.A(Box(9))
+    match e {
+        E.A(b) -> {
+            println("payload {b.unwrap()}")
+        }
+        E.B -> {
+            println("payload B")
+        }
+    }
+}
+
+//iron:noborrow
+func optionals() {
+    val o: Box[Int]? = Box(10)
+    if o != null {
+        println("opt {o.unwrap()}")
+    }
+    var os: [Box[Int]?] = []
+    os.push(Box(11))
+    os.push(null)
+    var om = Map[String, Box[Int]?]()
+    om.put("a", Box(12))
+    om.put("a", null)
+    om.put("b", Box(13))
+    val h = Opt(Box(14))
+    println("opt {os.len()} {om.len()}")
+}
+
+//iron:noborrow
+func shared_table() {
+    val sm = shared Map[String, Box[Int]]()
+    sm.put("s", Box(15))
+    println("shared {sm.get("s").unwrap()}")
+    for (k, v) in sm {
+        println("shared loop {k} {v.unwrap()}")
+    }
+}
+
+func main() {
+    lend_values()
+    lend_holders()
+    lend_enums()
+    optionals()
+    shared_table()
+}

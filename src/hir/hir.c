@@ -864,9 +864,23 @@ bool iron_hir_tuple_temp_moves(const IronHIR_Expr *base) {
            iron_hir_tuple_temp_name_moves(base->ident.name);
 }
 
+bool iron_hir_map_get_lends(const IronHIR_Expr *e) {
+    if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method ||
+        strcmp(e->method_call.method, "get") != 0 || !e->method_call.object)
+        return false;
+    const Iron_Type *t = e->method_call.object->type;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "Map") == 0 && t->object.elem2 &&
+           iron_type_held_nocopy_part(t->object.elem2) != NULL;
+}
+
 bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e) {
     if (!e || e->kind != IRON_HIR_EXPR_METHOD_CALL || !e->method_call.method) return false;
-    /* `m.get(k)` on a Map hands out an owned copy (#193), not a view. */
+    /* `m.get(k)` on a Map hands out an owned copy (#193), not a view,
+     * unless the value holds a nocopy part: then it lends the value in
+     * place, like a list element (#1313). */
+    if (iron_hir_map_get_lends(e)) return true;
     if (e->method_call.object && e->method_call.object->type &&
         e->method_call.object->type->kind != IRON_TYPE_ARRAY) return false;
     return strcmp(e->method_call.method, "get") == 0 ||

@@ -1,0 +1,7 @@
+// get_or hands out a copy of the value or the default: a nocopy value
+// cannot be copied (#1313).
+func main() {
+    var m = Map[String, Box[Int]]()
+    m.put("a", Box(1))
+    println("{m.get_or("a", Box(2)).is_null()}")
+}

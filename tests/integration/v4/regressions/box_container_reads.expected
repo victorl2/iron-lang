@@ -1,0 +1,14 @@
+get 1 false false
+loop 2
+put 3 true 1
+holder x 5
+holder loop 5
+list 1 6
+nested 7
+enum 8
+enum loop 11
+payload 9
+opt 10
+opt 2 2
+shared 15
+shared loop s 15

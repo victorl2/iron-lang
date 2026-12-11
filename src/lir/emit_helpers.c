@@ -2099,6 +2099,8 @@ bool optional_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy) {
     const Iron_Type *in = t->nullable.inner;
     switch ((int)in->kind) {
     case IRON_TYPE_OBJECT:
+        /* (a `Box[T]?` frees its cell with the optional, #1313) */
+        if (!want_copy && emit_field_is_box(in)) return true;
         return in->object.decl && od_lifecycle_rec(ctx, in->object.decl, want_copy, 1);
     case IRON_TYPE_INTERFACE: return iface_needs_glue(ctx, in, want_copy);
     case IRON_TYPE_ENUM:      return enum_needs_glue(ctx, in, want_copy);
@@ -2941,7 +2943,9 @@ static void emit_hash_glue(EmitCtx *ctx, const Iron_Type *t, const char *name, b
         iron_strbuf_appendf(&body, "%s(%s, %s, %s)\n",
                             defer ? "IRON_HMAP_FUNCS" : "IRON_HMAP_DEFINE", name, k_c, v_c);
         iron_strbuf_appendf(&body,
-            "#define %s_get(m, ...) %s_get_at((m), (__VA_ARGS__), IRON_SITE)\n", name, name);
+            "#define %s_get(m, ...) %s_get_at((m), (__VA_ARGS__), IRON_SITE)\n"
+            "#define %s_lend(m, ...) %s_lend_at((m), (__VA_ARGS__), IRON_SITE)\n",
+            name, name, name, name);
     } else {
         iron_strbuf_appendf(&body, "%s(%s, %s)\n",
                             defer ? "IRON_HSET_FUNCS" : "IRON_HSET_DEFINE", name, k_c);

@@ -1,0 +1,11 @@
+// copy() clones every value; an object holding a Box cannot be cloned (#1313).
+object H {
+    val b: Box[Int]
+}
+
+func main() {
+    var m = Map[String, H]()
+    m.put("a", H(Box(1)))
+    val c = m.copy()
+    println("{c.len()}")
+}
