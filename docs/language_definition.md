@@ -3213,7 +3213,8 @@ instance is destroyed (stack scope exit, `free`, last `shared` handle released,
 list cleared), with `self` bound to the dying value. It may contain a
 `copy { ... }` block, run after each implicit or explicit copy of the value
 (`x.copy()` copies an object explicitly, retaining its `shared` fields and
-cloning its list fields). An object declared `nocopy object` (`pub nocopy
+cloning its list fields; on an interface value it is the same copy of the
+object the value holds, and has the interface type). An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
 storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
@@ -3237,7 +3238,7 @@ interface type is move-only, program-wide, whatever object a particular
 value holds. Binding or assigning one from an existing value, copying a
 list or table of them, `keys()`, `values()` and iterating a table keyed by
 it, capturing one by value, returning a field, sending one on a channel,
-and a generic instance whose type argument is the interface are `E0286`,
+`x.copy()`, and a generic instance whose type argument is the interface are `E0286`,
 and the diagnostic names the implementor and where it is declared. Moving
 a fresh value in, lending (parameters, `get`, `for` over a list, method
 calls) keep working. Use the concrete type where values must be copied.
