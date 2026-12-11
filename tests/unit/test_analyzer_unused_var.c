@@ -226,6 +226,39 @@ void test_val_06_interface_mutating_call_no_warn(void) {
     TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR_PARAM));
 }
 
+/* Taking a task handle out of a var parameter (a field of it, or the
+ * parameter itself) empties it: the parameter is mutated (#1379). */
+void test_val_06_task_take_keeps_var_param(void) {
+    analyze_src("object Holder {\n"
+                "    val job: Task[Int]\n"
+                "}\n"
+                "func grab(var h: Holder) -> Task[Int] {\n"
+                "    return h.job.take()\n"
+                "}\n"
+                "func grab_all(var hs: [Holder]) -> Task[Int] {\n"
+                "    return hs[0].job.take()\n"
+                "}\n"
+                "func pass(var t: Task[Int]) -> Task[Int] {\n"
+                "    return t.take()\n"
+                "}\n"
+                "func main() {\n"
+                "    println(\"x\")\n"
+                "}\n");
+    TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR_PARAM));
+}
+
+/* A local taken from may still be a `val`: W0613 stays. */
+void test_val_05_task_take_local_still_warns(void) {
+    analyze_src("func start(n: Int) -> Task[Int] {\n"
+                "    var h = spawn(\"worker\") { return n }\n"
+                "    return h.take()\n"
+                "}\n"
+                "func main() {\n"
+                "    println(\"{await start(1)}\")\n"
+                "}\n");
+    TEST_ASSERT_EQUAL_INT(1, count_with_code(IRON_WARN_UNUSED_VAR));
+}
+
 /* The lint still fires for a var that is neither written nor captured. */
 void test_val_05_plain_unused_var_still_warns(void) {
     analyze_src("func main() {\n"
@@ -256,5 +289,7 @@ int main(void) {
     RUN_TEST(test_val_05_bounded_vector_push_no_warn);
     RUN_TEST(test_val_06_interface_mutating_call_no_warn);
     RUN_TEST(test_val_05_plain_unused_var_still_warns);
+    RUN_TEST(test_val_06_task_take_keeps_var_param);
+    RUN_TEST(test_val_05_task_take_local_still_warns);
     return UNITY_END();
 }

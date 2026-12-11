@@ -8188,6 +8188,15 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 Iron_Type *recv_t = check_expr(ctx, mc->object);
                 if (is_task_handle(recv_t)) {
                     iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "take()", "consume");
+                    /* Taking the handle out of a `var` parameter (or a
+                     * field or element of one) empties it: the parameter
+                     * is mutated and must stay `var` (W0614, #1379). A
+                     * local may be a `val` that is taken from. */
+                    {
+                        Iron_Symbol *root = iron_walk_to_root_binding(mc->object);
+                        if (root && root->sym_kind == IRON_SYM_PARAM)
+                            mark_requires_mutable(ctx, mc->object);
+                    }
                     mc->is_task_take = true;
                     mc->resolved_type = result = recv_t;
                     break;
