@@ -4323,8 +4323,10 @@ stores to a field or implementations of an interface requires a written
   interface value reaches what the fields of the objects that implement
   the interface reach, and a function value what the captures of the
   program's lambdas of the same signature reach: calling a method of the
-  one, or calling the other, is a write of those objects. A value of a
-  generic type inside a generic function shows nothing (6.9.12). A lock
+  one, or calling the other, is a write of those objects. A generic
+  function or method is checked for each instantiation, with the types it
+  is given there: a value of a type parameter reaches what a value of
+  that type reaches. A lock
   held in a field, an element or a part of the value is reached too, with
   what it holds. A `readonly` or `pure`
   method reads the object it is called on, and so does a function whose
@@ -4354,6 +4356,33 @@ stores to a field or implementations of an interface requires a written
   field, and is let through. Neither side counts an object the task keeps
   to itself (a capture or a `val` of the task holding a new object that
   is only reached through, or that the task hands over on a channel).
+  **Private objects.** What a local reaches has an identity too when
+  nothing else can reach it. That holds for a local `val` or `var` that
+  is declared with a value new at every depth and then only used in
+  place. New at every depth: `T(...)` or `shared T(...)` whose arguments
+  are numbers, `Bool`s, strings or new values themselves, a list literal
+  of such values, a call of a function that makes a new object, touches
+  no global and is given only such values; and a local `val` that holds a
+  new value and is named exactly once, there, in the same loop and
+  closure it is declared in (`val one = shared Cell(0)` and then
+  `shared Holder(one)`: the cell has moved into the holder). Used in
+  place: fields and elements are read and written through the local, and
+  what is stored through it is a number, a `Bool`, a string or a new
+  value; a method called on it or on what it reaches, and a function
+  given it, is given besides it only such values, returns a value with no
+  handle in it, touches no global and no lock, and leaves no task
+  running; the local is never copied, stored, returned, sent or captured
+  by a closure, and no handle is read out of it into another binding.
+  Every object reached through such a local is then reached through it
+  alone. So `a.bump()` in the task and `b.bump()` beside it do not
+  conflict when `a` and `b` are two such locals, and neither conflicts
+  with an object reached with no identity. For a local the task captures
+  this needs the spawn to run at most once for each time the local is
+  declared: no loop lies between the declaration and the spawn (a loop
+  around an enclosing task starts that task again and is checked there).
+  A local declared in the task is the task's own. The local itself is one
+  binding: used on both sides while the task may run, it is the capture
+  rule above.
   **Locks.** An access through what a guard's `get()` hands out, made
   while the guard is held, is ordered by the lock against every other
   access made under a guard of the same lock: `l.lock().get().v` used in
@@ -4382,6 +4411,21 @@ stores to a field or implementations of an interface requires a written
   it is a copy of what the lock holds, not a way into it, and goes
   anywhere: `val n = g.get().v`, or the whole of a `Mutex[Pair]`. To keep
   something past the guard, copy out the fields.
+  **A lock guards everything reached from what it holds.** What a lock
+  holds may reach further objects through handles inside it: a
+  `Mutex[Holder]` whose `Holder` has a `shared Cell` field, a
+  `Mutex[shared Node]` whose nodes link to others. All of them are
+  reached under the lock: `g.get().c.v` and `g.get().bump()` are ordered
+  against the other users of the lock like `g.get().v`, and a lock around
+  such a value is thread-safe (a checked pointer or a view in it is still
+  not). For that the inner handles must stay in the lock and no outer one
+  may get in, so the value of `get()` is then also used in place in the
+  sense of the private objects above: no handle is read out of it into
+  another binding, what is stored through it is a plain or new value,
+  and a method called on it or a function given it takes besides it only
+  such values, returns a value with no handle in it, touches no global
+  and no other lock, and leaves no task running. Anything else is
+  `E0379`.
   Against any other access the object a lock holds has no identity: a
   handle to it may also be held outside the lock (`Mutex(cell)` with
   `cell` used again, or a handle taken out with `get()` and kept), and
@@ -4464,6 +4508,11 @@ as at an `await`:
   declares from the store on is exempt, since its value comes from what
   is named there, and a call to a named function is allowed: it reaches
   an object only through what it is given and through globals (`E0380`).
+  A local that holds a private object (above), captured or declared in
+  the task, may be named after the store outside closures, nested tasks
+  and `defer`s: what it reaches is not the published object. When the
+  code that started the task uses that local too, the capture rule
+  reports it as for any shared binding, signal or not.
   The exception is a function that uses a global lock holding a handle
   (`E0380` leaves locks alone): a handle to the same object may be held
   outside the lock, so such a call after the store is not allowed;
@@ -4562,8 +4611,9 @@ func main() {
 ```
 
 A handle to an object whose fields are all `val`, a `Mutex`, `RWLock`,
-`Channel`, `Arena`, `Pool` and the atomic types are shared freely, and an
-`shared` handle inside a `Mutex` or `RWLock` is guarded by it.
+`Channel`, `Arena`, `Pool` and the atomic types are shared freely, and
+what a `Mutex` or `RWLock` holds is guarded by it, with everything
+reached from it through `shared` and `weak` handles.
 
 <!-- doctest-expect-error: E0379 -->
 ```iron
@@ -5052,25 +5102,30 @@ body. It is not a proof about the program, for these reasons:
     object that is not inside it (`val g = STATE.lock()` and then a write
     of an unrelated `shared` object). The checker sees the write and no
     lock that orders it, and rejects a correct program; put the object in
-    the lock (`Mutex(state)`).
+    the lock (`Mutex(state)`), which guards everything the object reaches
+    (6.9.8).
+  - In the thread rule, a task handle given to a function that awaits it
+    (`join(t.take())`). For the function that started the task a handle
+    passed on is a task left running, so the window of the task stays
+    open; `await` the task where it is started.
+  - In the thread rule, two threads that use different fields of one
+    object (`o.a` in the task and `o.b` beside it, or the tasks of a loop
+    that each write a field of their own). A use is a use of the object,
+    not of one field; give each thread its own object.
   - In the thread rule, a write of a global made through a pointer to it
     that was first stored somewhere (a field, a list, a local of another
     function). A method that assigns a field of its receiver, grows a list
     of it or stores an argument in it is followed, and so is a function
     given `global`.
-- **A value of a generic type counts as safe.** In the thread rule, inside
-  a generic function, a value whose type is a type parameter shows no
-  object it reaches. (An interface value and a closure are followed by
-  what the program's implementors and lambdas reach, 6.9.8.)
 - **Objects are told apart by type, not by identity,** once a handle is
-  reached through a field, an element or a call. Three correct shapes
-  are rejected for it: methods called on two objects that hold handles
-  to different objects of one type (`a.bump()` in the task, `b.bump()`
-  outside); a task that after its completion signal writes another
-  `shared` object of its own that the code outside never uses; and two
-  users of what one lock holds when the object is reached through an
-  object inside the lock rather than through a handle the guard hands
-  out directly.
+  reached through a field, an element or a call, unless the local it is
+  reached from holds a private object (6.9.8). Correct programs are
+  rejected for it when an aggregate is built from a handle that is named
+  again, is given a handle after it is built, has a handle read out of
+  it, or is passed to a method or function that takes or returns a
+  handle: the checker then no longer knows what it reaches. The same
+  uses are rejected on what a lock holds when that reaches further
+  objects.
 - **There is no "shared or mutable" rule.** Two pointers to the same
   storage may both write it. In Iron that cannot make either dangle; the
   writes that can are the list changes of 6.9.7.

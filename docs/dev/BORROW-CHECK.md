@@ -1187,16 +1187,85 @@ oracle or a fixture.
 | 2 a callee keeps a handle past a temporary guard | accepted race | the guard rule above (#1299) | `guard_handle_temporary` |
 | 3 a function using a lock global, after a signal | accepted race | `E0379`: the summary fact `handle_lock` (inferred, not written in hints) marks a function that uses a global lock holding a handle; such a call is an access under that lock and ends the signal's exemption of named functions. The same without a signal, and a lock in a field of a call's argument, were accepted too | `thread_lock_global_callee`, `thread_lock_global_after_signal`, `thread_lock_field_call` |
 | 4, 5 a `readonly` method or a reading function counted as a write | false rejection | accepted: `iron_borrow_param_only_read` (a fact of the callee's body, in the callers' cache key) | `1318_readers`, `thread_readers`, `thread_reader_and_writer_call` |
-| 6 methods on two distinct aggregates | false rejection | kept: objects reached through a field or a call are told apart by type. `races` finds no race; a checker that accepts it needs the identity of what a field holds (which allocation each `Holder` was built from) | `1318_distinct_holders` |
-| 7 same lock, object reached through an aggregate in the lock | rejected by the capture rule first: a `Mutex[Holder]` whose `Holder` has a `shared` field does not cross threads | kept | manual 6.9.12 |
-| 8 an unrelated object written after the signal | false rejection | kept: the signal's exemption is by type. A checker that accepts it needs to show the later object is not the published one (two fresh allocations, neither copied) | `1318_signal_then_other_object` |
+| 6 methods on two distinct aggregates | false rejection | accepted since #1324 (private objects, below) | `1318_distinct_holders` |
+| 7 same lock, object reached through an aggregate in the lock | rejected by the capture rule first: a `Mutex[Holder]` whose `Holder` has a `shared` field does not cross threads | accepted since #1324 (deep locks, below) | `1324_lock_holds_holder` |
+| 8 an unrelated object written after the signal | false rejection | accepted since #1324 (below) | `1318_signal_then_other_object` |
 
 Cost over the 3,220 `.iron` files of tests/, examples/, apps/ and the
 standard library, and 6,000 generated programs: no program changes result
 besides the fixtures above. Treating every closure and generic value as
 reaching any object with a `var` field was measured too and rejects one
 correct program (`type_args_closures.iron`), so closures are followed by
-signature instead and generic parameters stay a listed gap.
+signature instead. Generic parameters were listed as a gap here; they are
+not one (#1323, below).
+
+### Generic values (#1323)
+
+A generic function or method is borrow-checked once per instantiation,
+on the monomorph, where a value of a type parameter has the concrete type
+it was given: `reach_types_in` and the hidden-reach table see an
+interface value, an object or a function value there as anywhere else.
+The template itself is never run, so nothing is missed by not checking it
+with `T` unresolved. `thread_generic_task_value.iron` (a generic function
+with `T` an interface) and `thread_generic_object_method.iron` (a method
+of a generic object) are rejected inside the generic body; a `task(T)`
+fact still reports at the call when the argument cannot cross threads.
+No rule changed; the manual and the comments in borrow_threads.c that
+called this a gap were wrong.
+
+### Identity for what a local reaches (#1324)
+
+Three correct shapes of #1318 were rejected because an object reached
+through a field or a call had no identity. Each now has one rule, stated
+the same way in `verdict` (tests/fuzz/thread_model.py).
+
+**Private roots** (`private_root`, `reached_privately`). A local whose
+initializer is new at every depth (`fresh_in` with `deep`: constructions
+`T(...)` and `shared T(...)`, which are call nodes with a type callee;
+list literals; factory calls with a clean summary and inert arguments;
+a `moved_local`, a `val` with a new value named exactly once in the same
+loop and closure nest) and whose every use passes `Confine` with `deep`
+set (`deep_value_ok` for stores, `deep_call_ok` for calls: the summary
+is complete, does not detach, touches no global, guarded object or
+handle lock, the result type is inert (`type_inert`), and every other
+argument is inert or new). What such a local reaches is reached through
+nothing else, so:
+
+| Where | Effect |
+|---|---|
+| `holder_record`, task side | an access rooted at a private capture is not recorded as unknown when the spawn runs at most once per declaration of the root (`once_per`: only tasks lie between, no loop inside the innermost), or at a private local of the task |
+| `window_node`, starter side | an access rooted at a private local, not under a lock, is skipped |
+| `task_uses_visit`, after a signal | a private local (captured or the task's own) may be named outside closures, nested tasks and defers |
+
+The root binding itself stays under the capture window: any mention by
+the starter while the task may write through it is reported as before,
+which is what keeps `a.bump()` on both sides rejected. The `once_per`
+condition is needed because the capture window's `task_writes` does not
+see a write made through `box.c.bump()`, so two turns of one spawn would
+otherwise both write through one outer root (`1211_loop_field`).
+
+**Deep locks** (`reach_lock`, `guard_holds_deep`, `in_lock` in
+thread_safety.c). Inside a `Mutex` or `RWLock` a `shared` or `weak`
+handle is not an unsendable part at any depth; pointers, views and
+closures still are. `reach_lock` strips field and index chains down to a
+guard's `get()`, so `g.get().c.v` and the reach of `g.get().bump()` carry
+the lock's tag on both sides. When the content reaches an object beyond
+its direct handle, the guard rule (#1299) runs `Confine` with `deep`, so
+no inner handle leaves the lock and no outer one enters; such a use has
+its own message. `guard.set(v)` with an outer handle inside `v` stays the
+unknown-identity case.
+
+Rejected on purpose (fixtures `thread_private_*`, `thread_lock_deep_*`,
+`thread_signal_own_object_starter`): a cell named twice, a handle stored
+or passed in after construction, a handle read out, a root declared
+outside the loop that spawns, the starter using the task's late object,
+a twin handle outside the lock, a method that returns or takes a handle
+under the guard, a write under a read guard.
+
+Calibration over 6,000 generated programs (seeds 1 to 6000), with the
+generator extended by `Mutex(Holder(x))` and by a handle taken out of a
+holder: accepted with a race 0 before and after; rejected without a race
+1,243 before, 1,106 (137 more correct programs accepted) after. Over the 3,262 `.iron` files under tests/, examples/, apps/ and the standard library (`ironc check --borrow-check`, main against the change) no program changes result besides the new fixtures. One existing fixture, `thread_holder_param.iron`, a correct program kept as a known rejection, became accepted (its holder was built from a new cell); it now builds the holder from a parameter, which is still rejected.
 
 ## Nothing set changes nothing
 

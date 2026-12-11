@@ -1,0 +1,1 @@
+error[E0379]: this `Holder` is reached through a call, so the checker cannot tell it from the `shared Holder` task `w` uses while it may run

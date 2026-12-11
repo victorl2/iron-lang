@@ -1,0 +1,45 @@
+-- B7 (#1323): a generic function that starts a task and uses a value of its
+-- type parameter in the task and beside it. The body is checked for each
+-- instantiation with the types it is given, here an interface value whose
+-- implementor holds a handle.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+interface Work {
+    readonly func run()
+}
+
+object Job impl Work {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    readonly func run() {
+        val k = self.c
+        k.v += 1
+    }
+}
+
+func make(c: shared Cell) -> Work {
+    return Job(c)
+}
+
+//iron:borrow
+func both[T: Work](w: T) {
+    val t = spawn("w") {
+        w.run()
+        return 0
+    }
+    w.run()
+    await t
+}
+
+func main() {
+    val c = shared Cell(0)
+    both(make(c))
+}

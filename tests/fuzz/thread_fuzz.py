@@ -40,12 +40,13 @@ VIEWS = {
     # wrapper kind -> the ways to reach the cell through it
     'cell': ['direct', 'method', 'touch', 'look'],
     'alias': ['direct', 'method', 'look'],
-    'holder': ['field', 'fmethod', 'hmethod'],
-    'vholder': ['field', 'fmethod', 'hmethod'],
+    'holder': ['field', 'fmethod', 'hmethod', 'field', 'fmethod', 'hmethod', 'take'],
+    'vholder': ['field', 'fmethod', 'hmethod', 'field', 'fmethod', 'hmethod', 'take'],
     'list': ['elem'],
     'tuple': ['tuple'],
     'weak': ['weak'],
     'mutexof': ['guard', 'locked', 'slip'],
+    'mutexh': ['gheld'],
     'mutex': ['guard', 'locked', 'slip'],
     'rwlock': ['rguard', 'rguard', 'wguard'],
     'var': ['var'],
@@ -77,7 +78,7 @@ class Gen:
         c = self.name('cell')
         body.append(('decl', 'new', c, None))
         views['a'] = [('cell', c)]
-        for kind in ('alias', 'holder', 'vholder', 'list', 'tuple', 'weak', 'mutexof'):
+        for kind in ('alias', 'holder', 'vholder', 'list', 'tuple', 'weak', 'mutexof', 'mutexh'):
             if self.chance(0.22):
                 w = self.name(kind)
                 body.append(('decl', kind, w, c))
@@ -380,8 +381,9 @@ CASES = {
         ('decl', 'new', C, None),
         ('spawn', 't', [('acc', 'look', C, 'r')]),
         ('acc', 'touch', C, 'w'), ('await', 't')),
-    # #1318, limits of a rule that tells objects apart by type: no race,
-    # and rejected by the rule and the checker alike.
+    # #1318, #1324: no race, and accepted. Each aggregate is built from new
+    # objects and only used in place, so what one reaches the other does
+    # not; an object the task alone uses is not the one it published.
     '1318_distinct_holders': _case(
         ('decl', 'new', 'one', None), ('decl', 'holder', 'a', 'one'),
         ('decl', 'new', 'two', None), ('decl', 'holder', 'b', 'two'),
@@ -394,6 +396,31 @@ CASES = {
                         ('acc', 'direct', 'mine', 'w')]),
         ('recv', 'done'),
         ('acc', 'direct', C, 'w'), ('await', 't')),
+    # #1324: after the signal the task writes an object the starter uses
+    # too: the signal orders nothing about it.
+    '1324_signal_own_then_starter': _case(
+        ('decl', 'chan', 'done', None), ('decl', 'new', C, None),
+        ('decl', 'new', 'mine', None),
+        ('spawn', 't', [('acc', 'direct', C, 'w'), ('send', 'done'),
+                        ('acc', 'direct', 'mine', 'w')]),
+        ('recv', 'done'),
+        ('acc', 'direct', C, 'w'), ('acc', 'direct', 'mine', 'w'), ('await', 't')),
+    # #1324: a lock guards what the object it holds reaches.
+    '1324_lock_holds_holder': _case(
+        ('decl', 'new', 'one', None), ('decl', 'mutexh', 'm', 'one'),
+        ('spawn', 't', [('acc', 'gheld', 'm', 'w')]),
+        ('acc', 'gheld', 'm', 'w'), ('await', 't')),
+    # ... but not against a handle to the same cell used outside the lock.
+    '1324_lock_twin': _case(
+        ('decl', 'new', 'one', None), ('decl', 'mutexh', 'm', 'one'),
+        ('spawn', 't', [('acc', 'gheld', 'm', 'w')]),
+        ('acc', 'direct', 'one', 'w'), ('await', 't')),
+    # #1324: the two aggregates are built from one cell.
+    '1324_holders_of_one_cell': _case(
+        ('decl', 'new', 'one', None), ('decl', 'holder', 'a', 'one'),
+        ('decl', 'holder', 'b', 'one'),
+        ('spawn', 't', [('acc', 'hmethod', 'a', 'w')]),
+        ('acc', 'hmethod', 'b', 'w'), ('await', 't')),
     # #1318: a call through an interface value hides the object it reaches.
     '1318_interface_call': _case(
         ('decl', 'new', C, None), ('decl', 'wchan', 'pipe', None),
@@ -582,9 +609,9 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False):
 
 
 # Stored cases the checker is documented to accept though they race.
-# Stored cases with no race: what the rule accepts must stay accepted, and
-# what it rejects by type alone is rejected by the checker too.
-NO_RACE = {'1318_readers', '1318_distinct_holders', '1318_signal_then_other_object'}
+# Stored cases with no race: what the rule accepts must stay accepted.
+NO_RACE = {'1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
+           '1324_lock_holds_holder'}
 GAPS = {}
 
 

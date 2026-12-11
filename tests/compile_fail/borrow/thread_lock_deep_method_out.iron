@@ -1,0 +1,36 @@
+-- B7 (#1324): a method hands out a handle that the object in the lock
+-- holds; it would be used after the guard is gone.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    var c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func bump() {
+        self.c.v += 1
+    }
+    func put(c: shared Cell) {
+        self.c = c
+    }
+    func expose() -> shared Cell {
+        return self.c
+    }
+}
+
+//iron:borrow
+func main() {
+    val m = Mutex(Holder(shared Cell(0)))
+    val g = m.lock()
+    val q = g.get().expose()
+    q.v = 1
+}

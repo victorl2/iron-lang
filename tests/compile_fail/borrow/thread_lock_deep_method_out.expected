@@ -1,0 +1,1 @@
+error[E0379]: what this lock holds reaches other objects through the handles in it, and this use may take one of those handles out of the lock, or leave in the lock a handle that is also used outside it: that object is then used with no lock held

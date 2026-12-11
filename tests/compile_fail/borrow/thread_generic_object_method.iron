@@ -1,0 +1,52 @@
+-- B7 (#1323): a method of a generic object starts a task and uses a value
+-- of the type parameter in the task and beside it; checked for the
+-- instantiation.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+interface Work {
+    readonly func run()
+}
+
+object Job impl Work {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    readonly func run() {
+        val k = self.c
+        k.v += 1
+    }
+}
+
+func make(c: shared Cell) -> Work {
+    return Job(c)
+}
+
+object Runner[T: Work] {
+    val w: T
+    init(w: T) {
+        self.w = w
+    }
+    //iron:borrow
+    readonly func go() {
+        val mine = self.w
+        val t = spawn("w") {
+            mine.run()
+            return 0
+        }
+        mine.run()
+        await t
+    }
+}
+
+func main() {
+    val c = shared Cell(0)
+    val r = Runner(make(c))
+    r.go()
+}
