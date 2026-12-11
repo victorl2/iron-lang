@@ -1,0 +1,241 @@
+// autograd.iron -- the autograd frontend of the ml module (#1100, slice
+// 3a), compared line for line with autograd_ref.cpp by run_frontend.sh:
+// first and second derivatives, backward with a supplied gradient, graph
+// retention, chosen inputs, unused inputs, node names, and the scoped
+// modes restored on early return and in nested scopes.
+import ml
+import os
+
+object T {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.ok(r)
+    }
+
+    static func grads(r: MlResult[[Tensor?]]) -> [Tensor?] {
+        match r {
+            MlResult.Ok(gs) -> return gs.copy()
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.grads(r)
+    }
+
+    static func floats(xs: [Float]) -> MlResult[Tensor] {
+        return Ml.from_floats(xs, [xs.len()], MlDevice.cpu())
+    }
+
+    static func leaf(xs: [Float]) -> Tensor {
+        val t = T.ok(T.floats(xs))
+        return T.ok(t.requires_grad_())
+    }
+
+    static func show(label: String, t: Tensor?) {
+        if t == null {
+            println("{label}: null")
+            return
+        }
+        if not t.defined() {
+            println("{label}: undefined")
+            return
+        }
+        var sizes: [String] = []
+        for s in t.sizes() {
+            sizes.push("{s}")
+        }
+        var bits: [String] = []
+        match t.to_floats() {
+            MlResult.Ok(vs) -> {
+                for v in vs {
+                    bits.push("{v.to_bits()}")
+                }
+            }
+            MlResult.Err(e) -> bits.push("error")
+        }
+        var g = 0
+        if t.requires_grad() {
+            g = 1
+        }
+        println("{label}: sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+    }
+
+    static func status(label: String, e: MlError?) {
+        if e == null {
+            println("{label}: ok")
+        } else {
+            println("{label}: error {e.message}")
+        }
+    }
+
+    static func modes(label: String) {
+        println("{label}: grad={Ml.is_grad_enabled()} inference={Ml.is_inference_mode_enabled()}")
+    }
+}
+
+func higher_order() {
+    println("-- higher order")
+    val x = T.leaf([1.0, 2.0, 3.0])
+    val y = T.ok(T.ok(x.pow_tensor_scalar(MlScalar.int(3))).sum())
+    var o = MlGradOptions.defaults()
+    o.create_graph = true
+    val g1 = T.grads(Ml.grad_with([y], [x], o))
+    T.show("dy/dx", g1[0])
+    val g1t = g1[0]
+    if g1t != null {
+        val s = T.ok(g1t.sum())
+        val g2 = T.grads(Ml.grad([s], [x]))
+        T.show("d2y/dx2", g2[0])
+    }
+    T.show("x.grad untouched", x.grad())
+}
+
+func supplied_gradient() {
+    println("-- supplied gradient")
+    val x = T.leaf([1.0, 2.0, 3.0])
+    val z = T.ok(x.mul_scalar(MlScalar.float(2.0)))
+    var o = MlBackwardOptions.defaults()
+    o.gradient = T.ok(T.floats([1.0, 0.5, 0.25]))
+    T.status("backward_with", z.backward_with(o))
+    T.show("x.grad", x.grad())
+    T.status("implicit gradient of a non-scalar", z.backward())
+}
+
+func retention() {
+    println("-- retain graph")
+    val x = T.leaf([1.0, 2.0, 3.0])
+    val y = T.ok(T.ok(x.mul_tensor(x)).sum())
+    var o = MlBackwardOptions.defaults()
+    o.retain_graph = true
+    T.status("first", y.backward_with(o))
+    T.status("second", y.backward())
+    T.show("x.grad", x.grad())
+    T.status("third", y.backward())
+    T.status("set_grad null", x.set_grad(null))
+    T.show("x.grad after set_grad", x.grad())
+    T.status("set_grad", x.set_grad(T.ok(T.floats([7.0, 8.0, 9.0]))))
+    T.show("x.grad set", x.grad())
+}
+
+func chosen_inputs() {
+    println("-- inputs")
+    val a = T.leaf([1.0, 2.0])
+    val b = T.leaf([3.0, 4.0])
+    val out = T.ok(T.ok(a.mul_tensor(b)).sum())
+    var o = MlBackwardOptions.defaults()
+    o.inputs = [a]
+    T.status("backward_with inputs", out.backward_with(o))
+    T.show("a.grad", a.grad())
+    T.show("b.grad", b.grad())
+    val unused = T.leaf([5.0])
+    val y = T.ok(T.ok(a.mul_tensor(a)).sum())
+    var go = MlGradOptions.defaults()
+    go.allow_unused = true
+    val gs = T.grads(Ml.grad_with([y], [a, unused], go))
+    println("grads: {gs.len()}")
+    T.show("da", gs[0])
+    T.show("dunused", gs[1])
+    match Ml.grad([y], [unused]) {
+        MlResult.Ok(g) -> println("unused without allow_unused: ok")
+        MlResult.Err(e) -> println("unused without allow_unused: error {e.message}")
+    }
+    var sup = MlGradOptions.defaults()
+    sup.grad_outputs = [T.ok(T.ok(T.floats([2.0])).reshape([]))]
+    val y2 = T.ok(T.ok(a.mul_tensor(a)).sum())
+    match Ml.grad_with([y2], [a], sup) {
+        MlResult.Ok(g) -> T.show("da with grad_outputs", g[0])
+        MlResult.Err(e) -> println("grad_outputs: error {e.message}")
+    }
+}
+
+func names() {
+    println("-- node names")
+    val x = T.leaf([1.0, 2.0])
+    val y = T.ok(x.mul_tensor(x))
+    val leaf_name = x.grad_fn_name()
+    val node = y.grad_fn_name()
+    if leaf_name == null {
+        println("leaf: none")
+    }
+    if node != null {
+        println("product: {node}")
+    }
+}
+
+// The guard is dropped on the early return: the mode is restored.
+func no_grad_early(x: Tensor, stop: Bool) -> Bool {
+    val g = MlNoGradGuard.new()
+    val y = T.ok(x.mul_tensor(x))
+    if stop {
+        T.modes("inside no_grad before early return")
+        return y.requires_grad()
+    }
+    return true
+}
+
+// Two guards in one scope are dropped in reverse order: the outer mode
+// comes back last.
+func two_in_one_scope() {
+    val off = MlGradModeGuard.new(false)
+    val on = MlGradModeGuard.new(true)
+    T.modes("two guards")
+}
+
+func level3() {
+    val g = MlGradModeGuard.new(true)
+    T.modes("inference > no_grad > enable_grad")
+}
+
+func level2() {
+    val g = MlNoGradGuard.new()
+    T.modes("inference > no_grad")
+    level3()
+    T.modes("back in inference > no_grad")
+}
+
+func level1() {
+    val g = MlInferenceModeGuard.new(true)
+    T.modes("inference")
+    level2()
+    T.modes("back in inference")
+}
+
+func guards() {
+    println("-- guards")
+    T.modes("start")
+    val x = T.leaf([1.0, 2.0])
+    println("product requires grad under no_grad: {no_grad_early(x, true)}")
+    T.modes("after early return")
+    two_in_one_scope()
+    T.modes("after two guards")
+    level1()
+    T.modes("after nesting")
+    Ml.set_grad_enabled(false)
+    T.modes("set off")
+    Ml.set_grad_enabled(true)
+    println("anomaly: {Ml.is_anomaly_enabled()}")
+    anomaly()
+    println("anomaly after guard: {Ml.is_anomaly_enabled()}")
+}
+
+func anomaly() {
+    val g = MlAnomalyGuard.new(true)
+    println("anomaly in guard: {Ml.is_anomaly_enabled()}")
+}
+
+func main() {
+    higher_order()
+    supplied_gradient()
+    retention()
+    chosen_inputs()
+    names()
+    guards()
+    println("live tensors: {Ml.live_tensors()}")
+}

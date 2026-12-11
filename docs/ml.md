@@ -48,12 +48,12 @@ use: the first `iron build`, `iron run` or `iron test` of such a program
 downloads it, and later builds use it.
 
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 3); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 4); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
 iron: downloading the ml bridge (iron 6.1.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi3 (prebuilt bridge)
+iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi4 (prebuilt bridge)
 ```
 
 Two downloads make a package, each checked before it is used:
@@ -127,7 +127,7 @@ runtime bundles as well. A missing package is then an error that names the
 command to run:
 
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 3, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi3; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 4, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi4; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
 ```
 
@@ -367,6 +367,65 @@ python3 src/ml/gen/ml_ops.py refresh --native-functions F --derivatives F --regi
 and `RegistrationDeclarations.h` comes from the LibTorch archive itself.
 Builds never run the generator: its outputs are checked in.
 
+## Autograd
+
+`src/stdlib/ml_autograd.iron` binds the parts of LibTorch's autograd that are
+not schema operators:
+
+| Iron | Upstream |
+| --- | --- |
+| `t.backward()`, `t.backward_with(MlBackwardOptions)` | `Tensor::backward(gradient, retain_graph, create_graph, inputs)` |
+| `Ml.grad(outputs, inputs)`, `Ml.grad_with(outputs, inputs, MlGradOptions)` | `torch::autograd::grad`; one `Tensor?` per input |
+| `t.grad()`, `t.set_grad(g)` | `Tensor::grad()`, `mutable_grad() = g` |
+| `t.grad_fn_name()` | `grad_fn()->name()`, null for a leaf |
+| `Ml.is_grad_enabled()`, `Ml.set_grad_enabled(on)` | `GradMode` |
+| `Ml.is_inference_mode_enabled()` | `InferenceMode::is_enabled` |
+| `Ml.is_anomaly_enabled()`, `Ml.set_anomaly_enabled(on, check_nan)` | `AnomalyMode` |
+| `MlNoGradGuard.new()`, `MlGradModeGuard.new(on)` | `NoGradGuard`, `AutoGradMode` |
+| `MlInferenceModeGuard.new(on)`, `MlAnomalyGuard.new(check_nan)` | `InferenceMode`, `DetectAnomalyGuard` |
+
+`MlBackwardOptions.defaults()` and `MlGradOptions.defaults()` hold upstream's
+defaults: no supplied gradient, `retain_graph` null (it follows
+`create_graph`), `create_graph` false, every leaf, `allow_unused` false. A
+second-order derivative takes the first with `create_graph` set:
+
+<!-- doctest-skip: building installs the ml backend (LibTorch) -->
+```iron
+var o = MlGradOptions.defaults()
+o.create_graph = true
+match Ml.grad_with([y], [x], o) {
+    MlResult.Ok(g) -> { /* g[0] is dy/dx, differentiable again */ }
+    MlResult.Err(e) -> println(e.to_string())
+}
+```
+
+A guard is a `nocopy` object. It sets its mode on the thread that makes it,
+and its `drop` restores the mode it found there. Guards are dropped at the
+end of their scope, the innermost first, and also on an early return. The
+modes belong to a thread, as upstream's do, so a guard has to be dropped on
+the thread that made it. Dropped on another thread it restores nothing (that
+thread's modes are not the ones it changed) and is only freed.
+
+## Serialization
+
+`src/stdlib/ml_serialize.iron` reads and writes LibTorch's own archives, so a
+file written by a C++ program with `torch::serialize::OutputArchive` or
+`torch::save` reads in Iron, and the other way round:
+
+| Iron | Upstream |
+| --- | --- |
+| `MlOutputArchive.new()` | `OutputArchive` |
+| `write_tensor(key, t)`, `write_buffer(key, t)` | `write(key, tensor, is_buffer)` |
+| `write_int`, `write_float`, `write_bool`, `write_string` | `write(key, IValue)` |
+| `write_archive(key, child)` | `write(key, OutputArchive&)` |
+| `save_to(path)` | `save_to(filename)` |
+| `MlInputArchive.load_from(path)`, `load_from_to(path, device)` | `InputArchive::load_from(filename, device)` |
+| `keys()`, `read_tensor`, `read_buffer`, `try_read_tensor`, `read_archive` | `keys()`, `read`, `try_read` |
+| `read_int`, `read_float`, `read_bool`, `read_string` | `read(key, IValue&)`; a value of another kind is a `Type` error |
+| `Ml.save_tensors(path, ts)`, `Ml.load_tensors(path)` | `torch::save` / `torch::load` of a `std::vector<Tensor>` |
+
+Modules and optimizers write and read the same archives.
+
 ## Ownership
 
 `Tensor` holds a `shared` reference to a `nocopy` owner of one native
@@ -388,7 +447,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 3) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 4) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -455,7 +514,14 @@ label `ml`:
   installed package's LibTorch (the `ml` workflow also checks it against
   the upstream schema files);
 - `test_ml_parity`, `test_ml_parity_asan`, `test_ml_parity_gpu`: the parity
-  cases (under AddressSanitizer with leak checking on).
+  cases (under AddressSanitizer with leak checking on);
+- `test_ml_frontend`, `test_ml_frontend_asan`: each program in
+  `tests/integration/ml/frontend` and its C++ twin (`NAME_ref.cpp`) print
+  the same lines. `autograd` covers first and second derivatives, a supplied
+  gradient, graph retention, chosen and unused inputs, and the guards on an
+  early return, two in one scope, and nested no-grad inside inference mode.
+  For `serialize`, each side writes an archive and reads both, so a C++
+  archive reads in Iron and the reverse.
 
 The parity cases (`src/ml/gen/parity_cases.txt`) call generated overloads
 twice: through `import ml` (`tests/integration/ml/parity/parity.iron`) and

@@ -8,7 +8,9 @@ compared declaration by declaration (top-level chunks, order aside):
 
   - every declaration of the pruned C is in the whole C, byte for byte;
   - every declaration only in the whole C names something the pruned C
-    never mentions (a type or function of a pruned operator).
+    never mentions (a type or function of a pruned operator), or is a
+    helper of a type the pruned C has too (an optional's copy and drop, a
+    list's free and clone) that only left-out code called.
 
 A type tag's value (`#define IRON_TAG_T n`) is its place among the
 program's types, which moves with the types before it; it is compared
@@ -25,6 +27,8 @@ import re
 import sys
 
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The value helpers the emitter writes for a type when some code uses them.
+TYPE_HELPER = re.compile(r"^(?:static )?(?:inline )?[\w ]+?\*? ?(Iron_(?:Optional|List)_\w+_(?:copied|drop|free|clone))\(")
 # A type's tag is its place among the program's types: the C names it by
 # the macro, whose value moves with the types before it.
 TAG = re.compile(r"^(#define IRON_TAG_\w+) \d+$", re.M)
@@ -88,6 +92,9 @@ def main():
     for c in ps:
         known.update(IDENT.findall(c))
     for c in sorted(ws - ps):
+        h = TYPE_HELPER.match(c.strip())
+        if h and h.group(1).rsplit("_", 1)[0] in known:
+            continue
         if not set(IDENT.findall(c)) - known:
             bad += 1
             print("only in the whole C, naming nothing pruned:\n" + c[:1500])

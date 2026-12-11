@@ -2030,6 +2030,17 @@ if(NOT WIN32)
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
     set_tests_properties(test_ml_parity test_ml_parity_asan test_ml_parity_gpu PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "parity OK" TIMEOUT 1800 PROCESSORS 4)
+    # The C++ frontend adapters (milestone 3): each program in
+    # tests/integration/ml/frontend against its native C++ twin, and
+    # archives written by either side read by both.
+    add_test(NAME test_ml_frontend
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/frontend/run_frontend.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
+    add_test(NAME test_ml_frontend_asan
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/frontend/run_frontend.sh
+                     $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --asan)
+    set_tests_properties(test_ml_frontend test_ml_frontend_asan PROPERTIES
+        LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "frontend OK" TIMEOUT 1200 PROCESSORS 2)
     # Declared summaries of the standard library's runtime stubs (#969).
     add_test(
         NAME test_borrow_stdlib_summaries
@@ -4102,8 +4113,8 @@ install(DIRECTORY src/stdlib/ DESTINATION lib/stdlib COMPONENT iron FILES_MATCHI
 install(FILES src/ml/libtorch.pin DESTINATION lib/ml COMPONENT iron)
 install(PROGRAMS src/ml/build_backend.sh DESTINATION lib/ml COMPONENT iron)
 file(GLOB _ml_ops_sources ${CMAKE_SOURCE_DIR}/src/ml/bridge/iron_ml_ops_*.cpp)
-install(FILES src/ml/bridge/CMakeLists.txt src/ml/bridge/iron_ml_bridge.cpp
-              src/ml/bridge/iron_ml_bridge_internal.h ${_ml_ops_sources}
+install(FILES src/ml/bridge/CMakeLists.txt src/ml/bridge/iron_ml_bridge.cpp src/ml/bridge/iron_ml_frontend.cpp
+              src/ml/bridge/iron_ml_bridge_internal.h src/ml/bridge/iron_ml_module_internal.h ${_ml_ops_sources}
         DESTINATION lib/ml/bridge COMPONENT iron)
 # #312, #347: `iron dap`, the debug adapter editors run, driven by a DAP
 # client: build, breakpoints, stack, locals under Iron names, formatters.

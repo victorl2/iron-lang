@@ -581,19 +581,36 @@ static int prepend_marked_file(char **source_io, const char *base_dir,
  * stdlib files prepended so far, ml.iron among them) can reach
  * (analyzer/ml_prune.h). */
 static int prepend_ml_ops(char **source_io, const char *base_dir, bool markers) {
-    char *path = make_path(base_dir, "stdlib/ml_ops.iron");
-    if (!path) return 0;
-    long sz = 0;
-    char *src = read_file(path, &sz);
-    if (!src) { free(path); return 0; }
+    enum { N = IRON_ML_PRUNED_FILE_COUNT };
+    char *paths[N] = { 0 };
+    char *texts[N] = { 0 };
+    size_t lens[N] = { 0 };
+    char *outs[N] = { 0 };
+    size_t out_lens[N] = { 0 };
+    int added = 0;
+    int n = 0;
+    for (int f = 0; f < N; f++) {
+        paths[n] = make_path(base_dir, IRON_ML_PRUNED_FILES[f]);
+        long sz = 0;
+        texts[n] = paths[n] ? read_file(paths[n], &sz) : NULL;
+        if (!texts[n]) { free(paths[n]); paths[n] = NULL; continue; }
+        lens[n] = (size_t)sz;
+        n++;
+    }
     const char *roots[1] = { *source_io };
     size_t root_lens[1] = { strlen(*source_io) };
-    size_t plen = 0;
-    char *pruned = iron_ml_ops_prune(src, (size_t)sz, path, roots, root_lens, 1, &plen);
-    int added = pruned ? prepend_marked_text(source_io, path, pruned, plen, markers) : 0;
-    free(pruned);
-    free(src);
-    free(path);
+    if (iron_ml_prune_files((const char *const *)texts, lens, (const char *const *)paths, n,
+                            roots, root_lens, 1, outs, out_lens)) {
+        /* Prepending puts each file before the text so far: the last file
+         * of the prelude order goes first. */
+        for (int f = n - 1; f >= 0; f--)
+            added += prepend_marked_text(source_io, paths[f], outs[f], out_lens[f], markers);
+    }
+    for (int f = 0; f < n; f++) {
+        free(outs[f]);
+        free(texts[f]);
+        free(paths[f]);
+    }
     return added;
 }
 

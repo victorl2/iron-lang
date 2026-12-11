@@ -1,0 +1,165 @@
+// serialize.iron -- archives of the ml module (#1100, slice 3a).
+//
+//   serialize write PATH   write an archive to PATH and a tensor list to PATH.list
+//   serialize read PATH    read them back and print every value
+//
+// serialize_ref.cpp does the same with LibTorch's C++ API; run_frontend.sh
+// reads what each side wrote with both, and every reading must print the
+// same lines.
+import ml
+import os
+
+object S {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return S.ok(r)
+    }
+
+    static func check(e: MlError?) {
+        if e != null {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+
+    static func show(label: String, t: Tensor) {
+        var sizes: [String] = []
+        for s in t.sizes() {
+            sizes.push("{s}")
+        }
+        var bits: [String] = []
+        match t.to_floats() {
+            MlResult.Ok(vs) -> {
+                for v in vs {
+                    bits.push("{v.to_bits()}")
+                }
+            }
+            MlResult.Err(e) -> bits.push("error")
+        }
+        var g = 0
+        if t.requires_grad() {
+            g = 1
+        }
+        println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+    }
+}
+
+func write(path: String) {
+    val cpu = MlDevice.cpu()
+    val w = S.ok(Ml.from_float32s([Float32(0.5), Float32(-1.25), Float32(2.0), Float32(3.5), Float32(-0.75), Float32(1.0)], [2, 3], cpu))
+    val weight = S.ok(w.requires_grad_())
+    val mean = S.ok(Ml.from_floats([0.1, 0.2, 0.3], [3], cpu))
+    val counts = S.ok(Ml.from_ints([3, 1, 4, 1, 5], [5], cpu))
+    val a = MlOutputArchive.new()
+    S.check(a.write_tensor("weight", weight))
+    S.check(a.write_buffer("running_mean", mean))
+    S.check(a.write_tensor("counts", counts))
+    S.check(a.write_int("step", 42))
+    S.check(a.write_float("lr", 0.001))
+    S.check(a.write_bool("flag", true))
+    S.check(a.write_string("name", "iron ml"))
+    val sub = MlOutputArchive.new()
+    S.check(sub.write_tensor("bias", S.ok(Ml.from_floats([-1.0, 1.0], [2], cpu))))
+    S.check(sub.write_int("depth", 2))
+    S.check(a.write_archive("sub", sub))
+    S.check(a.save_to(path))
+    S.check(Ml.save_tensors("{path}.list", [mean, counts]))
+    val bad = a.save_to("/nonexistent-dir/x.pt")
+    if bad == null {
+        println("save to a missing directory: ok")
+    } else {
+        println("save to a missing directory: error")
+    }
+    println("written")
+}
+
+func read(path: String) {
+    match MlInputArchive.load_from(path) {
+        MlResult.Ok(a) -> {
+            match a.keys() {
+                MlResult.Ok(ks) -> println("keys: {",".join(ks)}")
+                MlResult.Err(e) -> println("keys: error {e.message}")
+            }
+            S.show("weight", S.ok(a.read_tensor("weight")))
+            S.show("running_mean", S.ok(a.read_buffer("running_mean")))
+            S.show("counts", S.ok(a.read_tensor("counts")))
+            match a.read_int("step") {
+                MlResult.Ok(v) -> println("step: {v}")
+                MlResult.Err(e) -> println("step: error {e.message}")
+            }
+            match a.read_float("lr") {
+                MlResult.Ok(v) -> println("lr: {v.to_bits()}")
+                MlResult.Err(e) -> println("lr: error {e.message}")
+            }
+            match a.read_bool("flag") {
+                MlResult.Ok(v) -> println("flag: {v}")
+                MlResult.Err(e) -> println("flag: error {e.message}")
+            }
+            match a.read_string("name") {
+                MlResult.Ok(v) -> println("name: {v}")
+                MlResult.Err(e) -> println("name: error {e.message}")
+            }
+            match a.read_int("lr") {
+                MlResult.Ok(v) -> println("lr as int: {v}")
+                MlResult.Err(e) -> println("lr as int: error {e.kind == MlErrorKind.Type}")
+            }
+            match a.try_read_tensor("missing") {
+                MlResult.Ok(t) -> {
+                    if t == null {
+                        println("missing: absent")
+                    } else {
+                        println("missing: present")
+                    }
+                }
+                MlResult.Err(e) -> println("missing: error")
+            }
+            match a.read_tensor("missing") {
+                MlResult.Ok(t) -> println("read missing: ok")
+                MlResult.Err(e) -> println("read missing: error")
+            }
+            match a.read_archive("sub") {
+                MlResult.Ok(sub) -> {
+                    S.show("sub.bias", S.ok(sub.read_tensor("bias")))
+                    match sub.read_int("depth") {
+                        MlResult.Ok(v) -> println("sub.depth: {v}")
+                        MlResult.Err(e) -> println("sub.depth: error {e.message}")
+                    }
+                }
+                MlResult.Err(e) -> println("sub: error {e.message}")
+            }
+        }
+        MlResult.Err(e) -> println("load: error {e.message}")
+    }
+    match Ml.load_tensors("{path}.list") {
+        MlResult.Ok(ts) -> {
+            println("list: {ts.len()}")
+            for i in range(ts.len()) {
+                S.show("list[{i}]", ts[i])
+            }
+        }
+        MlResult.Err(e) -> println("list: error {e.message}")
+    }
+    match MlInputArchive.load_from("{path}.absent") {
+        MlResult.Ok(a) -> println("absent file: ok")
+        MlResult.Err(e) -> println("absent file: error")
+    }
+}
+
+func main(args: [String]) {
+    if args.len() < 2 {
+        println("usage: serialize write|read PATH")
+        OS.exit(2)
+    }
+    if args[0] == "write" {
+        write(args[1])
+    } else {
+        read(args[1])
+    }
+    println("live tensors: {Ml.live_tensors()}")
+}

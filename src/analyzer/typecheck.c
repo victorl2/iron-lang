@@ -386,40 +386,50 @@ static bool help_name_skipped(const char *name) {
     return name[0] == '_' || name[0] == '$' || strcmp(name, "init") == 0;
 }
 
-static void help_name_add(const char **names, int *n, const char *name) {
-    if (*n >= 256 || help_name_skipped(name)) return;
+static void help_name_add_cap(const char **names, int *n, int cap, const char *name) {
+    if (*n >= cap || help_name_skipped(name)) return;
     for (int k = 0; k < *n; k++) if (strcmp(names[k], name) == 0) return;
     names[(*n)++] = name;
 }
 
+
 static const char *method_help(TypeCtx *ctx, const char *type_name, const char *method) {
     if (!ctx || !ctx->program || !type_name || !method) return NULL;
-    const char *names[256]; int n = 0;
     int mcount = 0;
     Iron_MethodDecl **ms = iron_method_index_type_methods(tc_methods(ctx), type_name, &mcount);
+    /* Every method is a candidate: Tensor alone has more than a thousand
+     * (the ml operators), and a cap would leave the later files' methods
+     * out of the suggestion. */
+    int pn = 0, pi = 0;
+    const Iron_PrunedDecl *pd = iron_ml_pruned(&pn);
+    int cap = mcount + pn;
+    if (cap == 0) return NULL;
+    const char **names = iron_arena_alloc(ctx->arena, sizeof(*names) * (size_t)cap, _Alignof(const char *));
+    int n = 0;
     /* The ml operators the program does not name were left out of the
      * prelude (ml_prune.h): they are suggested as if they were there, in
      * the place of their file, so the help is the one the whole file
-     * gives. That file comes before the others declaring methods of its
-     * types (ml.iron, the program). */
-    int pn = 0, pi = 0;
-    const Iron_PrunedDecl *pd = iron_ml_pruned(&pn);
-    for (int i = 0; i < mcount && n < 256; i++) {
+     * gives. The pruned files come before the others declaring methods of
+     * their types (ml.iron, the program), in their prelude order. */
+    for (int i = 0; i < mcount; i++) {
         Iron_MethodDecl *md = ms[i];
-        bool in_ops = pn > 0 && md->span.filename && pd[0].file &&
-                      strcmp(md->span.filename, pd[0].file) == 0;
-        for (; pi < pn && (!in_ops || pd[pi].line < md->span.line); pi++)
+        int md_rank = pn > 0 ? iron_ml_pruned_file_rank(md->span.filename) : -1;
+        for (; pi < pn; pi++) {
+            int pr = iron_ml_pruned_file_rank(pd[pi].file);
+            if (md_rank >= 0 && (pr > md_rank || (pr == md_rank && pd[pi].line >= md->span.line)))
+                break;
             if (pd[pi].owner && strcmp(pd[pi].owner, type_name) == 0)
-                help_name_add(names, &n, pd[pi].name);
+                help_name_add_cap(names, &n, cap, pd[pi].name);
+        }
         if (md->is_init || md->is_drop || md->is_copy) continue;
         /* A no-op kept for source compatibility (String.release) is not a
          * suggestion: `reverse` was answered with "did you mean 'release'?". */
         if (md->doc_comment && strstr(md->doc_comment, "source compatibility")) continue;
-        help_name_add(names, &n, md->method_name);
+        help_name_add_cap(names, &n, cap, md->method_name);
     }
     for (; pi < pn; pi++)
         if (pd[pi].owner && strcmp(pd[pi].owner, type_name) == 0)
-            help_name_add(names, &n, pd[pi].name);
+            help_name_add_cap(names, &n, cap, pd[pi].name);
     return names_help(ctx, "methods", type_name, names, n, method);
 }
 

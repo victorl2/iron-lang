@@ -52,6 +52,27 @@ char *iron_ml_ops_prune(const char *ops, size_t len, const char *ops_path,
                         const char *const *roots, const size_t *root_lens, int nroots,
                         size_t *out_len);
 
+/* The ml files pruned with ml_ops.iron, relative to the stdlib's parent
+ * directory, in the order they stand in the prelude (first = earliest;
+ * ml.iron follows them): the generated operators and the hand-written
+ * frontend (#1100). They are pruned together, so a declaration of one that
+ * a kept declaration of another names is kept. */
+#define IRON_ML_PRUNED_FILE_COUNT 3
+extern const char *const IRON_ML_PRUNED_FILES[IRON_ML_PRUNED_FILE_COUNT];
+
+/* As iron_ml_ops_prune for nfiles files at once: outs[f] (out_lens[f]
+ * bytes) is texts[f] pruned. A file without the declaration shape is kept
+ * whole. Records the files, in the order given, for
+ * iron_ml_pruned_file_rank. false on allocation failure. */
+bool iron_ml_prune_files(const char *const *texts, const size_t *lens,
+                         const char *const *paths, int nfiles,
+                         const char *const *roots, const size_t *root_lens, int nroots,
+                         char **outs, size_t *out_lens);
+
+/* The position of a pruned file (its marker path) among the files pruned
+ * on this thread, or -1 for any other file. */
+int iron_ml_pruned_file_rank(const char *path);
+
 /* Forget the declarations recorded on this thread (start of a prelude). */
 void iron_ml_pruned_reset(void);
 

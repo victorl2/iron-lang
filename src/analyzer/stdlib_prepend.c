@@ -293,16 +293,34 @@ static int prelude_add(Prelude *pre, const char *base_dir, const char *rel, bool
     return added;
 }
 
-/* stdlib/ml_ops.iron, pruned against the source and the files the
- * prelude holds so far (ml.iron among them) unless whole_ml. */
+/* The ml files pruned with stdlib/ml_ops.iron (ml_prune.h), pruned
+ * together against the source and the files the prelude holds so far
+ * (ml.iron among them) unless whole_ml. */
 static int prelude_add_ml_ops(Prelude *pre, const char *base_dir, const char *source,
                               bool markers, bool whole_ml) {
-    if (whole_ml) return prelude_add(pre, base_dir, "stdlib/ml_ops.iron", markers);
-    char *path = check_make_path(base_dir, "stdlib/ml_ops.iron");
-    if (!path) return 0;
-    long sz = 0;
-    char *src = check_read_stdlib(path, &sz);
-    if (!src) { free(path); return 0; }
+    enum { N = IRON_ML_PRUNED_FILE_COUNT };
+    int added = 0;
+    if (whole_ml) {
+        /* Each goes above the ones before: the last of the prelude order
+         * first. */
+        for (int f = N - 1; f >= 0; f--)
+            added += prelude_add(pre, base_dir, IRON_ML_PRUNED_FILES[f], markers);
+        return added;
+    }
+    char *paths[N] = { 0 };
+    char *texts[N] = { 0 };
+    size_t lens[N] = { 0 };
+    char *outs[N] = { 0 };
+    size_t out_lens[N] = { 0 };
+    int n = 0;
+    for (int f = 0; f < N; f++) {
+        paths[n] = check_make_path(base_dir, IRON_ML_PRUNED_FILES[f]);
+        long sz = 0;
+        texts[n] = paths[n] ? check_read_stdlib(paths[n], &sz) : NULL;
+        if (!texts[n]) { free(paths[n]); paths[n] = NULL; continue; }
+        lens[n] = strlen(texts[n]);
+        n++;
+    }
     const char **roots = NULL;
     size_t *root_lens = NULL;
     arrput(roots, source);
@@ -311,15 +329,18 @@ static int prelude_add_ml_ops(Prelude *pre, const char *base_dir, const char *so
         arrput(roots, pre->parts[i]);
         arrput(root_lens, pre->lens[i]);
     }
-    size_t plen = 0;
-    char *pruned = iron_ml_ops_prune(src, strlen(src), path, roots, root_lens,
-                                     (int)arrlen(roots), &plen);
+    if (iron_ml_prune_files((const char *const *)texts, lens, (const char *const *)paths, n,
+                            roots, root_lens, (int)arrlen(roots), outs, out_lens)) {
+        for (int f = n - 1; f >= 0; f--)
+            added += prelude_add_text(pre, paths[f], outs[f], out_lens[f], markers);
+    }
     arrfree(roots);
     arrfree(root_lens);
-    int added = pruned ? prelude_add_text(pre, path, pruned, plen, markers) : 0;
-    free(pruned);
-    free(src);
-    free(path);
+    for (int f = 0; f < n; f++) {
+        free(outs[f]);
+        free(texts[f]);
+        free(paths[f]);
+    }
     return added;
 }
 
