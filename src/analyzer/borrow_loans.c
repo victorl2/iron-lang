@@ -127,7 +127,6 @@ typedef struct {
     int                 rows, row_words;
     NodeIndex          *item_sets;  /* list declaration -> common-element set in state */
     NodeIndex          *rc_list_pushes; /* one append, or -1 if an untracked use exists */
-    bool                has_weak_handle;
     NodeSet            *list_escapes; /* uses that may change which elements it contains */
     int                 cols, col_words;
     size_t              state_bytes;
@@ -4072,6 +4071,11 @@ static void rc_list_use(Loans *c, Iron_FlowBinding b, const Iron_Node *id) {
         if (s && s->appends_element && ce->arg_count == 2 && ce->args[0] == arg) value = ce->args[1];
     } else if (call && call->kind == IRON_NODE_METHOD_CALL) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+        /* `len()` changes nothing, and is a use of the list as after any
+         * other storage ended. */
+        if (mc->object == id && mc->arg_count == 0 && mc->method && !strcmp(mc->method, "len") &&
+            !iron_borrow_method_decl(c->summaries, "__Array", mc->method) && !arrlen(c->closures))
+            return;
         if (mc->object == id && mc->arg_count == 1 && mc->method && !strcmp(mc->method, "push") &&
             !iron_borrow_method_decl(c->summaries, "__Array", mc->method)) value = mc->args[0];
     }
@@ -4141,7 +4145,6 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (!original_mark_use(c, n, parent)) hmput(c->changed_marks, b.decl, 1);
             }
             const Iron_Type *list = expr_type(n);
-            if (list && list->kind == IRON_TYPE_WEAK_RC) c->has_weak_handle = true;
             if (list && list->kind == IRON_TYPE_ARRAY && can_carry(list->array.elem, 0)) {
                 rc_list_use(c, b, n);
                 const Iron_Node *parent = arrlen(c->parents) ? c->parents[arrlen(c->parents)-1] : NULL;
@@ -4838,7 +4841,10 @@ static void loans_run(Loans *c) {
             if (row == c->n) continue;
             const Iron_Type *t = is_frow(c, row) ? c->frows[row - c->frow_base].type : c->type[row];
             const Iron_Node *d = row < c->n ? iron_flow_binding_at(c->table, row).decl : NULL;
-            if (d && !c->has_weak_handle && hmget(c->rc_list_pushes, d) == 1) continue;
+            /* A weak handle does not change which object the list's one
+             * pointer is into: a strong handle made from it later is not
+             * counted as a holder, as for a pointer held directly. */
+            if (d && hmget(c->rc_list_pushes, d) == 1) continue;
             if (rc_aggregate(t, 0)) arrput(c->rc_aggregates, row);
         }
     }

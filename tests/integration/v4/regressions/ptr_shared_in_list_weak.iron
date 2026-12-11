@@ -1,0 +1,37 @@
+// @expect-panic: stale pointer dereference
+// Manual 6.4, 6.9.5: a weak handle keeps nothing alive. After the only
+// strong handle is assigned, the pointer the list keeps into the object
+// is stale, and the upgrade finds nothing. B1 follows the list whether or
+// not a weak handle was taken (E0376).
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+func total(ps: [*Cell]) -> Int {
+    var n = 0
+    for p in ps {
+        n += p.v
+    }
+    return n
+}
+
+func main() {
+    var ps: [*Cell] = []
+    var s = shared Pair(Cell(74))
+    ps.push(ptr(s.c))
+    val w = s.weak()
+    s = shared Pair(Cell(0))
+    val back = w.shared()
+    if back != null {
+        println("{back.c.v}")
+    }
+    println("{total(ps)}")
+}

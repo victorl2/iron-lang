@@ -889,15 +889,10 @@ FAILING = ('disagree', 'switch', 'cfail', 'ironc_crash', 'timeout', 'missed')
 #   rc_closure  the only `shared` handle assigned in a closure: a captured
 #               handle loses the proof that it is the last one (B1, "pointers
 #               into `shared` objects whose last handle cannot be identified")
-#   rc_list     a pointer into a `shared` object kept in a list of pointers
-#               while the function also takes a weak handle (B1: an upgrade
-#               could keep the object alive, so the list proof is dropped)
 #   rc_cond     the only `shared` handle assigned under a condition (B1: an
 #               uncertain holder at a join hides the release)
-KNOWN_GAPS = ('replace_gx', 'rc_closure', 'rc_list', 'rc_cond')
+KNOWN_GAPS = ('replace_gx', 'rc_closure', 'rc_cond')
 
 
 def known_gap(tags):
-    if 'shared' in tags and 'list' in tags and 'weak' in tags:
-        return 'rc_list'
     return next((t for t in tags if t in KNOWN_GAPS), None)

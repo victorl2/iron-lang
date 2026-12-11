@@ -1,0 +1,37 @@
+// Near misses of compile_fail/borrow/shared_list_weak: the list is read,
+// and its length taken, while `s` still holds the object; a weak handle
+// taken and upgraded on the way changes nothing.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+func total(ps: [*Cell]) -> Int {
+    var n = 0
+    for p in ps {
+        n += p.v
+    }
+    return n
+}
+
+func main() {
+    var ps: [*Cell] = []
+    var s = shared Pair(Cell(74))
+    ps.push(ptr(s.c))
+    val w = s.weak()
+    val back = w.shared()
+    if back != null {
+        println("{back.c.v}")
+    }
+    println("{ps.len()}")
+    println("{total(ps)}")
+    s = shared Pair(Cell(0))
+    println("{s.c.v}")
+}
