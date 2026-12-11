@@ -9,7 +9,7 @@ func main() {
             val a = x.add_tensr(x)
             val b = x.absolut()
             val c = x.zzqqxxyy()
-            val o = MlAddTensorOption.defaults()
+            val o = MlAddTensorOpOption.defaults()
             val d = Ml.cudnn_convolutio(x)
             val e = MlNative.op_abss(1)
             val f = x.backward_wth(MlBackwardOption.defaults())

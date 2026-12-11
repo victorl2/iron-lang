@@ -44,7 +44,7 @@ func max_abs_diff(a: Tensor, b: Tensor) -> Float {
 }
 
 func close(a: Tensor, b: Tensor, rtol: Float, atol: Float) -> Bool {
-    match a.allclose_with(b, MlAllcloseOptions(rtol, atol, false)) {
+    match a.allclose_with(b, MlAllcloseOpOptions(rtol, atol, false)) {
         MlResult.Ok(same) -> return same
         MlResult.Err(e) -> fail(e)
     }

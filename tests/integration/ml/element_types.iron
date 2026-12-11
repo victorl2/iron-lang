@@ -142,7 +142,7 @@ func main() {
     }
     val z = ok(Ml.zeros_with([2, 3], MlTensorOptions.defaults().with_dtype(MlDtype.Int32)))
     println("zeros {z.dtype_name()} sizes {ints(z.sizes())} device {z.device().to_string()}")
-    var ao = MlArangeStartStepOptions.defaults()
+    var ao = MlArangeStartStepOpOptions.defaults()
     ao.step = MlScalar.int(3)
     val ar = ok(Ml.arange_start_step_with(MlScalar.int(1), MlScalar.int(10), ao))
     val ars = ar.to_ints()
