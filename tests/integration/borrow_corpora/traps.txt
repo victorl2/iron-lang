@@ -51,6 +51,8 @@ tests/integration/v4/regressions/heap_reuse_stale.iron | stale | E0376
 tests/integration/v4/regressions/iface_through_pointer.iron | dangling | E0376
 tests/integration/v4/regressions/iface_through_stale_pointer.iron | stale | E0376
 tests/integration/v4/regressions/interface_replaced_by_callee.iron | in-use | E0377
+tests/integration/v4/regressions/interface_replaced_by_own_method.iron | in-use | missed: checker-gap
+tests/integration/v4/regressions/interface_replaced_by_own_method_callee.iron | in-use | missed: checker-gap
 tests/integration/v4/regressions/keeper_runs_list_change.iron | list-changed | E0377
 tests/integration/v4/regressions/keeper_runs_reset.iron | stale | E0376
 tests/integration/v4/regressions/list_elem_auto_address.iron | list-changed | E0377
