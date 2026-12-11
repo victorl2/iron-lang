@@ -148,10 +148,16 @@ def run_cmd(cmd, cwd=None, env=None, limit=None):
         return None, '', 'timeout'
 
 
-def build(ironc, src, exe, flags=()):
+def build(ironc, src, exe, flags=(), werror=False):
+    """werror: the generated C must compile without a warning."""
     if os.path.exists(exe):
         os.remove(exe)
-    rc, out, err = run_cmd([ironc, 'build', *flags, src, '-o', exe], cwd=os.path.dirname(src))
+    env = None
+    if werror:
+        env = dict(os.environ)
+        env['IRON_CC_FLAGS'] = (env.get('IRON_CC_FLAGS', '') + ' -Werror').strip()
+    rc, out, err = run_cmd([ironc, 'build', *flags, src, '-o', exe], cwd=os.path.dirname(src),
+                           env=env)
     if rc is None:
         return 'timeout', 'build timed out', ''
     if rc != 0 or not os.path.exists(exe):
@@ -196,9 +202,9 @@ def probe_of_line(g, probes, idx):
 
 
 def check(ironc, d, g, probes=None, mode='valgrind', rtlib=None, parity=True, alts=True,
-          text=None, expected=None, outputs=True):
+          text=None, expected=None, outputs=True, werror=False):
     """Build and run one program (g's probes, or a given text) with every
-    oracle. Returns a Result."""
+    oracle. Returns a Result. werror: a C compiler warning fails the build."""
     probes = g.probes if probes is None and g is not None else probes
     os.makedirs(d, exist_ok=True)
     src = os.path.join(d, 'prog.iron')
@@ -209,7 +215,7 @@ def check(ironc, d, g, probes=None, mode='valgrind', rtlib=None, parity=True, al
         f.write(text)
     with open(os.path.join(d, 'expected.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(expected) + '\n')
-    b = build(ironc, src, exe)
+    b = build(ironc, src, exe, werror=werror)
     if b:
         return Result(b[0], f'{b[1]}\n{b[2]}', b[1])
     env = dict(os.environ)
@@ -256,7 +262,7 @@ def check(ironc, d, g, probes=None, mode='valgrind', rtlib=None, parity=True, al
     if parity:
         for flags in PARITY:
             pexe = os.path.join(d, 'prog_p.bin')
-            b = build(ironc, src, pexe, flags)
+            b = build(ironc, src, pexe, flags, werror=werror)
             if b:
                 return Result(b[0], f'[{" ".join(flags)}] {b[1]}\n{b[2]}',
                               f'{" ".join(flags)} {b[1]}')
@@ -627,7 +633,7 @@ def regressions(ironc, outdir, mode):
         with open(src, encoding='utf-8') as f:
             text = f.read()
         r = check(ironc, d, None, [], mode, None, parity=True, alts=False, text=text,
-                  expected=[l for l in expected if not l.startswith('#')])
+                  expected=[l for l in expected if not l.startswith('#')], werror=True)
         print(f'{fn}: {"ok" if r.kind == "ok" else r.kind.upper() + " " + r.detail[:500]}')
         bad += r.kind != 'ok'
     return bad
