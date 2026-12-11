@@ -207,6 +207,7 @@ def check(ironc, d, g, probes=None, mode='valgrind', rtlib=None, parity=True, al
     """Build and run one program (g's probes, or a given text) with every
     oracle. Returns a Result. werror: a C compiler warning fails the build."""
     probes = g.probes if probes is None and g is not None else probes
+    d = os.path.abspath(d)  # child processes run inside this directory
     os.makedirs(d, exist_ok=True)
     src = os.path.join(d, 'prog.iron')
     exe = os.path.join(d, 'prog.bin')
@@ -662,6 +663,16 @@ def main(argv):
         ironc, outdir = os.path.abspath(argv[1]), argv[2]
         bad, _ = run(ironc, outdir, list(SUITE), min(4, os.cpu_count() or 1), mode, None,
                      True, False, quiet=True)
+        # A bound tuple containing an interface must be copied each time it
+        # is destructured. Keep both the working program and its E0328 variant.
+        g = shape_gen.generate(11, nprobes=1, only=('destructure',))
+        if not any(what == shape_gen.IMPLICIT_COPY for p in g.probes for _, _, what in p.alts):
+            print('missing implicit tuple copy regression', file=sys.stderr)
+            return 1
+        result = check(ironc, os.path.relpath(os.path.join(outdir, 'tuple_iface')), g, mode=mode)
+        if result.kind != 'ok':
+            print(result.detail, file=sys.stderr)
+            return 1
         return 1 if bad else 0
     if argv and argv[0] == '--regressions':
         return 1 if regressions(os.path.abspath(argv[1]), argv[2], mode) else 0
