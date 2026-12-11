@@ -12,7 +12,7 @@
         { "open": "{", "close": "}" },
         { "open": "[", "close": "]" },
         { "open": "(", "close": ")" },
-        { "open": "\"", "close": "\"", "notIn": ["string"] }
+        { "open": "\"", "close": "\"", "notIn": ["string", "comment"] }
     ],
     "surroundingPairs": [
         ["{", "}"],
@@ -21,10 +21,15 @@
         ["\"", "\""]
     ],
     "indentationRules": {
-        "increaseIndentPattern": "^.*\\{[^}]*$",
-        "decreaseIndentPattern": "^\\s*\\}$"
+        "increaseIndentPattern": "^(?!\\s*(?://|--)).*[\\[({]\\s*(?://.*)?$",
+        "decreaseIndentPattern": "^\\s*[\\])}]"
     },
     "onEnterRules": [
+        {
+            "beforeText": "^.*\\{\\s*$",
+            "afterText": "^\\s*\\}",
+            "action": { "indent": "indentOutdent" }
+        },
         {
             "beforeText": "^\\s*//(?!/).*$",
             "action": { "indent": "none", "appendText": "// " }

@@ -1,4 +1,14 @@
 {
+  "Entry point": {
+    "prefix": "main",
+    "body": ["func main() {", "\t$0", "}"],
+    "description": "Program entry point"
+  },
+  "Test block": {
+    "prefix": "test",
+    "body": ["test \"${1:name}\" {", "\t$0", "}"],
+    "description": "Named Iron test"
+  },
   "Defer free binding": {
     "prefix": "defer",
     "body": ["defer free ${1:binding}$0"],
@@ -12,11 +22,11 @@
   "Heap constructor": {
     "prefix": "heap",
     "body": ["heap ${1:TypeName}(${2:args})$0"],
-    "description": "Iron v4: allocate on heap with generation tracking (Phase 21)"
+    "description": "Allocate an object on the heap"
   },
   "Arena block": {
     "prefix": "arena",
     "body": ["in ${1:arena_name} {", "\t$0", "}"],
-    "description": "Iron v4: scoped arena allocation block (Phase 28)"
+    "description": "Use an arena for allocations in this block"
   }
 }

@@ -1,303 +1,153 @@
-// Phase 6 Plan 06-03 Task 2 (EXT-04, CONTEXT D-04, D-15, UI-SPEC S1/S2/S5/S9):
-// activate/deactivate entry points for the Iron LSP VSCode extension.
-//
-// Flow:
-//   1. Create "Iron Language Server" OutputChannel (UI-SPEC S2).
-//   2. Discover ironls binary via setting -> PATH (server.ts); early-exit
-//      on failure (error toast already shown).
-//   3. Probe `ironls --version`; HARD-REFUSE activation if outside
-//      ironLspCompatibleIronlsRange (Phase 7 Plan 07-07 HARD-22 / D-10;
-//      tightens Phase 6 D-11 warn-only posture).
-//   4. Lazily create "Iron Language Server (trace)" when
-//      iron.languageServer.trace.server != off (UI-SPEC S2).
-//   5. Construct + start LanguageClient over stdio with
-//      synchronize.fileEvents on **/iron.toml.
-//   6. Register 500 ms debounced restart on
-//      iron.languageServer.* config changes (PITFALLS §2).
-//   7. Register iron-lsp.diagnose command (UI-SPEC S3).
-//
-// deactivate() awaits client.stop() per PITFALLS §11 so VSCode exits
-// cleanly without orphan ironls processes.
-//
-// Phase 7 Plan 07-07 Task 02 (HARD-22, D-10, UI-SPEC S9):
-// Version mismatch is a HARD REFUSE — we show an error with an
-// "Update Iron LSP" button, do NOT start the LanguageClient, and
-// DO NOT register any language features. A missing serverInfo.version
-// (pre-stamped server built before HARD-22) also triggers the refuse
-// path; users running a pre-release server must upgrade the binary.
-
 import * as vscode from 'vscode';
-import {
-  LanguageClient,
-  LanguageClientOptions,
-  ServerOptions,
-  TransportKind,
-} from 'vscode-languageclient/node';
-import { discoverIronls, probeIronlsVersion } from './server';
+import * as path from 'node:path';
+import { CodeActionResolveRequest, LanguageClient, State, TransportKind } from 'vscode-languageclient/node';
+import { checkedVersion, findTool } from './server';
 import { runDiagnose } from './diagnose';
-import { logEvent } from './log';
 import { registerDebugger } from './debug';
+import { registerTasks } from './tasks';
+import { logEvent } from './log';
 
 let client: LanguageClient | undefined;
-let output: vscode.OutputChannel | undefined;
-let traceChannel: vscode.OutputChannel | undefined;
+let pending = Promise.resolve();
+let deactivating = false;
 
-export async function activate(
-  context: vscode.ExtensionContext
-): Promise<void> {
-  output = vscode.window.createOutputChannel('Iron Language Server');
-  context.subscriptions.push(output);
-  // The iron debug type works without the language server (#312).
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  deactivating = false;
+  const output = vscode.window.createOutputChannel('Iron Language Server');
+  let trace: vscode.OutputChannel | undefined;
+  const status = vscode.window.createStatusBarItem('iron.languageServer', vscode.StatusBarAlignment.Left);
+  status.name = 'Iron Language Server';
+  status.command = 'iron-lsp.showOutput';
+  status.tooltip = 'Show Iron Language Server output';
+  status.show();
+  context.subscriptions.push(status, output);
   registerDebugger(context, output);
+  registerTasks(context);
 
-  logEvent(output, 'info', 'ext.activate', {
-    editor_version: vscode.version,
-    platform: `${process.platform}-${process.arch}`,
-  });
-
-  const serverPath = await discoverIronls(output);
-  if (!serverPath) {
-    // Error toast already shown by discoverIronls; extension remains
-    // active so the user can retry after fixing the setting — the
-    // onDidChangeConfiguration listener below is not yet registered, so
-    // the user would reload the window after setting the path.
-    return;
+  const { version, ironLspCompatibleIronlsRange: range } = context.extension.packageJSON;
+  let serverPath: string | undefined;
+  let serverVersion: string | undefined;
+  function update(state: string): void {
+    status.text = `Iron${serverVersion ? ' ' + serverVersion : ''}: ${state}`;
   }
 
-  const { version: serverVersion, raw: versionRaw } =
-    probeIronlsVersion(serverPath);
-  const compatibleRange: string =
-    (context.extension.packageJSON as Record<string, unknown>)[
-      'ironLspCompatibleIronlsRange'
-    ] as string | undefined ?? '';
-
-  // Phase 7 Plan 07-07 (HARD-22, D-10, UI-SPEC S9): HARD REFUSE on
-  // version mismatch. We refuse BEFORE starting the LanguageClient so no
-  // handlers, trace channel, or config watcher activate for an
-  // incompatible server. Phase 6 D-11 warned here; Phase 7 tightens.
-  if (serverVersion) {
-    const compatible = isCompatible(serverVersion, compatibleRange);
-    logEvent(output, 'info', 'ironls.version_check', {
-      version: serverVersion,
-      compatible,
-      range: compatibleRange,
-    });
-    if (!compatible) {
-      const [min, max] = parseRangeForMessage(compatibleRange);
-      logEvent(output, 'error', 'ironls.version_mismatch', {
-        version: serverVersion,
-        range: compatibleRange,
-        action: 'refuse-activation',
-      });
-      // UI-SPEC S9: detected version + compatible range + install URL +
-      // clickable upgrade action. showErrorMessage is the hard surface
-      // (red toast with Modal-style emphasis in VSCode's UI).
-      void vscode.window
-        .showErrorMessage(
-          `Iron LSP: detected ironls ${serverVersion}, but this extension requires ${min} .. ${max}. The language server will NOT activate. Install the latest ironls to continue.`,
-          'Update Iron LSP'
-        )
-        .then((sel) => {
-          if (sel === 'Update Iron LSP') {
-            void vscode.env.openExternal(
-              vscode.Uri.parse(
-                'https://github.com/iron-lang/iron-lang/releases/latest'
-              )
-            );
-          }
-        });
+  async function start(): Promise<void> {
+    if (client) await client.dispose();
+    client = undefined;
+    if (deactivating) return;
+    serverVersion = undefined;
+    update('Starting');
+    const binary = process.platform === 'win32' ? 'ironls.exe' : 'ironls';
+    serverPath = findTool('ironls', context.asAbsolutePath(path.join('server', 'bin', binary)));
+    serverVersion = serverPath && checkedVersion(serverPath, 'ironls', range);
+    if (!serverPath || !serverVersion) {
+      update('Unavailable');
+      logEvent(output, 'error', serverPath ? 'ironls.version_mismatch' : 'ironls.not_found', { path: serverPath, range });
       return;
     }
-  } else {
-    logEvent(output, 'error', 'ironls.version_mismatch', {
-      version: null,
-      raw: versionRaw,
-      range: compatibleRange,
-      action: 'refuse-activation',
-    });
-    // Pre-HARD-22 binaries or binaries that fail the --version probe —
-    // refuse with an actionable upgrade path. This is the structural
-    // guarantee that an unstamped binary can't slip past the contract.
-    void vscode.window
-      .showErrorMessage(
-        `Iron LSP: could not determine the ironls version (expected ${compatibleRange}). The language server will NOT activate. Install the latest ironls to continue.`,
-        'Update Iron LSP'
-      )
-      .then((sel) => {
-        if (sel === 'Update Iron LSP') {
-          void vscode.env.openExternal(
-            vscode.Uri.parse(
-              'https://github.com/iron-lang/iron-lang/releases/latest'
-            )
-          );
-        }
+    const cfg = vscode.workspace.getConfiguration('iron');
+    if (cfg.get('languageServer.trace.server') !== 'off' && !trace) {
+      trace = vscode.window.createOutputChannel('Iron Language Server (trace)');
+      context.subscriptions.push(trace);
+    }
+    const actionDocuments = new WeakMap<vscode.CodeAction, vscode.TextDocument>();
+    const session: LanguageClient = new LanguageClient('iron.languageServer', 'Iron Language Server',
+      { command: serverPath, transport: TransportKind.stdio },
+      {
+        documentSelector: [{ scheme: 'file', language: 'iron' }],
+        // ironls dynamically registers **/*.iron and **/iron.toml on initialized.
+        middleware: {
+          async provideCodeActions(document, range, context, token, next) {
+            const actions = await next(document, range, context, token);
+            for (const action of actions ?? []) {
+              if (action instanceof vscode.CodeAction) actionDocuments.set(action, document);
+            }
+            return actions;
+          },
+          async resolveCodeAction(action, token, next) {
+            // ironls accepts the origin explicitly. Versions alone can match
+            // several open documents; resolving against the wrong one can edit it.
+            const document = actionDocuments.get(action);
+            if (!document) return next(action, token);
+            if (document.isClosed || token.isCancellationRequested) return action;
+            const params = {
+              ...session.code2ProtocolConverter.asCodeActionSync(action),
+              textDocument: session.code2ProtocolConverter.asTextDocumentIdentifier(document),
+            };
+            try {
+              const resolved = await session.sendRequest(CodeActionResolveRequest.type, params, token);
+              return session.protocol2CodeConverter.asCodeAction(resolved, token);
+            } catch (error) {
+              return session.handleFailedRequest(CodeActionResolveRequest.type, token, error, action);
+            }
+          },
+        },
+        synchronize: { configurationSection: 'iron.inlayHints' },
+        initializationOptions: { inlayHints: cfg.get('inlayHints') },
+        diagnosticPullOptions: { onChange: true, onSave: true },
+        outputChannel: output,
+        traceOutputChannel: trace,
       });
-    return;
-  }
-
-  const serverOptions: ServerOptions = {
-    command: serverPath,
-    args: [],
-    transport: TransportKind.stdio,
-    options: { env: process.env },
-  };
-
-  // UI-SPEC S2: lazy trace channel.
-  const traceSetting =
-    vscode.workspace
-      .getConfiguration('iron.languageServer')
-      .get<string>('trace.server') ?? 'off';
-  if (traceSetting !== 'off' && !traceChannel) {
-    traceChannel = vscode.window.createOutputChannel(
-      'Iron Language Server (trace)'
-    );
-    context.subscriptions.push(traceChannel);
-  }
-
-  const clientOptions: LanguageClientOptions = {
-    documentSelector: [{ scheme: 'file', language: 'iron' }],
-    synchronize: {
-      fileEvents: [
-        vscode.workspace.createFileSystemWatcher('**/iron.toml'),
-      ],
-      // Sends workspace/didChangeConfiguration with settings.iron when an
-      // iron.* setting changes; the server reads iron.inlayHints from it.
-      configurationSection: 'iron',
-    },
-    outputChannel: output,
-    traceOutputChannel: traceChannel,
-    initializationOptions: {
-      clientName: 'vscode',
-      inlayHints: inlayHintSettings(),
-    },
-  };
-
-  client = new LanguageClient(
-    'iron-lsp',
-    'Iron Language Server',
-    serverOptions,
-    clientOptions
-  );
-
-  logEvent(output, 'info', 'lsp.initialize.start', { path: serverPath });
-  try {
+    client = session;
+    client.onDidChangeState(({ newState }) => update(State[newState]));
     await client.start();
-    logEvent(output, 'info', 'ironls.spawn.ok');
-    logEvent(output, 'info', 'lsp.initialize.ok', {
-      server_version: serverVersion ?? 'unknown',
-    });
-  } catch (e) {
-    const reason = e instanceof Error ? e.message : String(e);
-    logEvent(output, 'error', 'lsp.initialize.failed', { reason });
-    void vscode.window.showErrorMessage(
-      'Iron LSP: initialization failed. See the "Iron Language Server" output channel.'
-    );
-    return;
+    logEvent(output, 'info', 'lsp.initialize.ok', { path: serverPath, version: serverVersion });
   }
-
-  // PITFALLS §2: debounced restart guarded by affectsConfiguration.
-  let restartTimer: NodeJS.Timeout | undefined;
+  function restart(): Promise<void> {
+    pending = pending.then(start).catch(error => {
+      update('Failed');
+      logEvent(output, 'error', 'lsp.initialize.failed', { reason: String(error) });
+      void vscode.window.showErrorMessage('Iron language server failed to start. See Iron Language Server output.');
+    });
+    return pending;
+  }
+  async function explain(summary: boolean): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    if (editor?.document.languageId !== 'iron' || !client?.isRunning()) return;
+    const uri = editor.document.uri.toString();
+    const pos = editor.selection.active;
+    const args: (string | number)[] = [uri];
+    if (summary) {
+      const word = editor.document.getWordRangeAtPosition(pos);
+      const name = await vscode.window.showInputBox({ prompt: 'Function name', value: word && editor.document.getText(word) });
+      if (!name) return;
+      args.push(name);
+    } else {
+      args.push(pos.line, pos.character);
+    }
+    const command = summary ? 'iron.borrowWhySummary' : 'iron.borrowWhy';
+    if (!client.initializeResult?.capabilities.executeCommandProvider?.commands.includes(command)) {
+      void vscode.window.showInformationMessage('This ironls version does not provide borrow explanations.');
+      return;
+    }
+    const result = await vscode.commands.executeCommand(command, ...args);
+    if (result == null) {
+      void vscode.window.showInformationMessage('No borrow explanation available here.');
+      return;
+    }
+    const doc = await vscode.workspace.openTextDocument({ language: 'json', content: JSON.stringify(result, null, 2) });
+    await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside);
+  }
   context.subscriptions.push(
-    vscode.workspace.onDidChangeConfiguration((e) => {
-      if (!e.affectsConfiguration('iron.languageServer')) return;
-      if (restartTimer) clearTimeout(restartTimer);
-      restartTimer = setTimeout(async () => {
-        if (!client || !output) return;
-        logEvent(output, 'info', 'lsp.shutdown', {
-          reason: 'config-change-restart',
-        });
-        try {
-          await client.stop();
-          await client.start();
-          logEvent(output, 'info', 'lsp.initialize.ok', {
-            reason: 'config-change-restart',
-          });
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : String(err);
-          logEvent(output, 'error', 'ironls.spawn.failed', { reason });
-        }
-      }, 500);
-    })
+    vscode.commands.registerCommand('iron-lsp.restartServer', restart),
+    vscode.commands.registerCommand('iron-lsp.showOutput', () => output.show(true)),
+    vscode.commands.registerCommand('iron-lsp.explainBorrow', () => explain(false)),
+    vscode.commands.registerCommand('iron-lsp.explainFunction', () => explain(true)),
+    vscode.commands.registerCommand('iron-lsp.diagnose', () => runDiagnose({
+      extensionVersion: version, ironlsPath: serverPath ?? '', ironlsVersion: serverVersion ?? null,
+      compatibleRange: range, client, statusText: status.text,
+    })),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration('iron.languageServer.path') ||
+          event.affectsConfiguration('iron.languageServer.trace.server')) void restart();
+    }),
   );
-
-  // UI-SPEC S3: diagnose command.
-  context.subscriptions.push(
-    vscode.commands.registerCommand('iron-lsp.diagnose', () =>
-      runDiagnose({
-        extensionVersion:
-          (context.extension.packageJSON as Record<string, unknown>)[
-            'version'
-          ] as string ?? '0.0.0',
-        ironlsPath: serverPath,
-        ironlsVersion: serverVersion,
-        compatibleRange,
-        client,
-        output: output!,
-      })
-    )
-  );
+  await restart();
 }
 
 export async function deactivate(): Promise<void> {
-  if (client) {
-    if (output) {
-      logEvent(output, 'info', 'lsp.shutdown', { reason: 'deactivate' });
-    }
-    // PITFALLS §11: MUST await so the ironls child exits cleanly.
-    await client.stop();
-    client = undefined;
-  }
-}
-
-// The iron.inlayHints.* settings, in the shape ironls reads from
-// initializationOptions.inlayHints and settings.iron.inlayHints.
-function inlayHintSettings(): { parameterNames: boolean; bindingTypes: boolean } {
-  const cfg = vscode.workspace.getConfiguration('iron.inlayHints');
-  return {
-    parameterNames: cfg.get<boolean>('parameterNames') ?? true,
-    bindingTypes: cfg.get<boolean>('bindingTypes') ?? true,
-  };
-}
-
-// ---------- minimal semver helpers for ironLspCompatibleIronlsRange ----------
-// Range format parsed: ">=X.Y.Z, <A.B.C" (the shape used in package.json).
-// Anything else is treated as permissive (return true) to avoid false
-// warnings for unrecognized range syntax.
-
-function isCompatible(version: string, range: string): boolean {
-  if (!range) return true;
-  const m = range.match(
-    />=?\s*(\d+\.\d+\.\d+[^\s,]*)[\s,]+<\s*(\d+\.\d+\.\d+[^\s]*)/
-  );
-  if (!m) return true;
-  const [, min, max] = m;
-  return semverGte(version, min) && semverLt(version, max);
-}
-
-function parseRangeForMessage(range: string): [string, string] {
-  const m = range.match(/>=?\s*([^\s,]+)[\s,]+<\s*([^\s]+)/);
-  return m ? [m[1], m[2]] : ['?', '?'];
-}
-
-function semverKey(v: string): [number, number, number] {
-  const m = v.match(/^(\d+)\.(\d+)\.(\d+)/);
-  return m ? [+m[1], +m[2], +m[3]] : [0, 0, 0];
-}
-
-function semverGte(a: string, b: string): boolean {
-  const ka = semverKey(a);
-  const kb = semverKey(b);
-  for (let i = 0; i < 3; i++) {
-    if (ka[i] !== kb[i]) return ka[i] > kb[i];
-  }
-  return true;
-}
-
-function semverLt(a: string, b: string): boolean {
-  const ka = semverKey(a);
-  const kb = semverKey(b);
-  for (let i = 0; i < 3; i++) {
-    if (ka[i] !== kb[i]) return ka[i] < kb[i];
-  }
-  return false;
+  deactivating = true;
+  await pending;
+  await client?.dispose();
+  client = undefined;
 }

@@ -6,6 +6,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { source } from './workspace';
 import { runTests } from '@vscode/test-electron';
 
 // VS Code 1.110+ renamed the macOS bundle executable from Electron to Code,
@@ -16,11 +17,22 @@ const VSCODE_TEST_VERSION = '1.109.5';
 async function main(): Promise<void> {
   // __dirname at runtime = editors/vscode/out/test
   // extensionDevelopmentPath = editors/vscode (contains package.json + dist/)
-  const extensionDevelopmentPath = path.resolve(__dirname, '..', '..');
+  const extensionDevelopmentPath = process.env.IRON_VSCODE_EXTENSION_PATH ?? path.resolve(__dirname, '..', '..');
   // extensionTestsPath = editors/vscode/out/test/e2e/index.js (compiled by tsc)
   const extensionTestsPath = path.resolve(__dirname, './e2e/index');
 
-  const launchArgs: string[] = ['--disable-extensions'];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-editor-'));
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace);
+  fs.writeFileSync(path.join(workspace, 'meter.iron'), source);
+  fs.writeFileSync(path.join(workspace, 'obsolete.iron'), 'pub func obsolete_name() {}\n');
+  fs.writeFileSync(path.join(workspace, 'closed.iron'), 'func check_closed() { println(undefined_symbol) }\n');
+  if (process.env.IRONLS_PATH && !process.env.IRON_VSCODE_EXTENSION_PATH) {
+    fs.mkdirSync(path.join(workspace, '.vscode'));
+    fs.writeFileSync(path.join(workspace, '.vscode', 'settings.json'),
+      JSON.stringify({ 'iron.languageServer.path': process.env.IRONLS_PATH }));
+  }
+  const launchArgs = [workspace, '--disable-extensions', '--disable-workspace-trust'];
   if (process.platform === 'darwin' && process.arch === 'arm64') {
     // PITFALLS §7: macOS arm64 runners otherwise hang on GPU init.
     launchArgs.push('--disable-gpu-sandbox');
@@ -31,9 +43,10 @@ async function main(): Promise<void> {
   // Code itself did not start (on a loaded Linux runner its window was
   // reported unresponsive before the workbench opened). Only such a run is
   // tried once more; a run in which the tests started is never retried.
-  const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'iron-e2e-')), 'started');
+  const marker = path.join(root, 'started');
   const options = {
     version: VSCODE_TEST_VERSION,
+    vscodeExecutablePath: process.env.IRON_VSCODE_TEST_EXECUTABLE,
     extensionDevelopmentPath,
     extensionTestsPath,
     launchArgs,
@@ -48,6 +61,8 @@ async function main(): Promise<void> {
     console.error(process.env.GITHUB_ACTIONS ? `::warning title=vscode-e2e retry::${note}` : `vscode-e2e: ${note}`);
     console.error('first attempt:', err);
     await runTests(options);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 

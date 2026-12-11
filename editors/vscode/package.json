@@ -8,7 +8,7 @@
   "icon": "icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/iron-lang/iron-lang"
+    "url": "https://github.com/victorl2/iron-lang"
   },
   "engines": {
     "vscode": "^1.92.0"
@@ -19,12 +19,107 @@
   "activationEvents": [
     "onLanguage:iron",
     "workspaceContains:**/iron.toml",
+    "onTaskType:iron",
     "onDebugResolve:iron",
     "onDebugDynamicConfigurations:iron"
   ],
   "main": "./dist/extension.js",
   "ironLspCompatibleIronlsRange": ">= 6.0.0, < 7.0.0",
   "contributes": {
+    "semanticTokenScopes": [
+      {
+        "language": "iron",
+        "scopes": {
+          "type": [
+            "entity.name.type.iron"
+          ],
+          "class": [
+            "entity.name.type.iron"
+          ],
+          "enum": [
+            "entity.name.type.enum.iron"
+          ],
+          "interface": [
+            "entity.name.type.interface.iron"
+          ],
+          "enumMember": [
+            "variable.other.enummember.iron"
+          ],
+          "parameter": [
+            "variable.parameter.iron"
+          ],
+          "variable": [
+            "variable.other.readwrite.iron"
+          ],
+          "variable.readonly": [
+            "variable.other.constant.iron"
+          ],
+          "property": [
+            "variable.other.property.iron"
+          ],
+          "function": [
+            "entity.name.function.iron"
+          ],
+          "function.defaultLibrary": [
+            "support.function.iron"
+          ],
+          "type.defaultLibrary": [
+            "support.type.iron"
+          ],
+          "method": [
+            "entity.name.function.member.iron"
+          ]
+        }
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "iron",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "build",
+              "check",
+              "test"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "Source file. Check defaults to the active file. Build and test default to the package."
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "iron",
+        "label": "Iron compiler",
+        "owner": "iron-task",
+        "source": "iron task",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": [
+          {
+            "regexp": "^(error|warning)\\[([EW]\\d+)\\]: (.*)$",
+            "severity": 1,
+            "code": 2,
+            "message": 3
+          },
+          {
+            "regexp": "^\\s*--> (.+):(\\d+):(\\d+)\\s*$",
+            "file": 1,
+            "line": 2,
+            "column": 3
+          }
+        ]
+      }
+    ],
     "languages": [
       {
         "id": "iron",
@@ -55,7 +150,101 @@
       {
         "type": "iron",
         "label": "Iron",
-        "languages": ["iron"],
+        "semanticTokenScopes": [
+      {
+        "language": "iron",
+        "scopes": {
+          "type": [
+            "entity.name.type.iron"
+          ],
+          "class": [
+            "entity.name.type.iron"
+          ],
+          "enum": [
+            "entity.name.type.enum.iron"
+          ],
+          "interface": [
+            "entity.name.type.interface.iron"
+          ],
+          "enumMember": [
+            "variable.other.enummember.iron"
+          ],
+          "parameter": [
+            "variable.parameter.iron"
+          ],
+          "variable": [
+            "variable.other.readwrite.iron"
+          ],
+          "variable.readonly": [
+            "variable.other.constant.iron"
+          ],
+          "property": [
+            "variable.other.property.iron"
+          ],
+          "function": [
+            "entity.name.function.iron"
+          ],
+          "function.defaultLibrary": [
+            "support.function.iron"
+          ],
+          "type.defaultLibrary": [
+            "support.type.iron"
+          ],
+          "method": [
+            "entity.name.function.member.iron"
+          ]
+        }
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "iron",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "build",
+              "check",
+              "test"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "Source file. Check defaults to the active file. Build and test default to the package."
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "iron",
+        "label": "Iron compiler",
+        "owner": "iron-task",
+        "source": "iron task",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": [
+          {
+            "regexp": "^(error|warning)\\[([EW]\\d+)\\]: (.*)$",
+            "severity": 1,
+            "code": 2,
+            "message": 3
+          },
+          {
+            "regexp": "^\\s*--> (.+):(\\d+):(\\d+)\\s*$",
+            "file": 1,
+            "line": 2,
+            "column": 3
+          }
+        ]
+      }
+    ],
+    "languages": ["iron"],
         "configurationAttributes": {
           "launch": {
             "required": ["program"],
@@ -131,7 +320,7 @@
         "iron.languageServer.path": {
           "type": "string",
           "default": "",
-          "description": "Absolute path to the ironls binary. When empty, the extension searches PATH via which/where. See UI-SPEC S4."
+          "description": "Absolute path to the ironls binary. When empty, use the bundled server, then search PATH."
         },
         "iron.languageServer.trace.server": {
           "type": "string",
@@ -142,7 +331,7 @@
         "iron.debug.ironPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the `iron` CLI the iron debug type runs (`iron dap`, and the --debug build). When empty, the extension searches PATH."
+          "description": "Absolute path to the Iron CLI for tasks, Run, Test and Debug. When empty, the extension searches PATH."
         },
         "iron.debug.windowsDebugger": {
           "type": "string",
@@ -174,6 +363,10 @@
       }
     },
     "commands": [
+      {"command": "iron-lsp.restartServer", "title": "Restart Language Server", "category": "Iron"},
+      {"command": "iron-lsp.showOutput", "title": "Show Language Server Output", "category": "Iron"},
+      {"command": "iron-lsp.explainBorrow", "title": "Explain Borrow at Cursor", "category": "Iron"},
+      {"command": "iron-lsp.explainFunction", "title": "Explain Function Borrow Summary", "category": "Iron"},
       {
         "command": "iron-lsp.diagnose",
         "title": "Iron LSP: Diagnose",
@@ -216,6 +409,8 @@
         }
       ],
       "commandPalette": [
+        {"command": "iron-lsp.explainBorrow", "when": "editorLangId == iron"},
+        {"command": "iron-lsp.explainFunction", "when": "editorLangId == iron"},
         {
           "command": "iron.runFile",
           "when": "editorLangId == iron"
@@ -239,7 +434,7 @@
     "bundle": "node esbuild.mjs",
     "prepackage": "node prepackage.mjs",
     "compile": "tsc -p . --noEmit",
-    "package": "npm run prepackage && npm run bundle && vsce package --no-dependencies",
+    "package": "npm run bundle && node package.mjs",
     "publish": "npm run prepackage && npm run bundle && vsce publish --no-dependencies",
     "pretest:e2e": "tsc -p . --outDir out",
     "test:e2e": "npm run prepackage && npm run bundle && node ./out/test/runTest.js"

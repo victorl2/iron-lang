@@ -565,7 +565,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: editors/vscode/package-lock.json
 
@@ -573,17 +573,15 @@ jobs:
         working-directory: editors/vscode
         run: npm ci
 
-      - name: Prepackage (copy grammars)
-        working-directory: editors/vscode
-        run: npm run prepackage
+      - uses: ./.github/actions/toolchain
+      - name: Build the bundled language server
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja .
+          cmake --build build --target ironls --parallel 4
 
-      - name: Bundle (esbuild)
+      - name: Package the offline extension
         working-directory: editors/vscode
-        run: npm run bundle
-
-      - name: vsce package --no-dependencies
-        working-directory: editors/vscode
-        run: npx vsce package --no-dependencies --out iron-lsp.vsix
+        run: npm run package
 
       - name: Assert .vsix size under 5 MB
         working-directory: editors/vscode
@@ -641,7 +639,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: editors/vscode/package-lock.json
 

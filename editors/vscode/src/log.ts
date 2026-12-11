@@ -4,7 +4,7 @@
 // distinguishes editor-side events from ironls server events (which use
 // src: `ironls`).
 
-import type { OutputChannel } from 'vscode';
+import { workspace, type OutputChannel } from 'vscode';
 
 export type LogLevel = 'error' | 'warn' | 'info' | 'debug';
 
@@ -45,6 +45,9 @@ export function logEvent(
   evt: EventName,
   extra: Record<string, unknown> = {}
 ): void {
+  const levels: LogLevel[] = ['error', 'warn', 'info', 'debug'];
+  const minimum = workspace.getConfiguration('iron.languageServer').get<LogLevel>('logLevel', 'info');
+  if (levels.indexOf(lvl) > levels.indexOf(minimum)) return;
   const record = {
     ts: new Date().toISOString(),
     lvl,
