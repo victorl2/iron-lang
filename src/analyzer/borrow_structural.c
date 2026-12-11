@@ -1567,9 +1567,11 @@ static bool shares_hold(const Iron_LambdaExpr *lambda, const Hold *hold) {
 static void check_kept_body(Structural *c, Iron_Node *call, const Iron_BorrowSummary *s,
                             Hold *elements) {
     int count = (int)arrlen(c->holds);
-    if ((count == c->barrier && !arrlen(elements)) || !s || !s->calls_field) return;
-    Iron_LambdaExpr *lambda = (Iron_LambdaExpr *)iron_borrow_kept_lambda(
-        (Iron_Node *)c->fn->decl, call, c->summaries, s);
+    bool field_call = !s && iron_borrow_field_call(c->summaries, call);
+    if ((count == c->barrier && !arrlen(elements)) || (!field_call && (!s || !s->calls_field))) return;
+    Iron_LambdaExpr *lambda = (Iron_LambdaExpr *)(field_call
+        ? iron_borrow_field_call_lambda((Iron_Node *)c->fn->decl, call, c->summaries)
+        : iron_borrow_kept_lambda((Iron_Node *)c->fn->decl, call, c->summaries, s));
     if (!lambda || !lambda->body) return;
     int barrier = c->barrier;
     for (int i = barrier; i < count; i++) {

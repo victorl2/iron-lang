@@ -1,0 +1,1 @@
+error[E0376]: `x` is used after the arena `a`, which holds its storage, was reset

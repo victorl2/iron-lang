@@ -1,0 +1,11 @@
+-- @expect-panic: stale pointer dereference
+-- A closure read out of a list literal and called resets the arena the
+-- value lives in.
+object P { val hp: Int }
+func main() {
+    val a = Arena(4096)
+    val x = heap(in: a) P(7)
+    val fs = [func() { a.reset() }, func() {}]
+    fs[0]()
+    println("{x.hp}")
+}

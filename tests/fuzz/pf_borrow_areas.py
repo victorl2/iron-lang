@@ -431,8 +431,32 @@ def area_lang(g):
             elif end == 'wipe':
                 g.guarded(b, f'{g.need("wipe")}(a)')
             else:
-                b.line('val r = func() {\n    a.reset()\n}')
-                g.guarded(b, g.pick('r()', f'{g.need("apply")}(r)'))
+                # the closure that resets held by a `val`, by a field of a
+                # local object or by a list literal read at an index; a
+                # near miss calls another element or replaces the field
+                via = g.pick('val', 'val', 'field', 'list')
+                g.tag('clo_' + via)
+                if via == 'val':
+                    b.line('val r = func() {\n    a.reset()\n}')
+                    g.guarded(b, g.pick('r()', f'{g.need("apply")}(r)'))
+                elif via == 'field':
+                    top(g, 'object Runner {\n    var cb: func() -> Void\n'
+                           '    init(f: func() -> Void) {\n        self.cb = f\n    }\n}')
+                    near = g.chance(0.3)
+                    kw = 'var' if near else 'val'
+                    b.line(f'{kw} run = Runner(func() {{\n    a.reset()\n}})')
+                    if near:
+                        b.line('run.cb = func() {}')
+                        ended = False
+                        g.tag('near_field')
+                    g.guarded(b, 'run.cb()', closure=False)
+                else:
+                    b.line('val fs = [func() {}, func() {\n    a.reset()\n}]')
+                    k = g.pick(0, 1, 1)
+                    if k == 0:
+                        ended = False
+                        g.tag('near_element')
+                    g.guarded(b, f'fs[{k}]()', closure=False)
     elif storage == 'shared':
         how = g.pick('assign', 'scope', 'second', 'second_both', 'listed')
         g.tag('sh_' + how)

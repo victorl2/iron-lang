@@ -1,0 +1,12 @@
+-- A closure read out of a local list by a literal index and called: the
+-- list is only ever indexed and called, so element 1 is that lambda.
+object P { val hp: Int }
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val x = heap(in: a) P(7)
+    val fs = [func() {}, func() { a.reset() }]
+    println("{fs.len()}")
+    fs[1]()
+    println("{x.hp}")
+}

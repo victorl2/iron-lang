@@ -2412,6 +2412,21 @@ static const Iron_Node *held_lambda(const Loans *c, const Iron_Node *x) {
     return init && init->kind == IRON_NODE_LAMBDA ? init : NULL;
 }
 
+static const Iron_LocalPlaces *func_places(Loans *c);
+
+/* `fs[k]` called, where element `k` of a local list (borrow_places.h) is
+ * the one value stored there and is written as a lambda: that lambda.
+ * The list has places only when nothing else can change its elements. */
+static const Iron_Node *list_element_lambda(Loans *c, const Iron_Node *x) {
+    if (!x || x->kind != IRON_NODE_INDEX) return NULL;
+    const Iron_LocalPlaces *places = func_places(c);
+    Iron_PlaceEvent ev = iron_place_event(places, x);
+    if (ev.use != IRON_PLACE_CALL || ev.slot < 0) return NULL;
+    const Iron_Place *pl = iron_place_at(places, ev.slot);
+    return pl->kind == IRON_PLACE_ELEMENT && pl->store && pl->store->kind == IRON_NODE_LAMBDA
+               ? pl->store : NULL;
+}
+
 /* The lambda runs now and was not followed in place: what it resets or
  * restores of this function is gone. */
 static void apply_lambda_ends(Loans *c, void *state, const Iron_Node *lambda) {
@@ -2609,7 +2624,9 @@ static void closure_args(Iron_Flow *f, void *state, Iron_Node *e, const Callee *
     const Iron_Node *kept = hmget(c->kept_calls, (const Iron_Node *)e);
     if (kept || !k->decl) {
         const Iron_Node *fv = e->kind == IRON_NODE_CALL ? ((Iron_CallExpr *)e)->callee : NULL;
-        const Iron_Node *lambda = kept ? kept : fv && is_fn_value_call(e) ? held_lambda(c, fv) : NULL;
+        const Iron_Node *lambda = kept ? kept : !fv || !is_fn_value_call(e) ? NULL
+                                : fv->kind == IRON_NODE_INDEX ? list_element_lambda(c, fv)
+                                                              : held_lambda(c, fv);
         if (!lambda) return;
         if (!c->inside_known_lambda && (kept || hmgeti(c->copy_frame, lambda) >= 0)) {
             c->inside_known_lambda = true;
@@ -3648,8 +3665,10 @@ static void scan_call(Loans *c, Iron_Node *n) {
         }
     }
     Callee k = callee_of(c, n);
-    if (!c->infer && k.s && k.s->calls_field) {
-        Iron_Node *lambda = iron_borrow_kept_lambda(c->root, n, c->summaries, k.s);
+    bool field_call = !c->infer && !k.decl && iron_borrow_field_call(c->summaries, n);
+    if (!c->infer && ((k.s && k.s->calls_field) || field_call)) {
+        Iron_Node *lambda = field_call ? iron_borrow_field_call_lambda(c->root, n, c->summaries)
+                                       : iron_borrow_kept_lambda(c->root, n, c->summaries, k.s);
         if (lambda) {
             hmput(c->kept_calls, (const Iron_Node *)n, (const Iron_Node *)lambda);
             for (int i = 0; i < argc; i++) {

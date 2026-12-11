@@ -295,9 +295,28 @@ typedef struct {
     KeptStore *stores;
     KeptUse *allowed;
     Iron_Node *result;
+    Iron_Node *seed;   /* the lambda the initializer stores in the field, or NULL */
     bool saw_local, escaped, observed;
     int nested;
 } Keeper;
+
+/* The function-typed field `h.f(...)` calls, when `h` is an object that has
+ * such a field and no method of that name. */
+const char *iron_borrow_field_call(const Iron_BorrowSummaries *table, const Iron_Node *call) {
+    if (!call || call->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    if (!mc->object || !mc->method) return NULL;
+    const Iron_Type *t = ((const Iron_ExprNode *)mc->object)->resolved_type;
+    const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+    if (!od || !od->name || iron_borrow_method_decl(table, od->name, mc->method)) return NULL;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *field = (const Iron_Field *)od->fields[i];
+        if (field && field->kind == IRON_NODE_FIELD && field->name && field->resolved_type &&
+            field->resolved_type->kind == IRON_TYPE_FUNC && strcmp(field->name, mc->method) == 0)
+            return field->name;
+    }
+    return NULL;
+}
 
 static bool keeper_visit(Iron_Visitor *v, Iron_Node *n) {
     Keeper *k = v->ctx;
@@ -305,9 +324,31 @@ static bool keeper_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n == k->local) k->saw_local = true;
     if (n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == k->local &&
         (k->nested || hmgeti(k->allowed, (const Iron_Node *)n) < 0)) k->escaped = true;
+    /* `h.f = v`: the field is given `v`, a lambda written there or
+     * something not known. Another field is not the one followed. */
+    if (n->kind == IRON_NODE_ASSIGN && !k->nested) {
+        const Iron_AssignStmt *a = (const Iron_AssignStmt *)n;
+        const Iron_FieldAccess *fa = a->target && a->target->kind == IRON_NODE_FIELD_ACCESS
+                                         ? (const Iron_FieldAccess *)a->target : NULL;
+        if (fa && fa->object && fa->object->kind == IRON_NODE_IDENT && fa->field &&
+            !fa->reflected_field && iron_flow_ident_binding(fa->object).decl == k->local) {
+            if (strcmp(fa->field, k->field) == 0)
+                hmput(k->stores, n, a->op == IRON_TOK_ASSIGN && a->value &&
+                                        a->value->kind == IRON_NODE_LAMBDA ? a->value : NULL);
+            hmput(k->allowed, (const Iron_Node *)fa->object, 1);
+        }
+        return true;
+    }
     if (n->kind != IRON_NODE_METHOD_CALL) return true;
     const Iron_MethodCallExpr *call = (const Iron_MethodCallExpr *)n;
     if (iron_flow_ident_binding(call->object).decl != k->local) return true;
+    /* `h.g(...)` on a function-typed field runs what it holds and changes
+     * no field of `h` itself (what that closure does to `h` is a use of
+     * `h` inside a lambda, which is an escape). */
+    if (iron_borrow_field_call(k->table, n)) {
+        hmput(k->allowed, (const Iron_Node *)call->object, 1);
+        return true;
+    }
     const Iron_Node *decl = iron_borrow_callee_of(k->table, n);
     const Iron_BorrowSummary *s = iron_borrow_summary_of(k->table, decl);
     if (!s || !s->has_self) return true;
@@ -344,11 +385,11 @@ static bool keeper_join(Iron_Flow *f, void *dst, const void *src) {
 static void keeper_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron_Node *init) {
     (void)init;
     Keeper *k = iron_flow_ctx(f);
-    if (b.decl == k->local) *(Iron_Node **)state = NULL;
+    if (b.decl == k->local) *(Iron_Node **)state = k->seed;
 }
 static void keeper_event(Iron_Flow *f, void *state, Iron_Node *n) {
     Keeper *k = iron_flow_ctx(f);
-    if (n->kind != IRON_NODE_METHOD_CALL) return;
+    if (n->kind != IRON_NODE_METHOD_CALL && n->kind != IRON_NODE_ASSIGN) return;
     Iron_Node **value = state;
     ptrdiff_t at = hmgeti(k->stores, (const Iron_Node *)n);
     if (at >= 0) *value = k->stores[at].value;
@@ -358,9 +399,48 @@ static void keeper_event(Iron_Flow *f, void *state, Iron_Node *n) {
     }
 }
 
-Iron_Node *iron_borrow_kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_BorrowSummaries *table,
-                                   const Iron_BorrowSummary *runner) {
-    if (!runner || !runner->calls_field || call->kind != IRON_NODE_METHOD_CALL) return NULL;
+/* The lambda the initializer `init` of a local stores in its field
+ * `field`: an argument written as a lambda, given to an `init` whose body
+ * is `self.field = p` for that parameter, or to a positional construction
+ * at the field's place. NULL when not known. */
+static Iron_Node *seeded_lambda(const Iron_Node *init, const Iron_Node *ctor, const Iron_Type *t,
+                                const char *field) {
+    Iron_Node **args = init->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)init)->args
+                                                     : ((const Iron_ConstructExpr *)init)->args;
+    int argc = init->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)init)->arg_count
+                                             : ((const Iron_ConstructExpr *)init)->arg_count;
+    int at = -1;
+    if (ctor) {
+        const char *stored = iron_borrow_direct_store_field(ctor);
+        if (!stored || strcmp(stored, field) != 0) return NULL;
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)ctor;
+        const Iron_AssignStmt *a = (const Iron_AssignStmt *)((const Iron_Block *)md->body)->stmts[0];
+        const Iron_Node *param = iron_flow_ident_binding(a->value).decl;
+        int recv = iron_method_recv_count(md);
+        if (md->param_count - recv != argc) return NULL;
+        for (int i = recv; i < md->param_count; i++)
+            if (md->params[i] == param) at = i - recv;
+    } else {
+        /* Positional: a construction, or a call that names the type. */
+        if (init->kind == IRON_NODE_CALL) {
+            const Iron_Node *callee = ((const Iron_CallExpr *)init)->callee;
+            const Iron_Symbol *sym = callee && callee->kind == IRON_NODE_IDENT
+                                         ? ((const Iron_Ident *)callee)->resolved_sym : NULL;
+            if (!sym || sym->sym_kind != IRON_SYM_TYPE) return NULL;
+        }
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od || od->field_count != argc) return NULL;
+        for (int i = 0; i < od->field_count; i++) {
+            const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+            if (fd && fd->kind == IRON_NODE_FIELD && fd->name && strcmp(fd->name, field) == 0) at = i;
+        }
+    }
+    return at >= 0 && at < argc && args[at] && args[at]->kind == IRON_NODE_LAMBDA ? args[at] : NULL;
+}
+
+static Iron_Node *kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_BorrowSummaries *table,
+                              const char *field) {
+    if (!field || call->kind != IRON_NODE_METHOD_CALL) return NULL;
     const Iron_Node *recv = ((const Iron_MethodCallExpr *)call)->object;
     const Iron_Node *d = iron_flow_ident_binding(recv).decl;
     if (!d || (d->kind != IRON_NODE_VAR_DECL && d->kind != IRON_NODE_VAL_DECL)) return NULL;
@@ -377,12 +457,14 @@ Iron_Node *iron_borrow_kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_
         const Iron_BorrowParamSummary *self = iron_borrow_summary_param(s, 0);
         if (!s || s->incomplete || self->escapes || self->to_param) return NULL;
     }
-    Keeper k = { .table = table, .local = d, .run = call, .field = runner->calls_field };
+    Keeper k = { .table = table, .local = d, .run = call, .field = field,
+                 .seed = seeded_lambda(init, ctor, t, field) };
     Iron_Visitor v = { &k, keeper_visit, keeper_leave };
     iron_ast_walk(root, &v);
-    if (k.saw_local && !k.escaped && hmlen(k.stores)) {
+    if (k.saw_local && !k.escaped && (hmlen(k.stores) || k.seed)) {
         Iron_FlowClient client = { .ctx = &k, .state_size = sizeof(Iron_Node *), .init = keeper_init,
-            .copy = keeper_copy, .join = keeper_join, .declare = keeper_declare, .expr = keeper_event };
+            .copy = keeper_copy, .join = keeper_join, .declare = keeper_declare, .expr = keeper_event,
+            .stmt = keeper_event };
         Iron_Arena scratch = iron_arena_create(16384);
         if (!iron_flow_run(&client, root, &scratch, NULL)) k.result = NULL;
         iron_arena_free(&scratch);
@@ -390,4 +472,15 @@ Iron_Node *iron_borrow_kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_
     hmfree(k.allowed);
     hmfree(k.stores);
     return k.result;
+}
+
+Iron_Node *iron_borrow_kept_lambda(Iron_Node *root, Iron_Node *call, const Iron_BorrowSummaries *table,
+                                   const Iron_BorrowSummary *runner) {
+    if (!runner || !runner->calls_field) return NULL;
+    return kept_lambda(root, call, table, runner->calls_field);
+}
+
+Iron_Node *iron_borrow_field_call_lambda(Iron_Node *root, Iron_Node *call,
+                                         const Iron_BorrowSummaries *table) {
+    return kept_lambda(root, call, table, iron_borrow_field_call(table, call));
 }

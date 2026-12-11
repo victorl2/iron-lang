@@ -30,6 +30,8 @@ tests/integration/v4/regressions/arena_stale_field.iron | stale | E0376
 tests/integration/v4/regressions/callback_stores_local.iron | dangling | E0378
 tests/integration/v4/regressions/cell_outer_holder_ends.iron | stale | E0376
 tests/integration/v4/regressions/closure_copy_ends_at_return.iron | dangling | E0376
+tests/integration/v4/regressions/closure_field_runs_reset.iron | stale | E0376
+tests/integration/v4/regressions/closure_list_element_runs_reset.iron | stale | E0376
 tests/integration/v4/regressions/for_list_cleared_by_lambda.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_cleared_by_method.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_field_popped.iron | list-changed | E0377
