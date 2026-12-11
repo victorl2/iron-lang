@@ -1,0 +1,108 @@
+// #1295: a tuple literal nested in another one, whose first element is a
+// generic construction with a nullable type argument, is a tuple literal,
+// not a tuple type.
+object Gb[T] {
+    val v: T
+
+    func get() -> T {
+        return self.v
+    }
+}
+
+object Gp[A, B] {
+    val a: A
+    val b: B
+}
+
+func ident(x: Int?) -> Int? {
+    return x
+}
+
+func show(x: Int?) -> String {
+    if x != null {
+        return "{x}"
+    }
+    return "null"
+}
+
+func first(t: ((Gb[Int?], Bool), Int)) -> String {
+    val (inner, n) = t
+    val (g, b) = inner
+    return "{show(g.v)} {b} {n}"
+}
+
+func make(x: Int?) -> ((Gb[Int?], Bool), Int) {
+    return ((Gb[Int?](x), false), 2)
+}
+
+func main() {
+    val c = ((Gb[Int?](1), false), 2)
+    println(first(c))
+
+    val d: ((Gb[Int?], Bool), Int) = ((Gb[Int?](null), true), 3)
+    println(first(d))
+
+    println(first(((Gb[Int?](13), false), 2)))
+
+    // three tuple levels
+    val e = (((Gb[Int?](4), 1), 2), 3)
+    val (e2, e3) = e
+    val (e1, _) = e2
+    val (eg, _) = e1
+    println("{show(eg.v)} {e3}")
+
+    // nested generics
+    val f = ((Gb[Gb[Int?]](Gb[Int?](5)), 1), 2)
+    val (f1, _) = f
+    val (fg, _) = f1
+    println(show(fg.v.v))
+
+    // two nullable type arguments
+    val g = ((Gp[Int?, String?](6, null), 1), 2)
+    val (g1, _) = g
+    val (gp, _) = g1
+    println("{show(gp.a)} {gp.b == null}")
+
+    // the construction second
+    val h = ((1, Gb[Int?](7)), 2)
+    val (h1, _) = h
+    val (_, hg) = h1
+    println(show(hg.v))
+
+    // a method on the construction
+    val i = ((Gb[Int?](8).get(), 1), 2)
+    val (i1, _) = i
+    val (iv, _) = i1
+    println(show(iv))
+
+    // nullable inside lists and maps
+    val xs: [Int?] = [9, null]
+    val (_, jn) = ((xs.copy(), Map[String, Int?]()), 2)
+    println("{jn}")
+    val (_, kn) = (([Gb[Int?](10)], 1), 3)
+    println("{kn}")
+    val (_, mn) = ((Map[String, [Int?]](), 1), 4)
+    println("{mn}")
+
+    // calls and indexing in tuple position
+    val n = ((ident(11), xs[1]), 2)
+    val (n1, _) = n
+    val (na, nb) = n1
+    println("{show(na)} {show(nb)}")
+    val o = (((ident(null), xs[0]), 1), 2)
+    val (o1, _) = o
+    val (o2, _) = o1
+    val (oa, ob) = o2
+    println("{show(oa)} {show(ob)}")
+
+    // as a returned value
+    println(first(make(12)))
+
+    // a tuple type in expression position still parses as one
+    val q = Gb[(Int?, Bool)]((null, true))
+    val (qa, qb) = q.v
+    println("{show(qa)} {qb}")
+    val r = Gp[Int, (Bool, Int?)](1, (false, 14))
+    val (_, rb) = r.b
+    println("{r.a} {show(rb)}")
+}

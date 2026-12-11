@@ -1960,7 +1960,12 @@ static bool iron_func_is_type_at(Iron_Parser *p, int j) {
 
 /* A parenthesized element holding a `?` and ending the element (`,` or
  * `]` after its `)`, or a `?` of its own) is a tuple type in expression
- * position: `Gp[Int, (Bool, Int?)](...)`. */
+ * position: `Gp[Int, (Bool, Int?)](...)`. A type never calls, constructs
+ * or reaches a member, and holds no value literal, so a `(` right after a
+ * name, `]`, `)` or `?`, a `.` right after `]`, `)` or `?` (`Gb[Int?](1)`,
+ * `Gb[Int?].make()`; `f.type` is a type) or a
+ * literal anywhere inside makes the element a tuple literal:
+ * `((Gb[Int?](1), false), 2)`. */
 static bool iron_elem_is_nullable_tuple_type(Iron_Parser *p) {
     if (!iron_check(p, IRON_TOK_LPAREN)) return false;
     int depth = 0;
@@ -1968,6 +1973,16 @@ static bool iron_elem_is_nullable_tuple_type(Iron_Parser *p) {
     for (int j = p->pos; j < p->token_count; j++) {
         Iron_TokenKind k = p->tokens[j].kind;
         if (k == IRON_TOK_EOF || k == IRON_TOK_NEWLINE || k == IRON_TOK_LBRACE) return false;
+        if (k == IRON_TOK_TRUE || k == IRON_TOK_FALSE || k == IRON_TOK_NULL_KW ||
+            k == IRON_TOK_STRING || k == IRON_TOK_INTERP_STRING || k == IRON_TOK_FLOAT)
+            return false;
+        if (j > p->pos && (k == IRON_TOK_LPAREN || k == IRON_TOK_DOT)) {
+            Iron_TokenKind pk = p->tokens[j - 1].kind;
+            if (pk == IRON_TOK_RBRACKET || pk == IRON_TOK_RPAREN ||
+                pk == IRON_TOK_QUESTION ||
+                (pk == IRON_TOK_IDENTIFIER && k == IRON_TOK_LPAREN))
+                return false;
+        }
         if (k == IRON_TOK_LPAREN || k == IRON_TOK_LBRACKET) depth++;
         else if (k == IRON_TOK_RPAREN || k == IRON_TOK_RBRACKET) {
             depth--;
