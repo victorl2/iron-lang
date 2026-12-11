@@ -12,9 +12,9 @@
  *                                   DocumentDiagnosticReport response
  *                                   and enqueues at ILSP_PRIO_RESPONSE.
  *
- * Arena discipline (HARD-06): the facade owns a per-request 64 KB arena
- * that is created + freed within each call. No arena outlives a single
- * compile. */
+ * Pure compilation uses the caller's arena. Diagnostics and navigation
+ * share reference-counted checked programs. A navigation request pins
+ * its program until the request arena is freed. */
 
 #include "lsp/facade/compile.h"
 #include "lsp/facade/diagnostics.h"
