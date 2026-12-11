@@ -367,6 +367,7 @@ add_library(iron_compiler STATIC
     src/lir/emit_c.c
     src/lir/emit_web.c
     src/lir/emit_helpers.c
+    src/lir/c_names.c
     src/lir/emit_structs.c
     src/lir/emit_split.c
     src/lir/emit_fusion.c

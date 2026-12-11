@@ -17,6 +17,7 @@
 #include "lir/verify.h"
 #include "lir/lir_optimize.h"
 #include "lir/emit_c.h"
+#include "lir/c_names.h"
 #include "diagnostics/diagnostics.h"
 #include "analyzer/types.h"
 #include "analyzer/intrinsics.h"
@@ -473,8 +474,6 @@ static bool var_is_capture(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
 
 /* ── Forward declarations ────────────────────────────────────────────────── */
 static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr);
-static const char *emit_type_to_c_name_for_box(HIR_to_LIR_Ctx *ctx,
-                                                const Iron_Type *elem);
 static const char *box_helper_name(HIR_to_LIR_Ctx *ctx, const Iron_Type *elem,
                                    const char *suffix, const Iron_Type **res_elem);
 static void lower_block_stmts(HIR_to_LIR_Ctx *ctx, IronHIR_Block *block);
@@ -1045,229 +1044,11 @@ static IronLIR_ValueId note_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
     return av;
 }
 
-/* The Iron_List_<suffix> runtime name part for a list of `elem` (the C
- * element type, or rc_ / weakrc_ plus the object for rc elements). */
-static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem);
-
-/* The name part of a `shared T` or `weak T` inside an optional or a map,
- * whose struct names take the handle's C type (`Iron_T*` as Iron_T_,
- * Iron_Optional_Iron_T_, a `weak T?` as Iron_Optional_Iron_T_); a list of
- * handles alone is Iron_List_rc_Iron_T. */
-static const char *component_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
-    if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC)) {
-        Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
-        if (in) {
-            const char *is = list_elem_suffix(ctx, in);
-            size_t slen = strlen(is) + 2;
-            char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-            if (!s) iron_oom_abort("hir_to_lir.c:component_suffix");
-            snprintf(s, slen, "%s_", is);
-            return s;
-        }
-    }
-    return list_elem_suffix(ctx, t);
-}
-
-/* The name part of a map's key or value or a set's element: the table's
- * struct name spells a `weak T` as weak_Iron_T_, apart from `shared T`
- * (emit_elem_c_escaped), since the two release differently; inside an
- * optional the handle has no such prefix. */
-static const char *table_component_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *t) {
-    const char *s = component_suffix(ctx, t);
-    if (!t || t->kind != IRON_TYPE_WEAK_RC) return s;
-    size_t slen = 6 + strlen(s);
-    char *w = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-    if (!w) iron_oom_abort("hir_to_lir.c:table_component_suffix");
-    snprintf(w, slen, "weak_%s", s);
-    return w;
-}
-
+/* The name of a list of `elem` after its Iron_List_ prefix: the list
+ * helpers are Iron_List_<suffix>_<method> (iron_c_list_suffix, the
+ * spelling the emitter declares the list under). */
 static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
-    const char *elem_suffix = "int64_t";
-    /* A list element that is itself a list: its C type, Iron_List_<suffix>
-     * (or the split list of an interface), matching emit_type_to_c. */
-    if (elem && elem->kind == IRON_TYPE_ARRAY && elem->array.size < 0 &&
-        !elem->array.is_bounded) {
-        bool split = elem->array.elem && elem->array.elem->kind == IRON_TYPE_INTERFACE;
-        const char *inner = split && elem->array.elem->interface.decl
-            ? elem->array.elem->interface.decl->name
-            : list_elem_suffix(ctx, elem->array.elem);
-        size_t slen = strlen(inner) + 24;
-        char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-        if (!s) iron_oom_abort("hir_to_lir.c:list_elem_suffix nested");
-        snprintf(s, slen, split ? "Iron_SplitList_Iron_%s" : "Iron_List_%s", inner);
-        return s;
-    }
-    /* A bounded vector (or fixed-size array) element: Iron_BVec_<elem>_<N>,
-     * the struct name emit_type_to_c builds for it. */
-    if (elem && elem->kind == IRON_TYPE_ARRAY && elem->array.size >= 0 &&
-        elem->array.is_bounded) {
-        const char *inner = list_elem_suffix(ctx, elem->array.elem);
-        size_t slen = strlen(inner) + 32;
-        char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-        if (!s) iron_oom_abort("hir_to_lir.c:list_elem_suffix bvec");
-        snprintf(s, slen, "Iron_BVec_%s_%d", inner, elem->array.size);
-        return s;
-    }
-    if (elem && elem->kind == IRON_TYPE_SIMD) {
-        const char *lane = list_elem_suffix(ctx, elem->simd.elem);
-        char *suffix = (char *)iron_arena_alloc(ctx->lir_arena, 80, 1);
-        if (!suffix) iron_oom_abort("list_elem_suffix SIMD");
-        snprintf(suffix, 80, "Iron_%s_%sx%u", elem->simd.mask ? "Mask" : "Simd", lane, elem->simd.lanes);
-        return suffix;
-    }
-    if (elem) {
-        switch ((int)(elem->kind)) {
-            case IRON_TYPE_INT:    elem_suffix = "int64_t";     break;
-            case IRON_TYPE_INT32:  elem_suffix = "int32_t";     break;
-            case IRON_TYPE_FLOAT:  elem_suffix = "double";      break;
-            case IRON_TYPE_BOOL:   elem_suffix = "bool";        break;
-            case IRON_TYPE_STRING: elem_suffix = "Iron_String"; break;
-            case IRON_TYPE_FUNC:   elem_suffix = "Iron_Closure"; break;
-            /* `[*T]`: a checked pointer is an Iron_FatPtr (#324). */
-            case IRON_TYPE_PTR:
-                if (!elem->ptr.is_unchecked) {
-                    elem_suffix = "Iron_FatPtr";
-                } else if (elem->ptr.pointee) {
-                    /* `T *`, spelled as the emitter does: "T__". */
-                    const char *ps = list_elem_suffix(ctx, elem->ptr.pointee);
-                    size_t n = strlen(ps) + 3;
-                    char *buf = (char *)iron_arena_alloc(ctx->lir_arena, n, 1);
-                    if (!buf) iron_oom_abort("hir_to_lir.c:list_elem_suffix ptr");
-                    snprintf(buf, n, "%s__", ps);
-                    elem_suffix = buf;
-                }
-                break;
-            /* AUDIT-02 #6 fix: narrow/wide int and float kinds
-             * previously fell through to the silent default,
-             * mis-dispatching [Int8].method() etc. to
-             * Iron_List_int64_t_*. */
-            case IRON_TYPE_INT8:   elem_suffix = "int8_t";      break;
-            case IRON_TYPE_INT16:  elem_suffix = "int16_t";     break;
-            case IRON_TYPE_INT64:  elem_suffix = "int64_t";     break;
-            case IRON_TYPE_UINT:   elem_suffix = "uint64_t";    break;
-            case IRON_TYPE_UINT8:  elem_suffix = "uint8_t";     break;
-            case IRON_TYPE_UINT16: elem_suffix = "uint16_t";    break;
-            case IRON_TYPE_UINT32: elem_suffix = "uint32_t";    break;
-            case IRON_TYPE_UINT64: elem_suffix = "uint64_t";    break;
-            case IRON_TYPE_FLOAT32: elem_suffix = "float";      break;
-            case IRON_TYPE_FLOAT64: elem_suffix = "double";     break;
-            case IRON_TYPE_OBJECT:
-                /* Maps, sets and channels (#307): their C value is the
-                 * table (Iron_Map_<K>_<V>, Iron_Set_<T>, as emit_ensure_hash
-                 * names it) or the `Iron_Channel *` handle. */
-                if (elem->object.decl && elem->object.decl->name && elem->object.elem &&
-                    (strcmp(elem->object.decl->name, "Map") == 0 ||
-                     strcmp(elem->object.decl->name, "Set") == 0) &&
-                    (strcmp(elem->object.decl->name, "Set") == 0 || elem->object.elem2)) {
-                    bool is_map = strcmp(elem->object.decl->name, "Map") == 0;
-                    const char *k = table_component_suffix(ctx, elem->object.elem);
-                    const char *v = is_map ? table_component_suffix(ctx, elem->object.elem2) : "";
-                    size_t slen = 10 + strlen(k) + 1 + strlen(v) + 1;
-                    char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-                    if (!s) iron_oom_abort("hir_to_lir.c:lower_expr list_elem_suffix table");
-                    if (is_map) snprintf(s, slen, "Iron_Map_%s_%s", k, v);
-                    else        snprintf(s, slen, "Iron_Set_%s", k);
-                    elem_suffix = s;
-                    break;
-                }
-                if (elem->object.decl && elem->object.decl->name && elem->object.elem &&
-                    strcmp(elem->object.decl->name, "Channel") == 0) {
-                    elem_suffix = "Iron_Channel__";
-                    break;
-                }
-                /* `[Box[T]]` (#576): the per-T cell type Iron_Box_<T>, as
-                 * emit_type_to_c names it (the decl name alone named a
-                 * type that does not exist). */
-                if (elem->object.decl && elem->object.decl->name && elem->object.elem &&
-                    strcmp(elem->object.decl->name, "Box") == 0) {
-                    const char *in = list_elem_suffix(ctx, elem->object.elem);
-                    size_t slen = 10 + strlen(in);
-                    char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-                    if (!s) iron_oom_abort("hir_to_lir.c:list_elem_suffix box");
-                    snprintf(s, slen, "Iron_Box_%s", in);
-                    elem_suffix = s;
-                    break;
-                }
-                if (elem->object.decl) {
-                    size_t slen = 5 + strlen(elem->object.decl->name) + 1;
-                    char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-                    if (!s) iron_oom_abort("hir_to_lir.c:lower_expr list_elem_suffix object");
-                    snprintf(s, slen, "Iron_%s", elem->object.decl->name);
-                    elem_suffix = s;
-                }
-                break;
-            case IRON_TYPE_INTERFACE:
-                if (elem->interface.decl) {
-                    size_t slen = 5 + strlen(elem->interface.decl->name) + 1;
-                    char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-                    if (!s) iron_oom_abort("hir_to_lir.c:lower_expr list_elem_suffix interface");
-                    snprintf(s, slen, "Iron_%s", elem->interface.decl->name);
-                    elem_suffix = s;
-                }
-                break;
-            case IRON_TYPE_NULLABLE:
-                /* `[T?]`: Iron_List_Iron_Optional_<T>, matching
-                 * emit_optional_struct_name. */
-                if (elem->nullable.inner) {
-                    const char *inner = component_suffix(ctx, elem->nullable.inner);
-                    size_t slen = 15 + strlen(inner) + 1;
-                    char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-                    if (!s) iron_oom_abort("hir_to_lir.c:lower_expr list_elem_suffix nullable");
-                    snprintf(s, slen, "Iron_Optional_%s", inner);
-                    elem_suffix = s;
-                }
-                break;
-            case IRON_TYPE_RC:
-            case IRON_TYPE_WEAK_RC: {
-                /* Matches emit_ensure_rc_list's list name. */
-                const Iron_Type *in = elem->kind == IRON_TYPE_RC
-                    ? elem->rc.inner : elem->weak_rc.inner;
-                const char *iname =
-                    (in && in->kind == IRON_TYPE_OBJECT && in->object.decl)
-                        ? in->object.decl->name : NULL;
-                if (iname) {
-                    size_t slen = 16 + strlen(iname);
-                    char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-                    if (!s) iron_oom_abort("hir_to_lir.c:lower_expr list_elem_suffix rc");
-                    snprintf(s, slen, "%s_Iron_%s",
-                             elem->kind == IRON_TYPE_RC ? "rc" : "weakrc", iname);
-                    elem_suffix = s;
-                }
-                break;
-            }
-            case IRON_TYPE_ENUM:
-                /* Phase 59 P04: DNS returns [Address] where
-                 * Address is an Iron ADT enum. The list
-                 * dispatcher was only handling OBJECT and
-                 * INTERFACE elem types — without this case,
-                 * any .method() call on an enum array
-                 * mis-dispatches to Iron_List_int64_t_*. */
-                if (elem->enu.mangled_name) {
-                    /* A generic enum instance: its C type, Iron_Opt_Int
-                     * (the decl name alone named Iron_List_Iron_Opt_push). */
-                    elem_suffix = elem->enu.mangled_name;
-                } else if (elem->enu.decl) {
-                    size_t slen = 5 + strlen(elem->enu.decl->name) + 1;
-                    char *s = (char *)iron_arena_alloc(ctx->lir_arena, slen, 1);
-                    if (!s) iron_oom_abort("hir_to_lir.c:lower_expr list_elem_suffix enum");
-                    snprintf(s, slen, "Iron_%s", elem->enu.decl->name);
-                    elem_suffix = s;
-                }
-                break;
-            /* A tuple (a map's value in `[Map[String, (Int, Int)]]`):
-             * its struct, named when the type was made. */
-            case IRON_TYPE_TUPLE:
-                if (elem->tuple.mangled_name) elem_suffix = elem->tuple.mangled_name;
-                break;
-            /* -Wswitch-enum opt-out: composite types (ARRAY,
-             * NULLABLE, FUNC, TUPLE) and meta kinds (VOID,
-             * NULL, ERROR) are not supported as list elem
-             * types yet; fall through to int64_t fallback. */
-            default: break;
-        }
-    }
-    return elem_suffix;
+    return iron_c_list_suffix(elem, ctx->lir_module, ctx->lir_arena);
 }
 
 static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
@@ -2373,119 +2154,17 @@ static IronLIR_ValueId lower_short_circuit_or(HIR_to_LIR_Ctx *ctx,
 
 /* ── Pass 1: Expression lowering ─────────────────────────────────────────── */
 
-/* Phase 33 OQ-02 (Plan 33-07): build the `Iron_Box_<elemC>` mangled prefix for
- * a Box element type, matching emit_type_to_c (emit_helpers.c) + emit_ensure_box
- * EXACTLY so the LIR-time call name equals the emit-time synthesized helper +
- * typedef name. Box elements are realistically primitives or named
- * object/enum/interface types. The element-C mapping below mirrors
- * emit_type_to_c's primitive arms and emit_object_type_name's `Iron_<name>`
- * mangle; the space/`*`-escaping loop mirrors emit_ensure_box's name builder. */
-static const char *emit_type_to_c_name_for_box(HIR_to_LIR_Ctx *ctx,
-                                                const Iron_Type *elem) {
-    if (!elem) return NULL;
-    const char *elem_c = NULL;
-    char obj_buf[256];
-    switch ((int)elem->kind) {
-        case IRON_TYPE_INT:     elem_c = "int64_t";     break;
-        case IRON_TYPE_INT8:    elem_c = "int8_t";      break;
-        case IRON_TYPE_INT16:   elem_c = "int16_t";     break;
-        case IRON_TYPE_INT32:   elem_c = "int32_t";     break;
-        case IRON_TYPE_INT64:   elem_c = "int64_t";     break;
-        case IRON_TYPE_UINT:    elem_c = "uint64_t";    break;
-        case IRON_TYPE_UINT8:   elem_c = "uint8_t";     break;
-        case IRON_TYPE_UINT16:  elem_c = "uint16_t";    break;
-        case IRON_TYPE_UINT32:  elem_c = "uint32_t";    break;
-        case IRON_TYPE_UINT64:  elem_c = "uint64_t";    break;
-        case IRON_TYPE_FLOAT:   elem_c = "double";      break;
-        case IRON_TYPE_FLOAT32: elem_c = "float";       break;
-        case IRON_TYPE_FLOAT64: elem_c = "double";      break;
-        case IRON_TYPE_BOOL:    elem_c = "bool";        break;
-        case IRON_TYPE_STRING:  elem_c = "Iron_String"; break;
-        case IRON_TYPE_OBJECT:
-            if (elem->object.decl && elem->object.decl->name) {
-                snprintf(obj_buf, sizeof(obj_buf), "Iron_%s",
-                         elem->object.decl->name);
-                elem_c = obj_buf;
-            }
-            break;
-        case IRON_TYPE_ENUM:
-            if (elem->enu.mangled_name) elem_c = elem->enu.mangled_name;
-            else if (elem->enu.decl && elem->enu.decl->name) {
-                snprintf(obj_buf, sizeof(obj_buf), "Iron_%s",
-                         elem->enu.decl->name);
-                elem_c = obj_buf;
-            }
-            break;
-        case IRON_TYPE_INTERFACE:
-            if (elem->interface.decl && elem->interface.decl->name) {
-                snprintf(obj_buf, sizeof(obj_buf), "Iron_%s",
-                         elem->interface.decl->name);
-                elem_c = obj_buf;
-            }
-            break;
-        case IRON_TYPE_NULLABLE: {
-            /* `T?`: Iron_Optional_<T>, as emit_optional_struct_name spells it. */
-            const char *inner_box = elem->nullable.inner
-                ? emit_type_to_c_name_for_box(ctx, elem->nullable.inner) : NULL;
-            if (inner_box && strncmp(inner_box, "Iron_Box_", 9) == 0) {
-                snprintf(obj_buf, sizeof(obj_buf), "Iron_Optional_%s", inner_box + 9);
-                elem_c = obj_buf;
-            }
-            break;
-        }
-        /* `Box([T])`: the list type Iron_List_<suffix> (#576 follow-up;
-         * the generic path emitted a call to a missing Iron_box_new). */
-        case IRON_TYPE_ARRAY:
-            if (elem->array.size < 0 && !elem->array.is_bounded && elem->array.elem &&
-                elem->array.elem->kind != IRON_TYPE_INTERFACE) {
-                snprintf(obj_buf, sizeof(obj_buf), "Iron_List_%s",
-                         list_elem_suffix(ctx, elem->array.elem));
-                elem_c = obj_buf;
-            }
-            break;
-        case IRON_TYPE_FUNC:    elem_c = "Iron_Closure"; break;
-        /* -Wswitch-enum opt-out: composite/meta element kinds are not
-         * supported as Box elements yet; return NULL so the caller falls
-         * back to the generic method path. */
-        default: break;
-    }
-    if (!elem_c) return NULL;
-    /* Build "Iron_Box_<escaped elem_c>" with space/`*` escaped to `_`
-     * (identical formula to emit_ensure_box). */
-    const char prefix[] = "Iron_Box_";
-    size_t plen = sizeof(prefix) - 1;
-    size_t elen = strlen(elem_c);
-    char *buf = (char *)iron_arena_alloc(ctx->lir_arena, plen + elen + 1, 1);
-    if (!buf) iron_oom_abort("hir_to_lir.c:emit_type_to_c_name_for_box");
-    memcpy(buf, prefix, plen);
-    size_t w = plen;
-    for (const char *p = elem_c; *p; p++)
-        buf[w++] = (*p == ' ' || *p == '*') ? '_' : *p;
-    buf[w] = '\0';
-    return buf;
-}
-
-/* The name of a Box helper, `Iron_Box_<elemC>_<suffix>`. When only the
- * emitter can spell the element's C name (a closure, an rc or weak rc
- * handle, a pointer, a list, a tuple), the name is the format
- * `Iron_Box_%s_<suffix>` and *res_elem is set to the element:
- * emit_resolve_resource_calls fills it in (it called the untyped
- * Iron_box_* functions, which do not exist). */
+/* The name of a Box helper, `Iron_Box_<elemC>_<suffix>` (iron_c_box_name,
+ * the name the emitter synthesizes the box under). */
 static const char *box_helper_name(HIR_to_LIR_Ctx *ctx, const Iron_Type *elem,
                                    const char *suffix, const Iron_Type **res_elem) {
     *res_elem = NULL;
-    if (!elem) return NULL;
-    const char *box = emit_type_to_c_name_for_box(ctx, elem);
-    size_t n = (box ? strlen(box) : 12) + strlen(suffix) + 2;
+    if (!elem || elem->kind == IRON_TYPE_VOID || elem->kind == IRON_TYPE_ERROR) return NULL;
+    const char *box = iron_c_box_name(elem, ctx->lir_module, ctx->lir_arena);
+    size_t n = strlen(box) + strlen(suffix) + 2;
     char *fname = (char *)iron_arena_alloc(ctx->lir_arena, n, 1);
     if (!fname) iron_oom_abort("hir_to_lir.c:box_helper_name");
-    if (box) {
-        snprintf(fname, n, "%s_%s", box, suffix);
-    } else {
-        if (elem->kind == IRON_TYPE_VOID || elem->kind == IRON_TYPE_ERROR) return NULL;
-        snprintf(fname, n, "Iron_Box_%%s_%s", suffix);
-        *res_elem = elem;
-    }
+    snprintf(fname, n, "%s_%s", box, suffix);
     return fname;
 }
 

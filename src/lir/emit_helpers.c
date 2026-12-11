@@ -8,6 +8,7 @@
  */
 
 #include "lir/emit_helpers.h"
+#include "lir/c_names.h"
 #include "lir/emit_c.h"
 #include "lir/fusion_safety.h"
 #include "vendor/stb_ds.h"
@@ -160,24 +161,7 @@ const char *emit_mangle_name(const char *name, Iron_Arena *arena) {
 }
 
 const char *emit_object_type_name(const char *name, EmitCtx *ctx) {
-    if (ctx->module) {
-        for (int ei = 0; ei < ctx->module->extern_decl_count; ei++) {
-            IronLIR_ExternDecl *ed = ctx->module->extern_decls[ei];
-            for (int pi = 0; pi < ed->param_count; pi++) {
-                if (ed->param_types[pi] &&
-                    ed->param_types[pi]->kind == IRON_TYPE_OBJECT &&
-                    ed->param_types[pi]->object.decl &&
-                    strcmp(ed->param_types[pi]->object.decl->name, name) == 0)
-                    return name;
-            }
-            if (ed->return_type &&
-                ed->return_type->kind == IRON_TYPE_OBJECT &&
-                ed->return_type->object.decl &&
-                strcmp(ed->return_type->object.decl->name, name) == 0)
-                return name;
-        }
-    }
-    return emit_mangle_name(name, ctx->arena);
+    return iron_c_object_name(name, ctx->module, ctx->arena);
 }
 
 /* Map an Iron function name to the C symbol name.
@@ -308,22 +292,8 @@ const char *emit_sanitize_label(const char *label, Iron_Arena *arena) {
 
 const char *emit_optional_struct_name(const Iron_Type *inner,
                                        EmitCtx *ctx) {
-    const char *c_inner = emit_type_to_c(inner, ctx);
-    Iron_StrBuf sb = iron_strbuf_create(64);
-    iron_strbuf_appendf(&sb, "Iron_Optional_");
-    for (const char *p = c_inner; *p; p++) {
-        if (*p == ' ' || *p == '*' || *p == '[' || *p == ']') {
-            iron_strbuf_appendf(&sb, "_");
-        } else {
-            char ch[2] = { *p, '\0' };
-            iron_strbuf_appendf(&sb, "%s", ch);
-        }
-    }
-    const char *result = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb),
-                                           sb.len);
-    if (!result) iron_oom_abort("emit_helpers.c:emit_optional_struct_name");
-    iron_strbuf_free(&sb);
-    return result;
+    (void)emit_type_to_c(inner, ctx);
+    return iron_c_optional_name(inner, ctx->module, ctx->arena);
 }
 
 /* `[rc T]` / `[weak rc T]`: a list of reference-counted pointers named
@@ -338,10 +308,7 @@ const char *emit_optional_struct_name(const Iron_Type *inner,
  * emit_type_to_c. Returns the list's C type name. */
 const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem) {
     const char *elem_c = emit_type_to_c((Iron_Type *)elem, ctx);
-    char list_name[512];
-    snprintf(list_name, sizeof(list_name), "Iron_List_%s", elem_c);
-    const char *result = iron_arena_strdup(ctx->arena, list_name, strlen(list_name));
-    if (!result) iron_oom_abort("emit_helpers.c:emit_ensure_nested_list");
+    const char *result = iron_c_list_name(elem, ctx->module, ctx->arena);
     for (int i = 0; i < (int)arrlen(ctx->emitted_rc_lists); i++)
         if (strcmp(ctx->emitted_rc_lists[i], result) == 0) return result;
     arrput(ctx->emitted_rc_lists, (char *)result);
@@ -403,15 +370,10 @@ const char *emit_ensure_nested_list(EmitCtx *ctx, const Iron_Type *elem) {
 const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
     bool weak = elem->kind == IRON_TYPE_WEAK_RC;
     const Iron_Type *inner = weak ? elem->weak_rc.inner : elem->rc.inner;
-    const char *inner_c = emit_type_to_c((Iron_Type *)inner, ctx);
+    (void)emit_type_to_c((Iron_Type *)inner, ctx);
     const char *elem_c = emit_type_to_c((Iron_Type *)elem, ctx);
-    char suffix[256];
-    snprintf(suffix, sizeof(suffix), "%s_%s", weak ? "weakrc" : "rc", inner_c);
-    for (char *c = suffix; *c; c++) if (*c == ' ' || *c == '*') *c = '_';
-    char list_name[300];
-    snprintf(list_name, sizeof(list_name), "Iron_List_%s", suffix);
-    const char *result = iron_arena_strdup(ctx->arena, list_name, strlen(list_name));
-    if (!result) iron_oom_abort("emit_helpers.c:emit_ensure_rc_list");
+    const char *result = iron_c_list_name(elem, ctx->module, ctx->arena);
+    const char *suffix = iron_c_list_suffix(elem, ctx->module, ctx->arena);
     for (int i = 0; i < (int)arrlen(ctx->emitted_rc_lists); i++)
         if (strcmp(ctx->emitted_rc_lists[i], result) == 0) return result;
     arrput(ctx->emitted_rc_lists, (char *)result);
@@ -471,10 +433,7 @@ const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
  * on .value when has_value). Returns the list's C type name. */
 const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
     const char *elem_c = emit_type_to_c((Iron_Type *)elem, ctx);
-    char list_name[512];
-    snprintf(list_name, sizeof(list_name), "Iron_List_%s", elem_c);
-    const char *result = iron_arena_strdup(ctx->arena, list_name, strlen(list_name));
-    if (!result) iron_oom_abort("emit_helpers.c:emit_ensure_nullable_list");
+    const char *result = iron_c_list_name(elem, ctx->module, ctx->arena);
     for (int i = 0; i < (int)arrlen(ctx->emitted_rc_lists); i++)
         if (strcmp(ctx->emitted_rc_lists[i], result) == 0) return result;
     arrput(ctx->emitted_rc_lists, (char *)result);
@@ -554,15 +513,7 @@ bool emit_type_is_container_elem(const Iron_Type *t) {
  * one. Returns the list's C type name. */
 const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
     const char *elem_c = emit_type_to_c((Iron_Type *)elem, ctx);
-    Iron_StrBuf nb = iron_strbuf_create(64);
-    iron_strbuf_appendf(&nb, "Iron_List_");
-    for (const char *c = elem_c; *c; c++) {
-        char ch[2] = { (*c == ' ' || *c == '*') ? '_' : *c, '\0' };
-        iron_strbuf_appendf(&nb, "%s", ch);
-    }
-    const char *result = iron_arena_strdup(ctx->arena, iron_strbuf_get(&nb), nb.len);
-    iron_strbuf_free(&nb);
-    if (!result) iron_oom_abort("emit_helpers.c:emit_ensure_container_list");
+    const char *result = iron_c_list_name(elem, ctx->module, ctx->arena);
     for (int i = 0; i < (int)arrlen(ctx->emitted_rc_lists); i++)
         if (strcmp(ctx->emitted_rc_lists[i], result) == 0) return result;
     arrput(ctx->emitted_rc_lists, (char *)result);
@@ -630,236 +581,99 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
     return result;
 }
 
+/* The C type of `t`, declaring first what the type needs (its typedef, the
+ * glue of a list, a table, a box, an optional). The name itself is
+ * iron_c_type_name's, the one spelling lowering uses as well. */
 const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
     if (!t) return "void";
 
-    switch (t->kind) {
-        case IRON_TYPE_INT:     return "int64_t";
-        case IRON_TYPE_INT8:    return "int8_t";
-        case IRON_TYPE_INT16:   return "int16_t";
-        case IRON_TYPE_INT32:   return "int32_t";
-        case IRON_TYPE_INT64:   return "int64_t";
-        case IRON_TYPE_UINT:    return "uint64_t";
-        case IRON_TYPE_UINT8:   return "uint8_t";
-        case IRON_TYPE_UINT16:  return "uint16_t";
-        case IRON_TYPE_UINT32:  return "uint32_t";
-        case IRON_TYPE_UINT64:  return "uint64_t";
-        case IRON_TYPE_FLOAT:   return "double";
-        case IRON_TYPE_FLOAT32: return "float";
-        case IRON_TYPE_FLOAT64: return "double";
-        case IRON_TYPE_BOOL:    return "bool";
-        case IRON_TYPE_STRING:  return "Iron_String";
-        case IRON_TYPE_VOID:    return "void";
-        case IRON_TYPE_NULL:    return "void*";
-        case IRON_TYPE_ERROR:   return "int";
-
-        case IRON_TYPE_OBJECT:
-            /* Phase 33 OQ-02 (Plan 33-07): the builtin generic object Box[T]
-             * has no plain C struct — it lowers to the per-T synthesized
-             * Iron_Box_<elemC> typedef (emit_ensure_box). object.elem carries
-             * the concrete element from the by-name Box dispatch in
-             * typecheck.c. Trigger synthesis here so the typedef + helpers are
-             * available wherever a Box value type appears, then return the
-             * mangled name (identical formula to emit_ensure_box). */
-            if (t->object.decl && t->object.decl->name &&
-                strcmp(t->object.decl->name, "Box") == 0 && t->object.elem) {
-                emit_ensure_box(ctx, t->object.elem);
-                Iron_StrBuf sb = iron_strbuf_create(64);
-                iron_strbuf_appendf(&sb, "Iron_Box_%s", emit_elem_c_escaped(ctx, t->object.elem));
-                const char *result = iron_arena_strdup(ctx->arena,
-                                                        iron_strbuf_get(&sb), sb.len);
-                iron_strbuf_free(&sb);
-                if (!result) iron_oom_abort("emit_helpers.c:emit_type_to_c Box");
-                return result;
-            }
-            /* Phase 33 STDLIB-07/08/09 (Plan 33-05): the nocopy resource-type
-             * surfaces have no plain C struct — they map to the runtime types
-             * (Iron_Mutex* / Iron_Channel*) or per-T / non-generic synthesized
-             * typedefs. Trigger synthesis here so the typedef + helpers are
-             * available wherever the value type appears, then return the C
-             * type. Keyed on the surface decl name. */
-            if (t->object.decl && t->object.decl->name) {
-                const char *on = t->object.decl->name;
-                if (strcmp(on, "Arena") == 0) {
-                    /* Phase 28/33 arena surface: the stdlib `Arena` object is
-                     * an opaque handle to the RUNTIME arena
-                     * (src/runtime/iron_arena_rt.h). Mapping it to
-                     * `Iron_` + name would collide with the COMPILER-internal
-                     * Iron_Arena (src/util/arena.h, pulled into the generated
-                     * TU via iron_runtime.h -> diagnostics.h) — a totally
-                     * different struct — so every iron_arena_rt_* call site
-                     * got an incompatible-type error. Mirror the Mutex
-                     * handling below: the C value representation IS the
-                     * runtime handle pointer. */
-                    return "Iron_Arena_RT *";
-                }
-                if ((strcmp(on, "Map") == 0 || strcmp(on, "Set") == 0) && t->object.elem) {
-                    const char *hn = emit_ensure_hash(ctx, t);
-                    if (hn) return hn;
-                }
-                if (strcmp(on, "Mutex") == 0) {
-                    if (t->object.elem) emit_ensure_mutex(ctx, t->object.elem);
-                    /* --debug: a typedef named after the value's C type
-                     * (Iron_Mutex__int64_t), so the formatters can show
-                     * the value the lock holds. */
-                    if (iron_lir_emit_debug_build() && t->object.elem) {
-                        const char *ec = emit_type_to_c(t->object.elem, ctx);
-                        bool ident = ec && *ec;
-                        for (const char *c = ec; ident && *c; c++)
-                            if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
-                                  (*c >= '0' && *c <= '9') || *c == '_')) ident = false;
-                        if (ident) {
-                            char nm[300];
-                            snprintf(nm, sizeof(nm), "Iron_Mutex__%s", ec);
-                            const char *res = iron_arena_strdup(ctx->arena, nm, strlen(nm));
-                            if (!res) iron_oom_abort("emit_helpers.c:emit_type_to_c Mutex");
-                            if (shgeti(ctx->emitted_mono_list_types, res) < 0) {
-                                shput(ctx->emitted_mono_list_types, res, true);
-                                iron_strbuf_appendf(&ctx->forward_decls,
-                                    "typedef Iron_Mutex %s;\n"
-                                    "__attribute__((used)) static %s *const iron_dbg_type_%s = 0;\n",
-                                    res, ec, res);
-                            }
-                            char pt[320];
-                            snprintf(pt, sizeof(pt), "%s *", res);
-                            const char *r2 = iron_arena_strdup(ctx->arena, pt, strlen(pt));
-                            if (!r2) iron_oom_abort("emit_helpers.c:emit_type_to_c Mutex ptr");
-                            return r2;
+    switch ((int)t->kind) {
+        case IRON_TYPE_OBJECT: {
+            /* The builtin generic objects with no plain C struct: Box[T]
+             * (Iron_Box_<T>), the hash tables, and the resource types
+             * (runtime handles or per-T synthesized glue). */
+            const char *on = t->object.decl ? t->object.decl->name : NULL;
+            const Iron_Type *e = t->object.elem;
+            if (!on) break;
+            if (strcmp(on, "Box") == 0 && e) {
+                emit_ensure_box(ctx, e);
+                (void)emit_elem_c_escaped(ctx, e);
+            } else if ((strcmp(on, "Map") == 0 || strcmp(on, "Set") == 0) && e) {
+                emit_ensure_hash(ctx, t);
+            } else if (strcmp(on, "Mutex") == 0) {
+                if (e) emit_ensure_mutex(ctx, e);
+                /* --debug: a typedef named after the value's C type
+                 * (Iron_Mutex__int64_t), so the formatters can show the
+                 * value the lock holds. */
+                if (iron_lir_emit_debug_build() && e) {
+                    const char *ec = emit_type_to_c(e, ctx);
+                    bool ident = ec && *ec;
+                    for (const char *c = ec; ident && *c; c++)
+                        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+                              (*c >= '0' && *c <= '9') || *c == '_')) ident = false;
+                    if (ident) {
+                        char nm[300];
+                        snprintf(nm, sizeof(nm), "Iron_Mutex__%s", ec);
+                        const char *res = iron_arena_strdup(ctx->arena, nm, strlen(nm));
+                        if (!res) iron_oom_abort("emit_helpers.c:emit_type_to_c Mutex");
+                        if (shgeti(ctx->emitted_mono_list_types, res) < 0) {
+                            shput(ctx->emitted_mono_list_types, res, true);
+                            iron_strbuf_appendf(&ctx->forward_decls,
+                                "typedef Iron_Mutex %s;\n"
+                                "__attribute__((used)) static %s *const iron_dbg_type_%s = 0;\n",
+                                res, ec, res);
                         }
                     }
-                    return "Iron_Mutex *";
                 }
-                if (strcmp(on, "Channel") == 0) {
-                    if (t->object.elem) emit_ensure_channel(ctx, t->object.elem);
-                    return "Iron_Channel *";
+            } else if (strcmp(on, "Channel") == 0) {
+                if (e) emit_ensure_channel(ctx, e);
+            } else if (strcmp(on, "MutexGuard") == 0 && e) {
+                emit_ensure_mutex(ctx, e);
+                (void)emit_elem_c_escaped(ctx, e);
+            } else if (strcmp(on, "FileHandle") == 0) {
+                emit_ensure_filehandle(ctx);
+            } else if (strcmp(on, "RWLock") == 0) {
+                if (e) {
+                    emit_ensure_rwlock(ctx, e);
+                    (void)emit_elem_c_escaped(ctx, e);
                 }
-                if (strcmp(on, "MutexGuard") == 0 && t->object.elem) {
-                    emit_ensure_mutex(ctx, t->object.elem);
-                    const char *esc = emit_elem_c_escaped(ctx, t->object.elem);
-                    Iron_StrBuf sb = iron_strbuf_create(48);
-                    iron_strbuf_appendf(&sb, "Iron_MutexGuard_%s", esc ? esc : "");
-                    const char *r = iron_arena_strdup(ctx->arena,
-                                                      iron_strbuf_get(&sb), sb.len);
-                    iron_strbuf_free(&sb);
-                    if (!r) iron_oom_abort("emit_helpers.c:emit_type_to_c MutexGuard");
-                    return r;
-                }
-                if (strcmp(on, "FileHandle") == 0) {
-                    emit_ensure_filehandle(ctx);
-                    return "Iron_FileHandle";
-                }
-                if (strcmp(on, "RWLock") == 0) {
-                    if (t->object.elem) emit_ensure_rwlock(ctx, t->object.elem);
-                    const char *esc = t->object.elem
-                        ? emit_elem_c_escaped(ctx, t->object.elem) : "";
-                    Iron_StrBuf sb = iron_strbuf_create(48);
-                    iron_strbuf_appendf(&sb, "Iron_RWLock_%s *", esc ? esc : "");
-                    const char *r = iron_arena_strdup(ctx->arena,
-                                                      iron_strbuf_get(&sb), sb.len);
-                    iron_strbuf_free(&sb);
-                    if (!r) iron_oom_abort("emit_helpers.c:emit_type_to_c RWLock");
-                    return r;
-                }
-                if ((strcmp(on, "RWReadGuard") == 0 ||
-                     strcmp(on, "RWWriteGuard") == 0) && t->object.elem) {
-                    emit_ensure_rwlock(ctx, t->object.elem);
-                    const char *esc = emit_elem_c_escaped(ctx, t->object.elem);
-                    Iron_StrBuf sb = iron_strbuf_create(48);
-                    iron_strbuf_appendf(&sb, "Iron_%s_%s", on, esc ? esc : "");
-                    const char *r = iron_arena_strdup(ctx->arena,
-                                                      iron_strbuf_get(&sb), sb.len);
-                    iron_strbuf_free(&sb);
-                    if (!r) iron_oom_abort("emit_helpers.c:emit_type_to_c RWGuard");
-                    return r;
-                }
+            } else if ((strcmp(on, "RWReadGuard") == 0 ||
+                        strcmp(on, "RWWriteGuard") == 0) && e) {
+                emit_ensure_rwlock(ctx, e);
+                (void)emit_elem_c_escaped(ctx, e);
             }
-            return emit_object_type_name(t->object.decl->name, ctx);
+            break;
+        }
 
-        case IRON_TYPE_ENUM:
-            if (t->enu.mangled_name) {
-                return t->enu.mangled_name; /* already "Iron_Option_Int" */
-            }
-            return emit_mangle_name(t->enu.decl->name, ctx->arena);
-
-        case IRON_TYPE_INTERFACE:
-            /* Tagged union struct -- same mangled name as the interface */
-            return emit_mangle_name(t->interface.decl->name, ctx->arena);
-
-        case IRON_TYPE_NULLABLE: {
+        case IRON_TYPE_NULLABLE:
             emit_ensure_optional(ctx, t->nullable.inner);
-            return emit_optional_struct_name(t->nullable.inner, ctx);
-        }
+            break;
 
-        case IRON_TYPE_RC: {
-            const char *inner_c = emit_type_to_c(t->rc.inner, ctx);
-            Iron_StrBuf sb = iron_strbuf_create(64);
-            iron_strbuf_appendf(&sb, "%s*", inner_c);
-            const char *result = iron_arena_strdup(ctx->arena,
-                                                    iron_strbuf_get(&sb),
-                                                    sb.len);
-            if (!result) iron_oom_abort("emit_helpers.c:emit_type_to_c RC");
-            iron_strbuf_free(&sb);
-            return result;
-        }
+        case IRON_TYPE_RC:
+            (void)emit_type_to_c(t->rc.inner, ctx);
+            break;
+        case IRON_TYPE_WEAK_RC:
+            (void)emit_type_to_c(t->weak_rc.inner, ctx);
+            break;
 
-        /* Phase 27 POL-08 (Plan 27-02): weak rc T lowers to the SAME C type
-         * as rc T (a payload-typed pointer).  The Plan 27-01 runtime model
-         * treats `iron_rc_downgrade(rc)` as returning the same user pointer
-         * with the weak_count bumped — the type-system distinction is purely
-         * compile-time.  emit_c.c arms for IRON_LIR_WEAK_RC_* opcodes drive
-         * the runtime semantics via iron_weak_rc_retain/release. */
-        case IRON_TYPE_WEAK_RC: {
-            const char *inner_c = emit_type_to_c(t->weak_rc.inner, ctx);
-            Iron_StrBuf sb = iron_strbuf_create(64);
-            iron_strbuf_appendf(&sb, "%s*", inner_c);
-            const char *result = iron_arena_strdup(ctx->arena,
-                                                    iron_strbuf_get(&sb),
-                                                    sb.len);
-            if (!result) iron_oom_abort("emit_helpers.c:emit_type_to_c WEAK_RC");
-            iron_strbuf_free(&sb);
-            return result;
-        }
-
-        /* Phase 20 PTR-01: checked pointers lower to the 16B Iron_FatPtr ABI
-         * defined in src/runtime/iron_runtime.h (Phase 19 substrate lock).
-         * Phase 25 UNCK-03 (Plan 25-02): unchecked pointers lower to bare T*
-         * (8B) — no generation tracking, zero runtime check (UNCK-03). */
+        /* An unchecked pointer `T *`: the Box of its pointee is synthesized
+         * too, for the signatures that name it. */
         case IRON_TYPE_PTR:
-            if (t->ptr.is_unchecked) {
-                /* Phase 25 UNCK-03 (Plan 25-02): bare C T* (8B) ABI.
-                 * NOT Iron_FatPtr (16B) — Pitfall 5 honored. */
-                if (iron_type_is_void_pointer(t)) return "void *";
-                const char *pointee_c = emit_type_to_c(t->ptr.pointee, ctx);
-                /* Synthesize Iron_Box_<pointee> if not yet done — ensures the
-                 * Box struct is available when this pointer type appears in
-                 * function signatures or return types. */
+            if (t->ptr.is_unchecked && !iron_type_is_void_pointer(t)) {
+                (void)emit_type_to_c(t->ptr.pointee, ctx);
                 emit_ensure_box(ctx, t->ptr.pointee);
-                Iron_StrBuf sb_ptr = iron_strbuf_create(32);
-                iron_strbuf_appendf(&sb_ptr, "%s *", pointee_c);
-                const char *result = iron_arena_strdup(ctx->arena,
-                                                        iron_strbuf_get(&sb_ptr),
-                                                        sb_ptr.len);
-                iron_strbuf_free(&sb_ptr);
-                if (!result) iron_oom_abort("emit_helpers.c:emit_type_to_c unchecked PTR");
-                return result;
             }
-            return "Iron_FatPtr";
-
-        case IRON_TYPE_FUNC:
-            return "Iron_Closure";
+            break;
 
         case IRON_TYPE_SIMD: {
             unsigned bits = iron_simd_lane_bits(t->simd.elem->kind);
             const char *lane = emit_type_to_c(t->simd.elem, ctx);
-            char name[64], signed_lane[16];
-            snprintf(name, sizeof(name), "Iron_%s_%sx%u", t->simd.mask ? "Mask" : "Simd",
-                     lane, t->simd.lanes);
+            const char *saved = iron_c_type_name(t, ctx->module, ctx->arena);
+            char signed_lane[16];
             if (t->simd.mask) {
                 snprintf(signed_lane, sizeof(signed_lane), "int%u_t", bits);
                 lane = signed_lane;
             }
-            const char *saved = iron_arena_strdup(ctx->arena, name, strlen(name));
-            if (!saved) iron_oom_abort("SIMD typedef");
             if (shgeti(ctx->emitted_mono_list_types, saved) < 0) {
                 shput(ctx->emitted_mono_list_types, saved, true);
                 iron_strbuf_appendf(&ctx->struct_bodies,
@@ -868,59 +682,31 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
                     "#else\ntypedef %s %s __attribute__((ext_vector_type(%u), aligned(1)));\n#endif\n",
                     lane, t->simd.lanes, saved, lane, saved, t->simd.lanes);
             }
-            return saved;
+            break;
         }
+
         case IRON_TYPE_VIEW:
             return emit_ensure_view(ctx, t->view.elem);
 
         case IRON_TYPE_ARRAY: {
-            /* Phase 23 VEC-01: bounded vector [T; <=N] — emit Iron_BVec_T_N struct name.
-             * emit_ensure_bvec MUST be called BEFORE returning the name (Pitfall 3:
-             * typedef must be in struct_bodies before any function-body reference). */
+            /* A bounded vector [T; <=N]: its typedef must be in struct_bodies
+             * before any function body names it. */
             if (t->array.is_bounded && t->array.size >= 0) {
                 emit_ensure_bvec(ctx, t);
-                /* Rebuild mangled name (same formula as emit_ensure_bvec) */
-                const char *elem_c_bv = emit_type_to_c(t->array.elem, ctx);
-                Iron_StrBuf sb_bv = iron_strbuf_create(64);
-                iron_strbuf_appendf(&sb_bv, "Iron_BVec_");
-                for (const char *p = elem_c_bv; *p; p++) {
-                    if (*p == ' ' || *p == '*') {
-                        iron_strbuf_appendf(&sb_bv, "_");
-                    } else {
-                        char ch[2] = { *p, '\0' };
-                        iron_strbuf_appendf(&sb_bv, "%s", ch);
-                    }
-                }
-                iron_strbuf_appendf(&sb_bv, "_%d", t->array.size);
-                const char *bvec_result = iron_arena_strdup(ctx->arena,
-                                                             iron_strbuf_get(&sb_bv),
-                                                             sb_bv.len);
-                iron_strbuf_free(&sb_bv);
-                if (!bvec_result) iron_oom_abort("emit_helpers.c:emit_type_to_c BVEC");
-                return bvec_result;
+                (void)emit_type_to_c(t->array.elem, ctx);
+                break;
             }
-            /* Arrays are represented as Iron_List_<elem_c_type> in C.
-             * e.g. [Int] -> Iron_List_int64_t, [Float] -> Iron_List_double
-             * Phase 53: Interface-typed arrays use Iron_SplitList_<Iface> since
-             * they are always emitted as split collections in the emitter.
-             * e.g. [Shape] -> Iron_SplitList_Iron_Shape */
+            /* A list of shared or weak handles. */
             if (t->array.elem && (t->array.elem->kind == IRON_TYPE_RC ||
-                                  t->array.elem->kind == IRON_TYPE_WEAK_RC)) {
+                                  t->array.elem->kind == IRON_TYPE_WEAK_RC))
                 return emit_ensure_rc_list(ctx, t->array.elem);
-            }
-            /* A list of pointers (`[*Int]`, #324): plain values with no
-             * glue, so the trivial list implementation fits. The type was
-             * named but never declared, and the C did not compile. */
+            /* A list of pointers (`[*Int]`, #324) or of SIMD vectors: plain
+             * values with no glue, so the trivial list implementation fits. */
             if (t->array.elem && (t->array.elem->kind == IRON_TYPE_PTR ||
                                   t->array.elem->kind == IRON_TYPE_SIMD)) {
                 const char *pe = emit_type_to_c(t->array.elem, ctx);
-                char suffix[256];
-                snprintf(suffix, sizeof(suffix), "%s", pe);
-                for (char *c = suffix; *c; c++) if (*c == ' ' || *c == '*') *c = '_';
-                char list_name[300];
-                snprintf(list_name, sizeof(list_name), "Iron_List_%s", suffix);
-                const char *res = iron_arena_strdup(ctx->arena, list_name, strlen(list_name));
-                if (!res) iron_oom_abort("emit_helpers.c:emit_type_to_c ptr list");
+                const char *res = iron_c_list_name(t->array.elem, ctx->module, ctx->arena);
+                const char *suffix = iron_c_list_suffix(t->array.elem, ctx->module, ctx->arena);
                 if (shgeti(ctx->emitted_mono_list_types, res) < 0) {
                     shput(ctx->emitted_mono_list_types, res, true);
                     const char *storage = pe;
@@ -964,53 +750,31 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
                 return res;
             }
             /* A list of maps, sets or channels (#307). */
-            if (emit_type_is_container_elem(t->array.elem)) {
+            if (emit_type_is_container_elem(t->array.elem))
                 return emit_ensure_container_list(ctx, t->array.elem);
-            }
             /* A list of T? values (#289). */
             if (t->array.elem && t->array.elem->kind == IRON_TYPE_NULLABLE &&
-                t->array.elem->nullable.inner) {
+                t->array.elem->nullable.inner)
                 return emit_ensure_nullable_list(ctx, t->array.elem);
-            }
             /* A list of lists owns its inner lists (#176). */
             if (t->array.elem && t->array.elem->kind == IRON_TYPE_ARRAY &&
-                t->array.elem->array.size < 0 && !t->array.elem->array.is_bounded) {
+                t->array.elem->array.size < 0 && !t->array.elem->array.is_bounded)
                 return emit_ensure_nested_list(ctx, t->array.elem);
-            }
-            const char *elem_c = emit_type_to_c(t->array.elem, ctx);
-            Iron_StrBuf sb = iron_strbuf_create(64);
-            bool is_iface_elem = t->array.elem &&
-                                 t->array.elem->kind == IRON_TYPE_INTERFACE &&
-                                 t->array.elem->interface.decl &&
-                                 ctx->iface_reg;
-            iron_strbuf_appendf(&sb, "%s",
-                                is_iface_elem ? "Iron_SplitList_" : "Iron_List_");
-            for (const char *p = elem_c; *p; p++) {
-                if (*p == ' ' || *p == '*') {
-                    iron_strbuf_appendf(&sb, "_");
-                } else {
-                    char ch[2] = { *p, '\0' };
-                    iron_strbuf_appendf(&sb, "%s", ch);
-                }
-            }
-            const char *result = iron_arena_strdup(ctx->arena,
-                                                    iron_strbuf_get(&sb), sb.len);
-            if (!result) iron_oom_abort("emit_helpers.c:emit_type_to_c ARRAY");
-            iron_strbuf_free(&sb);
-            return result;
+            /* Any other list (Iron_List_<elem>, Iron_SplitList_<Iface>): its
+             * functions are emitted with the element type. */
+            (void)emit_type_to_c(t->array.elem, ctx);
+            break;
         }
 
-        case IRON_TYPE_GENERIC_PARAM:
-            return "void*";
-
         case IRON_TYPE_TUPLE:
-            /* Phase 59 01d: ensure the tuple typedef is emitted and return
-             * its mangled struct name. Recurses through emit_ensure_tuple
-             * so nested tuples get their inner typedefs first. */
+            /* The tuple's typedef, after those of its elements. */
             emit_ensure_tuple(ctx, t);
-            return t->tuple.mangled_name ? t->tuple.mangled_name : "void";
+            break;
+
+        default:
+            break;
     }
-    return "int"; /* unreachable fallback */
+    return iron_c_type_name(t, ctx->module, ctx->arena);
 }
 
 void emit_ensure_optional(EmitCtx *ctx, const Iron_Type *inner) {
@@ -1098,21 +862,7 @@ void emit_ensure_bvec(EmitCtx *ctx, const Iron_Type *bvec_ty) {
     const char *elem_c = emit_type_to_c(bvec_ty->array.elem, ctx);
     int N = bvec_ty->array.size;
 
-    /* Build mangled name: Iron_BVec_<elem_c>_<N> with space and * escaped to _ */
-    Iron_StrBuf sb = iron_strbuf_create(64);
-    iron_strbuf_appendf(&sb, "Iron_BVec_");
-    for (const char *p = elem_c; *p; p++) {
-        if (*p == ' ' || *p == '*') {
-            iron_strbuf_appendf(&sb, "_");
-        } else {
-            char ch[2] = { *p, '\0' };
-            iron_strbuf_appendf(&sb, "%s", ch);
-        }
-    }
-    iron_strbuf_appendf(&sb, "_%d", N);
-    const char *struct_name = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
-    iron_strbuf_free(&sb);
-    if (!struct_name) iron_oom_abort("emit_helpers.c:emit_ensure_bvec struct_name");
+    const char *struct_name = iron_c_bvec_name(bvec_ty->array.elem, N, ctx->module, ctx->arena);
 
     /* Dedupe: register BEFORE recursing to guard against self-reference */
     for (int i = 0; i < (int)arrlen(ctx->emitted_bvecs); i++) {
@@ -1191,12 +941,7 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
     const char *elem_c = emit_type_to_c(elem_type, ctx);
     if (!elem_c) return;
 
-    /* Build mangled name: Iron_Box_<elem_c> with space and * escaped to _ */
-    Iron_StrBuf sb = iron_strbuf_create(64);
-    iron_strbuf_appendf(&sb, "Iron_Box_%s", emit_elem_c_escaped(ctx, elem_type));
-    const char *struct_name = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
-    iron_strbuf_free(&sb);
-    if (!struct_name) iron_oom_abort("emit_helpers.c:emit_ensure_box struct_name");
+    const char *struct_name = iron_c_box_name(elem_type, ctx->module, ctx->arena);
 
     /* Dedupe — Phase 23/24 emitted_* pattern */
     for (int i = 0; i < (int)arrlen(ctx->emitted_boxes); i++) {
@@ -1309,12 +1054,8 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
  * typedef here, once. */
 const char *emit_ensure_view(EmitCtx *ctx, const Iron_Type *elem) {
     const char *elem_c = emit_type_to_c(elem, ctx);
-    const char *esc = emit_elem_c_escaped(ctx, elem);
-    Iron_StrBuf sb = iron_strbuf_create(48);
-    iron_strbuf_appendf(&sb, "Iron_View_%s", esc ? esc : "void");
-    const char *name = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
-    iron_strbuf_free(&sb);
-    if (!name) iron_oom_abort("emit_helpers.c:emit_ensure_view");
+    (void)emit_elem_c_escaped(ctx, elem);
+    const char *name = iron_c_view_name(elem, ctx->module, ctx->arena);
     bool predefined = false;
     switch ((int)(elem ? elem->kind : IRON_TYPE_ERROR)) {
         case IRON_TYPE_INT:   case IRON_TYPE_INT8:   case IRON_TYPE_INT16:
@@ -1338,20 +1079,8 @@ const char *emit_ensure_view(EmitCtx *ctx, const Iron_Type *elem) {
 }
 
 const char *emit_elem_c_escaped(EmitCtx *ctx, const Iron_Type *elem) {
-    const char *elem_c = emit_type_to_c(elem, ctx);
-    if (!elem_c) return NULL;
-    Iron_StrBuf sb = iron_strbuf_create(32);
-    /* `weak rc T` has the C type of `rc T` but releases differently: its
-     * glue gets a name of its own (Box[weak rc T] was freed as Box[rc T]). */
-    if (elem && elem->kind == IRON_TYPE_WEAK_RC) iron_strbuf_appendf(&sb, "weak_");
-    for (const char *p = elem_c; *p; p++) {
-        if (*p == ' ' || *p == '*') iron_strbuf_appendf(&sb, "_");
-        else { char ch[2] = { *p, '\0' }; iron_strbuf_appendf(&sb, "%s", ch); }
-    }
-    const char *result = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
-    iron_strbuf_free(&sb);
-    if (!result) iron_oom_abort("emit_helpers.c:emit_elem_c_escaped");
-    return result;
+    if (!emit_type_to_c(elem, ctx)) return NULL;
+    return iron_c_type_escaped(elem, ctx->module, ctx->arena);
 }
 
 /* The statement that drops (drop) the element value at lvalue `lv` of a
@@ -3079,12 +2808,7 @@ const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t) {
     const char *v_esc = V ? emit_elem_c_escaped(ctx, V) : NULL;
     if (!k_c || !k_esc || (is_map && (!v_c || !v_esc))) return NULL;
 
-    Iron_StrBuf nsb = iron_strbuf_create(64);
-    if (is_map) iron_strbuf_appendf(&nsb, "Iron_Map_%s_%s", k_esc, v_esc);
-    else        iron_strbuf_appendf(&nsb, "Iron_Set_%s", k_esc);
-    const char *name = iron_arena_strdup(ctx->arena, iron_strbuf_get(&nsb), nsb.len);
-    iron_strbuf_free(&nsb);
-    if (!name) iron_oom_abort("emit_helpers.c:emit_ensure_hash name");
+    const char *name = iron_c_table_name(K, V, ctx->module, ctx->arena);
     for (int i = 0; i < (int)arrlen(ctx->emitted_hashes); i++)
         if (strcmp(ctx->emitted_hashes[i], name) == 0) return name;
     arrput(ctx->emitted_hashes, (char *)name);

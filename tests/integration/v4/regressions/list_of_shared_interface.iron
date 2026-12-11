@@ -1,0 +1,52 @@
+-- A list of shared or weak interface values: lowering named its methods
+-- after a list of Int (Iron_List_int64_t_push on an
+-- Iron_List_rc_Iron_Shape), and the C did not compile (#1304). The list's
+-- name now comes from the emitter's C type names (#1283).
+interface Shape {
+    readonly func n() -> Int
+}
+
+object Sq impl Shape {
+    val v: Int
+    val tag: String
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+object Circle impl Shape {
+    val r: Int
+    readonly func n() -> Int {
+        return self.r * 3
+    }
+}
+
+func sh(x: Shape) -> shared Shape {
+    return shared x
+}
+
+func main() {
+    var cells: [shared Shape] = []
+    cells.push(sh(Sq(1, "sq{1}")))
+    cells.push(sh(Circle(2)))
+    cells.insert(0, sh(Sq(4, "four")))
+    val first = cells[0]
+    val popped = cells.pop()
+    val removed = cells.remove(0)
+    cells.push(first)
+    var total = 0
+    for c in cells {
+        total += c.n()
+    }
+    val again = cells.copy()
+    var ws: [weak Shape] = []
+    ws.push(first.weak())
+    ws.push(removed.weak())
+    var live = 0
+    for w in ws {
+        if w.shared() != null {
+            live += 1
+        }
+    }
+    println("{cells.len()} {popped.n()} {removed.n()} {total} {again.len()} {ws.len()} {live}")
+}

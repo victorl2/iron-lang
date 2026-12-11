@@ -1,0 +1,123 @@
+-- A type whose name is a reserved C identifier or macro (`I`, `ERROR`,
+-- `TRUE`, `complex`, ...) is emitted under an encoded name
+-- (Iron_Iron__id_49 for `I`). Lowering spelled the methods of a list of
+-- such a type, and of the lists built over it, without the encoding, so
+-- every call named a function that was never defined (#1283). Lowering
+-- and the emitter now take the name from the same function.
+enum Mb[T] {
+    So(T),
+    No,
+}
+
+object I {
+    val v: Int
+    val s: String
+}
+
+enum ERROR {
+    A(String),
+    B,
+}
+
+interface TRUE {
+    readonly func n() -> Int
+}
+
+object Ok impl TRUE {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+object Named impl TRUE {
+    val s: String
+    readonly func n() -> Int {
+        return self.s.len()
+    }
+}
+
+func mk(i: Int) -> TRUE {
+    if i % 2 == 0 {
+        return Ok(i)
+    }
+    return Named("n{i}")
+}
+
+func objects() {
+    var xs: [I] = []
+    xs.push(I(1, "a{1}"))
+    xs.push(I(2, "b"))
+    xs.insert(0, I(3, "c{2}"))
+    val r = xs.remove(0)
+    val p = xs.pop()
+    xs.push(I(4, "d"))
+    var ys = xs.copy()
+    ys.reverse()
+    ys[0] = I(5, "e{3}")
+    val g = ys[0]
+    val zs = ys.take()
+    var total = 0
+    for x in zs {
+        total += x.v
+    }
+    var os: [I?] = [I(6, "f"), null]
+    os.push(null)
+    var ns: [[I]] = [[I(7, "g")]]
+    ns[0].push(I(8, "h{4}"))
+    var ss: [shared I] = [shared I(9, "i")]
+    ss.push(shared I(10, "j"))
+    var ws: [weak I] = []
+    ws.push(ss[0].weak())
+    var m = Map[String, I]()
+    m.put("a", I(11, "k{5}"))
+    var lm: [Map[String, I]] = [m.copy()]
+    lm.push(m.take())
+    var mb: [Mb[I]] = [Mb.So(I(12, "l"))]
+    mb.push(Mb.No)
+    val b = Box(I(13, "m"))
+    println("objects {xs.len()} {r.v} {p.v} {g.v} {total} {zs.len()} {os.len()} {ns[0].len()} {ss.len()} {ws.len()} {lm.len()} {mb.len()}")
+}
+
+func enums() {
+    var xs: [ERROR] = [ERROR.A("a{1}")]
+    xs.push(ERROR.B)
+    xs.insert(0, ERROR.A("c"))
+    val r = xs.remove(0)
+    val ys = xs.copy()
+    val os: [ERROR?] = [ERROR.B, null]
+    var m = Map[String, ERROR]()
+    m.put("a", ERROR.B)
+    val lm: [Map[String, ERROR]] = [m.copy()]
+    val nl: [[ERROR]] = [[ERROR.B]]
+    println("enums {xs.len()} {ys.len()} {os.len()} {lm.len()} {nl.len()}")
+}
+
+func interfaces() {
+    var xs: [TRUE] = []
+    xs.push(mk(1))
+    xs.push(mk(2))
+    xs.insert(0, mk(3))
+    val r = xs.remove(0)
+    val p = xs.pop()
+    val ys = xs.copy()
+    var total = 0
+    for x in ys {
+        total += x.n()
+    }
+    val os: [TRUE?] = [mk(4), null]
+    var m = Map[String, TRUE]()
+    m.put("a", mk(5))
+    val lm: [Map[String, TRUE]] = [m.copy()]
+    var ml = Map[String, [TRUE]]()
+    ml.put("k", [mk(6)])
+    val nl: [[TRUE]] = [[mk(7)]]
+    val mb: [Mb[TRUE]] = [Mb.So(mk(8))]
+    println("interfaces {xs.len()} {r.n()} {p.n()} {total} {os.len()} {lm.len()} {ml.len()} {nl.len()} {mb.len()}")
+}
+
+func main() {
+    objects()
+    enums()
+    interfaces()
+}
