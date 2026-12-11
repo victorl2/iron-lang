@@ -123,6 +123,7 @@ tests/integration/v4/regressions/ptr_shared_in_list_weak.iron | stale | E0376
 tests/integration/v4/regressions/ptr_shared_released_by_var_param.iron | stale | E0376
 tests/integration/v4/regressions/ptr_store_through_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_thread_reads_dead_frame.iron | dangling | E0379
+tests/integration/v4/regressions/ptr_var_param_forwarded_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_variable_reassigned_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/receiver_arena_reset_in_method.iron | in-use | E0376
 tests/integration/v4/regressions/receiver_interface_replaced_in_method.iron | in-use | E0377

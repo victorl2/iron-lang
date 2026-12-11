@@ -1,0 +1,66 @@
+-- A call hands its callee the generation of each place it passes to a var
+-- parameter only when the callee may make a pointer from that parameter.
+-- tests/lir/check_var_param_generations.py checks the generated C: the
+-- loop in `count` needs no runtime scope, the one in `kept` does.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Hub {
+    var p: ?*P
+    init() {
+        self.p = null
+    }
+}
+
+func bump(var n: Int, step: Int) -> Bool {
+    n += step
+    return n > 10
+}
+
+// Passes the parameter on to a callee that makes no pointer from it.
+func bump_twice(var n: Int) -> Bool {
+    if bump(n, 1) { return true }
+    return bump(n, 1)
+}
+
+// Keeps a pointer made from the parameter.
+func keep(var x: P, var hub: Hub) {
+    x.hp += 100
+    hub.p = x
+}
+
+// Passes the parameter on to a callee that keeps a pointer to it.
+func pass_on(var x: P, var hub: Hub) {
+    keep(x, hub)
+}
+
+func count(xs: [Int]) -> Int {
+    var total = 0
+    for x in xs {
+        var local = x * 4
+        if bump_twice(local) { total += 1 }
+        total += local
+    }
+    return total
+}
+
+func kept(n: Int) -> Int {
+    var total = 0
+    for i in range(n) {
+        var p = P(i)
+        var hub = Hub()
+        pass_on(p, hub)
+        val q = hub.p
+        if q != null { total += q.hp }
+    }
+    return total
+}
+
+func main() {
+    println("{count([1, 2, 3])}")
+    println("{kept(4)}")
+}

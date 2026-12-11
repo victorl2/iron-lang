@@ -368,6 +368,10 @@ struct IronLIR_Instr {
             bool            pass_self_gen;
             int             recv_scope;
             int            *var_scopes; /* caller scope per var argument, -1 for other arguments */
+            /* Bit i: var argument i needs no generation, because the callee
+             * never makes a pointer from that parameter or passes it on to
+             * a callee that does (set by iron_lir_prune_stack_scopes). */
+            uint64_t        var_nogen_mask;
             /* List element borrows (#543): the receiver is an element of a
              * growable list and the callee might change lists (or needs
              * the receiver's generation): pin the list for the call. */
