@@ -1,0 +1,23 @@
+-- An implementor holding its own interface in a tuple (#1251).
+interface I {
+    readonly func n() -> Int
+}
+
+object A impl I {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+object B impl I {
+    val inner: (I, Int)
+    readonly func n() -> Int {
+        return 1
+    }
+}
+
+func main() {
+    val x: I = B((A(1), 2))
+    println("{x.n()}")
+}

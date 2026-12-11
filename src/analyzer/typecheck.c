@@ -13858,15 +13858,12 @@ static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count) {
  * Iron_Type* into each Iron_Field.field_type_cached for emit_helpers.c. */
 /* Recursive worker. `stack` holds the ObjectDecls currently being walked
  * (the in-progress path) so a self-referential by-value object — direct
- * (`object A { val x: A }`) or mutual (A→B→A) — is detected instead of
- * recursing forever (stack overflow). On detection E0223 is emitted once
- * per cycle (`reported` dedups within one walk; the memo cache prevents
- * re-detection across walks). */
+ * (`object A { val x: A }`) or mutual (A→B→A) — ends the walk instead of
+ * recursing forever (stack overflow). check_by_value_cycles reports it
+ * (E0223). */
 #define IRON_HUC_MAX_DEPTH 64
 static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
-                                      Iron_ObjectDecl **stack, int depth,
-                                      Iron_ObjectDecl **reported,
-                                      int *reported_count) {
+                                      Iron_ObjectDecl **stack, int depth) {
     if (!t) return false;
     /* Only these kinds can hold a user copy. The rest are answered without
      * touching the memo: primitive types are process-wide singletons, and
@@ -13880,43 +13877,24 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
     /* `T?` and `[T; N]` hold their T by value: walk through them, so a
      * `val next: Node?` field is caught as the cycle it is. */
     if (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner) {
-        result = compute_has_user_copy_rec(t->nullable.inner, ctx, stack, depth,
-                                           reported, reported_count);
+        result = compute_has_user_copy_rec(t->nullable.inner, ctx, stack, depth);
         t->has_user_copy_transitive = result;
         t->has_user_copy_cached = true;
         return result;
     }
     if (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 && t->array.elem) {
-        result = compute_has_user_copy_rec(t->array.elem, ctx, stack, depth,
-                                           reported, reported_count);
+        result = compute_has_user_copy_rec(t->array.elem, ctx, stack, depth);
         t->has_user_copy_transitive = result;
         t->has_user_copy_cached = true;
         return result;
     }
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl && ctx->program) {
         Iron_ObjectDecl *od = t->object.decl;
-        /* Cycle detection: a by-value object type that (transitively)
-         * contains itself by value has infinite size — reject with E0223
+        /* A by-value object type that (transitively) contains itself by
+         * value has infinite size (E0223, check_by_value_cycles): stop
          * rather than recursing forever. */
         for (int si = 0; si < depth; si++) {
-            if (stack[si] == od) {
-                bool already = false;
-                for (int ri = 0; ri < *reported_count; ri++) {
-                    if (reported[ri] == od) { already = true; break; }
-                }
-                if (!already && *reported_count < IRON_HUC_MAX_DEPTH) {
-                    reported[(*reported_count)++] = od;
-                    char msg[256];
-                    snprintf(msg, sizeof(msg),
-                             "circular by-value type: '%s' contains itself "
-                             "by value",
-                             od->name ? od->name : "<object>");
-                    emit_error(ctx, IRON_ERR_CIRCULAR_TYPE, od->span, msg,
-                               "break the cycle with indirection, e.g. an "
-                               "`shared T?` or `*T` field");
-                }
-                return false;
-            }
+            if (stack[si] == od) return false;
         }
         if (depth >= IRON_HUC_MAX_DEPTH) return false;
         stack[depth] = od;
@@ -13934,8 +13912,7 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
             Iron_Type *ft = resolve_type_annotation(ctx, f->type_ann);
             /* Cache the field's resolved type for emit_helpers.c codegen use */
             if (!f->field_type_cached) f->field_type_cached = ft;
-            if (compute_has_user_copy_rec(ft, ctx, stack, depth + 1,
-                                          reported, reported_count))
+            if (compute_has_user_copy_rec(ft, ctx, stack, depth + 1))
                 result = true;
         }
     }
@@ -13946,10 +13923,203 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
 
 static bool compute_has_user_copy_transitive(Iron_Type *t, TypeCtx *ctx) {
     Iron_ObjectDecl *stack[IRON_HUC_MAX_DEPTH];
-    Iron_ObjectDecl *reported[IRON_HUC_MAX_DEPTH];
-    int reported_count = 0;
-    return compute_has_user_copy_rec(t, ctx, stack, 0,
-                                     reported, &reported_count);
+    return compute_has_user_copy_rec(t, ctx, stack, 0);
+}
+
+/* ── E0223: types that contain themselves by value ──────────────────────────
+ * A value holds its object fields, the T of a `T?`, the elements of a tuple
+ * and of a fixed array or bounded vector, the payloads of its enum variant
+ * and the implementor held by an interface value, all inline. A type that
+ * reaches itself along these edges has infinite size: `object N { val
+ * next: N? }`, an implementor holding its own interface (`object B impl I {
+ * val inner: I }`, #1251), an object holding an enum whose payload holds
+ * the object, an enum whose payload is `E?` or `(Int, E)`. A list, a map or
+ * set, `shared`, `weak`, a pointer, `Box` and a closure hold what they
+ * refer to elsewhere and end the walk, as does an enum payload that is the
+ * enum itself (a recursive enum keeps it in a heap cell).
+ *
+ * The check is a depth-first walk over the type declarations: a node met
+ * again while it is still on the walk closes a cycle, reported once at the
+ * node, with the path. */
+typedef struct {
+    char *key;
+    int   value;   /* 1: on the walk, 2: done */
+} CycNodeEntry;
+
+typedef struct {
+    TypeCtx       *ctx;
+    CycNodeEntry  *nodes;      /* stb_ds string map */
+    const char   **path;       /* display names on the walk (stb_ds) */
+    char         **path_keys;  /* keys on the walk (stb_ds) */
+} CycWalk;
+
+static void cyc_visit_node(CycWalk *w, const char *key, const char *name,
+                           Iron_Span span, Iron_Node *decl, Iron_Type *enum_t);
+
+static void cyc_walk_type(CycWalk *w, Iron_Type *t, int depth) {
+    if (!t || depth > 64) return;
+    if (t->kind == IRON_TYPE_NULLABLE) {
+        cyc_walk_type(w, t->nullable.inner, depth + 1);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            cyc_walk_type(w, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL,
+                          depth + 1);
+    } else if (t->kind == IRON_TYPE_ARRAY) {
+        if (t->array.size >= 0) cyc_walk_type(w, t->array.elem, depth + 1);
+    } else if (t->kind == IRON_TYPE_OBJECT) {
+        Iron_ObjectDecl *od = t->object.decl;
+        /* Box, Map and Set (the objects that carry element types) hold
+         * their elements elsewhere. */
+        if (!od || !od->name || t->object.elem) return;
+        char key[64];
+        snprintf(key, sizeof(key), "o:%p", (void *)od);
+        cyc_visit_node(w, key, od->name, od->span, (Iron_Node *)od, NULL);
+    } else if (t->kind == IRON_TYPE_INTERFACE) {
+        Iron_InterfaceDecl *id = t->interface.decl;
+        if (!id || !id->name) return;
+        char key[64];
+        snprintf(key, sizeof(key), "i:%p", (void *)id);
+        cyc_visit_node(w, key, id->name, id->span, (Iron_Node *)id, NULL);
+    } else if (t->kind == IRON_TYPE_ENUM) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        /* (An instance over a type parameter is a template's: its uses
+         * are checked through the real instances.) */
+        if (!ed || !ed->name || !t->enu.variant_payload_types ||
+            type_mentions_generic(t))
+            return;
+        char key[512];
+        if (t->enu.mangled_name)
+            snprintf(key, sizeof(key), "e:%s", t->enu.mangled_name);
+        else
+            snprintf(key, sizeof(key), "e:%p", (void *)ed);
+        cyc_visit_node(w, key, iron_type_to_string(t, w->ctx->arena), ed->span,
+                       (Iron_Node *)ed, t);
+    }
+    /* Anything else (scalars, String, lists, shared, weak, pointers,
+     * closures) holds nothing inline that can lead back. */
+}
+
+/* The edges out of a type declaration. */
+static void cyc_walk_decl(CycWalk *w, Iron_Node *decl, Iron_Type *enum_t) {
+    TypeCtx *ctx = w->ctx;
+    if (decl->kind == IRON_NODE_OBJECT_DECL) {
+        Iron_ObjectDecl *od = (Iron_ObjectDecl *)decl;
+        if (od->is_patch || od->generic_param_count > 0 ||
+            iron_generics_is_template(tc_objects(ctx), decl))
+            return;
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            if (!f || !f->type_ann) continue;
+            /* (field_type_cached may hold a type from an earlier round,
+             * before a generic instance existed.) */
+            Iron_Type *ft = f->resolved_type ? f->resolved_type
+                          : resolve_type_annotation(ctx, f->type_ann);
+            cyc_walk_type(w, ft, 0);
+        }
+    } else if (decl->kind == IRON_NODE_INTERFACE_DECL) {
+        /* An interface value holds any of its implementors. */
+        Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)decl;
+        int n = 0;
+        Iron_ObjectDecl **impls = iron_method_index_implementors(tc_methods(ctx), id->name, &n);
+        for (int i = 0; i < n; i++) {
+            Iron_ObjectDecl *od = impls[i];
+            if (od->is_patch)
+                od = od->target_type_name
+                     ? iron_object_index_find(tc_objects(ctx), od->target_type_name) : NULL;
+            if (!od || !od->name) continue;
+            char key[64];
+            snprintf(key, sizeof(key), "o:%p", (void *)od);
+            cyc_visit_node(w, key, od->name, od->span, (Iron_Node *)od, NULL);
+        }
+    } else if (decl->kind == IRON_NODE_ENUM_DECL && enum_t) {
+        Iron_EnumDecl *ed = (Iron_EnumDecl *)decl;
+        for (int j = 0; j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            Iron_Type **row = enum_t->enu.variant_payload_types[j];
+            if (!ev || !row) continue;
+            for (int k = 0; k < ev->payload_count; k++) {
+                Iron_Type *pt = row[k];
+                /* The enum itself: a recursive payload, kept in a heap cell. */
+                if (!pt) continue;
+                if (enum_t->enu.payload_is_boxed && enum_t->enu.payload_is_boxed[j] &&
+                    enum_t->enu.payload_is_boxed[j][k])
+                    continue;
+                if (pt == enum_t || iron_type_equals(pt, enum_t)) continue;
+                cyc_walk_type(w, pt, 0);
+            }
+        }
+    }
+}
+
+static void cyc_visit_node(CycWalk *w, const char *key, const char *name,
+                           Iron_Span span, Iron_Node *decl, Iron_Type *enum_t) {
+    ptrdiff_t at = shgeti(w->nodes, key);
+    if (at >= 0 && w->nodes[at].value == 2) return;
+    if (at >= 0) {
+        /* On the walk: the path from that node back to it is a cycle. */
+        int start = (int)arrlen(w->path_keys) - 1;
+        while (start > 0 && strcmp(w->path_keys[start], key) != 0) start--;
+        Iron_StrBuf sb = iron_strbuf_create(128);
+        for (int i = start; i < (int)arrlen(w->path); i++)
+            iron_strbuf_appendf(&sb, "%s -> ", w->path[i]);
+        iron_strbuf_appendf(&sb, "%s", name);
+        char msg[1024];
+        snprintf(msg, sizeof(msg),
+                 "circular by-value type: '%s' contains itself by value (%s)",
+                 name, iron_strbuf_get(&sb));
+        iron_strbuf_free(&sb);
+        emit_error(w->ctx, IRON_ERR_CIRCULAR_TYPE, span, msg,
+                   "break the cycle with indirection: a `shared T?` or `weak T` "
+                   "field");
+        /* Reported: no second report of another cycle through it. */
+        w->nodes[at].value = 2;
+        return;
+    }
+    shput(w->nodes, key, 1);
+    arrput(w->path, name);
+    char *kcopy = w->nodes[shgeti(w->nodes, key)].key;
+    arrput(w->path_keys, kcopy);
+    cyc_walk_decl(w, decl, enum_t);
+    arrpop(w->path);
+    arrpop(w->path_keys);
+    shput(w->nodes, key, 2);
+}
+
+/* Before the bodies are checked: every object, interface and enum, and
+ * the generic enum instances the declarations name (an error here comes
+ * before the errors the infinite type leads to). */
+static void check_by_value_cycles(CycWalk *w, Iron_Program *program) {
+    TypeCtx *ctx = w->ctx;
+    /* Objects first: a cycle is named from the first object on it. */
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
+        if (od->is_patch || !od->name) continue;
+        Iron_Type t = { .kind = IRON_TYPE_OBJECT };
+        t.object.decl = od;
+        cyc_walk_type(w, &t, 0);
+    }
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_ENUM_DECL) continue;
+        Iron_EnumDecl *ed = (Iron_EnumDecl *)d;
+        if (ed->generic_param_count > 0 || !ed->name) continue;
+        Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, ed->name);
+        if (sym && sym->type && sym->type->kind == IRON_TYPE_ENUM)
+            cyc_walk_type(w, sym->type, 0);
+    }
+    for (ptrdiff_t i = 0; i < shlen(ctx->mono_registry); i++)
+        cyc_walk_type(w, ctx->mono_registry[i].value, 0);
+}
+
+/* After the bodies: the generic enum instances only they name. */
+static void check_by_value_cycles_late(CycWalk *w) {
+    for (ptrdiff_t i = 0; i < shlen(w->ctx->mono_registry); i++)
+        cyc_walk_type(w, w->ctx->mono_registry[i].value, 0);
+    shfree(w->nodes);
+    arrfree(w->path);
+    arrfree(w->path_keys);
 }
 
 /* ── Phase 28 ARENA-09 (Plan 28-03): transitive non-trivial-destructor walk ─
@@ -15555,6 +15725,11 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         }
         ctx.global_scope = outer;
     }
+
+    /* E0223: types that contain themselves by value (#1251). */
+    CycWalk cyc = { .ctx = &ctx };
+    sh_new_strdup(cyc.nodes);
+    check_by_value_cycles(&cyc, program);
     iron_thread_check_declarations(program, global_scope, arena, diags);
 
     /* Check all func and method decls (generic templates are checked
@@ -15616,6 +15791,8 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     check_iface_tier_strengthening(&ctx, program);
 
     check_method_name_collisions(&ctx, program);
+
+    check_by_value_cycles_late(&cyc);
 
     shfree(ctx.narrowed);
     arrfree(ctx.narrow_kills);

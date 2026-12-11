@@ -1,0 +1,15 @@
+-- An object holding an enum whose payload holds the object (#1251;
+-- ironc build overflowed the stack).
+enum E {
+    V(N),
+    Z,
+}
+
+object N {
+    val e: E
+}
+
+func main() {
+    val n = N(E.Z)
+    println("ok")
+}

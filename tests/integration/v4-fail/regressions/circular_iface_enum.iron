@@ -1,0 +1,28 @@
+-- An implementor holding an enum whose payload is its interface (#1251).
+interface I {
+    readonly func n() -> Int
+}
+
+object A impl I {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+
+enum E {
+    V(I),
+    Z,
+}
+
+object B impl I {
+    val inner: E
+    readonly func n() -> Int {
+        return 1
+    }
+}
+
+func main() {
+    val x: I = B(E.Z)
+    println("{x.n()}")
+}

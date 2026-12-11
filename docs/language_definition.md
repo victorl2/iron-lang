@@ -2116,6 +2116,9 @@ can be built from any of them and dispatches calls at run time. Interfaces
 may be the element type of lists and the type of fields and parameters,
 and are the subjects of `is` (section 3.9) and type `match` (section 4.7).
 A `var` binding of interface type mutates the object it holds in place.
+An interface value holds its object by value, so an implementor cannot
+hold its own interface by value (`object B impl I { val inner: I }`,
+`E0223`, section 6.1); it holds a `shared I` or a `shared I?`.
 
 The implementing function must have the signature's shape: the same
 parameters (types and `var`) and result (`E0353`), and `static` exactly
@@ -2267,7 +2270,9 @@ are constructed with `Name.Variant(args)`. Enum values are compared with
 `==` and inspected with `match`. Enums have no methods and cannot be
 converted to integers; put behavior in functions that take the enum. Enums
 may be generic, and a payload may be the enum type itself (recursive
-enums).
+enums): such a payload is kept in a heap cell. A payload that holds the
+enum some other way, `E?`, `(Int, E)` or an object with a field of type
+`E`, holds it by value, which is `E0223` (section 6.1).
 
 ```iron
 enum Color {
@@ -2587,6 +2592,73 @@ when the arm ends or leaves the match with `return`, `break` or
 live through the enclosing full expression. Destruction runs the object's
 `drop` block, if any (section
 6.7), then the drops of its fields in reverse declaration order.
+
+A value holds its parts inline: an object its fields, a `T?` its `T`, a
+tuple and a fixed array or bounded vector their elements, an enum value
+its variant's payload, an interface value the object it was built from.
+A type that contains itself along these has no finite size and is
+`E0223`, which names the cycle: `object N { val next: N? }`, an
+implementor holding its own interface (directly or through another
+interface, a tuple, an optional or an enum), an object holding an enum
+whose payload holds the object. A list, a map, a set, `shared`, `weak`, a
+pointer, `Box` and a closure keep what they hold elsewhere and break the
+cycle, as does an enum payload that is the enum itself (section 5.6).
+
+<!-- doctest-expect-error: E0223 -->
+```iron
+interface Expr {
+    readonly func eval() -> Int
+}
+
+object Num impl Expr {
+    val v: Int
+    readonly func eval() -> Int {
+        return self.v
+    }
+}
+
+object Neg impl Expr {
+    val inner: Expr
+    readonly func eval() -> Int {
+        return 0 - self.inner.eval()
+    }
+}
+
+func main() {
+    val e: Expr = Neg(Num(1))
+    println("{e.eval()}")
+}
+```
+
+```iron
+interface Expr {
+    readonly func eval() -> Int
+}
+
+object Num impl Expr {
+    val v: Int
+    readonly func eval() -> Int {
+        return self.v
+    }
+}
+
+object Neg impl Expr {
+    val inner: shared Expr
+    readonly func eval() -> Int {
+        return 0 - self.inner.eval()
+    }
+}
+
+func main() {
+    val one: Expr = Num(1)
+    val e: Expr = Neg(shared one)
+    println("{e.eval()}")
+}
+```
+
+```output
+-1
+```
 
 ```iron
 object Res {
@@ -7201,7 +7273,7 @@ codes cited in this manual:
 | E0209 | module not found |
 | E0210 | `self` outside a method |
 | E0219, E0220 | no such field; no such method |
-| E0223 | circular by-value type (an object that contains itself, also through `T?`) |
+| E0223 | circular by-value type (a type that contains itself by value: through a field, `T?`, a tuple, a fixed array, an enum payload or an interface; section 6.1) |
 | E0222 | mixing `Int` and `Float` |
 | E0224, E0225, E0226, E0227, E0228 | non-exhaustive match; pattern arity; unreachable arm; pattern binding shadows a name; unknown variant |
 | E0229 | a binding whose type cannot be inferred (`[]`, `null`, `weak null` or a variant without payload with nothing deciding its type) |
