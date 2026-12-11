@@ -1,0 +1,68 @@
+-- B2: a callee ends `jobs[0]` only when its Bool parameter is true. The
+-- caller passes its own immutable binding and then tests it: only a use
+-- on a path where the binding has the value the callee needs is a second
+-- use (compile_fail/borrow/task_take_param_test.iron).
+func start(n: Int) -> Task[Int] {
+    val t = spawn("job") { return n }
+    return t.take()
+}
+func finish(jobs: [Task[Int]], run: Bool) {
+    if run {
+        println("{await jobs[0]}")
+    }
+}
+func unless(jobs: [Task[Int]], keep: Bool) {
+    if keep { return }
+    println("{await jobs[0]}")
+}
+func other_value(run: Bool) {
+    val jobs = [start(1), start(2)]
+    finish(jobs, run)
+    if not run { println("{await jobs[0]}") }
+    println("{await jobs[1]}")
+}
+func else_branch(run: Bool) {
+    val jobs = [start(3), start(4)]
+    finish(jobs, run)
+    if run {
+        println("{await jobs[1]}")
+    } else {
+        println("{await jobs[0]} {await jobs[1]}")
+    }
+}
+func negated(keep: Bool) {
+    val jobs = [start(5), start(6)]
+    unless(jobs, keep)
+    if keep { println("{await jobs[0]}") }
+    println("{await jobs[1]}")
+}
+func refilled(run: Bool) {
+    var jobs = [start(7), start(8)]
+    finish(jobs, run)
+    jobs[0] = start(9)
+    if run { println("{await jobs[0]}") }
+    else { println("{await jobs[0]}") }
+    println("{await jobs[1]}")
+}
+func in_a_loop() {
+    val jobs = [start(10), start(11)]
+    var k = 0
+    while k < 2 {
+        val go = k == 1
+        finish(jobs, go)
+        if not go { println("loop {k}") }
+        k += 1
+    }
+    println("{await jobs[1]}")
+}
+func main() {
+    other_value(true)
+    other_value(false)
+    else_branch(true)
+    else_branch(false)
+    negated(true)
+    negated(false)
+    refilled(true)
+    refilled(false)
+    in_a_loop()
+}

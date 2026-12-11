@@ -722,19 +722,22 @@ class State:
         # the one must-set, joined by intersection: the elements of a list
         # parameter ended on every path to here, (parameter, index)
         self.taken = frozenset()
+        # also a must-set: (element key, binding uid, value) for an element a
+        # call ended if the immutable binding it was given has that value
+        self.qual_elems = frozenset()
         self.dead = False
 
     def copy(self):
         s = State()
         for f in self.FIELDS:
             setattr(s, f, dict(getattr(self, f)))
-        for f in self.SETS + ('taken', 'dead'):
+        for f in self.SETS + ('taken', 'qual_elems', 'dead'):
             setattr(s, f, getattr(self, f))
         return s
 
     def key(self):
         return tuple(tuple(sorted(getattr(self, f).items(), key=repr)) for f in self.FIELDS) + \
-            tuple(getattr(self, f) for f in self.SETS) + (self.taken, self.dead)
+            tuple(getattr(self, f) for f in self.SETS) + (self.taken, self.qual_elems, self.dead)
 
     @staticmethod
     def join(a, b):
@@ -757,6 +760,7 @@ class State:
             setattr(s, f, getattr(a, f) | getattr(b, f))
         s.conditional_elems = (a.awaited_elems | a.conditional_elems) & (b.awaited_elems | b.conditional_elems)
         s.taken = a.taken & b.taken
+        s.qual_elems = a.qual_elems & b.qual_elems
         # a handle that holds different objects on two paths: the object's
         # last holder is uncertain, and its release is no longer followed
         # (6.9.12). An object released on one of the paths stays ended: what
@@ -1346,18 +1350,29 @@ class Analysis:
         # argument is a list named once in the call
         takes = []
         ended = S.takes
+        # elements ended only when an immutable binding given for the entry
+        # test has a value: (take, binding, value)
+        quals = []
         first = fn.body.stmts[0] if fn.body and fn.body.stmts else None
         if (self.entry_truth is None and fn.ret != 'Bool' and first
                 and first.kind == 'if' and first.cond.kind == 'name'):
             for name, typ, mut in fn.params:
                 if name == first.cond.name and typ == 'Bool' and not mut:
                     arg = exprs[S.index(name)]
-                    if arg is not None and arg.kind == 'bool':
+                    def specialize(truth):
                         specialized = Analysis(self.m, fn.name, fn)
-                        specialized.entry_truth = arg.value
-                        ended = specialized.run().summary.takes
+                        specialized.entry_truth = truth
+                        return specialized.run().summary.takes
+                    if arg is not None and arg.kind == 'bool':
+                        ended = specialize(arg.value)
+                    elif arg is not None and arg.kind == 'name':
+                        cb = self.bind_of(arg, scope)
+                        if cb is not None and not cb.mut and not cb.glob:
+                            on = {v: set(specialize(v)) for v in (True, False)}
+                            quals = [(t, cb.uid, v) for v in (True, False)
+                                     for t in sorted(on[v] - on[not v])]
                     break
-        for pn, ix in ended:
+        for pn, ix in list(ended) + [t for t, _, _ in quals]:
             e = exprs[S.index(pn)]
             if e is None or e.kind != 'name':
                 continue
@@ -1375,8 +1390,9 @@ class Analysis:
                 if not binding or binding.mut or binding.glob:
                     continue
             self.take_quiet.add(id(e))
+            qual = next(((u, v) for t, u, v in quals if t == (pn, ix)), None)
             takes.append((b, expr_text(ie) if ie is not None else ix,
-                          self.take_index(ie, scope) if ie is not None else ix, conditional))
+                          self.take_index(ie, scope) if ie is not None else ix, conditional, qual))
         infos = []
         for p, e, pt, mut in zip(S.params, exprs, ptypes, muts):
             if e is None:
@@ -1392,9 +1408,13 @@ class Analysis:
             else:
                 c = self.carry(e, pt, st, scope, line, by_ref=mut)
             infos.append((c, self.place_of(e, scope), self.root_bind(e, scope), lams))
-        for b, text, own, conditional in takes:
+        for b, text, own, conditional, qual in takes:
             # the call is an `await` or a `take()` of the caller's element
             key = (b.uid, text)
+            if qual is not None:
+                # nothing is known until a branch tests the binding
+                st.qual_elems = st.qual_elems | {(key, qual[0], qual[1])}
+                continue
             if key in st.awaited_elems or key in st.conditional_elems:
                 self.violate(line, B2, f'`{b.name}[{text}]` was already awaited')
             if conditional:
@@ -1729,6 +1749,7 @@ class Analysis:
         pattern = re.compile(r'\b%s\b' % re.escape(name))
         st.awaited_elems = frozenset(k for k in st.awaited_elems if not pattern.search(k[1]))
         st.conditional_elems = frozenset(k for k in st.conditional_elems if not pattern.search(k[1]))
+        st.qual_elems = frozenset(q for q in st.qual_elems if not pattern.search(q[0][1]))
 
     # -- statements
     def exec_block(self, blk, st, scope, new=True):
@@ -1852,6 +1873,7 @@ class Analysis:
             if kind == 'value':
                 st.ended = st.ended - {('local', uid)}
             self.forget_index(s.name, st)
+            st.qual_elems = frozenset(q for q in st.qual_elems if q[1] != uid)
             return
         if k == 'assign':
             self.assign(s, st, scope)
@@ -1997,8 +2019,20 @@ class Analysis:
             return
         self.ev(c, st, scope)
         a = st.copy()
-        self.exec_block(s.then, a, scope)
         b = st.copy()
+        # a test of a binding decides the elements a call ended under it
+        test, truth = c, True
+        while test.kind == 'not':
+            test, truth = test.value, not truth
+        tb = self.bind_of(test, scope) if test.kind == 'name' else None
+        if tb is not None:
+            for side, value in ((a, truth), (b, not truth)):
+                for q in side.qual_elems:
+                    if q[1] == tb.uid:
+                        side.qual_elems = side.qual_elems - {q}
+                        if q[2] == value:
+                            side.conditional_elems = side.conditional_elems | {q[0]}
+        self.exec_block(s.then, a, scope)
         if s.other is not None:
             self.exec_branch(s.other, b, scope)
         assign(st, State.join(a, b))

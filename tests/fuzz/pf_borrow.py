@@ -610,11 +610,24 @@ class BorrowGen:
             b.line('ts.push(t.take())')
             b.close()
             i, j = self.rng.randrange(3), self.rng.randrange(3)
-            how = self.pick('tget', 'tlog', 'tfin', 'twrap', 'tlit', 'teither', 'tflag', 'tpick')
+            how = self.pick('tget', 'tlog', 'tfin', 'twrap', 'tlit', 'teither', 'tflag', 'tpick',
+                            'tparam')
             self.tag(how)
             lst = 'ts: [Task[Int]]'
             get = f'func tget({lst}, i: Int) -> Task[Int] {{\n    return ts[i].take()\n}}'
             extra = ''
+            if how == 'tparam':
+                # ended when the caller's own `val` is true: a branch that
+                # tests it decides whether `ts[0]` is still live
+                self.tops.append('func tparam(' + lst + ', run: Bool) {\n    if run {\n'
+                                 '        println("{await ts[0]}")\n    }\n}')
+                b.line(f'val go = cond({self.k()})')
+                b.line('tparam(ts, go)')
+                b.open(f'if {self.pick("go", "not go")}')
+                b.line(f'println("{{await ts[{self.pick(0, 1)}]}}")')
+                b.close()
+                b.line('println("{await ts[2]}")')
+                return b
             if how == 'tpick':
                 self.tops.append('func pick(n: Int) -> Int {\n    val k = n % 3\n'
                                  '    if k > 1 { return 0 }\n    return k\n}')

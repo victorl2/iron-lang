@@ -203,6 +203,25 @@ const Iron_Node *iron_borrow_take_arg(const Iron_BorrowSummary *s, int slot,
     return strip_address(slot < first ? receiver : args[slot - first]);
 }
 
+/* A local `val` or a value parameter: nothing can change it. */
+static bool immutable_binding(const Iron_Node *d) {
+    return d && ((d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global) ||
+                 (d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var));
+}
+
+/* Another argument may change the index after its evaluation. Only name
+ * the conditional effect on a place stable across this call. */
+static bool stable_place(const Iron_BorrowSummary *s, const Iron_BorrowTake *take,
+                         const Iron_Node *call) {
+    const Iron_Node *root = iron_borrow_take_arg(s, take->slot, call);
+    if (!root || root->kind != IRON_NODE_IDENT) return false;
+    if (take->index_slot < 0) return true;
+    const Iron_Node *index = iron_borrow_take_arg(s, take->index_slot, call);
+    if (!index) return false;
+    if (index->kind == IRON_NODE_INT_LIT) return true;
+    return immutable_binding(iron_flow_ident_binding(index).decl);
+}
+
 bool iron_borrow_take_applies(const Iron_BorrowSummary *s, const Iron_BorrowTake *take,
                               const Iron_Node *call) {
     if (!take->condition) return true;
@@ -211,17 +230,19 @@ bool iron_borrow_take_applies(const Iron_BorrowSummary *s, const Iron_BorrowTake
     const Iron_Node *arg = iron_borrow_take_arg(s, slot, call);
     if (!arg || arg->kind != IRON_NODE_BOOL_LIT || ((const Iron_BoolLit *)arg)->value != truth)
         return false;
-    /* Another argument may change the index after its evaluation. Only
-     * name the conditional effect on a place stable across this call. */
-    const Iron_Node *root = iron_borrow_take_arg(s, take->slot, call);
-    if (!root || root->kind != IRON_NODE_IDENT) return false;
-    if (take->index_slot < 0) return true;
-    const Iron_Node *index = iron_borrow_take_arg(s, take->index_slot, call);
-    if (!index) return false;
-    if (index->kind == IRON_NODE_INT_LIT) return true;
-    const Iron_Node *d = iron_flow_ident_binding(index).decl;
-    return d && ((d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global) ||
-                 (d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var));
+    return stable_place(s, take, call);
+}
+
+const Iron_Node *iron_borrow_take_condition(const Iron_BorrowSummary *s,
+                                            const Iron_BorrowTake *take,
+                                            const Iron_Node *call, bool *truth) {
+    if (!take->condition) return NULL;
+    *truth = take->condition > 0;
+    int slot = (*truth ? take->condition : -take->condition) - 1;
+    const Iron_Node *arg = iron_borrow_take_arg(s, slot, call);
+    if (!arg || arg->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Node *d = iron_flow_ident_binding(arg).decl;
+    return immutable_binding(d) && stable_place(s, take, call) ? d : NULL;
 }
 
 static Iron_Node *clone_node(Iron_Arena *arena, const Iron_Node *n, size_t size, size_t align,
