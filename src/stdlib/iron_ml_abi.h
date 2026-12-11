@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 4
+#define IRON_ML_ABI_VERSION 5
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -369,6 +369,131 @@ IRON_ML_API IronMlStatus iron_ml_load_tensors(const char *path, int64_t path_len
                                               char **message);
 
 /* The upstream operators, one entry per generated overload. */
+/* ── Modules (stdlib/ml_nn.iron) ─────────────────────────────────────────────
+ * A counted reference to a torch::nn::Module. iron_ml_module_new makes a
+ * plain one (an Iron-defined model); the iron_ml_layer_* entries make the
+ * built-in layers. Names lists are '\n'-joined, one per item. */
+typedef struct IronMlModule IronMlModule;
+
+IRON_ML_API IronMlStatus iron_ml_module_new(const char *name, int64_t name_len, IronMlModule **out,
+                                            char **message);
+IRON_ML_API void iron_ml_module_release(IronMlModule *m);
+IRON_ML_API char *iron_ml_module_name(IronMlModule *m);
+IRON_ML_API char *iron_ml_module_describe(IronMlModule *m);
+IRON_ML_API IronMlStatus iron_ml_module_register_parameter(IronMlModule *m, const char *name, int64_t name_len,
+                                                           const IronMlTensor *t, int32_t requires_grad,
+                                                           IronMlTensor **out, char **message);
+IRON_ML_API IronMlStatus iron_ml_module_register_buffer(IronMlModule *m, const char *name, int64_t name_len,
+                                                        const IronMlTensor *t, IronMlTensor **out,
+                                                        char **message);
+IRON_ML_API IronMlStatus iron_ml_module_register_module(IronMlModule *m, const char *name, int64_t name_len,
+                                                        IronMlModule *child, char **message);
+IRON_ML_API IronMlStatus iron_ml_module_named_tensors(IronMlModule *m, int32_t buffers, int32_t recurse,
+                                                      char **names, IronMlTensor ***out, int64_t *count,
+                                                      char **message);
+IRON_ML_API IronMlStatus iron_ml_module_named_children(IronMlModule *m, int32_t recurse, char **names,
+                                                       IronMlModule ***out, int64_t *count, char **message);
+IRON_ML_API void iron_ml_modules_free(IronMlModule **items);
+IRON_ML_API IronMlStatus iron_ml_module_train(IronMlModule *m, int32_t on, char **message);
+IRON_ML_API int32_t iron_ml_module_is_training(IronMlModule *m);
+IRON_ML_API IronMlStatus iron_ml_module_to(IronMlModule *m, int32_t has_device, int32_t device_type,
+                                           int64_t device_index, int32_t has_dtype, int32_t dtype,
+                                           char **message);
+IRON_ML_API IronMlStatus iron_ml_module_zero_grad(IronMlModule *m, int32_t set_to_none, char **message);
+IRON_ML_API IronMlStatus iron_ml_module_save(IronMlModule *m, IronMlOutputArchive *a, char **message);
+IRON_ML_API IronMlStatus iron_ml_module_load(IronMlModule *m, IronMlInputArchive *a, char **message);
+
+/* torch::nn::init */
+enum {
+    IRON_ML_NONLINEARITY_LINEAR = 0,
+    IRON_ML_NONLINEARITY_CONV1D = 1,
+    IRON_ML_NONLINEARITY_CONV2D = 2,
+    IRON_ML_NONLINEARITY_CONV3D = 3,
+    IRON_ML_NONLINEARITY_CONV_TRANSPOSE1D = 4,
+    IRON_ML_NONLINEARITY_CONV_TRANSPOSE2D = 5,
+    IRON_ML_NONLINEARITY_CONV_TRANSPOSE3D = 6,
+    IRON_ML_NONLINEARITY_SIGMOID = 7,
+    IRON_ML_NONLINEARITY_TANH = 8,
+    IRON_ML_NONLINEARITY_RELU = 9,
+    IRON_ML_NONLINEARITY_LEAKY_RELU = 10
+};
+enum { IRON_ML_FAN_IN = 0, IRON_ML_FAN_OUT = 1 };
+enum {
+    IRON_ML_INIT_CONSTANT = 0,
+    IRON_ML_INIT_DIRAC = 1,
+    IRON_ML_INIT_EYE = 2,
+    IRON_ML_INIT_NORMAL = 3,
+    IRON_ML_INIT_ONES = 4,
+    IRON_ML_INIT_ORTHOGONAL = 5,
+    IRON_ML_INIT_SPARSE = 6,
+    IRON_ML_INIT_UNIFORM = 7,
+    IRON_ML_INIT_KAIMING_NORMAL = 8,
+    IRON_ML_INIT_KAIMING_UNIFORM = 9,
+    IRON_ML_INIT_XAVIER_NORMAL = 10,
+    IRON_ML_INIT_XAVIER_UNIFORM = 11,
+    IRON_ML_INIT_ZEROS = 12
+};
+IRON_ML_API IronMlStatus iron_ml_init_calculate_gain(int32_t nonlinearity, double param, double *out,
+                                                     char **message);
+/* kind: IRON_ML_INIT_*; a and b are the kind's numbers (value, mean/std,
+ * low/high, gain, sparsity/std, negative slope), mode IRON_ML_FAN_*. */
+IRON_ML_API IronMlStatus iron_ml_init_apply(int32_t kind, const IronMlTensor *t, double a, double b,
+                                            int32_t mode, int32_t nonlinearity, IronMlTensor **out,
+                                            char **message);
+/* torch::nn::utils */
+IRON_ML_API IronMlStatus iron_ml_clip_grad_norm(IronMlTensor *const *params, int64_t n, double max_norm,
+                                                double norm_type, int32_t error_if_nonfinite, double *total,
+                                                char **message);
+IRON_ML_API IronMlStatus iron_ml_clip_grad_value(IronMlTensor *const *params, int64_t n, double clip_value,
+                                                 char **message);
+IRON_ML_API IronMlStatus iron_ml_parameters_to_vector(IronMlTensor *const *params, int64_t n,
+                                                      IronMlTensor **out, char **message);
+IRON_ML_API IronMlStatus iron_ml_vector_to_parameters(const IronMlTensor *vec, IronMlTensor *const *params,
+                                                      int64_t n, char **message);
+
+/* Built-in layers: upstream's Impl classes. The options are packed as
+ * integers and floats in the order stdlib/ml_nn.iron writes them (a list
+ * is its length, then its items); forward takes the layer's tensors (one,
+ * or input and target for a loss, or input and states for a recurrent
+ * layer) and returns its results. */
+enum {
+    IRON_ML_LAYER_LINEAR = 0,
+    IRON_ML_LAYER_CONV1D = 1,
+    IRON_ML_LAYER_CONV2D = 2,
+    IRON_ML_LAYER_CONV3D = 3,
+    IRON_ML_LAYER_BATCH_NORM1D = 4,
+    IRON_ML_LAYER_BATCH_NORM2D = 5,
+    IRON_ML_LAYER_BATCH_NORM3D = 6,
+    IRON_ML_LAYER_LAYER_NORM = 7,
+    IRON_ML_LAYER_GROUP_NORM = 8,
+    IRON_ML_LAYER_DROPOUT = 9,
+    IRON_ML_LAYER_DROPOUT2D = 10,
+    IRON_ML_LAYER_EMBEDDING = 11,
+    IRON_ML_LAYER_RELU = 12,
+    IRON_ML_LAYER_LEAKY_RELU = 13,
+    IRON_ML_LAYER_GELU = 14,
+    IRON_ML_LAYER_TANH = 15,
+    IRON_ML_LAYER_SIGMOID = 16,
+    IRON_ML_LAYER_SOFTMAX = 17,
+    IRON_ML_LAYER_LOG_SOFTMAX = 18,
+    IRON_ML_LAYER_IDENTITY = 19,
+    IRON_ML_LAYER_FLATTEN = 20,
+    IRON_ML_LAYER_MAX_POOL2D = 21,
+    IRON_ML_LAYER_AVG_POOL2D = 22,
+    IRON_ML_LAYER_LSTM = 23,
+    IRON_ML_LAYER_GRU = 24,
+    IRON_ML_LAYER_MSE_LOSS = 25,
+    IRON_ML_LAYER_L1_LOSS = 26,
+    IRON_ML_LAYER_CROSS_ENTROPY_LOSS = 27,
+    IRON_ML_LAYER_NLL_LOSS = 28,
+    IRON_ML_LAYER_BCE_WITH_LOGITS_LOSS = 29
+};
+IRON_ML_API IronMlStatus iron_ml_layer_new(int32_t kind, const int64_t *ints, int64_t n_ints,
+                                           const double *floats, int64_t n_floats, IronMlModule **out,
+                                           char **message);
+IRON_ML_API IronMlStatus iron_ml_layer_forward(IronMlModule *m, IronMlTensor *const *inputs, int64_t n,
+                                               IronMlTensor ***out, int64_t *count, char **message);
+
 #include "iron_ml_ops_abi.h"
 
 #ifdef __cplusplus

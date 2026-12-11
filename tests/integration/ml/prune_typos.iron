@@ -15,6 +15,7 @@ func main() {
             val f = x.backward_wth(MlBackwardOption.defaults())
             val g = MlOutputArchiv.new()
             val h = Ml.save_tensor("x.pt", [x])
+            val j = MlLinea.new(2, 3)
         }
         MlResult.Err(e) -> println(e.to_string())
     }

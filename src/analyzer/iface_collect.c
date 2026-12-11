@@ -99,55 +99,44 @@ Iron_IfaceEntry *iron_iface_lookup(Iron_IfaceRegistry *reg, const char *iface_na
 
 /* ── Dead implementor elimination ───────────────────────────────────────── */
 
-typedef struct {
-    const char *target;
-    bool found;
-} InstCheckCtx;
+/* The names of the types the program constructs (`T(...)` or a
+ * construct expression), collected in one walk: an implementor nothing
+ * constructs is dead. (One walk of the whole program per implementor cost
+ * as much as the rest of a check once a module declares dozens.) */
+typedef struct { char *key; int value; } InstSet;
 
-static bool inst_check_visit(Iron_Visitor *v, Iron_Node *node) {
-    InstCheckCtx *ctx = (InstCheckCtx *)v->ctx;
-    if (ctx->found) return false;
-
+static bool inst_collect_visit(Iron_Visitor *v, Iron_Node *node) {
+    InstSet **set = (InstSet **)v->ctx;
+    const char *name = NULL;
     if (node->kind == IRON_NODE_CONSTRUCT) {
-        Iron_ConstructExpr *ce = (Iron_ConstructExpr *)node;
-        if (strcmp(ce->type_name, ctx->target) == 0) {
-            ctx->found = true;
-            return false;
-        }
-    }
-    /* Also check CALL expressions — Iron uses Call(FuncRef("TypeName"), args)
-     * for object construction (e.g., Circle(10)) */
-    if (node->kind == IRON_NODE_CALL) {
+        name = ((Iron_ConstructExpr *)node)->type_name;
+    } else if (node->kind == IRON_NODE_CALL) {
+        /* Iron uses Call(FuncRef("TypeName"), args) for object
+         * construction (e.g., Circle(10)). */
         Iron_CallExpr *call = (Iron_CallExpr *)node;
-        if (call->callee && call->callee->kind == IRON_NODE_IDENT) {
-            Iron_Ident *id = (Iron_Ident *)call->callee;
-            if (id->name && strcmp(id->name, ctx->target) == 0) {
-                ctx->found = true;
-                return false;
-            }
-        }
+        if (call->callee && call->callee->kind == IRON_NODE_IDENT)
+            name = ((Iron_Ident *)call->callee)->name;
     }
+    if (name && shgeti(*set, name) < 0) shput(*set, name, 1);
     return true;
 }
 
-static bool type_is_instantiated(Iron_Program *program, const char *type_name) {
-    InstCheckCtx ctx = { .target = type_name, .found = false };
-    Iron_Visitor vis = { .ctx = &ctx, .visit_node = inst_check_visit, .post_visit = NULL };
-    iron_ast_walk((Iron_Node *)program, &vis);
-    return ctx.found;
-}
-
 void iron_iface_eliminate_dead(Iron_IfaceRegistry *reg, Iron_Program *program) {
+    InstSet *made = NULL;
+    sh_new_strdup(made);
+    Iron_Visitor vis = { .ctx = &made, .visit_node = inst_collect_visit, .post_visit = NULL };
+    iron_ast_walk((Iron_Node *)program, &vis);
     for (int i = 0; i < shlen(reg->map); i++) {
         Iron_IfaceEntry *entry = &reg->map[i].value;
         int alive = 0;
         for (int j = 0; j < entry->impl_count; j++) {
             Iron_IfaceImpl *impl = &entry->impls[j];
-            impl->is_alive = type_is_instantiated(program, impl->type_name);
+            impl->is_alive = impl->type_name && shgeti(made, impl->type_name) >= 0;
             if (impl->is_alive) alive++;
         }
         entry->alive_count = alive;
     }
+    shfree(made);
 }
 
 int iron_iface_alive_count(Iron_IfaceEntry *entry) {

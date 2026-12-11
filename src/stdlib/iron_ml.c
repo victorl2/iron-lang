@@ -542,4 +542,191 @@ Iron_MlHandlesResult Iron_mlnative_load_tensors(Iron_String path) {
 }
 
 /* The generated operator entries (src/stdlib/ml_ops.iron). */
+/* ── ml_nn.iron ──────────────────────────────────────────────────────── */
+
+#define AS_MODULE(h) ((IronMlModule *)(intptr_t)(h))
+
+static Iron_MlNamedHandlesResult named_result(IronMlStatus st, void *const *items, int64_t n,
+                                              char *names, char *message) {
+    Iron_MlNamedHandlesResult r;
+    r.v0 = Iron_List_int64_t_create_with_capacity(n > 0 ? n : 1);
+    if (st == IRON_ML_OK) {
+        for (int64_t i = 0; i < n; i++) r.v0.items[i] = (int64_t)(intptr_t)items[i];
+        r.v0.count = n;
+    }
+    r.v1 = take_message(names);
+    r.v2 = st;
+    r.v3 = take_message(message);
+    return r;
+}
+
+Iron_MlHandleResult Iron_mlnative_module_new(Iron_String name) {
+    char *message = NULL;
+    IronMlModule *m = NULL;
+    IronMlStatus st = iron_ml_module_new(STR_ARG(name), &m, &message);
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? HANDLE(m) : 0;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+void Iron_mlnative_module_release(int64_t m) { iron_ml_module_release(AS_MODULE(m)); }
+
+Iron_String Iron_mlnative_module_name(int64_t m) { return take_message(iron_ml_module_name(AS_MODULE(m))); }
+
+Iron_String Iron_mlnative_module_describe(int64_t m) {
+    return take_message(iron_ml_module_describe(AS_MODULE(m)));
+}
+
+Iron_MlHandleResult Iron_mlnative_module_register_parameter(int64_t m, Iron_String name, int64_t t,
+                                                           bool requires_grad) {
+    char *message = NULL;
+    IronMlTensor *out = NULL;
+    IronMlStatus st = iron_ml_module_register_parameter(AS_MODULE(m), STR_ARG(name), AS_TENSOR(t),
+                                                        requires_grad ? 1 : 0, &out, &message);
+    return handle_result(st, out, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_module_register_buffer(int64_t m, Iron_String name, int64_t t) {
+    char *message = NULL;
+    IronMlTensor *out = NULL;
+    IronMlStatus st = iron_ml_module_register_buffer(AS_MODULE(m), STR_ARG(name), AS_TENSOR(t), &out,
+                                                     &message);
+    return handle_result(st, out, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_module_register_module(int64_t m, Iron_String name, int64_t child) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_module_register_module(AS_MODULE(m), STR_ARG(name), AS_MODULE(child),
+                                                     &message);
+    return status_result(st, message);
+}
+
+Iron_MlNamedHandlesResult Iron_mlnative_module_named_tensors(int64_t m, bool buffers, bool recurse) {
+    char *message = NULL, *names = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_module_named_tensors(AS_MODULE(m), buffers ? 1 : 0, recurse ? 1 : 0,
+                                                   &names, &items, &n, &message);
+    Iron_MlNamedHandlesResult r = named_result(st, (void *const *)items, n, names, message);
+    iron_ml_handles_free(items);
+    return r;
+}
+
+Iron_MlNamedHandlesResult Iron_mlnative_module_named_children(int64_t m, bool recurse) {
+    char *message = NULL, *names = NULL;
+    IronMlModule **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_module_named_children(AS_MODULE(m), recurse ? 1 : 0, &names, &items, &n,
+                                                    &message);
+    Iron_MlNamedHandlesResult r = named_result(st, (void *const *)items, n, names, message);
+    iron_ml_modules_free(items);
+    return r;
+}
+
+Iron_MlStatusResult Iron_mlnative_module_train(int64_t m, bool on) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_module_train(AS_MODULE(m), on ? 1 : 0, &message);
+    return status_result(st, message);
+}
+
+bool Iron_mlnative_module_is_training(int64_t m) { return iron_ml_module_is_training(AS_MODULE(m)) != 0; }
+
+Iron_MlStatusResult Iron_mlnative_module_to(int64_t m, bool has_device, int64_t device_type,
+                                            int64_t device_index, bool has_dtype, int64_t dtype) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_module_to(AS_MODULE(m), has_device ? 1 : 0, (int32_t)device_type,
+                                        device_index, has_dtype ? 1 : 0, (int32_t)dtype, &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_module_zero_grad(int64_t m, bool set_to_none) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_module_zero_grad(AS_MODULE(m), set_to_none ? 1 : 0, &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_module_save(int64_t m, int64_t a) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_module_save(AS_MODULE(m), AS_OUT_ARC(a), &message);
+    return status_result(st, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_module_load(int64_t m, int64_t a) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_module_load(AS_MODULE(m), AS_IN_ARC(a), &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_layer_new(int64_t kind, Iron_List_int64_t ints, Iron_List_double floats) {
+    char *message = NULL;
+    IronMlModule *m = NULL;
+    IronMlStatus st = iron_ml_layer_new((int32_t)kind, ints.items, ints.count, floats.items, floats.count,
+                                        &m, &message);
+    Iron_MlHandleResult r;
+    r.v0 = st == IRON_ML_OK ? HANDLE(m) : 0;
+    r.v1 = st;
+    r.v2 = take_message(message);
+    return r;
+}
+
+Iron_MlHandlesResult Iron_mlnative_layer_forward(int64_t m, Iron_List_int64_t inputs) {
+    char *message = NULL;
+    IronMlTensor **items = NULL;
+    int64_t n = 0;
+    IronMlStatus st = iron_ml_layer_forward(AS_MODULE(m), (IronMlTensor *const *)inputs.items,
+                                            inputs.count, &items, &n, &message);
+    Iron_MlHandlesResult r = handles_result(st, items, n, message);
+    iron_ml_handles_free(items);
+    return r;
+}
+
+Iron_MlFloatResult Iron_mlnative_init_calculate_gain(int64_t nonlinearity, double param) {
+    char *message = NULL;
+    double v = 0;
+    IronMlStatus st = iron_ml_init_calculate_gain((int32_t)nonlinearity, param, &v, &message);
+    return float_result(st, v, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_init_apply(int64_t kind, int64_t t, double a, double b, int64_t mode,
+                                             int64_t nonlinearity) {
+    char *message = NULL;
+    IronMlTensor *out = NULL;
+    IronMlStatus st = iron_ml_init_apply((int32_t)kind, AS_TENSOR(t), a, b, (int32_t)mode,
+                                         (int32_t)nonlinearity, &out, &message);
+    return handle_result(st, out, message);
+}
+
+Iron_MlFloatResult Iron_mlnative_clip_grad_norm(Iron_List_int64_t params, double max_norm,
+                                                double norm_type, bool error_if_nonfinite) {
+    char *message = NULL;
+    double v = 0;
+    IronMlStatus st = iron_ml_clip_grad_norm((IronMlTensor *const *)params.items, params.count, max_norm,
+                                             norm_type, error_if_nonfinite ? 1 : 0, &v, &message);
+    return float_result(st, v, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_clip_grad_value(Iron_List_int64_t params, double clip_value) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_clip_grad_value((IronMlTensor *const *)params.items, params.count,
+                                              clip_value, &message);
+    return status_result(st, message);
+}
+
+Iron_MlHandleResult Iron_mlnative_parameters_to_vector(Iron_List_int64_t params) {
+    char *message = NULL;
+    IronMlTensor *out = NULL;
+    IronMlStatus st = iron_ml_parameters_to_vector((IronMlTensor *const *)params.items, params.count,
+                                                   &out, &message);
+    return handle_result(st, out, message);
+}
+
+Iron_MlStatusResult Iron_mlnative_vector_to_parameters(int64_t vec, Iron_List_int64_t params) {
+    char *message = NULL;
+    IronMlStatus st = iron_ml_vector_to_parameters(AS_TENSOR(vec), (IronMlTensor *const *)params.items,
+                                                   params.count, &message);
+    return status_result(st, message);
+}
+
 #include "iron_ml_ops_glue.h"

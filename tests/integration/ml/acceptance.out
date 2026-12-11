@@ -5,5 +5,5 @@ grad: [2, 4, 6]
 pow sum: 14
 square: [1, 4, 9]
 dtype Double device cpu sizes [3]
-bridge abi 4
+bridge abi 5
 live tensors at exit: 0

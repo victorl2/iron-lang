@@ -1,0 +1,104 @@
+// layers.iron -- the ml module's layers, losses and initialization
+// against native C++ (#1100, slice 3b). nn.iron has models and
+// checkpoints.
+//
+// layers_ref.cpp does the same with LibTorch's C++ API (the same layers
+// made in the same order from the same seed, so the same random draws);
+// run_frontend.sh checks the two print the same.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> bits.push("error")
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func show_named(label: String, ts: [MlNamedTensor]) {
+    for p in ts {
+        show("{label} {p.name}", p.tensor)
+    }
+}
+
+
+func sample_input() -> Tensor {
+    return must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(1.5), Float32(2.0), Float32(-0.25), Float32(0.75), Float32(1.0), Float32(-2.0)], [2, 4], MlDevice.cpu()))
+}
+
+func main() {
+    Ml.manual_seed(0)
+
+    // Convolution, batch normalization and pooling.
+    val conv = must(MlConv2d.new_with(MlConv2dOptions(1, 2, [3], [1], [1], [1], 1, true, MlPaddingMode.Zeros)))
+    val bn = must(MlBatchNorm2d.new(2))
+    val pooling = must(MlMaxPool2d.new([2]))
+    val img = must(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(0.0), Float32(-1.0), Float32(0.5), Float32(1.5), Float32(-2.0), Float32(3.0), Float32(1.0), Float32(0.0), Float32(2.5), Float32(-0.5), Float32(0.25), Float32(1.0), Float32(-1.5), Float32(2.0)], [1, 1, 4, 4], MlDevice.cpu()))
+    val c = must(conv.forward(img))
+    show("conv", c)
+    val b = must(bn.forward(c))
+    show("bn", b)
+    show_named("bn buffer", bn.module().named_buffers())
+    show("pool", must(pooling.forward(b)))
+
+    // Recurrent layers.
+    val lstm = must(MlLSTM.new(4, 3))
+    val seqin = must(sample_input().reshape([2, 1, 4]))
+    val lo = must(lstm.forward(seqin))
+    show("lstm output", lo.output)
+    show("lstm h", lo.h)
+    show("lstm c", lo.c)
+    val gru = must(MlGRU.new_with(MlGRUOptions(4, 2, 2, true, false, 0.0, true)))
+    val go = must(gru.forward(seqin))
+    show("gru output", go.output)
+    show("gru h", go.h)
+
+    // Losses and the rest.
+    val logits = must(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(0.5), Float32(-1.0), Float32(0.0), Float32(3.0)], [2, 3], MlDevice.cpu()))
+    val labels = must(Ml.from_ints([1, 2], [2], MlDevice.cpu()))
+    show("cross entropy", must(must(MlCrossEntropyLoss.new_with(MlCrossEntropyLossOptions(MlReduction.Sum, -100, 0.1))).forward(logits, labels)))
+    show("log softmax", must(must(MlLogSoftmax.new(1)).forward(logits)))
+    show("gelu tanh", must(must(MlGELU.new_with(MlGELUOptions(MlGeluApproximate.Tanh))).forward(logits)))
+    show("layer norm", must(must(MlLayerNorm.new([3])).forward(logits)))
+    val emb = must(MlEmbedding.new_with(MlEmbeddingOptions(5, 2, 0)))
+    show("embedding", must(emb.forward(must(Ml.from_ints([0, 3, 4], [3], MlDevice.cpu())))))
+    show("flatten", must(must(MlFlatten.new()).forward(img)))
+
+    // Initialization.
+    val w = must(Ml.from_float32s([Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0)], [2, 3], MlDevice.cpu()))
+    show("xavier_uniform", must(MlInit.xavier_uniform(w, 1.0)))
+    show("kaiming_normal", must(MlInit.kaiming_normal(w, 0.0, MlFanMode.FanOut, MlNonlinearity.ReLU)))
+    show("constant", must(MlInit.constant(w, 0.5)))
+    show("gain", must(Ml.from_floats([must(MlInit.calculate_gain(MlNonlinearity.LeakyReLU, 0.2))], [1], MlDevice.cpu())))
+
+    // A bad layer is an error, not a crash.
+    match MlConv2d.new(1, 2, [3, 3, 3]) {
+        MlResult.Ok(_) -> println("bad conv: no error")
+        MlResult.Err(e) -> println("bad conv: error")
+    }
+}

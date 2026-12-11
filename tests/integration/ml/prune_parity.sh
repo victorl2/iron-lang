@@ -51,7 +51,12 @@ for f in $files; do
             grep -q "did you mean 'add_tensor'" "$WORK/pruned.check" ||
                 { echo "FAIL prune_typos: no help for add_tensr"; cat "$WORK/pruned.check"; fails=$((fails + 1)); }
             grep -q "did you mean 'backward_with'" "$WORK/pruned.check" ||
-                { echo "FAIL prune_typos: no help for backward_wth"; cat "$WORK/pruned.check"; fails=$((fails + 1)); } ;;
+                { echo "FAIL prune_typos: no help for backward_wth"; cat "$WORK/pruned.check"; fails=$((fails + 1)); }
+            grep -q "did you mean 'MlLinear'" "$WORK/pruned.check" ||
+                { echo "FAIL prune_typos: no help for MlLinea"; cat "$WORK/pruned.check"; fails=$((fails + 1)); } ;;
+        *prune_implementors.iron)
+            grep -q 'Iron_MlSequential' "$WORK/pruned.c" ||
+                { echo "FAIL prune_implementors: MlSequential, an implementor of MlLayer, was pruned"; fails=$((fails + 1)); } ;;
         *)
             [ -s "$WORK/pruned.c" ] || { echo "FAIL no C for $f"; cat "$WORK/pruned.emit"; fails=$((fails + 1)); } ;;
     esac

@@ -44,6 +44,9 @@ typedef struct {
 typedef struct { bool v0; Iron_String v1; } Iron_MlNameResult;
 /* (Int, Float, String, Int code, String message): an archive value. */
 typedef struct { int64_t v0; double v1; Iron_String v2; int64_t v3; Iron_String v4; } Iron_MlValueResult;
+/* ([Int] handles, String names, Int code, String message): named module
+ * members, the names '\n'-joined. */
+typedef struct { Iron_List_int64_t v0; Iron_String v1; int64_t v2; Iron_String v3; } Iron_MlNamedHandlesResult;
 
 void                  Iron_mlnative_tensor_release(int64_t h);
 Iron_MlHandleResult   Iron_mlnative_from_floats(Iron_List_double values, Iron_List_int64_t sizes,
@@ -129,5 +132,30 @@ Iron_MlHandleResult   Iron_mlnative_input_archive_read_archive(int64_t a, Iron_S
 Iron_MlValueResult    Iron_mlnative_input_archive_read_value(int64_t a, Iron_String key, int64_t kind);
 Iron_MlStatusResult   Iron_mlnative_save_tensors(Iron_List_int64_t handles, Iron_String path);
 Iron_MlHandlesResult  Iron_mlnative_load_tensors(Iron_String path);
+
+/* ml_nn.iron */
+Iron_MlHandleResult Iron_mlnative_module_new(Iron_String name);
+void Iron_mlnative_module_release(int64_t m);
+Iron_String Iron_mlnative_module_name(int64_t m);
+Iron_String Iron_mlnative_module_describe(int64_t m);
+Iron_MlHandleResult Iron_mlnative_module_register_parameter(int64_t m, Iron_String name, int64_t t, bool requires_grad);
+Iron_MlHandleResult Iron_mlnative_module_register_buffer(int64_t m, Iron_String name, int64_t t);
+Iron_MlStatusResult Iron_mlnative_module_register_module(int64_t m, Iron_String name, int64_t child);
+Iron_MlNamedHandlesResult Iron_mlnative_module_named_tensors(int64_t m, bool buffers, bool recurse);
+Iron_MlNamedHandlesResult Iron_mlnative_module_named_children(int64_t m, bool recurse);
+Iron_MlStatusResult Iron_mlnative_module_train(int64_t m, bool on);
+bool Iron_mlnative_module_is_training(int64_t m);
+Iron_MlStatusResult Iron_mlnative_module_to(int64_t m, bool has_device, int64_t device_type, int64_t device_index, bool has_dtype, int64_t dtype);
+Iron_MlStatusResult Iron_mlnative_module_zero_grad(int64_t m, bool set_to_none);
+Iron_MlStatusResult Iron_mlnative_module_save(int64_t m, int64_t a);
+Iron_MlStatusResult Iron_mlnative_module_load(int64_t m, int64_t a);
+Iron_MlHandleResult Iron_mlnative_layer_new(int64_t kind, Iron_List_int64_t ints, Iron_List_double floats);
+Iron_MlHandlesResult Iron_mlnative_layer_forward(int64_t m, Iron_List_int64_t inputs);
+Iron_MlFloatResult Iron_mlnative_init_calculate_gain(int64_t nonlinearity, double param);
+Iron_MlHandleResult Iron_mlnative_init_apply(int64_t kind, int64_t t, double a, double b, int64_t mode, int64_t nonlinearity);
+Iron_MlFloatResult Iron_mlnative_clip_grad_norm(Iron_List_int64_t params, double max_norm, double norm_type, bool error_if_nonfinite);
+Iron_MlStatusResult Iron_mlnative_clip_grad_value(Iron_List_int64_t params, double clip_value);
+Iron_MlHandleResult Iron_mlnative_parameters_to_vector(Iron_List_int64_t params);
+Iron_MlStatusResult Iron_mlnative_vector_to_parameters(int64_t vec, Iron_List_int64_t params);
 
 #endif /* IRON_ML_H */

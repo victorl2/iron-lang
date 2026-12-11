@@ -47,6 +47,21 @@ def canon_literals(text):
     return LIT_USE.sub(lambda m: "_iron_lit_" + names.get(m.group(1), m.group(1)), text)
 
 
+TASK = re.compile(r"\b__(spawn|lambda)_(\d+)(?![0-9])")
+
+
+def canon_tasks(text):
+    """A spawned block's or lambda's function (`__spawn_86`) is numbered
+    among all of the program's, the library's included; number them by
+    first use in the file instead."""
+    ids = {}
+
+    def sub(m):
+        k = ids.setdefault((m.group(1), m.group(2)), str(len(ids)))
+        return "__%s_T%s" % (m.group(1), k)
+    return TASK.sub(sub, text)
+
+
 LABEL = re.compile(r"\b([a-z][a-z_]*?)_(\d+)_b(\d+)\b")
 
 
@@ -64,7 +79,7 @@ def canon_labels(chunk):
 def chunks(path):
     out, cur, depth = [], [], 0
     with open(path, errors="replace") as f:
-        text = canon_literals(f.read())
+        text = canon_tasks(canon_literals(f.read()))
         for line in text.splitlines(keepends=True):
             cur.append(line)
             depth += line.count("{") - line.count("}")

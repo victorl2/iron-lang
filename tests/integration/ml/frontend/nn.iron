@@ -1,0 +1,198 @@
+// nn.iron -- modules of the ml module (#1100, slice 3b): a model defined in
+// Iron, its gradients, Sequential and checkpoints. layers.iron has the
+// library's layers.
+//
+//   nn write PATH   build the models from seed 0, print them and save Net to PATH
+//   nn read PATH    build Net from seed 1, load PATH into it and print it
+//
+// nn_ref.cpp does the same with LibTorch's C++ API (the same layers made
+// in the same order, so the same random draws); run_frontend.sh reads the
+// file each side wrote with both, and every output must be the same.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> bits.push("error")
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func show_named(label: String, ts: [MlNamedTensor]) {
+    for p in ts {
+        show("{label} {p.name}", p.tensor)
+    }
+}
+
+func bool_text(b: Bool) -> String {
+    if b {
+        return "1"
+    }
+    return "0"
+}
+
+// An Iron-defined model: two linear layers with a ReLU and a dropout
+// between them, and a buffer scaling the result.
+object Net impl MlLayer {
+    val core: MlModule
+    val fc1: MlLinear
+    val act: MlReLU
+    val dropout: MlDropout
+    val fc2: MlLinear
+    val scale: Tensor
+
+    static func new() -> Net {
+        val core = MlModule.new("Net")
+        val fc1 = must(MlLinear.new(4, 8))
+        val act = must(MlReLU.new())
+        val dropout = must(MlDropout.new_with(MlDropoutOptions(0.25)))
+        val fc2 = must(MlLinear.new(8, 2))
+        expect_ok(core.register_module("fc1", fc1.module()))
+        expect_ok(core.register_module("act", act.module()))
+        expect_ok(core.register_module("drop", dropout.module()))
+        expect_ok(core.register_module("fc2", fc2.module()))
+        val scale = must(core.register_buffer("scale", must(Ml.from_float32s([Float32(2.0)], [1], MlDevice.cpu()))))
+        return Net(core, fc1, act, dropout, fc2, scale)
+    }
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        val layers: [MlLayer] = [self.fc1, self.act, self.dropout, self.fc2]
+        var y = x
+        for layer in layers {
+            match layer.forward(y) {
+                MlResult.Ok(t) -> {
+                    y = t
+                }
+                MlResult.Err(e) -> {
+                    val err: MlResult[Tensor] = MlResult.Err(e)
+                    return err
+                }
+            }
+        }
+        return y.mul_tensor(self.scale)
+    }
+}
+
+func sample_input() -> Tensor {
+    return must(Ml.from_float32s([Float32(0.5), Float32(-1.0), Float32(1.5), Float32(2.0), Float32(-0.25), Float32(0.75), Float32(1.0), Float32(-2.0)], [2, 4], MlDevice.cpu()))
+}
+
+func show_net(net: Net) {
+    println("name {net.module().name()}")
+    show_named("param", net.named_parameters())
+    show_named("buffer", net.module().named_buffers())
+    var children: [String] = []
+    for c in net.module().named_children() {
+        children.push("{c.name}={c.module.name()}")
+    }
+    println("children {" ".join(children)}")
+    expect_ok(net.eval())
+    println("training {bool_text(net.is_training())} {bool_text(net.dropout.module().is_training())}")
+    show("forward", must(net.forward(sample_input())))
+}
+
+func write_mode(path: String) {
+    Ml.manual_seed(0)
+    val net = Net.new()
+    show_net(net)
+    println(net.module().to_string())
+
+    // Gradients through the model, clipped.
+    expect_ok(net.train())
+    println("training {bool_text(net.is_training())} {bool_text(net.dropout.module().is_training())}")
+    expect_ok(net.eval())
+    val loss_fn = must(MlMSELoss.new())
+    val target = must(Ml.from_float32s([Float32(1.0), Float32(0.0), Float32(-1.0), Float32(0.5)], [2, 2], MlDevice.cpu()))
+    val loss = must(loss_fn.forward(must(net.forward(sample_input())), target))
+    show("loss", loss)
+    expect_ok(loss.backward())
+    val g = net.fc1.module().parameter("weight")
+    if g != null {
+        val gg = g.grad()
+        if gg != null {
+            show("fc1.weight.grad", gg)
+        }
+    }
+    show("total norm", must(Ml.from_floats([must(Ml.clip_grad_norm(net.parameters(), 0.5, 2.0))], [1], MlDevice.cpu())))
+    val g2 = net.fc1.module().parameter("weight")
+    if g2 != null {
+        val gg = g2.grad()
+        if gg != null {
+            show("fc1.weight.grad clipped", gg)
+        }
+    }
+    expect_ok(net.zero_grad())
+    val g3 = net.fc1.module().parameter("weight")
+    if g3 != null {
+        println("grad after zero_grad null={bool_text(g3.grad() == null)}")
+    }
+
+    // Sequential, named as upstream names it.
+    var seq = MlSequential.new()
+    expect_ok(seq.push(must(MlLinear.new(4, 3))))
+    expect_ok(seq.push(must(MlTanh.new())))
+    expect_ok(seq.push(must(MlLinear.new_with(MlLinearOptions(3, 1, false)))))
+    show_named("seq", seq.named_parameters())
+    show("seq forward", must(seq.forward(sample_input())))
+
+    expect_ok(net.save_to(path))
+}
+
+func read_mode(path: String) {
+    Ml.manual_seed(1)
+    val net = Net.new()
+    expect_ok(net.load_from(path))
+    show_net(net)
+    val bad = net.load_from("{path}.missing")
+    if bad != null {
+        println("missing file: error")
+    }
+}
+
+func main(args: [String]) {
+    if args.len() != 2 {
+        println("usage: nn write|read PATH")
+        OS.exit(2)
+    }
+    if args[0] == "write" {
+        write_mode(args[1])
+    } else {
+        read_mode(args[1])
+    }
+}
