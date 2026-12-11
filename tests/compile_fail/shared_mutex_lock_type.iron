@@ -1,0 +1,11 @@
+// #1400: lock() through a shared Mutex gives a guard of the element.
+object Job {
+    val seq: Int
+}
+
+func main() {
+    val m = shared Mutex(Job(5))
+    val g = m.lock()
+    val n: Int = g.get()
+    println("{n}")
+}

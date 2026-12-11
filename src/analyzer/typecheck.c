@@ -843,6 +843,17 @@ static bool object_declares_method(TypeCtx *ctx, const char *type_name,
     return false;
 }
 
+/* The Channel, Mutex or RWLock a `shared` handle holds, or NULL. */
+static Iron_Type *shared_resource_inner(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_RC) return NULL;
+    Iron_Type *in = t->rc.inner;
+    if (!in || in->kind != IRON_TYPE_OBJECT || !in->object.decl || !in->object.decl->name)
+        return NULL;
+    const char *n = in->object.decl->name;
+    return strcmp(n, "Channel") == 0 || strcmp(n, "Mutex") == 0 || strcmp(n, "RWLock") == 0
+               ? in : NULL;
+}
+
 static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
                        const char *msg, const char *suggestion);
 static void check_array_mutable(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
@@ -8916,6 +8927,13 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 mc->resolved_type = result;
                 break;
             }
+
+            /* A channel or lock behind a `shared` handle (#1400): its
+             * methods are the channel's or the lock's, typed with its
+             * element, not the stubs' unsubstituted `T`. */
+            if (obj_type_mc && obj_type_mc->kind == IRON_TYPE_RC &&
+                shared_resource_inner(obj_type_mc) && mc->method)
+                obj_type_mc = obj_type_mc->rc.inner;
 
             if (obj_type_mc && obj_type_mc->kind == IRON_TYPE_OBJECT &&
                 obj_type_mc->object.decl &&

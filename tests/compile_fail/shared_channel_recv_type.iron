@@ -1,0 +1,11 @@
+// #1400: recv() through a shared Channel is typed with the element.
+object Job {
+    val seq: Int
+}
+
+func main() {
+    val jobs = shared Channel[Job](4)
+    jobs.send(Job(3))
+    val n: Int = jobs.recv()
+    println("{n}")
+}

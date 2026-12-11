@@ -3374,14 +3374,26 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
             return ccall->id;
         }
 
-        if (expr->method_call.object && expr->method_call.object->type &&
-            expr->method_call.object->type->kind == IRON_TYPE_OBJECT &&
-            expr->method_call.object->type->object.decl &&
-            expr->method_call.object->type->object.decl->name &&
+        /* A channel or lock behind a `shared` handle (#1400): the same
+         * function, given the value the handle points to. */
+        Iron_Type *res_recv_t = expr->method_call.object ? expr->method_call.object->type : NULL;
+        bool res_through_handle = false;
+        if (res_recv_t && res_recv_t->kind == IRON_TYPE_RC && res_recv_t->rc.inner &&
+            res_recv_t->rc.inner->kind == IRON_TYPE_OBJECT && res_recv_t->rc.inner->object.decl &&
+            res_recv_t->rc.inner->object.decl->name &&
+            (strcmp(res_recv_t->rc.inner->object.decl->name, "Channel") == 0 ||
+             strcmp(res_recv_t->rc.inner->object.decl->name, "Mutex") == 0 ||
+             strcmp(res_recv_t->rc.inner->object.decl->name, "RWLock") == 0)) {
+            res_recv_t = res_recv_t->rc.inner;
+            res_through_handle = true;
+        }
+        if (res_recv_t && res_recv_t->kind == IRON_TYPE_OBJECT &&
+            res_recv_t->object.decl &&
+            res_recv_t->object.decl->name &&
             expr->method_call.method) {
-            const char *rn = expr->method_call.object->type->object.decl->name;
+            const char *rn = res_recv_t->object.decl->name;
             const char *m  = expr->method_call.method;
-            Iron_Type *elem = expr->method_call.object->type->object.elem;
+            Iron_Type *elem = res_recv_t->object.elem;
             const char *fname = NULL;
             const Iron_Type *res_elem = NULL;   /* see emit_resolve_resource_calls */
             if ((strcmp(rn, "Map") == 0 || strcmp(rn, "Set") == 0) && elem) {
@@ -3453,7 +3465,7 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                      * null literal becomes an Iron_Optional_<T>. */
                     {
                         Iron_Type *slot_t = NULL;
-                        Iron_Type *e2 = expr->method_call.object->type->object.elem2;
+                        Iron_Type *e2 = res_recv_t->object.elem2;
                         if (is_hash && strcmp(rn, "Map") == 0)
                             slot_t = i == 0 ? elem : e2;
                         else if (is_hash)
@@ -3472,7 +3484,9 @@ static IronLIR_ValueId lower_expr(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) {
                 cref->func_ref.res_elem = res_elem;
                 IronLIR_Instr *ccall = iron_lir_call(ctx->current_func,
                     ctx->current_block, NULL, cref->id, cargs, cargc, type, span);
-                ccall->call.self_by_addr = true;  /* helpers take T* / Iron_*** */
+                /* helpers take T* / Iron_***; a `shared` handle is that
+                 * address already */
+                ccall->call.self_by_addr = !res_through_handle;
                 release_owned_temps(ctx, &htemps, span);
                 arrfree(cargs);
                 return ccall->id;

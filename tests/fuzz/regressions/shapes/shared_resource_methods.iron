@@ -1,0 +1,71 @@
+// #1400: recv(), lock(), read(), write() and the guards' get() through a
+// `shared Channel` / `shared Mutex` / `shared RWLock` are typed with the
+// element, as on the channel or lock itself, and through a `weak` handle
+// once it is made `shared` again.
+object Job {
+    val seq: Int
+}
+
+func worker(jobs: shared Channel[Job], done: shared Channel[Int]) {
+    var total = 0
+    for i in range(3) {
+        val j = jobs.recv()
+        total += j.seq
+    }
+    done.send(total)
+}
+
+func main() {
+    val jobs = shared Channel[Job](4)
+    jobs.send(Job(3))
+    val a = jobs.recv()
+    jobs.send(Job(4))
+    val b: Job = jobs.recv()
+    println("{a.seq} {b.seq}")
+
+    val m = shared Mutex(Job(5))
+    {
+        val g = m.lock()
+        val j = g.get()
+        println("{j.seq}")
+        g.set(Job(6))
+    }
+    {
+        val g = m.lock()
+        println("{g.get().seq}")
+    }
+
+    val l = shared RWLock(Job(7))
+    {
+        val w = l.write()
+        w.set(Job(8))
+    }
+    {
+        val r = l.read()
+        println("{r.get().seq}")
+    }
+
+    val wj = jobs.weak()
+    val sj = wj.shared()
+    if sj != null {
+        sj.send(Job(9))
+        println("{sj.recv().seq}")
+    }
+    val wm = m.weak()
+    val sm = wm.shared()
+    if sm != null {
+        val g = sm.lock()
+        println("{g.get().seq}")
+    }
+
+    val done = shared Channel[Int](1)
+    val t = spawn("worker") {
+        worker(jobs, done)
+        return 0
+    }
+    jobs.send(Job(1))
+    jobs.send(Job(2))
+    jobs.send(Job(3))
+    println("{done.recv()}")
+    await t
+}
