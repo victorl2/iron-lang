@@ -1,0 +1,30 @@
+// A helper that does more than forward its guard still stores through it.
+// `repair` returns early on one path, so its store only adds to what the
+// lock holds: the pointer to `inner` may still be there after the block.
+object P { val hp: Int }
+func pointer(p: *P) -> *P { return p }
+func store(g: MutexGuard[*P], p: *P) {
+    val old: *P = g.get()
+    println("replacing {old.hp}")
+    g.set(p)
+}
+func repair(g: MutexGuard[*P], p: *P, skip: Bool) {
+    if skip {
+        return
+    }
+    g.set(p)
+}
+//iron:borrow
+func main() {
+    val first = P(1)
+    val b = Mutex(pointer(first))
+    {
+        val inner = P(8)
+        val g = b.lock()
+        store(g, inner)
+        repair(g, first, true)
+    }
+    val guard = b.lock()
+    val back: *P = guard.get()
+    println("{back.hp}")
+}

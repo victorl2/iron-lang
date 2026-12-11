@@ -1,0 +1,34 @@
+// Near misses of compile_fail/borrow/guard_helper_store: a helper that ends
+// with its store replaces what the lock held, so a later call can repair
+// the lock before the block ends; a helper that only reads the guard
+// stores nothing; a conditional store of a long-lived pointer is harmless.
+object P { val hp: Int }
+func pointer(p: *P) -> *P { return p }
+func store(g: MutexGuard[*P], p: *P) {
+    println("storing {p.hp}")
+    g.set(p)
+}
+func peek(g: MutexGuard[*P], p: *P) -> Int {
+    val old: *P = g.get()
+    return old.hp + p.hp
+}
+func maybe(g: MutexGuard[*P], p: *P, really: Bool) {
+    if really {
+        g.set(p)
+    }
+}
+func main() {
+    val first = P(1)
+    val b = Mutex(pointer(first))
+    {
+        val inner = P(8)
+        val g = b.lock()
+        store(g, inner)
+        println("{peek(g, inner)}")
+        store(g, first)
+        maybe(g, first, true)
+    }
+    val guard = b.lock()
+    val back: *P = guard.get()
+    println("{back.hp}")
+}

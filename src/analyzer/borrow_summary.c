@@ -633,16 +633,33 @@ const char *iron_borrow_direct_store_field(const Iron_Node *decl) {
     return fa->field;
 }
 
-/* A function that just sets the value behind a borrowed write guard.
- * The lock belongs to its caller. Preserve the exact replacement, so a
- * subsequent call can also repair an expired pointer before it is read. */
+/* Does a statement leave the function or run code later: a `return`, a
+ * `defer`, a lambda or a task? */
+static bool leaves_or_defers(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind == IRON_NODE_RETURN || n->kind == IRON_NODE_DEFER ||
+        n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) {
+        *(bool *)v->ctx = true;
+        return false;
+    }
+    return !*(bool *)v->ctx;
+}
+
+/* A function that ends by setting the value behind a borrowed write guard.
+ * The lock belongs to its caller. Every way out of the body passes that
+ * last statement (nothing before it returns or defers code), so the lock
+ * holds exactly the value: preserve the replacement, so a subsequent call
+ * can also repair an expired pointer before it is read. */
 void iron_borrow_guard_setter(const Iron_Node *decl, Iron_BorrowSummary *s,
                               const Iron_BorrowSummaries *table) {
     if (decl->kind != IRON_NODE_FUNC_DECL || !s) return;
     const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
     const Iron_Block *body = (const Iron_Block *)fn->body;
-    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count != 1) return;
-    const Iron_Node *call = body->stmts[0];
+    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count < 1) return;
+    bool exits = false;
+    Iron_Visitor v = { .ctx = &exits, .visit_node = leaves_or_defers };
+    for (int i = 0; i + 1 < body->stmt_count && !exits; i++) iron_ast_walk(body->stmts[i], &v);
+    if (exits) return;
+    const Iron_Node *call = body->stmts[body->stmt_count - 1];
     const Iron_Node *callee = iron_borrow_callee_of(table, call);
     const Iron_BorrowSummary *effect = iron_borrow_summary_of(table, callee);
     if (!effect || effect->param_count != 2) return;
@@ -673,6 +690,9 @@ void iron_borrow_guard_setter(const Iron_Node *decl, Iron_BorrowSummary *s,
         if (fn->params[i] == value->decl_node) from = i;
     }
     if (from < 0 || to < 0 || to >= IRON_BORROW_SUMMARY_MAX_SLOTS || !s->params[from].pointer)
+        return;
+    /* An earlier statement may give a `var` parameter another value. */
+    if (((const Iron_Param *)fn->params[from])->is_var || ((const Iron_Param *)fn->params[to])->is_var)
         return;
     uint64_t dest = UINT64_C(1) << to;
     s->params[from].to_param |= dest;

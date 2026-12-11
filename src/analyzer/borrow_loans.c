@@ -4516,6 +4516,13 @@ static int *minus_ones(Iron_Arena *arena, int count) {
     return p;
 }
 
+/* A guard whose `set` replaces the value its lock holds. */
+static bool write_guard(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
+    return strcmp(t->object.decl->name, "MutexGuard") == 0 ||
+           strcmp(t->object.decl->name, "RWWriteGuard") == 0;
+}
+
 /* The rows and slots of the parameters of the function being summarized. */
 static void param_rows(Loans *c, Iron_Node **params, int param_count, int recv, bool implicit_self) {
     int next = c->n + 1;
@@ -4543,7 +4550,9 @@ static void param_rows(Loans *c, Iron_Node **params, int param_count, int recv, 
             c->kind[next] = KIND_PARAM;
             c->type[next] = t->kind == IRON_TYPE_PTR ? t->ptr.pointee : t->view.elem;
             next++;
-        } else if (i < recv) {
+        } else if (i < recv || write_guard(t)) {
+            /* A write guard is lent, not copied: what the body stores
+             * through it reaches the caller's lock. */
             c->slot_of_row[idx] = slot;
         }
     }

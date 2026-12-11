@@ -1,0 +1,24 @@
+// @expect-panic: dangling stack pointer
+// Manual 6.4: `store` logs, then puts the pointer to `inner` in the lock
+// through the guard it was lent. `inner` ends with its block, and the
+// pointer read back from `b` is dangling. A guard parameter is lent, so
+// what the body stores through it is in the helper's summary (`p>g`), and
+// B1 reports the read (E0376).
+object P { val hp: Int }
+func pointer(p: *P) -> *P { return p }
+func store(g: MutexGuard[*P], p: *P) {
+    println("storing {p.hp}")
+    g.set(p)
+}
+func main() {
+    val first = P(1)
+    val b = Mutex(pointer(first))
+    {
+        val inner = P(8)
+        val g = b.lock()
+        store(g, inner)
+    }
+    val guard = b.lock()
+    val back: *P = guard.get()
+    println("{back.hp}")
+}
