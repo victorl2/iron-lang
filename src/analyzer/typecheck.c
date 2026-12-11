@@ -10715,10 +10715,21 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                          "cannot share a value of optional type '%s': the result would be "
                          "'shared (%s)', a handle to the optional, not the optional "
                          "handle 'shared %s?'", it, it, bt);
-                snprintf(help, sizeof(help),
-                         "test the value and share what it holds, "
-                         "`if x != null { shared x }`; a 'shared %s?' is null or a "
-                         "handle to a value of type '%s'", bt, bt);
+                /* The rewrite, with the binding's own name where there is
+                 * one; any other expression is bound first, since the test
+                 * narrows a binding. */
+                const char *nm = re->inner && re->inner->kind == IRON_NODE_IDENT
+                    ? ((Iron_Ident *)re->inner)->name : NULL;
+                if (nm)
+                    snprintf(help, sizeof(help),
+                             "test the value and share what it holds, "
+                             "`if %s != null { shared %s }`; a 'shared %s?' is null or a "
+                             "handle to a value of type '%s'", nm, nm, bt, bt);
+                else
+                    snprintf(help, sizeof(help),
+                             "bind the value, test it and share what it holds, "
+                             "`val x = ...` then `if x != null { shared x }`; a 'shared %s?' "
+                             "is null or a handle to a value of type '%s'", bt, bt);
                 emit_error(ctx, IRON_ERR_SHARED_OF_OPTIONAL, re->span, msg, help);
                 result = re->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
                 break;

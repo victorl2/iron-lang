@@ -1,0 +1,39 @@
+-- `shared x` of an optional is E0302; the rewrite the diagnostic and the
+-- manual give, `if x != null { shared x }`, shares what the optional holds
+-- and leaves a `shared T?` null otherwise (#1306).
+object S {
+    val v: Int
+}
+
+func find(n: Int) -> S? {
+    if n > 0 {
+        return S(n)
+    }
+    return null
+}
+
+func share(x: S?) -> shared S? {
+    if x != null {
+        return shared x
+    }
+    return null
+}
+
+func main() {
+    val a = find(3)
+    var h: shared S? = null
+    if a != null {
+        h = shared a
+    }
+    if h != null {
+        println("some {h.v}")
+    }
+    val none = share(find(0))
+    val some = share(find(5))
+    println("{none == null} {some != null}")
+    val s: String? = "t" + "ext"
+    if s != null {
+        val hs = shared s
+        println("{hs.len()}")
+    }
+}
