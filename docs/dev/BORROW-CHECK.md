@@ -1326,6 +1326,35 @@ two writings get the same verdict on every seed.
 name's, so a correct program is rejected when the object in the lock can
 be written (manual 6.9.12).
 
+### A channel of new objects (#1408)
+
+Tasks of a loop that use one lock and each `send(shared Cell(i))` were
+rejected twice over: the re-reach check of `window_node` paired the
+guarded access with the "write" a send counts as, and the object the
+starter took with `recv` had no identity, so it conflicted with what the
+lock holds. Neither can be the same object: the sent value is made in the
+send and named by nothing.
+
+- `holder_scan_visit` records no access for a sent value that is not a
+  binding and is new at every depth (`fresh_in` with `deep`).
+- `recv_of_new`: `ch.recv()` is a new value for `fresh_in` when `ch` is a
+  `channel_decl` (a local `val` made here, behind a handle or not), every
+  mention of it in the function is the receiver of `send` or `recv`, and
+  every sent value is such a new one. The binding that takes it then goes
+  through the rules a `shared T(...)` local does (confined, private,
+  renewed on each turn).
+
+`verdict` states both: `sendn` is an access of nothing (the task has
+still handed a handle on, so its `await` ends no window), and `recvh` on
+a channel with only `sendn` sends and no callee yields an object only its
+thread holds. One program in seven of the generator gets such a channel
+(`results_channel`, drawn from a stream of its own so the others keep
+their trees). Seeds 1 to 6,000, both writings alike: before, accept 1,407
+and rejected without a race 1,457; now accept 1,503 and 1,361; accepted
+with a race 0 in both. The 96 changed verdicts are all race-free programs
+newly accepted. Seven `strict` remain, in hand-off programs where a task
+that sent a handle is awaited.
+
 ### Identity for what a local reaches (#1324)
 
 Three correct shapes of #1318 were rejected because an object reached

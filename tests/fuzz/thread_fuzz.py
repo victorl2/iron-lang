@@ -284,9 +284,51 @@ class Gen:
         return tm.Prog(getattr(self, shape)(), shape)
 
 
+def results_channel(prog, seed):
+    """One program in seven gets a channel of new objects (#1408): each task
+    started in the outer block or in one loop sends `shared Cell(0)` on it
+    as its last statement, and the first thread takes one and writes it.
+    Drawn from a stream of its own, so the other programs of a seed stay
+    what they were."""
+    r = random.Random(seed * 7919 + 1408)
+    if r.random() >= 1 / 7:
+        return False
+    out = 'results'
+    sends = [0]
+
+    def walk(stmts, depth):
+        res = []
+        for s in stmts:
+            if s[0] == 'spawn' and depth <= 1:
+                sends[0] += 1
+                s = ('spawn', s[1], list(s[2]) + [('sendn', out)])
+            elif s[0] == 'loop':
+                s = ('loop', walk(s[1], depth + 1))
+            elif s[0] == 'if0':
+                s = ('if0', walk(s[1], depth))
+            res.append(s)
+        return res
+
+    body = walk(prog.body, 0)
+    if not sends[0]:
+        return False
+    def spawns(s):
+        return s[0] == 'spawn' or (s[0] in ('loop', 'if0') and any(spawns(x) for x in s[1]))
+
+    # after a statement that starts a sender, so that the `recv` returns
+    last = max(i for i, s in enumerate(body) if spawns(s)) + 1
+    # (a task of the hand-off shape first waits for what comes later)
+    at = len(body) if prog.note == 'handoff' else r.choice([len(body), last])
+    body.insert(at, ('acc', 'recvh', out, r.choice('rww')))
+    prog.body = [('decl', 'hchan', out, None)] + body
+    return True
+
+
 def generate(seed, handles=False):
     g = Gen(seed)
     p = g.program()
+    if results_channel(p, seed):
+        g.tags.add('results_channel')
     p.tags = sorted(g.tags)
     p.handles = handles
     return p
@@ -369,6 +411,12 @@ CASES = {
         ('decl', 'new', C, None),
         ('loop', [('decl', 'mutexof', 'lock', C),
                   ('spawn', None, [('acc', 'guard', 'lock', 'w')])])),
+    # #1408: tasks of a loop under one lock, each sending a new object the
+    # first thread then writes. No race, and accepted.
+    '1408_workers_send_new': _case(
+        ('decl', 'mutex', 'lock', None), ('decl', 'hchan', 'results', None),
+        ('loop', [('spawn', None, [('acc', 'guard', 'lock', 'w'), ('sendn', 'results')])]),
+        ('loop', [('acc', 'recvh', 'results', 'w')])),
     '1296_guard_twin': _case(
         ('decl', 'new', C, None), ('decl', 'mutexof', 'lock', C),
         ('spawn', 't', [('acc', 'guard', 'lock', 'w')]),
@@ -630,7 +678,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False):
 
 # Stored cases the checker is documented to accept though they race.
 # Stored cases with no race: what the rule accepts must stay accepted.
-NO_RACE = {'1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
+NO_RACE = {'1408_workers_send_new', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
            '1324_lock_holds_holder', '1343_lock_twice'}
 GAPS = {}
 

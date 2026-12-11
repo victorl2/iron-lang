@@ -1,0 +1,83 @@
+-- A channel that only ever carries objects made in the send hands each
+-- receiver the only handle to a new object: what a task or the starter
+-- takes from it is no object any other thread reaches (#1408).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+-- The program of #1408: one lock for every task, and a new object from
+-- each.
+func workers() {
+    val total = Mutex(shared Cell(0))
+    val done = Channel[shared Cell](4)
+    for i in range(4) {
+        spawn("w") {
+            total.lock().get().bump()
+            done.send(shared Cell(i))
+        }
+    }
+    var sum = 0
+    for i in range(4) {
+        val c = done.recv()
+        c.bump()
+        sum += c.peek()
+    }
+    println("workers {sum} {total.lock().get().peek()}")
+}
+
+func workers_by_handle() {
+    val total = shared Mutex(shared Cell(0))
+    val done = shared Channel[shared Cell](4)
+    for i in range(4) {
+        spawn("w") {
+            total.lock().get().bump()
+            done.send(shared Cell(i))
+        }
+    }
+    var sum = 0
+    for i in range(4) {
+        val c = done.recv()
+        c.bump()
+        sum += c.peek()
+    }
+    println("workers {sum} {total.lock().get().peek()}")
+}
+
+-- Two tasks each take an object of their own, beside a third the starter
+-- keeps.
+func two_receivers() {
+    val jobs = shared Channel[shared Cell](4)
+    val mine = shared Cell(0)
+    val a = spawn("a") {
+        val c = jobs.recv()
+        c.bump()
+        return c.peek()
+    }
+    val b = spawn("b") {
+        val c = jobs.recv()
+        c.bump()
+        return c.peek()
+    }
+    jobs.send(shared Cell(1))
+    jobs.send(shared Cell(2))
+    mine.bump()
+    val x = await a
+    val y = await b
+    println("{x + y} {mine.peek()}")
+}
+
+//iron:borrow
+func main() {
+    workers()
+    workers_by_handle()
+    two_receivers()
+}
