@@ -61,8 +61,7 @@ char *ilsp_nav_stringify_id(yyjson_val *id) {
 
 /* ── Span -> Range via line index ────────────────────────────────── */
 
-void ilsp_nav_attach_range(yyjson_mut_doc *d, yyjson_mut_val *parent,
-                                const char *key, IronLsp_Range r) {
+yyjson_mut_val *ilsp_nav_json_range(yyjson_mut_doc *d, IronLsp_Range r) {
     yyjson_mut_val *range = yyjson_mut_obj(d);
     yyjson_mut_val *start = yyjson_mut_obj(d);
     yyjson_mut_val *end   = yyjson_mut_obj(d);
@@ -72,7 +71,12 @@ void ilsp_nav_attach_range(yyjson_mut_doc *d, yyjson_mut_val *parent,
     yyjson_mut_obj_add_uint(d, end,   "character", r.end.character);
     yyjson_mut_obj_add_val (d, range, "start", start);
     yyjson_mut_obj_add_val (d, range, "end",   end);
-    yyjson_mut_obj_add_val (d, parent, key, range);
+    return range;
+}
+
+void ilsp_nav_attach_range(yyjson_mut_doc *d, yyjson_mut_val *parent,
+                           const char *key, IronLsp_Range r) {
+    yyjson_mut_obj_add_val(d, parent, key, ilsp_nav_json_range(d, r));
 }
 
 /* Given a line number (1-based Iron) and a column (1-based byte offset

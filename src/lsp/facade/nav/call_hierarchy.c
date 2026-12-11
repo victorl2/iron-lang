@@ -22,6 +22,7 @@ typedef struct {
     IronLsp_IndexEntry *source;
     IronLsp_Document document;
     Iron_Node *selected;
+    const char *selected_name;
     Iron_Node *caller;
     bool incoming;
     struct { Iron_Node *key; yyjson_mut_val *value; } *groups;
@@ -67,6 +68,10 @@ static Iron_Node *resolved_callee(CallQuery *q, Iron_Node *node) {
 static bool visit_call(Iron_Visitor *v, Iron_Node *node) {
     if (node->kind != IRON_NODE_CALL && node->kind != IRON_NODE_METHOD_CALL) return true;
     CallQuery *q = v->ctx;
+    if (q->incoming && node->kind == IRON_NODE_METHOD_CALL) {
+        const char *name = ((Iron_MethodCallExpr *)node)->method;
+        if (!name || strcmp(name, q->selected_name) != 0) return true;
+    }
     Iron_Node *callee = resolved_callee(q, node);
     if (!callable_name(callee) || (q->incoming && !same_decl(q->selected, callee))) return true;
     Iron_Span site;
@@ -93,10 +98,8 @@ static bool visit_call(Iron_Visitor *v, Iron_Node *node) {
         yyjson_mut_arr_append(q->result, edge);
         hmput(q->groups, other, ranges);
     }
-    yyjson_mut_val *wrapper = yyjson_mut_obj(q->reply);
-    ilsp_nav_attach_range(q->reply, wrapper, "range", ilsp_nav_entry_span_to_range(
-        q->source, site, q->server->position_encoding));
-    yyjson_mut_arr_append(ranges, yyjson_mut_obj_remove_str(wrapper, "range"));
+    IronLsp_Range range = ilsp_nav_entry_span_to_range(q->source, site, q->server->position_encoding);
+    yyjson_mut_arr_append(ranges, ilsp_nav_json_range(q->reply, range));
     return true;
 }
 
@@ -149,6 +152,7 @@ yyjson_mut_val *ilsp_call_hierarchy(IronLsp_Server *server, const char *method, 
     if (!ilsp_workspace_index_analyze_lazy(wi, entry, cancel)) return q.result;
     q.selected = item_declaration(entry, item);
     if (!q.selected) return q.result;
+    q.selected_name = callable_name(q.selected);
     Iron_Visitor visitor = { .ctx = &q, .visit_node = visit_call };
     q.incoming = strcmp(method, "callHierarchy/incomingCalls") == 0;
     if (q.incoming) {
@@ -158,7 +162,7 @@ yyjson_mut_val *ilsp_call_hierarchy(IronLsp_Server *server, const char *method, 
             IronLsp_IndexEntry *e = ilsp_workspace_index_lookup(wi, paths[i]);
             free(paths[i]);
             if (!e || (cancel && atomic_load(cancel)) ||
-                !strstr(e->source_bytes, callable_name(q.selected))) continue;
+                !strstr(e->source_bytes, q.selected_name)) continue;
             Iron_Program *p = ilsp_workspace_index_analyze_lazy(wi, e, cancel);
             if (!p) continue;
             set_source(&q, e);

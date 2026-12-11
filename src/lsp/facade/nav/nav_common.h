@@ -76,6 +76,7 @@ IronLsp_Range ilsp_nav_entry_span_to_range(
     Iron_Span                       span,
     IronLsp_PositionEncoding        enc);
 
+yyjson_mut_val *ilsp_nav_json_range(yyjson_mut_doc *doc, IronLsp_Range range);
 void ilsp_nav_attach_range(yyjson_mut_doc *doc, yyjson_mut_val *parent,
                            const char *key, IronLsp_Range range);
 size_t ilsp_nav_member_offset(const IronLsp_Document *doc, const Iron_Node *object,
