@@ -1,0 +1,69 @@
+-- A list literal inside a tuple literal or an enum payload passed to a
+-- method takes its type from the parameter, as one passed alone does. The
+-- tuple or payload was checked on its own before the method was known, so
+-- an empty list in it had nothing to infer its element type from (E0229,
+-- #1300), and a non-empty one kept the type of its elements.
+enum Mb[T] {
+    So(T),
+    No,
+}
+
+interface Sink {
+    readonly func take(v: Mb[[Bool]]) -> Int
+}
+
+object Holder impl Sink {
+    var xs: [Mb[[Bool]]]
+    init() {
+        self.xs = []
+    }
+    func add(v: Mb[[Bool]]) {
+        self.xs.push(v)
+    }
+    readonly func pair(v: ([String], Int)) -> Int {
+        return 2
+    }
+    readonly func take(v: Mb[[Bool]]) -> Int {
+        match v {
+            Mb.So(bs) -> { return bs.len() }
+            Mb.No -> { return -1 }
+        }
+    }
+}
+
+func count(m: Mb[[Bool]]) -> Int {
+    match m {
+        Mb.So(bs) -> { return bs.len() }
+        Mb.No -> { return -1 }
+    }
+}
+
+func main() {
+    var m1 = Map[String, Mb[[Bool]]]()
+    m1.put("k0", Mb.So([]))
+    m1.put("k1", Mb.So([true, false]))
+    val dflt = m1.get_or("absent", Mb.So([]))
+    val a = count(m1.get("k0"))
+    val b = count(m1.get("k1"))
+    println("put {m1.len()} {a} {b} {count(dflt)}")
+
+    var m2 = Map[String, ([Int?], Int)]()
+    m2.put("t", ([], 1))
+    m2.put("u", ([1, null], 2))
+    var m3 = Map[String, Mb[([String], Int)]]()
+    m3.put("p", Mb.So(([], 3)))
+    var m4 = Map[Int, Mb[Mb[[Bool]]]]()
+    m4.put(4, Mb.So(Mb.So([])))
+    var m5 = Map[String, Mb[[Int?]]]()
+    m5.put("n", Mb.So([1, null]))
+    println("nested {m2.len()} {m3.len()} {m4.len()} {m5.len()}")
+
+    var h = Holder()
+    h.add(Mb.So([]))
+    h.add(Mb.So([true]))
+    val s: Sink = Holder()
+    val p1 = h.pair(([], 5))
+    val p2 = h.pair((["a"], 1))
+    val t = s.take(Mb.So([]))
+    println("methods {h.xs.len()} {p1} {p2} {t}")
+}
