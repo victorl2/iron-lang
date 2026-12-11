@@ -1,0 +1,57 @@
+// #1266: a list literal passed to a method kept the type of its first
+// check, made before the shared [String] instance existed; a call inside
+// it was never resolved (Iron_unknown_take).
+object D1 {
+    var f0: Map[String, shared [String]]
+    init(a0: Map[String, shared [String]]) {
+        self.f0 = a0.copy()
+    }
+    readonly func total() -> Int {
+        var n = 0
+        for k in self.f0.keys() {
+            n += self.f0.get(k).len()
+        }
+        return n
+    }
+}
+
+interface I1 {
+    readonly func cnt(xs: [D1]) -> Int
+}
+
+object A impl I1 {
+    val v: Int
+    readonly func cnt(xs: [D1]) -> Int {
+        var n = self.v
+        for d in xs {
+            n += d.total()
+        }
+        return n
+    }
+}
+
+object B {
+    readonly func cnt(xs: [D1]) -> Int {
+        return len(xs)
+    }
+    readonly func sum(xs: shared [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            n += x
+        }
+        return n
+    }
+}
+
+func main() {
+    val s: I1 = A(1)
+    var m4 = Map[String, shared [String]]()
+    m4.put("k5", shared ["a", "b"])
+    println("{s.cnt([D1(m4.take())])}")
+    println("{s.cnt([D1(Map[String, shared [String]]()), D1(m4.copy())])}")
+    val b = B()
+    var m5 = Map[String, shared [String]]()
+    m5.put("x", shared [])
+    println("{b.cnt([D1(m5.take())])}")
+    println("{b.sum(shared [1, 2, 3])}")
+}
