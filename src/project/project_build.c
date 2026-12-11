@@ -905,6 +905,17 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
     return vendor_borrow_rules(vendor_dir, strlen(proj_dir) + 1, contracts, args, colors);
 }
 
+static bool option_takes_value(const char *arg) {
+    return strcmp(arg, "-o") == 0 || strcmp(arg, "--output") == 0 ||
+           strcmp(arg, "--target") == 0 || strcmp(arg, "--target-cpu") == 0 ||
+           strcmp(arg, "--simd") == 0 || strcmp(arg, "--borrow-base") == 0 ||
+           strcmp(arg, "--ml-backend") == 0;
+}
+
+static bool is_link_flag(const char *arg) {
+    return arg[0] == '-' && (arg[1] == 'L' || arg[1] == 'l') && arg[2] != '\0';
+}
+
 /* Reject any flag in argv[2..] (up to a `--` separator) that is not in
  * allowed[] (NULL-terminated), and more than max_positional arguments
  * that are not flags. Both used to be ignored silently. */
@@ -926,11 +937,7 @@ static int reject_unknown_args(const char *cmd, int argc, char **argv,
             }
             continue;
         }
-        bool takes_value = strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0 ||
-                           strcmp(argv[i], "--target") == 0 || strcmp(argv[i], "--target-cpu") == 0 ||
-                           strcmp(argv[i], "--simd") == 0 || strcmp(argv[i], "--borrow-base") == 0 ||
-                           strcmp(argv[i], "--ml-backend") == 0;
-        bool ok = false;
+        bool ok = is_link_flag(argv[i]) && (strcmp(cmd, "build") == 0 || strcmp(cmd, "run") == 0);
         for (int k = 0; allowed[k]; k++) {
             size_t al = strlen(allowed[k]);
             /* "--flag=" entries accept any value. */
@@ -941,7 +948,7 @@ static int reject_unknown_args(const char *cmd, int argc, char **argv,
             fprintf(stderr, "error: unknown flag '%s' for 'iron %s'\n", argv[i], cmd);
             return 1;
         }
-        if (takes_value) {
+        if (option_takes_value(argv[i])) {
             if (i + 1 >= argc || strcmp(argv[i + 1], "--") == 0) {
                 fprintf(stderr, "error: %s requires a value\n", argv[i]);
                 return 1;
@@ -1827,6 +1834,11 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         return 1;
     }
     for (int i = 0; i < passthrough_count; i++) path_list_add(&args, passthrough[i]);
+    /* Keep link arguments in user order and let ironc enforce its limit. */
+    for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
+        if (option_takes_value(argv[i])) i++;
+        else if (is_link_flag(argv[i])) path_list_add(&args, argv[i]);
+    }
     if (target) {
         char tflag[160];
         snprintf(tflag, sizeof(tflag), "--target=%s", target);

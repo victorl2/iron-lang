@@ -6,6 +6,7 @@ set -uo pipefail
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 IRONC="$(dirname "${IRON}")/ironc"
 export PATH="$(dirname "${IRON}"):${PATH}"
+FIXTURES="$(cd "$(dirname "$0")" && pwd)"
 WORK="$(mktemp -d -t iron-cli-strict-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
@@ -68,6 +69,12 @@ check_package() {
     out="$("${IRON}" run --target-cpu=native --simd=baseline --report-bounds-checks -- program-argument.iron 2>&1)" || { echo "${out}"; fail "run --report-bounds-checks"; }
     grep -q "bounds check" <<< "${out}" || { echo "${out}"; fail "run did not forward --report-bounds-checks"; }
     grep -qx 'ok' <<< "${out}" || { echo "${out}"; fail "joined package vector flags"; }
+    (
+        cp -R "$FIXTURES/package_adapter" "$WORK/link pkg" && cd "$WORK/link pkg" &&
+        cc -c answer.c -o answer.o && ar rcs libanswer.a answer.o &&
+        "${IRON}" build "-L$PWD" -lanswer && ./target/adapterclient &&
+        "${IRON}" run "-L$PWD" -lanswer -- -lprogram
+    ) || fail "link C adapter into package"
     out="$("${IRON}" test -- -dash 2>&1)"; grep -q "1 passed, 0 failed, 1 filtered out" <<< "${out}" || { echo "${out}"; fail "iron test -- filter"; }
 }
 

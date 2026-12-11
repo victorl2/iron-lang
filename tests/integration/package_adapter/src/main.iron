@@ -1,0 +1,6 @@
+extern func adapterAnswer() -> Int
+
+//iron:noborrow: adapterAnswer returns a scalar.
+func answer() -> Int { return adapterAnswer() }
+
+func main() { assert(answer() == 42) }

@@ -58,6 +58,14 @@ def exercise(args, work):
              f"-L{libs}", "-lkernel32", str(HERE / f"{program}.iron"), "-o", f"{program}.exe"])
 
     runner = [] if WINDOWS else ["wine"]
+    package = work / "link pkg"
+    shutil.copytree(ROOT / "tests/integration/package_adapter", package)
+    run([clang, *flags, "-c", str(package / "answer.c"), "-o", "answer.obj"])
+    run([ar, "rcs", "answer.lib", "answer.obj"])
+    iron = Path(ironc).with_name("iron.exe" if WINDOWS else "iron")
+    subprocess.run([str(iron), "build", "--target=windows-x86_64", f"-L{work}", "-lanswer",
+                    "-o", str(work / "pkg.exe")], cwd=package, check=True)
+    run([*runner, str(work / "pkg.exe")], timeout=30)
     run([*runner, str(work / "layout.exe")], timeout=30)
     exe = [*runner, str(work / "consumer.exe")]
     for adoption in ("adopt", "unadopted"):
