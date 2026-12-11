@@ -1,0 +1,37 @@
+interface Read {
+    readonly func read() -> Int
+}
+object Count impl Read {
+    val n: Int
+    copy { println("copy {self.n}") }
+    drop { println("drop {self.n}") }
+    readonly func read() -> Int { return self.n }
+}
+object Holder {
+    val value: Read
+}
+
+func run(f: func() -> Int) -> Int { return f() }
+
+object Pair { val value: (Read, Int) }
+
+func main() {
+    val o: Read? = Count(2)
+    if o != null {
+        println("{run(func() -> Int { return o.read() })}")
+        val task = spawn("read") { return o.read() }
+        println("{await task}")
+    }
+    val h: Holder? = Holder(Count(3))
+    if h != null {
+        println("{run(func() -> Int { return h.value.read() })}")
+    }
+    val t: Pair? = Pair((Count(4), 5))
+    if t != null {
+        val total = run(func() -> Int {
+            val (r, n) = t.value.copy()
+            return r.read() + n
+        })
+        println("{total}")
+    }
+}

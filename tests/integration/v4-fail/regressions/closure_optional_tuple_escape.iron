@@ -1,0 +1,17 @@
+interface Read { readonly func read() -> Int }
+object Count impl Read {
+    val n: Int
+    readonly func read() -> Int { return self.n }
+}
+object Pair { val value: (Read, Int) }
+
+func main() {
+    val optional: Pair? = Pair((Count(4), 5))
+    if optional != null {
+        val f = func() -> Int {
+            val (r, n) = optional.value.copy()
+            return r.read() + n
+        }
+        println("{f()}")
+    }
+}
