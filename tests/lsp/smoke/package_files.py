@@ -285,6 +285,20 @@ def main():
                 check(len(links) == 1 and links[0]["targetUri"] == c.uri("src/model.iron") and
                       links[0]["targetSelectionRange"] == expected, "object type definition from " + name)
 
+            lenses = c.request("textDocument/codeLens", {"textDocument": {"uri": c.uri("src/main.iron")}})
+            check({l["command"]["command"] for l in lenses} == {"iron.runFile", "iron.debugFile"}
+                  and all(l["command"]["arguments"] == [c.uri("src/main.iron")] for l in lenses),
+                  "main run and debug code lenses")
+
+            named = 'tests/named.iron'
+            (Path(root) / named).write_text('test "two words" {\n    assert(true)\n}\n')
+            c.open(named)
+            lenses = c.request("textDocument/codeLens", {"textDocument": {"uri": c.uri(named)}})
+            check(sorted(lens["command"]["command"] for lens in lenses) == ["iron.debugTest", "iron.runTest"]
+                  and all(lens["range"]["start"]["line"] == 0 and
+                          lens["command"]["arguments"] == [c.uri(named), "two words"] for lens in lenses),
+                  "test lenses carry the file and original name")
+
             # Call hierarchy identifies the declaring file and each call site.
             c.open("src/catalog.iron")
             target, = c.request("textDocument/prepareCallHierarchy", c.at("src/catalog.iron", "label"))

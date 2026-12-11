@@ -24,7 +24,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   status.tooltip = 'Show Iron Language Server output';
   status.show();
   context.subscriptions.push(status, output);
-  registerDebugger(context, output);
+  registerDebugger(context, output, () => Boolean(client?.isRunning() && client.initializeResult?.capabilities.codeLensProvider));
   registerTasks(context);
 
   const { version, ironLspCompatibleIronlsRange: range } = context.extension.packageJSON;

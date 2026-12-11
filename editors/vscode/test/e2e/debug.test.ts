@@ -105,6 +105,7 @@ suite('iron-lsp e2e: iron debug type', () => {
     assert.strictEqual(tests.length, 2, `lenses: ${lenses.map((l) => l.command?.title)}`);
     for (const l of tests) {
       assert.strictEqual(l.range.start.line, 23);           // test "sums the first ten" {
+      assert.strictEqual(l.command?.arguments?.[0], uri.toString());
       assert.deepStrictEqual(l.command?.arguments?.[1], 'sums the first ten');
     }
     const commands = await vscode.commands.getCommands(true);

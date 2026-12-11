@@ -44,7 +44,7 @@ Use `val` for single-assignment bindings and `var` for mutable bindings. Functio
 
 ## Run, debug and check
 
-- Click **Run** or **Debug** above `main`, or use the buttons in the editor title. Each named test block has **Run Test** and **Debug Test** actions.
+- Click **Run** or **Debug** above `main`, or use the buttons in the editor title. Each named test block has **Run Test** and **Debug Test** actions. Other LSP clients can implement the same commands. `iron.runFile` and `iron.debugFile` receive the document URI string. `iron.runTest` and `iron.debugTest` also receive the decoded test name as their second argument.
 - Press **F5** to debug the current file. A launch configuration of type `iron` can specify a file, package directory or existing binary in `program`. Add `args`, `cwd` or `env` as needed. To debug one test, set `program` to its source file and `test` to the block name.
 - Use **Tasks: Run Task** and choose **iron: build**, **iron: check** or **iron: test**. Build and test run in the workspace folder. Check uses the active file. Compiler errors and warnings appear in Problems. A task in `.vscode/tasks.json` can specify a source file explicitly.
 - Run **Iron: Explain Borrow at Cursor** or **Iron: Explain Function Borrow Summary** from the Command Palette to open the server’s explanation.
