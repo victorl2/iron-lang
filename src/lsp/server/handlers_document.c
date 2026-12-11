@@ -437,21 +437,16 @@ void ilsp_handle_didChangeWatchedFiles(IronLsp_Server *s,
 
         switch (kind) {
             case ILSP_WATCHED_SOURCE: {
-                /* Phase 3 Plan 02: invalidate the matching workspace-index
-                 * entry so the next nav request reparses the fresh bytes. */
-                if (s->workspace_index) {
-                    char *canon = ilsp_workspace_path_from_uri(uri);
-                    const char *evict_key = canon ? canon : uri;
-                    ilsp_workspace_index_invalidate_path(
-                        s->workspace_index, evict_key);
-                    /* Plan 06 (NAV-12, D-12): drop the workspace/diagnostic
-                     * cache slot so the next pull re-analyzes. */
-                    if (s->ws_diag_cache) {
-                        ilsp_ws_diag_cache_evict_path(
-                            s->ws_diag_cache, evict_key);
-                    }
-                    if (canon) free(canon);
+                char *path = ilsp_workspace_path_from_uri(uri);
+                if (path && s->workspace_index && !open_doc) {
+                    int change_type = yyjson_get_int(yyjson_obj_get(ev, "type"));
+                    if (change_type == 3)
+                        ilsp_workspace_index_invalidate_path(s->workspace_index, path);
+                    else
+                        ilsp_workspace_index_refresh_path(s->workspace_index, path);
+                    ilsp_ws_diag_cache_evict_path(s->ws_diag_cache, path);
                 }
+                free(path);
                 reanalyze_open_documents(s, uri);
                 if (open_doc) {
                     fprintf(stderr,

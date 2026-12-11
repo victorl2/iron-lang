@@ -102,6 +102,12 @@ suite('Iron editor providers', () => {
     const file = vscode.Uri.file(path.join(dir, 'closed.iron'));
     const errors = async () => vscode.languages.getDiagnostics(file).filter(d => d.severity === vscode.DiagnosticSeverity.Error);
     await until('unopened file error', errors, ds => ds.length > 0);
+    await fs.writeFile(file.fsPath, 'func check_closed() {}\n');
+    await until('fixed unopened file clears Problems', errors, ds => ds.length === 0);
+    await fs.writeFile(file.fsPath, 'func check_closed() { println(new_missing) }\n');
+    await until('external edit updates Problems', errors, ds => ds.some(d => d.message.includes('new_missing')));
+    await fs.unlink(file.fsPath);
+    await until('deleted unopened file clears Problems', errors, ds => ds.length === 0);
     const lookup = () => command<vscode.SymbolInformation[]>('vscode.executeWorkspaceSymbolProvider', 'obsolete_name');
     assert.ok((await lookup()).some(s => s.name === 'obsolete_name'));
     await fs.unlink(path.join(dir, 'obsolete.iron'));

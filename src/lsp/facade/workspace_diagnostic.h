@@ -77,17 +77,19 @@ typedef struct IronLsp_WsDiagFileReport {
     struct yyjson_mut_val  *items_json;
 } IronLsp_WsDiagFileReport;
 
+/* Previous reports, keyed by canonical file URI. The client owns the strings. */
+typedef struct IronLsp_PreviousReport {
+    char *key;
+    const char *value;
+} IronLsp_PreviousReport;
+
 /* Facade entry: walk workspace_index entries under a 2 s budget, produce
  * an array of per-file reports. Cancel flag polled between files.
- *
- * previous_result_id is optional and currently ignored (clients pass it
- * back so we could implement partial-progress refresh, but the v1
- * implementation uses per-file caching which already handles this).
  *
  * Returned array + items_json are arena-owned; caller MUST serialize the
  * response before freeing the arena. */
 void ilsp_facade_workspace_diagnostic(struct IronLsp_Server    *server,
-                                        const char               *previous_result_id,
+                                        IronLsp_PreviousReport   *previous,
                                         _Atomic bool             *cancel,
                                         struct yyjson_mut_doc    *json_doc,
                                         Iron_Arena               *arena,
