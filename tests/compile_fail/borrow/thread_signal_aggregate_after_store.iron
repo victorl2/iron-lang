@@ -1,0 +1,42 @@
+-- B7 (#1296): after the flag store the task calls a method on an object
+-- that holds the handle; the starter reads the cell once it sees the flag.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func bump() {
+        self.c.v += 1
+    }
+}
+//iron:borrow
+func main() {
+    val flag = AtomicBool.new(false)
+    val cell = shared Cell(0)
+    var h = Holder(cell)
+    val t = spawn("w") {
+        cell.v = 1
+        flag.set(true)
+        h.bump()
+        return 0
+    }
+    while true {
+        if flag.get() {
+            break
+        }
+    }
+    println("{cell.v}")
+    await t
+}

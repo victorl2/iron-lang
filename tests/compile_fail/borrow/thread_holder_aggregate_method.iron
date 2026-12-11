@@ -1,0 +1,33 @@
+-- B7 (#1296): the task calls a method on a captured object that holds the
+-- handle; nothing names the cell in the task.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func bump() {
+        self.c.v += 1
+    }
+}
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    var h = Holder(cell)
+    val t = spawn("w") {
+        h.bump()
+        return 0
+    }
+    cell.v = 2
+    await t
+}

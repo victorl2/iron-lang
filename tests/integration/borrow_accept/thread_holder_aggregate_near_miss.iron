@@ -1,0 +1,36 @@
+-- B7 (#1296): near miss of thread_holder_aggregate_method. The task calls
+-- a method on a captured object that holds a handle; the starter writes
+-- only a new object of the same type that it keeps to itself, and reads
+-- the shared one after the `await`.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func bump() {
+        self.c.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    var h = Holder(cell)
+    val t = spawn("w") {
+        h.bump()
+        return 0
+    }
+    val other = shared Cell(5)
+    other.v = 6
+    await t
+    cell.v += 1
+    println("{cell.v} {other.v}")
+}

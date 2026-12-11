@@ -1,0 +1,36 @@
+-- B7 (#1296): a handle taken out of the lock and kept in an object is used
+-- without the lock.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+//iron:borrow
+func main() {
+    val m = Mutex(shared Cell(0))
+    var keep = Holder(shared Cell(9))
+    if true {
+        val g = m.lock()
+        keep = Holder(g.get())
+    }
+    val t = spawn("w") {
+        val g = m.lock()
+        val x: shared Cell = g.get()
+        x.v = 1
+        return 0
+    }
+    keep.c.v = 2
+    await t
+}

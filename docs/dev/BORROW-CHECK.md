@@ -183,8 +183,9 @@ path of unknown identity is let through against a starter local for which
 `binding_renews` holds (a new object, kept to itself). Not recorded at
 all: a capture for which `binding_renews` holds, a `val` of the task
 whose new object it keeps or only sends on a channel
-(`task_local_private`; check_send covers a use after the send), and an
-object taken from a lock guard (`guard_get`). A `var` counts as known
+(`task_local_private`; check_send covers a use after the send). An
+object taken from a lock guard was excluded too, which #1296 replaced
+(below). A `var` counts as known
 only when every value it is given is. The matching is by
 the object's declaration, not by place, so it rejects correct programs
 where the starter's object of the same type comes from a parameter, an
@@ -235,12 +236,82 @@ completion signal: `publication` now also takes a top-level `send` of
 the task on a channel (`channel_decl`: a local `val` made by
 `Channel[T](n)`), with the same conditions as the flag (`FlagUses` with
 `recv` as the only other use, one task per channel, `h.f` only before
-the send, no handle in or after it); `window_node` closes the window
+the send, nothing in or after it that may reach the object, #1296);
+`window_node` closes the window
 after a `recv` on it. With one send in the whole function, the `recv`
 that returns took that value, and the send happens before it (manual
 7.5.2). Fixtures: `thread_publish_break_before_store.iron`,
 `thread_signal_*.iron`, and
 `borrow_accept/thread_signal_break_and_channel.iron`.
+
+### Aliasing through aggregates, calls and locks (#1296)
+
+Four racing programs passed B7 after #1268, #1263 and #1264, each through
+an alias the rules did not look at:
+
+- `publication` asked the task to name no captured `shared` or `weak`
+  handle after its signal, but looked only at captures whose own type is
+  a handle. A capture of an object holding the handle (`h.bump()` after
+  `flag.set(true)` or `done.send(0)`) reached the object after the edge.
+  `task_uses_visit` now rejects, from the signal on and anywhere in a
+  closure, a nested task, a `defer` or a parallel `for` before it, every
+  name of a binding whose type may reach a writable `shared` object
+  (`may_reach_object`: `iron_thread_unsafe_type` with proof required,
+  which also counts closures, interface values and generic values, plus
+  `reach_types` for a lock that holds a handle). Bindings declared from
+  the signal on are exempt; their values come from names the walk checks.
+  A call to a named function stays allowed: a function reaches an object
+  only through its arguments and globals, and globals are E0380's.
+- `holder_scan_visit` recorded only `x.f`. A method called on a handle
+  reached through a field (`b.c.bump()`), and a handle passed to a
+  function, wrote the object unseen; the starter side already counted the
+  receiver. Both sides now enumerate `call_accesses`: the object a
+  `shared` receiver or argument shares (a write, with the path it was
+  reached by), and every object a receiver or argument reaches through
+  the handles it holds (`reach_types`: fields, elements, tuple parts,
+  payloads and the objects behind handles, at any depth), which have no
+  identity. This also closes a capture of an object that holds a handle,
+  used by a method or a call with no signal at all (`h.bump()` in the task,
+  `cell.v = 2` outside): `shared_use` follows only the binding `h`, and
+  nothing recorded the `Cell`. Methods of lists, maps and sets, of sync
+  types, intrinsics and built-in functions are left out: they move
+  handles and write none of the objects. `object_of_type` no longer
+  counts a handle to a frozen object or to a sync type. What a lock holds
+  is not counted as reached by a call given the lock (or a value holding
+  one): the callee is trusted to use it under the lock's guards, so that
+  passing a mutex to a worker function (`litmus_mutex.iron`) stays
+  accepted. A callee that uses a handle taken out of a temporary guard
+  after the guard is gone is the gap this leaves (manual 6.9.12, #1299).
+- `guard.get()` was excluded from the holder check on the task side and
+  counted as a known object on the starter side, which holds only when no
+  handle to the object exists outside the lock. `Mutex(cell)` with `cell`
+  used again, a handle taken out of a temporary guard (`val x =
+  m.lock().get()`, released at the end of the declaration) or kept past
+  the guard, and a write through a read guard all raced unseen.
+  `guard_lock` now gives an access the lock it is made under: the guard
+  is `l.lock().get()` used in one expression, or a local `val` guard used
+  only by `get()` and `set()` with the handle confined (`use_confined`) in
+  a local `val`; `lock_place` requires `l` to be a `val`, a parameter or a
+  chain of `val` fields of one. Such an access is of unknown identity
+  ("a lock guard"), and `holder_match` lets two accesses under the same
+  lock pass. Proving that no outside handle exists (the object made in
+  the `Mutex(...)` argument, never handed out) would also need every
+  `get()` of that lock confined and the lock never passed on; that is
+  not done, so a guarded access conflicts with a non-guarded access of
+  the same type unless the other side's local renews.
+
+Measured before merging on every `.iron` file under tests/, examples/,
+apps/ and the standard library (3,148 files): none changes result; before
+lock contents were left out of `call_accesses`, `litmus_mutex.iron` was
+the one program rejected. Fixtures:
+`thread_signal_*_after_*.iron`, `thread_signal_copy_before_send.iron`,
+`thread_holder_field_method.iron`, `thread_holder_field_argument.iron`,
+`thread_holder_aggregate_method.iron`, `thread_holder_starter_*.iron`,
+`thread_holder_capture_method.iron`, `thread_holder_guard_*.iron`,
+`thread_holder_read_guard_write.iron`, and
+`borrow_accept/thread_holder_locks_and_calls.iron`,
+`borrow_accept/thread_holder_aggregate_near_miss.iron` and
+`borrow_accept/thread_signal_after_safe.iron` for the near misses.
 
 ### Regressions found by the randomized differential test
 

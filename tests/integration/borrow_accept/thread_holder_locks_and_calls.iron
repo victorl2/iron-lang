@@ -1,0 +1,103 @@
+-- B7 (#1296): near misses of the lock and call rules. Accesses under
+-- guards of one lock are ordered by it (a named guard, a temporary guard
+-- used in one expression, a lock given as a parameter, an RWLock read and
+-- write guard); a method called on, or a function given, an object only
+-- the task or only the starter holds, or an object that holds no handle,
+-- writes nothing the other side reaches.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+object Plain {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func inc() {
+        self.n += 1
+    }
+}
+
+func touch(c: shared Cell) {
+    c.v += 1
+}
+
+//iron:borrow
+func through_param(m: Mutex[shared Cell]) {
+    val t = spawn("param") {
+        val g = m.lock()
+        val x: shared Cell = g.get()
+        x.v += 1
+        return 0
+    }
+    val g2 = m.lock()
+    g2.get().v += 1
+    await t
+}
+
+//iron:borrow
+func main() {
+    val m = Mutex(shared Cell(0))
+    val t = spawn("locked") {
+        val g = m.lock()
+        val x: shared Cell = g.get()
+        x.v += 1
+        x.bump()
+        m.lock().get().v += 1
+        return 0
+    }
+    if true {
+        val g2 = m.lock()
+        val y: shared Cell = g2.get()
+        y.v += 1
+        y.bump()
+    }
+    await t
+    through_param(m)
+    println("{m.lock().get().v}")
+
+    val l = RWLock(shared Cell(5))
+    val r = spawn("reader") {
+        val g = l.read()
+        val x: shared Cell = g.get()
+        return x.v
+    }
+    if true {
+        val w = l.write()
+        val y: shared Cell = w.get()
+        y.v = 6
+    }
+    val seen = await r
+    println("{seen == 5 or seen == 6}")
+
+    val cell = shared Cell(0)
+    val b = shared Holder(cell)
+    var p = Plain(0)
+    val u = spawn("own") {
+        val mine = shared Cell(1)
+        mine.bump()
+        touch(mine)
+        p.inc()
+        b.c.v = 7
+        return mine.v
+    }
+    val other = shared Cell(1)
+    other.bump()
+    touch(other)
+    val got = await u
+    println("{got} {other.v} {cell.v}")
+}

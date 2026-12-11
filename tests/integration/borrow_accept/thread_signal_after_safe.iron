@@ -1,0 +1,55 @@
+-- B7 (#1296): after its completion signal a task may still use what cannot
+-- reach the object it handed back: numbers and strings it captured, a
+-- `var` object that holds no handle, and a new object it makes after the
+-- signal.
+import atomic
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Plain {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func inc() {
+        self.n += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val done = Channel[Int](1)
+    val cell = shared Cell(0)
+    val n = 5
+    val name = "late"
+    var p = Plain(1)
+    val t = spawn("w") {
+        cell.v = 1
+        done.send(0)
+        val z = shared Cell(n)
+        z.v += 1
+        p.inc()
+        return z.v + p.n + name.len()
+    }
+    done.recv()
+    cell.v += 1
+    println("{cell.v}")
+
+    val flag = AtomicInt.new(0)
+    val other = shared Cell(0)
+    val u = spawn("f") {
+        other.v = 3
+        flag.set(1)
+        return n * 2
+    }
+    while flag.get() != 1 {
+    }
+    other.v += 1
+    println("{other.v}")
+    println("{await t} {await u}")
+}
