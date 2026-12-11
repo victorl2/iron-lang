@@ -1235,6 +1235,15 @@ void iron_ast_walk(Iron_Node *root, Iron_Visitor *v);
 
 /* True when a type annotation names `Self` anywhere (`Self`, `Self?`,
  * `[Self]`, `Map[String, Self]`, `func(Self) -> Int`, ...). */
+/* A deep copy of `node` in `arena`: every node and node array below it is
+ * new (shared subtrees stay shared within the copy), names, directives and
+ * documentation are shared. Meant for a tree no pass has annotated yet:
+ * the semantic fields are copied as they are, capture lists are dropped.
+ * `generated`: mark the copy as compiler-generated code, as the parser does
+ * with Iron_Parser.generated (the field accesses, method calls and enum
+ * constructions it makes may use the generated-code forms, #455). */
+Iron_Node *iron_ast_clone(Iron_Arena *arena, const Iron_Node *node, bool generated);
+
 bool iron_type_ann_mentions_self(Iron_Node *n);
 
 /* True when interface signature `sig` can be called through a value of the

@@ -6904,6 +6904,8 @@ static Iron_Node *iron_parse_patch_decl(Iron_Parser *p, bool is_pub,
     return (Iron_Node *)n;
 }
 
+static void iron_set_token_hash(Iron_Parser *p, Iron_Node *d, int first, int end);
+
 static Iron_Node *iron_parse_interface_decl(Iron_Parser *p, bool is_private, bool is_pub) {
     Iron_Token *start = iron_current(p);
     iron_advance(p);  /* consume 'interface' */
@@ -6992,6 +6994,7 @@ static Iron_Node *iron_parse_interface_decl(Iron_Parser *p, bool is_private, boo
             continue;
         }
         Iron_Token *fsig_start = iron_current(p);
+        int fsig_start_pos = p->pos;
         iron_advance(p);  /* consume 'func' */
 
         /* Method name: must be a regular identifier (it was skipped without
@@ -7051,6 +7054,10 @@ static Iron_Node *iron_parse_interface_decl(Iron_Parser *p, bool is_private, boo
         sig->is_pure              = member_is_pure;
         sig->is_static            = member_is_static;
         iron_apply_doc_run(p, (Iron_Node *)sig, sig_doc);
+        /* A default body is copied into each implementor that lacks the
+         * method (iface_defaults.c); the copies key the borrow cache with
+         * the hash of these tokens. */
+        if (sig_body) iron_set_token_hash(p, (Iron_Node *)sig, fsig_start_pos, p->pos);
         arrput(method_sigs, (Iron_Node *)sig);
         method_count++;
         iron_skip_newlines(p);

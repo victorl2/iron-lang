@@ -72,6 +72,13 @@ add_test(NAME test_analyzer_unused_var COMMAND test_analyzer_unused_var)
 set_tests_properties(test_analyzer_unused_var PROPERTIES
     LABELS "unit;phase17-invariant")
 
+# Interface default bodies copied as an AST clone, not printed and reparsed
+# (#1385).
+add_executable(test_iface_default_clone test_iface_default_clone.c)
+target_link_libraries(test_iface_default_clone iron_compiler unity)
+add_test(NAME test_iface_default_clone COMMAND test_iface_default_clone)
+set_tests_properties(test_iface_default_clone PROPERTIES LABELS "unit")
+
 # Phase 18 Wave 0 (Plan 01): PARM-01 read-only parameter mutation rejection
 # + PARM-02 var-opt-in sanity. RED until Plan 18-01 lands
 # IRON_ERR_PARM_READ_ONLY=266 in src/diagnostics/diagnostics.h and
