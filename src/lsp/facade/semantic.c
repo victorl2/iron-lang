@@ -363,7 +363,7 @@ static void lsp_pos(const IronLsp_Document *doc, size_t off, IronLsp_PositionEnc
 
 uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *doc,
                                       _Atomic bool *cancel, Iron_Arena *arena,
-                                      size_t *out_n) {
+                                      uint32_t first_line, uint32_t last_line, size_t *out_n) {
     *out_n = 0;
     if (!server || !doc || !doc->text) return NULL;
 
@@ -379,7 +379,9 @@ uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *
         for (int i = 0; i < program->decl_count; i++) {
             Iron_Node *d = program->decls[i];
             /* Instances of generics repeat their template's spans. */
-            if (d) iron_ast_walk(d, &v);
+            if (d && !(d->span.end_line && d->span.end_line - 1 < first_line) &&
+                !(d->span.line && d->span.line - 1 > last_line))
+                iron_ast_walk(d, &v);
         }
         size_t n = (size_t)arrlen(c.toks);
         if (n > 0) qsort(c.toks, n, sizeof(SemTok), cmp_tok);
@@ -719,14 +721,19 @@ void ilsp_handle_text_document_semantic_tokens_full(IronLsp_Server *s, yyjson_do
     _Atomic bool *cancel = cancel_flag_for(s, id);
     size_t n = doc ? doc->token_count : 0;
     const uint32_t *data = doc ? doc->token_data : NULL;
-    if (doc && !doc->tokens_current) data = ilsp_facade_semantic_tokens(s, doc, cancel, arena, &n);
+    yyjson_val *bounds = yyjson_obj_get(params, "range");
+    if (doc && !doc->tokens_current) {
+        uint32_t first = range ? yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(bounds, "start"), "line")) : 0;
+        uint32_t last = range ? yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(bounds, "end"), "line")) : UINT32_MAX;
+        data = ilsp_facade_semantic_tokens(s, doc, cancel, arena, first, last, &n);
+    }
     if (cancel && atomic_load(cancel)) return;
     yyjson_alc alc = ilsp_json_alc(arena);
     yyjson_mut_doc *reply = yyjson_mut_doc_new(&alc);
     if (!reply) return;
     yyjson_mut_val *result = yyjson_mut_obj(reply);
     if (range) {
-        yyjson_mut_obj_add_val(reply, result, "data", token_range(reply, data, n, yyjson_obj_get(params, "range")));
+        yyjson_mut_obj_add_val(reply, result, "data", token_range(reply, data, n, bounds));
     } else {
         const char *previous = yyjson_get_str(yyjson_obj_get(params, "previousResultId"));
         char key[32];

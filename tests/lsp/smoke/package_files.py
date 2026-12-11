@@ -323,18 +323,27 @@ def main():
 
             # Range coordinates are relative to the document, in UTF-16.
             rel = "tokens.iron"
-            initial = 'func main() { println("😀"); val reading = 5; println(reading) }\n'
+            initial = 'func main() {\n    val reading = "x"\n    println("😀" + reading)\n}\n'
             (Path(root) / rel).write_text(initial)
             c.open(rel)
             td = {"textDocument": {"uri": c.uri(rel)}}
             method = "textDocument/semanticTokens/"
             full = c.request(method + "full", td)
-            start = len(initial[:initial.index("reading")].encode("utf-16-le")) // 2
-            selection = {"start": {"line": 0, "character": start + 1},
-                         "end": {"line": 0, "character": start + 5}}
+            line = initial.splitlines()[2]
+            start = len(line[:line.index("reading")].encode("utf-16-le")) // 2
+            selection = {"start": {"line": 2, "character": start + 1},
+                         "end": {"line": 2, "character": start + 5}}
             clipped = c.request(method + "range", dict(td, range=selection))
-            check(clipped["data"][:3] == [0, start + 1, 4] and len(clipped["data"]) == 5,
+            check(clipped["data"][:3] == [2, start + 1, 4] and len(clipped["data"]) == 5,
                   "token clipped at both UTF-16 range boundaries")
+            token_line = column = 0
+            expected = []
+            for dl, dc, length, kind, mods in zip(*[iter(full["data"])] * 5):
+                token_line += dl
+                column = dc if dl else column + dc
+                if token_line == 2 and column == start:
+                    expected = [2, start + 1, 4, kind, mods]
+            check(clipped["data"] == expected, "range agrees with full token type and modifiers")
             c.notify("textDocument/didChange", {
                 "textDocument": dict(td["textDocument"], version=2),
                 "contentChanges": [{"text": initial.replace("reading", "n")}]})
