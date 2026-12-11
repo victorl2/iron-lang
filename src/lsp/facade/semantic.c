@@ -175,6 +175,7 @@ typedef struct {
     Iron_Arena             *arena;
     SemTok                 *toks;   /* stb_ds */
     const char             *path;
+    IronLsp_DeclIndex      *index;
 } TokCtx;
 
 static void add_tok(TokCtx *c, size_t off, const char *name, uint32_t type, uint32_t mods) {
@@ -278,7 +279,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
             if (mc->is_ctor_desugar) break;
-            Iron_Node *decl = ilsp_nav_member_decl(c->program, n, c->arena);
+            Iron_Node *decl = ilsp_nav_indexed_member_decl(c->program, n, c->arena, c->index);
             uint32_t mods = (!decl || from_prelude(c, decl)) ? MOD_DEFAULT_LIBRARY : 0;
             add_tok(c, member_name_at(c->doc, mc->object, mc->method), mc->method,
                     TOK_METHOD, mods);
@@ -286,7 +287,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
         }
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)n;
-            Iron_Node *decl = ilsp_nav_member_decl(c->program, n, c->arena);
+            Iron_Node *decl = ilsp_nav_indexed_member_decl(c->program, n, c->arena, c->index);
             uint32_t mods = 0;
             uint32_t type = TOK_PROPERTY;
             if (decl && decl->kind == IRON_NODE_ENUM_VARIANT) type = TOK_ENUM_MEMBER;
@@ -300,7 +301,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_ENUM_CONSTRUCT: {
             Iron_EnumConstruct *ec = (Iron_EnumConstruct *)n;
             if (!ec->enum_name || !ec->variant_name) break;
-            Iron_Node *decl = ilsp_nav_member_decl(c->program, n, c->arena);
+            Iron_Node *decl = ilsp_nav_indexed_member_decl(c->program, n, c->arena, c->index);
             uint32_t mods = (decl && from_prelude(c, decl)) ? MOD_DEFAULT_LIBRARY : 0;
             size_t off = offset_of(c->doc, n->span.line, n->span.col);
             if (!word_at(c->doc, off, ec->enum_name)) break;  /* `.Circle` shorthand */
@@ -321,7 +322,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
             if (!ta->name || ta->is_func || ta->is_tuple || ta->is_self_type) break;
             size_t off = offset_of(c->doc, n->span.line, n->span.col);
             if (!word_at(c->doc, off, ta->name)) break;
-            Iron_Node *decl = ilsp_nav_member_decl(c->program, n, c->arena);
+            Iron_Node *decl = ilsp_nav_indexed_member_decl(c->program, n, c->arena, c->index);
             uint32_t mods = 0;
             uint32_t type = TOK_TYPE;
             if (decl) {
@@ -375,7 +376,7 @@ uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *
     uint32_t *data = NULL;
 
     if (program && !(cancel && atomic_load(cancel))) {
-        TokCtx c = { doc, program, &walk_arena, NULL, path };
+        TokCtx c = { doc, program, &walk_arena, NULL, path, ilsp_nav_index_decls(program, &walk_arena) };
         Iron_Visitor v = { .ctx = &c, .visit_node = tok_visit, .post_visit = NULL };
         for (int i = 0; i < program->decl_count; i++) {
             Iron_Node *d = program->decls[i];

@@ -10,6 +10,7 @@
 #include "lsp/transport/json.h"
 #include "parser/ast.h"
 #include "analyzer/types.h"
+#include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
@@ -338,6 +339,61 @@ static const char *decl_type_name(Iron_Node *d) {
     }
 }
 
+typedef struct { char *key; Iron_Node *value; } NamedDecl;
+struct IronLsp_DeclIndex {
+    Iron_MethodIndex *methods;
+    NamedDecl *types;
+    NamedDecl *list_methods;
+    NamedDecl *generic_parameters;
+};
+
+static void free_decl_index(void *ctx) {
+    IronLsp_DeclIndex *index = ctx;
+    iron_method_index_free(index->methods);
+    shfree(index->types);
+    shfree(index->list_methods);
+    shfree(index->generic_parameters);
+}
+
+IronLsp_DeclIndex *ilsp_nav_index_decls(const Iron_Program *program, Iron_Arena *arena) {
+    IronLsp_DeclIndex *index = ARENA_ALLOC(arena, IronLsp_DeclIndex);
+    if (!index || !iron_arena_on_free(arena, free_decl_index, index)) return NULL;
+    *index = (IronLsp_DeclIndex){0};
+    int count = all_decl_count(program);
+    index->methods = iron_method_index_new(program->decls, count);
+    for (int i = 0; i < count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        const char *name = decl_type_name(d);
+        if (name && !(d->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)d)->is_patch) &&
+            !shget(index->types, name)) shput(index->types, name, d);
+        Iron_Node **params = NULL;
+        int n = 0;
+        if (d->kind == IRON_NODE_METHOD_DECL) {
+            Iron_MethodDecl *md = (Iron_MethodDecl *)d;
+            if (md->is_array_extension && md->method_name && !shget(index->list_methods, md->method_name))
+                shput(index->list_methods, md->method_name, d);
+            params = md->generic_params;
+            n = md->generic_param_count;
+        } else if (d->kind == IRON_NODE_FUNC_DECL) {
+            Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
+            params = fd->generic_params;
+            n = fd->generic_param_count;
+        }
+        for (int j = 0; params && j < n; j++) {
+            if (!params[j] || params[j]->kind != IRON_NODE_IDENT) continue;
+            Iron_Ident *param = (Iron_Ident *)params[j];
+            if (param->constraint_name && param->name) shput(index->generic_parameters, param->name, d);
+        }
+    }
+    return index;
+}
+
+static Iron_Node *lookup_type(IronLsp_DeclIndex *index, const Iron_Program *program, const char *name) {
+    if (!name) return NULL;
+    return index ? shget(index->types, name) : ilsp_nav_find_type_decl(program, name);
+}
+
 static bool span_contains_point(const Iron_Span *span, uint32_t line, uint32_t col) {
     if (!span || line < span->line || line > span->end_line) return false;
     if (line == span->line && col < span->col) return false;
@@ -350,11 +406,11 @@ static bool span_contains_point(const Iron_Span *span, uint32_t line, uint32_t c
  * signature from the enclosing declaration's generic constraint so hover,
  * definition and semantic classification agree with compiler dispatch. */
 static Iron_Node *generic_static_method_decl(const Iron_Program *program,
-                                             const Iron_MethodCallExpr *mc) {
+                                             const Iron_MethodCallExpr *mc, IronLsp_DeclIndex *index) {
     if (!program || !mc || !mc->object || mc->object->kind != IRON_NODE_IDENT ||
         !mc->method) return NULL;
     const char *receiver = ((Iron_Ident *)mc->object)->name;
-    if (!receiver) return NULL;
+    if (!receiver || (index && !shget(index->generic_parameters, receiver))) return NULL;
     const char *constraint = NULL;
     for (int i = 0; i < program->decl_count && !constraint; i++) {
         Iron_Node *d = program->decls[i];
@@ -380,7 +436,7 @@ static Iron_Node *generic_static_method_decl(const Iron_Program *program,
             }
         }
     }
-    Iron_Node *decl = ilsp_nav_find_type_decl(program, constraint);
+    Iron_Node *decl = lookup_type(index, program, constraint);
     if (!decl || decl->kind != IRON_NODE_INTERFACE_DECL) return NULL;
     Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)decl;
     for (int i = 0; i < id->method_count; i++) {
@@ -394,7 +450,7 @@ static Iron_Node *generic_static_method_decl(const Iron_Program *program,
 }
 
 static Iron_Node *find_method(const Iron_Program *program, const Iron_Type *recv,
-                              const char *type_name, const char *method) {
+                              const char *type_name, const char *method, IronLsp_DeclIndex *index) {
     if (recv && recv->kind == IRON_TYPE_INTERFACE && recv->interface.decl) {
         Iron_InterfaceDecl *id = recv->interface.decl;
         for (int i = 0; i < id->method_count; i++) {
@@ -407,6 +463,13 @@ static Iron_Node *find_method(const Iron_Program *program, const Iron_Type *recv
         }
     }
     bool is_list = recv && recv->kind == IRON_TYPE_ARRAY;
+    if (index && index->methods) {
+        if (is_list) return shget(index->list_methods, method);
+        int n = 0;
+        Iron_MethodDecl **matches = iron_method_index_methods(index->methods, type_name, method, &n);
+        for (int i = 0; i < n; i++) if (!matches[i]->is_array_extension) return (Iron_Node *)matches[i];
+        return NULL;
+    }
     for (int i = 0; i < all_decl_count(program); i++) {
         Iron_Node *d = program->decls[i];
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
@@ -423,19 +486,24 @@ static Iron_Node *find_method(const Iron_Program *program, const Iron_Type *recv
 
 Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
                                 Iron_Arena *arena) {
+    return ilsp_nav_indexed_member_decl(program, n, arena, NULL);
+}
+
+Iron_Node *ilsp_nav_indexed_member_decl(const Iron_Program *program, Iron_Node *n,
+                                        Iron_Arena *arena, IronLsp_DeclIndex *index) {
     if (!program || !n) return NULL;
     switch ((int)n->kind) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
             if (!mc->method) return NULL;
             Iron_Node *st = static_receiver_decl(mc->object);
-            if (st) return find_method(program, NULL, decl_type_name(st), mc->method);
-            Iron_Node *generic_static = generic_static_method_decl(program, mc);
+            if (st) return find_method(program, NULL, decl_type_name(st), mc->method, index);
+            Iron_Node *generic_static = generic_static_method_decl(program, mc, index);
             if (generic_static) return generic_static;
             const Iron_Type *t = strip_wrappers(
                 mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL);
             if (!t) return NULL;
-            return find_method(program, t, receiver_type_name(t, arena), mc->method);
+            return find_method(program, t, receiver_type_name(t, arena), mc->method, index);
         }
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)n;
@@ -464,7 +532,7 @@ Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
         }
         case IRON_NODE_ENUM_CONSTRUCT: {
             Iron_EnumConstruct *ec = (Iron_EnumConstruct *)n;
-            Iron_Node *ed = ilsp_nav_find_type_decl(program, ec->enum_name);
+            Iron_Node *ed = lookup_type(index, program, ec->enum_name);
             if (!ed && ec->resolved_type && ec->resolved_type->kind == IRON_TYPE_ENUM) {
                 ed = (Iron_Node *)ec->resolved_type->enu.decl;  /* `.Circle` */
             }
@@ -477,7 +545,7 @@ Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
             return NULL;
         }
         case IRON_NODE_TYPE_ANNOTATION:
-            return ilsp_nav_find_type_decl(program, ((Iron_TypeAnnotation *)n)->name);
+            return lookup_type(index, program, ((Iron_TypeAnnotation *)n)->name);
         default:
             return NULL;
     }
