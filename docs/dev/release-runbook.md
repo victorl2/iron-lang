@@ -4,6 +4,20 @@
 > an iron-lang release. The tag cut itself is human-gated; everything
 > else is automated via `.github/workflows/release.yml`.
 
+## Versions
+
+CMake follows the first-parent history to the nearest `vX.Y.Z[-pre]` release
+tag. A tagged build reports that version. Each subsequent main commit adds
+one to the distance, for example `6.0.0-alpha.dev.153+g80c13002`. The
+number compares numerically, after alpha and before beta. After a stable tag
+development builds use the next patch with `-dev.N`. Each new tag resets
+the distance. `dev` and `toolchain-*` are distribution tags.
+
+Use a full checkout for publishing. Source trees without a reachable release
+tag use `VERSION` with distance zero. A source archive reports its commit
+as `unknown`. All three programs support `--version --json`. The fields
+are `version`, `base`, integer `dev`, full `commit` and UTC build `date`.
+
 ## v1.2.0-alpha.7 — first Core-Value-gated release
 
 This is the first release cut after the full LSP + editors stack lands.
@@ -54,27 +68,11 @@ bash tests/lsp/invariant/test_phase7_audit.sh
 
 All must pass.
 
-### 2. Bump version (done by Plan 07-08 Task 2)
+### 2. Set the archive fallback
 
-`CMakeLists.txt`:
-
-```
-set(IRON_VERSION_FULL "1.2.0-alpha.7")
-```
-
-The bump propagates automatically to `iron`, `ironc`, and `ironls`
-via the 07-07 plumbing (`IRON_VERSION_STRING` compile-time define +
-`ilsp_server_version()` accessor). Verify after rebuild:
-
-```
-./build/iron --version
-./build/ironc --version
-./build/ironls --version
-# All three must print: 1.2.0-alpha.7
-```
-
-The `test_version_stamp_coherence` ctest invariant enforces this on
-every PR; if it passes locally, the three outputs match by construction.
+Set the numeric `project(iron VERSION ...)` in CMake and the full release
+version in `VERSION` before tagging. Check the tagged build with
+`iron --version --json`.
 
 ### 3. Update `CHANGELOG.md`
 

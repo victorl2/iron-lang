@@ -94,7 +94,7 @@ local function probe_version(ironls_path)
   if not ironls_path or ironls_path == '' then return nil end
   local out = vim.fn.system({ ironls_path, '--version' })
   if vim.v.shell_error ~= 0 then return nil end
-  local ver = out:match('(%d+%.%d+%.%d+[%w%-%.]*)')
+  local ver = out:match('(%d+%.%d+%.%d+[%w%.%+%-]*)')
   return ver
 end
 

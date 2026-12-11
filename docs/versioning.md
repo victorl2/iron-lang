@@ -6,17 +6,9 @@ and the verification path the CI workflow uses to enforce it.
 
 ## Canonical Scheme
 
-Iron release tags follow `vMAJOR.MINOR.PATCH-alpha`, where `MAJOR` starts at
-`1` and the `-alpha` suffix is dropped only once the first stable `v1.x.y`
-ships. The exact regex enforced at CI time is:
-
-```
-^v[1-9][0-9]*\.[0-9]+\.[0-9]+(-alpha)?$
-```
-
-Public release tags are the source of truth. Planning-doc milestone names
-and CMakeLists.txt's `IRON_VERSION_FULL` mirror the latest published tag,
-not the other way around.
+Release tags use `vMAJOR.MINOR.PATCH` with an optional SemVer prerelease
+suffix. The release runbook describes the commit distance, build metadata
+and archive fallback in its [Versions section](dev/release-runbook.md#versions).
 
 ## Rationale
 
@@ -54,12 +46,8 @@ that gap.
 
 ## Rules for Future Releases
 
-- **Tag format.** Release tags must match `^v[1-9][0-9]*\.[0-9]+\.[0-9]+(-alpha)?$`.
-  CI rejects anything else (see Verification below).
-- **Bump rules.** `MAJOR` for breaking changes, `MINOR` for new features,
-  `PATCH` for bug fixes (semver). The `-alpha` suffix stays until the first
-  stable `v1.x.y` ships; after that, both `vX.Y.Z` and `vX.Y.Z-alpha` remain
-  valid tag shapes per the canonical regex.
+- **Bump rules.** Increment the major version for breaking changes, minor for
+  features and patch for fixes. Published versions begin at major 1.
 - **Planning-doc milestone headings.** `.planning/PROJECT.md`,
   `.planning/ROADMAP.md`, and `.planning/REQUIREMENTS.md` must use the same
   scheme for forward-looking references. Historical prose in `last_activity`
@@ -67,7 +55,7 @@ that gap.
   rewritten — the archived filename IS the historical name at time of
   archival.
 - **CMakeLists.txt sync.** `project(iron VERSION X.Y.Z ...)` and
-  `set(IRON_VERSION_FULL "X.Y.Z-alpha")` must match the latest published
+  `VERSION` must match the latest published
   release tag. The `.github/workflows/changelog-on-release.yml` workflow
   (triggered on `release: published`) keeps these in sync automatically via
   `scripts/update_changelog_from_release.py`.
@@ -114,13 +102,9 @@ locally-runnable portion.
   git tag -a <correct-tag> -m "..." <sha> && git push origin <correct-tag>
   gh workflow run changelog-on-release.yml --ref main -f tag=<correct-tag>
   ```
-- **`CMakeLists.txt` drifts from the latest tag.** Re-dispatch the sync
-  workflow and merge the resulting PR, then re-dispatch `release.yml` so the
-  release binaries are rebuilt with the correct version string:
-  ```
-  gh workflow run changelog-on-release.yml --ref main -f tag=<tag>
-  gh workflow run release.yml --ref main -f tag=<tag>
-  ```
+- **The archive fallback drifts from the latest tag.** Run the changelog
+  sync and merge its update to `VERSION` and the numeric CMake project version.
+  Full-history builds already use the tag.
 - **Planning-doc milestone headings drift.** Update `.planning/PROJECT.md`,
   `.planning/ROADMAP.md`, and `.planning/REQUIREMENTS.md` on disk. These
   files are not committed per the Phase 67 repo convention — the fix is a

@@ -6,26 +6,12 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PinnedToolchain.cmake")
 
 project(iron VERSION 6.0.0 LANGUAGES C)
 
-# Full release version, including any pre-release suffix (e.g. "1.0.0-alpha").
-# CMake's project(VERSION ...) only accepts numeric MAJOR.MINOR.PATCH[.TWEAK],
-# so the suffixed form lives in its own variable and is baked into the binaries
-# as IRON_VERSION_STRING below. Both this line and the project() line above are
-# kept in sync with the latest GitHub release by .github/workflows/changelog-on-release.yml.
-set(IRON_VERSION_FULL "6.0.0-alpha")
-
-# ── Version info baked at compile time ─────────────────────────────────────
-execute_process(
-    COMMAND git rev-parse --short HEAD
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    OUTPUT_VARIABLE IRON_GIT_HASH
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-)
-if(NOT IRON_GIT_HASH)
-    set(IRON_GIT_HASH "unknown")
-endif()
-
-string(TIMESTAMP IRON_BUILD_DATE "%Y-%m-%d" UTC)
+include(cmake/IronVersion.cmake)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
+configure_file(cmake/version_json.h.in generated/version_json.h @ONLY)
+include_directories("${CMAKE_BINARY_DIR}/generated")
+set_source_files_properties(src/analyzer/borrow_cache.c PROPERTIES
+    COMPILE_DEFINITIONS "IRON_VERSION_STRING=\"${IRON_VERSION_FULL}\"")
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -673,6 +659,7 @@ target_include_directories(ironc_cli PRIVATE src $<TARGET_PROPERTY:iron_compiler
 target_compile_definitions(ironc_cli PRIVATE
     IRON_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src"
     IRON_VERSION_STRING="${IRON_VERSION_FULL}"
+    IRON_RELEASE_TAG="${IRON_RELEASE_TAG}"
     IRON_GIT_HASH="${IRON_GIT_HASH}"
     IRON_BUILD_DATE="${IRON_BUILD_DATE}"
     IRON_BINARY_NAME="ironc"
@@ -1136,6 +1123,7 @@ target_compile_definitions(iron PRIVATE
     # `iron debug` finds the source tree's debugger formatters in dev builds.
     IRON_SOURCE_DIR="${CMAKE_SOURCE_DIR}/src"
     IRON_VERSION_STRING="${IRON_VERSION_FULL}"
+    IRON_RELEASE_TAG="${IRON_RELEASE_TAG}"
     IRON_GIT_HASH="${IRON_GIT_HASH}"
     IRON_BUILD_DATE="${IRON_BUILD_DATE}"
 )
@@ -2215,6 +2203,11 @@ else()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
 endif()
 if(Python3_FOUND)
+    find_program(IRON_TEST_GIT git)
+    if(IRON_TEST_GIT)
+        add_test(NAME test_git_version COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_SOURCE_DIR}/tests/ci/test_git_version.py)
+    endif()
     # The standard library bodies a program cannot reach are left out of
     # `ironc check` and the language server (#1288, stdlib_reach.h): over
     # every program under tests/, examples/ and apps/, the diagnostics, the

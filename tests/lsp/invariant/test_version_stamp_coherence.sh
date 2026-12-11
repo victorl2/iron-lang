@@ -63,9 +63,22 @@ fi
 # Shape check — must look like semver (major.minor.patch with optional
 # pre-release). Protects against silent breakage where all 3 binaries
 # fall back to a sentinel like "unknown".
-if ! [[ "$IRON_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
+if ! [[ "$IRON_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?(\+[a-zA-Z0-9.-]+)?$ ]]; then
     echo "FAIL: version $IRON_VER does not match semver shape" >&2
     exit 1
 fi
+
+python3 - "$IRON_VER" "$IRON_BIN" "$IRONC_BIN" "$IRONLS_BIN" <<'PY'
+import json
+import subprocess
+import sys
+
+versions = [json.loads(subprocess.check_output([binary, "--version", "--json"]))
+            for binary in sys.argv[2:]]
+assert versions[0] == versions[1] == versions[2], versions
+stamp = versions[0]
+assert stamp["version"] == sys.argv[1] and stamp["base"]
+assert isinstance(stamp["dev"], int) and stamp["commit"] and stamp["date"]
+PY
 
 echo "OK: all 3 binaries report $IRON_VER"

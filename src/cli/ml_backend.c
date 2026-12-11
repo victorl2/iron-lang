@@ -24,7 +24,7 @@
 
 #ifndef IRON_ML_URL
 /* Base URL of the bridge assets; the asset name is appended. */
-#define IRON_ML_URL "https://github.com/victorl2/iron-lang/releases/download/v" IRON_VERSION_STRING "/"
+#define IRON_ML_URL "https://github.com/victorl2/iron-lang/releases/download/" IRON_RELEASE_TAG "/"
 #endif
 
 static bool is_file(const char *p) {
@@ -494,7 +494,10 @@ static int install(const char *lib_dir, const Pin *p, InstallFrom from, bool for
     bridge_asset(asset, sizeof(asset), p);
     if (!from_source) {
         const char *base = getenv("IRON_ML_URL");
-        if (!base || !*base) base = IRON_ML_URL;
+        if (!base || !*base) {
+            base = IRON_ML_URL;
+            iron_release_asset_name(asset);
+        }
         char url[1400], sidecar[1500], label[300];
         snprintf(url, sizeof(url), "%s%s", base, asset);
         snprintf(sidecar, sizeof(sidecar), "%s.sha256", url);

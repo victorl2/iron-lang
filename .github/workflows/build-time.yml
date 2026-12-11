@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   measure:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     strategy:
       fail-fast: false
       matrix:
@@ -37,6 +38,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/toolchain
 
       - name: Install deps (Linux)

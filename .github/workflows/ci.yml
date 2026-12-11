@@ -83,6 +83,8 @@ jobs:
           echo "Native builds are outside this change's scope."
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
         if: needs.changes.outputs.ci == 'true'
 
       - uses: ./.github/actions/toolchain
@@ -242,6 +244,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: ./.github/actions/toolchain
 
@@ -341,6 +345,8 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: ./.github/actions/toolchain
 
@@ -562,6 +568,8 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -616,6 +624,8 @@ jobs:
     runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/toolchain
 
       - name: Install system deps (Linux)
@@ -733,6 +743,8 @@ jobs:
     runs-on: ${{ startsWith(matrix.os, 'ubuntu') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","iron"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/toolchain
 
       - name: Install system deps (Linux)

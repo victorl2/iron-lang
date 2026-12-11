@@ -12,7 +12,7 @@
 # The archive holds one directory of that name with manifest.txt and
 # lib/libiron_ml_bridge.{so,dylib}; ironc unpacks it over the LibTorch
 # archive (src/cli/ml_backend.c). <version> is the compiler's
-# (IRON_VERSION_FULL of CMakeLists.txt).
+# (from cmake/IronVersion.cmake).
 #
 # A CUDA flavor needs the CUDA toolkit at configure time. Without nvcc on
 # a dnf system (the manylinux_2_28 image the Linux bridges are built in,
@@ -34,7 +34,7 @@ case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) host=macos-arm64 ;;
     *) echo "release_bridge.sh: no ml bridge for $(uname -s) $(uname -m)" >&2; exit 1 ;;
 esac
-version=$(sed -n 's/^set(IRON_VERSION_FULL "\(.*\)")/\1/p' "$root/CMakeLists.txt")
+version=${IRON_PACKAGE_VERSION:-$(cmake -P "$root/cmake/IronVersion.cmake")}
 abi=$(sed -n 's/^#define IRON_ML_ABI_VERSION \([0-9][0-9]*\).*/\1/p' "$root/src/stdlib/iron_ml_abi.h")
 [ -n "$version" ] && [ -n "$abi" ] || { echo "release_bridge.sh: cannot read the version or the ABI" >&2; exit 1; }
 

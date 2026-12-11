@@ -14,6 +14,7 @@
  */
 
 #include <stdio.h>
+#include "version_json.h"
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
@@ -360,6 +361,10 @@ int main(int argc, char **argv) {
 
     /* Global flags */
     if (strcmp(cmd, "--version") == 0 || strcmp(cmd, "-v") == 0) {
+        if (argc == 3 && strcmp(argv[2], "--json") == 0) {
+            iron_print_version_json();
+            return 0;
+        }
         print_version();
         return 0;
     }

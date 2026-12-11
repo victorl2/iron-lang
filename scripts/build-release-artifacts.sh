@@ -72,15 +72,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
 
 # ---------------------------------------------------------------------------
-# Read IRON_VERSION_FULL from CMakeLists.txt.
-# Expected: 4.0.0-alpha
-# ---------------------------------------------------------------------------
-VERSION=$(grep -oE 'IRON_VERSION_FULL "[^"]+"' CMakeLists.txt \
-            | head -1 | sed 's/.*"\([^"]*\)"/\1/')
-if [ -z "${VERSION}" ]; then
-  echo "ERROR: could not parse IRON_VERSION_FULL from CMakeLists.txt." >&2
-  exit 1
-fi
+VERSION=$(cmake -P cmake/IronVersion.cmake)
 echo "Iron version: ${VERSION}"
 
 # ---------------------------------------------------------------------------

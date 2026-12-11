@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   scope:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     uses: ./.github/workflows/ci-scope.yml
 
   benchmark:
@@ -45,6 +46,8 @@ jobs:
     # baselines/latest.json file.
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: ./.github/actions/toolchain
 

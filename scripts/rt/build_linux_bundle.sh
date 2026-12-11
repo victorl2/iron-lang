@@ -19,7 +19,7 @@
 #   OPENSSL_VERSION  OpenSSL release for TLS (default 3.5.9)
 #   LLVM_SRC         llvm-project checkout for compiler-rt (cloned when unset)
 #   JOBS             parallel jobs (default: nproc)
-#   IRON_COMMIT      the short commit hash recorded in the manifest (default: git rev-parse --short HEAD)
+#   IRON_COMMIT      the short commit hash recorded in the manifest (default: git rev-parse --short=8 HEAD)
 #
 # The TLS and crypto modules are built twice: libiron_tls.a against a
 # static OpenSSL (libssl.a, libcrypto.a, shipped too) for programs that
@@ -164,7 +164,7 @@ cp "$builtins" "$dest/lib/libclang_rt.builtins.a"
 # The commit the runtime was compiled from: a program's generated C and the
 # runtime must agree on every type and symbol, so ironc refuses a bundle
 # from another commit (IRON_GIT_HASH, as CMakeLists.txt computes it).
-commit=${IRON_COMMIT:-$(cd "$here" && git rev-parse --short HEAD 2>/dev/null || echo unknown)}
+commit=${IRON_COMMIT:-$(cd "$here" && git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)}
 cat > "$dest/rt.txt" <<MANIFEST
 iron-rt 2
 version $version
