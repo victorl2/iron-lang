@@ -4543,7 +4543,17 @@ stores to a field or implementations of an interface requires a written
   send that gave it the object. A local holding a new object that is only
   reached through and then sent is handed over: nothing of the sender
   reaches it afterwards. A channel that stays a local of one thread is
-  exempt.
+  exempt. **A channel of new objects.** What `ch.recv()` hands out is a
+  new object, as `shared T(...)` is, when the channel only ever carries
+  objects made in the send: `ch` is a local `val` made in this function
+  (`Channel[T](n)` or `shared Channel[T](n)`), used in it, its closures
+  and tasks included, only as the receiver of `send` and `recv`, and
+  every value sent is written in the send and new at every depth
+  (`ch.send(shared Cell(i))`, not a binding and not a value built from
+  one that is named again). Nothing names such an object but the channel,
+  so whoever takes it holds the only handle: a local `val c = ch.recv()`
+  that is only reached through is no object another thread reaches, and
+  sending such a value is no access by the sender.
 - **Handles to locks, channels and atomics.** A `shared` or `weak`
   handle to a `Mutex`, an `RWLock`, a `Channel`, an atomic, an `Arena`
   or a `Pool` is that object under one more name. Every operation on it

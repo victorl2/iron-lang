@@ -1,0 +1,31 @@
+-- A channel that also carries an object with a name hands out objects
+-- with no identity: the sender's second handle may be the one received
+-- (#1408).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val jobs = shared Channel[shared Cell](4)
+    val mine = shared Cell(0)
+    val keep = mine
+    val a = spawn("a") {
+        val c = jobs.recv()
+        c.bump()
+        return c.peek()
+    }
+    jobs.send(shared Cell(1))
+    jobs.send(mine)
+    keep.bump()
+    await a
+}

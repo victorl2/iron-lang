@@ -45,7 +45,8 @@ parser.
 The fragment: `shared Cell` objects, reached directly, through a copy of
 the handle, a field of a `Holder`, a list element, a tuple part, a `weak`
 handle made strong again, a `Mutex` (holding the handle, or an object
-that holds it), or a call; captured `var`s; tasks
+that holds it), a channel that carries only new objects, or a call;
+captured `var`s; tasks
 (named and awaited, or not), nested tasks, tasks started by a callee;
 `for` loops with bindings declared again on each turn; atomic flags and
 channels used as signals, with accesses before and after the signal.
@@ -162,6 +163,9 @@ object Job impl Work {
 #   ('send', chan) ('recv', chan)
 #   ('sendh', chan, name)     a handle sent on a `Channel[shared Cell]`; the
 #                             `recvh` access takes one and writes through it
+#   ('sendn', chan)           a new object made in the send
+#                             (`ch.send(shared Cell(0))`): nothing of the
+#                             sender names it (#1408)
 #   ('loop', body)            `for i in range(2)`
 #   ('if0', body)             `if i == 0`, in a loop
 #   ('continue',)
@@ -326,6 +330,8 @@ def render(prog):
                 out.append(pad + f'{s[1]}.send(0)')
             elif k == 'sendh':
                 out.append(pad + f'{s[1]}.send({s[2]})')
+            elif k == 'sendn':
+                out.append(pad + f'{s[1]}.send(shared Cell(0))')
             elif k == 'recv':
                 out.append(pad + f'{s[1]}.recv()')
             elif k == 'drain':
@@ -516,6 +522,10 @@ class Run:
             elif k == 'sendh':
                 e = self._event(task, s, what='send')
                 e.form = env[s[2]]              # what the value is
+                env[s[1]].sends.append(e)
+            elif k == 'sendn':
+                e = self._event(task, s, what='send')
+                e.form = _Cell()                # an object of this send alone
                 env[s[1]].sends.append(e)
             elif k == 'recv':
                 ch = env[s[1]]
@@ -756,6 +766,26 @@ class _Paths:
 IN_PLACE = {'field', 'fmethod', 'hmethod', 'elem'}
 
 
+def _new_only(prog):
+    """The channels that only ever carry new objects (#1408): every send on
+    one is a `sendn`, and it is given to no function. What a `recv` takes
+    from such a channel is an object nothing else names."""
+    new, other = set(), set()
+
+    def walk(stmts):
+        for s in stmts:
+            if s[0] == 'sendn':
+                new.add(s[1])
+            elif s[0] in ('sendh', 'drain'):
+                other.add(s[1])
+            elif s[0] == 'spawn':
+                walk(s[2])
+            elif s[0] in ('loop', 'if0'):
+                walk(s[1])
+    walk(prog.body)
+    return new - other
+
+
 def _uses(prog):
     """name -> how often it is copied, stored or handed to a task that is
     never joined, and the spawns that capture it; and `seen`: for each
@@ -783,6 +813,8 @@ def _uses(prog):
                 kept[s[3]] = kept.get(s[3], 0) + 1
                 if spawn is not None:
                     captured.setdefault(s[3], set()).add(spawn)
+            elif s[0] == 'sendn':
+                users.setdefault(s[1], set()).add(spawn)
             elif s[0] == 'sendh':
                 # handed over, not kept: nothing of the sender holds it after
                 sent.add(s[2])
@@ -812,6 +844,7 @@ def verdict(prog, lines=None):
     """('accept', '') or ('reject', why) as manual 6.9.8 states the rule."""
     lines = lines or {}
     kept, captured, users, sent, decls = _uses(prog)
+    new_only = _new_only(prog)
     sets = {}                   # signal name -> number of set/send statements
 
     def count(stmts):
@@ -910,6 +943,10 @@ def verdict(prog, lines=None):
             # with nothing else: the object has no identity, since a handle
             # to it may be held outside the lock.
             return [_Access('cell', _UNKNOWN, True, (v[1], 'w'), line, form)], None
+        if form == 'recvh' and name in new_only:
+            # the only handle to a new object, held by a local that is
+            # only reached through
+            return [_Access('cell', (fresh(), True), w, None, line, form, None, (True, True))], None
         if form == 'recvh':
             return [_Access('cell', _UNKNOWN, w, None, line, form, via=v[1])], None
         if form == 'recvw':
@@ -1034,6 +1071,14 @@ def verdict(prog, lines=None):
                     # only `h.f` before it
                     ok = top and me.plain and sig[2] == me.turn
                     me.signal = [sig[1], ok, True]
+            elif k == 'sendn':
+                # A new object made in the send: the sender never reaches
+                # it, so the send is an access of nothing. The task has
+                # still handed a handle to another thread, and its `await`
+                # ends no window.
+                if me is not None and len(users.get(s[1], ())) > 1:
+                    me.unended = True
+                    me.plain = False
             elif k == 'sendh':
                 # The handle is handed to whoever receives it: from here on
                 # some other thread may use the object, ordered with nothing

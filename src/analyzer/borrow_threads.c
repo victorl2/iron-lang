@@ -2078,6 +2078,55 @@ static const Iron_Node *moved_local(Ctx *c, const Iron_Node *x) {
     return u.declared && u.uses == 1 && u.use == x && u.decl_nest == u.use_nest ? vd->init : NULL;
 }
 
+/* `ch.recv()` on a channel that only ever carries new objects (#1408):
+ * `ch` is a local `val` made here (channel_decl), used in this function,
+ * its closures and tasks included, only as the receiver of `send` and
+ * `recv`, and every value sent on it is made in the send and new at every
+ * depth. Nothing names such a value but the channel, so whoever takes it
+ * holds the only handle to a new object. */
+typedef struct {
+    Ctx *c;
+    const Iron_Node *decl;
+    const Iron_Node *receiver;
+    int depth;
+    bool bad;
+} NewOnly;
+
+static bool new_only_visit(Iron_Visitor *v, Iron_Node *n) {
+    NewOnly *k = v->ctx;
+    if (k->bad) return false;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        const Iron_Node *o = mc->object;
+        if (o && o->kind == IRON_NODE_IDENT && ((const Iron_Ident *)o)->resolved_sym &&
+            ((const Iron_Ident *)o)->resolved_sym->decl_node == k->decl && mc->method) {
+            bool send = strcmp(mc->method, "send") == 0 && mc->arg_count == 1 && mc->args[0];
+            bool recv = strcmp(mc->method, "recv") == 0 && mc->arg_count == 0;
+            if (send && (mc->args[0]->kind == IRON_NODE_IDENT ||
+                         !fresh_in(k->c, mc->args[0], k->depth + 1, true)))
+                k->bad = true;
+            if (send || recv) k->receiver = o;
+        }
+    }
+    if (n->kind == IRON_NODE_IDENT && n != k->receiver && ((const Iron_Ident *)n)->resolved_sym &&
+        ((const Iron_Ident *)n)->resolved_sym->decl_node == k->decl)
+        k->bad = true;
+    return !k->bad;
+}
+
+static bool recv_of_new(Ctx *c, const Iron_Node *n, int depth) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    if (!mc->method || strcmp(mc->method, "recv") != 0 || mc->arg_count != 0 || !mc->object ||
+        !c->fn || !c->fn->decl)
+        return false;
+    const Iron_Node *d = channel_decl(mc->object);
+    if (!d) return false;
+    NewOnly k = { .c = c, .decl = d, .depth = depth };
+    Iron_Visitor v = { &k, new_only_visit, NULL };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    return !k.bad;
+}
+
 /* With `deep`, the value also brings nothing that could carry a handle
  * out later: what is not new is inert (type_inert), not merely free of
  * handles (a channel is neither). */
@@ -2137,6 +2186,8 @@ static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
             const Iron_Node *init = moved_local(c, n);
             return init && fresh_in(c, init, depth + 1, deep);
         }
+        case IRON_NODE_METHOD_CALL:
+            return recv_of_new(c, n, depth);
         default:
             return false;
     }
@@ -2973,8 +3024,13 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
      * write the object, and what it reaches beyond it (#1296). */
     CallAccess *acc = NULL;
     call_accesses(hs->c, n, &acc);
-    /* What the task sends, the thread that takes it may write. */
-    value_accesses(sent_value(hs->c, n), &acc);
+    /* What the task sends, the thread that takes it may write. A value
+     * made in the send, new at every depth, is an object nothing else
+     * names: the task never reaches it, and whoever takes it holds the
+     * only handle (#1408). */
+    const Iron_Node *sent = sent_value(hs->c, n);
+    if (sent && !(sent->kind != IRON_NODE_IDENT && fresh_in(hs->c, sent, 0, true)))
+        value_accesses(sent, &acc);
     for (ptrdiff_t i = 0; i < arrlen(acc); i++)
         holder_record(hs, n, acc[i].x, acc[i].type, !acc[i].reads, acc[i].lock, acc[i].root);
     arrfree(acc);

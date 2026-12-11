@@ -1,0 +1,33 @@
+-- A task sends a new object and one it keeps a second handle to: what the
+-- starter takes from the channel may be the object the task writes
+-- (#1408).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    val done = shared Channel[shared Cell](4)
+    val t = spawn("t") {
+        val c = shared Cell(0)
+        val twin = c
+        done.send(shared Cell(5))
+        done.send(c)
+        twin.bump()
+        return 0
+    }
+    val x = done.recv()
+    x.bump()
+    val y = done.recv()
+    y.bump()
+    await t
+}
