@@ -1,0 +1,65 @@
+-- `shared x` of a value that is not an object takes its own copy, and the
+-- cell's last reference drops it (#1280: `shared x` of an interface
+-- parameter shared its implementor's count with the caller's temporary,
+-- which freed it; the cell of an interface, enum, tuple or string never
+-- dropped what it held).
+interface I {
+    readonly func n() -> Int
+}
+object A impl I {
+    val v: Int
+    readonly func n() -> Int {
+        return self.v
+    }
+}
+object S impl I {
+    val inner: shared [Int]
+    readonly func n() -> Int {
+        return self.inner.len()
+    }
+}
+object So impl I {
+    val inner: shared I?
+    readonly func n() -> Int {
+        val i = self.inner
+        if i != null {
+            return 100 + i.n()
+        }
+        return -1
+    }
+}
+enum E {
+    P(S),
+    Q(Int),
+}
+func sh(x: I) -> shared I {
+    return shared x
+}
+func she(x: E) -> shared E {
+    return shared x
+}
+func sht(x: (S, String)) -> shared (S, String) {
+    return shared x
+}
+func shs(x: String) -> shared String {
+    return shared x
+}
+func mk(n: Int) -> String {
+    return "a heap string number {n} that is long enough"
+}
+func main() {
+    val b = sh(S(shared [1, 2]))
+    println("{b.n()}")
+    val c = b
+    println("{c.n()}")
+    val so = So(sh(So(sh(A(2)))))
+    println("{so.n()}")
+    val i: I = S(shared [9, 9])
+    val si = shared i
+    println("{i.n()} {si.n()}")
+    val e = she(E.P(S(shared [1, 2, 3, 4])))
+    val e2 = e
+    val t = sht((S(shared [1]), mk(1)))
+    val s = shs(mk(2))
+    val s2 = shared mk(3)
+}

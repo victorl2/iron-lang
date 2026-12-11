@@ -8489,6 +8489,38 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (n > 0 && (size_t)n < sizeof(drop_fn_name_buf)) {
                 drop_fn_arg = drop_fn_name_buf;
             }
+        } else if (!od && instr->type && instr->type->kind == IRON_TYPE_RC &&
+                   instr->type->rc.inner) {
+            /* `shared x` of an interface value, an enum, a tuple, an
+             * optional, a string: the last reference drops the value the cell
+             * holds, as a binding's scope exit would (#1280: the cell took
+             * a copy and never let it go). */
+            Iron_Type *in = instr->type->rc.inner;
+            const char *esc = emit_elem_c_escaped(ctx, in);
+            char lv[320];
+            int ln = snprintf(lv, sizeof(lv), "(*(%s *)p)", val_type);
+            int n = esc ? snprintf(drop_fn_name_buf, sizeof(drop_fn_name_buf),
+                                   "Iron_rc_value_drop_%s", esc) : -1;
+            if (n > 0 && (size_t)n < sizeof(drop_fn_name_buf) && ln > 0 &&
+                (size_t)ln < sizeof(lv)) {
+                ptrdiff_t have = shgeti(ctx->mono_registry, drop_fn_name_buf);
+                if (have < 0) {
+                    Iron_StrBuf body = iron_strbuf_create(128);
+                    if (in->kind == IRON_TYPE_STRING)
+                        iron_strbuf_appendf(&body, "    iron_string_release(&%s);\n", lv);
+                    else
+                        emit_drop_lvalue(&body, 1, ctx, in, lv);
+                    char *key = iron_arena_strdup(ctx->arena, drop_fn_name_buf, (size_t)n);
+                    if (!key) iron_oom_abort("emit_c RC_ALLOC value drop name");
+                    shput(ctx->mono_registry, key, body.len > 0);
+                    if (body.len > 0)
+                        iron_strbuf_appendf(&ctx->lifted_funcs, "static void %s(void *p) {\n%s}\n",
+                                            drop_fn_name_buf, iron_strbuf_get(&body));
+                    iron_strbuf_free(&body);
+                    have = shgeti(ctx->mono_registry, drop_fn_name_buf);
+                }
+                if (ctx->mono_registry[have].value) drop_fn_arg = drop_fn_name_buf;
+            }
         }
 
         emit_indent(sb, ind);
