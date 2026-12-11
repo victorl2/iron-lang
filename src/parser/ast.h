@@ -985,6 +985,13 @@ typedef struct {
      * container (`Channel[Int](4)`, `Box(v)`, `Arena(n)`): the namespace
      * method call the rest of the pipeline already lowers. */
     Iron_Node         *desugared;
+    /* Set by typecheck.c when a construction of a generic object without
+     * written type arguments (`Gb(1)`) is pointed at the instance its
+     * arguments inferred: the template's name as written. A later check
+     * against an expected instance of the same template (an argument
+     * typed before its method was known, then against the parameter)
+     * redoes the inference from it (#1279). */
+    Iron_Node         *generic_callee;
 } Iron_CallExpr;
 
 typedef struct {

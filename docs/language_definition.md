@@ -992,10 +992,15 @@ function, the field in an object construction, or the element of a list
 or tuple whose type is known; a `shared` or `T?` expected type gives its
 inner type. This covers the library containers (`Channel`, `Mutex`,
 `RWLock`, `Box`, `Map`, `Set`), generic objects and generic functions
-whose type parameters appear in the return type. Written type arguments
-and those the arguments fix are never replaced: when they disagree with
-the expected type the program is rejected with a type mismatch naming
-both (`E0202`).
+whose type parameters appear in the return type. A generic object
+construction or enum construct without written type arguments whose
+arguments all fit the expected instance is that instance, as each
+argument fits a binding of its parameter's type: `Gb(A(1))` where a
+`Gb[I1]` is expected and `A` declares `impl I1`, `Gb(1)` where a
+`Gb[Int?]` is, `Mb.So(1)` where an `Mb[Int?]` is. Written type arguments
+are never replaced, and when the arguments do not fit (`Gb(1)` where a
+`Gb[String]` is expected) they keep the type arguments they fix and the
+program is rejected with a type mismatch naming both (`E0202`).
 
 ```iron
 object Stack[T] {

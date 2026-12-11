@@ -1,0 +1,15 @@
+// #1279: a generic object construction without type arguments is the
+// expected instance when its arguments fit it.
+interface I1 {
+}
+object A impl I1 {
+    val v: Int
+}
+object Gb[T] {
+    val v: T
+}
+func main() {
+    val g: Gb[I1] = Gb(A(1))
+    val h: Gb[Int?] = Gb(1)
+    println("ok")
+}

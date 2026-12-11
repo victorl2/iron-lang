@@ -6210,6 +6210,59 @@ static void infer_object_generic_args(TypeCtx *ctx, Iron_ObjectDecl *od,
     }
 }
 
+/* The instance of the generic object `tmpl` that the expected type `expd`
+ * is (through `T?` and `shared`), with its type arguments; NULL otherwise. */
+static Iron_ObjectDecl *expected_instance_of(Iron_Node *tmpl, Iron_Type *expd,
+                                             Iron_Type ***iargs, int *iargc) {
+    if (expd && expd->kind == IRON_TYPE_NULLABLE) expd = expd->nullable.inner;
+    if (expd && expd->kind == IRON_TYPE_RC) expd = expd->rc.inner;
+    if (!tmpl || !expd || expd->kind != IRON_TYPE_OBJECT || !expd->object.decl ||
+        !expd->object.decl->name || !strstr(expd->object.decl->name, "__"))
+        return NULL;
+    *iargs = NULL;
+    *iargc = 0;
+    if (iron_generics_instance_of(expd->object.decl->name, iargs, iargc) != tmpl || !*iargs)
+        return NULL;
+    return expd->object.decl;
+}
+
+/* A construction of a generic object without written type arguments whose
+ * arguments fit the expected instance is that instance: `Gb(A(1))` where a
+ * `Gb[I1]` is expected, `Gb(1)` where a `Gb[Int?]` is, as a generic enum
+ * construct is (#1279). `bind` holds what the arguments inferred; it is
+ * replaced by the expected instance's arguments when every argument is
+ * assignable to its parameter or field there. Otherwise it stays, and the
+ * mismatch is reported against the inferred instance. An argument that
+ * takes its type from its parameter (a lambda leaving out its types, an
+ * open generic construction) is checked against the instance later. */
+static void prefer_expected_instance(TypeCtx *ctx, Iron_Node *tmpl, Iron_Type *expd,
+                                     Iron_Node **args, int argc,
+                                     Iron_Type **bind, int ngp) {
+    Iron_Type **iargs = NULL;
+    int iargc = 0;
+    Iron_ObjectDecl *inst = expected_instance_of(tmpl, expd, &iargs, &iargc);
+    if (!inst || iargc != ngp) return;
+    bool differs = false;
+    for (int i = 0; i < ngp; i++)
+        if (!bind[i] || !iargs[i] || !iron_type_equals(bind[i], iargs[i])) differs = true;
+    if (!differs) return;
+    Iron_MethodDecl *init = iron_find_init_by_name(ctx, inst->name, NULL);
+    if (init ? init->param_count - 1 != argc : inst->field_count != argc) return;
+    for (int i = 0; i < argc; i++) {
+        Iron_Node *ann = init
+            ? (init->params[i + 1] ? ((Iron_Param *)init->params[i + 1])->type_ann : NULL)
+            : (inst->fields[i] ? ((Iron_Field *)inst->fields[i])->type_ann : NULL);
+        Iron_Type *pt = ann ? resolve_type_annotation(ctx, ann) : NULL;
+        if (!pt || pt->kind == IRON_TYPE_ERROR) return;
+        if (arg_waits_for_param(ctx, args[i])) continue;
+        Iron_Type *at = check_expected_value(ctx, args[i], pt);
+        if (!at || at->kind == IRON_TYPE_ERROR ||
+            (!types_assignable(pt, at) && !is_int_literal_narrowing(pt, at, args[i])))
+            return;
+    }
+    for (int i = 0; i < ngp; i++) bind[i] = iargs[i];
+}
+
 /* A call to a user generic function or a construction of a user generic
  * object (`f(x)`, `f[Int](x)`, `C[Int](x)`): request the instance and, once
  * it exists, point the callee at it so the call is checked as an ordinary
@@ -6288,6 +6341,7 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
             unify_generic(((Iron_FuncDecl *)tmpl)->return_type, return_expd,
                           gps, ngp, bind);
         } else {
+            prefer_expected_instance(ctx, tmpl, expd, ce->args, ce->arg_count, bind, ngp);
             bind_from_expected_instance(tmpl, expd, bind, ngp);
         }
     }
@@ -6315,6 +6369,8 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
     nid->span = ce->callee->span;
     nid->name = mangled;
     nid->resolved_sym = isym;
+    if (tmpl->kind == IRON_NODE_OBJECT_DECL && !explicit_args && !explicit_arg)
+        ce->generic_callee = ce->callee;
     ce->callee = (Iron_Node *)nid;
     return true;
 }
@@ -7267,6 +7323,25 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     ce->resolved_type = result;
                     break;
                 }
+            }
+
+            /* A construction whose type arguments its arguments inferred,
+             * checked again where another instance of its object is
+             * expected (an argument typed before its method was known,
+             * then against the parameter; a later round): the inference
+             * is redone against that instance (#1279). */
+            if (ce->generic_callee && expd && ce->callee &&
+                ce->callee->kind == IRON_NODE_IDENT) {
+                Iron_Ident *gid = (Iron_Ident *)ce->generic_callee;
+                Iron_Symbol *gsym = gid->kind == IRON_NODE_IDENT && gid->name
+                    ? iron_scope_lookup(ctx->global_scope, gid->name) : NULL;
+                Iron_Type **eargs = NULL;
+                int eargc = 0;
+                Iron_ObjectDecl *einst = gsym && gsym->decl_node
+                    ? expected_instance_of(gsym->decl_node, expd, &eargs, &eargc) : NULL;
+                const char *cur = ((Iron_Ident *)ce->callee)->name;
+                if (einst && cur && strcmp(cur, einst->name) != 0)
+                    ce->callee = ce->generic_callee;
             }
 
             /* User generics: redirect to the instance (or, in the round
@@ -9991,6 +10066,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         }
                     } else {
                         infer_object_generic_args(ctx, god, ce->args, ce->arg_count, gargs);
+                        prefer_expected_instance(ctx, sym->decl_node, expd, ce->args,
+                                                 ce->arg_count, gargs, gn);
                         bind_from_expected_instance(sym->decl_node, expd, gargs, gn);
                     }
                     for (int gi = 0; gi < gn; gi++) if (!gargs[gi]) all = false;
