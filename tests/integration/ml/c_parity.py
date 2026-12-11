@@ -28,8 +28,9 @@ import sys
 
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The value helpers the emitter writes for a type when some code uses them.
-# A list type's declaration, written when some code uses the list type.
-LIST_DECL = re.compile(r"^IRON_LIST_DECL\((\w+),")
+# A list type's declaration and implementation macros, written when some
+# code uses the list type.
+LIST_DECL = re.compile(r"^IRON_LIST_\w+\((\w+),")
 TYPE_HELPER = re.compile(r"^(?:static )?(?:inline )?[\w ]+?\*? ?(Iron_(?:Optional|List)_\w+_(?:copied|drop|free|clone))\(")
 # A type's tag is its place among the program's types: the C names it by
 # the macro, whose value moves with the types before it.
@@ -105,7 +106,12 @@ def chunks(path):
             cur.append(line)
             depth += line.count("{") - line.count("}")
             s = line.rstrip()
-            if depth <= 0 and (s.endswith(";") or s.endswith("}") or s == "" or s.startswith("#")):
+            # A runtime macro line (IRON_LIST_DECL(T, T)) ends a
+            # declaration too, though it has no semicolon: glued to the
+            # next one, a type declared elsewhere in the other C would
+            # make both differ.
+            macro = s.startswith("IRON_") and s.endswith(")")
+            if depth <= 0 and (s.endswith(";") or s.endswith("}") or s == "" or s.startswith("#") or macro):
                 text = canon_labels(TAG.sub(r"\1 N", "".join(cur)))
                 if text.strip():
                     out.append(text)

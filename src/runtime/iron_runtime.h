@@ -1243,6 +1243,14 @@ void iron_thread_set_name(const char *name);
 /* The OS id of the calling thread, as debuggers show it (Linux tid,
  * macOS thread id, Windows thread id). */
 uint64_t iron_thread_os_id(void);
+/* For a thread the runtime did not start that runs Iron code (a native
+ * library calling an Iron callback on its own thread): when that thread
+ * exits, its stack scope number and cached generation slots go back, as
+ * they do for a runtime thread. Call it on the thread before the Iron
+ * code; idempotent, and a thread-local test after the first call. Other
+ * per-thread state (the thread id, lock holders, arenas) is made lazily
+ * on any thread and needs nothing. */
+void iron_thread_adopt(void);
 int  iron_thread_join(iron_thread_t t);
 int  iron_thread_detach(iron_thread_t t);
 iron_thread_t iron_thread_self(void);

@@ -15,7 +15,8 @@
 # this measures what that costs. one_optimizer.iron, one layer trained by
 # Adam, guards any program that trains. one_loader.iron, a data loader
 # with workers over a tensor dataset, guards any program that loads data,
-# within MAX_MILLIONS. frontend/nn.iron,
+# and one_function.iron, a hook and a custom function, any program that
+# uses them, both within MAX_MILLIONS. frontend/nn.iron,
 # frontend/layers.iron and frontend/optim.iron exercise most of the layers
 # or optimizers on purpose, against native C++. Each of these has a budget
 # of its own, about 10% above what it took once interface default bodies
@@ -32,9 +33,9 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/iron-ml-budget-XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK" || exit 1
 status=0
-for prog in check_only.iron one_layer.iron one_optimizer.iron one_loader.iron frontend/autograd.iron \
-            frontend/serialize.iron frontend/nn.iron frontend/layers.iron frontend/optim.iron \
-            frontend/data.iron; do
+for prog in check_only.iron one_layer.iron one_optimizer.iron one_loader.iron one_function.iron \
+            frontend/autograd.iron frontend/serialize.iron frontend/nn.iron frontend/layers.iron \
+            frontend/optim.iron frontend/data.iron frontend/function.iron; do
     case $prog in
         one_layer.iron) budget=297 ;;
         one_optimizer.iron) budget=326 ;;

@@ -91,9 +91,25 @@ check() {
     fi
 }
 
+# check_panic NAME ARGS MESSAGE: the program, run with ARGS, prints its
+# .out, exits 134 and names MESSAGE on standard error.
+check_panic() {
+    (cd / && "$WORK/elsewhere/$1" $2) >"$WORK/$1.actual" 2>"$WORK/$1.stderr"
+    rc=$?
+    if [ $rc -eq 134 ] && diff -u "$HERE/$1.out" "$WORK/$1.actual" &&
+       grep -q "$3" "$WORK/$1.stderr"; then
+        echo "ok $1 $2"
+    else
+        echo "FAIL $1 $2: exit $rc"
+        cat "$WORK/$1.actual" "$WORK/$1.stderr"
+        fails=$((fails + 1))
+    fi
+}
+
 case "$MODE" in
 cpu)
-    for name in acceptance shape_error view_lifetime ownership loop element_types data_workers; do
+    for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
+                hooks hook_threads; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
     # `iron run` builds in a temporary directory and runs from there.
@@ -134,6 +150,15 @@ cpu)
             fails=$((fails + 1))
         fi
     fi
+    # And in a hook or a custom backward, which LibTorch's autograd engine
+    # calls from inside its C++ backward: an assert, a failed run-time
+    # check, and a Mutex the thread already holds.
+    if build hook_panic "$HERE/hook_panic.iron"; then
+        for mode in hook:"the hook panics" function:"the custom backward panics" \
+                    check:"index out of bounds" lock:"Mutex lock already held"; do
+            check_panic hook_panic "${mode%%:*}" "${mode#*:}"
+        done
+    fi
     # The same for a panic in a dataset's get on a data loader worker.
     if build data_panic "$HERE/data_panic.iron"; then
         (cd / && "$WORK/elsewhere/data_panic") >"$WORK/data_panic.actual" 2>"$WORK/data_panic.stderr"
@@ -153,7 +178,8 @@ cpu)
     export IRON_CFLAGS
     # With leak checking: every program frees every handle and payload.
     RUN_ASAN_OPTIONS=detect_leaks=1
-    for name in acceptance shape_error view_lifetime ownership loop element_types data_workers; do
+    for name in acceptance shape_error view_lifetime ownership loop element_types data_workers \
+                hooks hook_threads; do
         build "$name" "$HERE/$name.iron" && check "$name"
     done
     ;;
@@ -163,14 +189,16 @@ cpu)
     # exit with 66, which check counts as a failure.
     IRON_CFLAGS="-fsanitize=thread -g"
     export IRON_CFLAGS
-    if build data_workers "$HERE/data_workers.iron"; then
-        check data_workers
-        if grep -q "ThreadSanitizer" "$WORK/data_workers.stderr"; then
-            echo "FAIL data_workers: ThreadSanitizer report"
-            cat "$WORK/data_workers.stderr"
-            fails=$((fails + 1))
+    for name in data_workers hook_threads; do
+        if build $name "$HERE/$name.iron"; then
+            check $name
+            if grep -q "ThreadSanitizer" "$WORK/$name.stderr"; then
+                echo "FAIL $name: ThreadSanitizer report"
+                cat "$WORK/$name.stderr"
+                fails=$((fails + 1))
+            fi
         fi
-    fi
+    done
     ;;
 --gpu)
     build gpu "$HERE/gpu/gpu.iron" || exit 1
@@ -225,6 +253,34 @@ cpu)
             cat "$WORK/gpu_train.stderr"
             fails=$((fails + 1))
         fi
+    fi
+    # Hooks and custom functions on LibTorch's device thread, which the
+    # Iron runtime did not start.
+    if build gpu_hooks "$HERE/gpu/gpu_hooks.iron"; then
+        (cd / && "$WORK/elsewhere/gpu_hooks") >"$WORK/gpu_hooks.actual" 2>"$WORK/gpu_hooks.stderr"
+        rc=$?
+        cat "$WORK/gpu_hooks.actual"
+        for want in "hook gradients on cuda:0 doubled: true" "counter locked by hooks and a task: true" \
+                    "custom output on cuda: true" "custom backward on cuda: true" \
+                    "hook error on cuda reaches the caller: true"; do
+            if ! grep -qF "$want" "$WORK/gpu_hooks.actual"; then
+                echo "FAIL gpu_hooks: no line '$want'"
+                fails=$((fails + 1))
+            fi
+        done
+        if grep -q "FAIL" "$WORK/gpu_hooks.actual" || [ $rc -ne 0 ]; then
+            echo "FAIL gpu_hooks: exit $rc"
+            cat "$WORK/gpu_hooks.stderr"
+            fails=$((fails + 1))
+        fi
+    fi
+    # A panic and a failed run-time check there stop the program as on
+    # any thread.
+    if build hook_panic "$HERE/hook_panic.iron"; then
+        for mode in hook:"the hook panics" function:"the custom backward panics" \
+                    check:"index out of bounds"; do
+            check_panic hook_panic "cuda ${mode%%:*}" "${mode#*:}"
+        done
     fi
     ;;
 *)

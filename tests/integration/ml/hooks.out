@@ -1,0 +1,24 @@
+-- errors
+hook error: InvalidArgument Tensor.backward: my_hook: refused
+no gradient after the error: true
+hook on a constant: Torch Tensor.register_hook: cannot register a hook on a variable that doesn't require gradient
+remove a hook never registered: Torch Tensor.remove_hook: Invalid index, no hook at position 12
+remove a negative id: InvalidArgument Tensor.remove_hook: no hook -1
+forward error: Value Ml.apply: FailingForward: no outputs today
+backward error: Index Tensor.backward: FailingBackward: lost the gradient
+too many gradients: InvalidArgument Tensor.backward: the custom function's backward returned 2 gradients for 1 inputs
+saved tensor changed in place: true
+wrong half: Value Ml.apply: WrongHalf: saved in forward: saved tensors are read in backward; needs_input_grad in forward: needs_input_grad is for backward; int 7, as float null, string seven, missing null
+-- reentrant
+first backward, hook applied: [30, 30]
+second backward, hook gone: [3, 3]
+hook calls: 1
+removing it again: no error
+gradients on in the hook: false
+outer gradient: [2, 2]
+inner gradient: [10]
+gradients on after the backward: true
+-- lifetime
+hook used its capture: [202, 202]
+a custom node in the graph: true
+tensors released with the graph and the hook: true

@@ -1,0 +1,310 @@
+// function.iron -- tensor hooks and custom autograd functions of the ml
+// module (#1100, slice 3e), compared line for line with function_ref.cpp
+// by run_frontend.sh: a hook that scales a gradient, one that replaces a
+// leaf's, a removed hook, and custom functions with saved tensors and
+// values, two inputs, needs_input_grad, unmaterialized gradients,
+// non-differentiable outputs and an input changed in place.
+import ml
+import os
+
+object T {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.ok(r)
+    }
+
+    static func all(r: MlResult[[Tensor]]) -> [Tensor] {
+        match r {
+            MlResult.Ok(ts) -> return ts.copy()
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.all(r)
+    }
+
+    static func id(r: MlResult[Int]) -> Int {
+        match r {
+            MlResult.Ok(i) -> return i
+            MlResult.Err(e) -> {
+                println("unexpected error: {e.to_string()}")
+                OS.exit(2)
+            }
+        }
+        return T.id(r)
+    }
+
+    static func must(e: MlError?) {
+        if e != null {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+
+    static func leaf(xs: [Float]) -> Tensor {
+        val t = T.ok(Ml.from_floats(xs, [xs.len()], MlDevice.cpu()))
+        return T.ok(t.requires_grad_())
+    }
+
+    static func show(label: String, t: Tensor?) {
+        if t == null {
+            println("{label}: null")
+            return
+        }
+        var bits: [String] = []
+        match t.to_floats() {
+            MlResult.Ok(vs) -> {
+                for v in vs {
+                    bits.push("{v.to_bits()}")
+                }
+            }
+            MlResult.Err(e) -> bits.push("error")
+        }
+        var g = 0
+        if t.requires_grad() {
+            g = 1
+        }
+        println("{label}: grad={g} values=[{" ".join(bits)}]")
+    }
+}
+
+// Inside forward and backward, which are readonly (no I/O): an
+// unexpected error stops the program through assert.
+object V {
+    static func ok(r: MlResult[Tensor]) -> Tensor {
+        match r {
+            MlResult.Ok(t) -> return t
+            MlResult.Err(e) -> assert(false, e.to_string())
+        }
+        return V.ok(r)
+    }
+
+    static func all(r: MlResult[[Tensor]]) -> [Tensor] {
+        match r {
+            MlResult.Ok(ts) -> return ts.copy()
+            MlResult.Err(e) -> assert(false, e.to_string())
+        }
+        return V.all(r)
+    }
+
+    static func must(e: MlError?) {
+        if e != null {
+            assert(false, e.to_string())
+        }
+    }
+}
+
+// The cube, with x saved for backward and the exponent in saved_data.
+threadsafe object MlCube impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        val x = inputs[0]
+        V.must(ctx.save_for_backward([x]))
+        V.must(ctx.set_float("k", 3.0))
+        val y = V.ok(x.pow_tensor_scalar(MlScalar.int(3)))
+        val ok: MlResult[[Tensor]] = MlResult.Ok([y])
+        return ok
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val saved = V.all(ctx.saved())
+        var k = 0.0
+        val kk = ctx.float("k")
+        if kk != null {
+            k = kk
+        }
+        val x2 = V.ok(saved[0].pow_tensor_scalar(MlScalar.int(2)))
+        val g = grads[0]
+        var out: [Tensor?] = [null]
+        if g != null {
+            out = [V.ok(V.ok(x2.mul_scalar(MlScalar.float(k))).mul_tensor(g))]
+        }
+        val ok: MlResult[[Tensor?]] = MlResult.Ok(out.take())
+        return ok
+    }
+}
+
+// a * x + y; no gradient for an input that does not need one.
+threadsafe object MlScaleAdd impl MlFunction {
+    val a: Float
+
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        val ax = V.ok(inputs[0].mul_scalar(MlScalar.float(self.a)))
+        val ok: MlResult[[Tensor]] = MlResult.Ok([V.ok(ax.add_tensor(inputs[1]))])
+        return ok
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val g = grads[0]
+        var gx: Tensor? = null
+        var gy: Tensor? = null
+        if g != null {
+            if MlScaleAdd.needs(ctx, 0) {
+                gx = V.ok(g.mul_scalar(MlScalar.float(self.a)))
+            }
+            if MlScaleAdd.needs(ctx, 1) {
+                gy = g
+            }
+        }
+        val ok: MlResult[[Tensor?]] = MlResult.Ok([gx, gy])
+        return ok
+    }
+
+    static func needs(ctx: MlAutogradContext, i: Int) -> Bool {
+        match ctx.needs_input_grad(i) {
+            MlResult.Ok(b) -> return b
+            MlResult.Err(e) -> return false
+        }
+    }
+}
+
+// Two outputs, 2x and 3x, with gradients not materialized: an unused
+// output's gradient arrives as null, which shows as 100 added (or not).
+threadsafe object MlTwoOut impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        V.must(ctx.set_materialize_grads(false))
+        val a = V.ok(inputs[0].mul_scalar(MlScalar.int(2)))
+        val b = V.ok(inputs[0].mul_scalar(MlScalar.int(3)))
+        val ok: MlResult[[Tensor]] = MlResult.Ok([a, b])
+        return ok
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val g0 = grads[0]
+        val g1 = grads[1]
+        var marker = 100.0
+        if g1 != null {
+            marker = 0.0
+        }
+        var out: [Tensor?] = [null]
+        if g0 != null {
+            out = [V.ok(V.ok(g0.mul_scalar(MlScalar.int(2))).add_scalar(MlScalar.float(marker)))]
+        }
+        val ok: MlResult[[Tensor?]] = MlResult.Ok(out.take())
+        return ok
+    }
+}
+
+// 2x and the mask x > 0, the mask marked non-differentiable.
+threadsafe object MlMasked impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        val y = V.ok(inputs[0].mul_scalar(MlScalar.int(2)))
+        val m = V.ok(V.ok(inputs[0].gt_scalar(MlScalar.int(0))).to_dtype(MlDtype.Float64))
+        V.must(ctx.mark_non_differentiable([m]))
+        val ok: MlResult[[Tensor]] = MlResult.Ok([y, m])
+        return ok
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val g = grads[0]
+        var out: [Tensor?] = [null]
+        if g != null {
+            out = [V.ok(g.mul_scalar(MlScalar.int(2)))]
+        }
+        val ok: MlResult[[Tensor?]] = MlResult.Ok(out.take())
+        return ok
+    }
+}
+
+// Doubles its input in place (mark_dirty) and returns it.
+threadsafe object MlDoubleInPlace impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        val x = inputs[0]
+        val r = V.ok(x.mul_scalar_(MlScalar.int(2)))
+        V.must(ctx.mark_dirty([x]))
+        val ok: MlResult[[Tensor]] = MlResult.Ok([x])
+        return ok
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val g = grads[0]
+        var out: [Tensor?] = [null]
+        if g != null {
+            out = [V.ok(g.mul_scalar(MlScalar.int(2)))]
+        }
+        val ok: MlResult[[Tensor?]] = MlResult.Ok(out.take())
+        return ok
+    }
+}
+
+func hooks() {
+    println("-- hooks")
+    val x = T.leaf([1.0, 2.0, 3.0])
+    val y = T.ok(x.mul_tensor(x))
+    val h = T.id(y.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.mul_scalar(MlScalar.int(2))))
+        return r
+    }))
+    println("hook id: {h}")
+    T.must(T.ok(y.sum()).backward())
+    T.show("doubled", x.grad())
+
+    val z = T.leaf([1.0, 2.0])
+    val k = T.id(z.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        val r: MlResult[Tensor?] = MlResult.Ok(T.ok(g.add_scalar(MlScalar.int(1))))
+        return r
+    }))
+    T.must(T.ok(T.ok(z.mul_scalar(MlScalar.int(5))).sum()).backward())
+    T.show("replaced", z.grad())
+    T.must(z.remove_hook(k))
+    T.must(z.set_grad(null))
+    T.must(T.ok(T.ok(z.mul_scalar(MlScalar.int(5))).sum()).backward())
+    T.show("removed", z.grad())
+
+    val w = T.leaf([4.0])
+    val keep = T.id(w.register_hook(func(g: Tensor) -> MlResult[Tensor?] {
+        val r: MlResult[Tensor?] = MlResult.Ok(null)
+        return r
+    }))
+    T.must(T.ok(T.ok(w.mul_scalar(MlScalar.int(7))).sum()).backward())
+    T.show("kept", w.grad())
+}
+
+func functions() {
+    println("-- functions")
+    val x = T.leaf([1.0, 2.0, 3.0])
+    val ys = T.all(Ml.apply(MlCube(), [x]))
+    T.show("cube", ys[0])
+    T.must(T.ok(ys[0].sum()).backward())
+    T.show("cube grad", x.grad())
+    println("cube node: {ys[0].grad_fn_name() != null}")
+
+    val a = T.leaf([1.0, 2.0])
+    val b = T.ok(Ml.from_floats([10.0, 20.0], [2], MlDevice.cpu()))
+    val s = T.all(Ml.apply(MlScaleAdd(1.5), [a, b]))
+    T.show("scale add", s[0])
+    T.must(T.ok(s[0].sum()).backward())
+    T.show("scale add grad a", a.grad())
+    T.show("scale add grad b", b.grad())
+
+    val c = T.leaf([1.0, 2.0])
+    val two = T.all(Ml.apply(MlTwoOut(), [c]))
+    T.must(T.ok(two[0].sum()).backward())
+    T.show("unmaterialized", c.grad())
+
+    val d = T.leaf([-1.0, 2.0])
+    val m = T.all(Ml.apply(MlMasked(), [d]))
+    T.show("masked value", m[0])
+    T.show("masked mask", m[1])
+    T.must(T.ok(m[0].sum()).backward())
+    T.show("masked grad", d.grad())
+
+    val e = T.leaf([1.0, 3.0])
+    val e2 = T.ok(e.mul_scalar(MlScalar.int(1)))
+    val dbl = T.all(Ml.apply(MlDoubleInPlace(), [e2]))
+    T.show("in place", dbl[0])
+    T.show("in place input", e2)
+    T.must(T.ok(dbl[0].sum()).backward())
+    T.show("in place grad", e.grad())
+}
+
+func main() {
+    hooks()
+    functions()
+}

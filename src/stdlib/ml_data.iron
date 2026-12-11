@@ -177,12 +177,9 @@ object MlTransforms {
     static func normalize(mean: [Float], stddev: [Float]) -> threadsafe func(MlExample) -> MlResult[MlExample] {
         val m = MlDataSupport.per_channel(mean)
         val s = MlDataSupport.per_channel(stddev)
-        // Returned through a field: a lambda returned as a threadsafe func
-        // directly does not compile yet (#1402).
-        val holder = MlDataTransform(func(e: MlExample) -> MlResult[MlExample] {
+        return func(e: MlExample) -> MlResult[MlExample] {
             return MlDataSupport.normalize(e, m, s)
-        })
-        return holder.apply
+        }
     }
 }
 
@@ -557,11 +554,6 @@ nocopy object MlDataLoader {
             val n = await self.tasks.pop()
         }
     }
-}
-
-// Not part of the API.
-object MlDataTransform {
-    val apply: threadsafe func(MlExample) -> MlResult[MlExample]
 }
 
 // Not part of the API.

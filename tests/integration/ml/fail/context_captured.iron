@@ -1,0 +1,22 @@
+// An MlAutogradContext is lent to one forward or backward call: a closure
+// bound to a name may not capture it (E0286), so no later call can reach it.
+import ml
+
+threadsafe object Keeps impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        val later = func() -> Bool {
+            return ctx.int("n") != null
+        }
+        val ok: MlResult[[Tensor]] = MlResult.Ok(inputs.copy())
+        return ok
+    }
+
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        val ok: MlResult[[Tensor?]] = MlResult.Ok(grads.copy())
+        return ok
+    }
+}
+
+func main() {
+    println("unreachable")
+}

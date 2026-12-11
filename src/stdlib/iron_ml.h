@@ -111,6 +111,22 @@ bool                  Iron_mlnative_anomaly_mode_enabled(void);
 void                  Iron_mlnative_anomaly_mode_set(bool on, bool check_nan);
 int64_t               Iron_mlnative_guard_new(int64_t kind, bool on);
 void                  Iron_mlnative_guard_release(int64_t g);
+void Iron_mlnative_callback_fail(int64_t code, Iron_String message);
+Iron_MlHandleResult Iron_mlnative_register_hook(int64_t t, Iron_Closure hook);
+Iron_MlStatusResult Iron_mlnative_remove_hook(int64_t t, int64_t id);
+Iron_MlHandlesResult Iron_mlnative_function_apply(Iron_Closure forward, Iron_Closure backward,
+                                                  Iron_List_int64_t inputs);
+Iron_MlHandlesResult Iron_mlnative_call_inputs(int64_t c);
+Iron_MlStatusResult Iron_mlnative_call_set_results(int64_t c, Iron_List_int64_t items);
+Iron_MlStatusResult Iron_mlnative_call_save_for_backward(int64_t c, Iron_List_int64_t items);
+Iron_MlHandlesResult Iron_mlnative_call_saved(int64_t c);
+Iron_MlStatusResult Iron_mlnative_call_mark_dirty(int64_t c, Iron_List_int64_t items);
+Iron_MlStatusResult Iron_mlnative_call_mark_non_differentiable(int64_t c, Iron_List_int64_t items);
+Iron_MlStatusResult Iron_mlnative_call_set_materialize_grads(int64_t c, bool on);
+Iron_MlBoolResult Iron_mlnative_call_needs_input_grad(int64_t c, int64_t i);
+Iron_MlStatusResult Iron_mlnative_call_set_data(int64_t c, Iron_String key, int64_t kind, int64_t i, double f,
+                                                Iron_String s);
+Iron_MlValueResult Iron_mlnative_call_data(int64_t c, Iron_String key, int64_t want);
 
 /* ml_serialize.iron */
 Iron_MlHandleResult   Iron_mlnative_output_archive_new(void);

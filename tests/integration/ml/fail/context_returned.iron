@@ -1,0 +1,11 @@
+// An MlAutogradContext is lent to one forward or backward call: returning
+// it is E0286 (it is nocopy), so it cannot outlive the call.
+import ml
+
+func keep_it(ctx: MlAutogradContext) -> MlAutogradContext {
+    return ctx
+}
+
+func main() {
+    println("unreachable")
+}

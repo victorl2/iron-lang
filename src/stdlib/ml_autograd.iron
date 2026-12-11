@@ -65,6 +65,38 @@ patch object Tensor {
         return MlSupport.status(code, message, "Tensor.set_grad")
     }
 
+    // Calls hook with this tensor's gradient whenever one is computed
+    // (upstream Tensor::register_hook). A non-null result replaces the
+    // gradient. The result is the hook's id for remove_hook. The hook runs
+    // where LibTorch's autograd engine runs it: on the thread that called
+    // backward for a CPU tensor, on LibTorch's device thread for a GPU
+    // one; hence a threadsafe func. An error it returns ends the backward,
+    // which returns that error. The tensor must require a gradient.
+    readonly func register_hook(hook: threadsafe func(Tensor) -> MlResult[Tensor?]) -> MlResult[Int] {
+        val (id, code, message) = MlNative.register_hook(self.owner.raw, func(g: Int) -> Int {
+            match hook(MlSupport.adopt(MlNative.tensor_retain(g))) {
+                MlResult.Ok(r) -> {
+                    if r == null {
+                        return 0
+                    }
+                    return MlNative.tensor_retain(r.owner.raw)
+                }
+                MlResult.Err(e) -> {
+                    return MlAutogradSupport.fail(e)
+                }
+            }
+        })
+        return MlSupport.int_result(id, code, message, "Tensor.register_hook")
+    }
+
+    // Unregister a hook by the id register_hook gave (upstream
+    // Tensor::remove_hook). A hook may remove itself: the call that is
+    // running finishes, and the hook is not called again.
+    readonly func remove_hook(id: Int) -> MlError? {
+        val (code, message) = MlNative.remove_hook(self.owner.raw, id)
+        return MlSupport.status(code, message, "Tensor.remove_hook")
+    }
+
     // The name of the autograd node that made this tensor ("MulBackward0"),
     // or null for a leaf or a tensor made without gradient tracking.
     readonly func grad_fn_name() -> String? {
@@ -103,6 +135,57 @@ patch object Ml {
         return ok
     }
 
+    // Run a custom differentiable function (upstream
+    // torch::autograd::Function<T>::apply): f.forward computes the outputs
+    // now, on this thread, with gradients off, and f.backward their
+    // inputs' gradients when a gradient flows back. Backward runs where
+    // LibTorch's autograd engine runs it (on the thread calling backward
+    // for CPU tensors, on LibTorch's device thread for GPU ones), and the
+    // node keeps f until the graph is freed, on whichever thread that is.
+    // apply keeps its own copy of f; the caller's value stays usable. A
+    // threadsafe object holds only vals and shared handles, so the copy
+    // shares every shared field with the caller's: state backward should
+    // share with the caller belongs in a shared field.
+    static func apply(f: MlFunction, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        val kept = f.copy()
+        val (hs, code, message) = MlNative.function_apply(func(c: Int) -> Int {
+            val (ins, icode, imessage) = MlNative.call_inputs(c)
+            if icode != 0 {
+                return MlAutogradSupport.fail(MlSupport.error(icode, "MlFunction.forward", imessage))
+            }
+            match kept.forward(MlAutogradContext(c), MlAutogradSupport.adopt_all(ins)) {
+                MlResult.Ok(outs) -> {
+                    val (rcode, rmessage) = MlNative.call_set_results(c, MlSupport.handles(outs))
+                    if rcode != 0 {
+                        return MlAutogradSupport.fail(MlSupport.error(rcode, "MlFunction.forward", rmessage))
+                    }
+                    return 0
+                }
+                MlResult.Err(e) -> {
+                    return MlAutogradSupport.fail(e)
+                }
+            }
+        }, func(c: Int) -> Int {
+            val (gs, gcode, gmessage) = MlNative.call_inputs(c)
+            if gcode != 0 {
+                return MlAutogradSupport.fail(MlSupport.error(gcode, "MlFunction.backward", gmessage))
+            }
+            match kept.backward(MlAutogradContext(c), MlAutogradSupport.adopt_optional(gs)) {
+                MlResult.Ok(grads) -> {
+                    val (rcode, rmessage) = MlNative.call_set_results(c, MlSupport.opt_handles(grads))
+                    if rcode != 0 {
+                        return MlAutogradSupport.fail(MlSupport.error(rcode, "MlFunction.backward", rmessage))
+                    }
+                    return 0
+                }
+                MlResult.Err(e) -> {
+                    return MlAutogradSupport.fail(e)
+                }
+            }
+        }, MlSupport.handles(inputs))
+        return MlSupport.tensor_list(hs, code, message, "Ml.apply")
+    }
+
     // The thread's gradient mode (upstream GradMode): operators record the
     // graph only while it is on. On by default.
     static func is_grad_enabled() -> Bool {
@@ -126,6 +209,115 @@ patch object Ml {
 
     static func set_anomaly_enabled(on: Bool, check_nan: Bool) {
         MlNative.anomaly_mode_set(on, check_nan)
+    }
+}
+
+// A custom differentiable function (upstream torch::autograd::Function<T>),
+// run with Ml.apply. forward gets the inputs and returns the outputs;
+// backward gets one gradient per output (null for an undefined one, see
+// set_materialize_grads) and returns one per input, null for none. Values
+// other than tensors are fields of the implementing object. backward may
+// run on another thread than apply, and the object is released with the
+// graph on whichever thread frees it, so the interface is threadsafe.
+threadsafe interface MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]]
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]]
+}
+
+// One call of an MlFunction's forward or backward (upstream
+// AutogradContext). It is lent to that call only: nocopy, so it cannot be
+// kept, returned or sent, and the bridge also refuses a use outside the
+// call (InvalidArgument). Values saved in forward are read in backward.
+nocopy object MlAutogradContext {
+    val raw: Int
+
+    // Tensors forward keeps for backward (upstream save_for_backward).
+    readonly func save_for_backward(ts: [Tensor]) -> MlError? {
+        val (code, message) = MlNative.call_save_for_backward(self.raw, MlSupport.handles(ts))
+        return MlSupport.status(code, message, "MlAutogradContext.save_for_backward")
+    }
+
+    // In backward, the tensors forward saved. An error if one of them was
+    // changed in place since (upstream's version check).
+    readonly func saved() -> MlResult[[Tensor]] {
+        val (hs, code, message) = MlNative.call_saved(self.raw)
+        return MlSupport.tensor_list(hs, code, message, "MlAutogradContext.saved")
+    }
+
+    // In forward: inputs forward changed in place; they must be outputs
+    // too (upstream mark_dirty).
+    readonly func mark_dirty(ts: [Tensor]) -> MlError? {
+        val (code, message) = MlNative.call_mark_dirty(self.raw, MlSupport.handles(ts))
+        return MlSupport.status(code, message, "MlAutogradContext.mark_dirty")
+    }
+
+    // In forward: outputs that have no gradient (upstream
+    // mark_non_differentiable).
+    readonly func mark_non_differentiable(ts: [Tensor]) -> MlError? {
+        val (code, message) = MlNative.call_mark_non_differentiable(self.raw, MlSupport.handles(ts))
+        return MlSupport.status(code, message, "MlAutogradContext.mark_non_differentiable")
+    }
+
+    // In forward: false passes an output's missing gradient to backward as
+    // null rather than as zeros (upstream set_materialize_grads; true by
+    // default).
+    readonly func set_materialize_grads(on: Bool) -> MlError? {
+        val (code, message) = MlNative.call_set_materialize_grads(self.raw, on)
+        return MlSupport.status(code, message, "MlAutogradContext.set_materialize_grads")
+    }
+
+    // In backward: whether input i needs a gradient (upstream
+    // needs_input_grad).
+    readonly func needs_input_grad(i: Int) -> MlResult[Bool] {
+        val (v, code, message) = MlNative.call_needs_input_grad(self.raw, i)
+        return MlSupport.bool_result(v, code, message, "MlAutogradContext.needs_input_grad")
+    }
+
+    // Values for backward under a key (upstream saved_data). A getter
+    // returns null for a missing key or a value of another type.
+    readonly func set_int(key: String, v: Int) -> MlError? {
+        return MlAutogradSupport.set_data(self.raw, key, 1, v, 0.0, "")
+    }
+    readonly func set_float(key: String, v: Float) -> MlError? {
+        return MlAutogradSupport.set_data(self.raw, key, 2, 0, v, "")
+    }
+    readonly func set_bool(key: String, v: Bool) -> MlError? {
+        var i = 0
+        if v {
+            i = 1
+        }
+        return MlAutogradSupport.set_data(self.raw, key, 3, i, 0.0, "")
+    }
+    readonly func set_string(key: String, v: String) -> MlError? {
+        return MlAutogradSupport.set_data(self.raw, key, 4, 0, 0.0, v)
+    }
+    readonly func int(key: String) -> Int? {
+        val (i, f, s, code, message) = MlNative.call_data(self.raw, key, 1)
+        if code != 0 {
+            return null
+        }
+        return i
+    }
+    readonly func float(key: String) -> Float? {
+        val (i, f, s, code, message) = MlNative.call_data(self.raw, key, 2)
+        if code != 0 {
+            return null
+        }
+        return f
+    }
+    readonly func bool(key: String) -> Bool? {
+        val (i, f, s, code, message) = MlNative.call_data(self.raw, key, 3)
+        if code != 0 {
+            return null
+        }
+        return i != 0
+    }
+    readonly func string(key: String) -> String? {
+        val (i, f, s, code, message) = MlNative.call_data(self.raw, key, 4)
+        if code != 0 {
+            return null
+        }
+        return s
     }
 }
 
@@ -201,6 +393,55 @@ object MlAutogradSupport {
         }
         return -1
     }
+
+    // A callback's error, reported to the bridge; -1 is what the callback
+    // then returns. The kind becomes the failed operation's; the message
+    // keeps the callback's operation name.
+    static func fail(e: MlError) -> Int {
+        MlNative.callback_fail(MlAutogradSupport.code(e.kind), e.to_string())
+        return -1
+    }
+
+    // MlSupport.kind backwards: the IRON_ML_ERR_* of a kind.
+    static func code(kind: MlErrorKind) -> Int {
+        match kind {
+            MlErrorKind.Torch -> return 1
+            MlErrorKind.Index -> return 2
+            MlErrorKind.Value -> return 3
+            MlErrorKind.Type -> return 4
+            MlErrorKind.NotImplemented -> return 5
+            MlErrorKind.OutOfMemory -> return 6
+            MlErrorKind.InvalidArgument -> return 7
+            MlErrorKind.Backend -> return 8
+            MlErrorKind.DeviceUnavailable -> return 9
+        }
+    }
+
+    static func adopt_all(hs: [Int]) -> [Tensor] {
+        var out: [Tensor] = []
+        for h in hs {
+            out.push(MlSupport.adopt(h))
+        }
+        return out.take()
+    }
+
+    // Handles where 0 is an undefined tensor.
+    static func adopt_optional(hs: [Int]) -> [Tensor?] {
+        var out: [Tensor?] = []
+        for h in hs {
+            if h == 0 {
+                out.push(null)
+            } else {
+                out.push(MlSupport.adopt(h))
+            }
+        }
+        return out.take()
+    }
+
+    static func set_data(c: Int, key: String, kind: Int, i: Int, f: Float, s: String) -> MlError? {
+        val (code, message) = MlNative.call_set_data(c, key, kind, i, f, s)
+        return MlSupport.status(code, message, "MlAutogradContext.set")
+    }
 }
 
 patch object MlNative {
@@ -215,4 +456,18 @@ patch object MlNative {
     static func anomaly_mode_set(on: Bool, check_nan: Bool) {}
     static func guard_new(kind: Int, on: Bool) -> Int {}
     static func guard_release(g: Int) {}
+    static func callback_fail(code: Int, message: String) {}
+    static func register_hook(t: Int, hook: threadsafe func(Int) -> Int) -> (Int, Int, String) {}
+    static func remove_hook(t: Int, id: Int) -> (Int, String) {}
+    static func function_apply(forward: func(Int) -> Int, backward: threadsafe func(Int) -> Int, inputs: [Int]) -> ([Int], Int, String) {}
+    static func call_inputs(c: Int) -> ([Int], Int, String) {}
+    static func call_set_results(c: Int, items: [Int]) -> (Int, String) {}
+    static func call_save_for_backward(c: Int, items: [Int]) -> (Int, String) {}
+    static func call_saved(c: Int) -> ([Int], Int, String) {}
+    static func call_mark_dirty(c: Int, items: [Int]) -> (Int, String) {}
+    static func call_mark_non_differentiable(c: Int, items: [Int]) -> (Int, String) {}
+    static func call_set_materialize_grads(c: Int, on: Bool) -> (Int, String) {}
+    static func call_needs_input_grad(c: Int, i: Int) -> (Bool, Int, String) {}
+    static func call_set_data(c: Int, key: String, kind: Int, i: Int, f: Float, s: String) -> (Int, String) {}
+    static func call_data(c: Int, key: String, want: Int) -> (Int, Float, String, Int, String) {}
 }

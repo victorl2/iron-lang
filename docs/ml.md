@@ -413,6 +413,101 @@ modes belong to a thread, as upstream's do, so a guard has to be dropped on
 the thread that made it. Dropped on another thread it restores nothing (that
 thread's modes are not the ones it changed) and is only freed.
 
+### Hooks and custom functions
+
+| Iron | Upstream |
+| --- | --- |
+| `t.register_hook(hook) -> MlResult[Int]`, `t.remove_hook(id)` | `Tensor::register_hook`, `Tensor::remove_hook` |
+| `threadsafe interface MlFunction`, `Ml.apply(f, inputs)` | `torch::autograd::Function<T>`, `T::apply` |
+| `MlAutogradContext` | `AutogradContext` |
+
+A hook is a `threadsafe func(Tensor) -> MlResult[Tensor?]`. It gets the
+tensor's gradient whenever one is computed, and a non-null result replaces
+that gradient. The tensor must require a gradient.
+
+A custom function is an object implementing `MlFunction`:
+
+<!-- doctest-skip: building installs the ml backend (LibTorch) -->
+```iron
+threadsafe object Cube impl MlFunction {
+    readonly func forward(ctx: MlAutogradContext, inputs: [Tensor]) -> MlResult[[Tensor]] {
+        val e = ctx.save_for_backward([inputs[0]])
+        ...  // return Ok([x^3])
+    }
+    readonly func backward(ctx: MlAutogradContext, grads: [Tensor?]) -> MlResult[[Tensor?]] {
+        ...  // ctx.saved()[0] is x; return Ok([3 x^2 * grads[0]])
+    }
+}
+
+val ys = Ml.apply(Cube(), [x])
+```
+
+- `forward` runs during `Ml.apply`, on that thread, with gradients off, as
+  upstream's does.
+- `backward` gets one gradient per output and returns one per input, null
+  for none. It gets null for an output whose gradient is undefined, but
+  only after `ctx.set_materialize_grads(false)`; otherwise that gradient
+  is zeros.
+- Values other than tensors are fields of the object, as upstream's extra
+  `apply` arguments are.
+- `MlAutogradContext` provides `save_for_backward` and `saved`,
+  `mark_dirty`, `mark_non_differentiable`, `set_materialize_grads`,
+  `needs_input_grad`, and typed `saved_data` setters and getters:
+  `set_int` and `int`, `set_float` and `float`, `set_bool` and `bool`,
+  `set_string` and `string`. A getter returns null for a missing key or a
+  value of another type.
+- The context is `nocopy` and lent to one call. Returning it or capturing
+  it in a closure that outlives the call is `E0286`. The bridge also
+  refuses any use outside that call (`InvalidArgument`), and refuses the
+  calls that belong to the other half: `saved` and `needs_input_grad` are
+  for backward, the others for forward.
+- `Ml.apply` keeps its own copy of `f` (`f.copy()`), and the caller's value
+  stays usable. A threadsafe object holds only `val`s and `shared` handles,
+  so the copy shares every `shared` field with the caller's value. State
+  that `backward` should share with the caller belongs in a `shared` field.
+
+**Threads.** Hooks and `backward` run where LibTorch's autograd engine runs
+them: on the thread that called `backward` (or `Ml.grad`) for CPU tensors,
+and on LibTorch's own device thread for GPU tensors. That is why a hook is a
+`threadsafe func` and `MlFunction` a `threadsafe interface`: they may run on
+another thread than the one that registered them, and on several at once
+when several threads run backward over graphs sharing one hook. To count or
+collect from a hook, capture a `shared Mutex[T]`.
+
+The bridge keeps a hook until it is removed, and a function until its graph
+node is freed. Either is released on the thread that frees it, which may be
+another thread than the one that made it. A LibTorch device thread was not
+started by the Iron runtime, so the C glue adopts it (`iron_thread_adopt`)
+before any Iron code runs there. That registers the thread so its
+stack-scope number and cached generation slots are given back when it
+exits. The rest of the runtime's per-thread state (the thread id behind the
+`Mutex` holder check, arenas) is made lazily on any thread.
+
+**Errors and panics.** An error a hook or `backward` returns ends the
+backward. `backward()` or `Ml.grad` then returns an error with the
+callback's kind, the outer operation's name, and the callback's
+`op: message` as its message. An error from `forward` is `Ml.apply`'s. The
+callback has returned before the bridge throws, so no C++ exception crosses
+Iron frames. A panic in a hook or in `backward`, a failed run-time check
+included, stops the program as any panic does (section 7.5), on whatever
+thread it runs.
+
+**Re-entrancy.**
+- A hook may remove itself: the running call finishes, and the hook is not
+  called again.
+- A hook or `backward` may run another backward or another `Ml.apply`.
+  The engine runs them with gradients off, as upstream does, so a hook
+  that builds a graph of its own turns gradients on for it with an
+  `MlGradModeGuard.new(true)`. The guard is dropped when the hook returns.
+- Removing an id that was never registered, or a negative one, is an
+  error. Removing a hook that was already removed does nothing, as
+  upstream.
+
+Not bound yet, and listed as missing in the inventory: hooks on a `grad_fn`
+node (pre- and post-hooks), post-accumulate-grad hooks,
+`Engine::queue_callback`, and `setup_context`-style functions. C++ modules
+have no forward hooks.
+
 ## Serialization
 
 `src/stdlib/ml_serialize.iron` reads and writes LibTorch's own archives, so a
@@ -647,7 +742,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 7) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 8) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned
@@ -697,9 +792,11 @@ label `ml`:
   tensor, generators, Scalar results and factory options;
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
-- `test_ml_backend_tsan`: `data_workers.iron` under ThreadSanitizer. The
-  Iron side is instrumented (the loader, its worker tasks and the channels
-  between them); LibTorch is not;
+- `test_ml_backend_tsan`: `data_workers.iron` and `hook_threads.iron` under
+  ThreadSanitizer. The Iron side is instrumented (the loader, its worker
+  tasks and the channels between them; hooks and custom functions run by
+  two threads at once and released on another thread than the one that
+  made them); LibTorch is not;
 - `test_ml_gpu`: the CUDA package on a GPU (device name, autograd on
   `cuda:0`, CPU and GPU results within tolerance, GPU faster than CPU on a
   4096 x 4096 matmul, a host copy outliving its GPU owner, a missing device
