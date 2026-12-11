@@ -44,7 +44,7 @@ object Loose impl Hashable {
 func distinct[T: Hashable](xs: [T]) -> Int {
     var s = Set[T]()
     for x in xs {
-        s.add(x)
+        s.add(x.copy())
     }
     return s.len()
 }

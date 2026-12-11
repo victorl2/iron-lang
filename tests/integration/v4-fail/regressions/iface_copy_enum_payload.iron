@@ -1,0 +1,29 @@
+-- Storing an interface binding in an enum payload: an interface value is never copied
+-- implicitly, whatever it holds (E0328, #1376).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+object Many impl Show {
+    val xs: [Int]
+    readonly func show() -> Int { return self.xs.len() }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+func main() {
+    val a: Show = One(1)
+    val e = E.A(a)
+    match e {
+        E.A(x) -> println("{x.show()}")
+        E.B -> println("b")
+    }
+}

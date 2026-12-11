@@ -31,11 +31,11 @@ func make(c: shared Cell) -> Work {
 object Runner[T: Work] {
     val w: T
     init(w: T) {
-        self.w = w
+        self.w = w.copy()
     }
     //iron:borrow
     readonly func go() {
-        val mine = self.w
+        val mine = self.w.copy()
         val t = spawn("w") {
             mine.run()
             return 0

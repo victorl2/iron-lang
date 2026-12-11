@@ -769,13 +769,16 @@ class ObjGen(Gen):
 
     def shape_init(self, ctx):
         """A value for an interface binding or element: a new object (moved),
-        a made one (moved), or a copy of an object or interface binding."""
+        a made one (moved), a copy of an object binding, or an explicit
+        copy of an interface binding."""
         r = self.r
         c = r.random()
         srcs = [n for t in ('Ta', 'Tb', 'Shape') for n in self.names(t)]
         if srcs and c < 0.35:
             n = r.choice(srcs)
-            return CopyOf(n, self.uid(n))
+            # (an interface value is copied only by copy(), E0328; an
+            # object binding converts to the interface by an ordinary copy)
+            return CopyOf(n, self.uid(n), n in self.names('Shape') or r.random() < 0.3)
         t = r.choice([self.ta, self.tb])
         if c < 0.55:
             return Make(t, self.oid(), self.int_expr(1, ctx))

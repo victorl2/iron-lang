@@ -57,7 +57,7 @@ func pick_shape(flag: Bool) -> Shape {
 func main() {
   var shapes = [Circle(1), Square(3)]
   val picked: Shape = pick_shape(true)
-  shapes.push(picked)
+  shapes.push(picked.copy())
   -- Iteration keeps insertion order: Circle(1)=3, Square(3)=9, Circle(4)=48
   for item in shapes {
     println("{item.area()}")

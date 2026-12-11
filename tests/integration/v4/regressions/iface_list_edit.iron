@@ -57,7 +57,7 @@ func main() {
     xs.reverse()
     show(xs)
     val p: Shape = poly(5)
-    xs.insert(1, p)
+    xs.insert(1, p.copy())
     show(xs)
     xs.clear()
     println("cleared {xs.len()}")

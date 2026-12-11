@@ -21,7 +21,7 @@ object Big {
     var sh: Shape
     init() {
         val sq: Shape = Sq(3)
-        self.sh = sq
+        self.sh = sq.copy()
     }
 }
 

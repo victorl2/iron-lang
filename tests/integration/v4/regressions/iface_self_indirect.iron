@@ -66,14 +66,14 @@ func sum(t: Tree) -> Int {
 }
 
 func sh(x: I) -> shared I {
-    return shared x
+    return shared x.copy()
 }
 
 func main() {
     val a = sh(A(1))
     val s: I = S(a)
     val two: I = S(sh(A(2)))
-    val so: I = So(shared two)
+    val so: I = So(shared two.copy())
     val k = Kids(1, [Kids(2, [], [A(3)]), Kids(4, [Kids(5, [], [])], [S(sh(A(6)))])], [])
     val w: I = W(a.weak())
     println("{s.n()} {so.n()} {total(k)} {w.n()}")

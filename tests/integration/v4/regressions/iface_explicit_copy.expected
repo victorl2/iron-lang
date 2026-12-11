@@ -1,0 +1,12 @@
+fresh 3 7 5
+bind 3 3 3
+field 3 3 3 3 3
+list 5 48 7 5
+optional 3 3
+tuple 3 2 3 2 4 3
+map 2 30
+enum 3
+send 3 1 shared 3
+capture 4 5 3
+generic 1 1
+independent 2 1 1 1

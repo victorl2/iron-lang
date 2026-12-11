@@ -1,0 +1,123 @@
+-- An interface value is never copied implicitly (#1376): the `copy` and
+-- `drop` hooks of the object it holds show that none of the accepted uses
+-- makes a copy behind the program's back. A parameter, a generic
+-- parameter, a method call, a `for` loop, a subscript, a type test and a
+-- type match lend; a call's result, a construction and a tuple literal
+-- move; a closure passed to a call, a task awaited in its block and a
+-- parallel loop borrow what they capture; a `match` arm views the payload
+-- of its subject. Only `copy()` copies.
+interface Show {
+    readonly func show() -> Int
+}
+
+object Loud impl Show {
+    val n: Int
+    copy {
+        println("  copied {self.n}")
+    }
+    drop {
+        println("  dropped {self.n}")
+    }
+    readonly func show() -> Int { return self.n }
+}
+
+object Holder {
+    val s: Show
+}
+
+enum E {
+    A(Show),
+    H(Holder),
+    O(Show?),
+    B,
+}
+
+func lend(s: Show) -> Int {
+    return s.show()
+}
+
+func lend_holder(h: Holder) -> Int {
+    return h.s.show()
+}
+
+func same[T](x: T) -> Int {
+    return 7
+}
+
+func mk(n: Int) -> Show {
+    val s: Show = Loud(n)
+    return s
+}
+
+func run(f: func() -> Int) -> Int {
+    return f()
+}
+
+func peek(e: E) -> Int {
+    match e {
+        E.A(p) -> {
+            return p.show() + lend(p)
+        }
+        E.H(h) -> {
+            return h.s.show()
+        }
+        E.O(o) -> {
+            if o != null {
+                return o.show()
+            }
+            return 0
+        }
+        E.B -> {
+            return -1
+        }
+    }
+}
+
+func main() {
+    val a: Show = Loud(1)
+    println("param {lend(a)} generic {same(a)}")
+    val b = mk(2)
+    val h = Holder(mk(3))
+    println("holder {lend_holder(h)}")
+    var xs: [Show] = [mk(4), Loud(5)]
+    xs.push(mk(6))
+    var t = 0
+    for x in xs {
+        t += x.show() + lend(x)
+    }
+    println("list {t} {xs[0].show()} {lend(xs[1])}")
+    match a {
+        Loud(l) -> println("match {l.n}")
+        else -> println("other")
+    }
+    if a is Loud {
+        println("is {a.n}")
+    }
+    val e = E.A(mk(7))
+    val eh = E.H(Holder(Loud(8)))
+    val eo = E.O(Loud(9))
+    println("enum {peek(e)} {peek(e)} {peek(eh)} {peek(eo)} {peek(E.B)}")
+    val o: Show? = mk(10)
+    if o != null {
+        println("optional {o.show()} {lend(o)}")
+    }
+    val (c, n) = (mk(11), 1)
+    println("tuple {c.show()} {n} {b.show()}")
+    println("closure {run(func() -> Int { return a.show() + h.s.show() })}")
+    val ys = [1, 2].map(func(i: Int) -> Int { return i + a.show() })
+    println("map {ys[0]} {ys[1]}")
+    val task = spawn("t") {
+        return a.show() + h.s.show()
+    }
+    println("spawn {await task}")
+    for i in range(3) parallel {
+        if a.show() != 1 {
+            println("bad")
+        }
+    }
+    println("explicit")
+    val d = a.copy()
+    val h2 = h.copy()
+    println("{d.show()} {h2.s.show()}")
+    println("end")
+}

@@ -147,7 +147,7 @@ threadsafe object MlMapDataset impl MlDataset {
     val transform: threadsafe func(MlExample) -> MlResult[MlExample]
 
     static func new(inner: MlDataset, transform: threadsafe func(MlExample) -> MlResult[MlExample]) -> MlMapDataset {
-        return MlMapDataset([inner], transform)
+        return MlMapDataset([inner.copy()], transform)
     }
 
     readonly func get(index: Int) -> MlResult[MlExample] {
@@ -362,7 +362,7 @@ nocopy object MlDataLoader {
     var ready: [MlDataDone]
 
     init(dataset: MlDataset, sampler: MlSampler, options: MlDataLoaderOptions, jobs: shared Channel[MlDataJob], done: shared Channel[MlDataDone], var tasks: [Task[Int]], error: MlError?) {
-        self.dataset = dataset
+        self.dataset = dataset.copy()
         self.sampler = sampler
         self.options = options
         self.jobs = jobs
@@ -579,6 +579,9 @@ object MlDataSupport {
 
     // A worker: batches for the jobs it receives, until it receives quit.
     static func worker(dataset: MlDataset, jobs: shared Channel[MlDataJob], done: shared Channel[MlDataDone]) -> Task[Int] {
+        // The task outlives this call: it owns a copy of the dataset,
+        // through a handle.
+        val ds = shared dataset.copy()
         val h = spawn("ml-data-worker") {
             var served = 0
             while true {
@@ -586,7 +589,7 @@ object MlDataSupport {
                 if job.quit {
                     break
                 }
-                done.send(MlDataDone(job.seq, job.epoch, dataset.get_batch(job.indices)))
+                done.send(MlDataDone(job.seq, job.epoch, ds.get_batch(job.indices)))
                 served += 1
             }
             return served

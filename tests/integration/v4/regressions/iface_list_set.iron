@@ -51,13 +51,13 @@ func main() {
     xs[3] = Labeled(7, Tag(2))
     show(xs)
     val p: Shape = poly(8)
-    xs[2] = p
+    xs[2] = p.copy()
     show(xs)
     xs.set(0, poly(9))
     show(xs)
     xs.set(3, Dot(10))
     show(xs)
-    xs.push(p)
+    xs.push(p.copy())
     show(xs)
     println("len {xs.len()} first {xs[0].area()} last {xs[4].area()}")
 }

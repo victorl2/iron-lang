@@ -21,7 +21,9 @@ builds (shape_fuzz.py, parity), not with the model.
 A probe may carry ill-typed variants: the same program with one written
 type (an annotation, a destructuring pattern's type, a return type, the
 element type of a list that is pushed to) changed so that the value it
-describes no longer has it. `ironc check` must reject each one. A binding
+describes no longer has it. `ironc check` must reject each one. A probe
+that copies an interface value with `copy()` gets a variant with the bare
+binding instead, which must be rejected with E0328 (#1376). A binding
 whose value has a part with no type of its own (`null`, `[]`, `weak null`,
 `Mb.No`) that nothing else in it decides also gets a variant without its
 annotation, which must be rejected with E0229 (#1208).
@@ -48,6 +50,10 @@ OPS = ('literal', 'destructure', 'match', 'dispatch', 'copy', 'move', 'drop', 'p
 # the kind of the ill-typed variant that drops the annotation of a binding
 # whose value has no complete type of its own: rejected with E0229 (#1208)
 UNANNOTATED = 'unannotated binding'
+
+# the kind of the variant that copies an interface value without copy():
+# rejected with E0328 (#1376)
+IMPLICIT_COPY = 'implicit interface copy'
 
 
 class Bail(Exception):
@@ -246,9 +252,12 @@ class Gen:
         return name
 
     def holds_list(self, t, seen=()):
-        """A value of t owns a list or map: it cannot be duplicated
-        implicitly (E0328)."""
+        """A value of t owns a list or map, or is or holds an interface
+        value: it cannot be copied implicitly (E0328; #1376 for the
+        interface value, whatever its implementors hold)."""
         k = t[0]
+        if k == 'Iface':
+            return True
         if k in ('List', 'Map', 'Box'):
             return True
         if k in BASE or k in ('Fn', 'Shared', 'Weak', 'SList'):
@@ -261,16 +270,18 @@ class Gen:
             v = self.enums.get(t[1])
             return t[1] not in seen and v is not None and any(
                 self.holds_list(p, seen + (t[1],)) for _, ps in v for p in ps)
-        if k == 'Iface':
-            v = self.ifaces.get(t[1])
-            return t[1] not in seen and v is not None and any(
-                self.holds_list(it, seen + (t[1],)) for _, it in v['impls'])
         return any(self.holds_list(x, seen) for x in t[1:])
 
     def consumable(self, t):
         # (a Box is nocopy: nothing holding one has copy())
-        return not self.holds_list(t) or (t[0] in ('List', 'Map', 'Obj', 'Gb') and
-                                          not self.has(t, 'Box'))
+        return not self.holds_list(t) or (self.has_copy(t) and not self.has(t, 'Box'))
+
+    def has_copy(self, t):
+        """x.copy() exists for a value of t that holds_list: a list, a map,
+        an object, an interface value, or an optional object or interface
+        value (null or a copy)."""
+        return t[0] in ('List', 'Map', 'Obj', 'Gb', 'Iface') or (
+            t[0] == 'Opt' and t[1][0] in ('Obj', 'Iface'))
 
     def shapes_of(self, t, out, seen):
         k = t[0]
@@ -403,7 +414,7 @@ class Gen:
         """An expression that gives a new owner the value of binding `name`."""
         if not self.holds_list(t):
             return name
-        if t[0] in ('List', 'Map', 'Obj', 'Gb') and not self.has(t, 'Box'):
+        if self.has_copy(t) and not self.has(t, 'Box'):
             return f'{name}.copy()'
         raise Bail('cannot copy ' + self.syn(t))
 
@@ -997,13 +1008,21 @@ class Gen:
         out = [self.show(t, v1) + ' ' + name]
         how = r.choice(['literal', 'push', 'param', 'return', 'is', 'opt'] +
                        ([] if NO_LISTARG else ['listarg']))
-        dup = not self.holds_list(t)
+        # An interface value is copied only by copy() (#1376; E0286 when an
+        # implementor is nocopy): the same statement with the bare binding
+        # must be rejected.
+        dup = not self.has(t, 'Box')
+        sc = f'{s}.copy()'
+        alts = []
         if how == 'literal':
-            elems = [e2] + ([s] if dup else [])
+            elems = [e2] + ([sc] if dup else [])
             vals = [v2] + ([v1] if dup else [])
             if dup and self.chance(0.5):
-                elems.append(s)
+                elems.append(sc)
                 vals.append(v1)
+            if dup:
+                alts.append((len(code), f'val {ss}: [{name}] = [{", ".join([e2, s])}]',
+                             IMPLICIT_COPY))
             code.append(f'val {ss}: [{name}] = [{", ".join(elems)}]')
             code.append(f'println("{{{ss}.len()}} " + {self.show_fn(("List", t))}({ss}))')
             out.append(f'{len(vals)} ' + self.show(('List', t), ('List', vals)))
@@ -1012,7 +1031,8 @@ class Gen:
             code.append(f'{ss}.push({e2})')
             vals = [v2]
             if dup:
-                code.append(f'{ss}.push({s})')
+                alts.append((len(code), f'{ss}.push({s})', IMPLICIT_COPY))
+                code.append(f'{ss}.push({sc})')
                 vals.append(v1)
             code.append(f'for q in {ss} {{')
             code.append('    println(q.show())')
@@ -1062,7 +1082,13 @@ class Gen:
             code.append(f'{o} = {e2}')
             code.append(f'println({self.show_fn(("Opt", t))}({o}))')
             out += ['N', 'S(' + self.show(t, v2) + ')']
-        return Probe('dispatch', [t], code, out)
+            if dup:
+                o2 = self.fresh('o')
+                alts.append((len(code), f'val {o2}: {name}? = {s}', IMPLICIT_COPY))
+                code.append(f'val {o2}: {name}? = {sc}')
+                code.append(f'println({self.show_fn(("Opt", t))}({o2}.copy()))')
+                out.append('S(' + self.show(t, v1) + ')')
+        return Probe('dispatch', [t], code, out, alts)
 
     def p_copy(self):
         t = self.any_type()
@@ -1073,6 +1099,7 @@ class Gen:
         code = pre + [f'val {x}: {self.syn(t)} = {e}']
         k = t[0]
         out = []
+        alts = []
         if k == 'List' and not self.has(t, 'Box') and self.chance(0.6):
             v2 = self.rand_val(t[1])
             code.append(f'var {y} = {x}.copy()')
@@ -1091,13 +1118,16 @@ class Gen:
             out = [self.show(t, v), self.show(t, ('O', nv_all))]
         else:
             try:
-                code.append(f'val {y} = {self.consume(x, t)}')
+                bound = f'val {y} = {self.consume(x, t)}'
+                if k == 'Iface' or (k == 'Opt' and t[1][0] == 'Iface'):
+                    alts.append((len(code), f'val {y} = {x}', IMPLICIT_COPY))
+                code.append(bound)
             except Bail:
                 code.append(f'val {y}: {self.syn(t)} = {self.expr(t, v, code)}')
             out = [self.show(t, v), self.show(t, v)]
         code.append(f'println({self.show_fn(t)}({x}))')
         code.append(f'println({self.show_fn(t)}({y}))')
-        return Probe('copy', [t], code, out)
+        return Probe('copy', [t], code, out, alts)
 
     def p_move(self):
         r = self.r

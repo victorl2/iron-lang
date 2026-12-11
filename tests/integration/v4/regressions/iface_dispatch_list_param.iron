@@ -100,7 +100,7 @@ object Holder {
 }
 
 func forward(t: Taker, xs: [Int]) -> Int {
-    var tt = t
+    var tt = t.copy()
     return tt.bump(xs) + len(xs)
 }
 
@@ -109,14 +109,14 @@ func direct[T: Taker](t: T, xs: [String]) -> Int {
 }
 
 func run(t: Taker, label: String) {
-    var tt = t
+    var tt = t.copy()
     val ys = [1, null, 3]
     val ss = ["a", "b", "c"]
     val ps = [P(1), P(2)]
     val zs = [5, 6, 7]
     println("{label} {tt.ints(ys)} {tt.strs(ss)} {tt.objs(ps)} {tt.bump(zs)} {tt.bump(zs)}")
     println("{label} {tt.ints([4])} {tt.strs([])} {tt.many([A(1), B([]), A(2)])} {forward(t, [2, 3])}")
-    println("{label} {Holder(t, [[7, 8], [9]]).go()}")
+    println("{label} {Holder(t.copy(), [[7, 8], [9]]).go()}")
     println("{label} after {ys.len()} {ss[2]} {ps[1].x} {zs[2]}")
 }
 

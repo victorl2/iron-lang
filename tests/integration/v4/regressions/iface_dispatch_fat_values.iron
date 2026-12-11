@@ -163,7 +163,7 @@ object B impl Fat {
 }
 
 func run(f0: Fat) {
-    var f = f0
+    var f = f0.copy()
     var xs: [Int] = [1]
     f.fill(xs, 3)
     var ss: [String] = ["z"]

@@ -56,11 +56,11 @@ object Weighted impl Node {
     readonly func n() -> Int {
         var t = 0
         for (k, p) in self.kids {
-            val (x, w) = p
+            val (x, w) = p.copy()
             t += x.n() * w
         }
         for (k, p) in self.maybe {
-            val (x, w) = p
+            val (x, w) = p.copy()
             if x != null {
                 t += x.n() * w
             }
@@ -100,7 +100,7 @@ object Wrapped impl Node {
             t += x.n()
         }
         for (k, p) in self.h.pairs {
-            val (x, w) = p
+            val (x, w) = p.copy()
             t += x.n() * w
         }
         return t
@@ -138,6 +138,6 @@ func main() {
     val wr: Node = Wrapped(Holder([Leaf(1, "k"), null], named.take(), hp.take()))
     println("wrapped {wr.n()}")
 
-    val again = wr
+    val again = wr.copy()
     println("again {again.n()} {wr.n()}")
 }

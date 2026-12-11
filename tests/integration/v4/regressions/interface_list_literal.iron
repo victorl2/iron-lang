@@ -30,55 +30,57 @@ func total(xs: [Shape]) -> Int {
 }
 
 func from_param(t: Shape) -> Int {
-    val xs: [Shape] = [t, t]
+    val xs: [Shape] = [t.copy(), t.copy()]
     return total(xs)
 }
 
 func ret_lit(a: Shape, b: Shape) -> [Shape] {
-    return [a, b]
+    return [a.copy(), b.copy()]
 }
 
 func mixed(a: Shape) -> [Shape] {
-    return [a, Sq(1)]
+    return [a.copy(), Sq(1)]
 }
 
 func main() {
     val t: Shape = Sq(2)
     val c: Shape = Circ(5, "five")
-    val xs: [Shape] = [t, c]
+    val xs: [Shape] = [t.copy(), c.copy()]
     println("local {xs.len()} {total(xs)}")
     println("param {from_param(Sq(3))}")
-    println("direct arg {total([t, c, t])}")
+    println("direct arg {total([t.copy(), c.copy(), t.copy()])}")
     println("ret {total(ret_lit(t, c))}")
     println("mixed {total(mixed(c))} {mixed(c).len()}")
-    val m: [Shape] = [c, Sq(4), t]
+    val m: [Shape] = [c.copy(), Sq(4), t.copy()]
     println("mixed local {m.len()} {total(m)}")
-    var h = Holder([t, c])
+    var h = Holder([t.copy(), c.copy()])
     println("field {h.shapes.len()} {total(h.shapes)}")
-    h.shapes = [c]
+    h.shapes = [c.copy()]
     println("field assign {total(h.shapes)}")
-    val nested: [[Shape]] = [[t, c], [c], []]
+    val nested: [[Shape]] = [[t.copy(), c.copy()], [c.copy()], []]
     var nt = 0
     for row in nested { nt += total(row) }
     println("nested {nested.len()} {nt}")
     var mp = Map[String, [Shape]]()
-    mp.put("a", [t, c])
+    mp.put("a", [t.copy(), c.copy()])
     val got: [Shape] = mp.get("a")
     println("map {total(got)}")
     var lol: [[Shape]] = []
-    lol.push([c, c])
+    lol.push([c.copy(), c.copy()])
     println("push list {total(lol[0])}")
-    val sh: shared [Shape] = shared [t, c]
+    val sh: shared [Shape] = shared [t.copy(), c.copy()]
     println("shared {sh.len()}")
-    val bx = Bag[Shape]([t, c])
+    val bx = Bag[Shape]([t.copy(), c.copy()])
     println("generic {bx.items.len()} {total(bx.items)}")
-    val fs: [func() -> Int] = [func() -> Int { return t.area() }, func() -> Int { return c.area() }]
+    var ft1 = t.copy()
+    var ft2 = c.copy()
+    val fs: [func() -> Int] = [func() -> Int { return ft1.area() }, func() -> Int { return ft2.area() }]
     var ft = 0
     for f in fs { ft += f() }
     println("closures {fs.len()} {ft}")
-    var ys: [Shape] = [t]
-    ys.push(c)
-    ys = [c, t, c]
+    var ys: [Shape] = [t.copy()]
+    ys.push(c.copy())
+    ys = [c.copy(), t.copy(), c.copy()]
     println("reassign {ys.len()} {total(ys)}")
-    for s in [t, c] { println("loop {s.area()}") }
+    for s in [t.copy(), c.copy()] { println("loop {s.area()}") }
 }

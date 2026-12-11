@@ -35,6 +35,11 @@ bool iron_report_lent_use(Iron_Arena *arena, Iron_DiagList *diags, Iron_Node *va
  * E0328. Passing a list to a function or method borrows it and is not
  * affected.
  *
+ * An interface value, and an object, tuple or optional holding one by
+ * value, follows the same rule at the same places (#1376): what it holds,
+ * and so what a copy costs, is not visible where it is used. `x.copy()`
+ * is its fresh value; there is no take().
+ *
  * Runs after type checking; reads resolved types only. */
 void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
                                Iron_DiagList *diags,

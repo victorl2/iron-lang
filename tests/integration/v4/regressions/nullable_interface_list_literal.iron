@@ -16,12 +16,12 @@ object Holder {
     var s: Shape?
     var xs: [Shape?]
     init(s: Shape?, xs: [Shape?]) {
-        self.s = s
+        self.s = s.copy()
         self.xs = xs.copy()
     }
 }
 func opt(t: Shape) -> Shape? {
-    return t
+    return t.copy()
 }
 func take(x: Shape?) -> Int {
     if x != null { return x.area() }
@@ -34,19 +34,19 @@ func sum(xs: [Shape?]) -> Int {
 }
 func main() {
     val t: Shape = Circ(2, "two")
-    val a: Shape? = t
+    val a: Shape? = t.copy()
     var b: Shape? = null
-    b = t
-    val xs: [Shape?] = [t, null, a]
+    b = t.copy()
+    val xs: [Shape?] = [t.copy(), null, a.copy()]
     var ys: [Shape?] = []
-    ys.push(t)
+    ys.push(t.copy())
     ys.push(null)
-    ys[1] = t
+    ys[1] = t.copy()
     var m = Map[String, Shape?]()
-    m.put("k", t)
-    val h = Holder(t, [t, null])
+    m.put("k", t.copy())
+    val h = Holder(t, [t.copy(), null])
     var h2 = h.copy()
-    h2.s = t
-    val (p, q) = (t, 1)
+    h2.s = t.copy()
+    val (p, q) = (t.copy(), 1)
     println("{take(a)} {take(b)} {sum(xs)} {sum(ys)} {take(opt(t))} {take(t)} {m.len()} {take(h.s)} {sum(h.xs)} {take(h2.s)} {p.area()} {q}")
 }

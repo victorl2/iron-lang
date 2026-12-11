@@ -18,7 +18,7 @@ object MyGame impl Game {
 
 object Runner {
     var game: Game
-    init(g: Game) { self.game = g }
+    init(g: Game) { self.game = g.copy() }
     func tick() { self.game.update(10) }
 }
 

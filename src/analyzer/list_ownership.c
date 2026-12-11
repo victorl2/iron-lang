@@ -5,7 +5,12 @@
  * returned value) used to share the buffer: growing either copy freed the
  * buffer under the other. Every new owner must therefore receive a fresh
  * list; `a.copy()` and `a.take()` spell out the two ways to get one from an
- * existing list. See list_ownership.h. */
+ * existing list. See list_ownership.h.
+ *
+ * An interface value is never duplicated implicitly either (#1376), for a
+ * different reason: the copy is safe (the `_copied` glue clones what the
+ * implementor holds) but its cost is hidden, so the program writes it. The
+ * same visitor reports both. */
 
 #include "analyzer/list_ownership.h"
 #include "analyzer/method_index.h"
@@ -62,6 +67,30 @@ static const Iron_Type *strip_nullable(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
 }
 
+/* An interface value, or a value that holds one by value (an object field,
+ * a tuple part, either through an optional): what it holds, and so what a
+ * copy costs, cannot be seen where it is used, so it is never duplicated
+ * implicitly (#1376). `x.copy()` is the copy. A shared handle, a heap
+ * pointer and a list are handles here: a list has its own rule. */
+static bool holds_interface(const Iron_Type *t, int depth) {
+    t = strip_nullable(t);
+    if (!t || depth > 16) return false;
+    if (t->kind == IRON_TYPE_INTERFACE) return true;
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (holds_interface(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    }
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || is_hash_container(t)) return false;
+    Iron_ObjectDecl *od = t->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+        if (ft && holds_interface(ft, depth + 1)) return true;
+    }
+    return false;
+}
+
 /* (A tuple holding a list is copied by copying the list too.) */
 static bool owns_list(const Iron_Type *t) {
     t = strip_nullable(t);
@@ -77,6 +106,10 @@ static bool tuple_owns_list(const Iron_Type *t) {
         if (owns_list(e) || tuple_owns_list(e)) return true;
     }
     return false;
+}
+
+static bool tuple_holds_interface(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_TUPLE && holds_interface(t, 0);
 }
 
 static bool declared_primitive(const Iron_Type *t) {
@@ -98,7 +131,7 @@ static Iron_Type *node_type(Iron_Node *n) {
  * element. Literals, calls and method calls (copy / take included) produce
  * fresh lists and are not places. */
 static bool is_list_place(Iron_Node *n) {
-    if (!n || !owns_list(node_type(n))) return false;
+    if (!n || !(owns_list(node_type(n)) || holds_interface(node_type(n), 0))) return false;
     if (n->kind == IRON_NODE_IDENT) {
         Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
         return sym && (sym->sym_kind == IRON_SYM_VARIABLE ||
@@ -294,6 +327,25 @@ static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
     const Iron_Type *vt = strip_nullable(t);
     bool collection = is_dynamic_list(vt);
     bool nullable = vt != t;
+    if (!owns_list(t)) {
+        /* An interface value, or a value holding one (#1376). With a
+         * nocopy implementor the copy is E0286, reported above, and
+         * `copy()` is no way out. */
+        if (iron_type_nocopy_part(t) || iron_type_held_nocopy_part(t)) return;
+        bool direct = vt->kind == IRON_TYPE_INTERFACE;
+        if (direct)
+            snprintf(msg, sizeof(msg), "'%s' is %s value of interface type %s and cannot be copied implicitly",
+                     name, nullable ? "an optional" : "a", iron_type_to_string(vt, c->arena));
+        else
+            snprintf(msg, sizeof(msg), "'%s' holds an interface value and cannot be copied implicitly", name);
+        snprintf(help, sizeof(help),
+                 "write %s.copy() for a copy; a fresh value or a call's result moves, and a "
+                 "parameter or a method call lends", name);
+        iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR, IRON_ERR_LIST_IMPLICIT_COPY,
+                       value->span, iron_arena_strdup(c->arena, msg, strlen(msg)),
+                       iron_arena_strdup(c->arena, help, strlen(help)));
+        return;
+    }
     if (!collection && !nullable)
         snprintf(msg, sizeof(msg), "'%s' holds a list and cannot be duplicated implicitly", name);
     else {
@@ -308,6 +360,13 @@ static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
              collection ? ".take() to move its contents out" : "take()");
     iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR, IRON_ERR_LIST_IMPLICIT_COPY,
                    value->span, msg, help);
+}
+
+/* `shared a` and `heap a` of an interface value that has an owner would
+ * copy it into the allocation, as `shared xs` would a list (#1376). */
+static void require_fresh_interface(ListOwnCtx *c, Iron_Node *value) {
+    const Iron_Type *t = strip_nullable(node_type(value));
+    if (t && t->kind == IRON_TYPE_INTERFACE) require_fresh_list_only(c, value);
 }
 
 /* A new owner receives `value`: it must be a fresh value. */
@@ -532,11 +591,14 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                                   vd->init->kind == IRON_NODE_FIELD_ACCESS ||
                                   vd->init->kind == IRON_NODE_INDEX) &&
                      !field_of_temporary(vd->init) &&
-                     tuple_owns_list(((Iron_ExprNode *)vd->init)->resolved_type)) {
+                     (tuple_owns_list(((Iron_ExprNode *)vd->init)->resolved_type) ||
+                      tuple_holds_interface(((Iron_ExprNode *)vd->init)->resolved_type))) {
                 const char *name = iron_ownership_expr(vd->init, c->arena);
                 char msg[320];
                 snprintf(msg, sizeof(msg),
-                         "destructuring '%s' would duplicate the list it holds",
+                         tuple_owns_list(((Iron_ExprNode *)vd->init)->resolved_type)
+                             ? "destructuring '%s' would duplicate the list it holds"
+                             : "destructuring '%s' would copy the interface value it holds",
                          name ? name : "the tuple");
                 iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR,
                                IRON_ERR_LIST_IMPLICIT_COPY, vd->span,
@@ -563,7 +625,8 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             check_return(c, ((Iron_ReturnStmt *)n)->value);
             break;
         case IRON_NODE_HEAP:
-            iron_report_lent_use(c->arena, c->diags, ((Iron_HeapExpr *)n)->inner, "storing it on the heap", "copy");
+            if (!iron_report_lent_use(c->arena, c->diags, ((Iron_HeapExpr *)n)->inner, "storing it on the heap", "copy"))
+                require_fresh_interface(c, ((Iron_HeapExpr *)n)->inner);
             break;
         case IRON_NODE_RC:
             /* a lent parameter is reported as such; any other second owner
@@ -571,6 +634,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             if (!iron_report_lent_use(c->arena, c->diags, ((Iron_RcExpr *)n)->inner, "storing it in a shared handle", "copy"))
                 require_fresh_nocopy(c, ((Iron_RcExpr *)n)->inner, false, "shared allocation",
                                     "construct the value inside the shared allocation, or use the existing shared handle");
+            require_fresh_interface(c, ((Iron_RcExpr *)n)->inner);
             break;
         case IRON_NODE_ARRAY_LIT: {
             Iron_ArrayLit *al = (Iron_ArrayLit *)n;

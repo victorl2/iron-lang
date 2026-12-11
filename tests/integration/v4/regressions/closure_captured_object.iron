@@ -23,7 +23,9 @@ func make() -> func() -> String {
 }
 
 func make_greeter() -> func() -> String {
-    val g: Greeter = Polite("hello " + "there")
+    -- (a `var` moves into the closure; a `val` interface value would be
+    -- copied, which is never implicit, E0328)
+    var g: Greeter = Polite("hello " + "there")
     return func() -> String { return g.greet() }
 }
 

@@ -147,13 +147,16 @@ patch object Ml {
     // shares every shared field with the caller's: state backward should
     // share with the caller belongs in a shared field.
     static func apply(f: MlFunction, inputs: [Tensor]) -> MlResult[[Tensor]] {
-        val kept = f.copy()
+        // The two closures outlive this call and run on other threads:
+        // they share the copy behind a lock, and each call takes its own
+        // from it.
+        val kept: shared Mutex[MlFunction] = shared Mutex(f.copy())
         val (hs, code, message) = MlNative.function_apply(func(c: Int) -> Int {
             val (ins, icode, imessage) = MlNative.call_inputs(c)
             if icode != 0 {
                 return MlAutogradSupport.fail(MlSupport.error(icode, "MlFunction.forward", imessage))
             }
-            match kept.forward(MlAutogradContext(c), MlAutogradSupport.adopt_all(ins)) {
+            match MlAutogradSupport.held(kept).forward(MlAutogradContext(c), MlAutogradSupport.adopt_all(ins)) {
                 MlResult.Ok(outs) -> {
                     val (rcode, rmessage) = MlNative.call_set_results(c, MlSupport.handles(outs))
                     if rcode != 0 {
@@ -170,7 +173,7 @@ patch object Ml {
             if gcode != 0 {
                 return MlAutogradSupport.fail(MlSupport.error(gcode, "MlFunction.backward", gmessage))
             }
-            match kept.backward(MlAutogradContext(c), MlAutogradSupport.adopt_optional(gs)) {
+            match MlAutogradSupport.held(kept).backward(MlAutogradContext(c), MlAutogradSupport.adopt_optional(gs)) {
                 MlResult.Ok(grads) -> {
                     val (rcode, rmessage) = MlNative.call_set_results(c, MlSupport.opt_handles(grads))
                     if rcode != 0 {
@@ -383,6 +386,12 @@ nocopy object MlAnomalyGuard {
 // Not part of the API.
 //iron:caps none
 object MlAutogradSupport {
+    // The function a node keeps, for one call of it.
+    static func held(kept: shared Mutex[MlFunction]) -> MlFunction {
+        val g = kept.lock()
+        return g.get()
+    }
+
     // A Bool? as -1 (absent), 0 or 1.
     static func tristate(v: Bool?) -> Int {
         if v != null {

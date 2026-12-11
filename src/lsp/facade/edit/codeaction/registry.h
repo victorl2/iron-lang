@@ -215,6 +215,7 @@ void ilsp_quickfix_readonly_calls_mutating(const Iron_Diagnostic *, struct IronL
 /* Phase 34 Plan 34-04 (LSP-06): code 176 / IRON_ERR_MISSING_VAL_VAR.
  * Single-action quickfix — zero-width insertion of "val " at the binding
  * span start. is_preferred = true (mechanical fix). */
+void ilsp_quickfix_implicit_copy(const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
 void ilsp_quickfix_missing_val_var(const Iron_Diagnostic *, struct IronLsp_Document *, struct IronLsp_WorkspaceIndex *, Iron_Arena *, IronLsp_CodeAction *out_arr, size_t out_cap, size_t *out_n);
 
 /* Phase 34 Plan 34-04 (LSP-07): code 606 / IRON_WARN_FORGOTTEN_FREE.

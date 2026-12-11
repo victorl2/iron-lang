@@ -320,6 +320,7 @@ def render(prog):
     out += ['//iron:borrow', 'func main() {']
     uid = [0]
     lines = {}
+    works = set()   # bindings of interface type: never copied implicitly
 
     def block(stmts, ind, depth, task):
         pad = '    ' * ind
@@ -327,6 +328,8 @@ def render(prog):
             lines[id(s)] = len(out) + 1
             k = s[0]
             if k == 'decl':
+                if s[1] == 'work':
+                    works.add(s[2])
                 if s[1] != 'global':
                     out.append(pad + _decl_line(s[1], s[2], s[3], prog.handles))
             elif k == 'acc':
@@ -352,7 +355,8 @@ def render(prog):
             elif k == 'send':
                 out.append(pad + f'{s[1]}.send(0)')
             elif k == 'sendh':
-                out.append(pad + f'{s[1]}.send({s[2]})')
+                # (an interface value is sent as an explicit copy, E0328)
+                out.append(pad + f'{s[1]}.send({s[2]}{".copy()" if s[2] in works else ""})')
             elif k == 'sendn':
                 out.append(pad + f'{s[1]}.send(shared Cell(0))')
             elif k == 'recv':

@@ -45,7 +45,7 @@ func main() {
     slot = Named("second")
     var k = Kennel()
     k.guest = Dog("rex")
-    val g = k.guest
+    val g = k.guest.copy()
     if g != null { println(g.speak()) }
     println("end {none == null} {empty.inner == null} {q == null} {h.inner != null}")
 }
