@@ -4264,7 +4264,10 @@ stores to a field or implementations of an interface requires a written
   local that holds a new object (`shared T(...)`, a constructor or a call
   as above, or a copy of such a local), never copied, stored, passed on to
   be kept or captured, cannot be the object the task reaches through a
-  field, and is let through. The message says which way the object was
+  field, and is let through. Neither side counts an object the task keeps
+  to itself (a capture or a `val` of the task holding a new object that
+  is only reached through, or that the task hands over on a channel), or
+  one taken from a lock with `guard.get()`. The message says which way the object was
   reached; `await` the task first, share the object as `Mutex[T]`, or give
   the task a copy of what it needs. Three correct shapes are rejected:
   the task writes `b.c.v` while the code around it writes an unrelated

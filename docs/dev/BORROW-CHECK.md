@@ -180,7 +180,12 @@ outside the task, how it was reached (`holder_how`). In the window,
 path is unknown, or the starter's is (`starter_how`: not a capture of the
 task, not a local whose value is a new object or a copy of one). A task
 path of unknown identity is let through against a starter local for which
-`binding_renews` holds (a new object, kept to itself). The matching is by
+`binding_renews` holds (a new object, kept to itself). Not recorded at
+all: a capture for which `binding_renews` holds, a `val` of the task
+whose new object it keeps or only sends on a channel
+(`task_local_private`; check_send covers a use after the send), and an
+object taken from a lock guard (`guard_get`). A `var` counts as known
+only when every value it is given is. The matching is by
 the object's declaration, not by place, so it rejects correct programs
 where the starter's object of the same type comes from a parameter, an
 element or a field; manual 6.9.8 lists them. Measured before merging: no

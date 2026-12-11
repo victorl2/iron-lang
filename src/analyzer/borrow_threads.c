@@ -593,7 +593,24 @@ static const HolderUse *holder_match(const Holders *h, const void *type, bool st
 }
 
 static bool rebound(Ctx *c, const Iron_Node *decl);
+static bool guard_get(const Iron_Node *init);
 static bool fresh_value(const Iron_BorrowSummaries *summaries, const Iron_Node *n, int depth);
+
+typedef struct {
+    const Iron_Node *decl;
+    const Iron_Node **values;   /* stb_ds */
+} VarValues;
+
+static bool var_values_visit(Iron_Visitor *v, Iron_Node *n) {
+    VarValues *vv = v->ctx;
+    if (n->kind == IRON_NODE_ASSIGN) {
+        const Iron_AssignStmt *a = (const Iron_AssignStmt *)n;
+        if (a->target && a->target->kind == IRON_NODE_IDENT &&
+            iron_flow_ident_binding(a->target).decl == vv->decl && a->value)
+            arrput(vv->values, a->value);
+    }
+    return true;
+}
 
 /* How the starter reached the object `y` names, when its identity is not
  * known: NULL for a capture of the task (its window follows it) and for a
@@ -615,7 +632,18 @@ static const char *starter_how(Ctx *c, const Iron_Node *task, const Iron_Node *y
         if (((const Iron_ValDecl *)d)->binding_count) return "a tuple part";
         init = ((const Iron_ValDecl *)d)->init;
     } else if (d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global) {
-        if (rebound(c, d)) return "a `var` given other values";
+        /* Every value the `var` is given must be known, not just its first. */
+        VarValues vv = { .decl = d };
+        Iron_Visitor vis = { &vv, var_values_visit, NULL };
+        iron_ast_walk((Iron_Node *)c->fn->decl, &vis);
+        for (ptrdiff_t i = 0; i < arrlen(vv.values); i++) {
+            const Iron_Node *x = vv.values[i];
+            const char *how = fresh_value(c->summaries, x, 0) ? NULL
+                            : x->kind == IRON_NODE_IDENT ? starter_how(c, task, x, depth + 1)
+                            : "a `var` given other values";
+            if (how) { arrfree(vv.values); return how; }
+        }
+        arrfree(vv.values);
         init = ((const Iron_VarDecl *)d)->init;
     } else if (d->kind == IRON_NODE_FOR) {
         return "a loop variable";
@@ -623,7 +651,7 @@ static const char *starter_how(Ctx *c, const Iron_Node *task, const Iron_Node *y
         return "another binding";
     }
     if (!init) return "another binding";
-    if (fresh_value(c->summaries, init, 0)) return NULL;
+    if (fresh_value(c->summaries, init, 0) || guard_get(init)) return NULL;
     if (init->kind == IRON_NODE_IDENT) return starter_how(c, task, init, depth + 1);
     if (init->kind == IRON_NODE_FIELD_ACCESS) return "a field";
     if (init->kind == IRON_NODE_INDEX) return "a list element";
@@ -1175,6 +1203,7 @@ typedef struct {
     const Iron_Node **closures;   /* stb_ds: lambdas and tasks around the node */
     const Iron_Node *home;        /* the closure the binding is declared in */
     bool homed, escapes;
+    bool sends;                   /* a send on a channel hands the object over */
 } Confine;
 
 static bool is_closure_node(const Iron_Node *n) {
@@ -1218,6 +1247,13 @@ static bool use_confined(Confine *k) {
     if (parent && (parent->kind == IRON_NODE_CALL || parent->kind == IRON_NODE_METHOD_CALL)) {
         /* The handle sent by the send under examination is handed over. */
         if (parent == k->start && !place) return true;
+        if (k->sends && !place && parent->kind == IRON_NODE_METHOD_CALL) {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)parent;
+            const Iron_Type *rt = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+            if (is_named_object(rt, "Channel") && mc->method && strcmp(mc->method, "send") == 0 &&
+                mc->arg_count >= 1 && mc->args[0] == child)
+                return true;
+        }
         if (!place && iron_loan_rc_local_call(k->c->summaries, parent, child)) return true;
         if (place && parent->kind == IRON_NODE_METHOD_CALL &&
             ((const Iron_MethodCallExpr *)parent)->object == child &&
@@ -1280,6 +1316,33 @@ static bool binding_renews(Ctx *c, const Iron_Symbol *sym, const Iron_Node *star
     arrfree(k.parents);
     arrfree(k.closures);
     return k.homed && !k.escapes;
+}
+
+/* A `val` of the task holding a new object that it keeps to itself or
+ * hands over on a channel (check_send reports a use after the send): no
+ * other thread reaches it while the task does (#1268). */
+static bool task_local_private(Ctx *c, const Iron_Node *d) {
+    if (!d || d->kind != IRON_NODE_VAL_DECL) return false;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+    if (vd->is_global || vd->binding_count || !vd->init || !fresh_value(c->summaries, vd->init, 0))
+        return false;
+    Confine k = { .c = c, .decl = d, .sends = true };
+    Iron_Visitor v = { &k, confine_visit, confine_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(k.parents);
+    arrfree(k.closures);
+    return k.homed && !k.escapes;
+}
+
+/* `g.get()` on the guard of a lock: what the lock holds, used while the
+ * guard is held, is ordered by the lock. */
+static bool guard_get(const Iron_Node *init) {
+    if (!init || init->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)init;
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    return mc->method && strcmp(mc->method, "get") == 0 &&
+           (is_named_object(t, "MutexGuard") || is_named_object(t, "RWReadGuard") ||
+            is_named_object(t, "RWWriteGuard"));
 }
 
 /* ── Tasks a task leaves behind (#1263) ──────────────────────────────────── */
@@ -1594,6 +1657,8 @@ static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEn
 }
 
 typedef struct {
+    Ctx *c;
+    const Iron_Node *task;
     Holders *h;
     const Iron_FlowBindings *inside;   /* the task's own bindings */
     const Iron_Node **parents;          /* stb_ds */
@@ -1627,6 +1692,17 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
          * capture's own window follows. */
         bool known = x && x->kind == IRON_NODE_IDENT &&
                      iron_flow_binding_index(hs->inside, iron_flow_ident_binding(x)) < 0;
+        /* An object of the task's own, or one a lock it holds guards. */
+        if (type && x->kind == IRON_NODE_IDENT && !known) {
+            const Iron_Node *d = iron_flow_ident_binding(x).decl;
+            if ((d && d->kind == IRON_NODE_VAL_DECL && guard_get(((const Iron_ValDecl *)d)->init)) ||
+                task_local_private(hs->c, d))
+                type = NULL;
+        }
+        /* A capture holding a new object nothing but the task holds. */
+        if (type && known &&
+            binding_renews(hs->c, ((const Iron_Ident *)x)->resolved_sym, hs->task))
+            type = NULL;
         if (type) {
             bool write = false;
             const Iron_Node *child = n;
@@ -1676,7 +1752,7 @@ static void check_holders(Ctx *c, Iron_Node *task) {
     if (task->kind != IRON_NODE_SPAWN) return;
     Iron_Arena scratch = iron_arena_create(4096);
     Holders h = { 0 };
-    HolderScan hs = { &h, iron_flow_bindings(task, &scratch), NULL };
+    HolderScan hs = { c, task, &h, iron_flow_bindings(task, &scratch), NULL };
     Iron_Visitor v = { &hs, holder_scan_visit, holder_scan_post };
     iron_ast_walk(task, &v);
     arrfree(hs.parents);

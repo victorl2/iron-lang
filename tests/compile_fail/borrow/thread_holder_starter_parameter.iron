@@ -14,6 +14,7 @@ object Holder {
     }
 }
 
+//iron:borrow
 func work(a: shared Cell, b: shared Cell) {
     val t = spawn("w") {
         a.v = 1
