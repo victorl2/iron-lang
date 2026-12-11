@@ -2424,7 +2424,11 @@ call compiles to a direct C call; the C name is the Iron name with each
 used unchanged. The compiler emits a prototype from the Iron declaration.
 Supply the definition at link time, for example with
 `ironc build --target=windows-x86_64 -Lbuild -ladapter main.iron`.
-On that target the linker looks in the supplied directories for
+For a package, run `iron build --target=windows-x86_64 -Lbuild -ladapter`
+from the directory containing `iron.toml`. For a native adapter, use
+`iron build -Lbuild -ladapter`. Pass one joined switch for each search
+directory or library.
+On Windows the linker looks in the supplied directories for
 `adapter.lib` or `libadapter.a`. The C compiler building the adapter
 includes the library's header. Declaring an extern with the
 name of an Iron built-in is a duplicate declaration (`E0201`).
@@ -2501,6 +2505,23 @@ owned values to a `shared Channel` captured by the handler. Keep its
 consumer running through finalization. A bounded channel can block a
 producer when full. A synchronous call back into the DLL can re-enter
 the handler before the outer call returns.
+
+Put the raw extern calls in a binding module. B5 requires the binding
+author to vouch for that boundary when borrow checking is enabled. The
+application registers the handler with an ordinary checked function. For
+example, given a binding with a `Quotes.start(threadsafe func(Int) -> Void)`
+method, the application can write:
+
+<!-- doctest-skip: Requires the application binding. tests/windows/callbacks/run.py builds and runs the callback client. -->
+```iron
+func register(q: shared Channel[Int]) {
+    Quotes.start(func(seq: Int) { q.send(seq) })
+}
+```
+
+The Windows example's `client/src/native.iron` implements the binding.
+Its annotation covers the raw extern operations. Application code in
+`client/src/main.iron` needs no borrow annotation.
 
 `threadsafe func` checks the captures at registration. B7 (6.9.8) sees
 Iron task creation and joins. The adapter answers for when native code

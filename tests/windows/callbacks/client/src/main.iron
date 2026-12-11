@@ -1,36 +1,3 @@
-extern func feedOpen(callback: threadsafe func(Int, Int, Float, String, Int) -> Void,
-                     adopt: Bool, rate: Int) -> Bool
-extern func feedSubscribe(symbol: String) -> Bool
-extern func feedLabel() -> String
-extern func feedEcho()
-extern func feedFinish() -> Int
-extern func feedWait(seconds: Int)
-extern func recordDelay(tick: Int)
-extern func reportDelay()
-extern func eventDropped()
-extern func dropCount() -> Int
-
-//iron:noborrow: The adapter owns the registration until feedFinish joins all producers.
-object Native {
-    static func start(cb: threadsafe func(Int, Int, Float, String, Int) -> Void,
-                      adopt: Bool, rate: Int, symbol: String) {
-        assert(feedOpen(cb, adopt, rate), "opening test DLL")
-        assert(feedLabel() == symbol, "UTF-16 caller buffer")
-        assert(feedSubscribe(symbol), "UTF-16 subscription")
-    }
-    static func finish(seconds: Int) -> Int {
-        feedWait(seconds)
-        return feedFinish()
-    }
-    static func echo() { feedEcho() }
-    static func measure(tick: Int) { recordDelay(tick) }
-    static func dropped() { eventDropped() }
-    static func report(received: Int) {
-        assert(dropCount() == received + 1, "shared event lifetime")
-        reportDelay()
-    }
-}
-
 object Event {
     val lane: Int
     val seq: Int
@@ -66,19 +33,7 @@ func consume(q: shared Channel[shared Event], symbol: String) -> Int {
     return count
 }
 
-func main(args: [String]) {
-    assert(args.len() == 4, "run|panic|bounds adopt|unadopted|main seconds rate_percent")
-    val mode = args[0]
-    val adopt = args[1] == "adopt"
-    val seconds = args[2].to_int()
-    val rate = args[3].to_int()
-    if args[1] == "main" {
-        failOnRequest(mode, 5000000276)
-        return
-    }
-    val symbol = "Long-lived synthetic quote é 📈"
-    val q = shared Channel[shared Event](1024)
-    val consumer = spawn("quotes") { return consume(q, symbol) }
+func register(q: shared Channel[shared Event], mode: String, adopt: Bool, rate: Int, symbol: String) {
     val handler: threadsafe func(Int, Int, Float, String, Int) -> Void =
         func(lane: Int, seq: Int, price: Float, name: String, tick: Int) {
             if lane == 0 and seq == 5000000000 {
@@ -94,6 +49,22 @@ func main(args: [String]) {
             }
         }
     Native.start(handler, adopt, rate, symbol)
+}
+
+func main(args: [String]) {
+    assert(args.len() == 4, "run|panic|bounds adopt|unadopted|main seconds rate_percent")
+    val mode = args[0]
+    val adopt = args[1] == "adopt"
+    val seconds = args[2].to_int()
+    val rate = args[3].to_int()
+    if args[1] == "main" {
+        failOnRequest(mode, 5000000276)
+        return
+    }
+    val symbol = "Long-lived synthetic quote é 📈"
+    val q = shared Channel[shared Event](1024)
+    val consumer = spawn("quotes") { return consume(q, symbol) }
+    register(q, mode, adopt, rate, symbol)
     val expected = Native.finish(seconds)
     q.send(shared Event(-1, 0, 0.0, "", 0))
     val received = await consumer

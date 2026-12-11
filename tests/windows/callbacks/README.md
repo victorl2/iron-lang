@@ -1,6 +1,6 @@
 # Calling a C library that calls back on its own threads
 
-`consumer.iron` registers a `threadsafe func`, sends copied events through
+The application in `client/src/main.iron` registers a `threadsafe func`, sends copied events through
 a bounded shared channel, and keeps the consumer alive until the DLL's final
 callback returns. Reading the channel verifies each stream independently.
 Each event carries a heap-backed string. The test counts final releases of
