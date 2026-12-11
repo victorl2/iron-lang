@@ -89,6 +89,9 @@ module.exports = grammar({
     // fill's function type or a lambda. parameter_list has the precedence of
     // function_type so both are kept until the `{` of the lambda body.
     [$.parameter_list, $.function_type],
+    // `[[func() -> Int]; 3]`: a fill of lists of functions, or a list
+    // literal whose element is the list type `[func() -> Int]`.
+    [$.function_list_type, $._type],
   ],
 
   // Tokens that look like keywords (`self`, `super`, `true`, `false`, `null`)
@@ -577,6 +580,7 @@ module.exports = grammar({
 
     _expression: $ => choice(
       $.binary_expression,
+      $.function_list_type,
       $.unary_expression,
       $.is_expression,
       $.call_expression,
@@ -701,6 +705,11 @@ module.exports = grammar({
     ),
 
     // A fixed-size fill expression: `[T; n]`.
+    // The type of a list of functions written where a value goes, to
+    // construct one (`[func() -> Int]()`). A `func` in brackets is a
+    // lambda only when a body follows its signature.
+    function_list_type: $ => seq('[', $.function_type, ']'),
+
     fill_expression: $ => seq(
       '[', field('element_type', $._type), ';', field('size', $._expression), ']'
     ),
