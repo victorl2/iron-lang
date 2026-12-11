@@ -35,19 +35,19 @@ def main(binary):
         try:
             client.request("initialize", {"rootUri": root.as_uri(), "capabilities": {}})
             client.notify("initialized", {})
-            change(1, "func first() { println(missing) }\n")
+            change(1, "pub func first() { println(missing) }\n")
             assert pull()["items"] and "first" in symbols()
             assert pull()["kind"] == "unchanged"
-            change(2, "func second() {}\n")
+            change(2, "pub func second() {}\n")
             assert pull()["items"] == [] and "second" in symbols() and "first" not in symbols()
             client.open(file.name)
             client.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
-                          "contentChanges": [{"text": "func unsaved() {}\n"}]})
-            change(2, "func disk() { println(missing) }\n")
+                          "contentChanges": [{"text": "pub func unsaved() {}\n"}]})
+            change(2, "pub func disk() { println(missing) }\n")
             assert "unsaved" in symbols() and "disk" not in symbols()
             client.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
             assert pull()["items"] and "disk" in symbols()
-            change(2, "interface Kind {}\npub object NewType impl Kind {}\n")
+            change(2, "interface Kind {}\npub object NewType impl Kind { val value: Int }\n")
             client.open(file.name)
             item, = client.request("textDocument/prepareTypeHierarchy",
                                    client.at(file.name, "NewType"))
