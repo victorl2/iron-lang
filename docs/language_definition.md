@@ -4995,8 +4995,8 @@ body. It is not a proof about the program, for these reasons:
   - A task handle in an element of a list whose index is anything else
     than `+`, `-`, `*` and `/` of integer literals, local bindings and
     fields of local values, and calls of integer functions whose body is
-    such a formula; a handle returned by a function other than one whose
-    body is `return jobs[i].take()`; and a lambda kept by a function value
+    such a formula; a handle returned by a function that does more than
+    take it out of a list parameter as its last step; and a lambda kept by a function value
     or by a function without a body or a declared summary.
   - A pointer stored in a `Mutex` or an `RWLock` through a guard kept in
     a field, and read back through a later guard after what it points to

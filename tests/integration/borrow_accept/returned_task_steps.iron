@@ -1,0 +1,26 @@
+// Near misses of compile_fail/borrow/returned_task_steps: a function that
+// puts a new task at the index after its take, and one that may return
+// before taking, leave the caller's element live.
+func start(n: Int) -> Task[Int] {
+    val h = spawn("worker") { return n }
+    return h.take()
+}
+func swap(var jobs: [Task[Int]]) -> Task[Int] {
+    val t = jobs[0].take()
+    jobs[0] = start(9)
+    return t.take()
+}
+func maybe(var jobs: [Task[Int]], skip: Bool) -> Task[Int] {
+    if skip {
+        return start(7)
+    }
+    return jobs[1].take()
+}
+func main() {
+    var jobs = [start(2), start(3)]
+    val a = await swap(jobs)
+    val b = await maybe(jobs, true)
+    val c = await jobs[0]
+    val d = await jobs[1]
+    println("{a} {b} {c} {d}")
+}

@@ -313,14 +313,58 @@ bool iron_borrow_integer_function(const Iron_Node *decl, const Iron_BorrowSummar
 
 /* Transferring a ticket out of a list consumes that element at the
  * call, even if the caller waits on the returned ticket much later. */
+typedef struct {
+    const Iron_Node *decl;   /* a binding the statement must not name, or NULL */
+    bool found;
+} TakeExit;
+
+/* Does a statement leave the function, run code later (a `return`, a
+ * `defer`, a lambda or a task), or name `decl`? */
+static bool take_exit_visit(Iron_Visitor *v, Iron_Node *n) {
+    TakeExit *e = v->ctx;
+    if (n->kind == IRON_NODE_RETURN || n->kind == IRON_NODE_DEFER ||
+        n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
+        (e->decl && n->kind == IRON_NODE_IDENT && iron_flow_ident_binding(n).decl == e->decl))
+        e->found = true;
+    return !e->found;
+}
+
+static bool take_exits(const Iron_Node *stmt, const Iron_Node *decl) {
+    TakeExit e = { decl, false };
+    Iron_Visitor v = { .ctx = &e, .visit_node = take_exit_visit };
+    iron_ast_walk((Iron_Node *)stmt, &v);
+    return e.found;
+}
+
+/* The function returns an element it takes out of a list parameter:
+ * `return jobs[i].take()` as its last statement, or `val t =
+ * jobs[i].take()` followed by statements that do not name the list and
+ * `return t.take()`. Nothing before may return or defer code, so every way out
+ * takes the element, and what comes before the take cannot change which
+ * element of the caller's list is then at `i`. */
 void iron_borrow_returned_task(const Iron_Node *decl, Iron_BorrowSummary *s) {
     if (decl->kind != IRON_NODE_FUNC_DECL || s->has_self) return;
     const Iron_FuncDecl *fn = (const Iron_FuncDecl *)decl;
     const Iron_Block *body = (const Iron_Block *)fn->body;
-    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count != 1 ||
-        body->stmts[0]->kind != IRON_NODE_RETURN) return;
-    const Iron_Node *value = ((const Iron_ReturnStmt *)body->stmts[0])->value;
+    if (!body || body->kind != IRON_NODE_BLOCK || body->stmt_count < 1 ||
+        body->stmts[body->stmt_count - 1]->kind != IRON_NODE_RETURN) return;
+    int last = body->stmt_count - 1;
+    const Iron_Node *value = ((const Iron_ReturnStmt *)body->stmts[last])->value;
+    int take = last;
     Kind kind;
+    const Iron_Node *bound = value ? consumed_operand(value, &kind) : NULL;
+    if (bound && kind == K_MOVE && bound->kind == IRON_NODE_IDENT) {
+        /* `return t.take()` of a `val t = jobs[i].take()` of the body. */
+        const Iron_Node *t = iron_flow_ident_binding(bound).decl;
+        take = -1;
+        for (int i = 0; t && i < last; i++)
+            if (body->stmts[i] == t && t->kind == IRON_NODE_VAL_DECL &&
+                !((const Iron_ValDecl *)t)->binding_count) take = i;
+        if (take < 0) return;
+        value = ((const Iron_ValDecl *)t)->init;
+    }
+    for (int i = 0; i < last; i++)
+        if (i != take && take_exits(body->stmts[i], NULL)) return;
     const Iron_Node *x = value ? consumed_operand(value, &kind) : NULL;
     if (!x || kind != K_MOVE || x->kind != IRON_NODE_INDEX) return;
     const Iron_IndexExpr *ix = (const Iron_IndexExpr *)x;
@@ -334,6 +378,9 @@ void iron_borrow_returned_task(const Iron_Node *decl, Iron_BorrowSummary *s) {
     if (index && ((const Iron_Param *)fn->params[index - 1])->is_var) return;
     /* No extra argument can change the caller's index after evaluation. */
     if (fn->param_count != (index ? 2 : 1)) return;
+    /* A statement after the take could put another task at `i`. */
+    for (int i = take + 1; i < last; i++)
+        if (take_exits(body->stmts[i], fn->params[list - 1])) return;
     s->take_list = list;
     s->take_index = index;
     s->take_literal = index ? NULL : ix->index;
