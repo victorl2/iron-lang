@@ -1,0 +1,26 @@
+-- B7 (#1296): the starter writes through a guard of the lock while the task
+-- writes the handle it put into the lock directly.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val m = Mutex(cell)
+    val t = spawn("w") {
+        cell.v = 1
+        return 0
+    }
+    val g = m.lock()
+    val y: shared Cell = g.get()
+    y.v = 2
+    await t
+}

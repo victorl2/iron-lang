@@ -1,0 +1,30 @@
+-- B7 (#1296): a method called on the captured handle counts as a write of
+-- the object, which the starter reaches through a field.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val b = shared Holder(cell)
+    val t = spawn("w") {
+        cell.bump()
+        return 0
+    }
+    b.c.v = 2
+    await t
+}

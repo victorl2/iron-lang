@@ -1,0 +1,28 @@
+-- B7 (#1296): a tuple that holds the handle, taken apart after the send.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val done = Channel[Int](1)
+    val cell = shared Cell(0)
+    val pair = (cell, 2)
+    val t = spawn("w") {
+        cell.v = 1
+        done.send(0)
+        val (c, n) = pair
+        c.v = n
+        return 0
+    }
+    done.recv()
+    println("{cell.v}")
+    await t
+}

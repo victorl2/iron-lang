@@ -1,0 +1,33 @@
+-- B7 (#1296): the starter calls a method on an object that holds the
+-- handle while the task writes the cell.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func bump() {
+        self.c.v += 1
+    }
+}
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    var h = Holder(cell)
+    val t = spawn("w") {
+        cell.v = 1
+        return 0
+    }
+    h.bump()
+    await t
+}

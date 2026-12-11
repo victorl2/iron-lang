@@ -1,0 +1,38 @@
+-- B7 (#1296): a copy of an object that holds the handle, made before the
+-- send and used after it.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func bump() {
+        self.c.v += 1
+    }
+}
+//iron:borrow
+func main() {
+    val done = Channel[Int](1)
+    val cell = shared Cell(0)
+    var h = Holder(cell)
+    val t = spawn("w") {
+        var mine = h
+        cell.v = 1
+        done.send(0)
+        mine.bump()
+        return 0
+    }
+    done.recv()
+    println("{cell.v}")
+    await t
+}

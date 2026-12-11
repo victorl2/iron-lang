@@ -1,0 +1,34 @@
+-- B7 (#1296): the starter gives a function a handle it reaches through a
+-- field while the task writes the cell.
+
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+func touch(c: shared Cell) {
+    c.v += 1
+}
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val b = shared Holder(cell)
+    val t = spawn("w") {
+        cell.v = 1
+        return 0
+    }
+    touch(b.c)
+    await t
+}

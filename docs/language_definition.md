@@ -4267,25 +4267,51 @@ stores to a field or implementations of an interface requires a written
   `T` by the code that started it, while the task may run, may be the
   same object; and when that code reaches a `T` that way, so may any `T`
   the task uses. Either is `E0379` when one of the two writes (an
-  assignment to a field, or a method call, which may write `self`). A
+  assignment to a field, a method call, which may write `self`, or a call
+  that is given the handle, which may write the object). A method called
+  on any value, and a function given one, may also write every object the
+  value reaches through the `shared` and `weak` handles it holds: in its
+  fields, list elements, tuple parts and enum payloads, and in the
+  objects those handles share, at any depth. Those objects are reached
+  with no identity either, so `h.bump()` on an object `h` that holds a
+  `shared T` counts as a write of some `T`, on either side. A method of a
+  list, a map or a set, of a lock, a channel or an atomic, and a built-in
+  function write none of the objects they are given. A
   local that holds a new object (`shared T(...)`, a constructor or a call
   as above, or a copy of such a local), never copied, stored, passed on to
   be kept or captured, cannot be the object the task reaches through a
   field, and is let through. Neither side counts an object the task keeps
   to itself (a capture or a `val` of the task holding a new object that
-  is only reached through, or that the task hands over on a channel), or
-  one taken from a lock with `guard.get()`. The message says which way the object was
+  is only reached through, or that the task hands over on a channel).
+  **Locks.** An access through what a guard's `get()` hands out, made
+  while the guard is held, is ordered by the lock against every other
+  access made under a guard of the same lock: `l.lock().get().v` used in
+  one expression (the guard lives to its end, 7.3), or `g.get()` and a
+  local `val x = g.get()` where `g` is a local `val` made by `l.lock()`,
+  `l.write()` or `l.read()` and used only by `get()` and `set()`, and `x`
+  is only reached through, never copied, stored, passed on to be kept or
+  captured. The lock `l` must be named the same way at both accesses: by
+  a `val`, a parameter or a chain of `val` fields of one. A write through
+  what a read guard hands out is not ordered against the other readers.
+  Against any other access the object a lock holds has no identity: a
+  handle to it may also be held outside the lock (`Mutex(cell)` with
+  `cell` used again, or a handle taken out with `get()` and kept), and
+  the mutex orders only its own users. The message says which way the object was
   reached; `await` the task first, share the object as `Mutex[T]`, or give
-  the task a copy of what it needs. Three correct shapes are rejected:
-  the task writes `b.c.v` while the code around it writes an unrelated
-  `T` that comes from a parameter, a list element or a field of another
-  object, since the checker cannot show the two are different objects.
+  the task a copy of what it needs. Correct shapes are rejected where the
+  checker cannot show that two objects of one type differ: the task
+  writes `b.c.v` while the code around it writes an unrelated `T` that
+  comes from a parameter, a list element, a field of another object, a
+  tuple part, a weak upgrade, a channel, a loop variable or a lock that
+  holds another object, or calls a method on an object that holds a
+  handle to an unrelated `T`.
 - **Tasks a task leaves running.** `await t` orders what `t` did, and
   starting another task is one of those things, but what that task does
   is not. An `await` ends the window of a task only when the task's body,
   closures it calls included, leaves no task running: every `spawn` in it
   has a `val` handle awaited on every way out of the body it is written
-  in, no function it calls `detaches` (6.9.9), and it calls no function
+  in and used for nothing else (a `take()`, a copy or passing it on keeps
+  the task), no function it calls `detaches` (6.9.9), and it calls no function
   value whose body is not in view. A task that sends a `shared` or `weak`
   handle on a channel hands the object to some other thread, so its
   `await` does not end the window either. The same applies to the
@@ -4323,8 +4349,16 @@ as at an `await`:
 - before the store, the task reaches the object only as `h.f`, where `h`
   is the handle it captured and `f` a field of a number, `Bool` or
   `String` type, and not inside a closure, a nested task, a `defer` or a
-  parallel `for`. After the store it names neither `h` nor any other
-  `shared` or `weak` handle it captured;
+  parallel `for`. After the store, and anywhere in a closure, a nested
+  task, a `defer` or a parallel `for` (which may run after it), it names
+  neither `h` nor any binding that may reach a `shared` object that can be
+  written: a `shared` or `weak` handle, an object, a tuple, an enum, a
+  list or a lock that holds one at any depth, a closure, an interface
+  value or a value of a generic type. A method called on such a binding,
+  or a function given it, could reach the object. A binding the task
+  declares from the store on is exempt, since its value comes from what
+  is named there, and a call to a named function is allowed: it reaches
+  an object only through what it is given and through globals (`E0380`);
 - the code that started the task waits in one of two ways. It leaves a
   `while` loop by its condition, not by `break`, and the condition is
   `flag.get() != v` or `flag.get() == i` (either side), or for an
@@ -4351,8 +4385,8 @@ returns. The conditions are those of the flag, with the channel in its
 place: a local `val` made by `Channel[T](n)` in the function, used
 anywhere only by `recv()` and by one `send(x)` that is a statement of the
 task's own body, the spawn runs once per channel, the task reaches the
-object only as `h.f` before the send and names no handle in it or after
-it.
+object only as `h.f` before the send, and in the send and after it names
+nothing the flag's rule excludes after the store.
 
 ```iron
 object Cell {
@@ -4898,6 +4932,12 @@ body. It is not a proof about the program, for these reasons:
     and a task that reaches the object through a method or a field that
     holds a handle. Such a program is rejected though it may be correct;
     vouch for it with `//iron:noborrow`.
+  - In the thread rule, what a function given a lock (or a value that
+    holds one) does with the object in it: the checker trusts that it
+    uses the object only while a guard of the lock is held. A function
+    that takes a handle out with `l.lock().get()` and writes through it
+    after that temporary guard is gone races with the other users of the
+    lock, unreported.
   - In the thread rule, a write of a global made through a pointer to it
     that was first stored somewhere (a field, a list, a local of another
     function). A method that assigns a field of its receiver, grows a list
