@@ -1249,8 +1249,9 @@ uint64_t iron_thread_os_id(void);
  * they do for a runtime thread. Call it on the thread before the Iron
  * code; idempotent, and a thread-local test after the first call. Other
  * per-thread state (the thread id, lock holders, arenas) is made lazily
- * on any thread and needs nothing. */
-void iron_thread_adopt(void);
+ * on any thread and needs nothing. Returns false if the OS could not
+ * register cleanup. Do not enter Iron on failure. A later call can retry. */
+bool iron_thread_adopt(void);
 int  iron_thread_join(iron_thread_t t);
 int  iron_thread_detach(iron_thread_t t);
 iron_thread_t iron_thread_self(void);

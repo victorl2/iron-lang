@@ -413,7 +413,11 @@ void Iron_mlnative_guard_release(int64_t g) { iron_ml_guard_release(AS_GUARD(g))
  * thread may be one the Iron runtime did not start (LibTorch's device
  * threads), so it is adopted before any Iron code runs on it. */
 static int64_t callback_call(void *ctx, int64_t arg) {
-    iron_thread_adopt();
+    if (!iron_thread_adopt()) {
+        static const char msg[] = "could not register callback thread cleanup";
+        iron_ml_callback_fail(IRON_ML_ERR_BACKEND, msg, sizeof msg - 1);
+        return 0;
+    }
     Iron_Closure *c = (Iron_Closure *)ctx;
     int64_t (*fn)(void *, int64_t);
     memcpy(&fn, &c->fn, sizeof fn);

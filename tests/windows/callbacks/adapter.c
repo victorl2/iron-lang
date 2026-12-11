@@ -29,7 +29,7 @@ static int64_t counter(void) {
 }
 
 static void deliver(int64_t lane, int64_t seq, double price, const char *label, int64_t tick) {
-    if (adopt) iron_thread_adopt();
+    if (adopt) require(iron_thread_adopt(), "registering callback thread cleanup");
     if (lane == 3) {
         uint64_t scope = iron_stack_enter();
         uint32_t number = iron_stack_thread_no();
