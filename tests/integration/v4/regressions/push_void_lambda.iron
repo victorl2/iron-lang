@@ -1,0 +1,15 @@
+-- A lambda literal that returns nothing can be pushed onto a list of
+-- `func(...) -> Void` values, as it can be passed or bound (#1422).
+func main() {
+    var fs: [func() -> Void] = []
+    fs.push(func() { println("a") })
+    val g: func() -> Void = func() { println("b") }
+    fs.push(g)
+    var hs: [func(Int) -> Void] = []
+    var total = 0
+    hs.push(func(x: Int) { total += x })
+    for f in fs { f() }
+    hs[0](2)
+    hs[0](3)
+    println("{total}")
+}
