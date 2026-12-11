@@ -699,7 +699,11 @@ label `ml`:
 - `test_ml_gpu`: the CUDA package on a GPU (device name, autograd on
   `cuda:0`, CPU and GPU results within tolerance, GPU faster than CPU on a
   4096 x 4096 matmul, a host copy outliving its GPU owner, a missing device
-  index). Set `IRON_ML_EXPECT_GPU` to require a device name;
+  index), and `gpu/gpu_train.iron`: a model moved to the GPU trains with
+  Adam like the same model on the CPU, a model and an optimizer saved on
+  the GPU resume on the CPU (`MlInputArchive.load_from_to`), a model saved
+  on the CPU loads on the GPU, and a data loader with workers feeds the GPU.
+  Set `IRON_ML_EXPECT_GPU` to require a device name;
 - `test_ml_prune_parity`: every `import ml` program in the repository
   gives the same diagnostics and the same C (but for the unused
   declarations of left-out operators) with the generated operators it
