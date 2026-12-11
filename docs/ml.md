@@ -607,8 +607,8 @@ an object it could write is rejected where it declares `impl MlDataset`:
 error[E0840]: `Counting` implements `threadsafe interface MlDataset`, but its field `tally` is a `shared Tally`, which has the `var` field `count`
 ```
 
-A `shared Mutex` field is rejected the same way for now (#1403), so a
-dataset keeps no mutable state.
+State a dataset must change goes behind a lock: a `shared Mutex[T]` field
+of a thread-safe `T` is allowed.
 
 Dropping a loader stops its workers and waits for them. Batches that were
 requested and not yet returned are discarded. A worker is never stuck in

@@ -333,18 +333,6 @@ object MlDataDone {
     val batch: MlResult[[MlExample]]
 }
 
-// The channels between the loader and its workers. A channel is held in
-// an object so the workers can share it: the borrow checker counts a
-// `shared Channel[T]` given to a task as a value both sides write
-// (#1407); remove these when that is fixed.
-nocopy object MlDataJobQueue {
-    val ch: Channel[MlDataJob]
-}
-
-nocopy object MlDataDoneQueue {
-    val ch: Channel[MlDataDone]
-}
-
 // Batches of a dataset in the order of a sampler (upstream
 // make_data_loader with a stateless dataset). next returns the batches of
 // an epoch, then null; reset ends an epoch early. The first next after
@@ -364,8 +352,8 @@ nocopy object MlDataLoader {
     val dataset: MlDataset
     val sampler: MlSampler
     val options: MlDataLoaderOptions
-    val jobs: shared MlDataJobQueue
-    val done: shared MlDataDoneQueue
+    val jobs: shared Channel[MlDataJob]
+    val done: shared Channel[MlDataDone]
     var tasks: [Task[Int]]
     var error: MlError?
     var epoch: Int
@@ -376,7 +364,7 @@ nocopy object MlDataLoader {
     var started: Bool
     var ready: [MlDataDone]
 
-    init(dataset: MlDataset, sampler: MlSampler, options: MlDataLoaderOptions, jobs: shared MlDataJobQueue, done: shared MlDataDoneQueue, var tasks: [Task[Int]], error: MlError?) {
+    init(dataset: MlDataset, sampler: MlSampler, options: MlDataLoaderOptions, jobs: shared Channel[MlDataJob], done: shared Channel[MlDataDone], var tasks: [Task[Int]], error: MlError?) {
         self.dataset = dataset
         self.sampler = sampler
         self.options = options
@@ -408,8 +396,8 @@ nocopy object MlDataLoader {
         if error != null {
             workers = 0
         }
-        val jobs = shared MlDataJobQueue(Channel[MlDataJob](jobs_n + workers + 1))
-        val done = shared MlDataDoneQueue(Channel[MlDataDone](jobs_n + 1))
+        val jobs = shared Channel[MlDataJob](jobs_n + workers + 1)
+        val done = shared Channel[MlDataDone](jobs_n + 1)
         var tasks: [Task[Int]] = []
         for w in range(workers) {
             val h = MlDataSupport.worker(dataset, jobs, done)
@@ -434,7 +422,7 @@ nocopy object MlDataLoader {
         // Wait for what the workers still have of the last epoch: they
         // finish every job they were given, and the results are dropped.
         while self.in_flight > 0 {
-            val d: MlDataDone = self.done.ch.recv()
+            val d: MlDataDone = self.done.recv()
             self.in_flight -= 1
         }
         self.ready = []
@@ -495,7 +483,7 @@ nocopy object MlDataLoader {
             }
         }
         while self.in_flight > 0 {
-            val d: MlDataDone = self.done.ch.recv()
+            val d: MlDataDone = self.done.recv()
             self.in_flight -= 1
             if d.epoch == self.epoch {
                 if not self.options.enforce_ordering or d.seq == self.returned {
@@ -526,7 +514,7 @@ nocopy object MlDataLoader {
                         self.exhausted = true
                         return
                     }
-                    self.jobs.ch.send(MlDataJob(self.sent, self.epoch, idx.copy(), false))
+                    self.jobs.send(MlDataJob(self.sent, self.epoch, idx.copy(), false))
                     self.sent += 1
                     self.in_flight += 1
                 }
@@ -563,7 +551,7 @@ nocopy object MlDataLoader {
         // holds that many, so no worker is stuck sending: each reaches
         // its quit, and the jobs channel has room for them.
         for i in range(self.tasks.len()) {
-            self.jobs.ch.send(MlDataJob(0, 0, [], true))
+            self.jobs.send(MlDataJob(0, 0, [], true))
         }
         for i in range(self.tasks.len()) {
             val n = await self.tasks.pop()
@@ -598,15 +586,15 @@ object MlDataSupport {
     }
 
     // A worker: batches for the jobs it receives, until it receives quit.
-    static func worker(dataset: MlDataset, jobs: shared MlDataJobQueue, done: shared MlDataDoneQueue) -> Task[Int] {
+    static func worker(dataset: MlDataset, jobs: shared Channel[MlDataJob], done: shared Channel[MlDataDone]) -> Task[Int] {
         val h = spawn("ml-data-worker") {
             var served = 0
             while true {
-                val job: MlDataJob = jobs.ch.recv()
+                val job: MlDataJob = jobs.recv()
                 if job.quit {
                     break
                 }
-                done.ch.send(MlDataDone(job.seq, job.epoch, dataset.get_batch(job.indices)))
+                done.send(MlDataDone(job.seq, job.epoch, dataset.get_batch(job.indices)))
                 served += 1
             }
             return served
