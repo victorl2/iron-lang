@@ -40,7 +40,7 @@ object A2 impl I1 {
 object B impl I2 {
     val v: I3?
     readonly func show() -> String {
-        val w = self.v
+        val w = self.v.copy()
         if w != null {
             return "B(" + w.show() + ")"
         }

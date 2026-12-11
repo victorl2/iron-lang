@@ -33,7 +33,7 @@ enum E {
     Q(Int),
 }
 func sh(x: I) -> shared I {
-    return shared x
+    return shared x.copy()
 }
 func she(x: E) -> shared E {
     return shared x
@@ -55,7 +55,7 @@ func main() {
     val so = So(sh(So(sh(A(2)))))
     println("{so.n()}")
     val i: I = S(shared [9, 9])
-    val si = shared i
+    val si = shared i.copy()
     println("{i.n()} {si.n()}")
     val e = she(E.P(S(shared [1, 2, 3, 4])))
     val e2 = e

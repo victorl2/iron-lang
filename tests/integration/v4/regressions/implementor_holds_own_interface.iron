@@ -190,7 +190,7 @@ func main() {
     t1.put("k", leaf(4))
     val d: Node = Deep([[leaf(10)], [leaf(20), leaf(30)]], groups.take(), [t1.take()],
                        Mb.So([leaf(100)]))
-    val again = d
+    val again = d.copy()
     println("deep {d.n()} {again.n()}")
 
     var named = Map[String, Node]()
@@ -203,7 +203,7 @@ func main() {
     ls.put("a", Both(1))
     ls.put("b", LeftOfRights([Both(2), RightOfLefts(Map[String, Left]())]))
     val r: Right = RightOfLefts(ls.take())
-    val l: Left = LeftOfRights([Both(3), r])
+    val l: Left = LeftOfRights([Both(3), r.copy()])
     println("cross {l.l()} {r.r()}")
 
     var xs: [Small] = []

@@ -8250,6 +8250,43 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result;
                     break;
                 }
+                /* On an optional of one of those (`x: Show?`, a `(Show, Int)?`
+                 * or a `Holder?`): null, or a copy of what it holds, with
+                 * no null check needed. The result is optional again. */
+                if (ct && ct->kind == IRON_TYPE_NULLABLE && ct->nullable.inner) {
+                    const Iron_Type *in = ct->nullable.inner;
+                    bool plain_object = in->kind == IRON_TYPE_OBJECT && in->object.decl &&
+                        !hash_container_kind(in) &&
+                        !object_declares_method(ctx, in->object.decl->name, "copy");
+                    if ((in->kind == IRON_TYPE_INTERFACE && in->interface.decl) ||
+                        in->kind == IRON_TYPE_TUPLE || plain_object) {
+                        if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy")) {
+                            const Iron_Type *nc = iron_type_held_nocopy_part(ct);
+                            if (nc)
+                                iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span,
+                                                   nc == in, nc, "copy()", NULL);
+                        }
+                        mc->is_builtin_copy = true;
+                        result = ct;
+                        mc->resolved_type = result;
+                        break;
+                    }
+                }
+                /* On a tuple: a copy of each part, so that a tuple binding
+                 * that holds a list or an interface value can be taken
+                 * apart (`val (a, b) = t.copy()`, #1376). */
+                if (ct && ct->kind == IRON_TYPE_TUPLE) {
+                    if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy")) {
+                        const Iron_Type *nc = iron_type_held_nocopy_part(ct);
+                        if (nc)
+                            iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false,
+                                               nc, "copy()", NULL);
+                    }
+                    mc->is_builtin_copy = true;
+                    result = ct;
+                    mc->resolved_type = result;
+                    break;
+                }
             }
 
             /* String.from_byte(b) is a static constructor. Called on a

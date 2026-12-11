@@ -30,7 +30,7 @@ func first(xs: [Shape]) -> Shape? {
     if xs.len() == 0 {
         return null
     }
-    return xs[0]
+    return xs[0].copy()
 }
 
 func main() {

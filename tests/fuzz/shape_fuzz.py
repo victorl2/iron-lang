@@ -17,8 +17,9 @@ Generates well-typed programs that combine data shapes with operations
             --release as with the default build
   accept    each ill-typed variant (a written type changed so that the value
             no longer has it, or the annotation of a binding whose value has
-            no complete type of its own left out) is rejected by `ironc
-            check`; the latter with E0229
+            no complete type of its own left out, or an interface value
+            copied without copy()) is rejected by `ironc check`; the second
+            with E0229, the third with E0328
 
 Failing programs are reduced (--reduce): first to the one probe that still
 fails, then to a smaller program of the same operation at a lower type depth
@@ -294,7 +295,8 @@ def check(ironc, d, g, probes=None, mode='valgrind', rtlib=None, parity=True, al
                                   'check ' + build_failure(msg, rca)[1])
                 if rca == 0 or 'error[E' not in msg or (
                         what == shape_gen.UNANNOTATED and 'error[E0229]' not in msg) or (
-                        what == 'missing function return type' and 'error[E0177]' not in msg):
+                        what == 'missing function return type' and 'error[E0177]' not in msg) or (
+                        what == shape_gen.IMPLICIT_COPY and 'error[E0328]' not in msg):
                     return Result('accept', f'ill-typed variant accepted ({what}): {asrc}\n'
                                   + msg[:1000], what, alt=(pi, ai))
     return Result()

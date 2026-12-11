@@ -128,7 +128,7 @@ func main() {
     // tuple component
     val (tg, tn) = (Gb(A(22)), 1)
     val t2: (Gb[I1], Int) = (Gb(B(23)), 2)
-    val (tg2, _) = t2
+    val (tg2, _) = t2.copy()
     println("{tg.v.v} {tn} {tg2.v.val_of()}")
 
     // no expected type: the arguments decide

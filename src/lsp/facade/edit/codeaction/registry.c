@@ -44,6 +44,7 @@ const IronLsp_QuickfixEntry ilsp_quickfix_table[] = {
     /* 264  */ { IRON_ERR_V3_NO_INIT,               ilsp_quickfix_object_no_init           },
     /* 292  */ { IRON_ERR_TYPE_MISMATCH_LITERAL,    ilsp_quickfix_type_mismatch_literal    },
     /* 293  */ { IRON_ERR_MISSING_RETURN,           ilsp_quickfix_missing_return           },
+    /* 328  */ { IRON_ERR_LIST_IMPLICIT_COPY,       ilsp_quickfix_implicit_copy            },  /* #1376 */
     /* 374  */ { IRON_ERR_BORROW_RAW_MEMORY,        ilsp_quickfix_borrow_raw               },  /* borrow checker, B5 */
     /* 375  */ { IRON_ERR_BORROW_CONSUMED,          ilsp_quickfix_borrow_verified          },  /* B2: verified fixes */
     /* 376  */ { IRON_ERR_BORROW_OUTLIVES,          ilsp_quickfix_borrow_verified          },  /* B1 */

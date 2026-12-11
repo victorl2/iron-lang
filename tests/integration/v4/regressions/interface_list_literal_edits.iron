@@ -38,10 +38,10 @@ object Counter impl Sink {
 object Scene {
     var shapes: [Shape]
     init() { self.shapes = [] }
-    func add_two(a: Shape, b: Shape) { self.shapes = [a, b] }
+    func add_two(a: Shape, b: Shape) { self.shapes = [a.copy(), b.copy()] }
     func extend(a: Shape) {
-        val more: [Shape] = [a, a]
-        for m in more { self.shapes.push(m) }
+        val more: [Shape] = [a.copy(), a.copy()]
+        for m in more { self.shapes.push(m.copy()) }
     }
     readonly func total() -> Int {
         var t = 0
@@ -50,7 +50,7 @@ object Scene {
     }
 }
 func wrap[T](x: T) -> [T] {
-    return [x, x]
+    return [x.copy(), x.copy()]
 }
 func total(xs: [Shape]) -> Int {
     var t = 0
@@ -66,9 +66,9 @@ func main() {
     val a = make(0)
     val b = make(1)
     val c = make(2)
-    var xs: [Shape] = [a, b, c, make(1), make(2)]
-    xs[0] = c
-    xs.insert(1, b)
+    var xs: [Shape] = [a.copy(), b.copy(), c.copy(), make(1), make(2)]
+    xs[0] = c.copy()
+    xs.insert(1, b.copy())
     xs.push(make(2))
     val r = xs.remove(2)
     println("list {xs.len()} {total(xs)} {r.area()}")
@@ -81,20 +81,20 @@ func main() {
     println("generic {w.len()} {total(w)} {w2.len()}")
     var cnt = Counter(0)
     var sk: Sink = Counter(0)
-    println("iface method {cnt.put_all([a, b, c])} {sk.put_all([c, c])}")
+    println("iface method {cnt.put_all([a.copy(), b.copy(), c.copy()])} {sk.put_all([c.copy(), c.copy()])}")
     var mm = Map[Int, Shape]()
-    mm.put(1, c)
-    mm.put(2, b)
+    mm.put(1, c.copy())
+    mm.put(2, b.copy())
     println("map {mm.len()}")
-    var nest: [[Shape]] = [[a], [b, c]]
-    nest.push([c, c, c])
+    var nest: [[Shape]] = [[a.copy()], [b.copy(), c.copy()]]
+    nest.push([c.copy(), c.copy(), c.copy()])
     var nt = 0
     for row in nest { nt += total(row) }
     println("nested {nest.len()} {nt}")
     val cp = xs.copy()
     println("copy {cp.len()} {total(cp)}")
     var e: [Shape] = []
-    e = [c]
-    e = [b, a]
+    e = [c.copy()]
+    e = [b.copy(), a.copy()]
     println("assign {total(e)}")
 }

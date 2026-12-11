@@ -760,8 +760,8 @@ handle cannot be borrowed.
 value is written `(a, b)`; its elements are any expressions, other tuple
 literals and generic constructions with written type arguments included
 (`((Box[Int?](1), false), 2)`). Tuples are used to return several values; they
-are taken apart with a destructuring `val` (section 4.2) and have no other
-operations (there is no positional access). A list cannot hold tuples
+are taken apart with a destructuring `val` (section 4.2); `t.copy()` is the
+only other operation (there is no positional access). A list cannot hold tuples
 (`E0202`), wherever the list comes from: an annotation, a literal, `map`,
 `fill(n, v)` and the `keys()` / `values()` of a table (section 9.10) alike. A tuple owns its elements like
 an object its fields: a tuple binding releases them when it goes out of
@@ -772,11 +772,12 @@ return, an argument, an annotated binding), each element of a tuple literal
 converts to its component as it would to a binding of that type: a plain
 `T` or `null` fills a `T?` component (`return (null, "none")` from a
 function returning `(Int?, String)`), a list literal takes its component's
-list type and an integer literal a narrower integer component. A tuple that holds a list, map or set
-(also inside an object or an optional component) is taken apart only where
-it is made, `val (a, b) = f()`: destructuring a binding, parameter, field or
-element holding one would give the list a second owner, and is an error
-like any implicit duplication (`E0328`, section 6.8).
+list type and an integer literal a narrower integer component. A tuple that holds a list, map, set
+or interface value (also inside an object or an optional component) is
+taken apart where it is made, `val (a, b) = f()`, or through an explicit
+copy, `val (a, b) = t.copy()`: destructuring a binding, parameter, field or
+element holding one would copy the list or the interface value, and is an
+error like any implicit copy of one (`E0328`, section 6.8).
 
 ```iron
 func divmod(a: Int, b: Int) -> (Int, Int) {
@@ -812,10 +813,11 @@ name of a top-level function is a function value too (`val f = twice`,
 Named types are declared with `object` (section 5.3), `enum` (5.6) and
 `interface` (5.5). An object is a value type: assigning it or passing it by
 value copies its fields. An interface type holds any object that implements
-the interface and dispatches method calls to that object. When any object
-that implements an interface is `nocopy` or holds a `nocopy` value, the
-interface's values cannot be copied either, anywhere in the program (6.7):
-adding such an implementor makes every value of that interface move-only.
+the interface and dispatches method calls to that object. An interface
+value is never copied implicitly, whatever object it holds: `x.copy()`
+copies it, a fresh value moves, and a call borrows its argument (6.8). When
+an object that implements the interface is `nocopy` or holds a `nocopy`
+value, `x.copy()` is refused too (6.7).
 
 ### 2.7 Pointer and lifecycle types
 
@@ -873,11 +875,12 @@ itself. Then `f(t)` with `t: Taker` instantiates `f` with `T = Taker`, and
 calls on a `T` value inside it dispatch at run time like any call through
 a `Taker` value. `[T]` with `T = Taker` is the same type as `[Taker]`, so
 lists pass between generic and other code as they are; so are `T?`,
-`(T, Int)`, `Map[K, T]` and a field of type `T`. An interface with a
-`nocopy` implementor is move-only program-wide (section 6.7): adding such
-an implementor anywhere in the program or its modules makes every copy of
-a `T` value in an instance with `T` = that interface `E0286`, as it does
-outside generic code. Each of the following
+`(T, Int)`, `Map[K, T]` and a field of type `T`. An interface value is
+never copied implicitly (section 6.8), in generic code as elsewhere: an
+instance with `T` = an interface whose body copies a `T` value (binds one
+from a binding, stores or returns a parameter) is `E0328`, reported in the
+generic body, and `E0286` when an implementor of the interface is `nocopy`
+(section 6.7). Each of the following
 keeps an interface type from satisfying a constraint, and `E0206` names
 the member:
 
@@ -940,7 +943,7 @@ func total[T: Taker](xs: [T]) -> Int {
 
 func main() {
     val t: Taker = Cup(2)
-    val ts: [Taker] = [t, Cup(3)]
+    val ts: [Taker] = [t.copy(), Cup(3)]
     val rs: [Reader] = [Page(4)]
     println("{total(ts)} {total(rs)} {total([Cup(5)])}")
 }
@@ -2147,6 +2150,13 @@ can be built from any of them and dispatches calls at run time. Interfaces
 may be the element type of lists and the type of fields and parameters,
 and are the subjects of `is` (section 3.9) and type `match` (section 4.7).
 A `var` binding of interface type mutates the object it holds in place.
+An interface value owns the object it holds, and what a copy of it costs
+depends on that object, so it is never copied implicitly (`E0328`, section
+6.8): write `x.copy()` for a copy, which copies the object it holds (its
+lists too) and keeps the interface type. A fresh value (`Circle(2)`, a
+call's result) moves into its binding, field or element; a parameter, a
+method call and a `for` loop over a list borrow it. `x.copy()` on an
+optional interface value gives `null` or a copy.
 An interface value holds its object by value, so an implementor cannot
 hold its own interface by value (`object B impl I { val inner: I }`,
 `E0223`, section 6.1); it holds a `shared I` or a `shared I?`.
@@ -2685,7 +2695,7 @@ object Neg impl Expr {
 
 func main() {
     val one: Expr = Num(1)
-    val e: Expr = Neg(shared one)
+    val e: Expr = Neg(shared one.copy())
     println("{e.eval()}")
 }
 ```
@@ -2797,7 +2807,8 @@ are not nullable (`?shared T` is rejected, `E0297`) and cannot be `leak`ed
 (`E0214`). The type `shared T` may be used for fields, parameters and results.
 
 A `shared` allocation copies an object read from an existing binding, field
-or list element. To share a `nocopy` object, construct it directly in the
+or list element; a list or an interface value read from one is copied
+explicitly first (`shared xs.copy()`, `shared s.copy()`, section 6.8). To share a `nocopy` object, construct it directly in the
 allocation with `shared T(args)`. Copying an existing one is `E0286`.
 
 `weak T` is a handle that does not keep the object alive. It is obtained
@@ -3222,7 +3233,9 @@ list cleared), with `self` bound to the dying value. It may contain a
 `copy { ... }` block, run after each implicit or explicit copy of the value
 (`x.copy()` copies an object explicitly, retaining its `shared` fields and
 cloning its list fields; on an interface value it is the same copy of the
-object the value holds, and has the interface type). An object declared `nocopy object` (`pub nocopy
+object the value holds, and has the interface type; on a tuple it copies
+each part; on an optional object, tuple or interface value it gives `null`
+or a copy, with no `null` check). An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
 storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
@@ -3238,18 +3251,18 @@ and `copy()` are `E0286`. Taking apart a tuple binding that holds a `nocopy`
 value (`val (a, n) = t`) copies it as well; take it apart where it is made
 (`val (a, n) = f()`).
 
-An interface value can hold a `nocopy` implementor, so an interface with
-one is treated as `nocopy` itself: when any object that implements the
-interface (its own `impl`, or a `patch` of it, in the program or a module
-it imports) is `nocopy` or holds a `nocopy` value, every value of that
-interface type is move-only, program-wide, whatever object a particular
-value holds. Binding or assigning one from an existing value, copying a
-list or table of them, `keys()`, `values()` and iterating a table keyed by
-it, capturing one by value, returning a field, sending one on a channel,
-`x.copy()`, and a generic instance whose type argument is the interface are `E0286`,
-and the diagnostic names the implementor and where it is declared. Moving
-a fresh value in, lending (parameters, `get`, `for` over a list, method
-calls) keep working. Use the concrete type where values must be copied.
+An interface value is never copied implicitly (6.8), so the only copy of
+one a program can ask for is `x.copy()`, on the value or on what holds it
+(an object, a tuple, a list or table of them, `keys()` and `values()`).
+An interface value can hold a `nocopy` implementor, and which object a
+particular value holds is not known where it is copied: when any object
+that implements the interface (its own `impl`, or a `patch` of it, in the
+program or a module it imports) is `nocopy` or holds a `nocopy` value,
+those copies are `E0286`, as is every place that would copy the value
+implicitly, and the diagnostic names the implementor and where it is
+declared. Moving a fresh value in and lending (parameters, `get`, `for`
+over a list, method calls) keep working. Use the concrete type where
+values must be copied.
 
 A parameter of a `nocopy` type, or of a type holding one by value, borrows
 its argument. With `func keep(t: Token)`, call `keep(t)` to lend the
@@ -3380,14 +3393,31 @@ func main() {
 }
 ```
 
-### 6.8 List ownership
+### 6.8 List and interface value ownership
 
-Lists are the one kind of value that is never copied implicitly. The
-rules, all enforced at compile time with `E0328`:
+Two kinds of value are never copied implicitly: a list (a map and a set
+with it), and an interface value. A list owns a buffer, and an interface
+value holds an object that the place using it cannot see, which may own
+lists of its own: either copy can be large, so the program writes it.
+The rules, all enforced at compile time with `E0328`:
 
 - `val b = a` where `a` is a list, storing a list binding in a field or in
   another list, and returning a list parameter are rejected; write
   `a.copy()` or `a.take()`.
+- The same holds for an interface value, whatever object it holds, and
+  for an object, tuple or optional holding one: binding or assigning it
+  from a binding, parameter, field or element, storing one of those in a
+  field, list, map, set, tuple, optional or enum payload, returning a
+  parameter, a field or an element, sending it on a channel, `shared x`
+  of one, and destructuring a tuple binding that holds one are rejected.
+  Write `x.copy()`; there is no `take()`. A fresh value moves: a
+  construction (`val s: Shape = Circle(2)`), a call's result, a local
+  that is returned. A `for` loop over a list of interface values lends
+  each element, as it does for a list of lists, and a `match` arm views
+  the payload of its subject (`E.A(s) -> ...` with a payload that is or
+  holds an interface value): neither copies, and binding the element or
+  the payload to another owner is the same error. A loop over a map binds
+  each value to a copy (9.10), and `xs.get(i)` and `m.get(k)` return one.
 - A function or method receives a list argument by reference for the
   duration of the call; it may read it, and mutate it only through a `var`
   parameter. A pointer to one of its elements may only be passed to a call,
@@ -3401,14 +3431,68 @@ rules, all enforced at compile time with `E0328`:
   capture a list. A `spawn` body that captures a list must be awaited in the
   block that started it, by a later statement that always runs (no
   `return`, `break` or `continue` before it). `nocopy` values follow the
-  same rules (6.7).
-- To share a list, use `shared [T]`.
+  same rules (6.7), and so does an interface value in a `val` binding or a
+  parameter, or an object holding one, which any other capture would
+  copy: the closure or the task borrows it, and no copy is made. A
+  captured `var` is shared with the closure and is not copied.
+- To share a list, use `shared [T]`; to share an interface value,
+  `shared I`.
 
 <!-- doctest-expect-error: E0328 -->
 ```iron
 func main() {
     val a = [1, 2, 3]
     val b = a
+}
+```
+
+<!-- doctest-expect-error: E0328 -->
+```iron
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func main() {
+    val a: Shape = Square(2)
+    val b = a
+    println("{a.area()} {b.area()}")
+}
+```
+
+With the copy written, and the other ways to give a value an owner:
+
+```iron
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func total(shapes: [Shape]) -> Int {
+    var t = 0
+    for s in shapes {
+        t += s.area()
+    }
+    return t
+}
+
+func main() {
+    val a: Shape = Square(2)
+    val b = a.copy()
+    val shapes: [Shape] = [a.copy(), b.copy(), Square(3)]
+    println("{a.area()} {b.area()} {total(shapes)}")
 }
 ```
 
@@ -7780,7 +7864,7 @@ codes cited in this manual:
 | E0314 | possibly uninitialized `var` |
 | E0320, E0321 | private declaration used from another file; standalone `func Type.method` form |
 | E0322, E0323, E0324, E0325, E0326 | unsupported `is`; unsupported match subject; lambda parameter type; awaited twice; thread pools |
-| E0328, E0329, E0330 | implicit list copy or capture; indexing an unordered list; address of a growable list element or of a field inside one |
+| E0328, E0329, E0330 | implicit copy or capture of a list or an interface value; indexing an unordered list; address of a growable list element or of a field inside one |
 | E0368 | invalid `//iron:align`, or over-aligned storage not supported yet |
 | E0369 | a view escapes its source or a returned view has no unique source parameter |
 | E0370 | a view source is not borrowable or is changed while the view is live |

@@ -292,7 +292,7 @@ object MlSequential impl MlLayer {
         if e != null {
             return e
         }
-        self.layers.push(layer)
+        self.layers.push(layer.copy())
         return null
     }
 

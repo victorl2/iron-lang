@@ -77,21 +77,43 @@ typedef struct ParamEsc { Iron_Node *key; bool value; } ParamEsc;
 typedef struct MethodEnt { char *key; Iron_MethodDecl *value; } MethodEnt;
 typedef struct SpanSet { char *key; int value; } SpanSet;
 
-/* An owned list, or an object that holds one (recursively). */
-static bool type_holds_owned_list(const struct Iron_Type *t, int depth) {
+/* An owned list, or an object that holds one (recursively); with `iface`,
+ * an interface value or an object that holds one instead. */
+static bool capture_holds(const struct Iron_Type *t, int depth, bool iface) {
     if (!t || depth > 16) return false;
-    if (t->kind == IRON_TYPE_NULLABLE) return type_holds_owned_list(t->nullable.inner, depth + 1);
-    if (t->kind == IRON_TYPE_ARRAY) return t->array.size < 0 && !t->array.is_bounded;
+    if (t->kind == IRON_TYPE_NULLABLE) return capture_holds(t->nullable.inner, depth + 1, iface);
+    if (t->kind == IRON_TYPE_INTERFACE) return iface;
+    if (t->kind == IRON_TYPE_ARRAY) return !iface && t->array.size < 0 && !t->array.is_bounded;
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
         Iron_ObjectDecl *od = t->object.decl;
         for (int i = 0; i < od->field_count; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
-            if (f && type_holds_owned_list(f->resolved_type, depth + 1)) return true;
+            if (f && capture_holds(f->resolved_type, depth + 1, iface)) return true;
         }
     }
     return false;
 }
 
+/* What a closure or a task may only borrow: an owned list or an object
+ * holding one, and an interface value (or an object holding one) captured
+ * by value, which would be an implicit copy (#1376). A captured `var` is
+ * shared by reference and is not copied; with a nocopy implementor the
+ * capture is the nocopy rule's (E0286). */
+static bool capture_borrows_interface(const Iron_CaptureEntry *cap) {
+    if (cap->is_mutable || !capture_holds(cap->type, 0, true) ||
+        iron_type_nocopy_part(cap->type) != NULL)
+        return false;
+    /* (a `heap` binding: the env holds its handle) */
+    if (cap->sym && cap->sym->decl_node && cap->sym->decl_node->kind == IRON_NODE_VAL_DECL) {
+        Iron_ValDecl *vd = (Iron_ValDecl *)cap->sym->decl_node;
+        if (vd->init && vd->init->kind == IRON_NODE_HEAP) return false;
+    }
+    return true;
+}
+
+static bool capture_only_borrows(const Iron_CaptureEntry *cap) {
+    return capture_holds(cap->type, 0, false) || capture_borrows_interface(cap);
+}
 
 /* A var parameter is storage lent by the caller. Only an immediately
  * borrowed closure or a task joined within the call may capture it. */
@@ -114,6 +136,24 @@ static void report_list_capture(CaptureCtx *ctx, const Iron_CaptureEntry *entry,
     const Iron_Type *type = entry->type;
     if (type && type->kind == IRON_TYPE_NULLABLE) type = type->nullable.inner;
     const char *name = entry->name ? entry->name : "?";
+    if (!capture_holds(type, 0, false)) {
+        if (type && type->kind == IRON_TYPE_INTERFACE)
+            snprintf(msg, sizeof(msg), "%s captures '%s', a value of interface type %s, which it may only borrow",
+                     what, name, iron_type_to_string(type, ctx->arena));
+        else
+            snprintf(msg, sizeof(msg), "%s captures '%s', which holds an interface value and which it may only borrow",
+                     what, name);
+        help = strcmp(what, "spawn") == 0
+            ? "await the handle in the same block (`val h = spawn(...) {...}` then `await h`, "
+              "with no return, break or continue before it), or capture a shared owner or a "
+              "copy made with copy()"
+            : "a closure that is bound, returned or stored outlives the borrow: pass the closure "
+              "directly to a borrowing callee, capture a shared owner, or give the closure a "
+              "parameter for the value";
+        iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR, IRON_ERR_LIST_IMPLICIT_COPY,
+                       entry->span, iron_arena_strdup(ctx->arena, msg, strlen(msg)), help);
+        return;
+    }
     if (type && type->kind == IRON_TYPE_ARRAY)
         snprintf(msg, sizeof(msg), "%s captures list '%s', which it may only borrow", what, name);
     else
@@ -1113,7 +1153,7 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
                 break;
             }
             for (int ci = 0; ci < count; ci++) {
-                if (!type_holds_owned_list(arr[ci].type, 0)) continue;
+                if (!capture_only_borrows(&arr[ci])) continue;
                 report_list_capture(ctx, &arr[ci], "closure",
                     ctx->lambda_use == LUSE_ARG_KEEPS || ctx->lambda_use == LUSE_FIELD ||
                     ctx->lambda_use == LUSE_LIST
@@ -1127,10 +1167,16 @@ static void find_captures(CaptureCtx *ctx, Iron_LambdaExpr *le) {
         }
 
         /* nocopy values (#512): borrowed by a closure the callee only
-         * calls during the call, an error anywhere else. */
+         * calls during the call, an error anywhere else. An interface
+         * value is borrowed the same way there (#1376): the env points at
+         * the binding and makes no copy of it. */
         for (int ci = 0; ci < count; ci++) {
             const struct Iron_Type *nc = capture_nocopy_part(&arr[ci]);
-            if (!nc) continue;
+            if (!nc) {
+                if (ctx->lambda_use == LUSE_ARG_BORROW && capture_borrows_interface(&arr[ci]))
+                    arr[ci].is_borrowed = true;
+                continue;
+            }
             if (ctx->lambda_use == LUSE_ARG_BORROW) arr[ci].is_borrowed = true;
             else report_nocopy_capture(ctx, &arr[ci], nc, NOCOPY_CAPTURE_CLOSURE, le->span);
         }
@@ -1207,7 +1253,7 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
                 break;
             }
             for (int ci = 0; ci < count; ci++) {
-                if (!type_holds_owned_list(arr[ci].type, 0)) continue;
+                if (!capture_only_borrows(&arr[ci])) continue;
                 report_list_capture(ctx, &arr[ci], "spawn",
                     "await the handle in the same block (`val h = spawn(...) {...}` "
                     "then `await h`, with no return, break or continue before it), "
@@ -1220,7 +1266,12 @@ static void find_spawn_captures(CaptureCtx *ctx, Iron_SpawnStmt *ss) {
          * block that starts it, an error otherwise. */
         for (int ci = 0; ci < count; ci++) {
             const struct Iron_Type *nc = capture_nocopy_part(&arr[ci]);
-            if (!nc) continue;
+            if (!nc) {
+                /* (an interface value is borrowed the same way, #1376) */
+                if (ctx->spawn_strict_await && capture_borrows_interface(&arr[ci]))
+                    arr[ci].is_borrowed = true;
+                continue;
+            }
             if (ctx->spawn_strict_await) arr[ci].is_borrowed = true;
             else report_nocopy_capture(ctx, &arr[ci], nc, NOCOPY_CAPTURE_SPAWN, ss->span);
         }

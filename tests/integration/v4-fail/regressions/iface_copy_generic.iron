@@ -1,0 +1,25 @@
+-- A generic instance whose type argument is an interface copies a T
+-- value: an interface value is never copied implicitly (E0328, #1376).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+object Many impl Show {
+    val xs: [Int]
+    readonly func show() -> Int { return self.xs.len() }
+}
+
+func same[T](x: T) -> T {
+    return x
+}
+
+func main() {
+    val a: Show = One(1)
+    val b = same(a)
+    println("{b.show()}")
+}

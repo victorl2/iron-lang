@@ -75,6 +75,15 @@ A list has one owner and is never copied implicitly. `val b = a`, storing
 `a.copy()` for an independent list or `a.take()` to move the contents out
 (leaving `a` empty). Passing a list to a function only lends it.
 
+A value of an interface type follows the same rule, whatever object it
+holds: `val b = a`, storing `a` in a field, list or map, returning a
+parameter and sending `a` on a channel are errors (`E0328`); write
+`a.copy()`. A fresh value moves (`val s: Shape = Circle(2)`,
+`shapes.push(Circle(2))`, a call's result), and a parameter, a method call
+and `for s in shapes` lend. An `init` that stores an interface parameter
+writes `self.s = s.copy()`. A tuple binding that holds a list or an
+interface value is taken apart with `val (a, n) = t.copy()`.
+
 A closure may borrow a list only for the duration of a call: a lambda
 passed directly as an argument (`xs.filter(func(x: Int) -> Bool { return
 ys.contains(x) })`) can read `ys`, but a closure that is bound, returned or

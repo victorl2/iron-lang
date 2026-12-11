@@ -1,0 +1,22 @@
+-- Storing an interface binding in a map: an interface value is never copied
+-- implicitly, whatever it holds (E0328, #1376).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+object Many impl Show {
+    val xs: [Int]
+    readonly func show() -> Int { return self.xs.len() }
+}
+
+func main() {
+    val a: Show = One(1)
+    var m = Map[Int, Show]()
+    m.put(1, a)
+    println("{m.len()}")
+}

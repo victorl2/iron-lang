@@ -711,7 +711,7 @@ void iron_diag_set_user_start_line(uint32_t line);
  * implemented (the argument used to be accepted and ignored). */
 #define IRON_ERR_POOL_UNSUPPORTED         326
 #define IRON_ERR_DROP_BINDING_UNINIT      327   /* binding of a type with a destructor declared without an initializer */
-#define IRON_ERR_LIST_IMPLICIT_COPY       328   /* a list place given a second owner without copy() / take() (#174) */
+#define IRON_ERR_LIST_IMPLICIT_COPY       328   /* a list or an interface value given a second owner from a place, without copy() / take() (#174, #1376) */
 #define IRON_ERR_UNORDERED_POSITION       329   /* indexing an [T, unordered] list, whose elements have no stable position */
 #define IRON_ERR_PTR_INTO_LIST            330   /* `&list[i]`: a growable list may move its elements */
 #define IRON_ERR_ARRAY_EXT_BODY           331   /* `func [T].m() { ... }` with a body: only the stdlib's intrinsic stubs exist */

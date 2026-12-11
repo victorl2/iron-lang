@@ -21,12 +21,12 @@ func main() {
     {
         val x = P(6)
         g = H(x)
-        val gg = g
+        val gg = g.copy()
         if gg != null {
             println("inside {gg.get()}")
         }
     }
-    val gg = g
+    val gg = g.copy()
     if gg != null {
         println("{gg.get()}")
     }

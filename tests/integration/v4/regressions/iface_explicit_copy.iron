@@ -1,0 +1,168 @@
+-- An interface value is never copied implicitly, whatever it holds (#1376):
+-- `x.copy()` is the copy, a fresh value or a call's result moves, and a
+-- parameter, a method call and a `for` loop lend. Every copy below is
+-- written out and deep: the list an implementor holds is cloned, and both
+-- owners release theirs.
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+object Many impl Show {
+    var xs: [Int]
+    init(xs: [Int]) {
+        self.xs = xs.copy()
+    }
+    readonly func show() -> Int { return self.xs.len() }
+    func grow() {
+        self.xs.push(0)
+    }
+}
+
+object Holder {
+    val s: Show
+}
+
+object Slot {
+    var s: Show
+    init(s: Show) {
+        self.s = s.copy()
+    }
+    func get() -> Show {
+        return self.s.copy()
+    }
+}
+
+enum E {
+    A(Show),
+    B,
+}
+
+func lend(s: Show) -> Int {
+    return s.show()
+}
+
+func mk(n: Int) -> Show {
+    if n == 0 {
+        return One(7)
+    }
+    var xs: [Int] = []
+    for i in range(n) {
+        xs.push(i)
+    }
+    return Many(xs)
+}
+
+func pick(s: Show) -> Show {
+    return s.copy()
+}
+
+func local_moves() -> Show {
+    val s: Show = Many([1, 2, 3, 4, 5])
+    return s
+}
+
+func same[T](x: T) -> Int {
+    return 1
+}
+
+func main() {
+    -- fresh values and call results move
+    val a: Show = Many([1, 2, 3])
+    val z = mk(0)
+    val m = local_moves()
+    println("fresh {a.show()} {z.show()} {m.show()}")
+
+    -- binding, assignment
+    val b = a.copy()
+    var c: Show = One(1)
+    c = a.copy()
+    println("bind {b.show()} {c.show()} {a.show()}")
+
+    -- fields
+    val h = Holder(a.copy())
+    val h2 = h.copy()
+    val f = h.s.copy()
+    var k = Slot(a)
+    val g = k.get()
+    println("field {h.s.show()} {h2.s.show()} {f.show()} {k.s.show()} {g.show()}")
+
+    -- lists
+    var xs: [Show] = [a.copy(), mk(2), One(9)]
+    xs.push(a.copy())
+    xs.insert(0, z.copy())
+    xs[1] = b.copy()
+    val e0 = xs[0].copy()
+    var total = 0
+    for x in xs {
+        total += lend(x) + x.show()
+    }
+    var ys: [Show] = []
+    for x in xs {
+        ys.push(x.copy())
+    }
+    println("list {xs.len()} {total} {e0.show()} {ys.len()}")
+
+    -- optionals
+    val o: Show? = a.copy()
+    if o != null {
+        val oc = o.copy()
+        println("optional {oc.show()} {o.show()}")
+    }
+
+    -- tuples: a tuple binding is taken apart through copy()
+    val t: (Show, Int) = (a.copy(), 2)
+    val (t1, n1) = t.copy()
+    val (t2, n2) = t.copy()
+    val (t3, n3) = (mk(4), 3)
+    println("tuple {t1.show()} {n1} {t2.show()} {n2} {t3.show()} {n3}")
+
+    -- maps of interface values and of tuples holding one
+    var mp = Map[String, Show]()
+    mp.put("a", a.copy())
+    mp.put("z", z.copy())
+    var mt = Map[String, (Show, Int)]()
+    mt.put("k", (a.copy(), 10))
+    var msum = 0
+    for (key, p) in mt {
+        val (pv, w) = p.copy()
+        msum += pv.show() * w
+    }
+    println("map {mp.len()} {msum}")
+
+    -- enum payloads
+    val e = E.A(a.copy())
+    match e {
+        E.A(p) -> println("enum {p.show()}")
+        E.B -> println("enum none")
+    }
+
+    -- channels, shared
+    val ch = Channel[Show](2)
+    ch.send(a.copy())
+    ch.send(mk(1))
+    val r1 = ch.recv()
+    val r2 = ch.recv()
+    val sh = shared a.copy()
+    println("send {r1.show()} {r2.show()} shared {sh.show()}")
+
+    -- captures: a closure passed to a call borrows, a `var` moves in
+    val counts = [1, 2].map(func(i: Int) -> Int { return i + a.show() })
+    var moved: Show = a.copy()
+    val later = func() -> Int { return moved.show() }
+    println("capture {counts[0]} {counts[1]} {later()}")
+
+    -- generics lend their parameter like any function
+    println("generic {same(a)} {same(xs)}")
+
+    -- the copy is independent of the original
+    var orig = Many([1])
+    val dup: Show = orig.copy()
+    orig.grow()
+    val dup2 = dup.copy()
+    println("independent {orig.show()} {dup.show()} {dup2.show()} {pick(dup).show()}")
+}

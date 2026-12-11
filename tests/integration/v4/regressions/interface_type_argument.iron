@@ -76,7 +76,7 @@ func keep[T: Taker](xs: [T]) -> [T] {
     var out: [T] = []
     for x in xs {
         if x.take() > 5 {
-            out.push(x)
+            out.push(x.copy())
         }
     }
     return out
@@ -91,7 +91,7 @@ func bump_all[T: Taker](var x: T) -> Int {
 func by_name[T: Taker](xs: [T]) -> Map[String, T] {
     var m = Map[String, T]()
     for x in xs {
-        m.put(x.label(), x)
+        m.put(x.label(), x.copy())
     }
     return m
 }
@@ -100,11 +100,11 @@ func first_or[T: Taker](xs: [T]) -> T? {
     if xs.len() == 0 {
         return null
     }
-    return xs[0]
+    return xs[0].copy()
 }
 
 func pair[T: Taker](x: T) -> (T, Int) {
-    return (x, x.take())
+    return (x.copy(), x.take())
 }
 
 func outer[T: Taker](xs: [T]) -> Int {
@@ -133,7 +133,7 @@ func plain_total(xs: [Taker]) -> Int {
 func main() {
     val t: Taker = Cup(3)
     val u: Taker = Mug(4, "mug")
-    val xs: [Taker] = [t, u, Cup(9)]
+    val xs: [Taker] = [t.copy(), u.copy(), Cup(9)]
 
     println("{one(t)} {one(u)} {one[Taker](t)} {one(Cup(1))} {one(Mug(2, "m"))}")
     println(names(xs))
@@ -163,8 +163,8 @@ func main() {
 
     println("{outer(xs)}")
 
-    val h = Holder(t)
-    val h2 = Holder[Taker](u)
+    val h = Holder(t.copy())
+    val h2 = Holder[Taker](u.copy())
     val h3 = Holder(Cup(7))
     println("{h.get()} {h2.get()} {h3.get()}")
 

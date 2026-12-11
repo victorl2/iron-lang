@@ -26,7 +26,7 @@ func main() {
     val outer = spawn("outer") {
         val ch = Channel[Work](4)
         val job: Work = Job(cell)
-        ch.send(job)
+        ch.send(job.copy())
         var back = ch.recv()
         back.run()
         return 0

@@ -18,7 +18,7 @@ object Loud impl Shape {
 
 //iron:caps none
 func total(s: Shape) -> Int {
-    var t = s
+    var t = s.copy()
     return t.area()
 }
 

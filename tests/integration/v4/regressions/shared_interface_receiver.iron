@@ -39,11 +39,11 @@ object Holder {
 }
 func make() -> shared Counter {
     val c: Counter = Bin(10)
-    return shared c
+    return shared c.copy()
 }
 func main() {
     val b: Counter = Bin(1)
-    val sh: shared Counter = shared b
+    val sh: shared Counter = shared b.copy()
     println("{sh.get()}")
     sh.bump(5)
     println("{sh.get()} {sh.twice(4)}")
@@ -60,10 +60,10 @@ func main() {
     println("generic2 {total[Counter](sh)}")
     println("temp {make().get()}")
     val j: Job = Count(41)
-    val sj: shared Job = shared j
+    val sj: shared Job = shared j.copy()
     println("job {sj.run()}")
     val n: Counter = Name("ab")
-    val xs: [shared Counter] = [sh, shared n]
+    val xs: [shared Counter] = [sh, shared n.copy()]
     for x in xs {
         x.bump(1)
         println("list {x.get()}")

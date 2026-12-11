@@ -1,0 +1,26 @@
+// #1376: a bound closure capturing one by value: an interface value is never copied implicitly,
+// whatever it holds (E0328); copy() is the copy.
+interface Show {
+    readonly func show() -> Int
+}
+object Many impl Show {
+    val xs: [Int]
+    readonly func show() -> Int {
+        return self.xs.len()
+    }
+}
+object Plain impl Show {
+    val v: Int
+    readonly func show() -> Int {
+        return self.v
+    }
+}
+object Holder {
+    val s: Show
+}
+
+func main() {
+    val h: Show = Plain(2)
+    val f = func() -> Int { return h.show() }
+    println("{f()}")
+}

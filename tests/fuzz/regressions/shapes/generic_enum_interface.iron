@@ -31,6 +31,6 @@ func main() {
         Mb.No -> println("No")
     }
     val t: (I1, Int) = (I1m0("a"), 2)
-    val (i, n) = t
+    val (i, n) = t.copy()
     println("{i.show()} {n}")
 }

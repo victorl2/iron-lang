@@ -60,7 +60,7 @@ func main() {
     val t: Mb[(Shape, Int)] = Mb.So((Sq(2), 5))
     match t {
         Mb.So(p) -> {
-            val (s, n) = p
+            val (s, n) = p.copy()
             println("{s.show()} {n}")
         }
         Mb.No -> println("no")
@@ -68,12 +68,12 @@ func main() {
     val xs: [Mb[Shape]] = [Mb.So(Name("a")), Mb.No]
     println("{xs.len()}")
     val tn: (Shape, String) = (Name("n" + "m"), "s")
-    val (a, b) = tn
+    val (a, b) = tn.copy()
     println(a.show() + " " + b)
     val pr: Pair = Pair.Two((Name("p" + "q"), 7))
     match pr {
         Pair.Two(q) -> {
-            val (s2, n2) = q
+            val (s2, n2) = q.copy()
             println("{s2.show()} {n2}")
         }
         Pair.Zero -> println("zero")

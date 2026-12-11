@@ -1,0 +1,27 @@
+-- Returning a field: an interface value is never copied implicitly,
+-- whatever it holds (E0328, #1376).
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+object Many impl Show {
+    val xs: [Int]
+    readonly func show() -> Int { return self.xs.len() }
+}
+
+object Holder {
+    val s: Show
+    func get() -> Show {
+        return self.s
+    }
+}
+
+func main() {
+    var h = Holder(One(1))
+    println("{h.get().show()}")
+}

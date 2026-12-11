@@ -813,6 +813,30 @@ static bool hir_type_owns_list(const Iron_Type *t, int depth) {
     return false;
 }
 
+/* A type that holds an interface value by value (an object field, a tuple
+ * part, either through an optional): never copied implicitly (#1376). */
+static bool hir_type_holds_interface(const Iron_Type *t, int depth) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t || depth > 16) return false;
+    if (t->kind == IRON_TYPE_INTERFACE) return true;
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (hir_type_holds_interface(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    }
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
+    if (t->object.elem && t->object.decl->name &&
+        (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
+        return false;
+    Iron_ObjectDecl *od = t->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+        if (hir_type_holds_interface(ft, depth + 1)) return true;
+    }
+    return false;
+}
+
 /* Fix up the copy stored at `slot` when it was copied out of a place. */
 static void emit_copy_fixup_at(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *src,
                                Iron_Type *t, IronLIR_ValueId slot,
@@ -4952,11 +4976,16 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 /* `val s: Shape = obj` copies obj into the binding: the
                  * copy is fixed up (rc fields retained, copy block run) as
                  * a `var` binding's is. It was a bytewise copy, so dropping
-                 * the binding released the rc fields obj still held. */
-                emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
+                 * the binding released the rc fields obj still held.
+                 * `E.A(s) -> ...` views the payload its subject owns, as a
+                 * list payload is viewed: an interface value is never
+                 * copied implicitly (#1376), so it is neither fixed up nor
+                 * dropped. */
+                if (!stmt->let.borrows)
+                    emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
             }
             /* Phase 24 DROP-01 (Plan 24-02): push drop entry for interface-alloca binding */
-            if (!var_is_capture(ctx, vid) &&
+            if (!var_is_capture(ctx, vid) && !stmt->let.borrows &&
                 type_needs_drop(type, ctx->program) && ctx->defer_depth > 0 &&
                 ctx->drop_stacks && ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
                 IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0 };
@@ -4996,6 +5025,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * freed the buffer again. */
             bool pattern_borrows = stmt->let.borrows &&
                                    (hir_type_owns_list(type, 0) ||
+                                    /* an interface value is never copied
+                                     * implicitly (#1376): the payload is
+                                     * viewed too */
+                                    hir_type_holds_interface(type, 0) ||
                                     /* a nocopy payload has the subject as its
                                      * single owner, likewise */
                                     iron_type_held_nocopy_part(type) != NULL);

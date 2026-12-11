@@ -33,7 +33,7 @@ func main() {
     }
     val outer = spawn("outer") {
         val job: Work = Job(cell)
-        ch.send(job)
+        ch.send(job.copy())
         return 0
     }
     await outer

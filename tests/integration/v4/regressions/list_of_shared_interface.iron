@@ -22,7 +22,7 @@ object Circle impl Shape {
 }
 
 func sh(x: Shape) -> shared Shape {
-    return shared x
+    return shared x.copy()
 }
 
 func main() {

@@ -61,10 +61,10 @@ func copies_and_takes() {
 func interfaces() {
     val t: Shape = Sq(2)
     val c: Shape = Circ(5, "fi" + "ve")
-    val (xs, n) = ([t, c], 1)
+    val (xs, n) = ([t.copy(), c.copy()], 1)
     var tot = 0
     for x in xs { tot += x.area() }
-    val (s, k) = (c, 2)
+    val (s, k) = (c.copy(), 2)
     println("iface {xs.len()} {tot} {n} {s.area()} {c.area()} {k}")
 }
 

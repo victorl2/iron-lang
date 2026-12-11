@@ -22,14 +22,14 @@ object Tag impl MlLayer {
 }
 
 func pick(a: MlLayer) -> MlLayer {
-    return a
+    return a.copy()
 }
 
 func main() {
     val a: MlLayer = Tag(1)
-    val b = a
+    val b = a.copy()
     val c = pick(a)
-    val layers: [MlLayer] = [b, c]
+    val layers: [MlLayer] = [b.copy(), c.copy()]
     for layer in layers {
         println("{layer.is_training()}")
     }
