@@ -650,6 +650,23 @@ def area_iter(g):
         src = L + '.copy()' if form == 'copy' and kind != 'shared' else L
         if form == 'copy' and kind == 'shared':
             form = 'for'
+        if form == 'for' and where == 'field' and kind == 'list' and g.chance(0.4):
+            # the list reached through a `var` pointer field of a `val`
+            # reader (or of a `var` one whose method points it elsewhere:
+            # the field's list is then not known, and nothing is reported)
+            g.tag('ptrfield')
+            if g.chance(0.3):
+                g.tag('retarget')
+                top(g, 'object Cursor {\n    var source: *Owner\n    init(p: *Owner) {\n'
+                       '        self.source = p\n    }\n    func point(p: *Owner) {\n'
+                       '        self.source = p\n    }\n}')
+                b.line('var rd = Cursor(o)')
+                b.line('rd.point(o)')
+            else:
+                top(g, 'object Reader {\n    var source: *Owner\n    init(p: *Owner) {\n'
+                       '        self.source = p\n    }\n}')
+                b.line('val rd = Reader(o)')
+            src = 'rd.source.xs'
         b.open(sp['loop'].format(L=src))
         b.open('if ' + sp['hit'].format(i=i))
         b.line(stmt)
@@ -1447,11 +1464,16 @@ KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds'}
 #   method_writes a task that writes a `shared` object only inside a method
 #                 it calls: what a method writes is a "may" fact, so B7
 #                 counts the call as a read (B7, "a second holder")
+#   ptr_field_set a list reached through a pointer field of a `var` holder,
+#                 which a method may point elsewhere: which list the field
+#                 names is not followed (B3, `field_pointee`)
 #   view_callee   a view of a global list changed by a function the code
 #                 calls by name (the always-on view check follows direct
 #                 changes, `var` arguments and lambdas only)
 def area_gap(tags):
     t = set(tags)
+    if {'ptrfield', 'retarget'} <= t:
+        return 'ptr_field_set'
     if {'iter2', 'iface'} <= t:
         return 'iface_effects'
     if {'sharedw', 'method'} <= t and t & {'race_call', 'race_read'}:

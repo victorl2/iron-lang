@@ -1,0 +1,24 @@
+-- A `var` pointer field of a `val` holder still points at the list the
+-- `init` stored: nothing can assign it. Popping that list in the loop is
+-- reported.
+object Bag {
+    var xs: [Int]
+    init() { self.xs = [1, 2] }
+}
+object Reader {
+    var source: *Bag
+    init(p: *Bag) { self.source = p }
+    readonly func first() -> Int { return self.source.xs[0] }
+}
+//iron:borrow
+func main() {
+    var bag = Bag()
+    var other = Bag()
+    other.xs.push(3)
+    val reader = Reader(bag)
+    println("{reader.first()}")
+    for x in reader.source.xs {
+        bag.xs.pop()
+        println("{x}")
+    }
+}

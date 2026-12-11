@@ -1,0 +1,19 @@
+-- @expect-panic: list changed
+-- The list is reached through a `var` pointer field of a `val` holder: the
+-- loop holds `bag.xs`, and the body pops it.
+object Bag {
+    var xs: [Int]
+    init() { self.xs = [1, 2] }
+}
+object Reader {
+    var source: *Bag
+    init(p: *Bag) { self.source = p }
+}
+func main() {
+    var bag = Bag()
+    val reader = Reader(bag)
+    for x in reader.source.xs {
+        bag.xs.pop()
+        println("{x}")
+    }
+}

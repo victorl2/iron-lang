@@ -1,0 +1,66 @@
+-- Lists reached through a `var` pointer field. Only the field of a `val`
+-- holder names the list its `init` stored; each program below is correct
+-- and stays accepted.
+object Bag {
+    var xs: [Int]
+    init() { self.xs = [1, 2] }
+}
+
+-- A `val` holder: the loop holds `bag.xs`, and a sibling list is changed.
+object Reader {
+    var source: *Bag
+    init(p: *Bag) { self.source = p }
+}
+
+-- A `var` holder whose method points the field elsewhere: the loop here
+-- runs over `other.xs`.
+object Cursor {
+    var source: *Bag
+    init(p: *Bag) { self.source = p }
+    func retarget(p: *Bag) { self.source = p }
+}
+
+-- A `var` holder given to a function that assigns the field.
+object Window {
+    var source: *Bag
+    init(p: *Bag) { self.source = p }
+}
+func point(var w: Window, p: *Bag) { w.source = p }
+
+func sibling() {
+    var bag = Bag()
+    var other = Bag()
+    val r = Reader(bag)
+    for x in r.source.xs {
+        other.xs.pop()
+        println("{x}")
+    }
+}
+
+func retargeted() {
+    var bag = Bag()
+    var other = Bag()
+    var c = Cursor(bag)
+    c.retarget(other)
+    for x in c.source.xs {
+        bag.xs.pop()
+        println("{x}")
+    }
+}
+
+func assigned_elsewhere() {
+    var bag = Bag()
+    var other = Bag()
+    var w = Window(bag)
+    point(w, other)
+    for x in w.source.xs {
+        bag.xs.pop()
+        println("{x}")
+    }
+}
+
+func main() {
+    sibling()
+    retargeted()
+    assigned_elsewhere()
+}
