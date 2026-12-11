@@ -3,11 +3,16 @@
 // (already compiled by `tsc -p . --outDir out`) and runs them via Mocha's
 // TDD UI. Failure count bubbles up as a rejected promise so the outer
 // runTests() call fails the CI job.
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import Mocha from 'mocha';
 import { glob } from 'glob';
 
 export async function run(): Promise<void> {
+  // VS Code started and loaded the tests: runTest.ts retries a run only
+  // when this file was never written.
+  const marker = process.env.IRON_E2E_STARTED_MARKER;
+  if (marker) fs.writeFileSync(marker, `${process.pid}\n`);
   const mocha = new Mocha({
     ui: 'tdd',
     color: true,

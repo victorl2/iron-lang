@@ -632,10 +632,12 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install cmake ninja
 
-      - name: Build ironls
+      # iron and ironc too: test/e2e/debug.test.ts debugs a program and a
+      # test block through `iron dap`, and skips when iron is not on PATH.
+      - name: Build ironls, iron and ironc
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja .
-          cmake --build build --target ironls --parallel 4
+          cmake --build build --target ironls iron ironc --parallel 4
 
       - uses: actions/setup-node@v4
         with:
@@ -658,7 +660,9 @@ jobs:
       # test/runTest.ts), so it is cached, and fetched in its own step that
       # retries: the download from update.code.visualstudio.com is the
       # flakiest part of the job. Only the download is retried, never the
-      # tests; runTests then finds the build in .vscode-test.
+      # tests; runTests then finds the build in .vscode-test. (runTest.ts
+      # starts VS Code a second time only when the first never reached the
+      # tests, with a warning on the job.)
       - uses: actions/cache@v4
         with:
           path: editors/vscode/.vscode-test
@@ -768,10 +772,12 @@ jobs:
           git clone --depth 1 https://github.com/nvim-lua/plenary.nvim \
             ~/.local/share/nvim/site/pack/test/start/plenary.nvim
 
-      - name: Build ironls
+      # iron and ironc too: test/e2e/debug.test.ts debugs a program and a
+      # test block through `iron dap`, and skips when iron is not on PATH.
+      - name: Build ironls, iron and ironc
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja .
-          cmake --build build --target ironls --parallel 4
+          cmake --build build --target ironls iron ironc --parallel 4
 
       # harness.sh builds the iron parser with it so the tree-sitter
       # highlighting checks run instead of staying pending.

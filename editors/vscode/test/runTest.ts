@@ -3,6 +3,8 @@
 // under test/e2e/. On macOS arm64 the GPU sandbox is disabled per
 // RESEARCH Pitfall 7 so the test runner does not hang on the launch
 // screen.
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { runTests } from '@vscode/test-electron';
 
@@ -24,12 +26,29 @@ async function main(): Promise<void> {
     launchArgs.push('--disable-gpu-sandbox');
   }
 
-  await runTests({
+  // test/e2e/index.ts writes this file once VS Code has started and
+  // loaded the tests. A run that ends without it never reached a test: VS
+  // Code itself did not start (on a loaded Linux runner its window was
+  // reported unresponsive before the workbench opened). Only such a run is
+  // tried once more; a run in which the tests started is never retried.
+  const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'iron-e2e-')), 'started');
+  const options = {
     version: VSCODE_TEST_VERSION,
     extensionDevelopmentPath,
     extensionTestsPath,
     launchArgs,
-  });
+    extensionTestsEnv: { IRON_E2E_STARTED_MARKER: marker },
+  };
+  try {
+    await runTests(options);
+  } catch (err) {
+    if (fs.existsSync(marker)) throw err;
+    // Shown as a warning on the job, so a rising rate is visible.
+    const note = 'VS Code exited before the e2e tests started; retrying once';
+    console.error(process.env.GITHUB_ACTIONS ? `::warning title=vscode-e2e retry::${note}` : `vscode-e2e: ${note}`);
+    console.error('first attempt:', err);
+    await runTests(options);
+  }
 }
 
 main().catch((err) => {
