@@ -6375,11 +6375,29 @@ static bool is_plain_list_literal(const Iron_Node *n) {
 }
 
 /* `shared [..]` with a plain list literal inside, or `weak null`: both
- * take their type from the type expected of them. */
+ * take their type from the type expected of them. So does a tuple literal
+ * or an enum construct holding one (`Mb.So((shared [], 1))`): checked on
+ * its own first, an empty `shared []` among its parts was E0229 although
+ * the parameter gives it its type (#1256). */
 static bool shared_list_or_weak_null(const Iron_Node *n) {
     if (!n) return false;
     if (n->kind == IRON_NODE_RC)
         return is_plain_list_literal(((const Iron_RcExpr *)n)->inner);
+    if (n->kind == IRON_NODE_ARRAY_LIT) {
+        const Iron_ArrayLit *al = (const Iron_ArrayLit *)n;
+        if (!al->type_ann || al->type_ann->kind != IRON_NODE_TYPE_ANNOTATION ||
+            !((const Iron_TypeAnnotation *)al->type_ann)->is_tuple)
+            return false;
+        for (int i = 0; i < al->element_count; i++)
+            if (shared_list_or_weak_null(al->elements[i])) return true;
+        return false;
+    }
+    if (n->kind == IRON_NODE_ENUM_CONSTRUCT) {
+        const Iron_EnumConstruct *ec = (const Iron_EnumConstruct *)n;
+        for (int i = 0; ec->args && i < ec->arg_count; i++)
+            if (shared_list_or_weak_null(ec->args[i])) return true;
+        return false;
+    }
     return n->kind == IRON_NODE_WEAK_RC_NULL &&
            !((const Iron_WeakRcNullExpr *)n)->is_alloc_form;
 }
@@ -10408,6 +10426,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     ce->args = cargs;
                     ce->arg_count = 1;
                     ce->resolved_type = rt->rc.inner;
+                    re->list_literal = re->inner;
                     re->inner = (Iron_Node *)ce;
                 }
                 re->resolved_type = rt;
@@ -11264,6 +11283,18 @@ static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
         Iron_Type *t = check_expr(ctx, node);
         take_expected(ctx, node);
         return t;
+    }
+    if (node && node->kind == IRON_NODE_RC && expected && type_is_rc_list(expected)) {
+        /* A literal already wrapped by a check without this expected type
+         * (an argument typed before its method was known, a payload or a
+         * field typed before the instance existed) kept its elements' type
+         * for good: `shared [false]` where a `shared [Bool?]` is expected,
+         * `shared [A(1)]` where a `shared [I]` is (#1256, #1257). It is
+         * unwrapped and checked again against the expected list type. */
+        Iron_RcExpr *re = (Iron_RcExpr *)node;
+        if (re->list_literal && re->inner && re->inner->kind == IRON_NODE_CONSTRUCT &&
+            re->resolved_type && !iron_type_equals(re->resolved_type, expected))
+            re->inner = re->list_literal;
     }
     if (node && expected && node->kind == IRON_NODE_RC && expected->kind == IRON_TYPE_RC &&
         expected->rc.inner && ((Iron_RcExpr *)node)->inner &&

@@ -1,0 +1,19 @@
+// #1257: an implementor is taken as its interface inside a generic
+// enum payload and a shared list literal.
+enum Mb[T] {
+    So(T),
+}
+object Gb[T] {
+    val v: T
+}
+interface I1 {
+}
+object I1m0 impl I1 {
+    val v: Int
+}
+func main() {
+    var xs: [Mb[I1]] = []
+    xs.insert(0, Mb.So(I1m0(1)))
+    val g = Gb[shared [I1]](shared [I1m0(2)])
+    println("{xs.len()}")
+}

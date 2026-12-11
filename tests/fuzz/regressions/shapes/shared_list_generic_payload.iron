@@ -1,0 +1,14 @@
+// #1256: shared [..] takes the expected element type inside a generic
+// payload and a generic object's field.
+enum Mb[T] {
+    So(T),
+}
+object Gb[T] {
+    val v: T
+}
+func main() {
+    var m = Map[String, Mb[shared [Bool?]]]()
+    m.put("k1", Mb.So(shared [false]))
+    val g = Gb[shared [Bool?]](shared [true])
+    println("ok")
+}

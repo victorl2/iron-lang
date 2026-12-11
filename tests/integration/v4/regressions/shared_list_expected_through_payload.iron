@@ -1,0 +1,95 @@
+// #1256, #1257: a `shared [..]` literal takes the element type expected of
+// it when the expectation comes through a generic enum payload, a generic
+// object's field, a tuple, or an outer shared list literal: `Bool` elements
+// where `Bool?` is expected, an implementor where its interface is.
+enum Mb[T] {
+    No,
+    So(T),
+}
+
+enum E2 {
+    V0(Bool),
+}
+
+object Gb[T] {
+    val v: T
+}
+
+interface I1 {
+    readonly func n() -> Int
+}
+
+object A impl I1 {
+    val v: Int
+    readonly func n() -> Int { return self.v }
+}
+
+func sum(xs: shared [I1]) -> Int {
+    var s = 0
+    for x in xs { s = s + x.n() }
+    return s
+}
+
+func cnt(m: Mb[shared [Bool?]]) -> String {
+    match m {
+        Mb.No -> return "No"
+        Mb.So(xs) -> {
+            var s = ""
+            for x in xs {
+                if x == null {
+                    s = s + "n"
+                } elif x == true {
+                    s = s + "t"
+                } else {
+                    s = s + "f"
+                }
+            }
+            return s
+        }
+    }
+}
+
+func mk() -> Mb[shared [I1]] {
+    return Mb.So(shared [A(1), A(2)])
+}
+
+func pair() -> (shared [I1], Int) {
+    return (shared [A(3)], 4)
+}
+
+func main() {
+    var m = Map[String, Mb[shared [Bool?]]]()
+    m.put("k1", Mb.So(shared [false, true]))
+    m.put("k2", Mb.So(shared [null, true]))
+    println(cnt(m.get("k1")) + " " + cnt(m.get("k2")))
+
+    val g = Gb[shared [Bool?]](shared [true])
+    println("{g.v.len()}")
+    val h = Gb[shared [I1]](shared [A(5), A(6)])
+    println("{sum(h.v)}")
+
+    var t = Map[String, Mb[(shared [Bool], E2)]]()
+    t.put("k", Mb.So((shared [], E2.V0(false))))
+    println("{t.len()}")
+
+    var xs: [shared [shared [I1]]] = [shared [shared []], shared []]
+    xs[0] = shared [shared [], shared [A(7), A(8)], shared [A(9)]]
+    var s = 0
+    for inner in xs[0] { s = s + sum(inner) }
+    println("{s}")
+
+    match mk() {
+        Mb.So(l) -> println("{sum(l)}")
+        Mb.No -> println("none")
+    }
+    val (p, q) = pair()
+    println("{sum(p)} {q}")
+
+    var ys: [Mb[shared [I1]]] = []
+    ys.push(Mb.So(shared [A(10)]))
+    val e: Mb[shared [I1]] = Mb.So(shared [A(11)])
+    match e {
+        Mb.So(l) -> println("{sum(l)} {ys.len()}")
+        Mb.No -> println("none")
+    }
+}

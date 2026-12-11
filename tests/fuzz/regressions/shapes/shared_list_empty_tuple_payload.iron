@@ -1,0 +1,8 @@
+// #1256: an empty shared [] inside a tuple payload of a map value.
+enum Mb[T] { So(T), }
+enum E2 { V0(Bool), }
+func main() {
+    var m = Map[String, Mb[(shared [Bool], E2)]]()
+    m.put("k1", Mb.So((shared [], E2.V0(false))))
+    println("{m.len()}")
+}
