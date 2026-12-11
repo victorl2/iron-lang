@@ -35,6 +35,7 @@
 #include "lexer/lexer.h"
 #include "util/strbuf.h"
 #include "analyzer/typo_candidate.h"
+#include "analyzer/ml_prune.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/view_check.h"
 #include "comptime/comptime.h"
@@ -381,22 +382,44 @@ static bool type_name_declared_twice(TypeCtx *ctx, const char *name) {
     return false;
 }
 
+static bool help_name_skipped(const char *name) {
+    return name[0] == '_' || name[0] == '$' || strcmp(name, "init") == 0;
+}
+
+static void help_name_add(const char **names, int *n, const char *name) {
+    if (*n >= 256 || help_name_skipped(name)) return;
+    for (int k = 0; k < *n; k++) if (strcmp(names[k], name) == 0) return;
+    names[(*n)++] = name;
+}
+
 static const char *method_help(TypeCtx *ctx, const char *type_name, const char *method) {
     if (!ctx || !ctx->program || !type_name || !method) return NULL;
     const char *names[256]; int n = 0;
     int mcount = 0;
     Iron_MethodDecl **ms = iron_method_index_type_methods(tc_methods(ctx), type_name, &mcount);
+    /* The ml operators the program does not name were left out of the
+     * prelude (ml_prune.h): they are suggested as if they were there, in
+     * the place of their file, so the help is the one the whole file
+     * gives. That file comes before the others declaring methods of its
+     * types (ml.iron, the program). */
+    int pn = 0, pi = 0;
+    const Iron_PrunedDecl *pd = iron_ml_pruned(&pn);
     for (int i = 0; i < mcount && n < 256; i++) {
         Iron_MethodDecl *md = ms[i];
-        if (md->is_init || md->is_drop || md->is_copy || md->method_name[0] == '_' ||
-            md->method_name[0] == '$' || strcmp(md->method_name, "init") == 0) continue;
+        bool in_ops = pn > 0 && md->span.filename && pd[0].file &&
+                      strcmp(md->span.filename, pd[0].file) == 0;
+        for (; pi < pn && (!in_ops || pd[pi].line < md->span.line); pi++)
+            if (pd[pi].owner && strcmp(pd[pi].owner, type_name) == 0)
+                help_name_add(names, &n, pd[pi].name);
+        if (md->is_init || md->is_drop || md->is_copy) continue;
         /* A no-op kept for source compatibility (String.release) is not a
          * suggestion: `reverse` was answered with "did you mean 'release'?". */
         if (md->doc_comment && strstr(md->doc_comment, "source compatibility")) continue;
-        bool dup = false;
-        for (int k = 0; k < n; k++) if (strcmp(names[k], md->method_name) == 0) { dup = true; break; }
-        if (!dup) names[n++] = md->method_name;
+        help_name_add(names, &n, md->method_name);
     }
+    for (; pi < pn; pi++)
+        if (pd[pi].owner && strcmp(pd[pi].owner, type_name) == 0)
+            help_name_add(names, &n, pd[pi].name);
     return names_help(ctx, "methods", type_name, names, n, method);
 }
 

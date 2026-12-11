@@ -18,6 +18,7 @@
  */
 
 #include "analyzer/typo_candidate.h"
+#include "analyzer/ml_prune.h"
 #include "analyzer/scope.h"
 #include "parser/ast.h"
 #include "util/arena.h"
@@ -161,6 +162,13 @@ const char *iron_best_typo_candidate(struct Iron_Scope *scope,
             consider(e->value->name, name, max_dist, &best_name, &best_dist);
         }
     }
+
+    /* The generated ml objects the program does not name, left out of the
+     * prelude (ml_prune.h): global names as if they were there. */
+    int pn = 0;
+    const Iron_PrunedDecl *pd = iron_ml_pruned(&pn);
+    for (int i = 0; i < pn; i++)
+        if (!pd[i].owner) consider(pd[i].name, name, max_dist, &best_name, &best_dist);
 
     if (!best_name) return NULL;
 

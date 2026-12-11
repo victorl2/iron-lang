@@ -377,7 +377,9 @@ static char *facade_source(struct IronLsp_Document *doc, const char *doc_file, i
                   package_prepend(&source, doc_file);
     /* With a package packed above the document, the prelude says
      * so, and the markers between its files are honored. */
-    *prepended = iron_stdlib_prepend_packed(&source, doc_file, g_lib_dir, packed);
+    /* The whole ml operator file: completion, hover and go to
+     * definition list operators the document does not name yet. */
+    *prepended = iron_stdlib_prepend_mode(&source, doc_file, g_lib_dir, packed, true);
     return source;
 }
 

@@ -41,6 +41,7 @@
 #include "parser/printer.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/borrow_cache.h"
+#include "analyzer/ml_prune.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/capture.h"
 #include "hir/hir_lower.h"
@@ -533,14 +534,10 @@ static int prepend_user_line_marker(char **source_io, const char *source_path,
  * (marker + content + separator '\n'), or 0 when the file could not be
  * read / memory could not be allocated — the source is left unchanged in
  * that case, mirroring the legacy per-block skip behavior. */
-static int prepend_marked_file(char **source_io, const char *base_dir,
-                               const char *rel, bool markers) {
-    char *path = make_path(base_dir, rel);
-    if (!path) return 0;
-    long sz = 0;
-    char *src = read_file(path, &sz);
-    if (!src) { free(path); return 0; }
-
+/* Prepend src (sz bytes, read from path) to *source_io, under a file
+ * marker when `markers`. Returns the physical lines added. */
+static int prepend_marked_text(char **source_io, const char *path, const char *src,
+                               size_t sz, bool markers) {
     char marker[4224];
     size_t mlen = 0;
     if (markers && iron_path_marker_safe(path)) {
@@ -552,18 +549,49 @@ static int prepend_marked_file(char **source_io, const char *base_dir,
     if (mlen > 0) iron_stdlib_origin_add(path);
     else iron_stdlib_origin_mark_unknown();
 
-    size_t combined_len = mlen + (size_t)sz + 1 + strlen(*source_io) + 1;
+    size_t combined_len = mlen + sz + 1 + strlen(*source_io) + 1;
     char *combined = (char *)malloc(combined_len);
     int added = 0;
     if (combined) {
         if (mlen > 0) memcpy(combined, marker, mlen);
-        memcpy(combined + mlen, src, (size_t)sz);
-        combined[mlen + (size_t)sz] = '\n';
-        strcpy(combined + mlen + (size_t)sz + 1, *source_io);
+        memcpy(combined + mlen, src, sz);
+        combined[mlen + sz] = '\n';
+        strcpy(combined + mlen + sz + 1, *source_io);
         free(*source_io);
         *source_io = combined;
-        added = (mlen > 0 ? 1 : 0) + iron_count_newlines(src, (size_t)sz) + 1;
+        added = (mlen > 0 ? 1 : 0) + iron_count_newlines(src, sz) + 1;
     }
+    return added;
+}
+
+static int prepend_marked_file(char **source_io, const char *base_dir,
+                               const char *rel, bool markers) {
+    char *path = make_path(base_dir, rel);
+    if (!path) return 0;
+    long sz = 0;
+    char *src = read_file(path, &sz);
+    if (!src) { free(path); return 0; }
+    int added = prepend_marked_text(source_io, path, src, (size_t)sz, markers);
+    free(src);
+    free(path);
+    return added;
+}
+
+/* stdlib/ml_ops.iron, pruned to what the source (the program and the
+ * stdlib files prepended so far, ml.iron among them) can reach
+ * (analyzer/ml_prune.h). */
+static int prepend_ml_ops(char **source_io, const char *base_dir, bool markers) {
+    char *path = make_path(base_dir, "stdlib/ml_ops.iron");
+    if (!path) return 0;
+    long sz = 0;
+    char *src = read_file(path, &sz);
+    if (!src) { free(path); return 0; }
+    const char *roots[1] = { *source_io };
+    size_t root_lens[1] = { strlen(*source_io) };
+    size_t plen = 0;
+    char *pruned = iron_ml_ops_prune(src, (size_t)sz, path, roots, root_lens, 1, &plen);
+    int added = pruned ? prepend_marked_text(source_io, path, pruned, plen, markers) : 0;
+    free(pruned);
     free(src);
     free(path);
     return added;
@@ -2129,6 +2157,7 @@ int iron_build(const char *source_path, const char *output_path,
     bool line_markers = prepend_user_line_marker(
         &source, source_path, iron_file_markers_packed_source()) == 1;
     if (line_markers) stdlib_prepended_lines += 1;
+    iron_ml_pruned_reset();
 
     /* 1c. Detect "import raylib" in source and prepend raylib.iron */
     if (iron_detect_import(source, source_path, "raylib", &detect_arena)) {
@@ -2264,10 +2293,9 @@ int iron_build(const char *source_path, const char *output_path,
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/ml.iron",
                                 line_markers);
-        /* The generated operators (src/ml/gen/ml_ops.py). */
-        stdlib_prepended_lines +=
-            prepend_marked_file(&source, base_dir, "stdlib/ml_ops.iron",
-                                line_markers);
+        /* The generated operators (src/ml/gen/ml_ops.py) the program
+         * can reach. */
+        stdlib_prepended_lines += prepend_ml_ops(&source, base_dir, line_markers);
     }
 
     /* 1i. Phase 59 05: detect "import url" and prepend url.iron.
