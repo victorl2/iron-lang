@@ -414,7 +414,22 @@ void emit_copy_fixup_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx,
  * emit_copy_fixup_lvalue). Emits nothing for types without glue. */
 void emit_drop_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx, Iron_Type *t, const char *lv) {
     if (!t) return;
-    if (t->kind == IRON_TYPE_OBJECT && t->object.decl && od_needs_drop(ctx, t->object.decl)) {
+    if (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner &&
+        (t->nullable.inner->kind == IRON_TYPE_STRING ||
+         t->nullable.inner->kind == IRON_TYPE_RC ||
+         t->nullable.inner->kind == IRON_TYPE_WEAK_RC)) {
+        /* `String?`, `shared T?`, `weak T?`: the present value's count,
+         * which emit_copy_fixup_lvalue took (#1247: a closure capturing a
+         * `shared T?` retained it and its env drop never released it). */
+        const Iron_Type *in = t->nullable.inner;
+        emit_indent(sb, ind);
+        if (in->kind == IRON_TYPE_STRING)
+            iron_strbuf_appendf(sb, "if (%s.has_value) iron_string_release(&%s.value);\n", lv, lv);
+        else
+            iron_strbuf_appendf(sb, "if (%s.has_value) %s((void *)%s.value);\n", lv,
+                                in->kind == IRON_TYPE_RC ? "iron_rc_release" : "iron_weak_rc_release",
+                                lv);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && od_needs_drop(ctx, t->object.decl)) {
         const char *c = emit_type_to_c(t, ctx);
         emit_ensure_drop(ctx, c, t->object.decl);
         emit_indent(sb, ind);
@@ -9599,7 +9614,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     snprintf(lv, sizeof(lv), "_env->%s", cap_c_name(cap_meta[ci].name, ctx));
                     Iron_StrBuf stmt = iron_strbuf_create(64);
                     emit_drop_lvalue(&stmt, 1, ctx, ct, lv);
-                    if (stmt.len > 0 && ct->kind != IRON_TYPE_ENUM) {
+                    /* (an enum's glue is declared already, and a String?,
+                     * shared T? or weak T? is released inline) */
+                    bool inline_release = ct->kind == IRON_TYPE_NULLABLE && ct->nullable.inner &&
+                        (ct->nullable.inner->kind == IRON_TYPE_STRING ||
+                         ct->nullable.inner->kind == IRON_TYPE_RC ||
+                         ct->nullable.inner->kind == IRON_TYPE_WEAK_RC);
+                    if (stmt.len > 0 && ct->kind != IRON_TYPE_ENUM && !inline_release) {
                         iron_strbuf_appendf(&ctx->struct_bodies, "static void %s_drop(%s *self);\n",
                                             emit_type_to_c(ct, ctx), emit_type_to_c(ct, ctx));
                     }
