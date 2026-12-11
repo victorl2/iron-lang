@@ -121,6 +121,7 @@ typedef struct Iron_BorrowTake {
     const Iron_Node *place;
     int              slot;
     int              index_slot;   /* -1: no index, or a literal */
+    int              condition;    /* 0: unconditional; +/- (Bool slot + 1) */
     bool             awaited;      /* by `await`; else moved out by `take()` */
 } Iron_BorrowTake;
 
@@ -377,6 +378,8 @@ void iron_borrow_takes_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
  * not line up with the summary. */
 const Iron_Node *iron_borrow_take_arg(const Iron_BorrowSummary *s, int slot,
                                       const Iron_Node *call);
+bool iron_borrow_take_applies(const Iron_BorrowSummary *s, const Iron_BorrowTake *take,
+                              const Iron_Node *call);
 /* `place` of a take with its root replaced by `root` and, when `index` is
  * not NULL, its index by `index`: the place as the caller names it. */
 const Iron_Node *iron_borrow_take_place(const Iron_Node *place, const Iron_Node *root,

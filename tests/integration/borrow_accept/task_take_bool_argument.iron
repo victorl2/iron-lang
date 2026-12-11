@@ -1,0 +1,48 @@
+func start(n: Int) -> Task[Int] {
+    val t = spawn("job") { return n }
+    return t.take()
+}
+func choose(jobs: [Task[Int]], i: Int, first: Bool) -> Task[Int] {
+    if first { return jobs[i].take() }
+    return jobs[1].take()
+}
+func one(first: Bool) {
+    val jobs = [start(7), start(9)]
+    val a = await choose(jobs, 0, first)
+    if first { println("{a} {await jobs[1]}") }
+    else { println("{a} {await jobs[0]}") }
+}
+func correlated(first: Bool) {
+    val jobs = [start(7), start(9)]
+    if first { println("{await choose(jobs, 0, true)}") }
+    if not first { println("{await jobs[0]}") }
+    println("{await jobs[1]}")
+}
+func finish(jobs: [Task[Int]], run: Bool) -> Bool {
+    if run {
+        val n = await jobs[0]
+        return true
+    }
+    return false
+}
+func bool_result(run: Bool) {
+    val jobs = [start(5)]
+    if finish(jobs, run) {
+        if not run { println("{await jobs[0]}") }
+    } else {
+        val live = await jobs[0]
+    }
+    val other = [start(6)]
+    if not finish(other, true) { println("{await other[0]}") }
+}
+func main() {
+    bool_result(true)
+    bool_result(false)
+    correlated(true)
+    correlated(false)
+    one(true)
+    one(false)
+    val jobs = [start(3), start(4)]
+    val a = await choose(jobs, 0, false)
+    println("{a} {await jobs[0]}")
+}

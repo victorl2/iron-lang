@@ -826,6 +826,7 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
 static uint64_t take_sig(uint64_t h, const Iron_BorrowTake *t) {
     h = mix(h, (uint64_t)t->slot);
     h = mix(h, (uint64_t)(t->index_slot + 1));
+    h = mix(h, (uint64_t)t->condition);
     h = mix(h, t->awaited ? 1u : 0u);
     for (const Iron_Node *e = t->place; e;) {
         if (e->kind == IRON_NODE_FIELD_ACCESS) {

@@ -7,10 +7,8 @@
  * so that the rule in the caller (borrow_consume.c) treats the call as it
  * treats an `await` or a `take()` written there.
  *
- * A place ended only on some way out is not listed: the caller may know
- * which way the call went (`maybe(jobs, true)` in
- * borrow_accept/returned_task_steps.iron), and a "may" fact would reject
- * that correct program.
+ * A conditional take can also be named under a test of a Boolean value
+ * parameter at entry. Use it only with an argument that proves the test.
  *
  * A place is listed when it is a parameter, fields of it, and at most one
  * element whose index is an integer literal or a value parameter. What the
@@ -69,6 +67,8 @@ typedef struct {
     int                         closures;   /* depth of lambdas, tasks and parallel loops */
     uint32_t                    must;
     bool                        reached;
+    const Iron_Node            *condition;  /* entry test on a Bool value parameter */
+    bool                        truth;
 } Takes;
 
 static int param_of(const Takes *t, const Iron_Node *ident) {
@@ -203,6 +203,27 @@ const Iron_Node *iron_borrow_take_arg(const Iron_BorrowSummary *s, int slot,
     return strip_address(slot < first ? receiver : args[slot - first]);
 }
 
+bool iron_borrow_take_applies(const Iron_BorrowSummary *s, const Iron_BorrowTake *take,
+                              const Iron_Node *call) {
+    if (!take->condition) return true;
+    bool truth = take->condition > 0;
+    int slot = (truth ? take->condition : -take->condition) - 1;
+    const Iron_Node *arg = iron_borrow_take_arg(s, slot, call);
+    if (!arg || arg->kind != IRON_NODE_BOOL_LIT || ((const Iron_BoolLit *)arg)->value != truth)
+        return false;
+    /* Another argument may change the index after its evaluation. Only
+     * name the conditional effect on a place stable across this call. */
+    const Iron_Node *root = iron_borrow_take_arg(s, take->slot, call);
+    if (!root || root->kind != IRON_NODE_IDENT) return false;
+    if (take->index_slot < 0) return true;
+    const Iron_Node *index = iron_borrow_take_arg(s, take->index_slot, call);
+    if (!index) return false;
+    if (index->kind == IRON_NODE_INT_LIT) return true;
+    const Iron_Node *d = iron_flow_ident_binding(index).decl;
+    return d && ((d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global) ||
+                 (d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var));
+}
+
 static Iron_Node *clone_node(Iron_Arena *arena, const Iron_Node *n, size_t size, size_t align,
                              Iron_Span span) {
     Iron_Node *copy = iron_arena_alloc(arena, size, align);
@@ -241,6 +262,7 @@ static void scan_call(Takes *t, const Iron_Node *call) {
     int first = (int)arrlen(t->call_takes);
     for (int k = 0; s && k < s->take_count; k++) {
         const Iron_BorrowTake *e = &s->takes[k];
+        if (!iron_borrow_take_applies(s, e, call)) continue;
         const Iron_Node *root = iron_borrow_take_arg(s, e->slot, call);
         const Iron_Node *index = e->index_slot >= 0 ? iron_borrow_take_arg(s, e->index_slot, call)
                                                     : NULL;
@@ -381,7 +403,7 @@ static void scan_leave(Iron_Visitor *v, Iron_Node *n) {
 /* ── The flow: which candidates are ended at each point ──────────────────── */
 
 /* The candidates ended on every path to a point. */
-typedef struct { uint32_t must; } TakeState;
+typedef struct { uint32_t must; bool excluded; } TakeState;
 
 static void tk_init(Iron_Flow *f, void *state) {
     (void)f;
@@ -397,6 +419,11 @@ static bool tk_join(Iron_Flow *f, void *dst, const void *src) {
     (void)f;
     TakeState *d = dst;
     const TakeState *s = src;
+    if (s->excluded) return false;
+    if (d->excluded) {
+        *d = *s;
+        return true;
+    }
     uint32_t next = d->must & s->must;
     bool changed = next != d->must;
     d->must = next;
@@ -438,9 +465,40 @@ static void tk_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
 
 static void tk_exit(Iron_Flow *f, const void *state) {
     Takes *t = iron_flow_ctx(f);
+    if (((const TakeState *)state)->excluded) return;
     uint32_t must = ((const TakeState *)state)->must;
     t->must = t->reached ? (t->must & must) : must;
     t->reached = true;
+}
+
+static void tk_assume(Iron_Flow *f, void *state, const Iron_Node *condition, bool truth) {
+    Takes *t = iron_flow_ctx(f);
+    if (condition == t->condition && truth != t->truth)
+        ((TakeState *)state)->excluded = true;
+}
+
+/* A test at function entry reads the argument as passed, before any
+ * alias or call could change it. Specialize only that occurrence. */
+static int entry_test(Takes *t, const Iron_Node *body) {
+    const Iron_Type *ret = t->decl->kind == IRON_NODE_FUNC_DECL
+        ? ((const Iron_FuncDecl *)t->decl)->resolved_return_type
+        : ((const Iron_MethodDecl *)t->decl)->resolved_return_type;
+    /* A Bool result can make the caller's use unreachable, even for a
+     * literal argument. Its relationship to the argument and to later
+     * tests is not represented by a take on the argument alone. */
+    if (ret && ret->kind == IRON_TYPE_BOOL) return -1;
+    if (body->kind != IRON_NODE_BLOCK) return -1;
+    const Iron_Block *b = (const Iron_Block *)body;
+    if (!b->stmt_count || b->stmts[0]->kind != IRON_NODE_IF) return -1;
+    const Iron_Node *cond = ((const Iron_IfStmt *)b->stmts[0])->condition;
+    if (!cond || cond->kind != IRON_NODE_IDENT) return -1;
+    int p = param_of(t, cond);
+    if (p < 0) return -1;
+    const Iron_Param *param = (const Iron_Param *)t->params[p];
+    if (param->is_var || !param->resolved_type || param->resolved_type->kind != IRON_TYPE_BOOL)
+        return -1;
+    t->condition = cond;
+    return iron_borrow_summary_slot(t->own, t->decl, p);
 }
 
 void iron_borrow_takes_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
@@ -475,17 +533,32 @@ void iron_borrow_takes_infer(const Iron_Node *decl, Iron_BorrowSummary *s,
         Iron_FlowClient flow = { .ctx = &t, .state_size = sizeof(TakeState),
             .init = tk_init, .copy = tk_copy, .join = tk_join,
             .expr = tk_expr, .stmt = tk_stmt, .func_exit = tk_exit };
-        bool ok = iron_flow_run(&flow, (Iron_Node *)decl, &scratch, cancel);
+        int guard = entry_test(&t, body);
+        uint32_t ended[2] = {0, 0};
+        bool ok = true;
+        int cases = guard >= 0 ? 2 : 1;
+        for (int truth = 0; truth < cases; truth++) {
+            t.truth = truth != 0;
+            t.reached = false;
+            t.must = 0;
+            ok = iron_flow_run_assuming(&flow, (Iron_Node *)decl, &scratch, cancel,
+                                        guard >= 0 ? tk_assume : NULL);
+            if (!ok) break;
+            ended[truth] = t.must;
+        }
+        if (guard < 0) ended[1] = ended[0];
         iron_arena_free(&scratch);
-        for (int i = 0; ok && t.reached && i < t.count; i++) {
+        for (int i = 0; ok && i < t.count; i++) {
             const Cand *c = &t.cands[i];
-            if (!((t.must >> i) & 1u) || ((t.opaque >> c->root) & 1u)) continue;
+            bool on_false = (ended[0] >> i) & 1u, on_true = (ended[1] >> i) & 1u;
+            if ((!on_false && !on_true) || ((t.opaque >> c->root) & 1u)) continue;
             int slot = iron_borrow_summary_slot(s, decl, c->root);
             int index_slot = c->index >= 0 ? iron_borrow_summary_slot(s, decl, c->index) : -1;
             if (slot < 0 || slot >= IRON_BORROW_SUMMARY_MAX_SLOTS || (c->index >= 0 && index_slot < 0))
                 continue;
             s->takes[s->take_count++] = (Iron_BorrowTake){
                 .place = c->operand, .slot = slot, .index_slot = index_slot,
+                .condition = on_false == on_true ? 0 : (on_true ? guard + 1 : -(guard + 1)),
                 .awaited = c->awaited };
             if (!((t.touched >> c->root) & 1u)) s->takes_only |= UINT64_C(1) << slot;
         }
