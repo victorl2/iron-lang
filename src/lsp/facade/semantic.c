@@ -393,16 +393,28 @@ uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *
         IronLsp_PositionEncoding enc = server->position_encoding;
         uint32_t prev_line = 0, prev_char = 0;
         size_t prev_end = 0, k = 0;
+        uint32_t line = 0, cursor_col = 0;
+        size_t cursor = 0;
+        const uint32_t *starts = doc->line_idx.starts;
+        size_t lines = (size_t)arrlen(starts);
         for (size_t i = 0; data && i < n; i++) {
             const SemTok *t = &c.toks[i];
             if (i > 0 && t->off < prev_end) continue;  /* duplicate or overlap */
-            uint32_t line, ch, end_line, end_ch;
-            lsp_pos(doc, t->off, enc, &line, &ch);
-            lsp_pos(doc, t->off + t->len, enc, &end_line, &end_ch);
-            if (end_line != line) continue;
+            while (line + 1 < lines && starts[line + 1] <= t->off) {
+                cursor = starts[++line];
+                cursor_col = 0;
+            }
+            if (line + 1 < lines && t->off + t->len >= starts[line + 1]) continue;
+            size_t gap = t->off - cursor;
+            uint32_t ch = cursor_col + (enc == ILSP_ENC_UTF16
+                ? ilsp_utf8_byte_to_utf16_column(doc->text + cursor, gap, gap) : (uint32_t)gap);
+            uint32_t width = enc == ILSP_ENC_UTF16
+                ? ilsp_utf8_byte_to_utf16_column(doc->text + t->off, t->len, t->len) : t->len;
+            cursor = t->off + t->len;
+            cursor_col = ch + width;
             data[k * 5 + 0] = line - prev_line;
             data[k * 5 + 1] = (line == prev_line) ? ch - prev_char : ch;
-            data[k * 5 + 2] = end_ch - ch;
+            data[k * 5 + 2] = width;
             data[k * 5 + 3] = t->type;
             data[k * 5 + 4] = t->mods;
             prev_line = line;
