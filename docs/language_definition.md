@@ -7073,7 +7073,7 @@ are generated from LibTorch's schemas with one name per overload
 (`add_tensor`, `add_scalar`, `mul_tensor`, `pow_tensor_scalar`, `matmul`,
 `sum`, `transpose_int` and so on); an overload's defaulted arguments live in
 an options object taken by its `_with` form (`sum_dim_intlist_with(dims,
-MlSumDimIntlistOptions)`), and number arguments are `MlScalar` (a list of
+MlSumDimIntlistOpOptions)`), and number arguments are `MlScalar` (a list of
 them `[MlScalar]`). Every overload whose argument and result types map is
 declared (2250 of LibTorch's 3110 registered overloads; the rest are
 private `_` operators and seven that take a `Storage` or `Stream`, which

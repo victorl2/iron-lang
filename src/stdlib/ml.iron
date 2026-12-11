@@ -27,7 +27,7 @@
 // default parameters, so each upstream overload has its own name, derived
 // from it: mul_tensor and mul_scalar are the Tensor and Scalar overloads of
 // upstream's mul, and an upstream default lives in an options object whose
-// defaults() carries it (sum() and sum_with(MlSumOptions)). This file holds
+// defaults() carries it (sum() and sum_with(MlSumOpOptions)). This file holds
 // the hand-written part: devices, element types, host data, inspection and
 // autograd entry points that are not schema operators.
 

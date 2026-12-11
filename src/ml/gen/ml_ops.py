@@ -800,14 +800,16 @@ class Op:
         return tuple((p.name, p.lo.iron_type, p.lo.default) for p in self.options) + (self.tensor_options,)
 
     def default_options_type(self) -> Optional[str]:
-        """Ml<Name>Options, named after the functional form: add_.Tensor
-        shares MlAddTensorOptions with add.Tensor when the defaults agree."""
+        """Ml<Name>OpOptions, named after the functional form: add_.Tensor
+        shares MlAddTensorOpOptions with add.Tensor when the defaults agree.
+        `Op` keeps them apart from the options of the modules
+        (ml_nn.iron), which take upstream's names (MlLinearOptions)."""
         if not self.options and not self.tensor_options:
             return None
         if self.tensor_options and not self.options:
             return "MlTensorOptions"
         base = self.iron[:-1] if self.iron.endswith("_") else self.iron
-        return "Ml" + "".join(w.capitalize() for w in base.split("_") if w) + "Options"
+        return "Ml" + "".join(w.capitalize() for w in base.split("_") if w) + "OpOptions"
 
 
 def with_name(iron: str) -> str:
@@ -942,7 +944,7 @@ def plan(rows: List[Dict[str, str]], policy: Policy) -> List[Op]:
                 if ot and ot != "MlTensorOptions":
                     prev = types_taken.get(ot)
                     if prev is not None and prev[1] != op.options_key():
-                        ot = ot[:-len("Options")] + ("Inplace" if op.schema.is_inplace else "Variant") + "Options"
+                        ot = ot[:-len("OpOptions")] + ("Inplace" if op.schema.is_inplace else "Variant") + "OpOptions"
                         prev = types_taken.get(ot)
                     if prev is not None and prev[1] != op.options_key():
                         errors.append("type %s: %s and %s" % (ot, prev[0], row["id"]))

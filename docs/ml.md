@@ -284,13 +284,14 @@ gets its own name and its optional arguments move into an options object:
   rest, initialised to the upstream defaults by `defaults()`:
 
   ```iron
-  var o = MlSumDimIntlistOptions.defaults()
+  var o = MlSumDimIntlistOpOptions.defaults()
   o.keepdim = true
   val s = x.sum_dim_intlist_with([0], o)
   ```
 
-  The options object is `Ml` plus the name in camel case plus `Options`
-  (`MlAllcloseOptions`). The element type, layout, device and pinning group
+  The options object is `Ml` plus the name in camel case plus `OpOptions`
+  (`MlAllcloseOpOptions`); `Op` keeps it apart from the options of a module
+  (`MlLinearOptions` is `MlLinear`'s, `MlLinearOpOptions` is `Ml.linear_with`'s). The element type, layout, device and pinning group
   of a factory is one `MlTensorOptions` (`Ml.zeros_with(sizes, options)`), or
   the `tensor` field of a larger options object;
 - an overload with a method variant is a `Tensor` method; the others are
