@@ -174,6 +174,7 @@ typedef struct {
     const Iron_Program     *program;
     Iron_Arena             *arena;
     SemTok                 *toks;   /* stb_ds */
+    const char             *path;
 } TokCtx;
 
 static void add_tok(TokCtx *c, size_t off, const char *name, uint32_t type, uint32_t mods) {
@@ -183,8 +184,8 @@ static void add_tok(TokCtx *c, size_t off, const char *name, uint32_t type, uint
 }
 
 static bool from_prelude(const TokCtx *c, const Iron_Node *decl) {
-    return decl && decl->span.filename && c->doc->uri &&
-           strcmp(decl->span.filename, c->doc->uri) != 0;
+    return decl && decl->span.filename && c->path &&
+           strcmp(decl->span.filename, c->path) != 0;
 }
 
 /* Token type for a declaration node. */
@@ -255,7 +256,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
     TokCtx *c = (TokCtx *)v->ctx;
     if (n->kind == IRON_NODE_ERROR) return false;
     if (n->span.line == 0) return true;
-    if (n->span.filename && c->doc->uri && strcmp(n->span.filename, c->doc->uri) != 0) {
+    if (n->span.filename && c->path && strcmp(n->span.filename, c->path) != 0) {
         return true;  /* spliced in from elsewhere: no position here */
     }
 
@@ -368,13 +369,13 @@ uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *
     if (!server || !doc || !doc->text) return NULL;
 
     Iron_Arena    walk_arena = iron_arena_create(64 * 1024);
-    Iron_DiagList diags      = iron_diaglist_create();
-    IronLsp_CompileRequest req = { .version = doc->version, .cancel_flag = cancel };
-    Iron_Program *program = ilsp_facade_compile_for_nav(doc, &req, &walk_arena, &diags);
+    const char *path = ilsp_nav_uri_to_path(doc->uri, &walk_arena);
+    Iron_Program *program = ilsp_facade_checked_program(server, path ? path : "<buffer>",
+        doc->text, doc->text_len, cancel, &walk_arena);
     uint32_t *data = NULL;
 
     if (program && !(cancel && atomic_load(cancel))) {
-        TokCtx c = { doc, program, &walk_arena, NULL };
+        TokCtx c = { doc, program, &walk_arena, NULL, path };
         Iron_Visitor v = { .ctx = &c, .visit_node = tok_visit, .post_visit = NULL };
         for (int i = 0; i < program->decl_count; i++) {
             Iron_Node *d = program->decls[i];
@@ -412,7 +413,6 @@ uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *
         arrfree(c.toks);
     }
 
-    iron_diaglist_free(&diags);
     iron_arena_free(&walk_arena);
     return data;
 }
