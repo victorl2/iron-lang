@@ -31,6 +31,7 @@ void tearDown(void) {
     "object Cell {\n val v: Int\n readonly func get() -> Int { return self.v }\n}\n" \
     "object Pair { val c: Cell }\n"             \
     "object View { val p: *Cell }\n"            \
+    "object Hook { val f: func(Int) -> Int }\n" \
     "object Two { val a: *Cell\n val n: Int }\n" \
     "object Made {\n"                           \
     "    val p: *Cell\n"                        \
@@ -269,6 +270,16 @@ void test_fields_of_a_positional_construction(void) {
                   "}\n"));
 }
 
+/* A field of function type called through the object (#196). */
+void test_a_called_field(void) {
+    TEST_ASSERT_EQUAL_STRING(
+        "places: h.f | h.f= h.f:call",
+        places_of("func f() -> Int {\n"
+                  "    val h = Hook(func(x: Int) -> Int { return x + 1 })\n"
+                  "    return h.f(2)\n"
+                  "}\n"));
+}
+
 void test_uses_that_give_an_object_up(void) {
     static const char *cases[] = {
         /* built by an init */
@@ -348,6 +359,7 @@ int main(void) {
     RUN_TEST(test_a_local_of_a_nested_closure);
     RUN_TEST(test_an_access_before_the_append);
     RUN_TEST(test_fields_of_a_positional_construction);
+    RUN_TEST(test_a_called_field);
     RUN_TEST(test_uses_that_give_an_object_up);
     RUN_TEST(test_entries_by_literal_key);
     RUN_TEST(test_entries_under_one_key_binding);

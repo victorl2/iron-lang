@@ -125,6 +125,21 @@ static bool has_blocks(const Iron_Program *program, const char *type_name) {
     return false;
 }
 
+/* Does the type, or a patch of it, declare a method of that name? */
+static bool has_method(const Iron_Program *program, const char *type_name, const char *name) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    if (!program) return true;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
+        const Iron_MethodDecl *m = (const Iron_MethodDecl *)d;
+        if (m->type_name && m->method_name && strcmp(m->type_name, type_name) == 0 &&
+            strcmp(m->method_name, name) == 0)
+            return true;
+    }
+    return false;
+}
+
 /* The arguments of a positional construction of `od`, or NULL. */
 static Iron_Node **construction_args(const Iron_Node *init, const Iron_ObjectDecl *od, int *argc) {
     if (init->kind == IRON_NODE_CONSTRUCT) {
@@ -459,6 +474,17 @@ static void object_use(Scan *s, Owner *o, const Iron_Node *id) {
         Iron_PlaceUse use = access_use(s, &top);
         access(s, o, p, use, -1, ((const Iron_FieldAccess *)p)->field, top);
         return;
+    }
+    /* `o.f(x)` on a field of function type, where the type has no method
+     * `f`: the field is called (#196). The access is the call itself. */
+    if (p && p->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)p)->object == id) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)p;
+        int fi = mc->method ? field_index(o->obj, mc->method) : -1;
+        const Iron_Type *ft = fi >= 0 ? ((const Iron_Field *)o->obj->fields[fi])->resolved_type : NULL;
+        if (ft && ft->kind == IRON_TYPE_FUNC && !has_method(s->program, o->obj->name, mc->method)) {
+            access(s, o, p, IRON_PLACE_CALL, -1, mc->method, p);
+            return;
+        }
     }
     o->unknown = true;
 }

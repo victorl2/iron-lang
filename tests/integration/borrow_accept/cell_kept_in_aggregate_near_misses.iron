@@ -1,0 +1,110 @@
+-- A captured `var` whose closure is kept in a local list or object. The
+-- cell ends with the aggregate only when nothing else can keep the
+-- closure; in each program below something does, or the pointer is read
+-- while the aggregate lives, so each is correct.
+object P { val hp: Int }
+func ptr(p: *P) -> *P { return p }
+object Holder { val cb: func() -> Void }
+var kept: [func() -> Void] = []
+func keep(fs: [func() -> Void]) {
+    kept.push(fs[0])
+}
+
+-- Read while the list lives.
+func read_inside() {
+    var q: ?*P = null
+    {
+        var fs: [func() -> Void] = []
+        {
+            var x = P(1)
+            fs.push(func() { x = P(8) })
+            q = ptr(x)
+        }
+        val p = q
+        if p != null { println("{p.hp}") }
+        fs[0]()
+    }
+}
+
+-- The list is copied to a list of the outer block, which keeps the cell.
+func copied() {
+    var q: ?*P = null
+    var outer: [func() -> Void] = []
+    {
+        var x = P(2)
+        val fs = [func() { x = P(8) }]
+        q = ptr(x)
+        outer = fs.copy()
+    }
+    val p = q
+    if p != null { println("{p.hp}") }
+    println("{outer.len()}")
+}
+
+-- The list is given to a function that keeps its elements.
+func passed() {
+    var q: ?*P = null
+    {
+        var x = P(3)
+        val fs = [func() { x = P(8) }]
+        q = ptr(x)
+        keep(fs)
+    }
+    val p = q
+    if p != null { println("{p.hp}") }
+}
+
+-- An element is read out without a call into a binding of the outer block.
+func element_read() {
+    var q: ?*P = null
+    var g: func() -> Void = func() {}
+    {
+        var x = P(4)
+        val fs = [func() { x = P(8) }]
+        q = ptr(x)
+        g = fs[0]
+    }
+    val p = q
+    if p != null { println("{p.hp}") }
+    g()
+}
+
+-- A field is read out without a call into a binding of the outer block.
+func field_read() {
+    var q: ?*P = null
+    var g: func() -> Void = func() {}
+    {
+        var x = P(5)
+        val h = Holder(func() { x = P(8) })
+        q = ptr(x)
+        g = h.cb
+    }
+    val p = q
+    if p != null { println("{p.hp}") }
+    g()
+}
+
+-- The object is mentioned in a closure that the outer block keeps.
+func in_closure() {
+    var q: ?*P = null
+    var later: func() -> Void = func() {}
+    {
+        var x = P(6)
+        val h = Holder(func() { x = P(8) })
+        q = ptr(x)
+        later = func() { h.cb() }
+    }
+    val p = q
+    if p != null { println("{p.hp}") }
+    later()
+}
+
+func main() {
+    read_inside()
+    copied()
+    passed()
+    element_read()
+    field_read()
+    in_closure()
+    println("{kept.len()}")
+}

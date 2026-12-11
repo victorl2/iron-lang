@@ -68,6 +68,8 @@ tests/integration/v4/regressions/ptr_break_leaves_block.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_callee_repoints_field.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_captured_val_copy_dangles.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_captured_var_cell_freed.iron | stale | E0376
+tests/integration/v4/regressions/ptr_cell_kept_in_list.iron | stale | E0376
+tests/integration/v4/regressions/ptr_cell_kept_in_list_pushed_in_if.iron | stale | missed: checker-gap
 tests/integration/v4/regressions/ptr_closure_block_local_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_deep_frame_dangling.iron | dangling | E0376
 tests/integration/v4/regressions/ptr_derived_field_escapes_block.iron | dangling | E0376

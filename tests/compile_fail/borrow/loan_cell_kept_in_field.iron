@@ -1,0 +1,17 @@
+-- A captured `var` whose closure is kept in a field of a local object
+-- lives in a cell that ends with the object.
+object P { val hp: Int }
+func ptr(p: *P) -> *P { return p }
+object Holder { val cb: func() -> Void }
+//iron:borrow
+func main() {
+    var q: ?*P = null
+    {
+        var x = P(7)
+        val h = Holder(func() { x = P(8) })
+        q = ptr(x)
+        h.cb()
+    }
+    val p = q
+    if p != null { println("{p.hp}") }
+}

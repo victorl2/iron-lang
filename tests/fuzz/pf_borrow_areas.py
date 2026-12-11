@@ -495,20 +495,45 @@ def area_lang(g):
         # a pointer to a captured `var`: its cell lives while a closure that
         # shares it is kept
         keep = g.chance(0.5)
-        b.line('var f: func() -> Int = zero')
-        decl(g, 'zero')
+        # the closure kept by a function variable, or by a local list of
+        # the outer block (kept: the cell outlives the block) or of the
+        # inner one (the cell ends with it), or by a field of a local
+        # object of the inner block
+        where = g.pick('fn', 'fn', 'list', 'list_inner', 'field_inner')
+        g.tag('cell_' + where)
+        lam = 'func() -> Int {\n    return c.v\n}'
+        if where == 'fn':
+            b.line('var f: func() -> Int = zero')
+            decl(g, 'zero')
+        elif where == 'list':
+            b.line('var fs: [func() -> Int] = []')
         b.open('')
         b.line(f'var c = Cell({n})')
-        b.line('val g = func() -> Int {\n    return c.v\n}')
-        if keep:
-            b.line('f = g')
+        if where == 'fn':
+            b.line(f'val g = {lam}')
+            if keep:
+                b.line('f = g')
+        elif where == 'list':
+            if keep:
+                b.line(f'fs.push({lam})')
+        elif where == 'list_inner':
+            b.line(f'val fs = [{lam}]')
+            b.line('println("{fs[0]()}")')
+        else:
+            top(g, 'object Keep {\n    val f: func() -> Int\n}')
+            b.line(f'val k = Keep({lam})')
+            b.line('println("{k.f()}")')
+        if keep and where in ('fn', 'list'):
             ended = False
             g.tag('cell_kept')
         h.store(b, 'c')
         if not late:
             use(g, b, h.expr(), 'here')
         b.close()
-        b.line('println("{f()}")')
+        if where == 'fn':
+            b.line('println("{f()}")')
+        elif where == 'list' and keep:
+            b.line('println("{fs[0]()}")')
     if late and storage not in ('elem', 'narrow', 'frame') and ended and g.chance(0.15) \
             and h.spec['replaces'] and storage != 'loop':
         # a near miss: a live pointer replaces the stale one first

@@ -64,6 +64,7 @@
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_loans.h"
+#include "analyzer/borrow_places.h"
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_why.h"
 #include "analyzer/scope.h"
@@ -220,6 +221,9 @@ typedef struct {
     struct CellUse { int idx; const Iron_Node *closure; } *cell_uses;   /* stb_ds */
     NodeNode           *fn_scope;    /* confined function variable -> declaring block */
     NodeNode           *cell_holder; /* assigned lambda -> function variable */
+    NodeNode           *decl_block;  /* a local declared in a block -> that block */
+    Iron_LocalPlaces   *places;      /* parts of local aggregates of functions, once walked */
+    bool                places_walked;
     struct CellEnd { int cell; const Iron_Node *scope; } *cell_ends;
     uint64_t           *cell_dies;   /* per binding: a captured `var` whose cell ends with the frame */
     struct LambdaEnd { const Iron_Node *lambda; const Iron_Node *node; } *lambda_ends; /* stb_ds:
@@ -3941,6 +3945,41 @@ static bool confined(Loans *c, const Iron_Node *closure, int depth) {
     return true;
 }
 
+/* ── Lambdas kept in a local list or object ──────────────────────────────── */
+
+static bool func_part(const Iron_Type *t, void *ctx) {
+    (void)ctx;
+    return t && t->kind == IRON_TYPE_FUNC;
+}
+
+/* The places of the function's local lists and objects of functions. */
+static const Iron_LocalPlaces *func_places(Loans *c) {
+    if (!c->places_walked) {
+        c->places_walked = true;
+        c->places = iron_local_places(c->root, c->table, c->program, c->summaries, func_part, NULL,
+                                      c->arena);
+    }
+    return c->places;
+}
+
+/* The block of the local list or object that `closure` is stored in where
+ * it is written (an element of its list literal, an argument of a `push`
+ * statement of its block, an argument of its positional construction),
+ * when that local keeps it until its block ends and nothing else can:
+ * every use of the local is a call of one of its parts (borrow_places.h).
+ * NULL otherwise. */
+static const Iron_Node *aggregate_scope(Loans *c, const Iron_Node *closure) {
+    const Iron_LocalPlaces *places = func_places(c);
+    int slot = iron_place_store(places, closure);
+    if (slot < 0) return NULL;
+    const Iron_Place *pl = iron_place_at(places, slot);
+    if (pl->kind != IRON_PLACE_ELEMENT && pl->kind != IRON_PLACE_FIELD) return NULL;
+    /* A part only called: copying it out, or any use the module adds
+     * later, may keep the closure elsewhere. */
+    if (iron_place_owner_uses(places, pl->owner) & ~(1u << IRON_PLACE_CALL)) return NULL;
+    return hmget(c->decl_block, pl->owner);
+}
+
 /* The captured `var`s whose cell no closure keeps past the function. */
 static void find_dying_cells(Loans *c) {
     uint64_t *kept = (uint64_t *)zeroed(c->arena, sizeof(uint64_t) * (size_t)c->row_words,
@@ -3957,7 +3996,8 @@ static void find_dying_cells(Loans *c) {
         if (c->col_of[use->idx] < 0 || cell->kind != IRON_NODE_VAR_DECL ||
             c->kind[use->idx] != KIND_STACK) continue;
         const Iron_Node *holder = hmget(c->cell_holder, use->closure);
-        const Iron_Node *scope = holder ? hmget(c->fn_scope, holder) : NULL;
+        const Iron_Node *scope = holder ? hmget(c->fn_scope, holder)
+                                        : aggregate_scope(c, use->closure);
         /* The original frame must also have released the cell. If any
          * closure escapes or belongs to an unrelated scope, stay silent. */
         if (scope && !inside(cell, scope)) scope = NULL;
@@ -4612,6 +4652,8 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                                                                    : ((Iron_VarDecl *)n)->init;
             const char *name = n->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)n)->name
                                                               : ((Iron_VarDecl *)n)->name;
+            if (!c->infer && arrlen(c->parents) && arrlast(c->parents)->kind == IRON_NODE_BLOCK)
+                hmput(c->decl_block, (const Iron_Node *)n, arrlast(c->parents));
             if (!c->infer && n->kind == IRON_NODE_VAR_DECL && arrlen(c->parents) &&
                 arrlast(c->parents)->kind == IRON_NODE_BLOCK) {
                 const Iron_Type *t = ((const Iron_VarDecl *)n)->declared_type;
@@ -4748,6 +4790,7 @@ static void loans_free(Loans *c) {
     arrfree(c->cell_ends);
     hmfree(c->fn_scope);
     hmfree(c->cell_holder);
+    hmfree(c->decl_block);
     arrfree(c->lambda_ends);
     arrfree(c->pending);
     hmfree(c->changed_marks);
