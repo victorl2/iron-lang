@@ -1,0 +1,5 @@
+map 2 2 z1
+opt 2 0 1
+box false
+channel 2 t
+nested 3

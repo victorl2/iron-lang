@@ -1,0 +1,26 @@
+-- A bounded vector was accepted as a type argument in an annotation but not
+-- in a construction: `Map[String, [String; <=3]]()` failed to parse with
+-- E0102, because the element after `[` was read as an expression and no
+-- expression continues with `; <=` (#1314). A bracket holding `; <=` is now
+-- read as a type wherever a type argument, tuple or list element may be one.
+//iron:noborrow
+func main() {
+    var m = Map[String, [String; <=3]]()
+    m.put("a", ["x", "y"])
+    m.put("b", ["z{m.len()}"])
+    println("map {m.len()} {m.get("a").len()} {m.get("b")[0]}")
+    var o = Map[Int, [Int; <=2]?]()
+    o.put(1, [4, 5])
+    o.put(2, null)
+    val (tm, n) = (Map[String, [Int; <=4]](), 1)
+    println("opt {o.len()} {tm.len()} {n}")
+    val b = Box[[Int; <=2]]([5])
+    println("box {b.is_null()}")
+    val c = Channel[[String; <=2]](2)
+    c.send(["s", "t"])
+    val got = c.recv()
+    println("channel {got.len()} {got[1]}")
+    var nested = Map[String, [[Int; <=2]; <=2]]()
+    nested.put("n", [[1], [2, 3]])
+    println("nested {nested.get("n")[1][1]}")
+}
