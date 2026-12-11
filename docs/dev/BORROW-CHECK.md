@@ -1457,7 +1457,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | The always-on view check (E0370) | a global list changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments and lambdas at the call only (`view_callee` in the generated test). A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
 | B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
-| reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In a stub of format 2 or 3 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
+| reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In formats 2 through 5 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 ## What closing the remaining gaps would take
 
@@ -1485,7 +1485,7 @@ rejecting a correct program, and a rough size. "Annotation" means a new
 | A second holder of a `shared` handle that is a field, an element or an argument (B7) | that two expressions are the same handle | direct local aliases are covered above; following a handle back out of storage requires identifying the stored object | medium | requires tracking the storage itself |
 | A global written through a pointer to it that was stored first (B7) | which global the stored pointer points to | a points-to fact per stored pointer; B4 already forbids storing a pointer to a *local* in a long-lived place, so the pointer can only be to another global or to heap storage. A summary item "`a` may point to the global `g`" would be needed for each place it is stored in | medium: any imprecision here reports a race that is not one | large |
 | Undeclared fields and interfaces crossing tasks (B7) | the concrete object or closure | `task-field(O.f)` and `task-interface(I)` describe all instances, including those never shared. The report shows these facts. A written `threadsafe` checks every store or implementation. Arguments and type parameters are checked per call through `task(a)` and `task(T)`. | Manual 5.3.1 and 6.9.8 | – |
-| Strict mode: types of a format 1 stub; over-counting of `drop` and `copy` in formats 2 and 3 | the blocks of each type | rebuild the library with the current compiler (format 3). Exact stamps per block cannot be computed by the consumer from the stub's field types: a stub carries only the library's `pub` objects (`stub_emit_object` in `printer.c`), and the types whose blocks the writer joins into an object's stamp are exactly the private ones its fields name, which the consumer never sees. The join therefore has to stay in the writer (`type_blocks`); separating it needs a stub item that states the blocks of each private type a public one holds, a new stub format | none: over-counting only makes "fully verified" harder to get | medium: a format 4 item written by `type_blocks` and read by `collect_stub_blocks` |
+| Strict mode with a format 1 stub, or a joined `drop` or `copy` stamp in formats 2 through 5 | which inserted block the consumer runs | rebuilding a format 1 library supplies its missing block stamps. The current writer still joins the public object's own block with blocks of private types reached through its fields, separately for `drop` and `copy` (`type_blocks`). A consumer cannot recover those private declarations from the stub | an extra reachability edge can make a correct function fail strict checking | distinguishing the private blocks requires new information from the writer and matching those blocks to operations in the consumer |
 | Foreign code (C, `//iron:noborrow` bodies, the standard library's declared summaries) | what the code does | outside the language. `--report-borrow=json` names every bodiless function the package reaches and marks those whose default summary is an assumption | – | – |
 
 **Decisions of 2026-12-11 (#1110).** Every row above was looked at again
@@ -1540,7 +1540,17 @@ the reasons, row by row:
   (`borrow_threads.c`, `thread_safety.c`) and need the storage or the
   pointer to be identified; an imprecise answer there reports a race
   that is not one.
-- *Strict mode and stub formats; foreign code.* Unchanged.
+- *Strict mode and stub formats.* The repository tracks no generated `.iron-stub`
+  files. With the `shapes` library from `tests/integration/borrow_stub.sh`,
+  three strict consumers each construct one object. With a format 1 header
+  and no block stamps, all three get E0381 for missing block information.
+  With the rebuilt format 5 stub, `P` (no block) and `Clean` (fully verified
+  `drop`) check successfully. `Res` still gets E0381 because its `drop`
+  reaches `broken`. Formats 2, 3 and 4 give the same three verdicts as 5.
+  Rebuilding removes the missing-block diagnostic for those first two
+  programs. It cannot separate a private field type's block from its public
+  container's stamp, or distinguish individual uses of that container.
+- *Foreign code.* Unchanged.
 
 A guard kept in a field is no longer a gap: a guard may only be held by a
 local, a parameter or a temporary (`E0386`, #1382).
