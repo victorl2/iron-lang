@@ -20,6 +20,6 @@ object Rect impl Shape {
 func main() {
     val shapes: [Shape] = [Sq(2), Rect(2, 3)]
     println("{shapes.get(0).area()} {shapes.get(1).area()}")
-    val g = shapes.get(2)
+    val g = shapes.get(2).copy()
     println("not reached {g.area()}")
 }

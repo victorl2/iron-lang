@@ -389,7 +389,7 @@ object MlAutogradSupport {
     // The function a node keeps, for one call of it.
     static func held(kept: shared Mutex[MlFunction]) -> MlFunction {
         val g = kept.lock()
-        return g.get()
+        return g.get().copy()
     }
 
     // A Bool? as -1 (absent), 0 or 1.

@@ -403,6 +403,7 @@ struct IronHIR_Expr {
             IronHIR_Expr **args;       /* stb_ds array */
             int            arg_count;
             int            intrinsic;  /* Iron_Intrinsic (analyzer/intrinsics.h), 0 = none */
+            bool scoped_loan; /* getter lent to a loop binding or match arm */
         } method_call;
 
         /* IRON_HIR_EXPR_FIELD_ACCESS */
@@ -686,9 +687,9 @@ bool            iron_hir_var_is_boxed(IronHIR_Module *mod, IronHIR_VarId id);
  * rooted at a temporary (`make_probe().name`) is not a place: lowering
  * copies the field out and drops the temporary, so the read is owned. */
 bool iron_hir_expr_is_place(const IronHIR_Expr *e);
-/* A list `get` / `get_unchecked` result: an element the list keeps owning. */
+/* A list or map getter whose element the container keeps owning. */
 bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e);
-/* `m.get(k)` on a map whose value holds a nocopy part: it lends the value
+/* `m.get(k)` on a map whose value holds an interface or nocopy part: it lends the value
  * (the table's `_lend`, no copy fixup) instead of copying it (#1313). */
 bool iron_hir_map_get_lends(const IronHIR_Expr *e);
 /* The temporary of a destructuring `val (a, b) = expr` whose tuple belongs

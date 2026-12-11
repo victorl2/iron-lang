@@ -23,12 +23,12 @@
 --   m.values() -> [V]                fresh list of value copies, any order
 --   m.copy() -> Map[K, V]            independent table
 --   m.take() -> Map[K, V]            moves the contents out; needs var
---   for (k, v) in m { ... }          read-only copies of each entry
+--   for (k, v) in m { ... }          read-only key and value (see below)
 --
--- Ownership follows lists (#174, #193): the table owns its keys and
--- values, get/get_or hand out copies, and a map binding is never
--- duplicated implicitly (E0328). A value holding a nocopy part (a Box) is
--- lent by get and by the loop instead; get_or, values and copy are E0286.
+-- get and the loop lend values that are or contain an interface or nocopy
+-- part. For interface values get_or requires an explicit .copy(); for a
+-- nocopy part, get_or, values and copy are E0286. An interface key needs
+-- an explicit keys() snapshot for iteration. See manual sections 6.8 and 9.10.
 
 object Map[K: Hashable, V] {
     val inner: Int  -- opaque storage; the C runtime holds the real Iron_Map_<K>_<V>

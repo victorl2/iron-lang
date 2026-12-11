@@ -1,0 +1,31 @@
+1 10
+10
+drop 10
+matched 10
+drop 10
+first 10
+copy 10
+drop 10
+read 10 removed true
+copy 10
+10
+2 20
+20
+30
+list match 32
+drop 32
+copy 30
+30
+drop 31
+copy 10
+choice 10
+copy 40
+40
+drop 40
+drop 40
+drop 10
+drop 30
+drop 30
+drop 20
+drop 10
+drop 10

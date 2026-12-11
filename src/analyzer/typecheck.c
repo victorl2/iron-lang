@@ -248,10 +248,10 @@ typedef struct {
     /* defer bodies enclosing the statement, for return; 0 inside a lambda
      * or spawn body. */
     int                defer_depth;
-    /* The list bindings the enclosing `for` loops of this body iterate
+    /* The collection bindings the enclosing `for` loops of this body iterate
      * (#734); emptied inside a lambda, which runs on its own. */
-    Iron_Symbol       *iter_lists[16];
-    int                iter_list_count;
+    struct { Iron_Symbol *symbol; bool is_map; } iterables[16];
+    int                iterable_count;
     /* The program's methods by type and name (tc_methods), so a call's
      * lookup is not a scan of every declaration (#1165). */
     Iron_MethodIndex  *methods;
@@ -285,16 +285,17 @@ static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
  * xs itself: the loop reads the elements in place, and the list would move
  * or lose them under it. What the compiler cannot see (a call, a closure)
  * is caught at run time by the loop's pin on the list. */
-static bool iterated_list_changed(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
+static bool iterated_collection_changed(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
                                   const char *what) {
-    if (!place || place->kind != IRON_NODE_IDENT || ctx->iter_list_count == 0) return false;
+    if (!place || place->kind != IRON_NODE_IDENT || ctx->iterable_count == 0) return false;
     Iron_Symbol *sym = ((Iron_Ident *)place)->resolved_sym;
     if (!sym) return false;
-    for (int i = 0; i < ctx->iter_list_count; i++) {
-        if (ctx->iter_lists[i] != sym) continue;
+    for (int i = 0; i < ctx->iterable_count; i++) {
+        if (ctx->iterables[i].symbol != sym) continue;
         char msg[256];
-        snprintf(msg, sizeof(msg), "cannot %s list '%s' inside a for loop over it",
-                 what, ((Iron_Ident *)place)->name ? ((Iron_Ident *)place)->name : "?");
+        const char *kind = ctx->iterables[i].is_map ? "map" : "list";
+        snprintf(msg, sizeof(msg), "cannot %s %s '%s' inside a for loop over it",
+                 what, kind, ((Iron_Ident *)place)->name ? ((Iron_Ident *)place)->name : "?");
         emit_error(ctx, IRON_ERR_LIST_CHANGED_IN_LOOP, span, msg,
                    "collect the changes and apply them after the loop, or loop over"
                    " `xs.copy()` or over indices with `while`");
@@ -4156,7 +4157,7 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
     }
     if (strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "insert") == 0 ||
         strcmp(m, "remove") == 0 || strcmp(m, "clear") == 0 || strcmp(m, "take") == 0)
-        (void)iterated_list_changed(ctx, mc->object, mc->span,
+        (void)iterated_collection_changed(ctx, mc->object, mc->span,
                                     strcmp(m, "push") == 0 || strcmp(m, "insert") == 0
                                         ? "add to" : "remove from");
     /* Mutating a list or array needs a mutable path to it (#174). */
@@ -6002,6 +6003,7 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         }
     }
     if (mutator) {
+        (void)iterated_collection_changed(ctx, mc->object, mc->span, "modify");
         Iron_Type *rt = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
         if (!(rt && rt->kind == IRON_TYPE_RC))
             check_array_mutable(ctx, mc->object, mc->span, "modify");
@@ -10913,13 +10915,13 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 ctx->return_target = RETURN_TO_FUNCTION;
                 ctx->in_init_method = false;
                 ctx->in_drop_method = false;
-                int saved_iter_lists = ctx->iter_list_count;
-                ctx->iter_list_count = 0;
+                int saved_iterables = ctx->iterable_count;
+                ctx->iterable_count = 0;
                 unsigned saved_target = ctx->target_features;
                 ctx->target_features = 0;
                 if (le->body) check_stmt(ctx, le->body);
                 ctx->target_features = saved_target;
-                ctx->iter_list_count = saved_iter_lists;
+                ctx->iterable_count = saved_iterables;
                 ctx->loop_depth = saved_depth;
                 ctx->defer_depth = saved_defer;
                 ctx->return_target = saved_return_target;
@@ -12310,7 +12312,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)node;
-            (void)iterated_list_changed(ctx, as->target, as->span, "replace");
+            (void)iterated_collection_changed(ctx, as->target, as->span, "replace");
 
             /* Strings are immutable: `s[i] = ...` used to pass check and
              * call an undeclared Iron_String_set. */
@@ -13396,6 +13398,11 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                     iron_report_nocopy(ctx->diags, ctx->arena, fs->iterable, fs->iterable->span,
                                        false, knc, "iterating it",
                                        "store shared references as keys to read them out of the table");
+                else if (iron_type_holds_interface(hash_t->object.elem))
+                    emit_error(ctx, IRON_ERR_LIST_IMPLICIT_COPY, fs->iterable->span,
+                               "iterating this table would implicitly copy its interface keys",
+                               hk == 'M' ? "iterate m.keys() to request a snapshot, then use m.get(k.copy())"
+                                         : "iterate s.values() to request a snapshot of the set");
             }
             if (hk && fs->is_parallel) {
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fs->iterable->span,
@@ -13482,11 +13489,14 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             narrowing_kill_assigned_in(ctx, fs->body);
             /* The growable list this loop reads in place (#734). */
             bool iter_pushed = false;
-            if (!fs->is_parallel && iter_t && iter_t->kind == IRON_TYPE_ARRAY &&
-                iter_t->array.size < 0 && !iter_t->array.is_bounded && fs->iterable &&
+            bool lends_entries = hk == 'M' && iron_type_map_value_lends(hash_t->object.elem2);
+            bool lends_list = iter_t && iter_t->kind == IRON_TYPE_ARRAY &&
+                              iter_t->array.size < 0 && !iter_t->array.is_bounded;
+            if (!fs->is_parallel && (lends_list || lends_entries) && fs->iterable &&
                 fs->iterable->kind == IRON_NODE_IDENT &&
-                ((Iron_Ident *)fs->iterable)->resolved_sym && ctx->iter_list_count < 16) {
-                ctx->iter_lists[ctx->iter_list_count++] = ((Iron_Ident *)fs->iterable)->resolved_sym;
+                ((Iron_Ident *)fs->iterable)->resolved_sym && ctx->iterable_count < 16) {
+                ctx->iterables[ctx->iterable_count].symbol = ((Iron_Ident *)fs->iterable)->resolved_sym;
+                ctx->iterables[ctx->iterable_count++].is_map = lends_entries;
                 iter_pushed = true;
             }
             if (ctx->in_init_method && ctx->unassigned_fields) {
@@ -13501,7 +13511,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             ctx->target_features = saved_target;
             ctx->defer_depth = saved_defer;
             ctx->return_target = saved_return_target;
-            if (iter_pushed) ctx->iter_list_count--;
+            if (iter_pushed) ctx->iterable_count--;
             ctx->loop_depth--;
             ctx->loop_is_parallel = saved_par;
             tc_pop_scope(ctx);

@@ -2362,6 +2362,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
 #define IRON_HMAP_TYPE(NAME, K, V) \
     typedef struct NAME { K *keys; V *vals; uint8_t *st; int64_t count; int64_t used; int64_t cap; } NAME;
 #define IRON_HMAP_FUNCS(NAME, K, V) \
+    IRON_HT_FN uint8_t *NAME##_pin(const NAME *m) { iron_list_iter_pin(m->st); return m->st; } \
     IRON_HT_FN NAME NAME##_create(void) { NAME m; iron_mem_set(&m, 0, sizeof m); return m; } \
     IRON_HT_FN int64_t NAME##_find(const NAME *m, const K *k) { \
         if (m->cap == 0) return -1; \
@@ -2390,6 +2391,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         m->keys = nk; m->vals = nv; m->st = ns; m->cap = ncap; m->used = m->count; \
     } \
     IRON_HT_FN void NAME##_put(NAME *m, K key, V val) { \
+        IRON_LIST_PIN_CHECK(m->st); \
         int64_t at = NAME##_find(m, &key); \
         if (at >= 0) { NAME##_kdrop(&key); NAME##_vdrop(&m->vals[at]); m->vals[at] = val; return; } \
         if ((m->used + 1) * 10 > m->cap * 7) NAME##_rehash(m, m->cap ? m->cap * 2 : 8); \
@@ -2419,6 +2421,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         V out = m->vals[at]; NAME##_vcopy(&out); return out; \
     } \
     IRON_HT_FN bool NAME##_remove(NAME *m, K key) { \
+        IRON_LIST_PIN_CHECK(m->st); \
         int64_t at = NAME##_find(m, &key); NAME##_kdrop(&key); \
         if (at < 0) return false; \
         NAME##_kdrop(&m->keys[at]); NAME##_vdrop(&m->vals[at]); \
@@ -2426,6 +2429,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
     } \
     IRON_HT_FN int64_t NAME##_len(const NAME *m) { return m->count; } \
     IRON_HT_FN void NAME##_clear(NAME *m) { \
+        IRON_LIST_PIN_CHECK(m->st); \
         for (int64_t i = 0; i < m->cap; i++) { \
             if (m->st[i] != IRON_HSLOT_FULL) continue; \
             NAME##_kdrop(&m->keys[i]); NAME##_vdrop(&m->vals[i]); \
@@ -2451,7 +2455,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         } \
         return dst; \
     } \
-    IRON_HT_FN NAME NAME##_take(NAME *src) { NAME out = *src; iron_mem_set(src, 0, sizeof *src); return out; }
+    IRON_HT_FN NAME NAME##_take(NAME *src) { IRON_LIST_PIN_CHECK(src->st); NAME out = *src; iron_mem_set(src, 0, sizeof *src); return out; }
 
 #define IRON_HSET_DEFINE(NAME, T) IRON_HSET_TYPE(NAME, T) IRON_HSET_FUNCS(NAME, T)
 #define IRON_HSET_TYPE(NAME, T) \

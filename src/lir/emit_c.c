@@ -5718,7 +5718,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "switch (");
                     emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
                     iron_strbuf_appendf(sb, "._order[");
-                    emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
+                    Iron_StrBuf count = iron_strbuf_create(48);
+                    emit_expr_to_buf(&count, instr->index.array, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(&count, "._order_count");
+                    emit_column_index(sb, fn, ctx, instr, ctx->current_block_id, iron_strbuf_get(&count));
+                    iron_strbuf_free(&count);
                     iron_strbuf_appendf(sb, "].tag) {\n");
                     for (int ji = 0; ji < sp_entry->impl_count; ji++) {
                         Iron_IfaceImpl *impl2 = &sp_entry->impls[ji];

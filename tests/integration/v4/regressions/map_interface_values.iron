@@ -56,5 +56,5 @@ func main() {
     m.clear()
     println("{m.len()} {c.len()} {c.get(3).area()} {c.get(2).label()}")
     for (k, v) in c { if k == 3 { println("{k} {v.area()}") } }
-    println("{c.has(2)} {c.get_or(9, Sq(7)).area()}")
+    println("{c.has(2)} {c.get_or(9, Sq(7)).copy().area()}")
 }

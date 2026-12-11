@@ -979,6 +979,38 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
     }
 }
 
+/* A type that holds an interface value by value (an object field, a tuple
+ * part, either through an optional): never copied implicitly (#1376). */
+static bool holds_interface(const Iron_Type *t, int depth) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t || depth > 16) return false;
+    if (t->kind == IRON_TYPE_INTERFACE) return true;
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (holds_interface(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    }
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
+    if (t->object.elem && t->object.decl->name &&
+        (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
+        return false;
+    Iron_ObjectDecl *od = t->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+        if (holds_interface(ft, depth + 1)) return true;
+    }
+    return false;
+}
+
+bool iron_type_holds_interface(const Iron_Type *t) {
+    return holds_interface(t, 0);
+}
+
+bool iron_type_map_value_lends(const Iron_Type *t) {
+    return iron_type_holds_interface(t) || iron_type_held_nocopy_part(t) != NULL;
+}
+
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t) {
     const Iron_Type *path[64];
     return nocopy_part(t, path, 0, false, false);

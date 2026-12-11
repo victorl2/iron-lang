@@ -95,6 +95,6 @@ func main() {
     val shape = Mutex[Shape](Sq(3))
     {
         val g = shape.lock()
-        println("Mutex[Shape](Sq(3)): {g.get().area()}")
+        println("Mutex[Shape](Sq(3)): {g.get().copy().area()}")
     }
 }
