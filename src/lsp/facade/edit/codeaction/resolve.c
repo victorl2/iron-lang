@@ -146,8 +146,8 @@ void ilsp_facade_code_action_resolve(struct IronLsp_Server   *server,
     if (data_variant_idx < 0) goto done;
     if ((size_t)data_variant_idx >= variant_n) goto done;
     *out = variants[data_variant_idx];
-    if (out->insert_after_diag) {
-        IronLsp_Position end = ilsp_span_to_lsp_range(d->span, doc, server->position_encoding).end;
+    if (out->insert_after.end_line) {
+        IronLsp_Position end = ilsp_span_to_lsp_range(out->insert_after, doc, server->position_encoding).end;
         out->edit_start_line = out->edit_end_line = end.line;
         out->edit_start_char = out->edit_end_char = end.character;
     }

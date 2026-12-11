@@ -34,6 +34,7 @@
 #include "analyzer/resolve.h"
 #include "lexer/lexer.h"
 #include "util/strbuf.h"
+#include "parser/printer.h"
 #include "analyzer/typo_candidate.h"
 #include "analyzer/ml_prune.h"
 #include "analyzer/intrinsics.h"
@@ -15072,6 +15073,41 @@ static void check_generic_bound_visibility(TypeCtx *ctx, Iron_Node **params, int
     }
 }
 
+/* E0264 is a parser diagnostic. Refine its example once the ownership of
+ * every field is known, keeping the original diagnostic and its position. */
+static void describe_missing_init(TypeCtx *ctx, Iron_ObjectDecl *od) {
+    if (od->field_count > 6) return;
+    Iron_Diagnostic *diag = NULL;
+    for (int i = 0; i < ctx->diags->count; i++) {
+        Iron_Diagnostic *d = &ctx->diags->items[i];
+        if (d->code == IRON_ERR_V3_NO_INIT && d->span.line == od->missing_init_at.line &&
+            d->span.col == od->missing_init_at.col && d->span.filename == od->missing_init_at.filename) {
+            diag = d;
+            break;
+        }
+    }
+    if (!diag) return;
+    Iron_StrBuf params = iron_strbuf_create(64);
+    Iron_StrBuf assignments = iron_strbuf_create(64);
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        const char *suffix = iron_init_copy_suffix(f);
+        if (!suffix || !f->name || !f->type_ann) goto done;
+        const char *type = iron_print_ast(f->type_ann, NULL, ctx->arena);
+        iron_strbuf_appendf(&params, "%s%s: %s", i ? ", " : "", f->name, type);
+        iron_strbuf_appendf(&assignments, "%s`self.%s = %s%s`", i ? ", " : "",
+                            f->name, f->name, suffix);
+    }
+    Iron_StrBuf help = iron_strbuf_create(128);
+    iron_strbuf_appendf(&help, "add `init(%s)` whose body assigns each field (%s)",
+                        iron_strbuf_get(&params), iron_strbuf_get(&assignments));
+    diag->suggestion = iron_arena_strdup(ctx->arena, iron_strbuf_get(&help), help.len);
+    iron_strbuf_free(&help);
+done:
+    iron_strbuf_free(&assignments);
+    iron_strbuf_free(&params);
+}
+
 static void check_interface_visibility(TypeCtx *ctx, Iron_Program *program) {
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
@@ -16045,6 +16081,15 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                 f->resolved_type = resolve_type_annotation(&ctx, f->type_ann);
         }
         ctx.global_scope = outer;
+    }
+
+    /* Forward references and fields of aggregate types are resolved now. */
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *decl = program->decls[i];
+        if (decl && decl->kind == IRON_NODE_OBJECT_DECL) {
+            Iron_ObjectDecl *od = (Iron_ObjectDecl *)decl;
+            if (od->missing_init_at.line) describe_missing_init(&ctx, od);
+        }
     }
 
     /* E0223: types that contain themselves by value (#1251). */

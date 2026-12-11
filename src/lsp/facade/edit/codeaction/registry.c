@@ -23,7 +23,7 @@ static void add_void_return(const Iron_Diagnostic *diag, struct IronLsp_Document
         .kind = "quickfix",
         .originating_diag = diag,
         .is_preferred = true,
-        .insert_after_diag = true,
+        .insert_after = diag->span,
         .edit_new_text = " -> Void",
     };
     *count = 1;

@@ -97,7 +97,7 @@ typedef struct IronLsp_CodeAction {
     const char             *kind;               /* always "quickfix" for P1 codes */
     const Iron_Diagnostic  *originating_diag;   /* for CodeAction.diagnostics */
     bool                    is_preferred;
-    bool                    insert_after_diag;  /* resolve the insertion using the negotiated encoding */
+    Iron_Span               insert_after;  /* inclusive byte endpoint for an encoding-aware insertion */
 
     /* Legacy single-file single-edit shape (Phase 4 D-06). All four
      * endpoints are LSP-encoding-aware (0-indexed line, 0-indexed

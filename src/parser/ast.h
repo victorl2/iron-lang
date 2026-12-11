@@ -349,6 +349,7 @@ typedef struct Iron_ObjectDecl {
      * implements_names still holds them. The visibility check of an
      * interface named in an `impl` list reads where it was written (#842). */
     int           patch_implements_count;
+    Iron_Span     missing_init_at; /* strict E0264 whose example needs resolved field types */
     /* IRON_HINT_BORROW / IRON_HINT_NOBORROW above the object: the default
      * for the methods and blocks declared in its body. */
     uint8_t       hints;
