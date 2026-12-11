@@ -81,21 +81,17 @@ static char *slurp_file(const char *path, size_t *out_len) {
 }
 
 /* Stored keys already have the index's spelling and can be borrowed. */
-static const char *lookup_key(const char *path_or_uri, char **owned) {
+static const char *lookup_key(IronLsp_WorkspaceIndex *wi, const char *path_or_uri, char **owned) {
     *owned = NULL;
+    if (shgeti(wi->entries, path_or_uri) >= 0) return path_or_uri;
     if (strncmp(path_or_uri, "file://", 7) == 0) {
         char *path = ilsp_workspace_path_from_uri(path_or_uri);
         *owned = ilsp_workspace_canonical_path(path);
         free(path);
         return *owned;
     }
-#ifdef _WIN32
-    if (strchr(path_or_uri, '\\')) {
-        *owned = ilsp_workspace_canonical_path(path_or_uri);
-        return *owned;
-    }
-#endif
-    return path_or_uri;
+    *owned = ilsp_workspace_canonical_path(path_or_uri);
+    return *owned;
 }
 
 static int str_ends_with(const char *s, const char *suf) {
@@ -405,9 +401,12 @@ IronLsp_IndexEntry *ilsp_workspace_index_lookup(IronLsp_WorkspaceIndex *wi,
                                                  const char *path_or_uri) {
     if (!wi || !path_or_uri || !wi->entries) return NULL;
     char *owned;
-    const char *key = lookup_key(path_or_uri, &owned);
-    if (!key) return NULL;
     IRON_MUTEX_LOCK(wi->lock);
+    const char *key = lookup_key(wi, path_or_uri, &owned);
+    if (!key) {
+        IRON_MUTEX_UNLOCK(wi->lock);
+        return NULL;
+    }
     ptrdiff_t idx = shgeti(wi->entries, key);
     IronLsp_IndexEntry *e = (idx >= 0) ? wi->entries[idx].value : NULL;
     if (e) {
@@ -422,9 +421,12 @@ void ilsp_workspace_index_invalidate_path(IronLsp_WorkspaceIndex *wi,
                                            const char *canonical_path) {
     if (!wi || !canonical_path) return;
     char *owned;
-    const char *key = lookup_key(canonical_path, &owned);
-    if (!key) return;
     IRON_MUTEX_LOCK(wi->lock);
+    const char *key = lookup_key(wi, canonical_path, &owned);
+    if (!key) {
+        IRON_MUTEX_UNLOCK(wi->lock);
+        return;
+    }
     invalidate_path_locked(wi, key);
     IRON_MUTEX_UNLOCK(wi->lock);
     free(owned);
