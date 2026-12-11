@@ -1,0 +1,39 @@
+// #1333: a nocopy Hashable object as a Set element or a Map key. Its
+// hash() and equals() take self through a const pointer; the table's key
+// functions declared and called them with the key by value.
+var dropped: Int = 0
+
+nocopy object K impl Hashable {
+    val v: Int
+    val name: String
+    pure func hash() -> Int {
+        return self.v
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is K {
+            return self.v == other.v
+        }
+        return false
+    }
+    drop {
+        dropped += 1
+    }
+}
+
+func main() {
+    var s = Set[K]()
+    println("{s.add(K(1, "a"))}")
+    println("{s.add(K(2, "b"))}")
+    println("{s.add(K(1, "c"))}")
+    println("{s.has(K(2, "d"))}")
+    println("{s.remove(K(1, "e"))}")
+    println("{s.len()}")
+    var m = Map[K, String]()
+    m.put(K(3, "x"), "three")
+    m.put(K(4, "y"), "four")
+    m.put(K(3, "z"), "THREE")
+    println("{m.get(K(3, "q"))} {m.len()} {m.has(K(5, "r"))}")
+    s.clear()
+    m.clear()
+    println("dropped {dropped}")
+}

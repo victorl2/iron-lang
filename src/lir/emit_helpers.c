@@ -2772,6 +2772,13 @@ static bool hash_key_is_hashable_iface(const Iron_Type *k) {
            k->interface.decl->name && strcmp(k->interface.decl->name, "Hashable") == 0;
 }
 
+/* A key's hash() and equals() take self through a const pointer when it
+ * holds a nocopy part (a nocopy object, or one with a Box field): such a
+ * receiver is lent, not copied (#1333). */
+static bool hash_self_lent(const Iron_Type *k) {
+    return iron_type_lent_part(k) != NULL;
+}
+
 /* The hash expression for a key of type k held at `*k`. NULL when the type
  * cannot be a key (the type checker enforces Hashable, so this is only
  * reached for the kinds it admits). */
@@ -2791,9 +2798,12 @@ static const char *hash_key_expr(EmitCtx *ctx, const Iron_Type *k, Iron_StrBuf *
             if (!k->object.decl || !k->object.decl->name) return NULL;
             const char *tc = emit_type_to_c(k, ctx);
             const char *lower = hash_method_prefix(ctx, k->object.decl->name);
+            bool lent = hash_self_lent(k);
             Iron_StrBuf sb = iron_strbuf_create(96);
-            iron_strbuf_appendf(protos, "int64_t %s_hash(%s self);\n", lower, tc);
-            iron_strbuf_appendf(&sb, "iron_hash_u64((uint64_t)%s_hash(*k))", lower);
+            iron_strbuf_appendf(protos, "int64_t %s_hash(%s%s self);\n", lower, tc,
+                                lent ? " const *" : "");
+            iron_strbuf_appendf(&sb, "iron_hash_u64((uint64_t)%s_hash(%sk))", lower,
+                                lent ? "" : "*");
             const char *r = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
             iron_strbuf_free(&sb);
             return r;
@@ -2838,17 +2848,20 @@ static const char *hash_key_eq_expr(EmitCtx *ctx, const Iron_Type *k, Iron_StrBu
     char ikey[512];
     snprintf(ikey, sizeof(ikey), "Iron_Hashable:%s", name);
     bool indirect = ctx->indirect_variants && shgeti(ctx->indirect_variants, ikey) >= 0;
+    bool lent = hash_self_lent(k);
+    const char *self_arg = lent ? "a" : "*a";
     iron_strbuf_appendf(protos,
-        "bool %s_equals(%s self, Iron_Hashable other);\n"
+        "bool %s_equals(%s%s self, Iron_Hashable other);\n"
         "static inline Iron_Hashable Iron_Hashable_from_%s(%s val);\n",
-        lower, tc, name, tc);
+        lower, tc, lent ? " const *" : "", name, tc);
     Iron_StrBuf sb = iron_strbuf_create(160);
     if (indirect)
         iron_strbuf_appendf(&sb,
-            "({ Iron_Hashable _hb = Iron_Hashable_from_%s(*b); bool _r = %s_equals(*a, _hb); "
-            "iron_mem_free(_hb.data.%s); _r; })", name, lower, name);
+            "({ Iron_Hashable _hb = Iron_Hashable_from_%s(*b); bool _r = %s_equals(%s, _hb); "
+            "iron_mem_free(_hb.data.%s); _r; })", name, lower, self_arg, name);
     else
-        iron_strbuf_appendf(&sb, "%s_equals(*a, Iron_Hashable_from_%s(*b))", lower, name);
+        iron_strbuf_appendf(&sb, "%s_equals(%s, Iron_Hashable_from_%s(*b))", lower, self_arg,
+                            name);
     const char *r = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
     iron_strbuf_free(&sb);
     return r;
