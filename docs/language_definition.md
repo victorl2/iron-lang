@@ -2851,7 +2851,9 @@ with `handle.weak()` on a `shared` value or written as the constant
 which yields a nullable strong handle, written `shared T?`, that is `null` when
 the object has already been destroyed. A value of an optional type is not
 shared directly: `shared x` with `x: T?` is `E0302`. Test it first and share
-what it holds, `if x != null { shared x }`. A weak handle cannot be
+what it holds, `if x != null { shared x }`, which gives a `shared T`; a
+`shared T?` binding takes that handle or stays `null`. An optional that is
+not a binding (a call's result) is bound first. A weak handle cannot be
 dereferenced directly (`E0299`). Weak handles break reference cycles, for
 example a child that points back to its parent.
 

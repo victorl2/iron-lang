@@ -1,0 +1,15 @@
+// A `shared` of an optional call result: there is no binding to test, so the
+// help says to bind it first.
+object S {
+    val v: Int
+}
+func find(n: Int) -> S? {
+    if n > 0 {
+        return S(n)
+    }
+    return null
+}
+func main() {
+    val h = shared find(1)
+    println("x")
+}

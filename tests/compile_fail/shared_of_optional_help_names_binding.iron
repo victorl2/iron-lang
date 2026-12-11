@@ -1,0 +1,10 @@
+// A `shared x` of an optional binding: the help writes the test with the
+// binding's own name.
+object S {
+    val v: Int
+}
+func main() {
+    val found: S? = S(1)
+    val h = shared found
+    println("x")
+}
