@@ -1,0 +1,8 @@
+-- A write guard is taken while a read guard of the same lock is held by
+-- the same code (#1343). Two read guards are allowed.
+func main() {
+    val l = RWLock(1)
+    val r = l.read()
+    val again = l.read()
+    l.write().set(r.get() + again.get())
+}

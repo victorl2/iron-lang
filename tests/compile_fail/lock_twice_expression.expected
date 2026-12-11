@@ -1,0 +1,1 @@
+error[E0387]: this takes the lock `pairs` while a guard of it is still held: a lock is not reentrant, so the program would wait here forever

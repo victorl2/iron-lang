@@ -52,8 +52,8 @@ patch object Mutex {
     -- Acquires the lock and returns a scoped guard whose drop releases it.
     -- The guard carries what the lock holds, so a pointer read through it is
     -- followed. It is not declared a borrow of the lock itself (`&self>result`):
-    -- a guard cannot be returned, stored or moved, so it never outlives its
-    -- lock, and that form would make every value read through the guard look
+    -- a guard cannot be returned, stored or moved (E0386), so it never
+    -- outlives its lock, and that form would make every value read through the guard look
     -- like a pointer into the lock.
     //iron:caps none
     //iron:summary self>result, result>self

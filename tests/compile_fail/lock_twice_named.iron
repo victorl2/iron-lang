@@ -1,0 +1,9 @@
+-- The lock is taken again while a named guard of it is in scope (#1343).
+func main() {
+    val m = Mutex(0)
+    val g = m.lock()
+    for i in range(3) {
+        m.lock().set(i)
+    }
+    println("{g.get()}")
+}

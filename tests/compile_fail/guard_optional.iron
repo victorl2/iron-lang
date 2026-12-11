@@ -1,0 +1,6 @@
+-- A guard is not kept in an optional (#1342).
+func main() {
+    val l = RWLock(1)
+    var g: RWReadGuard[Int]? = null
+    println("made")
+}

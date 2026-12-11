@@ -1,0 +1,6 @@
+-- A guard is not an element of a list (#1342).
+func main() {
+    val m = Mutex(1)
+    val held = [m.lock()]
+    println("{held.len()}")
+}

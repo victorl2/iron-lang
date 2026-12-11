@@ -5809,10 +5809,53 @@ destroyed in reverse creation order. For example, the guard in
 `println("{m.lock().get()}")` lasts through the call to `println`. In an
 `if` or `while` condition or a `match` subject, cleanup runs before control
 enters the selected body, on every evaluation. A `return` computes its
-value before releasing temporaries. Storing or returning the guard itself
-transfers ownership to the destination.
+value before releasing temporaries.
 
-A lock is not reentrant. A thread that takes a `Mutex`, or an `RWLock` it
+**A guard is held only by a local, a parameter or a temporary** (`E0386`).
+Its lock is released where that binding or temporary ends, and nothing
+else releases it. So a guard is not kept in a field, a list or map
+element, a tuple, an optional, an enum payload, a channel, another lock or
+a global, and a function does not return one: each of these is an error
+where the type is written or the value is made. A function that needs a
+guard takes it as a parameter, which borrows it (6.7), or is given the
+lock and takes the guard itself.
+
+**A lock is not reentrant** (`E0387`). Taking a lock while the same code
+still holds a guard of it would wait forever, so it is an error where the
+compiler sees both: the lock is taken while a guard of it held by a local
+`val` is in scope, or twice among the unnamed guards of one full
+expression (`m.lock().set(m.lock().get() + 1)`, two interpolations of one
+`println`). The lock must be named the same way at both places: by a
+`val`, a parameter or a chain of `val` fields of one. Two read guards of
+one `RWLock` are allowed; a write guard with any other guard of the lock
+is not. A closure, a task and a `defer` written while the guard is held
+run at another time and are not counted. What the compiler does not see
+(a function called while the guard is held that takes the same lock, a
+lock reached under two names) stops the program when it runs, as
+described below.
+
+<!-- doctest-expect-error: E0387 -->
+```iron
+func main() {
+    val counter = Mutex(0)
+    counter.lock().set(counter.lock().get() + 1)
+}
+```
+
+```iron
+func main() {
+    val counter = Mutex(0)
+    val g = counter.lock()
+    g.set(g.get() + 1)
+    println("{g.get()}")
+}
+```
+
+```output
+1
+```
+
+At run time, a thread that takes a `Mutex`, or an `RWLock` it
 holds for writing, again while it still holds it (through a function it
 calls, or under another name) would wait for itself; the program panics
 instead, with `Mutex lock already held by this thread` (or
@@ -7627,6 +7670,8 @@ codes cited in this manual:
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
 | E0384 | a function can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
 | E0385 | a malformed `//iron:caps`, two on one declaration, one above a declaration it does not apply to, above an interface method or an `extern func`, `//iron:caps blocks` outside a library stub; a `caps` in `iron.toml` that is not a list of capabilities |
+| E0386 | a lock guard kept anywhere but a local, a parameter or a temporary: in a field, an element, a tuple, an optional, a payload, a channel, a lock or a global, or returned (7.3) |
+| E0387 | a lock taken while a guard of it is still held by the same code: a named guard in scope, or another unnamed guard of the same full expression (7.3) |
 | E0392 | under `iron check`, fewer verified or fully verified functions than the ratchet in `iron.toml` asks (6.9.18) |
 | E0393 | a `//iron:noborrow` without the reason, or the issue, the package asks for (6.9.18) |
 | E0394 | under the ratchet, a `//iron:noborrow` on code the checker finds nothing in (6.9.18) |

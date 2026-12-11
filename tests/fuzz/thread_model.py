@@ -147,7 +147,7 @@ object Job impl Work {
 #                             the name it is made from
 #   ('acc', form, name, rw)   form: direct | method | field | fmethod |
 #                             hmethod | take | elem | tuple | weak | guard |
-#                             gheld | touch | locked | slip | detach | var |
+#                             gheld | relock | touch | locked | slip | detach | var |
 #                             rguard | wguard | recvh ; rw: 'r' or 'w'
 #   ('spawn', handle, body)   handle: a name, or None for a task nobody can
 #                             await
@@ -194,6 +194,10 @@ def _acc_lines(form, name, rw, uid):
         g, q = f'guard{uid}', f'held{uid}'
         return ['{', f'    val {g} = {name}.lock()', f'    val {q}: shared Cell = {g}.get()',
                 f'    {q}.v = 7' if w else f'    eat({q}.v)', '}']
+    if form == 'relock':
+        # two unnamed guards of one lock in one full expression: the second
+        # waits for the first, which lives to the end of the expression
+        return [f'eat({name}.lock().get().v + {name}.lock().get().v)']
     if form == 'gheld':
         # through an object the lock holds by value: all it reaches is
         # reached under the guard
@@ -545,7 +549,9 @@ class Run:
             if w:
                 self._event(task, s, ('var', x.id), False, 'read')
             self._event(task, s, ('var', x.id), w, 'write' if w else 'read')
-        elif form in ('guard', 'gheld', 'locked', 'rguard', 'wguard'):
+        elif form in ('guard', 'gheld', 'locked', 'rguard', 'wguard', 'relock'):
+            # (`relock` never gets this far in a real run: it waits on
+            # itself. It is counted as one access so that the run goes on.)
             # a lock held to write excludes every other holder; held to
             # read, only the writers
             held = task.locks
@@ -872,6 +878,9 @@ def verdict(prog, lines=None):
             raise _Stop(f'a handle outlives its guard: slip at line {line}')
         if form == 'rguard' and w:
             raise _Stop(f'a write through a read guard: rguard at line {line}')
+        if form == 'relock':
+            # E0387, with or without the borrow checker
+            raise _Stop(f'a lock taken while a guard of it is held: relock at line {line}')
         if form in ('locked', 'slip'):
             # A callee given a lock uses what the lock holds under its
             # guards. That orders it with the other users of the lock and

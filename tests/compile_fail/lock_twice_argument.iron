@@ -1,0 +1,7 @@
+-- The guard that `set` is called on is held while its argument takes the
+-- lock again (#1343).
+func main() {
+    val m = Mutex(0)
+    m.lock().set(m.lock().get() + 1)
+    println("{m.lock().get()}")
+}

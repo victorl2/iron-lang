@@ -17,6 +17,7 @@
 #include "analyzer/unused_var.h"
 #include "analyzer/escape.h"
 #include "analyzer/concurrency.h"
+#include "analyzer/guard_rules.h"
 #include "analyzer/web_await_check.h"
 #include "analyzer/web_top_level_loader_check.h"
 #include "analyzer/scope.h"
@@ -327,6 +328,9 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
 
     /* Step 5: Concurrency checks */
     iron_concurrency_check(program, result.global_scope, arena, diags, cancel_flag);
+
+    /* Lock guards: where one may be held, and a lock taken twice. */
+    iron_guard_rules_check(program, arena, diags);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 

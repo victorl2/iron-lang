@@ -1,0 +1,87 @@
+-- Guards that end before the lock is taken again: nothing here waits on
+-- itself, and nothing is E0387 (#1343). A guard passed to a function is
+-- lent, not kept (#1342).
+object Counter {
+    val m: Mutex[Int]
+    var spare: Mutex[Int]
+    init() {
+        self.m = Mutex(0)
+        self.spare = Mutex(100)
+    }
+}
+
+func value(g: MutexGuard[Int]) -> Int {
+    return g.get()
+}
+
+func blocks(m: Mutex[Int]) {
+    {
+        val g = m.lock()
+        g.set(1)
+    }
+    val h = m.lock()
+    h.set(h.get() + 1)
+}
+
+func statements(m: Mutex[Int]) -> Int {
+    m.lock().set(3)
+    val a: Int = m.lock().get()
+    val b: Int = m.lock().get()
+    return a + b
+}
+
+func conditions(m: Mutex[Int]) {
+    if m.lock().get() == 1 {
+        m.lock().set(2)
+    } elif m.lock().get() == 6 {
+        m.lock().set(7)
+    } else {
+        m.lock().set(4)
+    }
+    while m.lock().get() < 10 {
+        val now: Int = m.lock().get()
+        m.lock().set(now + 1)
+    }
+}
+
+func two_locks(c: Counter) -> Int {
+    val g = c.m.lock()
+    return g.get() + c.spare.lock().get()
+}
+
+func readers(l: RWLock[Int]) -> Int {
+    val r = l.read()
+    return r.get() + l.read().get()
+}
+
+func tasks(m: Mutex[Int]) -> Int {
+    val t = spawn("worker") {
+        val g = m.lock()
+        g.set(g.get() + 1)
+        return 0
+    }
+    await t
+    val later = func() -> Int {
+        return m.lock().get()
+    }
+    return later() + value(m.lock())
+}
+
+func turns(m: Mutex[Int]) -> Int {
+    for i in range(3) {
+        val g = m.lock()
+        g.set(g.get() + i)
+    }
+    val g = m.lock()
+    return g.get()
+}
+
+func main() {
+    val m = Mutex(0)
+    blocks(m)
+    println("{statements(m)}")
+    conditions(m)
+    val c = Counter()
+    println("{two_locks(c)} {readers(RWLock(4))}")
+    println("{tasks(m)} {turns(m)}")
+}

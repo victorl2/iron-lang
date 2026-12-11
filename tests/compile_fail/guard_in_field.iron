@@ -1,0 +1,15 @@
+-- A guard kept in a field has no scope to end in: its lock was never
+-- released, and the next lock() waited forever (#1342).
+object Holder {
+    val g: MutexGuard[Int]
+}
+
+func main() {
+    val b = Mutex(1)
+    {
+        val h = Holder(b.lock())
+        h.g.set(5)
+    }
+    val guard = b.lock()
+    println("{guard.get()}")
+}
