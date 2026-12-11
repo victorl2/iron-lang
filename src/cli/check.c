@@ -11,6 +11,7 @@
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_fix.h"
 #include "analyzer/borrow_why.h"
+#include "analyzer/stdlib_reach.h"
 #include "analyzer/borrow_summary.h"
 #include "parser/ast.h"
 #include "cli/borrow_witness.h"
@@ -624,6 +625,18 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     /* 3. Analyze — single call, no bypass paths (HARD-01).
      * Phase 9 D-11: analysis_mode encodes strict_v3 via the
      * IronAnalysisMode enum (CLI for strict, CLI_LENIENT for lenient). */
+    /* Only the standard library the program reaches is analyzed
+     * (stdlib_reach.h), unless what is asked reports on the library
+     * itself: its borrow stamps or capabilities, the derivation of a
+     * summary, a run of the program. */
+    bool why = opts && (opts->why_file || opts->why_summary);
+    /* IRON_STDLIB_ELIDE_REPORT=1 (internal): elide under --report-borrow
+     * too, so the equivalence test can compare the stamps and summaries
+     * of the functions the program reaches. */
+    const char *elide_report = getenv("IRON_STDLIB_ELIDE_REPORT");
+    bool report_anyway = elide_report && strcmp(elide_report, "1") == 0;
+    iron_stdlib_elide_request((report_anyway || (!report_borrow && !report_caps)) &&
+                              !witness && !why);
     Iron_AnalyzeResult result = iron_analyze_buffer_for_target(
         source, strlen(source), source_path,
         analysis_mode,
@@ -661,6 +674,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
         free(source);
         free(original);
         free(base_dir);
+        iron_stdlib_elide_request(false);
         return found ? 0 : 1;
     }
     if ((json || witness) && original) {
@@ -697,6 +711,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     }
 
     int exit_code = (diags.error_count > 0 || result.has_errors) ? 1 : 0;
+    iron_stdlib_elide_request(false);
 
     iron_diaglist_free(&diags);
     iron_arena_free(&arena);

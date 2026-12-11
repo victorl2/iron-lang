@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <errno.h>
 #include <sys/stat.h>
 #ifdef __APPLE__
@@ -237,6 +238,30 @@ static void prelude_scan(Prelude *pre, const char *text, size_t len) {
     free(part);
 }
 
+/* The imports of a standard library file: its `import x` lines. The
+ * library is not lexed for them (that cost as much as checking what a
+ * program reaches of it, #1288); its imports are plain lines at the top. */
+static void prelude_scan_stdlib(Prelude *pre, const char *text, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        size_t e = i;
+        while (e < len && text[e] != '\n') e++;
+        if (e - i > 7 && memcmp(text + i, "import ", 7) == 0) {
+            size_t b = i + 7, k = b;
+            while (k < e && (isalnum((unsigned char)text[k]) || text[k] == '_')) k++;
+            if (k > b) {
+                char *name = (char *)iron_arena_alloc(pre->arena, k - b + 1, 1);
+                if (name) {
+                    memcpy(name, text + b, k - b);
+                    name[k - b] = '\0';
+                    arrput(pre->names, name);
+                }
+            }
+        }
+        i = e + 1;
+    }
+}
+
 static bool prelude_imports(const Prelude *pre, const char *name) {
     for (ptrdiff_t i = 0; i < arrlen(pre->names); i++)
         if (strcmp(pre->names[i], name) == 0) return true;
@@ -272,7 +297,7 @@ static int prelude_add_text(Prelude *pre, const char *path, const char *src, siz
         part[len] = '\0';
         arrput(pre->parts, part);
         arrput(pre->lens, len);
-        prelude_scan(pre, part, len);
+        prelude_scan_stdlib(pre, part, len);
         added = (mlen > 0 ? 1 : 0) + check_count_newlines(src, sz) + 1;
     }
     return added;

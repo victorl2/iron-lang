@@ -1,4 +1,5 @@
 #include "analyzer/borrow.h"
+#include "analyzer/stdlib_reach.h"
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_elide.h"
@@ -49,6 +50,9 @@ static bool is_stub_file(const char *filename) {
  * library, a declaration read from a library's `.iron-stub`. The test for a
  * runtime stub is the one lowering uses (hir_lower.c). */
 bool iron_borrow_decl_is_foreign(const Iron_Node *d) {
+    /* A body set aside (stdlib_reach.h) is still an Iron body: calls
+     * resolve to it as they would to the whole function. */
+    if (iron_decl_body_elided(d)) return false;
     if (d->kind == IRON_NODE_FUNC_DECL) {
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
         if (fd->is_extern || !fd->body) return true;
@@ -282,7 +286,10 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
         fn->line = d->span.line;
         fn->group = unit_group(d->span.filename);
         fn->enforcement = iron_borrow_enforcement(objects, d);
-        fn->stamp = iron_borrow_decl_is_foreign(d)       ? IRON_BORROW_STAMP_FOREIGN
+        /* A body set aside is checked by nothing here, nor kept in the
+         * cache: no kept function reaches it (stdlib_reach.h). */
+        fn->stamp = iron_borrow_decl_is_foreign(d) || iron_decl_body_elided(d)
+                                                   ? IRON_BORROW_STAMP_FOREIGN
                   : fn->enforcement.vouched  ? IRON_BORROW_STAMP_VOUCHED
                                              : IRON_BORROW_STAMP_VERIFIED;
         if (fn->stamp == IRON_BORROW_STAMP_FOREIGN)
@@ -353,11 +360,13 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
 #define BORROW_MS(a, b) ((double)((b) - (a)) * 1000.0 / (double)CLOCKS_PER_SEC)
         clock_t done = clock();
         fprintf(stderr, "borrow-check: %.3f ms (summaries %.3f ms), %d analyzed, %d loaded; "
-                "table read %.3f, keys %.3f, rules %.3f, table write %.3f, reach %.3f ms\n",
+                "table read %.3f, keys %.3f, rules %.3f, table write %.3f, reach %.3f ms; "
+                "%d stdlib bodies elided, %d fall-backs\n",
                 BORROW_MS(started, done), BORROW_MS(infer_started, infer_done),
                 result->analyzed, result->loaded, BORROW_MS(open_started, keys_started),
                 BORROW_MS(keys_started, rules_started), BORROW_MS(rules_started, close_started),
-                BORROW_MS(close_started, close_done), BORROW_MS(reach_started, done));
+                BORROW_MS(close_started, close_done), BORROW_MS(reach_started, done),
+                iron_stdlib_elided_count(), iron_stdlib_elide_fallbacks());
 #undef BORROW_MS
     }
     return result;

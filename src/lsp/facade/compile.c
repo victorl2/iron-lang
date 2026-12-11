@@ -25,6 +25,7 @@
 #include "lsp/transport/json.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/stdlib_prepend.h"
+#include "analyzer/stdlib_reach.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 #include "vendor/yyjson/yyjson.h"
@@ -377,9 +378,10 @@ static char *facade_source(struct IronLsp_Document *doc, const char *doc_file, i
                   package_prepend(&source, doc_file);
     /* With a package packed above the document, the prelude says
      * so, and the markers between its files are honored. */
-    /* The whole ml operator file: completion, hover and go to
-     * definition list operators the document does not name yet. */
-    *prepended = iron_stdlib_prepend_mode(&source, doc_file, g_lib_dir, packed, true);
+    /* The ml operators the document names, as `ironc check` analyzes
+     * them (ml_prune.h); completion offers the others from the list of
+     * those removed (#1284). */
+    *prepended = iron_stdlib_prepend_mode(&source, doc_file, g_lib_dir, packed, false);
     return source;
 }
 
@@ -430,7 +432,12 @@ static Iron_Program *facade_analyze(struct IronLsp_Document      *doc,
     const char *doc_file = doc->uri ? doc->uri : "<buffer>";
     int prepended = 0;
     char *source = facade_source(doc, doc_file, &prepended);
+    /* Only the standard library the document reaches is analyzed
+     * (stdlib_reach.h): an edit pays for the user's code, not for every
+     * body of every module it imports. */
+    iron_stdlib_elide_request(true);
     Iron_Program *program = facade_analyze_source(doc, source, prepended, req, arena, diags);
+    iron_stdlib_elide_request(false);
     /* The arena keeps no pointers into the source text (tokens and the AST
      * copy what they keep), so the prelude buffer can go now. */
     free(source);
@@ -498,6 +505,9 @@ bool ilsp_facade_analysis_acquire(struct IronLsp_Document *doc, IronLsp_Analysis
         g_kept.diags = iron_diaglist_create();
         IronLsp_CompileRequest req = { .version = doc->version, .cancel_flag = NULL,
                                        .borrow_out = &g_kept.borrow };
+        /* The borrow-check commands explain any function, the standard
+         * library's included: the whole library is analyzed. */
+        iron_stdlib_elide_request(false);
         g_kept.program = facade_analyze_source(doc, source, prepended, &req, &g_kept.arena,
                                                &g_kept.diags);
         g_kept.uri = uri;

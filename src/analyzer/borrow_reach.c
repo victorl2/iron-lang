@@ -38,6 +38,7 @@
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/stdlib_reach.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
@@ -985,6 +986,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     }
 
     /* A call through a function value: whatever such a value may be. */
+    bool elided = iron_stdlib_elided_any();
     int **callers = NULL;
     arrsetlen(callers, (size_t)count);
     memset(callers, 0, sizeof(int *) * (size_t)count);
@@ -996,6 +998,12 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
             if (s->value_arity >= 0)
                 for (int k = 0; k < (int)arrlen(x.sources); k++)
                     if (x.sources[k].arity == s->value_arity) arrput(s->targets, x.sources[k].unit);
+            /* A kept function that can reach one whose body was set aside
+             * makes this analysis void (stdlib_reach.h). */
+            if (elided && u < real && !iron_decl_body_elided(funcs[u].decl))
+                for (int k = 0; k < (int)arrlen(s->targets); k++)
+                    if (s->targets[k] < real && iron_decl_body_elided(funcs[s->targets[k]].decl))
+                        iron_stdlib_elide_reached(funcs[u].decl, funcs[s->targets[k]].decl);
             for (int k = 0; k < (int)arrlen(s->targets); k++) {
                 int t = s->targets[k];
                 /* Units are taken in order: `u` is the last one if it is there. */

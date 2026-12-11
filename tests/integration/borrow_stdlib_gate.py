@@ -44,7 +44,9 @@ UNNAMED_GLOBALS = re.compile(r"globals\((r|w|rw)\)")
 def report(ironc, path):
     # Every function of the library, the generated ml operators a fixture
     # does not name included (`ironc check` leaves those out, #1250).
-    env = dict(os.environ, IRON_ML_NO_PRUNE="1")
+    # and every body of the library, those no fixture reaches included
+    # (--report-borrow analyzes them anyway; #1288).
+    env = dict(os.environ, IRON_ML_NO_PRUNE="1", IRON_STDLIB_WHOLE="1")
     proc = subprocess.run([ironc, "check", path] + CHECK_FLAGS,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
     if proc.returncode != 0:

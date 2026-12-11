@@ -36,6 +36,7 @@
 #include "lsp/store/workspace_index.h"
 #include "lsp/store/stdlib_cache.h"
 #include "analyzer/analyzer.h"
+#include "analyzer/ml_prune.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "diagnostics/diagnostics.h"
@@ -941,6 +942,22 @@ static void push_declared_methods(IronLsp_CompletionCandidate **out, Iron_Arena 
         maybe_push(out, arena, md->method_name, LSP_CK_METHOD, ILSP_COMPLETION_BUCKET_LOCAL,
                    method_detail(md, arena), "", md->method_name, false, false, prefix);
     }
+    if (list || !type_name) return;
+    /* The generated ml operators the analysis left out because the
+     * document does not name them yet (ml_prune.h): offered all the same,
+     * with the line that declares them. */
+    int npruned = 0;
+    const Iron_PrunedDecl *pruned = iron_ml_pruned(&npruned);
+    for (int i = 0; i < npruned; i++) {
+        const Iron_PrunedDecl *pd = &pruned[i];
+        if (!pd->owner || !pd->name || strcmp(pd->owner, type_name) != 0) continue;
+        if (!ilsp_fuzzy_has_match(prefix, pd->name)) continue;
+        char sig[512];
+        if (!iron_ml_pruned_signature(pd, sig, sizeof(sig))) sig[0] = '\0';
+        if (mode == MEMBERS_OF_VALUE && strncmp(sig, "static ", 7) == 0) continue;
+        maybe_push(out, arena, pd->name, LSP_CK_METHOD, ILSP_COMPLETION_BUCKET_LOCAL, sig, "",
+                   pd->name, false, false, prefix);
+    }
 }
 
 static void push_fields(IronLsp_CompletionCandidate **out, Iron_Arena *arena,
@@ -1255,6 +1272,14 @@ void ilsp_complete_buckets_build(struct IronLsp_Server             *server,
                             "type", canonical_path, nm,
                             false, false, query_prefix);
             }
+            /* The ml options objects the analysis left out (ml_prune.h). */
+            int npruned = 0;
+            const Iron_PrunedDecl *pruned = iron_ml_pruned(&npruned);
+            for (int i = 0; ctx != ILSP_CCTX_GENERIC_CONSTRAINT && i < npruned; i++)
+                if (!pruned[i].owner && pruned[i].name)
+                    maybe_push(&cands, arena, pruned[i].name, LSP_CK_CLASS,
+                               ILSP_COMPLETION_BUCKET_TOP_LEVEL, "type", canonical_path,
+                               pruned[i].name, false, false, query_prefix);
         }
         if (ctx == ILSP_CCTX_GENERIC_CONSTRAINT) {
             maybe_push(&cands, arena, "ThreadSafe", LSP_CK_INTERFACE, ILSP_COMPLETION_BUCKET_TOP_LEVEL,

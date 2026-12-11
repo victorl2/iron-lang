@@ -1,6 +1,7 @@
 /* User generics by monomorphisation. See generics.h. */
 
 #include "analyzer/generics.h"
+#include "analyzer/stdlib_reach.h"
 #include "analyzer/method_index.h"
 #include "analyzer/resolve.h"
 #include "analyzer/capture.h"
@@ -541,6 +542,9 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
         Iron_Node *t = template_of(program, gi, d);
         if (t) copy_spans(d, t);
         else set_spans(d, gi->decl->span);
+        /* An instance of a template whose body was set aside has an empty
+         * body too: it is elided as well (stdlib_reach.h). */
+        if (iron_decl_body_elided(t ? t : gi->decl)) iron_decl_set_body_elided(d);
         arrput(program->decls, d);
         program->decl_count++;
     }

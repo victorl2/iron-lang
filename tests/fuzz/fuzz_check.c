@@ -9,10 +9,12 @@
  *   1. analyzes the source as `ironc check` does: stdlib prelude
  *      (iron_stdlib_prepend, the ml operators pruned to those the
  *      program names), strict CLI mode, error-recovery suppression on;
- *   2. analyzes it as the language server does: the same prelude (the
- *      server keeps every ml operator; this pass prunes them as step 1
- *      does, for time), LSP mode (every recovery diagnostic, the partial
- *      tree kept and analyzed);
+ *      It is analyzed twice, with the standard library bodies the program
+ *      cannot reach left out (stdlib_reach.h) and whole: the diagnostics
+ *      must be the same, or it aborts;
+ *   2. analyzes it as the language server does: the same prelude, LSP
+ *      mode (every recovery diagnostic, the partial tree kept and
+ *      analyzed), unreached library bodies left out;
  *   3. formats it (iron_format_source); when the formatter accepts the
  *      file, formatting the result must give it back unchanged, and the
  *      formatter must accept only files the parser accepts. A violation
@@ -33,6 +35,7 @@
 
 #include "analyzer/analyzer.h"
 #include "analyzer/stdlib_prepend.h"
+#include "analyzer/stdlib_reach.h"
 #include "diagnostics/diagnostics.h"
 #include "fmt/format.h"
 #include "fmt/options.h"
@@ -59,8 +62,36 @@ static bool has_syntax_error(const Iron_DiagList *d) {
     return false;
 }
 
+static bool same_str(const char *a, const char *b) {
+    return a == b || (a && b && strcmp(a, b) == 0);
+}
+
+/* The analysis with the unreached standard library bodies left out
+ * (stdlib_reach.h) reports exactly what the whole one does. */
+static void same_diags(const Iron_DiagList *whole, const Iron_DiagList *elided) {
+    bool same = whole->count == elided->count;
+    for (int i = 0; same && i < whole->count; i++) {
+        const Iron_Diagnostic *a = &whole->items[i], *b = &elided->items[i];
+        same = a->level == b->level && a->code == b->code && a->span.line == b->span.line &&
+               a->span.col == b->span.col && a->span.end_line == b->span.end_line &&
+               a->span.end_col == b->span.end_col && same_str(a->span.filename, b->span.filename) &&
+               same_str(a->message, b->message) && same_str(a->suggestion, b->suggestion);
+    }
+    if (same) return;
+    fprintf(stderr, "fuzz_check: the analysis differs with the unreached standard library left "
+                    "out (%d diagnostics whole, %d elided)\n", whole->count, elided->count);
+    for (int i = 0; i < whole->count || i < elided->count; i++)
+        fprintf(stderr, "  %d: whole %s | elided %s\n", i,
+                i < whole->count ? whole->items[i].message : "-",
+                i < elided->count ? elided->items[i].message : "-");
+    abort();
+}
+
 /* One analysis of `src` with the stdlib prelude, in `mode`. Sets
- * *syntax_error when the user's file has a parse error. */
+ * *syntax_error when the user's file has a parse error. In CLI mode it is
+ * made twice, with the unreached standard library bodies left out (as
+ * `ironc check` and the language server do) and whole, and the two must
+ * agree. */
 static void analyze(const char *src, size_t len, IronAnalysisMode mode,
                     bool *syntax_error) {
     char *buf = (char *)malloc(len + 1);
@@ -68,16 +99,24 @@ static void analyze(const char *src, size_t len, IronAnalysisMode mode,
     memcpy(buf, src, len);
     buf[len] = '\0';
     /* `import ml` brings the ml operators the program can reach, as
-     * `ironc check` does (#1250), in both modes. The language server
-     * itself analyzes the whole operator file (its own tests cover that);
-     * here the 31,000 generated lines under ASan took the input past the
-     * fuzzer's time limit. */
+     * `ironc check` and the language server do (#1250, #1284). */
     int prepended = iron_stdlib_prepend(&buf, "fuzz.iron", g_lib_dir);
     Iron_Arena    arena = iron_arena_create(IRON_ARENA_CHUNK_SIZE);
     Iron_DiagList diags = iron_diaglist_create();
+    iron_stdlib_elide_request(true);
     (void)iron_analyze_buffer(buf, strlen(buf), "fuzz.iron", mode, &arena, &diags,
                               NULL, prepended + 1);
+    iron_stdlib_elide_request(false);
     if (syntax_error) *syntax_error = has_syntax_error(&diags);
+    if (mode == IRON_ANALYSIS_MODE_CLI) {
+        Iron_Arena    whole_arena = iron_arena_create(IRON_ARENA_CHUNK_SIZE);
+        Iron_DiagList whole = iron_diaglist_create();
+        (void)iron_analyze_buffer(buf, strlen(buf), "fuzz.iron", mode, &whole_arena, &whole,
+                                  NULL, prepended + 1);
+        same_diags(&whole, &diags);
+        iron_diaglist_free(&whole);
+        iron_arena_free(&whole_arena);
+    }
     iron_diaglist_free(&diags);
     iron_arena_free(&arena);
     free(buf);

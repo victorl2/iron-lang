@@ -18,9 +18,11 @@
  * misspelled operator gets the same "did you mean" help as with the whole
  * file.
  *
- * Both `ironc check` (stdlib_prepend.c) and `ironc build` (cli/build.c)
- * call it. The language server keeps the whole file, for completion,
- * hover and go to definition. IRON_ML_NO_PRUNE=1 keeps the whole file
+ * `ironc check` (stdlib_prepend.c), `ironc build` (cli/build.c) and the
+ * language server call it. A name the document writes is never removed,
+ * so hover and go to definition find what they did; completion offers
+ * the removed operators too, from iron_ml_pruned and
+ * iron_ml_pruned_signature (#1284). IRON_ML_NO_PRUNE=1 keeps the whole file
  * everywhere: the equivalence test (tests/integration/ml/prune_parity.sh)
  * compares against it, and the stdlib borrow gate checks every function.
  */
@@ -78,5 +80,11 @@ void iron_ml_pruned_reset(void);
 
 /* The declarations removed on this thread, in file order. */
 const Iron_PrunedDecl *iron_ml_pruned(int *count);
+
+/* The line declaring `d` as written ("static func abs_out(self_arg: Tensor,
+ * out: Tensor) -> MlResult[Tensor]"), without its indentation and opening
+ * brace, into buf. The file is read once per process. False when it cannot
+ * be read. */
+bool iron_ml_pruned_signature(const Iron_PrunedDecl *d, char *buf, size_t n);
 
 #endif /* IRON_ML_PRUNE_H */
