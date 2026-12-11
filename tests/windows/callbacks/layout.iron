@@ -1,0 +1,15 @@
+object Key {
+    val lane: Int
+    val weight: Float
+}
+extern func alignedKey() -> *unchecked Key
+extern func offsetKey(k: Key) -> Key
+
+//iron:noborrow
+func main() {
+    val p = alignedKey()
+    assert(p.lane == 5000000000 and p.weight == 0.125)
+    val k = offsetKey(Key(p.lane, p.weight))
+    assert(k.lane == 5000000001 and k.weight == 0.625)
+    println("aligned pointer and by-value struct")
+}

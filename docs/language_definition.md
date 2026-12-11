@@ -2421,9 +2421,12 @@ func main() {
 call compiles to a direct C call; the C name is the Iron name with each
 `snake_case` segment capitalized and the underscores removed
 (`init_window` becomes `InitWindow`), and a name without underscores is
-used unchanged. Only functions whose declarations the generated C already
-includes (the C standard library, and raylib when it is imported) can be
-called; there is no way to name a header. Declaring an extern with the
+used unchanged. The compiler emits a prototype from the Iron declaration.
+Supply the definition at link time, for example with
+`ironc build --target=windows-x86_64 -Lbuild -ladapter main.iron`.
+On that target the linker looks in the supplied directories for
+`adapter.lib` or `libadapter.a`. The C compiler building the adapter
+includes the library's header. Declaring an extern with the
 name of an Iron built-in is a duplicate declaration (`E0201`).
 
 Each Iron type stands for one C type in the declaration:
@@ -2473,6 +2476,37 @@ In a borrow-checked function a direct call to an `extern func` is an error
 6.9.3). That function's summary is inferred from its body, with the
 `extern func` taken to keep nothing of what it is given; a program cannot
 declare a summary for an `extern func` (section 6.9.9).
+
+#### Calling a C library that calls back on its own threads
+
+On Windows x64 a C adapter can load a DLL with `LoadLibraryW`, resolve
+its exports with `GetProcAddress`, and register a C function with the
+signature in the DLL's header. Declare the adapter's registration
+function in Iron with a parameter such as `threadsafe func(Int) -> Void`.
+An Iron function value carries an environment and a code pointer.
+Build the adapter against the matching compiler's `runtime/iron_runtime.h`.
+Retain its `Iron_Closure` before registration, call `iron_thread_adopt()`
+on the calling thread before entering Iron, and invoke the typed code
+pointer with the environment as its first argument. Release the closure
+after the DLL has joined every producer, then unload the DLL.
+
+The adapter reads packed or unaligned fields according to the vendor's
+C declaration and copies borrowed text before returning. For Windows
+wide strings, count UTF-16 code units, including the terminator when
+the API requires it. Convert with `WideCharToMultiByte` on reception
+and `MultiByteToWideChar` on transmission. An Iron callback can send the
+owned values to a `shared Channel` captured by the handler. Keep its
+consumer running through finalization. A bounded channel can block a
+producer when full. A synchronous call back into the DLL can re-enter
+the handler before the outer call returns.
+
+`threadsafe func` checks the captures at registration. B7 (6.9.8) sees
+Iron task creation and joins. The adapter answers for when native code
+invokes or releases a callback, for its argument lifetimes, and for
+synchronization of any state shared with C. The runnable example checks
+these boundaries using two callback signatures, an aligned and a packed
+layout, a caller-filled buffer, thread replacement, re-entry and shutdown.
+[Win64 callback example](../tests/windows/callbacks/README.md)
 
 ### 5.9 Imports
 

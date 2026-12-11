@@ -662,6 +662,7 @@ test "add" {
 - `println` takes exactly one `String`; interpolate other values.
 - Aliased imports of project or vendored modules (`import x as y`) do not
   work; call vendored `pub` functions directly.
-- `extern func` can only call C functions whose declarations the compiler
-  already includes (libc, raylib); snake_case names map to PascalCase C
-  symbols (`init_window` becomes `InitWindow`).
+- An `extern func` emits a C prototype. The program must link its
+  definition. A snake_case name maps to a PascalCase C symbol
+  (`init_window` becomes `InitWindow`). Foreign-thread callbacks use a
+  C adapter compiled against the matching runtime header.
