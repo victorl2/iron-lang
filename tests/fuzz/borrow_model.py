@@ -883,7 +883,6 @@ class Analysis:
         self.moved_tasks = False
         self.task_home = {}      # task handle -> the body its spawn is written in
         self.held_at_return = set()
-        self.weak_objs = set()
         owner = getattr(node, 'owner', None)
         params = []
         self.param_binds = []
@@ -1006,8 +1005,7 @@ class Analysis:
             return
         ended = st.loans.get(b.uid, frozenset()) & st.ended if deref else frozenset()
         if ended:
-            known = 'rc_list' if b.kind == 'list' and ended <= self.weak_objs else None
-            self.violate(line, B1, f'`{b.name}` is used after what it borrows from ended', known)
+            self.violate(line, B1, f'`{b.name}` is used after what it borrows from ended')
 
     # -- what an expression carries
     def addr(self, e, st, scope, line):
@@ -1248,12 +1246,7 @@ class Analysis:
         if base.startswith('['):
             # a list
             if m == 'len':
-                rb2 = self.bind_of(recv, scope) if recv.kind == 'name' else None
-                ended = st.loans.get(rb2.uid, frozenset()) & st.ended if rb2 else frozenset()
-                if ended and all(o[0] == 'shared' for o in ended) and rb2.uid not in st.freed:
-                    self.violate(line, B1, f'`{rb2.name}` is used after what it borrows from '
-                                 'ended', known='shared_len')
-                    return frozenset(), False
+                # a use of the list, whatever storage it borrows from
                 self.ev(recv, st, scope)
                 return frozenset(), False
             if m == 'view':
@@ -1286,9 +1279,9 @@ class Analysis:
             raise Outside(f'arena method {m}')
         if base.startswith('shared'):
             if m == 'weak':
+                # a weak handle keeps nothing alive, and a list that holds
+                # a pointer into the object is followed as any other holder
                 self.ev(recv, st, scope, deref=False)
-                if rb is not None:
-                    self.weak_objs |= st.holds.get(rb.uid, frozenset())
                 return frozenset(), False
             raise Outside(f'shared method {m}')
         if base.startswith('weak'):
@@ -2100,12 +2093,9 @@ def model(src):
 # name -> what it is. Each is a checker behaviour the rules as written in
 # the manual do not describe; docs/dev/BORROW-CHECK.md, "The reference
 # model", lists them with their issues.
-KNOWN = {
-    'rc_list': 'a list that borrows from a `shared` object a weak handle was taken from '
-               'is not followed when the object is released (pf_borrow.py rc_list)',
-    'shared_len': '`len()` of a list that borrows from a released `shared` object is '
-                  'not a use, while it is one after any other storage ended',
-}
+# Nothing is set aside today: every difference is a checker bug or a rule
+# the model states wrongly. A new entry is `name: what the checker does`.
+KNOWN = {}
 
 
 def compare(result, report):

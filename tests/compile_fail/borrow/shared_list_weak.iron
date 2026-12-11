@@ -1,0 +1,46 @@
+// A weak handle taken from the object does not keep it alive: the list
+// still holds the only pointer into it after `s` is assigned, and `len()`
+// is a use of the list as after any other storage ended.
+object Cell {
+    val v: Int
+}
+
+object Pair {
+    val c: Cell
+}
+
+func ptr(p: *Cell) -> *Cell {
+    return p
+}
+
+func total(ps: [*Cell]) -> Int {
+    var n = 0
+    for p in ps {
+        n += p.v
+    }
+    return n
+}
+
+//iron:borrow
+func weak_taken() {
+    var ps: [*Cell] = []
+    var s = shared Pair(Cell(74))
+    ps.push(ptr(s.c))
+    val w = s.weak()
+    s = shared Pair(Cell(0))
+    println("{total(ps)}")
+}
+
+//iron:borrow
+func length_after() {
+    var ps: [*Cell] = []
+    var s = shared Pair(Cell(74))
+    ps.push(ptr(s.c))
+    s = shared Pair(Cell(0))
+    println("{ps.len()}")
+}
+
+func main() {
+    weak_taken()
+    length_after()
+}
