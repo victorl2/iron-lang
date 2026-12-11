@@ -66,10 +66,13 @@ suite('Iron editor providers', () => {
     const [symbol] = await until('symbol in second folder', find, items => items.length === 1);
     const other = vscode.Uri.joinPath(second.uri, 'another.iron');
     assert.equal(symbol.location.uri.toString(), other.toString());
-    await vscode.workspace.openTextDocument(other);
+    const secondDoc = await vscode.workspace.openTextDocument(other);
     const edits = await command<vscode.TextEdit[]>('vscode.executeFormatDocumentProvider', other,
       { insertSpaces: true, tabSize: 4 });
-    assert.match(edits[0].newText, /\n  println/);
+    const formatted = new vscode.WorkspaceEdit();
+    formatted.set(other, edits);
+    assert.ok(await vscode.workspace.applyEdit(formatted));
+    assert.equal(secondDoc.lineAt(1).text, '  println(2)');
     assert.ok(vscode.workspace.updateWorkspaceFolders(1, 1));
     try {
       await until('removed folder leaves workspace symbols', find, items => items.length === 0);
@@ -293,11 +296,15 @@ suite('Iron editor providers', () => {
 
   test('build, check and test tasks, compiler error in Problems', async () => {
     const tasks = await vscode.tasks.fetchTasks({ type: 'iron' });
-    assert.deepEqual(tasks.map(t => t.definition.command).sort(), ['build', 'check', 'test']);
+    const folderTasks = (folder: vscode.WorkspaceFolder) => tasks.filter(t =>
+      t.scope && typeof t.scope !== 'number' && t.scope.uri.toString() === folder.uri.toString());
+    for (const folder of vscode.workspace.workspaceFolders!) {
+      assert.deepEqual(folderTasks(folder).map(t => t.definition.command).sort(), ['build', 'check', 'test']);
+    }
     const file = vscode.Uri.file(path.join(dir, 'task.iron'));
     await fs.writeFile(file.fsPath, 'func task_error() {\n  println(not_declared)\n}\n');
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
-    const check = tasks.find(t => t.definition.command === 'check')!;
+    const check = folderTasks(vscode.workspace.getWorkspaceFolder(file)!).find(t => t.definition.command === 'check')!;
     await vscode.tasks.executeTask(check);
     const diags = await until('task problem matcher', async () => vscode.languages.getDiagnostics(file),
       ds => ds.some(d => d.source === 'iron task'));
