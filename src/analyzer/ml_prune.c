@@ -3,9 +3,9 @@
 #include "analyzer/ml_prune.h"
 
 #include "util/arena.h"
+#include "util/pthread_compat.h"
 #include "vendor/stb_ds.h"
 
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
