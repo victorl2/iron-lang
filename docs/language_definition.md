@@ -2510,6 +2510,7 @@ application registers the handler with an ordinary checked function. For
 example, given a binding with a `Quotes.start(threadsafe func(Int) -> Void)`
 method, the application can write:
 
+<!-- doctest-skip: Requires the application binding. tests/windows/callbacks/run.py builds and runs the callback client. -->
 ```iron
 func register(q: shared Channel[Int]) {
     Quotes.start(func(seq: Int) { q.send(seq) })
