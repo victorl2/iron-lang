@@ -40,6 +40,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   stdlib   declared summaries of the standard library: raylib's
            `Image.unload` (`consumes(self)`), pointers kept in a `Mutex` or
            an `RWLock` through guards, `StringBuilder.bytes()`.
+  operand  an operand read in place and a later operand of the same call,
+           construction, operator or interpolation that replaces or empties
+           the place (#1522); drawn only when PF_BORROW_AREAS names it.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -1487,6 +1490,223 @@ def area_stdlib(g):
     return b
 
 
+# ------------------------------------------------------------------ operands
+#
+# An operand read in place and a later operand of the same operation that
+# changes the place (#1522). The memory the earlier operand refers to is
+# freed before the operation uses it: no run-time check looks, so the truth
+# is the generator's own (a small model: what is read, how, what the later
+# operand changes, and in which order the two are written).
+
+OPERAND_DECLS = {
+    'oname': 'func oname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}',
+    'owidth': 'func owidth(k: String, n: Int) -> Int {\n    return k.upper().len() + n\n}',
+    'owidth2': 'func owidth2(n: Int, k: String) -> Int {\n    return k.upper().len() + n\n}',
+    'ototal': 'func ototal(k: [String], n: Int) -> Int {\n    return k[0].upper().len() + n\n}',
+    'ototal2': 'func ototal2(n: Int, k: [String]) -> Int {\n    return k[0].upper().len() + n\n}',
+    'oid': 'func oid(n: Int) -> Int {\n    return n\n}',
+    'OQ': 'object OQ {\n    var a: String\n    var n: Int\n    init(a: String, n: Int) {\n'
+          '        self.a = a.upper()\n        self.n = n\n    }\n}',
+    'OPair': 'object OPair {\n    val a: String\n    val n: Int\n}',
+    'OP': 'object OP {\n    var nm: String\n    init(nm: String) {\n        self.nm = nm\n    }\n'
+          '    readonly func w(n: Int) -> Int {\n        return self.nm.upper().len() + n\n    }\n'
+          '    func reset() -> Int {\n        self.nm = oname(8)\n        return 2\n    }\n}',
+    'opw': 'func opw(p: OP, n: Int) -> Int {\n    return p.nm.upper().len() + n\n}',
+    # the changes: a list replaced, emptied, one element replaced where it is
+    'o_assign': 'func o_assign(var xs: [String]) -> Int {\n    xs = [oname(7)]\n    return 5\n}',
+    'o_clear': 'func o_clear(var xs: [String]) -> Int {\n    xs.clear()\n    return 5\n}',
+    'o_chain': 'func o_chain(var xs: [String]) -> Int {\n    return o_assign(xs) + 1\n}',
+    'o_under': 'func o_under(var xs: [String], k: Int) -> Int {\n    if cond(k) {\n        xs = [oname(7)]\n'
+               '    }\n    return 5\n}',
+    'o_elem': 'func o_elem(var xs: [String]) -> Int {\n    xs[0] = oname(5)\n    return 1\n}',
+    'oxs': 'var oxs = [oname(1), oname(2)]',
+    'oys': 'var oys = [oname(3), oname(4)]',
+    'o_gassign': 'func o_gassign() -> Int {\n    oxs = [oname(7)]\n    return 5\n}',
+    'o_gother': 'func o_gother() -> Int {\n    oys = [oname(7)]\n    return 5\n}',
+    'o_renew': 'func o_renew(var p: OP) -> Int {\n    p = OP(oname(4))\n    return 1\n}',
+    'o_rename': 'func o_rename(var p: OP) -> Int {\n    p.nm = oname(4)\n    return 1\n}',
+}
+OPERAND_DEPS = {'o_chain': ('o_assign',), 'o_gassign': ('oxs',), 'o_gother': ('oys',),
+                'opw': ('OP',), 'o_renew': ('OP',), 'o_rename': ('OP',)}
+
+
+def odecl(g, *names):
+    for n in names:
+        for d in OPERAND_DEPS.get(n, ()):
+            odecl(g, d)
+        top(g, OPERAND_DECLS[n])
+
+
+def area_operand(g):
+    """An operand that names a place (a list element, a whole list, a field,
+    an object) is read where it is, and a later operand of the same call,
+    construction, operator or interpolation replaces or empties the place
+    (`g.must`). Near misses (`g.safe`): the later operand changes something
+    else, is written first, is evaluated into a binding before, the earlier
+    operand is a copy, the operation keeps its own copy of what it reads,
+    or one element is replaced under a list read whole."""
+    g.family = 'operand'
+    odecl(g, 'oname')
+    b = Body()
+    what = g.pick('elem', 'elem', 'elem', 'list', 'field', 'object')
+    g.tag(what)
+    near = g.pick(None, None, None, 'other', 'first', 'bound', 'copy', 'stored', 'inplace') \
+        if g.chance(0.45) else None
+    # the place and the changes that free what a read of it refers to
+    if what in ('elem', 'list'):
+        glob = g.chance(0.3)
+        if near == 'inplace':
+            what = 'list'
+            g.tags[-1] = 'list'
+        if glob:
+            odecl(g, 'oxs', 'oys')
+            xs, other = 'oxs', 'oys'
+        else:
+            b.line('var xs = [oname(1), oname(2)]')
+            b.line('var ys = [oname(3), oname(4)]')
+            xs, other = 'xs', 'ys'
+        g.tag('global' if glob else 'local')
+        target = other if near == 'other' else xs
+        kinds = ['assign', 'clear', 'chain', 'under', 'nested']
+        if what == 'elem':
+            kinds.append('elem')
+        if glob:
+            kinds.append('named')
+        if what == 'list' and near in ('copy', 'stored'):
+            near = 'first'
+        if near in ('bound', 'first'):
+            # the place is read after the change: an emptied list has no
+            # first element to read
+            kinds = [k for k in kinds if k != 'clear']
+        ch = 'elem' if near == 'inplace' else g.pick(*kinds)
+        g.tag('ch_' + ch)
+        if ch == 'named':
+            fn = 'o_gother' if near == 'other' else 'o_gassign'
+            odecl(g, fn)
+            later = f'{fn}()'
+        elif ch == 'under':
+            odecl(g, 'o_under')
+            # cond() holds for these: the checker cannot see that it does
+            later = f'o_under({target}, {g.pick(1, 4)})'
+        elif ch == 'nested':
+            odecl(g, 'o_assign', 'oid')
+            later = f'oid(oid(o_assign({target})) + 1)'
+        else:
+            odecl(g, 'o_' + ch)
+            later = f'o_{ch}({target})'
+        place = f'{xs}[0]' if what == 'elem' else xs
+    else:
+        odecl(g, 'OP')
+        b.line('var p = OP(oname(1))')
+        b.line('var q = OP(oname(2))')
+        target = 'q' if near == 'other' else 'p'
+        if near == 'inplace':
+            near = 'other'
+            target = 'q'
+        ch = g.pick('renew', 'rename', 'reset', 'lambda')
+        g.tag('ch_' + ch)
+        if ch == 'reset':
+            later = f'{target}.reset()'
+        elif ch == 'lambda':
+            # a closure kept in a binding: its body is what the call does
+            b.line(f'val of = func() -> Int {{\n    {target}.nm = oname(9)\n    return 1\n}}')
+            later = 'of()'
+        else:
+            odecl(g, 'o_' + ch)
+            later = f'o_{ch}({target})'
+        place = 'p.nm' if what == 'field' else 'p'
+    if near:
+        g.tag('near_' + near)
+    if near == 'bound':
+        b.line(f'val on = {later}')
+        later = 'on'
+    # the operation
+    if what in ('elem', 'field'):
+        earlier = place + '.upper()' if near == 'copy' else place
+        if near == 'stored':
+            form = g.pick('positional', 'literal', 'push', 'put')
+        elif near == 'first':
+            form = 'call'
+        else:
+            form = g.pick('call', 'call', 'init', 'concat', 'compare', 'interp', 'method', 'get_or')
+            if what == 'elem' and form == 'call' and near is None and g.chance(0.25):
+                form = 'getter'
+        g.tag(form)
+        if near == 'first':
+            odecl(g, 'owidth2')
+            b.line(f'println("{{owidth2({later}, {earlier})}}")')
+        elif form == 'call':
+            odecl(g, 'owidth')
+            b.line(f'println("{{owidth({earlier}, {later})}}")')
+        elif form == 'getter':
+            odecl(g, 'owidth')
+            b.line(f'println("{{owidth({xs}.get(0), {later})}}")')
+        elif form == 'init':
+            odecl(g, 'OQ')
+            b.line(f'val oq = OQ({earlier}, {later})')
+            b.line('println("{oq.a} {oq.n}")')
+        elif form == 'concat':
+            b.line(f'println({earlier} + oname({later}))')
+        elif form == 'compare':
+            b.line(f'println("{{{earlier} == oname({later})}}")')
+        elif form == 'interp':
+            b.line(f'println("{{{earlier}}} {{{later}}}")')
+        elif form == 'method':
+            b.line(f'println("{{{earlier}.contains(oname({later}))}}")')
+        elif form == 'get_or':
+            b.line('var om: Map[String, Int] = Map()')
+            b.line('om.put(oname(1), 3)')
+            b.line(f'println("{{om.get_or({earlier}, {later})}}")')
+        elif form == 'positional':
+            odecl(g, 'OPair')
+            b.line(f'val pr = OPair({earlier}, {later})')
+            b.line('println("{pr.a.upper()} {pr.n}")')
+        elif form == 'literal':
+            b.line(f'val kept = [{earlier}, oname({later})]')
+            b.line('println("{kept[0].upper()} {kept.len()}")')
+        elif form == 'push':
+            b.line('var zs: [String] = []')
+            b.line(f'zs.push({earlier})')
+            b.line(f'println("{{zs[0].upper()}} {{{later}}}")')
+        else:
+            b.line('var om: Map[String, Int] = Map()')
+            b.line(f'om.put({earlier}, {later})')
+            b.line('println("{om.len()}")')
+    elif what == 'list':
+        if near == 'first':
+            odecl(g, 'ototal2')
+            b.line(f'println("{{ototal2({later}, {place})}}")')
+        else:
+            odecl(g, 'ototal')
+            b.line(f'println("{{ototal({place}, {later})}}")')
+    else:
+        if near in ('copy', 'stored'):
+            near = 'bound'
+            g.tags[-1] = 'near_bound'
+            b.line(f'val on = {later}')
+            later = 'on'
+        form = 'call' if near == 'first' else g.pick('call', 'receiver')
+        g.tag(form)
+        if near == 'first':
+            top(g, 'func opw2(n: Int, p: OP) -> Int {\n    return p.nm.upper().len() + n\n}')
+            b.line(f'println("{{opw2({later}, p)}}")')
+        elif form == 'call':
+            odecl(g, 'opw')
+            b.line(f'println("{{opw(p, {later})}}")')
+        else:
+            b.line(f'println("{{p.w({later})}}")')
+    g.safe = near is not None
+    g.must = near is None
+    if what == 'list' and ch == 'clear' and near is None:
+        # clear() empties the slots and keeps the buffer: the list read
+        # before it still has its old length and reads empty elements, not
+        # freed memory. Rejected all the same (the list was restructured
+        # under a read of it), and counted apart.
+        g.must = False
+        g.tag('stale_length')
+    return b
+
+
 # ------------------------------------------------------------------ the oracle's additions
 
 # A known gap that rejects a correct program: a `false_reject` of a program
@@ -1548,6 +1768,9 @@ AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': are
 # pinned 1)
 WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime': 2, 'stdlib': 2}
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
+# Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
+# the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
+OWN = {'operand': area_operand}
 
 
 def choose(g):
@@ -1555,6 +1778,9 @@ def choose(g):
     pf_borrow's own families. PF_BORROW_AREAS=a,b restricts the choice."""
     import os
     only = [a for a in os.environ.get('PF_BORROW_AREAS', '').split(',') if a]
+    own = [a for a in only if a in OWN]
+    if own:
+        return OWN[g.rng.choice(own)]
     names = [a for a in list(OLD) + list(AREAS) if not only or a in only]
     w = [OLD.get(a) or WEIGHTS[a] for a in names]
     a = g.rng.choices(names, w)[0]
@@ -1584,6 +1810,13 @@ def settle(g, res):
     """The outcome after the generator's own knowledge: a definite violation
     no run-time check sees, and the listed gaps that reject correct code."""
     st = res['status']
+    if g.family == 'operand':
+        # nothing at run time sees a read of freed memory, and the near
+        # misses are exact: an accepted break and a rejected near miss fail
+        if getattr(g, 'must', False) and res.get('all_verified'):
+            st = res['status'] = 'clean'
+        elif g.safe and st == 'false_reject':
+            res['status'] = 'over_reject'
     if st == 'clean' and getattr(g, 'must', False):
         res['status'] = 'missed'
         res['detail'] = 'every function is verified and the program breaks a rule ' \

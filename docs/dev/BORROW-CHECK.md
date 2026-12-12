@@ -14,8 +14,9 @@ following, as far as the flows listed under "Not followed" allow:
 3. use or return a value that borrows from storage that has ended, or
    leave one in storage of its caller (B1, `E0376`);
 4. change a list, a map or a set, itself or through a function it calls,
-   while it is iterated or one of its elements is held by a call (B3,
-   `E0377`);
+   while it is iterated or one of its elements is held by a call, or change
+   a place an earlier operand of the same operation was read from in place
+   (B3, `E0377`);
 5. store a value that borrows from a local in a global or a `shared` object
    (B4, `E0378`);
 6. share with another thread a value that is not safe to share, or reach a
@@ -1589,6 +1590,74 @@ What B1 keeps on places (`borrow_loans.c`, "Places of local aggregates"):
   `free`, an arena reset or restore, a released `shared` object). Such a map is used by nothing else, so its
   own row is not used: what it holds is what its entries hold.
 
+### Operands in use (#1522)
+
+`borrow_operands.c`, run after the structural rule on the same effect
+table. The fact behind it is in the generated C, not in a rule that
+existed before: an operand that names a place is loaded without a copy or
+a retain (a string pointer, a list header by value, a shallow copy of an
+object, a handle, or the address of an element), every operand is
+evaluated before the operation runs, and nothing keeps the first alive
+while the second runs. `width(xs[0], drain(xs))` hands `width` a string
+that `drain` freed. It was accepted in every mode, `strict` included, and
+valgrind reports the read. The forms: arguments of a function, a method
+and an `init` construction, the receiver of a method against its
+arguments, both sides of `+`, `==` and `<`, the parts of an interpolation,
+`xs[f(xs)]`, `m.get_or(k, f())`, `xs.get(i)`, `xs[0] += f(xs)`, an
+element given to a `var` parameter, an element as the receiver of a method
+that changes it, a `shared` handle read out of a field that a sibling
+replaces, an optional, a global, a field, a call of a local closure.
+
+What is not affected, because the value is copied or retained when it is
+read: a positional construction, a list, tuple and enum literal, and what
+`push`, `insert` and `put` store. A receiver given by address whose path
+has no element, optional or handle step is not affected either
+(`p.bump(f(p))`, `xs.push(f(xs))`): the callee sees the place as the later
+operand left it.
+
+The parts:
+
+| Part | Where | What it keeps |
+|---|---|---|
+| What a function changes | `Iron_OperandWrite` in the effect slot of `borrow_structural.c` (`EffectSlot.writes`), filled by `iron_borrow_operand_write_visit` in the same walk and closed over calls in the same fixpoint | a list of at most 64 places (a parameter, `self`, a named global, what a handle of a given type refers to, with up to 8 steps and the type at each step); more than that, or a path too deep, becomes "everything" |
+| A function without a body | `iron_borrow_operand_write_summary` | what its declared summary says it writes; for an interface method, the union over the methods that implement it |
+| The cache | `iron_borrow_structural_effects_hash` mixes `iron_borrow_operand_writes_hash` | a callee whose list of changes differs gives its callers another key |
+| The rule | `iron_borrow_rule_operands` | holds of the earlier operands (by value or by address), changes of each later operand mapped through its arguments, then the operation's own callee against what it holds by value |
+
+Decisions taken in the rule, each with a fixture:
+
+- An element replaced where it is (`xs[0] = v`) does not end a list held
+  whole: the header read before is still the list
+  (`operand_near_misses.iron`). It does end a held `xs[0]`
+  (`operand_element_assigned`).
+- A change behind a handle the held value holds is not a change of the
+  held value.
+- Different roots are compared only when one of them is indirect (`self`,
+  a `var` parameter, behind a pointer or a handle) and then by the type at
+  each step: two globals are never one place, a `var s: String` parameter
+  and `self.nm` may be (`operand_alias_parameter`).
+- A lambda written as an argument is not run while the operands are
+  evaluated; it is checked with the callee: when the callee's summary says
+  it calls the parameter, the lambda's changes are compared with what the
+  call lends by value (`operand_callee_callback`).
+- The callee's own changes are compared with what it was lent, except a
+  change it makes through the same argument, an unknown or unnamed-global
+  change, and a `shared` receiver, which the method call retains (#544).
+- A site that already has an E0377, E0328 or E0330 gets no second report.
+
+Two rejections are of programs that do not read freed memory but read a
+list that is no longer the list: `total(xs, clear_it(xs))` (clear() empties
+the slots and keeps the buffer, so the callee reads empty elements of a
+list that still claims its old length) and `xs.len()`-style accessors
+whose receiver a later argument replaces. They are rejected by the same
+statement of the rule; `stale_length` in the generated test counts the
+first.
+
+Evidence at the time of the change: the generated test's `operand` area
+(`prog_fuzz_borrow_operands`, seeds of its own). Every program it builds to
+break the rule was checked under valgrind with the compiler before the
+change, which accepted all of them.
+
 ## Nothing set changes nothing
 
 With no flag, manifest key or hint the compiler must behave as it did
@@ -1634,6 +1703,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | Empty list warning | Fields, parameters, globals and locals passed by name, addressed or captured can be changed through another name. Reassignment and potentially growing methods discard the fact. A length that may guard access also discards it. A length used only for printing or for the index of the same list preserves the fact. |
 | B2 | E0325 handles repeated awaits on every build. A user-defined method can reorder a list parameter between awaits, even if the method is named `len` or `is_empty`. B2 does not follow a handle in an element whose index is anything but proven integer function calls or `+`, `-`, `*`, `/`, `%` of integer literals, local bindings and fields of local values that no closure mentions and whose address is not taken (`index_known` in `borrow_consume.c`), or a handle a callee ends without proving the end on every path compatible with a known argument or with a later test of the immutable binding given for its entry test, in a place its summary names (`borrow_takes.c`: a parameter, fields of it, and at most one element at a literal or value-parameter index, not used again after the take and not mentioned by a closure or handed on); a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | a list a method changes when it is called through an interface (`gpoke.poke()` with `Wiper.poke` popping a global list) while a loop or a lent element holds the list: B3 reads what a body changes, and the signature has no body; its summary's `globals(w: g)` also counts element and field writes, so reading it would reject a method that only assigns `g[0].v` (`iface_effects` in the generated test); a `shared` list in a field iterated by a `for` loop and changed in its body: the field may be given another list (`start_for`; `rc_list_field` in the generated test); callback invocation through an unknown function value, including during a `nocopy` loan; an interface variable replaced during one of its methods by anything but an assignment written in a closure that the method runs, or a call in that closure of a function that may assign the global as a whole (an inferred mark on its `globals(w: g)` entry, kept through callers; a declared summary or a library stub does not carry it): see the gap table; lists reached through an unresolved pointer field or through a function value whose body is not known; a list iterated while a closure runs by a method the callee hands both on to (`iron_borrow_param_iterated_during` follows functions), or through a path longer than one field of the receiver |
+| B3, operands in use | what a function value run by the operation's callee changes, unless it is a lambda written as the argument (a call of a function value as a later operand is taken to change everything that can be reached, so that side rejects more than needed); a callee that changes what it was lent through a global its summary does not name; a place reached through a pointer kept in a binding, which is compared by type only when the pointer is the root of the operand. A program built with the checker off is not checked at all: the same calls read freed memory there (see DECISIONS in #1522) |
 | The always-on view check (E0370) | a global list changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments and lambdas at the call only (`view_callee` in the generated test). A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
 | B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
