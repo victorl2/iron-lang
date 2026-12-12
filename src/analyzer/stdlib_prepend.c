@@ -395,6 +395,11 @@ int iron_stdlib_prepend(char **source_io, const char *source_path, const char *b
                                       iron_file_markers_packed_source());
 }
 
+void iron_stdlib_prelude_release(void) {
+    iron_stdlib_origin_reset();
+    iron_ml_pruned_reset();
+}
+
 int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
                                const char *base_dir, bool packed) {
     return iron_stdlib_prepend_mode(source_io, source_path, base_dir, packed, false);

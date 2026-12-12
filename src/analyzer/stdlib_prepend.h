@@ -30,4 +30,12 @@ int iron_stdlib_prepend_packed(char **source_io, const char *source_path,
 int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                              const char *base_dir, bool packed, bool whole_ml);
 
+/* Forget the prelude of this thread's last iron_stdlib_prepend*: the
+ * registered stdlib files, the file markers and stub versions the lexer
+ * recorded (hir/stdlib_origin.h) and the list of pruned ml operators. Call
+ * it when nothing reads the compile any more (after lowering and code
+ * generation, and after the last query on the analysis); the next prepend
+ * does the same before it registers its own. */
+void iron_stdlib_prelude_release(void);
+
 #endif /* IRON_STDLIB_PREPEND_H */
