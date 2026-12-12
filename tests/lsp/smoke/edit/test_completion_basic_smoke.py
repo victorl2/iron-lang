@@ -142,3 +142,49 @@ async def test_completion_items_carry_required_fields(client, tmp_path):
     assert getattr(it, "sort_text", None), "item missing sortText"
     assert getattr(it, "insert_text", None), "item missing insertText"
     assert it.data is not None, "item missing opaque data handle"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("imports, offered", [
+    ("import websocket\n", False),
+    ("import websocket\nimport http\n", True),
+])
+async def test_completion_offers_only_imported_modules(client, tmp_path, imports, offered):
+    """`import websocket` loads http for the library's own use; the document
+    cannot name http's declarations (manual 5.9), so completion does not
+    offer them until the document imports http."""
+    src = imports + "func main() {\n    val x = HttpReq\n    val y = WebSocketMes\n}\n"
+    fp: pathlib.Path = tmp_path / "complete_imports.iron"
+    fp.write_text(src, encoding="utf-8")
+    uri = fp.as_uri()
+    client.text_document_did_open(
+        types.DidOpenTextDocumentParams(
+            text_document=types.TextDocumentItem(
+                uri=uri, language_id="iron", version=1, text=src,
+            ),
+        ),
+    )
+    try:
+        await asyncio.wait_for(
+            client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
+            timeout=5.0,
+        )
+    except asyncio.TimeoutError:
+        pass
+    first = imports.count("\n") + 1
+
+    async def labels(line, character):
+        result = await asyncio.wait_for(
+            client.text_document_completion_async(
+                types.CompletionParams(
+                    text_document=types.TextDocumentIdentifier(uri=uri),
+                    position=types.Position(line=line, character=character),
+                ),
+            ),
+            timeout=5.0,
+        )
+        items = result.items if hasattr(result, "items") else result
+        return {item.label for item in items or ()}
+
+    assert ("HttpRequest" in await labels(first, 19)) is offered
+    assert "WebSocketMessage" in await labels(first + 1, 24)

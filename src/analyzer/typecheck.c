@@ -3335,7 +3335,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                     /* The template is in scope, but its concrete instance
                      * may have been materialized in the importing program. */
                     if (!isym && mangled && ctx->program_scope)
-                        isym = iron_scope_lookup(ctx->program_scope, mangled);
+                        isym = iron_scope_lookup_any(ctx->program_scope, mangled);
                     if (isym && isym->type) {
                         /* `C[Int]?`: the instance, nullable (the `?` was
                          * dropped, so null was rejected and a value never

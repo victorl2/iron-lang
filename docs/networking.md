@@ -329,7 +329,8 @@ peer because no extension frame semantics are implemented.
 
 On the server, first read the HTTP request and then transfer connection
 ownership with `HttpConnection.upgrade_websocket` or
-`HttpsConnection.upgrade_websocket`. A successful upgrade owns the original
+`HttpsConnection.upgrade_websocket`. A server imports both modules:
+`import websocket` alone does not give the names of `http`. A successful upgrade owns the original
 connection, so do not close it separately. See
 [websocket_echo_server.iron](../examples/networking/websocket_echo_server.iron)
 and

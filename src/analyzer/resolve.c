@@ -2062,7 +2062,12 @@ Iron_TypePatchRegistry *iron_type_patch_registry_build(Iron_Program *program,
 
         bool target_is_user_object = false;
         if (global_scope) {
-            Iron_Symbol *sym = iron_scope_lookup(global_scope, target);
+            /* A library file patches what the library declares; the
+             * program patches what it can name. */
+            Iron_Symbol *sym = iron_stdlib_origin_classify(d->span.filename) == 1 &&
+                               !iron_origin_is_library_stub(d->span.filename)
+                ? iron_scope_lookup_any(global_scope, target)
+                : iron_scope_lookup(global_scope, target);
             /* Accept user objects (sym_kind=IRON_SYM_TYPE with decl_node pointing
              * at an OBJECT_DECL) — primitives also live under IRON_SYM_TYPE but
              * their decl_node is NULL; the primitive allowlist covers them
@@ -2315,6 +2320,50 @@ static void define_simd_aliases(ResolveCtx *ctx, Iron_Scope *scope, Iron_Span sp
     }
 }
 
+/* The standard library modules a program names only after importing them
+ * (manual 5.9). `simd` has no file: its names are define_simd_aliases. */
+static const char *const k_import_modules[] = {
+    "math", "io", "time", "log", "hint", "os", "atomic", "net", "http", "websocket", "url",
+    "json", "crypto", "encoding", "mysql", "ml", "raylib", NULL
+};
+
+/* The module of k_import_modules that the prelude file `file` belongs to
+ * (ml.iron and ml_*.iron are `ml`), or NULL for a file that is always
+ * there (string.iron, list.iron). */
+static const char *prelude_file_module(const char *file) {
+    if (!file) return NULL;
+    const char *base = file;
+    for (const char *p = file; *p; p++)
+        if (*p == '/' || *p == '\\') base = p + 1;
+    const char *dot = strrchr(base, '.');
+    size_t len = dot ? (size_t)(dot - base) : strlen(base);
+    if (len >= 3 && strncmp(base, "ml_", 3) == 0) return "ml";
+    for (int i = 0; k_import_modules[i]; i++)
+        if (strlen(k_import_modules[i]) == len && strncmp(k_import_modules[i], base, len) == 0)
+            return k_import_modules[i];
+    return NULL;
+}
+
+/* Does a file of the program (any file of the package: an import is per
+ * package, manual 5.9) import `module`? The library's own imports do not
+ * count: websocket.iron imports http for itself. */
+static bool program_imports(const Iron_Program *program, const char *module) {
+    for (int i = 0; i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_IMPORT_DECL || in_prelude(d->span.filename)) continue;
+        const char *path = ((const Iron_ImportDecl *)d)->path;
+        if (path && strcmp(path, module) == 0) return true;
+    }
+    return false;
+}
+
+bool iron_stdlib_file_unimported(const Iron_Program *program, const char *file) {
+    if (!program || !file || iron_stdlib_origin_classify(NULL) < 0 || !in_prelude(file))
+        return false;
+    const char *module = prelude_file_module(file);
+    return module && !program_imports(program, module);
+}
+
 /* The program sees the prelude, but the prelude does not import the
  * program. Share symbols (including their eventual types), not the map.
  * Keep the combined root for duplicate detection and later passes. */
@@ -2326,10 +2375,21 @@ static void collect_prelude_scope(ResolveCtx *ctx, Iron_Scope *global, Iron_Aren
     /* The prelude's own `import simd` names come first: the program's, if
      * it imports simd too, are declared in the program. */
     if (prelude_simd) define_simd_aliases(ctx, prelude, prelude_simd->span);
+    /* A module that is in the prelude only because another one depends on
+     * it (http under `import websocket`) stays the library's: the program
+     * names its declarations only after importing it by name. */
+    const char *last_file = NULL;
+    bool last_unimported = false;
     for (ptrdiff_t i = 0; i < shlen(global->symbols); i++) {
         Iron_Symbol *sym = global->symbols[i].value;
         if (!sym->decl_node || in_prelude(sym->span.filename))
             iron_scope_define(prelude, arena, sym);
+        if (!sym->decl_node) continue;
+        if (sym->span.filename != last_file) {
+            last_file = sym->span.filename;
+            last_unimported = iron_stdlib_file_unimported(ctx->program, last_file);
+        }
+        sym->is_unimported = last_unimported;
     }
     global->stdlib_scope = prelude;
 }

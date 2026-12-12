@@ -1,6 +1,8 @@
 """A program sees a standard library module only when it imports it by name
 (manual 5.9). A module the library itself depends on stays the library's:
-`import json` does not bring the names of `simd`, which json.iron imports."""
+`import json` does not bring the names of `simd`, which json.iron imports,
+and `import websocket` does not bring those of `http`, which websocket.iron
+imports. An import is per package: one file's import serves every file."""
 import os
 from pathlib import Path
 import re
@@ -16,11 +18,6 @@ ENV = dict(os.environ, IRON_OFFLINE="1")
 # The modules of manual 5.9 that require an import, and `simd` (manual 3.x).
 MODULES = ("math io time log hint os atomic net http websocket url json crypto "
            "encoding mysql ml raylib simd").split()
-# `import websocket` also gives the whole of `http`: the server side of a
-# WebSocket is HttpConnection.upgrade_websocket, and the examples rely on
-# it. Whether that stays is the owner's call; until then it is stated here
-# so that no other pair joins it unnoticed.
-IMPLIED = {("websocket", "http")}
 UNDEFINED = re.compile(r"error\[(?:E0200|E0202)\]: (?:undefined identifier|unknown type) '(\w+)'")
 
 
@@ -107,12 +104,10 @@ def test(work):
         for cmd in ("check", "build"):
             found = undefined_lines(cmd, path, text)
             for module, name, line in expect:
-                seen = found.get(line) == name
-                implied = (importer, module) in IMPLIED
-                if seen == implied:
+                if found.get(line) != name:
                     raise SystemExit(
                         f"{cmd}: with {head.strip() or 'no import'}, '{name}' of module "
-                        f"{module} is {'not visible' if seen else 'visible'}")
+                        f"{module} is visible")
         total += len(expect)
         # The module's own names are there once it is imported.
         if importer:
@@ -145,9 +140,66 @@ def test(work):
     p = subprocess.run([CC, "check", path.name], cwd=work, env=ENV, capture_output=True, text=True)
     if p.returncode != 1 or "error[E0201]" not in p.stderr or "/stdlib/" in p.stderr:
         raise SystemExit(p.stderr[:3000])
-    # In a package a module imported by one file is there in every file;
-    # so are the short names, in types and in expressions, with or without
-    # the library's own import of simd.
+    # websocket.iron patches HttpConnection for itself. The program patches
+    # and names what it imported: http under `import websocket` is neither a
+    # patch target nor a suggestion, and both imports give both modules.
+    path.write_text("import websocket\npatch object HttpConnection {\n"
+                    "    func port() -> Int { return 0 }\n}\n"
+                    "func main() { val r = HttpReqest(1) }\n")
+    p = subprocess.run([CC, "check", path.name], cwd=work, env=ENV, capture_output=True, text=True)
+    if (p.returncode != 1 or "error[E0254]: patch target 'HttpConnection' not found" not in p.stderr
+            or "undefined identifier 'HttpReqest'" not in p.stderr or "HttpRequest" in p.stderr
+            or "/stdlib/" in p.stderr):
+        raise SystemExit(f"check exited {p.returncode}\n{p.stderr[:3000]}")
+    path.write_text("import websocket\nfunc main() {\n"
+                    "    val r = WebSocket.connect(\"ws://127.0.0.1:1\", \"\", 1024, 200)\n"
+                    "    println(\"{r.error != 0} {WebSocket.is_open(r.socket)}\")\n}\n")
+    p = subprocess.run([CC, "run", path.name], cwd=work, env=ENV, capture_output=True, text=True)
+    if p.returncode != 0 or p.stdout != "true false\n":
+        raise SystemExit(f"run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
+    path.write_text("import websocket\nimport http\n"
+                    "func upgrade(c: HttpConnection, r: HttpRequest) -> Bool {\n"
+                    "    return HttpConnection.upgrade_websocket(c, r, 1024, 200).error == 0\n}\n"
+                    "func main() { println(\"{Http.get(\"http://127.0.0.1:1/\", 200).error != 0}\") }\n")
+    p = subprocess.run([CC, "run", path.name], cwd=work, env=ENV, capture_output=True, text=True)
+    if p.returncode != 0 or p.stdout != "true\n":
+        raise SystemExit(f"run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
+
+    # An import is per package (manual 5.9): a module imported by one file
+    # is there in every file, in types and in expressions, and a module no
+    # file imports is in none, whatever the library's own imports.
+    shared = work / "shared"
+    (shared / "src").mkdir(parents=True)
+    (shared / "iron.toml").write_text('[package]\nname = "shared"\nversion = "0.1.0"\n')
+    (shared / "src/imports.iron").write_text("import math\nimport websocket\n")
+    (shared / "src/main.iron").write_text(
+        "func main() {\n    val m: WebSocketMessage? = null\n"
+        "    println(\"{Math.floor(root(16.0))} {m == null} {served()}\")\n}\n")
+    (shared / "src/root.iron").write_text(
+        "pub func root(x: Float) -> Float { return Math.sqrt(x) }\n")
+    served = "pub func served() -> Bool {\n    val r: HttpRequest? = null\n" \
+             "    return Http.get(\"http://127.0.0.1:1/\", 200).error != 0 and r == null\n}\n"
+    (shared / "src/served.iron").write_text("pub func served() -> Bool { return true }\n")
+    p = subprocess.run([IRON, "run"], cwd=shared, env=ENV, capture_output=True, text=True)
+    if p.returncode != 0 or p.stdout != "4 true true\n":
+        raise SystemExit(f"package run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
+    (shared / "src/served.iron").write_text(served)
+    p = subprocess.run([IRON, "check"], cwd=shared, env=ENV, capture_output=True, text=True)
+    if (p.returncode != 1 or "unknown type 'HttpRequest'" not in p.stderr
+            or "undefined identifier 'Http'" not in p.stderr or "/stdlib/" in p.stderr):
+        raise SystemExit(f"package check exited {p.returncode}\n{p.stderr[:3000]}")
+    (shared / "src/root.iron").write_text(
+        "import http\npub func root(x: Float) -> Float { return Math.sqrt(x) }\n")
+    p = subprocess.run([IRON, "run"], cwd=shared, env=ENV, capture_output=True, text=True)
+    if p.returncode != 0 or p.stdout != "4 true true\n":
+        raise SystemExit(f"package run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
+    (shared / "src/imports.iron").write_text("import websocket\n")
+    p = subprocess.run([IRON, "check"], cwd=shared, env=ENV, capture_output=True, text=True)
+    if p.returncode != 1 or "undefined identifier 'Math'" not in p.stderr:
+        raise SystemExit(f"package check exited {p.returncode}\n{p.stderr[:3000]}")
+
+    # So are the short names of simd, in types and in expressions, with or
+    # without the library's own import of simd.
     package = work / "package"
     (package / "src").mkdir(parents=True)
     (package / "iron.toml").write_text('[package]\nname = "demo"\nversion = "0.1.0"\n')

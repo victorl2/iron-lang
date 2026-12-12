@@ -159,6 +159,8 @@ const char *iron_best_typo_candidate(struct Iron_Scope *scope,
         for (size_t i = 0; i < n; i++) {
             Iron_SymbolEntry *e = &s->symbols[i];
             if (!e->value || !e->value->name) continue;
+            /* Not a name the program can write (scope.h). */
+            if (s->stdlib_scope && e->value->is_unimported) continue;
             consider(e->value->name, name, max_dist, &best_name, &best_dist);
         }
     }

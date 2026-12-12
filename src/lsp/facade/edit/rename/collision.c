@@ -79,7 +79,7 @@ void ilsp_rename_collision_check(struct IronLsp_WorkspaceIndex *wi,
     for (size_t i = 0; i < n_scopes; i++) {
         Iron_Scope *s = ref_site_scopes[i];
         if (!s) continue;
-        Iron_Symbol *found = iron_scope_lookup(s, new_name);
+        Iron_Symbol *found = iron_scope_lookup_any(s, new_name);
         if (!found) continue;
         if (target && found == target) continue;  /* self-match -- OK */
         /* Collision. Populate details for the handler -> -32803 message. */

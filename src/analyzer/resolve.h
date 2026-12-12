@@ -10,6 +10,12 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
+/* Whether `file` is a prelude file of a standard library module that the
+ * program does not import: it is there because another module depends on
+ * it (http under `import websocket`), and the program cannot name what it
+ * declares (manual 5.9). An import in any file of the package counts. */
+bool iron_stdlib_file_unimported(const Iron_Program *program, const char *file);
+
 /* The root of the lexical scope chain for this declaration. */
 Iron_Scope *iron_decl_scope(Iron_Scope *global, const Iron_Node *decl, Iron_Arena *arena);
 bool iron_is_stdlib_module(const char *name);
