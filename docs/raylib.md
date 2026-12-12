@@ -9,8 +9,7 @@ is callable as idiomatic Iron (`Draw.rectangle(...)`, `Texture.load(...)`,
 programs compile against the same binding, and raylib itself is compiled
 into your program: there is nothing to install besides Iron.
 
-This guide is published at [ironlang.dev/raylib](https://ironlang.dev/raylib/),
-generated from this file; every Iron example in it is compiled in CI. The
+Every Iron example in this guide is compiled in CI. The
 binding is organized in fourteen categories, each with a reference page:
 [Types](https://ironlang.dev/raylib/reference/types.html),
 [Enums](https://ironlang.dev/raylib/reference/enums.html),
@@ -398,8 +397,8 @@ iron build --target=web examples/pong/pong.iron    # dist/web/index.html
 The binding is `src/stdlib/raylib.iron` (the Iron declarations) with the C
 shim in `src/stdlib/iron_raylib.c` and `iron_raylib.h`. When a function
 is added, its category's reference page under
-`docs/site/raylib/reference/` gets an entry with the signature, a short
+`docs/site/content/raylib-reference/` gets an entry with the signature, a short
 description, an example and the three links (raylib.h, the Iron source
 line, a test); a function worth a tutorial gets a section in this guide,
 and a showcase-level feature gets an example and a screenshot under
-`docs/site/raylib/examples/screenshots/`.
+`docs/site/public/raylib/examples/screenshots/`.

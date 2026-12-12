@@ -14,9 +14,7 @@ Iron ships synchronous, deadline-bounded networking layers:
 - `import io` provides the bounded binary-safe file operations commonly needed
   by network services: read, write, append, metadata, copy, and move.
 
-This guide is published at
-[ironlang.dev/networking](https://ironlang.dev/networking/), generated from
-this file; every Iron example in it is compiled in CI. The runnable programs
+Every Iron example in this guide is compiled in CI. The runnable programs
 live in [examples/networking](../examples/networking/).
 
 Timeouts are integer milliseconds. A timeout is a single monotonic budget for

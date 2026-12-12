@@ -1,0 +1,86 @@
+{
+  "audio": {
+    "title": "Audio",
+    "subtitle": "Audio device, Wave, Sound, Music, AudioStream — every raudio.c binding.",
+    "pageTitle": "Audio | Iron raylib reference",
+    "description": "Audio device, Wave, Sound, Music, AudioStream — every raudio.c binding."
+  },
+  "coll": {
+    "title": "Collision",
+    "subtitle": "2D & 3D collision detection — Rectangle, BoundingBox, Ray, sphere, line.",
+    "pageTitle": "Collision | Iron raylib reference",
+    "description": "2D & 3D collision detection — Rectangle, BoundingBox, Ray, sphere, line."
+  },
+  "draw2d": {
+    "title": "2D Drawing",
+    "subtitle": "Pixels, lines, circles, ellipses, rings, rectangles, triangles, polygons, splines + modes.",
+    "pageTitle": "2D Drawing | Iron raylib reference",
+    "description": "Pixels, lines, circles, ellipses, rings, rectangles, triangles, polygons, splines + modes."
+  },
+  "draw3d": {
+    "title": "3D Drawing",
+    "subtitle": "3D camera, screen↔world conversion, 21 3D primitives.",
+    "pageTitle": "3D Drawing | Iron raylib reference",
+    "description": "3D camera, screen↔world conversion, 21 3D primitives."
+  },
+  "enums": {
+    "title": "Enums",
+    "subtitle": "22 raylib enums exposed with explicit Iron ordinals matching C constants byte-for-byte.",
+    "pageTitle": "Enums | Iron raylib reference",
+    "description": "22 raylib enums exposed with explicit Iron ordinals matching C constants byte-for-byte."
+  },
+  "file": {
+    "title": "Files",
+    "subtitle": "File I/O, filesystem queries, directory listing, compression, hashing, base64, random.",
+    "pageTitle": "Files | Iron raylib reference",
+    "description": "File I/O, filesystem queries, directory listing, compression, hashing, base64, random."
+  },
+  "input": {
+    "title": "Input",
+    "subtitle": "Keyboard, mouse, gamepad, touch, gestures, file drop.",
+    "pageTitle": "Input | Iron raylib reference",
+    "description": "Keyboard, mouse, gamepad, touch, gestures, file drop."
+  },
+  "math": {
+    "title": "Math",
+    "subtitle": "All 143 raymath functions as idiomatic Iron methods on Vector2/3/4, Matrix, Quaternion + scalar helpers.",
+    "pageTitle": "Math | Iron raylib reference",
+    "description": "All 143 raymath functions as idiomatic Iron methods on Vector2/3/4, Matrix, Quaternion + scalar helpers."
+  },
+  "model": {
+    "title": "Models & Meshes",
+    "subtitle": "Model loading, mesh generation, material setup, skeletal animation, billboards, bounding boxes.",
+    "pageTitle": "Models & Meshes | Iron raylib reference",
+    "description": "Model loading, mesh generation, material setup, skeletal animation, billboards, bounding boxes."
+  },
+  "shader": {
+    "title": "Shaders",
+    "subtitle": "GLSL shader loading, uniform/attribute location, set\\_value by type, composition.",
+    "pageTitle": "Shaders | Iron raylib reference",
+    "description": "GLSL shader loading, uniform/attribute location, set_value by type, composition."
+  },
+  "tex": {
+    "title": "Textures & Images",
+    "subtitle": "Images (CPU), Textures (GPU), RenderTextures, cubemaps, n-patches, palette, color math.",
+    "pageTitle": "Textures & Images | Iron raylib reference",
+    "description": "Images (CPU), Textures (GPU), RenderTextures, cubemaps, n-patches, palette, color math."
+  },
+  "text": {
+    "title": "Text & Fonts",
+    "subtitle": "Font loading, drawing, measurement, UTF-8 + codepoint utilities, string helpers.",
+    "pageTitle": "Text & Fonts | Iron raylib reference",
+    "description": "Font loading, drawing, measurement, UTF-8 + codepoint utilities, string helpers."
+  },
+  "types": {
+    "title": "Types",
+    "subtitle": "30 raylib types bound to Iron as `object`s with exact C struct layout — byte-identical ABI at the FFI boundary.",
+    "pageTitle": "Types | Iron raylib reference",
+    "description": "30 raylib types + 22 enums bound to Iron as exact-layout objects: Vector2/3/4, Matrix, Rectangle, Color, Image, Texture, Camera, Model, and more."
+  },
+  "window": {
+    "title": "Window & System",
+    "subtitle": "Window lifecycle, monitors, clipboard, cursor, frame loop, timing.",
+    "pageTitle": "Window & System | Iron raylib reference",
+    "description": "Window lifecycle, monitors, clipboard, cursor, frame loop, timing."
+  }
+}

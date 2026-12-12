@@ -1,0 +1,31 @@
+iron__simd_Iron_count_exact_2:
+4384:  vmovd  xmm0,edi
+4388:  vpbroadcastb ymm0,xmm0
+438d:  vpcmpeqb ymm1,ymm0,YMMWORD PTR [rax]
+4391:  vpmovmskb ecx,ymm1
+4395:  vpcmpeqb ymm0,ymm0,YMMWORD PTR [rax+0x20]
+439a:  vpmovmskb eax,ymm0
+439e:  shl    rax,0x20
+43a2:  or     rax,rcx
+43a5:  popcnt rax,rax
+
+Iron_main:
+3fef:  lea    r13,[rip+0x3046a]        # 34460 <Iron_g_SUMS__items>
+3ff6:  xor    ebx,ebx
+3ff8:  jmp    4009 <Iron_main+0xe9>
+3ffa:  nop    WORD PTR [rax+rax*1+0x0]
+4000:  inc    rbx
+4003:  cmp    rbx,0x40
+4007:  je     402d <Iron_main+0x10d>
+4009:  movzx  ebp,BYTE PTR [rbx+r13*1]
+400e:  mov    rdi,r15
+4011:  mov    esi,ebp
+4013:  call   QWORD PTR [rsp+0x38]
+4017:  test   al,al
+4019:  je     4000 <Iron_main+0xe0>
+401b:  movzx  esi,r14b
+401f:  mov    rdi,r12
+4022:  mov    edx,ebp
+4024:  call   QWORD PTR [rsp+0x30]
+4028:  mov    r14d,eax
+402b:  jmp    4000 <Iron_main+0xe0>

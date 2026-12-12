@@ -2,9 +2,7 @@
 
 Create, build, run and test Iron projects, and bring in third-party code
 by vendoring it. This guide covers the `iron` project commands; the
-language itself is in the [reference manual](language_definition.md). It is
-published at [ironlang.dev/guide](https://ironlang.dev/guide/), generated
-from this file.
+language itself is in the [reference manual](language_definition.md).
 
 ## Two binaries
 
