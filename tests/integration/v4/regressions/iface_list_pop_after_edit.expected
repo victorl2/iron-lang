@@ -1,0 +1,18 @@
+loud number 0, long enough for the heap
+loud number 2, long enough for the heap
+1: [loud number 1, long enough for the heap]
+2: [loud number 1, long enough for the heap] [loud number 3, long enough for the heap]
+loud number 1, long enough for the heap
+2: [loud number 2, long enough for the heap] [loud number 0, long enough for the heap]
+3: [loud number 2, long enough for the heap] [loud number 0, long enough for the heap] [loud number 3, long enough for the heap]
+loud number 0, long enough for the heap
+3: [loud number 3, long enough for the heap] [wide number 2, long enough for the heap/2] [num 1]
+4: [loud number 3, long enough for the heap] [wide number 2, long enough for the heap/2] [num 1] [wide number 4, long enough for the heap/4]
+wide number 4, long enough for the heap/4
+num 1
+2: [loud number 3, long enough for the heap] [wide number 2, long enough for the heap/2]
+loud number 5, long enough for the heap
+2: [num 9] [loud number 1, long enough for the heap]
+loud number 1, long enough for the heap
+1: [num 9]
+mixed: 1059 pops, 0 wrong, 0 left

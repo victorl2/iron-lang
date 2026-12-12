@@ -60,7 +60,10 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                  * freed, or over an element the callee assigned (#1574). */
                 if (in2->kind == IRON_LIR_CALL && in2->call.self_by_addr && in2->call.arg_count > 0)
                     note_lent_element(ctx, fn, in2->call.args[0]);
-                if (in2->kind == IRON_LIR_CALL && in2->call.arg_count >= 2 &&
+                /* remove and pop take an element out of its implementor's
+                 * array (_detach), which needs whole objects stored. pop is
+                 * remove of the last position (#1573). */
+                if (in2->kind == IRON_LIR_CALL && in2->call.arg_count >= 1 &&
                     in2->call.func_ptr != IRON_LIR_VALUE_INVALID &&
                     (ptrdiff_t)in2->call.func_ptr < arrlen(fn->value_table) &&
                     fn->value_table[in2->call.func_ptr] &&
@@ -68,8 +71,10 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                     const char *cn = fn->value_table[in2->call.func_ptr]->func_ref.func_name;
                     size_t cl = cn ? strlen(cn) : 0;
                     Iron_Type *at = emit_get_value_type(fn, in2->call.args[0]);
-                    if (cl > 7 && strncmp(cn, "Iron_List_", 10) == 0 &&
-                        strcmp(cn + cl - 7, "_remove") == 0 &&
+                    bool takes_out = cl > 10 && strncmp(cn, "Iron_List_", 10) == 0 &&
+                        ((in2->call.arg_count >= 2 && strcmp(cn + cl - 7, "_remove") == 0) ||
+                         strcmp(cn + cl - 4, "_pop") == 0);
+                    if (takes_out &&
                         at && at->kind == IRON_TYPE_ARRAY && at->array.elem &&
                         at->array.elem->kind == IRON_TYPE_INTERFACE &&
                         at->array.elem->interface.decl) {
@@ -244,8 +249,11 @@ static IronLayoutKind split_layout_kind(EmitCtx *ctx, const char *iface_mangled,
  *   reverse()    reverses the order index.
  * A value passed in is owned: a boxed payload moves out of its box, which
  * is freed. Taking an element out of its per-type array (_detach) refills
- * the slot with that array's last element, so set and remove need whole
- * objects stored (split_layout_kind). */
+ * the slot with that array's last element, so set, remove and pop need
+ * whole objects stored (split_layout_kind). pop() is remove of the last
+ * position, written at the call (emit_c.c): the last order entry can name
+ * any slot of its implementor's array once insert, reverse, remove or set
+ * has run (#1573). */
 static const char *lower_impl_name(EmitCtx *ctx, const char *name) {
     return emit_c_lower_user_identifier(name, ctx->arena);
 }
