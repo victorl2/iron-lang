@@ -1,4 +1,4 @@
-/* semantic.c -- textDocument/semanticTokens/full and textDocument/inlayHint.
+/* semantic.c -- semantic tokens (full, delta, range) and textDocument/inlayHint.
  *
  * Semantic tokens classify every name the analyzer resolved, so the editor
  * colors a type, a function, a parameter, a field or an enum variant as
@@ -185,8 +185,10 @@ static void add_tok(TokCtx *c, size_t off, const char *name, uint32_t type, uint
 }
 
 static bool from_prelude(const TokCtx *c, const Iron_Node *decl) {
+    /* The checked program also contains other user files in the package. */
     return decl && decl->span.filename && c->path &&
-           strcmp(decl->span.filename, c->path) != 0;
+           strcmp(decl->span.filename, c->path) != 0 &&
+           ilsp_facade_is_stdlib_path(decl->span.filename);
 }
 
 /* Token type for a declaration node. */
@@ -700,42 +702,32 @@ static yyjson_mut_val *token_range(yyjson_mut_doc *reply, const uint32_t *data, 
     uint32_t right = yyjson_get_uint(yyjson_obj_get(end, "character"));
     size_t from = n, end_index = 0;
     uint32_t line = 0, column = 0, start_line = 0, start_column = 0;
-    uint32_t trim_left = 0, trim_right = 0;
+    if (first > last || (first == last && left >= right)) return yyjson_mut_arr(reply);
     for (size_t i = 0; i + 4 < n; i += 5) {
         line += data[i];
         column = (data[i] ? 0 : column) + data[i + 1];
-        if (line < first) continue;
+        if (line < first || (line == first && column + data[i + 2] <= left)) continue;
         if (line > last || (line == last && column >= right)) break;
-        uint32_t begin = line == first && column < left ? left : column;
-        uint32_t stop = column + data[i + 2];
-        if (line == last && stop > right) stop = right;
-        if (stop <= begin) continue;
         if (from == n) {
             from = i;
             start_line = line;
-            start_column = begin;
-            trim_left = begin - column;
+            start_column = column;
         }
-        trim_right = column + data[i + 2] - stop;
         end_index = i + 5;
     }
     if (from == n) return yyjson_mut_arr(reply);
-    /* Sorted, nonoverlapping tokens make the result a contiguous slice.
-     * Interior deltas already match the wire format. Only the clipped ends
-     * and the token following a clipped start on the same line need edits. */
+    /* Keep partially overlapping tokens whole (LSP 3.17). Only the first
+     * token in this slice needs rebasing to the document origin. */
     size_t count = end_index - from;
     const uint32_t *slice = data + from;
-    if (slice[0] == start_line && slice[1] == start_column && !trim_left && !trim_right)
+    if (slice[0] == start_line && slice[1] == start_column)
         return token_array(reply, slice, count);
-    uint32_t *clipped = iron_arena_alloc(arena, count * sizeof(*clipped), _Alignof(uint32_t));
-    if (!clipped) return NULL;
-    memcpy(clipped, slice, count * sizeof(*clipped));
-    clipped[0] = start_line;
-    clipped[1] = start_column;
-    clipped[2] -= trim_left;
-    if (count > 5 && clipped[5] == 0) clipped[6] -= trim_left;
-    clipped[count - 3] -= trim_right;
-    return token_array(reply, clipped, count);
+    uint32_t *rebased = iron_arena_alloc(arena, count * sizeof(*rebased), _Alignof(uint32_t));
+    if (!rebased) return NULL;
+    memcpy(rebased, slice, count * sizeof(*rebased));
+    rebased[0] = start_line;
+    rebased[1] = start_column;
+    return token_array(reply, rebased, count);
 }
 
 static yyjson_mut_val *token_edits(yyjson_mut_doc *reply, const IronLsp_Document *doc,

@@ -14,7 +14,7 @@
 struct IronLsp_Server;
 struct IronLsp_Document;
 
-/* Adds `legend` and `full` to the semanticTokensProvider capability. */
+/* Adds `legend`, `range` and `full.delta` to the semanticTokensProvider capability. */
 void ilsp_semantic_tokens_legend(yyjson_mut_doc *d, yyjson_mut_val *provider);
 
 /* The document's tokens in LSP's relative 5-integer encoding, allocated
