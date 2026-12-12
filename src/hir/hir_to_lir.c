@@ -2409,10 +2409,30 @@ static bool hash_method_lends_arg(const char *method, int arg_index) {
             strcmp(method, "has") == 0 || strcmp(method, "remove") == 0);
 }
 
+/* A `for` loop or a `match` reads what a map's `get` lends for as long as
+ * its body runs, not for the statement that evaluates it (#1523): each
+ * lending `get` on the way to the value (`m.get(k)`, `m.get(k).items`,
+ * `m.get(k).get(j)`) keeps its table pinned until the scope the caller
+ * opened ends. Returns whether there is one. */
+static bool scope_map_loans(IronHIR_Expr *e) {
+    bool any = false;
+    while (e) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) e = e->index.array;
+        else if (e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_borrowed_elem(e)) {
+            if (iron_hir_map_get_lends(e)) {
+                e->method_call.scoped_loan = true;
+                any = true;
+            }
+            e = e->method_call.object;
+        } else break;
+    }
+    return any;
+}
+
 static void pin_map_get(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_ValueId receiver,
                         TempOwned *temps, bool by_addr, Iron_Span span) {
     if (!iron_hir_map_get_lends(expr)) return;
-    if (!expr->method_call.scoped_loan && !iron_type_holds_interface(expr->type)) return;
     keep_getter_temps(ctx, temps, expr->method_call.scoped_loan, span);
     Iron_Type *token_t = iron_type_make_ptr(ctx->lir_arena, iron_type_make_primitive(IRON_TYPE_UINT8), true);
     IronLIR_ValueId token = intr_call(ctx, "__hash.pin", NULL, &receiver, 1, token_t, by_addr, span);
@@ -5112,7 +5132,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                     /* an interface value is never copied
                                      * implicitly (#1376): the payload is
                                      * viewed too */
-                                    iron_type_holds_interface(type) ||
+                                    iron_type_held_interface(type) ||
                                     /* a nocopy payload has the subject as its
                                      * single owner, likewise */
                                     iron_type_held_nocopy_part(type) != NULL);
@@ -5598,6 +5618,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         bool blocks = iterable && iterable->kind == IRON_HIR_EXPR_METHOD_CALL &&
                       iterable->method_call.intrinsic == IRON_INTR_VIEW_BLOCKS;
         IronHIR_Expr *source = blocks ? iterable->method_call.object : iterable;
+        /* A list a map lends is read in place by the whole loop: the
+         * table stays pinned until the loop is left, on every way out. */
+        int loan_scope_depth = 0;
+        if (scope_map_loans(source)) {
+            push_defer_scope(ctx);
+            loan_scope_depth = ctx->defer_depth;
+        }
         IronLIR_ValueId iterable_val = lower_expr(ctx, source);
         IronLIR_ValueId fill = blocks ? lower_expr(ctx, iterable->method_call.args[0])
                                       : IRON_LIR_VALUE_INVALID;
@@ -5765,14 +5792,27 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             emit_scope_defers(ctx, pin_scope_depth - 1, span);
             pop_defer_scope(ctx);
         }
+        if (loan_scope_depth > 0) {
+            emit_scope_defers(ctx, loan_scope_depth - 1, span);
+            pop_defer_scope(ctx);
+        }
         break;
     }
 
     case IRON_HIR_STMT_MATCH: {
-        /* Evaluate scrutinee */
+        /* Evaluate scrutinee. An arm views the payload of a subject a map
+         * lends: the table stays pinned until the match is left. */
+        int match_loan_depth = 0;
+        if (scope_map_loans(stmt->match_stmt.scrutinee)) {
+            push_defer_scope(ctx);
+            match_loan_depth = ctx->defer_depth;
+        }
         IronLIR_ValueId subj = lower_expr(ctx, stmt->match_stmt.scrutinee);
         finish_statement_temps(ctx, span);
-        if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) {
+            if (match_loan_depth > 0) pop_defer_scope(ctx);
+            break;
+        }
 
         IronLIR_Block *join_block = new_block(ctx, make_label(ctx, "match_join"));
 
@@ -5969,6 +6009,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         arrfree(case_blocks);
 
         switch_block(ctx, join_block);
+        if (match_loan_depth > 0) {
+            emit_scope_defers(ctx, match_loan_depth - 1, span);
+            pop_defer_scope(ctx);
+        }
         break;
     }
 

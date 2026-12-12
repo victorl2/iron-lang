@@ -299,6 +299,9 @@ bool iron_type_is_shared_handle(const Iron_Type *t);
  * arrays, optionals, tuples and enum payloads), or NULL. Dynamic lists,
  * rc, weak rc, pointers and the shared handles do not count (#512). */
 bool iron_type_holds_interface(const Iron_Type *t);
+/* As above, and also inside a list, a map or a set: a copy
+ * of `t` would copy an interface value (#1523). */
+bool iron_type_held_interface(const Iron_Type *t);
 bool iron_type_map_value_lends(const Iron_Type *t);
 const Iron_Type *iron_type_lent_part(const Iron_Type *t);
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t);

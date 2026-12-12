@@ -36,7 +36,9 @@ func lend_values() {
         }
     }
     m.put("a", Box(3))
-    println("put {m.get("a").unwrap()} {m.remove("b")} {m.len()}")
+    -- (the table stays pinned while a statement uses what get lent, #1561)
+    val a = m.get("a").unwrap()
+    println("put {a} {m.remove("b")} {m.len()}")
 }
 
 //iron:noborrow

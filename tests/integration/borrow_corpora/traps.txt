@@ -48,6 +48,8 @@ tests/integration/v4/regressions/heap_pointer_in_closure_stale.iron | stale | E0
 tests/integration/v4/regressions/heap_pointer_in_field_stale.iron | stale | E0376
 tests/integration/v4/regressions/heap_pointer_to_heap_field_stale.iron | stale | E0376
 tests/integration/v4/regressions/heap_reuse_stale.iron | stale | E0376
+tests/integration/v4/regressions/iface_list_value_lend_field_loop_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/iface_list_value_lend_loop_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_through_pointer.iron | dangling | E0376
 tests/integration/v4/regressions/iface_through_stale_pointer.iron | stale | E0376
 tests/integration/v4/regressions/interface_replaced_by_callee.iron | in-use | E0377
@@ -63,6 +65,8 @@ tests/integration/v4/regressions/list_elem_ptr_rc_list.iron | list-changed | E03
 tests/integration/v4/regressions/list_elem_receiver_grow.iron | list-changed | E0377
 tests/integration/v4/regressions/list_held_through_pointer_field.iron | list-changed | E0377
 tests/integration/v4/regressions/list_held_through_var_pointer_field.iron | list-changed | E0377
+tests/integration/v4/regressions/nocopy_enum_value_lend_match_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/nocopy_list_value_lend_call_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/ptr_arena_in_field.iron | stale | E0376
 tests/integration/v4/regressions/ptr_arena_outlives_arena.iron | stale | E0376
 tests/integration/v4/regressions/ptr_arena_reset_in_callee.iron | stale | E0376

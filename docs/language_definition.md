@@ -3605,7 +3605,15 @@ The rules, all enforced at compile time with `E0328`:
   the payload to another owner is the same error. For these types
   `xs.get(i)`, `xs.get_unchecked(i)` and `m.get(k)` lend the element for
   the expression. A map loop lends its value for the iteration (9.10).
-  Use `m.get(k).copy()` to keep a copy. The key of a map or set lookup
+  Use `m.get(k).copy()` to keep a copy. A value that holds its interface
+  values in a list, a map or a set (`Map[String, [Shape]]`, an object
+  with a `[Shape]` field, a tuple with one) is lent in the same way and
+  by the same accessors: `m.get(k)` and a map loop never copy the list,
+  and `val xs = m.get(k)` is the same error. A `for` loop over what
+  `get` lends (`for s in m.get(k)`, `for s in m.get(k).items`) and a
+  `match` on it read the value in place until they end, and the table
+  cannot change meanwhile: a `put`, `remove` or `clear` of it in the
+  body is a panic. The key of a map or set lookup
   is lent for the call, whatever its type: `m.get(k)`, `m.get_or(k, d)`,
   `m.has(k)`, `m.remove(k)`, `s.has(x)` and `s.remove(x)` read a key that
   is a binding, a parameter, a field or an element where it is and never
@@ -7627,7 +7635,8 @@ interface value, holds one, or is `nocopy`; a key that is a fresh value
 The default of `get_or` is not a key: the map takes ownership of it and
 returns it when the key is absent. `get` and `get_or`
 ordinarily hand out a copy that the caller owns. For an interface value or
-a value holding one by value, `get` lends the element and `get_or`
+a value holding one by value, also inside a list, a map or a set
+(`Map[String, [Shape]]`), `get` lends the element and `get_or`
 requires an explicit `.copy()` on the result (6.8). A value that is or holds a `nocopy`
 value such as a `Box` cannot be copied: `get` lends it for the expression,
 `m.get(k).unwrap()`, and binding, storing or returning it, `get_or`,
@@ -7636,8 +7645,8 @@ drop what they remove, and a map binding is never duplicated implicitly
 (`E0328`): write `copy()` or `take()`, or share it as `shared Map[K, V]`.
 `put`, `remove`, `clear`, `add` and `take` need a `var` binding (`E0235`).
 `for (k, v) in m` visits every entry with read-only copies of the key and
-the value, except that a value holding an interface or a `nocopy` part
-is lent to the body. The body cannot change the table while it lends the
+the value, except that a value holding an interface (also inside a list,
+a map or a set) or a `nocopy` part is lent to the body. The body cannot change the table while it lends the
 value. `for x in s` visits every item. When keys hold an interface value,
 request their snapshot explicitly with `m.keys()` or `s.values()`
 (`E0328`).

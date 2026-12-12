@@ -98,6 +98,12 @@ static bool tuple_holds_interface(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_TUPLE && iron_type_holds_interface(t);
 }
 
+/* A tuple that would copy an interface value with it, also one inside a
+ * list or a table: what a getter lends (#1523). */
+static bool tuple_held_interface(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_TUPLE && iron_type_held_interface(t);
+}
+
 static bool declared_primitive(const Iron_Type *t) {
     return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
                  t->kind == IRON_TYPE_STRING);
@@ -119,6 +125,9 @@ static Iron_Type *node_type(Iron_Node *n) {
  * fresh lists and are not places. */
 static bool is_list_place(Iron_Node *n) {
     const Iron_Type *type = node_type(n);
+    /* What a getter lends stays its container's, whatever holds the
+     * interface value in it: a list or a table as well (#1523). */
+    if (n && n->kind == IRON_NODE_METHOD_CALL && iron_type_held_interface(type)) return true;
     if (!owns_list(type) && !iron_type_holds_interface(type)) return false;
     if (n->kind == IRON_NODE_IDENT) {
         Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
@@ -127,7 +136,7 @@ static bool is_list_place(Iron_Node *n) {
                        sym->sym_kind == IRON_SYM_FIELD);
     }
     return n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_INDEX ||
-           (n->kind == IRON_NODE_METHOD_CALL && iron_type_holds_interface(type));
+           (n->kind == IRON_NODE_METHOD_CALL && iron_type_held_interface(type));
 }
 
 const char *iron_ownership_expr(Iron_Node *expr, Iron_Arena *arena) {
@@ -198,7 +207,7 @@ bool iron_is_lending_getter(Iron_Node *n) {
 bool iron_is_owned_element_getter(Iron_Node *n) {
     if (!n || n->kind != IRON_NODE_METHOD_CALL) return false;
     Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-    if (!mc->object || !mc->method || !iron_type_holds_interface(mc->resolved_type)) return false;
+    if (!mc->object || !mc->method || !iron_type_held_interface(mc->resolved_type)) return false;
     const Iron_Type *t = ((Iron_ExprNode *)mc->object)->resolved_type;
     if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.elem) return false;
@@ -207,6 +216,19 @@ bool iron_is_owned_element_getter(Iron_Node *n) {
     if (strcmp(name, "Map") == 0) return strcmp(mc->method, "get_or") == 0;
     return strcmp(mc->method, "get") == 0 && (strcmp(name, "MutexGuard") == 0 ||
            strcmp(name, "RWReadGuard") == 0 || strcmp(name, "RWWriteGuard") == 0);
+}
+
+/* `m.get_or(k, d).copy()`, `g.get().copy()`: the copy the program asks of
+ * an owned getter, whose own result it is. `copy()` of an object, a tuple
+ * or an interface value is the builtin; of a list, a map or a set it is
+ * the collection's method (#1523). */
+bool iron_is_getter_copy_request(Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_METHOD_CALL) return false;
+    Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+    if (!iron_is_owned_element_getter(mc->object)) return false;
+    if (mc->is_builtin_copy) return true;
+    return mc->method && strcmp(mc->method, "copy") == 0 && mc->arg_count == 0 &&
+           is_dynamic_list(((Iron_MethodCallExpr *)mc->object)->resolved_type);
 }
 
 static Iron_Symbol *place_root_symbol(Iron_Node *n) {
@@ -332,8 +354,9 @@ static void require_fresh_list_only(ListOwnCtx *c, Iron_Node *value) {
     const Iron_Type *vt = strip_nullable(t);
     bool collection = is_dynamic_list(vt);
     bool nullable = vt != t;
-    if (!owns_list(t)) {
-        /* An interface value, or a value holding one (#1376). With a
+    if (!owns_list(t) || (value->kind == IRON_NODE_METHOD_CALL && iron_type_held_interface(t))) {
+        /* An interface value, or a value holding one (#1376), and what a
+         * getter lends with one inside it (#1523). With a
          * nocopy implementor the copy is E0286, reported above, and
          * `copy()` is no way out. */
         if (iron_type_nocopy_part(t) || iron_type_held_nocopy_part(t)) return;
@@ -595,14 +618,15 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             else if (vd->init && (vd->init->kind == IRON_NODE_IDENT ||
                                   vd->init->kind == IRON_NODE_FIELD_ACCESS ||
                                   vd->init->kind == IRON_NODE_INDEX ||
-                                  (iron_is_lending_getter(vd->init) && tuple_holds_interface(node_type(vd->init)))) &&
+                                  (iron_is_lending_getter(vd->init) && tuple_held_interface(node_type(vd->init)))) &&
                      !field_of_temporary(vd->init) &&
                      (tuple_owns_list(((Iron_ExprNode *)vd->init)->resolved_type) ||
                       tuple_holds_interface(((Iron_ExprNode *)vd->init)->resolved_type))) {
                 const char *name = iron_ownership_expr(vd->init, c->arena);
                 char msg[320];
                 snprintf(msg, sizeof(msg),
-                         tuple_owns_list(((Iron_ExprNode *)vd->init)->resolved_type)
+                         tuple_owns_list(((Iron_ExprNode *)vd->init)->resolved_type) &&
+                         !tuple_held_interface(((Iron_ExprNode *)vd->init)->resolved_type)
                              ? "destructuring '%s' would duplicate the list it holds"
                              : "destructuring '%s' would copy the interface value it holds",
                          name ? name : "the tuple");
@@ -678,8 +702,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_METHOD_CALL: {
             /* push / insert / set store their last argument in the list. */
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-            if (mc->is_builtin_copy && iron_is_owned_element_getter(mc->object))
-                c->explicit_getter = mc->object;
+            if (iron_is_getter_copy_request(n)) c->explicit_getter = mc->object;
             if (iron_is_owned_element_getter(n) && !iron_type_held_nocopy_part(mc->resolved_type)) {
                 if (c->explicit_getter == n) c->explicit_getter = NULL;
                 else {

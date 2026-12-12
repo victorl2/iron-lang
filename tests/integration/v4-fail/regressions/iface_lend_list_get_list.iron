@@ -1,0 +1,17 @@
+interface Show {
+    readonly func show() -> Int
+}
+
+object Loud impl Show {
+    val n: Int
+    copy {
+        println("copied {self.n}")
+    }
+    readonly func show() -> Int { return self.n }
+}
+
+func main() {
+    var rows: [[Show]] = []
+    rows.push([Loud(4)])
+    val row = rows.get(0)
+}

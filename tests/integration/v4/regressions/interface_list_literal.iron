@@ -63,8 +63,8 @@ func main() {
     println("nested {nested.len()} {nt}")
     var mp = Map[String, [Shape]]()
     mp.put("a", [t.copy(), c.copy()])
-    val got: [Shape] = mp.get("a")
-    println("map {total(got)}")
+    val got: [Shape] = mp.get("a").copy()
+    println("map {total(got)} {total(mp.get("a"))}")
     var lol: [[Shape]] = []
     lol.push([c.copy(), c.copy()])
     println("push list {total(lol[0])}")

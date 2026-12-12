@@ -980,35 +980,57 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
 }
 
 /* A type that holds an interface value by value (an object field, a tuple
- * part, either through an optional): never copied implicitly (#1376). */
-static bool holds_interface(const Iron_Type *t, int depth) {
+ * part, either through an optional): never copied implicitly (#1376).
+ * `through_containers` also looks inside what owns its elements and is
+ * never copied implicitly itself: a list, a map or a set (#1523). A value
+ * of such a type is not an interface holder for the binding rules (a list
+ * has its own rule), but handing out a copy of it copies every interface
+ * value in it. A fixed array and an enum payload are not looked into:
+ * neither has a `copy()` to write. */
+static bool holds_interface(const Iron_Type *t, const Iron_Type **path, int depth,
+                            bool through_containers) {
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
-    if (!t || depth > 16) return false;
+    if (!t || depth >= 64) return false;
     if (t->kind == IRON_TYPE_INTERFACE) return true;
+    for (int i = 0; i < depth; i++)
+        if (path[i] == t) return false;
+    path[depth] = t;
     if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (holds_interface(t->tuple.elem_types[i], depth + 1)) return true;
+            if (holds_interface(t->tuple.elem_types[i], path, depth + 1, through_containers)) return true;
         return false;
     }
+    if (t->kind == IRON_TYPE_ARRAY)
+        return through_containers && t->array.size < 0 && !t->array.is_bounded &&
+               holds_interface(t->array.elem, path, depth + 1, true);
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
     if (t->object.elem && t->object.decl->name &&
         (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
-        return false;
+        return through_containers &&
+               (holds_interface(t->object.elem, path, depth + 1, true) ||
+                holds_interface(t->object.elem2, path, depth + 1, true));
+    if (through_containers && iron_type_is_shared_handle(t)) return false;
     Iron_ObjectDecl *od = t->object.decl;
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-        if (holds_interface(ft, depth + 1)) return true;
+        if (holds_interface(ft, path, depth + 1, through_containers)) return true;
     }
     return false;
 }
 
 bool iron_type_holds_interface(const Iron_Type *t) {
-    return holds_interface(t, 0);
+    const Iron_Type *path[64];
+    return holds_interface(t, path, 0, false);
+}
+
+bool iron_type_held_interface(const Iron_Type *t) {
+    const Iron_Type *path[64];
+    return holds_interface(t, path, 0, true);
 }
 
 bool iron_type_map_value_lends(const Iron_Type *t) {
-    return iron_type_holds_interface(t) || iron_type_held_nocopy_part(t) != NULL;
+    return iron_type_held_interface(t) || iron_type_held_nocopy_part(t) != NULL;
 }
 
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t) {
