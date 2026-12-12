@@ -1,0 +1,15 @@
+-- #1522: a fixed array of lists held whole, and one of its lists replaced.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func total(a: [[String]; 2], n: Int) -> Int { return width(a[0][0], n) }
+func set0(var a: [[String]; 2]) -> Int { a[0] = [name(9)]
+return 1 }
+//iron:borrow
+func main() {
+    var arr: [[String]; 2] = [[name(1)], [name(2)]]
+    println("{total(arr, set0(arr))}")
+}

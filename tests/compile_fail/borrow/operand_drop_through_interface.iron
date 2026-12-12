@@ -1,0 +1,24 @@
+-- #1522: the `drop` block of the object behind an interface value that a later
+-- operand ends.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var gs = [name(1), name(2)]
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { gs = [name(7)] }
+}
+
+interface Thing { func id() -> Int }
+patch object D impl Thing { func id() -> Int { return self.n } }
+var gt: Thing? = D(1)
+func reset_t() -> Int { gt = null
+return 1 }
+//iron:borrow
+func main() {
+    println("{width(gs[0], reset_t())}")
+}

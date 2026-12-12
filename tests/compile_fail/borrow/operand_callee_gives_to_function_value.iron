@@ -1,0 +1,15 @@
+-- #1522: the callee reads what it was lent, gives its `var` list to the function
+-- it was given, and uses what it read.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func use2(k: String, f: func([String]) -> Int, var ys: [String]) -> Int { val n = f(ys)
+return width(k, n) }
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    println("{use2(xs[0], drain, xs)}")
+}

@@ -1,0 +1,23 @@
+-- Known gap (#1522): a closure kept in a field behind a handle replaces the
+-- field while it runs. Called from a local binding the closure is kept for
+-- the call; called from a field, a global or an element it is not, and the
+-- rest of its body reads its freed environment. The rule rejects the call
+-- when the function value is read from a global or from a local a closure
+-- shares; what an unknown function does to a place behind a handle or
+-- `self` is not followed.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Job {
+    var cb: func(Int) -> Int
+    init(cb: func(Int) -> Int) { self.cb = cb }
+}
+//iron:borrow
+func main() {
+    val label = name(3)
+    val h = shared Job(func(x: Int) -> Int { return x })
+    h.cb = func(x: Int) -> Int {
+        h.cb = func(y: Int) -> Int { return y * 10 }
+        return x + label.len()
+    }
+    val a = h.cb(1)
+    println("{a}")
+}

@@ -73,6 +73,13 @@ object C {
     }
 }
 
+func count(us: [String]) -> Int { return us.len() }
+func row_sum(rows: [[Int; 2]], n: Int) -> Int { return rows[0][0] + rows[1][1] + n }
+func set_row(var rows: [[Int; 2]]) -> Int {
+    rows[0] = [5, 6]
+    return 1
+}
+
 func main() {
     var xs = [name(1), name(2)]
     var ys = [name(3)]
@@ -111,4 +118,23 @@ func main() {
     -- A change made through a handle is not a change of the handle.
     val c = shared C(name(1))
     println("{c.w(c.rename())}")
+    -- A function value given another list: whatever it does to what it is
+    -- given, that is not what the earlier operand was read from.
+    val f = count
+    var us = [name(5)]
+    println("{width(xs[0], f(us))}")
+    -- A closure called through a local binding is kept for the call, and a
+    -- function value lent a local that no closure shares cannot reach it.
+    var step = func(x: Int) -> Int { return x }
+    step = func(x: Int) -> Int {
+        step = func(y: Int) -> Int { return y * 10 }
+        return x + 1
+    }
+    val g = width
+    val own = name(6)
+    println("{step(1)} {step(2)} {g(own, 1)}")
+    -- An element of a growable list of fixed arrays replaced where it is:
+    -- the list read before is the same list.
+    var rows: [[Int; 2]] = [[1, 2], [3, 4]]
+    println("{row_sum(rows, set_row(rows))}")
 }

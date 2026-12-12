@@ -1683,6 +1683,82 @@ def operand_parts(g, b):
     return b
 
 
+def operand_values(g, b):
+    """The shapes found by the second probe of the rule (#1522): the function
+    called is a value (a named function held by a `val`, a closure lent the
+    local it captures), a place given to a function value whose parameter is
+    `var`, a fixed array read whole and one of its elements replaced, a
+    `drop` block reached through an interface value, a lambda the callee
+    runs from a list. Near misses: the function value, the later operand or
+    the lambda changes another place."""
+    g.tag('values')
+    kind = g.pick('value_called', 'closure_called', 'var_given', 'fixed', 'drop_iface', 'lambda_list')
+    near = g.chance(0.4)
+    g.tag(kind)
+    if near:
+        g.tag('near_other')
+    odecl(g, 'owidth')
+    if kind == 'value_called':
+        odecl(g, 'oxs', 'oys')
+        top(g, 'func o_wipe_read(s: String) -> Int {\n    oxs = [oname(7)]\n    return owidth(s, 1)\n}')
+        b.line('val u = o_wipe_read')
+        if near:
+            # a local that no closure shares: an unknown function cannot reach it
+            b.line('var ls = [oname(1), oname(2)]')
+            b.line('println("{u(ls[0])}")')
+        else:
+            b.line('println("{u(oxs[0])}")')
+    elif kind == 'closure_called':
+        b.line('var s = oname(1)')
+        b.line('var t = oname(2)')
+        target = 't' if near else 's'
+        b.line(f'val u = func(k: String) -> Int {{\n    {target} = oname(7)\n    return owidth(k, 1)\n}}')
+        b.line('println("{u(s)} {t.len()}")')
+    elif kind == 'var_given':
+        b.line('var xs = [oname(1), oname(2)]')
+        b.line('var ys = [oname(3), oname(4)]')
+        if near:
+            # by value: a function value with a `var` parameter given `ys`
+            # frees it under the caller, with or without an earlier operand
+            top(g, 'func o_count(k: [String]) -> Int {\n    return k.len()\n}')
+            b.line('val f = o_count')
+            b.line('println("{owidth(xs[0], f(ys))}")')
+        else:
+            odecl(g, 'o_assign')
+            b.line('val f = o_assign')
+            b.line('println("{owidth(xs[0], f(xs))}")')
+    elif kind == 'fixed':
+        top(g, 'func o_first(a: [String; 2], n: Int) -> Int {\n    return owidth(a[0], n)\n}')
+        top(g, 'func o_set0(var a: [String; 2]) -> Int {\n    a[0] = oname(9)\n    return 1\n}')
+        b.line('var arr: [String; 2] = [oname(1), oname(2)]')
+        b.line('var brr: [String; 2] = [oname(3), oname(4)]')
+        b.line(f'println("{{o_first(arr, o_set0({"brr" if near else "arr"}))}}")')
+    elif kind == 'drop_iface':
+        odecl(g, 'oxs', 'oys')
+        target = 'oys' if near else 'oxs'
+        top(g, 'object ODropI {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n'
+               f'    drop {{\n        {target} = [oname(7)]\n    }}\n}}')
+        top(g, 'interface OThing {\n    func id() -> Int\n}')
+        top(g, 'patch object ODropI impl OThing {\n    func id() -> Int {\n        return self.n\n    }\n}')
+        top(g, 'var othing: OThing? = ODropI(1)')
+        top(g, 'func o_unthing() -> Int {\n    othing = null\n    return 1\n}')
+        b.line('println("{owidth(oxs[0], o_unthing())}")')
+    else:
+        odecl(g, 'OP')
+        top(g, 'func o_via_list(s: String, f: func() -> Int) -> Int {\n    val fs = [f]\n'
+               '    val n = fs[0]()\n    return owidth(s, n)\n}')
+        b.line('val h = shared OP(oname(1))')
+        b.line('var t = oname(2)')
+        # another handle of the same type may name the same object: the near
+        # miss changes a local string instead
+        target = 't' if near else 'h.nm'
+        b.line(f'val total = o_via_list(h.nm, func() -> Int {{\n    {target} = oname(7)\n    return 1\n}})')
+        b.line('println("{total} {t.len()}")')
+    g.safe = near
+    g.must = not near
+    return b
+
+
 def area_operand(g):
     """An operand that names a place (a list element, a whole list, a field,
     an object) is read where it is, and a later operand of the same call,
@@ -1699,6 +1775,8 @@ def area_operand(g):
         return operand_callee(g, b)
     if r < 0.4:
         return operand_parts(g, b)
+    if r < 0.55:
+        return operand_values(g, b)
     what = g.pick('elem', 'elem', 'elem', 'list', 'field', 'object')
     g.tag(what)
     near = g.pick(None, None, None, 'other', 'first', 'bound', 'copy', 'stored', 'inplace') \

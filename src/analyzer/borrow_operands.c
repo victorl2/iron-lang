@@ -268,6 +268,15 @@ static void collect_blocks(const Iron_Type *t, const Iron_Node ***out, const Iro
             }
             break;
         }
+        case IRON_TYPE_INTERFACE: case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM:
+        case IRON_TYPE_ERROR:
+            /* What an interface value is, what a closure captured and what
+             * a type parameter stands for are not known here: any block of
+             * the program. */
+            for (int i = 0; i < (int)shlen(g_blocks); i++)
+                for (int k = 0; k < (int)arrlen(g_blocks[i].value); k++)
+                    arrput(*out, g_blocks[i].value[k]);
+            break;
         default: break;
     }
 }
@@ -278,7 +287,8 @@ static const Iron_Node **blocks_of(const Iron_Type *t) {
     if (!t || !g_blocks) return NULL;
     switch ((int)t->kind) {
         case IRON_TYPE_OBJECT: case IRON_TYPE_ENUM: case IRON_TYPE_NULLABLE: case IRON_TYPE_RC:
-        case IRON_TYPE_ARRAY: case IRON_TYPE_TUPLE:
+        case IRON_TYPE_ARRAY: case IRON_TYPE_TUPLE: case IRON_TYPE_INTERFACE: case IRON_TYPE_FUNC:
+        case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
             break;
         default: return NULL;
     }
@@ -547,6 +557,9 @@ typedef struct {
      * this call, whose changes are listed apart. */
     const Iron_Node      *fn_decl;
     bool                  arg_known;
+    /* PARAM: the place is given to a function value, which may replace it
+     * whatever the parameter it is given from. */
+    bool                  given;
 } Change;
 
 typedef void (*ChangeSink)(void *ctx, const Change *ch);
@@ -738,6 +751,11 @@ static void callee_changes(const Operands *c, const Iron_BorrowSummaries *table,
     }
 }
 
+static bool unknown_method(const Iron_MethodCallExpr *mc, bool *field);
+static void value_call_arguments(const Operands *c, const Iron_BorrowSummaries *table,
+                                 const Iron_Node *n, Iron_Node **args, int argc, ChangeSink sink,
+                                 void *ctx);
+
 /* What the built-in method `mc` changes of its receiver. */
 static void builtin_changes(const Operands *c, const Iron_BorrowSummaries *table, Iron_Node *n,
                             ChangeSink sink, void *ctx) {
@@ -746,30 +764,14 @@ static void builtin_changes(const Operands *c, const Iron_BorrowSummaries *table
     int recv = builtin_recv(rt);
     Path p;
     if (recv < 0) {
-        const Iron_Type *t = referred(rt);
-        /* A method the checker has no declaration for, on a value that is
-         * not a built-in collection: a function kept in a field, a method
-         * of a type parameter. */
-        if (mc->intrinsic || mc->is_builtin_copy || mc->is_builtin_to_string || mc->is_builtin_len ||
-            mc->is_memberwise || mc->is_task_take)
-            return;
-        if (t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_ENUM ||
-                  t->kind == IRON_TYPE_TUPLE))
-            return;
         /* A function kept in a field is run; a method of a type that is
          * not known may also change its receiver. */
         bool field = false;
-        if (t && t->kind == IRON_TYPE_OBJECT && t->object.decl) {
-            const Iron_ObjectDecl *od = t->object.decl;
-            for (int i = 0; i < od->field_count && !field; i++) {
-                const Iron_Field *f = (const Iron_Field *)od->fields[i];
-                field = f && f->kind == IRON_NODE_FIELD && f->name && mc->method &&
-                        strcmp(f->name, mc->method) == 0;
-            }
-        }
+        if (!unknown_method(mc, &field)) return;
         if (!field && path_of(c, table, mc->object, &p))
             emit_place(sink, ctx, &p, n, NULL, (Iron_Span){0});
         emit_kind(sink, ctx, IRON_OPW_UNKNOWN, n, NULL, (Iron_Span){0});
+        if (field) value_call_arguments(c, table, n, mc->args, mc->arg_count, sink, ctx);
         return;
     }
     const Iron_BorrowBuiltin *b = iron_borrow_builtin((Iron_BorrowBuiltinRecv)recv, mc->method);
@@ -785,6 +787,65 @@ static void builtin_changes(const Operands *c, const Iron_BorrowSummaries *table
         extend(&p, "items", false, NULL);
     }
     emit_place(sink, ctx, &p, n, NULL, (Iron_Span){0});
+}
+
+/* A method call the checker has no declaration for, on a value that is
+ * not a built-in collection: a function kept in a field, a method of a type
+ * parameter. `*field`: the name is a field of the receiver's type. */
+static bool unknown_method(const Iron_MethodCallExpr *mc, bool *field) {
+    const Iron_Type *rt = expr_type(mc->object);
+    const Iron_Type *t = referred(rt);
+    *field = false;
+    if (builtin_recv(rt) >= 0) return false;
+    if (mc->intrinsic || mc->is_builtin_copy || mc->is_builtin_to_string || mc->is_builtin_len ||
+        mc->is_memberwise || mc->is_task_take)
+        return false;
+    if (t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_ENUM ||
+              t->kind == IRON_TYPE_TUPLE))
+        return false;
+    if (t && t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        const Iron_ObjectDecl *od = t->object.decl;
+        for (int i = 0; i < od->field_count && !*field; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            *field = f && f->kind == IRON_NODE_FIELD && f->name && mc->method &&
+                     strcmp(f->name, mc->method) == 0;
+        }
+    }
+    return true;
+}
+
+/* A call written `f(...)` with no declaration behind it. A built-in
+ * function, a cast, a positional construction and a desugared container
+ * constructor run no code of the program; anything else is a function
+ * value. */
+static bool value_call(const Iron_CallExpr *ce) {
+    const Iron_Node *target = ce->callee;
+    const Iron_Symbol *sym = target && target->kind == IRON_NODE_IDENT
+                                 ? ((const Iron_Ident *)target)->resolved_sym : NULL;
+    bool quiet = ce->desugared || ce->is_primitive_cast ||
+                 (sym && (sym->sym_kind == IRON_SYM_FUNCTION || sym->sym_kind == IRON_SYM_TYPE ||
+                          sym->sym_kind == IRON_SYM_ENUM || sym->sym_kind == IRON_SYM_ENUM_VARIANT)) ||
+                 (target && target->kind == IRON_NODE_IDENT && !sym);
+    return !quiet;
+}
+
+/* The type of a function value does not say which of its parameters are
+ * `var`: a function with a `var` parameter is a value of the same type as
+ * one without. A place given to a function value may be replaced by it. */
+static void value_call_arguments(const Operands *c, const Iron_BorrowSummaries *table,
+                                 const Iron_Node *n, Iron_Node **args, int argc, ChangeSink sink,
+                                 void *ctx) {
+    for (int i = 0; i < argc; i++) {
+        Path p;
+        if (!args[i] || !path_of(c, table, args[i], &p) || !owns_memory(p.type, 0)) continue;
+        Change ch;
+        memset(&ch, 0, sizeof(ch));
+        ch.kind = IRON_OPW_PARAM;
+        ch.path = p;
+        ch.at = n;
+        ch.given = true;
+        sink(ctx, &ch);
+    }
 }
 
 /* The lambda a `val` was declared with, when `x` names such a `val`. */
@@ -834,11 +895,6 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
         } else if (n->kind == IRON_NODE_CALL) {
             const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
             const Iron_Node *target = ce->callee;
-            const Iron_Symbol *sym = target && target->kind == IRON_NODE_IDENT
-                                         ? ((const Iron_Ident *)target)->resolved_sym : NULL;
-            /* A built-in function, a cast, a positional construction and a
-             * desugared container constructor run no code of the program;
-             * anything else is a function value. */
             const Iron_Node *held = held_lambda(target);
             if (held) {
                 /* A lambda this function wrote: its body is read where it
@@ -847,11 +903,10 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
                 if (c) lambda_changes(c, table, held, sink, ctx);
                 return;
             }
-            bool quiet = ce->desugared || ce->is_primitive_cast ||
-                         (sym && (sym->sym_kind == IRON_SYM_FUNCTION || sym->sym_kind == IRON_SYM_TYPE ||
-                                  sym->sym_kind == IRON_SYM_ENUM || sym->sym_kind == IRON_SYM_ENUM_VARIANT)) ||
-                         (target && target->kind == IRON_NODE_IDENT && !sym);
-            if (!quiet) emit_unknown(sink, ctx, n, NULL, (Iron_Span){0}, target);
+            if (value_call(ce)) {
+                emit_unknown(sink, ctx, n, NULL, (Iron_Span){0}, target);
+                value_call_arguments(c, table, n, args, argc, sink, ctx);
+            }
         }
     } else {
         callee_changes(c, table, n, callee, false, sink, ctx);
@@ -976,8 +1031,10 @@ static void write_sink(void *ctx, const Change *ch) {
             int count, recv;
             decl_params(s->decl, &params, &count, &recv);
             const Iron_Param *pm = (const Iron_Param *)d;
-            /* A parameter passed by value is the callee's own. */
-            if (!pm->is_var && !pm->is_mut_receiver) return;
+            /* A parameter passed by value is the callee's own, unless it
+             * is given on to a function value: what that replaces is the
+             * storage the caller still refers to. */
+            if (!pm->is_var && !pm->is_mut_receiver && !ch->given) return;
             int at = -1;
             for (int i = 0; i < count; i++)
                 if (params[i] == d) at = i;
@@ -1212,12 +1269,14 @@ static bool steps_meet(const Hold *h, int pfrom, const Path *ch, int cfrom) {
         return k >= 0 && cn <= k && !ch->cut;
     }
     /* An element replaced where it is leaves the list that holds it as
-     * it was read: the same buffer, the same length. */
+     * it was read: the same buffer, the same length. A fixed array and a
+     * bounded vector are read element by element: what was read keeps the
+     * element that is released. */
     const Iron_Type *held = strip_null(p->type);
     /* A callee that is running may have read an element before it is
      * replaced: that is harmless only for elements that own no memory. */
     if (cn > pn && !p->cut && !ch->steps[cfrom + pn] && held && held->kind == IRON_TYPE_ARRAY &&
-        (!h->during || !owns_memory(held->array.elem, 0)))
+        held->array.size < 0 && (!h->during || !owns_memory(held->array.elem, 0)))
         return false;
     /* A change behind a handle the held value holds is not in the value. */
     if (cn > pn && !p->cut && ch->handle >= p->depth - pfrom + cfrom && ch->handle < ch->depth)
@@ -1322,6 +1381,28 @@ static bool kept_by_handle(const Path *p) {
            (p->decl->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)p->decl)->is_global);
 }
 
+/* A local of this function named directly, no pointer or handle crossed:
+ * its own storage. */
+static bool own_storage(const Path *p) {
+    const Iron_Node *d = p->decl;
+    if (p->self || p->indirect || p->handle >= 0 || !p->root || !d) return false;
+    return (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global) ||
+           (d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global);
+}
+
+/* A place inside an object that a `shared` handle owns: the first step
+ * from the root crosses the handle, and no step crosses a pointer, which
+ * may lead anywhere. */
+static bool in_shared_object(const Path *p) {
+    const Iron_Type *t = p->depth > 0 ? strip_null(p->types[0]) : NULL;
+    if (p->cut || !t || (t->kind != IRON_TYPE_RC && t->kind != IRON_TYPE_WEAK_RC)) return false;
+    for (int i = 1; i < p->depth; i++) {
+        const Iron_Type *s = strip_null(p->types[i]);
+        if (!s || s->kind == IRON_TYPE_PTR) return false;
+    }
+    return true;
+}
+
 static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     const Path *p = &h->path;
     if (ch->kind == IRON_OPW_ALL) return true;
@@ -1340,6 +1421,9 @@ static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
      * a value of the same type somewhere along each, and the same steps
      * below it. Two bindings named directly are two values. */
     if (p->alias < 0 || q->alias < 0 || (!p->indirect && !q->indirect)) return false;
+    /* An object behind a `shared` handle is on the heap: no local of this
+     * function is a part of it, whoever shares the local. */
+    if ((own_storage(p) && in_shared_object(q)) || (own_storage(q) && in_shared_object(p))) return false;
     for (int i = p->alias; i <= p->depth; i++) {
         const Iron_Type *pt = referred(i < p->depth ? p->types[i] : p->type);
         if (!pt) continue;
@@ -1646,6 +1730,16 @@ typedef struct {
     Hold       *holds, *mine;
 } CallScratch;
 
+/* The lambdas written in an argument, those inside another lambda apart
+ * (they are read with it). */
+static bool given_visit(Iron_Visitor *v, Iron_Node *n) {
+    Later *l = v->ctx;
+    if (l->done) return false;
+    if (n->kind != IRON_NODE_LAMBDA) return true;
+    lambda_changes(l->c, l->c->summaries, n, later_sink, l);
+    return false;
+}
+
 static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
     Iron_Node **operands = x->operands;
     bool *address = x->address, *stored = x->stored;
@@ -1660,6 +1754,7 @@ static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
     int pcount = 0, recv = 0;
     if (callee) decl_params(callee, &params, &pcount, &recv);
     bool positional = false;
+    int kept = -1;
     if (!callee && n->kind == IRON_NODE_CONSTRUCT) positional = true;
     if (!callee && n->kind == IRON_NODE_CALL) {
         const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
@@ -1668,8 +1763,18 @@ static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
         if (sym && sym->sym_kind == IRON_SYM_TYPE && !ce->desugared) positional = true;
         /* A function value is read before its arguments. */
         if (!sym && ce->callee && ce->callee->kind != IRON_NODE_IDENT) operands[count++] = ce->callee;
-        else if (sym && (sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM))
+        else if (sym && (sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM)) {
+            /* A closure called through a local binding is kept for the
+             * call: one that replaces the binding it is in goes on running
+             * (tests/integration/v4/regressions/closure_replaces_itself).
+             * One called from a global, a field or an element is not. */
+            const Iron_Node *d = sym->decl_node;
+            if (d && (d->kind == IRON_NODE_PARAM ||
+                      (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global) ||
+                      (d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global)))
+                kept = count;
             operands[count++] = ce->callee;
+        }
     }
     int base = 0;
     if (n->kind == IRON_NODE_METHOD_CALL) {
@@ -1716,7 +1821,7 @@ static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
         bool kept_alive = i < base && ot && ot->kind == IRON_TYPE_RC;
         /* By value, or by an address that a change of its container
          * ends (an element, a place behind a handle). */
-        holds[i] = (stored[i] || kept_alive) ? (Hold){ HELD_NOT, {0}, operands[i], false }
+        holds[i] = (stored[i] || kept_alive || i == kept) ? (Hold){ HELD_NOT, {0}, operands[i], false }
                                              : hold_of(c, operands[i], address[i]);
         holds[i].during = true;
         /* By address, only the receiver of a method: a `var` argument and
@@ -1734,31 +1839,33 @@ static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
     Later l = { c, n, holds, count, false, true };
     if (callee && arrlen(iron_borrow_structural_writes_of(callee)) > 0)
         callee_changes(c, c->summaries, n, callee, false, later_sink, &l);
-    const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(c->summaries, callee) : NULL;
+    /* The function called is a value: a lambda this function wrote is what
+     * its body does; any other may be any function of the program. */
+    if (!callee && n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        const Iron_Node *lambda = held_lambda(ce->callee);
+        if (lambda) lambda_changes(c, c->summaries, lambda, later_sink, &l);
+        else if (value_call(ce)) emit_unknown(later_sink, &l, n, NULL, (Iron_Span){0}, ce->callee);
+    } else if (!callee && n->kind == IRON_NODE_METHOD_CALL) {
+        bool field = false;
+        if (unknown_method((const Iron_MethodCallExpr *)n, &field))
+            emit_kind(later_sink, &l, IRON_OPW_UNKNOWN, n, NULL, (Iron_Span){0});
+    }
+    /* A lambda written in an argument, or a function named as one, may be
+     * run by the callee between the read of what the call was lent and its
+     * use (`width(k, f())` in the callee). Whether the callee runs it is
+     * not asked: it may run it from a list, a field or another closure it
+     * put it in, which its summary does not say. */
     for (int i = 0; i < argc && !l.done; i++) {
+        if (!args[i]) continue;
         const Iron_Node *named = function_named(args[i]);
-        if (!args[i] || (args[i]->kind != IRON_NODE_LAMBDA && !named)) continue;
-        Hold *mine = x->mine;
-        int any = 0;
-        for (int k = 0; k < count; k++) {
-            mine[k] = holds[k];
-            if (mine[k].how == HELD_NOT) continue;
-            if (callee && pcount - recv == argc) {
-                /* A function the callee never runs changes nothing during
-                 * the call. One it runs may run between the read of what
-                 * the call was lent and its use (`width(k, f())` in the
-                 * callee): whether the callee uses the parameter after
-                 * the function returned does not tell. */
-                int slot = iron_borrow_summary_slot(s, callee, recv + i);
-                const Iron_BorrowParamSummary *ps = iron_borrow_summary_param(s, slot);
-                if (!iron_borrow_decl_is_foreign(callee) && !ps->calls) mine[k].how = HELD_NOT;
-            }
-            if (mine[k].how != HELD_NOT) any++;
+        Later inner = { c, n, holds, count, false, true };
+        if (named) {
+            callee_changes(c, c->summaries, n, named, true, later_sink, &inner);
+        } else {
+            Iron_Visitor v = { &inner, given_visit, NULL };
+            iron_ast_walk(args[i], &v);
         }
-        if (!any) continue;
-        Later inner = { c, n, mine, count, false, true };
-        if (named) callee_changes(c, c->summaries, n, named, true, later_sink, &inner);
-        else lambda_changes(c, c->summaries, args[i], later_sink, &inner);
         l.done = inner.done;
     }
 }
