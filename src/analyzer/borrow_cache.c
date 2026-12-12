@@ -1067,6 +1067,17 @@ static bool is_typed_expr(Iron_NodeKind kind) {
     }
 }
 
+/* A callee that gives an argument (or a value of a type argument) to a
+ * task: the caller is checked with what its argument may hide (#1467). */
+static bool callee_gives_to_task(const Iron_BorrowKeys *k, const Iron_Node *callee) {
+    const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(k->summaries, callee) : NULL;
+    if (!s) return false;
+    if (s->task_fact_count) return true;
+    for (int i = 0; i < s->param_count; i++)
+        if (s->params[i].task.line) return true;
+    return false;
+}
+
 static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
     Iron_BorrowKeys *k = (Iron_BorrowKeys *)v->ctx;
     if (is_typed_expr(node->kind))
@@ -1100,6 +1111,7 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
                 ptrdiff_t at = hmgeti(k->unit_of, (const Iron_Node *)sym->decl_node);
                 if (at >= 0) name_unit(k, k->unit_of[at].value);
                 else k->h = mix(k->h, callee_sig(k, sym->decl_node));
+                if (callee_gives_to_task(k, sym->decl_node)) k->cur_has_task = true;
             }
             break;
         }
@@ -1118,6 +1130,7 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
              * method's own hash. */
             const Iron_Node *callee = iron_borrow_callee_of(k->summaries, node);
             if (callee) k->h = mix(k->h, callee_sig(k, callee));
+            if (callee_gives_to_task(k, callee)) k->cur_has_task = true;
             break;
         }
         case IRON_NODE_SPAWN:

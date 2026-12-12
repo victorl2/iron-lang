@@ -1,0 +1,30 @@
+-- B7: an object whose `func` field holds a closure that writes a `var` it
+-- captured is not thread-safe: every copy runs the closure over the same
+-- cell (#1467). A task may not capture it.
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+//iron:borrow
+func main() {
+    val c = make()
+    val t = spawn("bump") {
+        for i in range(1000) {
+            c.bump()
+        }
+        return 0
+    }
+    for i in range(1000) {
+        c.bump()
+    }
+    await t
+    println("{c.bump()}")
+}

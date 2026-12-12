@@ -1355,6 +1355,76 @@ with a race 0 in both. The 96 changed verdicts are all race-free programs
 newly accepted. Seven `strict` remain, in hand-off programs where a task
 that sent a handle is awaited.
 
+### Values that hide state (#1467, #1419)
+
+A value whose type says nothing about what it holds crossed threads
+unchecked: an object with a plain `func` field holding a closure that
+writes a `var` it captured, in a task's capture, a task's result, a
+`shared Channel[T]` and a `shared Mutex(T)`. `iron_thread_unsafe_type`
+asked without `require_proof` treated every `func`, interface and type
+parameter as thread-safe; the captures of a closure were looked at only
+for a value that is itself a `func` with its lambda in view
+(`iron_thread_unsafe_value`). Once the closure sat in a field, an element
+or a payload, or came back from a call, nothing looked. The summaries did
+record that the field crosses (`task-field(O.f)`), and nothing was
+checked against the fact without a written `threadsafe`.
+
+The calibration never produced it because the reference model had no such
+value: every object in it was a `shared Cell`, and its one closure took a
+named function. `thread_model.py` now has a `Counter` (a `func` field over
+a captured `var`), held as it is and inside a `func` value, a list, an
+optional, a tuple, an enum payload, a generic object and an interface
+value, crossing by capture, result, channel, lock and a callee that
+starts a task, or staying on one thread; `thread_fuzz.py --closures` adds
+one to every program of a seed, from a stream of its own, so the trees
+without it are unchanged.
+
+| Seeds 1-6000 | accept | reject | accepted with a race | rejected without a race |
+|---|---|---|---|---|
+| main, either writing | 1,503 | 4,497 | 0 | 1,361 |
+| now, either writing | 1,503 | 4,497 | 0 | 1,361 |
+| main, `--closures`, either writing | 1,461 | 4,525 | 289 | 1,089 |
+| now, `--closures`, either writing | 577 | 5,423 | 0 | 1,684 |
+
+The 289: capture 71, result 115, callee 66, channel 23, lock 14 (14
+programs that copy an interface value stop at `E0286` on main), in every
+one of the eight ways the value is held (a lock holding a bare `func` was
+drawn too rarely to race). No verdict of the programs without such a value
+changed. Of the 595 more rejections with no race in the run, all are
+programs in which the value does cross and the threads happen to be
+ordered (an awaited task, a use before the spawn): the rule is on the
+type, as it is for a pointer and a view, and follows no ordering.
+
+The rule (`thread_safety.c`): the program's lambdas and implementing
+types say what a `func` type and an interface may hide
+(`iron_thread_hidden_build`, made when first asked). A lambda that
+captures a `var`, a `heap` value, or a value with a pointer, a view or
+hidden state in it makes its `func` type one that hides state; an object
+that implements an interface and holds such a part does the same for the
+interface. `part_of` reports such a type as `IRON_THREAD_PART_HIDDEN`
+unless it is written `threadsafe`. `iron_thread_unsafe_type` asks in two
+passes: first for what no ordering makes safe (pointer, view, hidden
+state), looking through `shared` and `weak` handles, so that a handle met
+first does not answer for the whole value; then as before. The same
+answer serves a capture, a send, what a lock holds, a `task(parameter)`
+argument and `frozen()`, which now judges a `Mutex` or `RWLock` field by
+what it holds (#1419). A `func` value that is itself captured or sent is
+judged by its closure when that is in view, and a `func` parameter is
+left to the check of each call. A global that holds such a value is
+recorded as read in the summaries (by `iron_thread_may_hide`, which asks
+the type alone, so that a summary does not depend on the program's
+closures), and a task that reads it is `E0380`. The cache keys a function
+that starts a task, sends, or calls a function that gives an argument to
+a task on the table (`iron_borrow_hidden_reach_hash`).
+
+A closure that captures a `shared` handle to an object that can be
+written is not this rule's: the handle is followed as an object the
+value reaches (#1318).
+
+Fixtures: `thread_hidden_{capture,result,channel,mutex,interface,wrapped,
+global,argument}`, `thread_lock_field_hidden` (rejected),
+`thread_func_values` (accepted, run under TSan); stored cases `1467_*`.
+
 ### Identity for what a local reaches (#1324)
 
 Three correct shapes of #1318 were rejected because an object reached

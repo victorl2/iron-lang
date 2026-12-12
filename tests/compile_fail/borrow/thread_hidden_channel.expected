@@ -1,0 +1,1 @@
+error[E0379]: the value sent on this channel cannot cross threads: its field `bump` is a `func() -> Int`, and a closure of that type captures the `var` `n`

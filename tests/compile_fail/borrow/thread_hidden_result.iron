@@ -1,0 +1,30 @@
+-- B7: a task returns a value that hides state while a task it left
+-- running still holds it (#1467): the inner task may not capture it.
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("make") {
+        val c = make()
+        spawn("inner") {
+            for i in range(1000) {
+                c.bump()
+            }
+        }
+        return c
+    }
+    val c = await t
+    for i in range(1000) {
+        c.bump()
+    }
+}

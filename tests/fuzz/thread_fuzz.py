@@ -2,15 +2,24 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles]     print the program of a seed
+    thread_fuzz.py show SEED [--handles] [--closures]   print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
 With `--handles` every lock, channel and flag of a program is made behind a
 `shared` handle and tasks capture the handle (#1405): the same trees, the
 same races and the same documented verdict. `suite` and `cases` run both
 writings.
+
+With `--closures` every program also holds a value that hides state
+(#1467): an object whose `func` field is a closure that writes a `var` it
+captured, used as it is or inside a `func` value, a list, an optional, a
+tuple, an enum payload, a generic object or an interface value, and
+crossing to another thread by a task's capture, a task's result, a
+channel, a lock or a callee that starts a task, or staying where it is.
+The trees without it are the ones of the same seed. `suite` runs it in
+both writings.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -324,11 +333,110 @@ def results_channel(prog, seed):
     return True
 
 
-def generate(seed, handles=False):
+def hidden_values(prog, seed):
+    """The third writing (`--closures`, #1467): a value that hides state is
+    added to the program, a `Counter` whose closure writes a `var` it
+    captured, held as it is or inside another value, and crossing to
+    another thread in one of the ways a value can, or in none. Drawn from a
+    stream of its own. Returns the tags of what was added."""
+    r = random.Random(seed * 104729 + 1467)
+    wrap = r.choice(sorted(tm.KW))
+    how = r.choice(['capture', 'capture', 'channel', 'mutex', 'result', 'callee', 'local',
+                    'local_channel', 'local_mutex'])
+    body = list(prog.body)
+    head = [('decl', 'counter', 'kc', None), ('decl', 'kw:' + wrap, 'kv', 'kc')]
+    call = ('acc', 'k:' + wrap, 'kv', 'w')
+    own = ('acc', 'k:obj', 'kc', 'w')
+
+    def inject(stmts, what, chance, done):
+        """WHAT added to the body of spawns, each with CHANCE."""
+        res = []
+        for s in stmts:
+            if s[0] == 'spawn' and r.random() < chance:
+                inner = list(s[2])
+                inner.insert(r.randrange(len(inner) + 1), what)
+                s = ('spawn', s[1], inner)
+                done[0] += 1
+            elif s[0] == 'spawn':
+                s = ('spawn', s[1], inject(s[2], what, chance, done))
+            elif s[0] in ('loop', 'if0'):
+                s = (s[0], inject(s[1], what, chance, done))
+            res.append(s)
+        return res
+
+    def into_tasks(what):
+        nonlocal body
+        done = [0]
+        body = inject(body, what, 0.5, done)
+        if not done[0]:
+            body = inject(body, what, 1.0, done)
+        if not done[0]:
+            at = r.randrange(len(body) + 1)
+            body[at:at] = [('spawn', 'kt', [what])] + ([('await', 'kt')] if r.random() < 0.5 else [])
+
+    def by_first_thread(*choices):
+        if r.random() < 0.75:
+            body.insert(r.randrange(len(body) + 1), r.choice(choices))
+
+    if how == 'capture':
+        into_tasks(call)
+        by_first_thread(call, own)
+    elif how == 'mutex':
+        head.append(('decl', 'cmutex:' + wrap, 'km', 'kc'))
+        guarded = ('acc', 'kguard:' + wrap, 'km', 'w')
+        into_tasks(guarded)
+        by_first_thread(own, own, guarded)
+    elif how == 'channel':
+        # the receiver is a task of the outer block: it runs once, and the
+        # value is in the channel before it starts
+        head += [('decl', 'cchan:' + wrap, 'kch', None), ('sendk', 'kch', 'kc', wrap)]
+        taken = ('acc', 'krecv:' + wrap, 'kch', 'w')
+        tops = [i for i, s in enumerate(body) if s[0] == 'spawn']
+        if tops:
+            i = r.choice(tops)
+            inner = list(body[i][2])
+            inner.insert(r.randrange(len(inner) + 1), taken)
+            body[i] = ('spawn', body[i][1], inner)
+        else:
+            at = r.randrange(len(body) + 1)
+            body[at:at] = [('spawn', 'kt', [taken])] + ([('await', 'kt')] if r.random() < 0.5 else [])
+        by_first_thread(call, own)
+    elif how == 'result':
+        inner = [('decl', 'counter', 'kr', None), ('acc', 'k:obj', 'kr', 'w')]
+        if r.random() < 0.5:
+            # a task nobody awaits keeps the counter the result is
+            inner.append(('spawn', None, [('acc', 'k:obj', 'kr', 'w')]))
+        made = [('spawnr', 'kt', inner, 'kr'), ('awaitr', 'kt', 'kg'), ('acc', 'k:obj', 'kg', 'w')]
+        if r.random() < 0.3:
+            made += [('spawn', 'ku', [('acc', 'k:obj', 'kg', 'w')]), ('acc', 'k:obj', 'kg', 'w'),
+                     ('await', 'ku')]
+        at = r.randrange(len(body) + 1)
+        body[at:at] = made
+    elif how == 'callee':
+        body.insert(r.randrange(len(body) + 1), ('acc', 'kdetach', 'kc', 'w'))
+        by_first_thread(call, own)
+    elif how == 'local_channel':
+        head += [('decl', 'cchan:' + wrap, 'kch', None), ('sendk', 'kch', 'kc', wrap),
+                 ('acc', 'krecv:' + wrap, 'kch', 'w')]
+        by_first_thread(call, own)
+    elif how == 'local_mutex':
+        head.append(('decl', 'cmutex:' + wrap, 'km', 'kc'))
+        body.insert(r.randrange(len(body) + 1), ('acc', 'kguard:' + wrap, 'km', 'w'))
+        by_first_thread(own)
+    else:
+        for _ in range(2):
+            body.insert(r.randrange(len(body) + 1), r.choice([call, own]))
+    prog.body = head + body
+    return {'closure_' + how, 'held_' + wrap}
+
+
+def generate(seed, handles=False, closures=False):
     g = Gen(seed)
     p = g.program()
     if results_channel(p, seed):
         g.tags.add('results_channel')
+    if closures:
+        g.tags |= hidden_values(p, seed)
     p.tags = sorted(g.tags)
     p.handles = handles
     return p
@@ -563,6 +671,49 @@ CASES = {
         ('decl', 'mutex', 'lock', None),
         ('spawn', 't', [('acc', 'guard', 'lock', 'w')]),
         ('acc', 'relock', 'lock', 'r'), ('await', 't')),
+    # #1467: a value that hides state (an object whose `func` field is a
+    # closure writing a `var` it captured) crosses threads. By a task's
+    # capture,
+    '1467_capture': _case(
+        ('decl', 'counter', 'kc', None),
+        ('spawn', 'a', [('acc', 'k:obj', 'kc', 'w')]),
+        ('acc', 'k:obj', 'kc', 'w'), ('await', 'a')),
+    # as the result of a task that leaves another one running with it,
+    '1467_result': _case(
+        ('spawnr', 'a', [('decl', 'counter', 'kr', None),
+                         ('spawn', None, [('acc', 'k:obj', 'kr', 'w')])], 'kr'),
+        ('awaitr', 'a', 'kg'), ('acc', 'k:obj', 'kg', 'w')),
+    # on a channel,
+    '1467_channel': _case(
+        ('decl', 'counter', 'kc', None), ('decl', 'cchan:obj', 'kch', None),
+        ('sendk', 'kch', 'kc', 'obj'),
+        ('spawn', 'a', [('acc', 'krecv:obj', 'kch', 'w')]),
+        ('acc', 'k:obj', 'kc', 'w'), ('await', 'a')),
+    # and in a lock: the lock orders the tasks, and nothing orders them
+    # with the copy outside it.
+    '1467_mutex': _case(
+        ('decl', 'counter', 'kc', None), ('decl', 'cmutex:obj', 'km', 'kc'),
+        ('spawn', 'a', [('acc', 'kguard:obj', 'km', 'w')]),
+        ('acc', 'k:obj', 'kc', 'w'), ('await', 'a')),
+    # Inside another value: a list, and an interface value.
+    '1467_in_list': _case(
+        ('decl', 'counter', 'kc', None), ('decl', 'kw:list', 'kv', 'kc'),
+        ('spawn', 'a', [('acc', 'k:list', 'kv', 'w')]),
+        ('acc', 'k:obj', 'kc', 'w'), ('await', 'a')),
+    '1467_in_interface': _case(
+        ('decl', 'counter', 'kc', None), ('decl', 'kw:interface', 'kv', 'kc'),
+        ('decl', 'cchan:interface', 'kch', None), ('sendk', 'kch', 'kc', 'interface'),
+        ('spawn', 'a', [('acc', 'krecv:interface', 'kch', 'w')]),
+        ('acc', 'k:obj', 'kc', 'w'), ('await', 'a')),
+    # One thread: a task makes its own, returns it, and the thread that
+    # awaits it uses it; a channel and a lock that stay where they are.
+    '1467_one_thread': _case(
+        ('decl', 'counter', 'kc', None), ('decl', 'cchan:obj', 'kch', None),
+        ('decl', 'cmutex:obj', 'km', 'kc'),
+        ('sendk', 'kch', 'kc', 'obj'), ('acc', 'krecv:obj', 'kch', 'w'),
+        ('spawnr', 'a', [('decl', 'counter', 'kr', None), ('acc', 'k:obj', 'kr', 'w')], 'kr'),
+        ('acc', 'kguard:obj', 'km', 'w'),
+        ('awaitr', 'a', 'kg'), ('acc', 'k:obj', 'kg', 'w'), ('acc', 'k:obj', 'kc', 'w')),
 }
 
 # ---------------------------------------------------------------- oracle
@@ -645,11 +796,15 @@ def shrink(ironc, outdir, name, prog, want):
     return best
 
 
+def _stem(handles, closures):
+    return ('k' if closures else '') + ('h' if handles else 't')
+
+
 def _job(a):
-    ironc, outdir, seed, handles = a
-    prog = generate(seed, handles)
+    ironc, outdir, seed, handles, closures = a
+    prog = generate(seed, handles, closures)
     try:
-        res = classify(ironc, outdir, f"{'h' if handles else 't'}{seed}", prog)
+        res = classify(ironc, outdir, f"{_stem(handles, closures)}{seed}", prog)
     except Exception as e:  # a generator fault: a name out of scope
         res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
     res['seed'] = seed
@@ -657,9 +812,9 @@ def _job(a):
     return res
 
 
-def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False):
+def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, closures=False):
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s, handles) for s in seeds]
+    work = [(ironc, outdir, s, handles, closures) for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
         results = list(ProcessPoolExecutor(jobs).map(_job, work, chunksize=8))
@@ -683,20 +838,21 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False):
             if r.get('path') and os.path.exists(r['path']):
                 os.remove(r['path'])
         elif r['status'] == 'MISSED' and reduce:
-            shrink(ironc, outdir, f"{'h' if handles else 't'}{r['seed']}",
-                   generate(r['seed'], handles), 'MISSED')
+            shrink(ironc, outdir, f"{_stem(handles, closures)}{r['seed']}",
+                   generate(r['seed'], handles, closures), 'MISSED')
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
         if status not in ('MISSED', 'ELIDE') and quiet:
             continue
         print(f'{status} x{len(seeds)} (seeds {", ".join(map(str, seeds[:4]))}): {sig}',
               flush=True)
-    print(('threads (shared handles): ' if handles else 'threads: ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
+    print('threads' + (', values that hide state' if closures else '') +
+          (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
 
 # Stored cases the checker is documented to accept though they race.
 # Stored cases with no race: what the rule accepts must stay accepted.
-NO_RACE = {'stored_field_ordered', 'stored_global_ordered', '1408_workers_send_new', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
+NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '1408_workers_send_new', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
            '1324_lock_holds_holder', '1343_lock_twice'}
 GAPS = {}
 
@@ -729,8 +885,9 @@ def cases(ironc, outdir, handles=False):
 
 def main(argv):
     handles = '--handles' in argv
+    closures = '--closures' in argv
     if len(argv) >= 3 and argv[1] == 'show':
-        print(tm.render(generate(int(argv[2]), handles))[0])
+        print(tm.render(generate(int(argv[2]), handles, closures))[0])
         return 0
     if len(argv) < 4:
         print(__doc__)
@@ -741,15 +898,16 @@ def main(argv):
         return 1 if cases(ironc, outdir) + cases(ironc, outdir, True) else 0
     if mode == 'suite':
         bad = cases(ironc, outdir) + cases(ironc, outdir, True)
-        for h, last in ((False, 400), (True, 400)):
-            _, tot = run(ironc, outdir, range(1, last + 1), jobs, handles=h)
+        for h, k, last in ((False, False, 400), (True, False, 400), (False, True, 200),
+                           (True, True, 200)):
+            _, tot = run(ironc, outdir, range(1, last + 1), jobs, handles=h, closures=k)
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,
-                     handles=handles)
+                     handles=handles, closures=closures)
         return 1 if tot.get('MISSED') or tot.get('ELIDE') else 0
     print(__doc__)
     return 2

@@ -1,0 +1,35 @@
+-- B7: a `shared` handle to an object is thread-safe when nothing reached
+-- through it can be written with no lock. A lock field counts by what it
+-- holds (#1419): here a value that hides state.
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+object Vault {
+    val m: Mutex[Counter]
+}
+
+//iron:borrow
+func main() {
+    val c = make()
+    val v = shared Vault(Mutex(c))
+    val t = spawn("bump") {
+        for i in range(1000) {
+            val g = v.m.lock()
+            g.get().bump()
+        }
+        return 0
+    }
+    for i in range(1000) {
+        c.bump()
+    }
+    await t
+}

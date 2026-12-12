@@ -1,0 +1,89 @@
+-- Function values that cross threads without hiding state (#1467): a
+-- closure over immutable values, a named function, a closure whose state
+-- is in an atomic or a lock it captures, a `threadsafe func` field, and a
+-- counter over a `var` that each thread makes for itself.
+import atomic
+
+object Op {
+    val f: func(Int) -> Int
+}
+
+object Safe {
+    val f: threadsafe func(Int) -> Int
+}
+
+object Tally {
+    val bump: func() -> Int
+}
+
+func twice(x: Int) -> Int {
+    return x * 2
+}
+
+func shared_tally(n: shared AtomicInt) -> Tally {
+    return Tally(func() -> Int {
+        return n.add(1)
+    })
+}
+
+func locked_tally(m: shared Mutex[Int]) -> Tally {
+    return Tally(func() -> Int {
+        val g = m.lock()
+        val now: Int = g.get() + 1
+        g.set(now)
+        return now
+    })
+}
+
+object Local {
+    val next: func(Int) -> Float
+}
+
+func local_counter() -> Local {
+    var n = 0
+    return Local(func(step: Int) -> Float {
+        n = n + step
+        return Float(n)
+    })
+}
+
+//iron:borrow
+func main() {
+    val k = 3
+    val a = Op(twice)
+    val b = Op(func(x: Int) -> Int {
+        return x + k
+    })
+    val s = Safe(func(x: Int) -> Int {
+        return x * k
+    })
+    val hits = shared AtomicInt.new(0)
+    val total = shared Mutex(0)
+    val t1 = shared_tally(hits)
+    val t2 = locked_tally(total)
+    val ops = shared Channel[Op](1)
+    val w = spawn("worker") {
+        var sum = 0
+        for i in range(1000) {
+            sum += a.f(1) + b.f(1) + s.f(1)
+            t1.bump()
+            t2.bump()
+        }
+        val got = ops.recv()
+        -- a counter over a `var` that this thread made and keeps
+        val mine = local_counter()
+        mine.next(2)
+        return sum + got.f(10) + Int(mine.next(3))
+    }
+    ops.send(Op(func(x: Int) -> Int {
+        return x - k
+    }))
+    for i in range(1000) {
+        t1.bump()
+        t2.bump()
+    }
+    val own = local_counter()
+    own.next(1)
+    val r = await w
+    println("{r} {hits.get()} {total.lock().get()} {Int(own.next(1))}")
+}

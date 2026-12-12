@@ -217,6 +217,10 @@ static bool unsafe_argument(TaskWalk *w, const Iron_Node *arg, char *why, size_t
         const Iron_Node *d = sym ? sym->decl_node : NULL;
         if (d && id->resolved_type && (id->resolved_type->kind == IRON_TYPE_FUNC ||
                                        id->resolved_type->kind == IRON_TYPE_INTERFACE)) {
+            /* A function the caller gave is passed on: the summary says
+             * `task(parameter)`, and each call is checked with the closure
+             * it passes. */
+            if (d->kind == IRON_NODE_PARAM && id->resolved_type->kind == IRON_TYPE_FUNC) return false;
             if (d->kind == IRON_NODE_VAL_DECL)
                 return unsafe_argument(w, ((const Iron_ValDecl *)d)->init, why, size, depth + 1);
             if (d->kind == IRON_NODE_VAR_DECL) {

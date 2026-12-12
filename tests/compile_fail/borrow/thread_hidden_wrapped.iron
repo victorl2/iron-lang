@@ -1,0 +1,44 @@
+-- B7: a value that hides state is found at any depth: an enum payload in
+-- a list in a generic object (#1467).
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+object Wrap[T] {
+    val item: T
+}
+
+enum Slot {
+    Empty,
+    Full(Counter),
+}
+
+func poke(s: Slot) -> Int {
+    match s {
+        Slot.Full(c) -> {
+            return c.bump()
+        }
+        Slot.Empty -> {
+            return 0
+        }
+    }
+    return 0
+}
+
+//iron:borrow
+func main() {
+    val c = make()
+    val w = Wrap[[Slot]]([Slot.Full(c)])
+    for i in range(1000) parallel {
+        poke(w.item[0])
+    }
+    println("{c.bump()}")
+}

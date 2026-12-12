@@ -1,0 +1,33 @@
+-- B7: a global that holds a value hiding state is read by every thread
+-- that names it (#1467).
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+val tally = make()
+
+func hit() -> Int {
+    return tally.bump()
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("bump") {
+        for i in range(1000) {
+            hit()
+        }
+        return 0
+    }
+    for i in range(1000) {
+        hit()
+    }
+    await t
+}

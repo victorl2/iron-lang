@@ -1,0 +1,27 @@
+-- B7: a function value given to a callee that starts a task with it is
+-- judged by what it may hide when its closure is not in view (#1467).
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+func launch(work: func() -> Int) -> Int {
+    val t = spawn("w") {
+        return work()
+    }
+    return await t
+}
+
+//iron:borrow
+func main() {
+    val c = make()
+    val r = launch(c.bump)
+    println("{r + c.bump()}")
+}
