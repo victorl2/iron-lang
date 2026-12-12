@@ -77,18 +77,16 @@ typedef struct ParamEsc { Iron_Node *key; bool value; } ParamEsc;
 typedef struct MethodEnt { char *key; Iron_MethodDecl *value; } MethodEnt;
 typedef struct SpanSet { char *key; int value; } SpanSet;
 
-/* An owned list, or an object that holds one (recursively); with `iface`,
- * an interface value or an object that holds one instead. */
-static bool capture_holds(const struct Iron_Type *t, int depth, bool iface) {
+/* An owned list or an object holding one by value. */
+static bool capture_holds_list(const Iron_Type *t, int depth) {
     if (!t || depth > 16) return false;
-    if (t->kind == IRON_TYPE_NULLABLE) return capture_holds(t->nullable.inner, depth + 1, iface);
-    if (t->kind == IRON_TYPE_INTERFACE) return iface;
-    if (t->kind == IRON_TYPE_ARRAY) return !iface && t->array.size < 0 && !t->array.is_bounded;
+    if (t->kind == IRON_TYPE_NULLABLE) return capture_holds_list(t->nullable.inner, depth + 1);
+    if (t->kind == IRON_TYPE_ARRAY) return t->array.size < 0 && !t->array.is_bounded;
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
         Iron_ObjectDecl *od = t->object.decl;
         for (int i = 0; i < od->field_count; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
-            if (f && capture_holds(f->resolved_type, depth + 1, iface)) return true;
+            if (f && capture_holds_list(f->resolved_type, depth + 1)) return true;
         }
     }
     return false;
@@ -100,7 +98,7 @@ static bool capture_holds(const struct Iron_Type *t, int depth, bool iface) {
  * shared by reference and is not copied; with a nocopy implementor the
  * capture is the nocopy rule's (E0286). */
 static bool capture_borrows_interface(const Iron_CaptureEntry *cap) {
-    if (cap->is_mutable || !capture_holds(cap->type, 0, true) ||
+    if (cap->is_mutable || !iron_type_holds_interface(cap->type) ||
         iron_type_nocopy_part(cap->type) != NULL)
         return false;
     /* (a `heap` binding: the env holds its handle) */
@@ -112,7 +110,7 @@ static bool capture_borrows_interface(const Iron_CaptureEntry *cap) {
 }
 
 static bool capture_only_borrows(const Iron_CaptureEntry *cap) {
-    return capture_holds(cap->type, 0, false) || capture_borrows_interface(cap);
+    return capture_holds_list(cap->type, 0) || capture_borrows_interface(cap);
 }
 
 /* A var parameter is storage lent by the caller. Only an immediately
@@ -136,7 +134,7 @@ static void report_list_capture(CaptureCtx *ctx, const Iron_CaptureEntry *entry,
     const Iron_Type *type = entry->type;
     if (type && type->kind == IRON_TYPE_NULLABLE) type = type->nullable.inner;
     const char *name = entry->name ? entry->name : "?";
-    if (!capture_holds(type, 0, false)) {
+    if (!capture_holds_list(type, 0)) {
         if (type && type->kind == IRON_TYPE_INTERFACE)
             snprintf(msg, sizeof(msg), "%s captures '%s', a value of interface type %s, which it may only borrow",
                      what, name, iron_type_to_string(type, ctx->arena));
@@ -811,6 +809,20 @@ static void collect_idents(Iron_Node *node, CaptureWalk *walk) {
             cap.type       = id->resolved_type
                                  ? id->resolved_type
                                  : id->resolved_sym->type;
+            /* The environment holds the binding's storage. A null test can
+             * narrow a use inside the closure, but the lifted body still
+             * unwraps that optional at the use, just like its caller. */
+            Iron_Type *bound = id->resolved_sym->type;
+            Iron_Node *decl = id->resolved_sym->decl_node;
+            if (!bound && decl) {
+                if (decl->kind == IRON_NODE_VAL_DECL && !((Iron_ValDecl *)decl)->binding_count)
+                    bound = ((Iron_ValDecl *)decl)->declared_type;
+                else if (decl->kind == IRON_NODE_VAR_DECL)
+                    bound = ((Iron_VarDecl *)decl)->declared_type;
+                else if (decl->kind == IRON_NODE_PARAM)
+                    bound = ((Iron_Param *)decl)->resolved_type;
+            }
+            if (bound && bound->kind == IRON_TYPE_NULLABLE) cap.type = bound;
             cap.is_mutable = id->resolved_sym->is_mutable;
             cap.span       = id->span;
             cap.sym        = id->resolved_sym;
