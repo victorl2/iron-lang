@@ -1,0 +1,55 @@
+-- pop() on a list of interface values whose implementors would be stored
+-- by field (layout: soa) or without the fields nothing reads (#1573): pop
+-- returns a whole object, so such lists store whole objects, as for
+-- remove. With `layout: soa` pop returned a zero value and removed
+-- nothing; with a field never read the generated C did not compile.
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val side: Int
+    val tag: Int
+    readonly func area() -> Int { return self.side * self.side }
+}
+object Rect impl Shape {
+    val w: Int
+    val h: Int
+    readonly func area() -> Int { return self.w * self.h }
+}
+object Crate {
+    var xs: [Shape]
+    init() {
+        self.xs = [Sq(4, 1), Rect(2, 5), Sq(5, 5)]
+    }
+    func last() -> Int {
+        val l = self.xs.pop()
+        return l.area()
+    }
+}
+func take(var xs: [Shape]) -> Int {
+    val l = xs.pop()
+    return l.area()
+}
+func mk() -> [Shape] { return [Sq(7, 1), Rect(2, 5)] }
+func main() {
+    var soa: [Shape, layout: soa] = [Sq(3, 1), Rect(2, 5)]
+    val last = soa.pop()
+    println("{last.area()} {soa.len()} {soa[0].area()}")
+    soa.push(Rect(3, 3))
+    println("{soa.pop().area()} {soa.pop().area()} {soa.len()}")
+
+    var xs: [Shape] = [Sq(3, 1), Rect(2, 5)]
+    xs.insert(0, Rect(1, 1))
+    println("{take(xs)} {xs.len()}")
+    var c = Crate()
+    c.xs.reverse()
+    val l = c.xs.pop()
+    println("{l.area()} {c.xs.len()} {c.xs[0].area()} {c.xs[1].area()}")
+    println("{c.last()} {c.xs.len()}")
+    var zs = mk()
+    zs.reverse()
+    println("{zs.pop().area()} {zs.len()}")
+    var grid: [[Shape]] = [mk(), mk()]
+    grid[0].reverse()
+    println("{grid[0].pop().area()} {grid[0].len()} {grid[1].pop().area()}")
+}

@@ -7058,79 +7058,34 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             iron_strbuf_appendf(sb, "._total_count;\n");
                             break;
                         } else if (strcmp(coll_method, "pop") == 0) {
-                            /* Phase 55 / PUSH-01: .pop() on interface split collection.
-                             *
-                             * Consult _order[_total_count - 1] to recover the
-                             * (tag, sub_index) of the most recently pushed element,
-                             * dispatch via a tag switch to the matching per-type
-                             * sub-array, read the element, wrap it back into the
-                             * interface tagged union via Iron_<Iface>_from_<Type>,
-                             * decrement per-type count + _order_count + _total_count.
-                             *
-                             * Scoping (per 55-CONTEXT.md):
-                             *   - AoS implementors: full implementation.
-                             *   - SoA implementors: SoA sub-arrays are per-field, not
-                             *     per-element, so the simple <lower>_items[idx] read
-                             *     does not apply. If ANY alive impl is SoA, emit a
-                             *     defensive fallback (zero-initialize the result and
-                             *     leave a comment) rather than miscompiling.
-                             *   - Indirect variants: Iron_<Iface>_from_<Type> handles
-                             *     the heap allocation internally, so passing the
-                             *     by-value struct read from <lower>_items is correct
-                             *     regardless of indirection. */
-                            const char *pop_type = emit_type_to_c(instr->type, ctx);
-
-                            /* Check for any SoA implementor — defensive fallback. */
-                            bool any_soa = false;
-                            for (int ji = 0; ji < sp_entry->impl_count; ji++) {
-                                Iron_IfaceImpl *impl = &sp_entry->impls[ji];
-                                if (!impl->is_alive) continue;
-                                char soa_key_tmp[768];
-                                snprintf(soa_key_tmp, sizeof(soa_key_tmp),
-                                    "%s:%s", sp_iface, impl->type_name);
-                                if (ctx->soa_types &&
-                                    shgeti(ctx->soa_types, soa_key_tmp) >= 0) {
-                                    any_soa = true;
-                                    break;
-                                }
-                            }
-
-                            /* A hoisted result is declared already: `_vN;`
-                             * alone was an unused expression statement. */
+                            /* .pop() on a list of interface values: remove of
+                             * the last position (#1573). The last order entry
+                             * names the last slot of its implementor's array
+                             * only while the list has seen nothing but push and
+                             * pop; after insert, reverse, remove or an element
+                             * assignment it can name any slot, so the element
+                             * leaves through the remove helper, which refills
+                             * the slot and fixes the order index
+                             * (emit_split.c). The prescan there stores whole
+                             * objects for an interface whose lists are popped. */
+                            /* (A hoisted result is declared already.) */
                             if (!is_hoisted) {
                                 emit_indent(sb, ind);
-                                iron_strbuf_appendf(sb, "%s ", pop_type);
+                                iron_strbuf_appendf(sb, "%s ", sp_iface);
                                 emit_val(sb, instr->id);
                                 iron_strbuf_appendf(sb, ";\n");
                             }
-
-                            if (any_soa) {
-                                /* SoA fallback: known limitation — pop on split
-                                 * collections whose implementors use SoA layout is
-                                 * not yet supported. Zero-init the result and leave
-                                 * the collection state untouched. */
-                                emit_indent(sb, ind);
-                                iron_strbuf_appendf(sb,
-                                    "iron_mem_set(&");
-                                emit_val(sb, instr->id);
-                                iron_strbuf_appendf(sb, ", 0, sizeof(");
-                                emit_val(sb, instr->id);
-                                iron_strbuf_appendf(sb, ")); /* SoA pop not yet supported */\n");
-                                break;
-                            }
-
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "{\n");
-                            /* Compute last-index once */
                             emit_indent(sb, ind + 1);
-                            iron_strbuf_appendf(sb, "int64_t _sp_pop_i = ");
-                            emit_split_self_lvalue(sb, fn, ctx, self_arg);
-                            iron_strbuf_appendf(sb, "._total_count - 1;\n");
+                            iron_strbuf_appendf(sb, "Iron_SplitList_%s *_sp_pop_l = ", sp_iface);
+                            emit_receiver_addr(sb, fn, ctx, self_arg, ctx->current_block_id);
+                            iron_strbuf_appendf(sb, ";\n");
                             /* An empty list panics as other lists do (#418):
                              * the debug trap on the Iron line, then the
                              * runtime's "pop from an empty list" naming it. */
                             emit_indent(sb, ind + 1);
-                            iron_strbuf_appendf(sb, "if (_sp_pop_i < 0) {\n");
+                            iron_strbuf_appendf(sb, "if (_sp_pop_l->_order_count <= 0) {\n");
                             emit_indent(sb, ind + 2);
                             iron_strbuf_appendf(sb, "iron_dbg_list_check_pop(0, IRON_SITE);\n");
                             emit_indent(sb, ind + 2);
@@ -7141,50 +7096,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 sp_iface);
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "}\n");
-                            /* A pinned list keeps its elements (#1562). */
+                            /* (remove checks the pin: a pinned list keeps its
+                             * elements, #1562.) */
                             emit_indent(sb, ind + 1);
-                            iron_strbuf_appendf(sb, "IRON_LIST_PIN_CHECK(");
-                            emit_split_self_lvalue(sb, fn, ctx, self_arg);
-                            iron_strbuf_appendf(sb, "._tracked);\n");
-                            /* Tag switch over _order[_sp_pop_i].tag */
-                            emit_indent(sb, ind + 1);
-                            iron_strbuf_appendf(sb, "switch (");
-                            emit_split_self_lvalue(sb, fn, ctx, self_arg);
-                            iron_strbuf_appendf(sb, "._order[_sp_pop_i].tag) {\n");
-                            for (int ji = 0; ji < sp_entry->impl_count; ji++) {
-                                Iron_IfaceImpl *impl = &sp_entry->impls[ji];
-                                if (!impl->is_alive) continue;
-                                /* Lowercase type name for sub-array field access */
-                                const char *lower_name = emit_c_lower_user_identifier(
-                                    impl->type_name, ctx->arena);
-                                emit_indent(sb, ind + 2);
-                                iron_strbuf_appendf(sb, "case %d: ", impl->tag);
-                                emit_val(sb, instr->id);
-                                iron_strbuf_appendf(sb, " = %s_from_%s(",
-                                    sp_iface, emit_c_user_identifier(
-                                        impl->type_name, ctx->arena));
-                                emit_split_self_lvalue(sb, fn, ctx, self_arg);
-                                iron_strbuf_appendf(sb, ".%s_items[", lower_name);
-                                emit_split_self_lvalue(sb, fn, ctx, self_arg);
-                                iron_strbuf_appendf(sb, "._order[_sp_pop_i].idx]); ");
-                                emit_split_self_lvalue(sb, fn, ctx, self_arg);
-                                iron_strbuf_appendf(sb, ".%s_count--; break;\n", lower_name);
-                            }
-                            emit_indent(sb, ind + 2);
-                            iron_strbuf_appendf(sb, "default: iron_mem_set(&");
                             emit_val(sb, instr->id);
-                            iron_strbuf_appendf(sb, ", 0, sizeof(");
-                            emit_val(sb, instr->id);
-                            iron_strbuf_appendf(sb, ")); break;\n");
-                            emit_indent(sb, ind + 1);
-                            iron_strbuf_appendf(sb, "}\n");
-                            /* Decrement order and total counts */
-                            emit_indent(sb, ind + 1);
-                            emit_split_self_lvalue(sb, fn, ctx, self_arg);
-                            iron_strbuf_appendf(sb, "._order_count--;\n");
-                            emit_indent(sb, ind + 1);
-                            emit_split_self_lvalue(sb, fn, ctx, self_arg);
-                            iron_strbuf_appendf(sb, "._total_count--;\n");
+                            iron_strbuf_appendf(sb,
+                                " = Iron_SplitList_%s_remove(_sp_pop_l, _sp_pop_l->_order_count - 1);\n",
+                                sp_iface);
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "}\n");
                             break;
