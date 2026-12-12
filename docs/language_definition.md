@@ -2662,7 +2662,8 @@ is usable from a program whether or not it is documented in section 9:
 other fields, methods, static functions and types have not been divided
 into public and private yet. Descriptor fields (`fd` of `FileHandle`,
 `TcpSocket` and the http connection types) and `handle` of `Hasher`,
-`MysqlStmt` and `MysqlResult` are still readable for that reason.
+`MysqlStmt`, `MysqlResult` and `WebSocket` are still readable for that
+reason.
 
 ### 5.11 Capabilities
 
