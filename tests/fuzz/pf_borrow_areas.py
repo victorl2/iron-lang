@@ -1692,7 +1692,8 @@ def operand_values(g, b):
     runs from a list. Near misses: the function value, the later operand or
     the lambda changes another place."""
     g.tag('values')
-    kind = g.pick('value_called', 'closure_called', 'var_given', 'fixed', 'drop_iface', 'lambda_list')
+    kind = g.pick('value_called', 'closure_called', 'var_given', 'fixed', 'drop_iface', 'lambda_list',
+                  'call_result', 'list_free', 'clear_drop')
     near = g.chance(0.4)
     g.tag(kind)
     if near:
@@ -1743,6 +1744,33 @@ def operand_values(g, b):
         top(g, 'var othing: OThing? = ODropI(1)')
         top(g, 'func o_unthing() -> Int {\n    othing = null\n    return 1\n}')
         b.line('println("{owidth(oxs[0], o_unthing())}")')
+    elif kind == 'call_result':
+        # the later operand changes the object through a handle that is the
+        # result of a call; the near miss only reads through it
+        top(g, 'object OHold2 {\n    var items: [String]\n    init() {\n        self.items = [oname(1), oname(2)]\n    }\n'
+               '    func reset() -> Int {\n        self.items = [oname(7)]\n        return 1\n    }\n'
+               '    readonly func count() -> Int {\n        return self.items.len()\n    }\n}')
+        top(g, 'func o_same(h: shared OHold2) -> shared OHold2 {\n    return h\n}')
+        b.line('val h = shared OHold2()')
+        b.line(f'println("{{owidth(h.items[0], o_same(h).{"count" if near else "reset"}())}}")')
+    elif kind == 'list_free':
+        odecl(g, 'oxs', 'oys')
+        target = 'oys' if near else 'oxs'
+        top(g, f'func o_free() -> Int {{\n    {target}.free()\n    return 1\n}}')
+        b.line('println("{owidth(oxs[0], o_free())}")')
+    elif kind == 'clear_drop':
+        # `clear()` runs the drop block of each element while it works on
+        # the list; the block replaces that list, or another one
+        top(g, 'var o_armed = 1')
+        target = 'o_others' if near else 'o_drops'
+        top(g, 'object ODropE {\n    var n: Int\n    var nm: String\n    init(n: Int) {\n        self.n = n\n'
+               '        self.nm = oname(n)\n    }\n'
+               f'    drop {{\n        if self.n == 5 and o_armed == 1 {{\n            o_armed = 0\n'
+               f'            {target} = [ODropE(1), ODropE(2), ODropE(3), ODropE(4)]\n        }}\n    }}\n}}')
+        top(g, 'var o_drops = [ODropE(5), ODropE(6), ODropE(7)]')
+        top(g, 'var o_others = [ODropE(8)]')
+        b.line('o_drops.clear()')
+        b.line('println("{o_drops.len()} {o_others.len()}")')
     else:
         odecl(g, 'OP')
         top(g, 'func o_via_list(s: String, f: func() -> Int) -> Int {\n    val fs = [f]\n'

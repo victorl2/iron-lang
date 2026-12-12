@@ -1,0 +1,26 @@
+-- #1522: `remove` on a map runs the `drop` block of the value, which grows the map.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var armed = 1
+object D {
+    var n: Int
+    var nm: String
+    init(n: Int) { self.n = n
+        self.nm = name(n) }
+    drop { if self.n == 5 and armed == 1 { armed = 0
+        var i = 0
+        while i < 40 { gm.put(name(i + 100), D(1))
+            i += 1 } } }
+}
+var gm = Map[String, D]()
+//iron:borrow
+func main() {
+    gm.put(name(1), D(5))
+    gm.put(name(2), D(6))
+    gm.remove(name(1))
+    println("{gm.len()}")
+}

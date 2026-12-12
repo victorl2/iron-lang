@@ -1,0 +1,25 @@
+-- #1522: a change more lambdas away than are read: it may be anything.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object Holder { var items: [String]
+    init() { self.items = [name(1), name(2)] } }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+//iron:borrow
+func main() {
+    val h = shared Holder()
+    val l1 = func() { h.items = [name(7)] }
+    val l2 = func() { l1() }
+    val l3 = func() { l2() }
+    val l4 = func() { l3() }
+    val l5 = func() { l4() }
+    val l6 = func() { l5() }
+    val l7 = func() { l6() }
+    println("{after(h.items, func() { l7() })}")
+}

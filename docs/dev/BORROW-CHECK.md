@@ -1742,6 +1742,53 @@ and 4 that were inside the gap as worded and are closed all the same):
   this a lambda that assigns a captured local string conflicts with a lent
   `h.name`.
 
+Found by a third probe (20 more accepted programs that read freed memory):
+
+- A place more than eight steps down taken by address
+  (`operand_deep_receiver`, `operand_deep_var_argument`): a path that is
+  cut says nothing about the steps that were dropped, so it is held, and a
+  change that meets its kept steps hits it.
+- `free()` of a list (`operand_list_free`) has no row in the table of
+  built-ins and ends the storage.
+- A bare name as a later operand (`operand_copy_block_of_stored_name`) is
+  looked at when its type has a `drop` or `copy` block: storing it runs
+  the block.
+- A built-in that ends, replaces or copies the values in its receiver
+  (`clear`, `remove`, `pop`, `put`, `set`, `free`, `copy()`, a slice) runs
+  their blocks while it works on the receiver
+  (`operand_clear_runs_drop`, `operand_map_remove_runs_drop`,
+  `operand_slice_runs_copy`): the receiver is compared with what the
+  blocks of its type change (`check_blocks`). Plain assignment and reads
+  (`len`, `get`) are not: the probes that replace a container by
+  assignment ran clean, which is an observation, not a proof.
+- A type nested more than 16 levels (`operand_drop_deeply_nested`) and a
+  lambda more than 6 lambdas away (`operand_lambda_chain`) are not
+  followed further: any block, any change (`IRON_OPW_ALL`).
+- An interface value that is an element of a list
+  (`operand_interface_element_receiver`): the run-time check that stops a
+  method whose interface value was replaced guards a variable or a field,
+  not an element of a list that is replaced.
+- A handle that is the result of a call (`operand_call_result_receiver`,
+  `operand_callee_call_result_receiver`,
+  `operand_receiver_through_call_result`) is a place with no root: some
+  object of its type. A method's change of `self` is no longer dropped
+  when the receiver is not a variable.
+- A closure given to a `var` parameter of function type
+  (`operand_function_var_parameter`) is called where the caller keeps it:
+  the argument is held like a value, and a `var` parameter that is called
+  is not "kept for the call".
+
+The same probe found two over-rejections, both fixed: a function named in
+an expression is not a value that runs blocks (every call counted as
+running every `drop` block of the program), and a variable named directly
+is its own storage, never a field or an element of another value
+(`self.name` beside a later operand that assigns a global `String`).
+
+Three probes found 30, 27 and 20 accepted programs that read freed memory,
+each time in forms the one before had not tried. The rule is a list of
+cases over every way a place can be read in place and every way it can be
+changed, and nothing shows that the list is complete.
+
 Two rejections are of programs that do not read freed memory but read a
 list that is no longer the list: `total(xs, clear_it(xs))` (clear() empties
 the slots and keeps the buffer, so the callee reads empty elements of a

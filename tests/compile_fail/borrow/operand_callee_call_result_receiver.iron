@@ -1,0 +1,20 @@
+-- #1522: the callee changes what it was lent through a handle that is the
+-- result of a call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object Holder { var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func reset() -> Int { self.items = [name(7)]
+        return 1 } }
+var gh: shared Holder = shared Holder()
+func pick() -> shared Holder { return gh }
+func show(xs: [String]) -> Int { val n = pick().reset()
+    return xs[0].upper().len() + n }
+//iron:borrow
+func main() {
+    println("{show(gh.items)}")
+}

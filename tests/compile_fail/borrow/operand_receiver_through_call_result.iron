@@ -1,0 +1,21 @@
+-- #1522: the receiver given by address is reached through the result of a call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object E { var nm: String
+    init(nm: String) { self.nm = nm }
+    func bump(n: Int) -> Int { self.nm = self.nm + "x"
+        return self.nm.len() + n } }
+object Holder { var items: [E]
+    init() { self.items = [E(name(1)), E(name(2))] }
+    func reset() -> Int { self.items = [E(name(7))]
+        return 1 } }
+func same(h: shared Holder) -> shared Holder { return h }
+//iron:borrow
+func main() {
+    val h = shared Holder()
+    println("{same(h).items[0].bump(h.reset())}")
+}

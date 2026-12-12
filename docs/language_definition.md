@@ -4643,9 +4643,13 @@ The rule in full:
   place it is given as an argument: the type of a function value does not
   say which of its parameters are `var`. A value whose type is an
   interface, a function or a type parameter may run any `drop` or `copy`
-  block of the program.
+  block of the program. A built-in that ends, replaces or copies the
+  values in its receiver (`clear`, `remove`, `pop`, `put`, `set`, `free`,
+  `copy()`, a slice) runs their blocks while it works on the receiver: a
+  block that changes that receiver is rejected at the operation.
 - Two places are the same when they are the same path from the same
-  variable. When one of them is reached through `self`, a `var` parameter,
+  variable. A handle that is the result of a call is some object of its
+  type. When one of them is reached through `self`, a `var` parameter,
   a pointer or a handle, they are also the same when the other may be the
   same storage by its type, or may hold it: a `var s: String` may be a
   field of the object another `var` parameter refers to, and `self` may be
