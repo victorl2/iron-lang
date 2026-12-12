@@ -4,10 +4,30 @@ import {Heading} from '@astryxdesign/core/Heading';
 import {Link} from '@astryxdesign/core/Link';
 import {Markdown, type MarkdownComponents} from '@astryxdesign/core/Markdown';
 import {parseOutlineFromMarkdown, type OutlineItem} from '@astryxdesign/core/Outline';
+import {toml} from '@astryxdesign/core/CodeBlock/languages/toml';
 import {iron} from '../ironLanguage';
 import {GITHUB_REPO, SITE_PAGE_BY_SOURCE} from '../site';
 
-const CODE_LANGUAGES = [iron];
+const CODE_LANGUAGES = [iron, toml];
+
+/*
+ * The docs label a fence `iron` only when the doc-test runner should compile
+ * it. Fragments, signatures and stub lines are fenced as `text` or left
+ * unlabelled; they are still Iron and are coloured as Iron. Compiler output,
+ * shell sessions and grammar rules are not.
+ */
+const IRON_LINE =
+  /^\s*(?:(?:pub|private|pure|readonly)\s+)*(?:func|val|var|object|enum|interface|import|impl|extern|if|match|for|while)\b|^\s*\/\/iron:|\)\s*->\s*[(\[]?[A-Z]/m;
+const NOT_SOURCE = /(?:error|warning|note)\[E?\d*|^\s*-->|^\s*\$ |::=|^\s*(?:note|error|warning|iron):/m;
+
+export function fenceLanguage(language: string | undefined, code: string) {
+  if (language === 'iron') return iron;
+  if (language === 'toml') return toml;
+  if (language === 'sh') return 'bash';
+  if (language === 'jsonc') return 'json';
+  if ((!language || language === 'text') && IRON_LINE.test(code) && !NOT_SOURCE.test(code)) return iron;
+  return language ?? 'plaintext';
+}
 const EXPLICIT_ID = /\s*\{#([A-Za-z0-9_-]+)\}\s*$/;
 
 /**
@@ -127,7 +147,7 @@ const components: Partial<MarkdownComponents> = {
     return (
       <CodeBlock
         code={code}
-        language={language === 'iron' ? iron : (language ?? 'plaintext')}
+        language={fenceLanguage(language, code)}
         width="100%"
         hasLanguageLabel={false}
         highlightMode="spans"
