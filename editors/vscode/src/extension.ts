@@ -1,7 +1,10 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
+import { Build, probe, sameCommit } from './version';
+import { channel, registerUpdates } from './updates';
+import { matchingCli } from './toolchain';
 import { CodeActionResolveRequest, LanguageClient, State, TransportKind } from 'vscode-languageclient/node';
-import { checkedVersion, findTool } from './server';
+import { checkedVersion, findTool, selectManagedCli } from './server';
 import { runDiagnose } from './diagnose';
 import { registerDebugger } from './debug';
 import { registerTasks } from './tasks';
@@ -26,21 +29,63 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const { version, ironLspCompatibleIronlsRange: range } = context.extension.packageJSON;
   let serverPath: string | undefined;
-  let serverVersion: string | undefined;
-  function update(state: string): void {
-    status.text = `Iron${serverVersion ? ' ' + serverVersion : ''}: ${state}`;
+  const binary = process.platform === 'win32' ? 'ironls.exe' : 'ironls';
+  const bundled = context.asAbsolutePath(path.join('server', 'bin', binary));
+  let server: Build | undefined;
+  let cli: string | undefined;
+  let tool: Build | undefined;
+  let state = 'Starting';
+  let warned = '';
+  let offeredToolchain = false;
+  function refresh(): void {
+    const cfg = vscode.workspace.getConfiguration('iron');
+    const managed = server && channel() === 'dev' && cfg.get('manageToolchain')
+      ? matchingCli(context.globalStorageUri.fsPath, server) : undefined;
+    selectManagedCli(managed, context.globalStorageUri.fsPath);
+    cli = findTool('iron', undefined, true);
+    tool = cli ? probe(cli, 'iron') : undefined;
+    const commits = server?.commit && tool?.commit && !sameCommit(server.commit, tool.commit)
+      ? server.commit + ' / ' + tool.commit : '';
+    const offer = !offeredToolchain && server && channel() === 'dev' && !cfg.get('manageToolchain') &&
+      !cfg.get<string>('debug.ironPath')?.trim() && (!tool || Boolean(commits));
+    if (offer) {
+      offeredToolchain = true;
+      const message = commits ? 'Iron server and toolchain commits differ: ' + commits
+        : 'Install the matching Iron development toolchain for tasks, Run and Debug?';
+      const action = 'Manage Matching Toolchain';
+      const choice = commits ? vscode.window.showWarningMessage(message, action) : vscode.window.showInformationMessage(message, action);
+      void choice.then(async answer => {
+        if (answer !== action || channel() !== 'dev' || cfg.get<string>('debug.ironPath')?.trim()) return;
+        await cfg.update('manageToolchain', true, vscode.ConfigurationTarget.Global);
+        await vscode.commands.executeCommand('iron.checkForUpdates');
+      });
+      if (commits) output.appendLine(message);
+    } else if (commits && commits !== warned) {
+      const warning = 'Iron server and toolchain commits differ: ' + commits;
+      output.appendLine(warning);
+      void vscode.window.showWarningMessage(warning);
+    }
+    warned = commits;
+    update(state);
+  }
+  function update(current: string): void {
+    state = current;
+    status.text = `Iron${server ? ' ' + server.version : ''}: ${state} | ${channel()} | CLI ${tool?.version ?? 'unavailable'}`;
+    status.tooltip = `Server: ${serverPath ?? 'unavailable'}\nToolchain: ${cli ?? 'unavailable'}\nChannel: ${channel()}` +
+      (vscode.workspace.getConfiguration('iron').get<string>('languageServer.path')?.trim()
+        ? '\nServer replacement disabled by iron.languageServer.path.' : '');
   }
 
   async function start(): Promise<void> {
     if (client) await client.dispose();
     client = undefined;
     if (deactivating) return;
-    serverVersion = undefined;
+    server = undefined;
     update('Starting');
-    const binary = process.platform === 'win32' ? 'ironls.exe' : 'ironls';
-    serverPath = findTool('ironls', context.asAbsolutePath(path.join('server', 'bin', binary)));
-    serverVersion = serverPath && checkedVersion(serverPath, 'ironls', range);
-    if (!serverPath || !serverVersion) {
+    serverPath = findTool('ironls', bundled);
+    server = serverPath ? checkedVersion(serverPath, 'ironls', range) : undefined;
+    refresh();
+    if (!serverPath || !server) {
       update('Unavailable');
       logEvent(output, 'error', serverPath ? 'ironls.version_mismatch' : 'ironls.not_found', { path: serverPath, range });
       return;
@@ -91,7 +136,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     client = session;
     client.onDidChangeState(({ newState }) => update(State[newState]));
     await client.start();
-    logEvent(output, 'info', 'lsp.initialize.ok', { path: serverPath, version: serverVersion });
+    logEvent(output, 'info', 'lsp.initialize.ok', { path: serverPath, version: server.version });
   }
   function restart(): Promise<void> {
     pending = pending.then(start).catch(error => {
@@ -134,15 +179,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('iron-lsp.explainBorrow', () => explain(false)),
     vscode.commands.registerCommand('iron-lsp.explainFunction', () => explain(true)),
     vscode.commands.registerCommand('iron-lsp.diagnose', () => runDiagnose({
-      extensionVersion: version, ironlsPath: serverPath ?? '', ironlsVersion: serverVersion ?? null,
+      extensionVersion: version, ironlsPath: serverPath ?? '', ironlsVersion: server?.version ?? null,
+      channel: channel(), cliPath: cli, cliVersion: tool?.version, commits: warned,
       compatibleRange: range, client, statusText: status.text,
     })),
     vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration('iron.debug.ironPath')) refresh();
       if (event.affectsConfiguration('iron.languageServer.path') ||
           event.affectsConfiguration('iron.languageServer.trace.server')) void restart();
     }),
   );
   await restart();
+  registerUpdates(context, output, () => ({ build: server, bundled: serverPath === bundled }), refresh);
 }
 
 export async function deactivate(): Promise<void> {

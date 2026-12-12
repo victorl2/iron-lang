@@ -12,6 +12,16 @@ code --install-extension iron-lsp.vsix
 
 Running, building and testing require the Iron CLI and its installed compiler toolchain. Debugging uses `iron dap`, Python and either LLDB DAP or GDB 14 or newer. Run `iron debug --check` to check the debugger installation. [Iron releases](https://github.com/victorl2/iron-lang/releases)
 
+## Development channel
+
+Set `iron.channel` to `dev` in User Settings on the extension host. On activation and hourly, Iron checks the rolling GitHub prerelease for your operating system and architecture. **Iron: Check for Updates** checks immediately. The default `release` channel keeps the installed extension.
+
+Choose **Install Update**, then **Reload Window** to start the new bundled server. Set `iron.autoUpdate` to `true` to skip the installation prompt. To downgrade, run **Iron: Install Older Development Build** and confirm. An explicit `iron.languageServer.path` disables server replacement. Each development VSIX displays the development number and commit in the Extensions view.
+
+Set `iron.manageToolchain` to `true` to install the matching compiler and host runtime for Run, Test, Debug and Iron tasks. The extension verifies the size and SHA-256 of each download and stages it in VS Code global storage. Managed commands use a private home there for LLVM and compiler caches. An explicit `iron.debug.ironPath` takes priority. Both automatic installation and toolchain management default to off.
+
+The status bar and **Iron LSP: Diagnose** show the channel, running server and selected CLI. Click the status bar item to see update results, including a temporarily missing manifest during a release replacement. Editing with the installed build continues offline.
+
 ## Write Iron
 
 ```iron
@@ -57,7 +67,7 @@ The status bar shows the server version and state. Click it to open the output c
 | `iron.languageServer.logLevel` | Minimum severity of structured extension log entries. |
 | `iron.inlayHints.parameterNames` | Show parameter names before arguments. |
 | `iron.inlayHints.bindingTypes` | Show inferred binding types. Both hint settings apply during a session. |
-| `iron.debug.ironPath` | Absolute path to the CLI for run, debug and tasks. Defaults to `iron` on PATH. |
+| `iron.debug.ironPath` | Absolute path to the CLI for run, debug and tasks. Uses the matching managed CLI when enabled, then searches PATH. |
 | `iron.debug.windowsDebugger` | Choose `auto`, `iron-dap` or `cppvsdbg`. The Visual Studio debugger requires the Microsoft C/C++ extension. |
 
 ## Build the VSIX
