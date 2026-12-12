@@ -1,0 +1,20 @@
+// #1549: a nested pattern nested twice in a type match arm is rejected once, at the outer one.
+interface Sh {
+    readonly func area() -> Int
+}
+
+object Sq impl Sh {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+
+enum In { X(Int) }
+enum Two { A(Int), B }
+
+func main() {
+    val s: Sh = Sq(1)
+    match s {
+        Sq(In.X(Two.A(q))) -> { println("q {q}") }
+        else -> { println("else") }
+    }
+}
