@@ -15,6 +15,7 @@
 
 #include "lsp/server/server.h"
 #include "lsp/server/dispatch.h"
+#include "lsp/server/document_uri.h"
 #include "lsp/store/document.h"
 #include "lsp/store/workspace.h"
 #include "lsp/transport/writer.h"
@@ -174,10 +175,17 @@ static void test_watched_files_dispatcher(void) {
 
     h.server.client_supports_diagnostic_refresh = true;
     /* Open a document so "source stale" path applies to it. */
-    IronLsp_Document *d = ilsp_document_create(
-        "file:///tmp/tracked.iron", "fun main(){}", 12, 1);
+    /* An open document is kept under its canonical URI, as didOpen keeps
+     * it: /tmp is a symbolic link on macOS, and the event below names the
+     * file through it. */
+    char tracked[256];
+    const char *key = ilsp_document_key("file:///tmp/tracked.iron", &h.arena);
+    TEST_ASSERT_NOT_NULL(key);
+    TEST_ASSERT_TRUE(strlen(key) < sizeof(tracked));
+    strcpy(tracked, key);
+    IronLsp_Document *d = ilsp_document_create(tracked, "fun main(){}", 12, 1);
     sh_new_strdup(h.server.documents);
-    shput(h.server.documents, "file:///tmp/tracked.iron", d);
+    shput(h.server.documents, tracked, d);
 
     /* 4a. Event for the open source file (stale-on-disk). */
     const char *body1 =
@@ -229,7 +237,7 @@ static void test_watched_files_dispatcher(void) {
     TEST_ASSERT_EQUAL_INT(2, drained_count);
 
     /* Document map should still contain the tracked URI. */
-    TEST_ASSERT_TRUE(shgeti(h.server.documents, "file:///tmp/tracked.iron") >= 0);
+    TEST_ASSERT_TRUE(shgeti(h.server.documents, tracked) >= 0);
 
     harness_destroy(&h);
 }

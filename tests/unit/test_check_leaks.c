@@ -16,8 +16,8 @@
 #include "hir/stdlib_origin.h"
 #include "util/arena.h"
 #include "diagnostics/diagnostics.h"
+#include "util/pthread_compat.h"
 
-#include <pthread.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>

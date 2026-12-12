@@ -4,6 +4,7 @@
 #include "cli/prereqs.h"
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -111,7 +112,22 @@ static int mkdir_p(const char *path) {
  * exit status, or -1 when it could not be started. */
 int iron_toolchain_run(char *const argv[]) {
 #ifdef _WIN32
-    intptr_t rc = _spawnvp(_P_WAIT, argv[0], (const char *const *)argv);
+    /* _spawnvp joins the arguments with spaces and nothing else, so one
+     * that holds a space (a directory under "Program Files") would reach
+     * the program as several: each is quoted first. */
+    int argc = 0;
+    while (argv[argc]) argc++;
+    char **quoted = (char **)calloc((size_t)argc + 1, sizeof(char *));
+    if (!quoted) return -1;
+    intptr_t rc = -1;
+    bool ok = true;
+    for (int i = 0; i < argc && ok; i++) {
+        quoted[i] = iron_toolchain_quote_arg(argv[i]);
+        ok = quoted[i] != NULL;
+    }
+    if (ok) rc = _spawnvp(_P_WAIT, argv[0], (const char *const *)quoted);
+    for (int i = 0; i < argc; i++) free(quoted[i]);
+    free(quoted);
     return rc < 0 ? -1 : (int)rc;
 #else
     pid_t pid;

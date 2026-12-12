@@ -165,6 +165,29 @@ def run(cmd, path, text):
     return found, p
 
 
+_ML_BUILDS = None
+
+
+def commands(module):
+    """The commands to try on a program that imports `module`. `build` of a
+    program that imports ml looks for the ml backend package before it
+    checks the program, and stops there on a machine without one (downloads
+    are off here); `check` needs no backend."""
+    global _ML_BUILDS
+    if module != "ml":
+        return ("check", "build")
+    if _ML_BUILDS is None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "probe.iron").write_text("import ml\nfunc main() {}\n")
+            p = subprocess.run([CC, "build", "probe.iron"], cwd=tmp, env=ENV,
+                               capture_output=True, text=True)
+        _ML_BUILDS = not any(m in p.stderr for m in (
+            "needs the ml backend package", "has no backend for Windows yet"))
+        if not _ML_BUILDS:
+            print("no ml backend installed: programs that import ml are checked, not built")
+    return ("check", "build") if _ML_BUILDS else ("check",)
+
+
 def test(work):
     private_decls, private_fields = table()
     decls, objects = inventory()
@@ -202,7 +225,7 @@ def test(work):
         if not lines:
             continue
         text = head + "\n".join(lines) + "\nfunc main() {}\n"
-        for cmd in ("check", "build"):
+        for cmd in commands(module):
             found, _ = run(cmd, path, text)
             for line, want, what in expect:
                 got = found.get(line, set())

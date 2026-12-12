@@ -650,6 +650,7 @@ add_library(ironc_cli OBJECT
     src/cli/semver.c
     src/cli/help_registry.c
     src/cli/toolchain.c
+    src/cli/quote_arg.c
     src/cli/prereqs.c
     src/cli/target.c
     src/cli/rtbundle.c
@@ -1118,6 +1119,7 @@ add_executable(iron
     src/cli/semver.c
     src/cli/help_registry.c
     src/cli/toolchain.c
+    src/cli/quote_arg.c
     src/cli/prereqs.c
     src/cli/target.c
     src/cli/rtbundle.c

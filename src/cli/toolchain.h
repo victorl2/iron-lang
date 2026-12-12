@@ -76,6 +76,10 @@ const char *iron_toolchain_home_dir(void);
  * could not be started. */
 int iron_toolchain_run(char *const argv[]);
 
+/* `arg` as one argument of a Windows command line (malloc'd; NULL when out
+ * of memory). iron_toolchain_run quotes each argument with it on Windows. */
+char *iron_toolchain_quote_arg(const char *arg);
+
 /* Download `url` as `archive_name`, verify it against `pinned_sha` (hex) or,
  * when that is NULL, against the hash in the .sha256 sidecar at
  * `sidecar_url`, and unpack it into `dest` (a directory, replaced). `label`
