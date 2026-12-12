@@ -181,16 +181,31 @@ cpu)
         # The golden: the bits of the 20 steps and of the inference, on
         # one thread, with the CPU kernels pinned to AVX2 (ATen's
         # dispatch, MKL's code path and oneDNN's ISA each change the
-        # bits). repro_cpu.out is expected to change only when the
-        # LibTorch version or the bridge ABI's numeric behaviour changes,
-        # and such a change goes in the release notes. Checked on x86-64
-        # machines with AVX2; elsewhere only the checks above apply.
-        if [ "$(uname -m)" = x86_64 ] && grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
+        # bits). The pins do not make the bits the same on every
+        # processor: under them an Intel and an AMD machine each repeat
+        # their own bits and differ from each other (#1556). So there is
+        # one golden per vendor: repro_cpu.out (GenuineIntel, recorded on
+        # a Core i7-13700K) and repro_cpu_amd.out (AuthenticAMD, recorded
+        # on GitHub's hosted runners). A golden is expected to change
+        # only when the LibTorch version or the bridge ABI's numeric
+        # behaviour changes, and such a change goes in the release notes.
+        # Checked on x86-64 machines of those vendors with AVX2;
+        # elsewhere only the checks above apply. A mismatch prints the
+        # processor, since a model of a known vendor that gives other
+        # bits is a finding about the pins, not about the bridge.
+        vendor=$(sed -n 's/^vendor_id[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -1)
+        case "$vendor" in
+            GenuineIntel) golden="$HERE/repro_cpu.out" ;;
+            AuthenticAMD) golden="$HERE/repro_cpu_amd.out" ;;
+            *) golden= ;;
+        esac
+        if [ "$(uname -m)" = x86_64 ] && [ -n "$golden" ] && grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
+            before=$fails
             mkdir -p "$WORK/golden"
             (cd / && env -u CUBLAS_WORKSPACE_CONFIG ATEN_CPU_CAPABILITY=avx2 MKL_CBWR=AVX2,STRICT \
                 ONEDNN_MAX_CPU_ISA=AVX2 "$WORK/elsewhere/repro" train "$WORK/golden" cpu 1) \
                 >"$WORK/golden.actual" 2>"$WORK/golden.stderr"
-            same "repro cpu: golden bits" "$HERE/repro_cpu.out" "$WORK/golden.actual"
+            same "repro cpu: golden bits" "$golden" "$WORK/golden.actual"
             # Inference does not depend on the thread count: the golden
             # model in a fresh process, on 1 and on 4 threads.
             for t in 1 4; do
@@ -199,11 +214,14 @@ cpu)
                     >"$WORK/golden-infer$t.actual" 2>"$WORK/golden.stderr"
                 grep '^inference' "$WORK/golden-infer$t.actual" >"$WORK/golden-inf$t"
             done
-            grep '^inference' "$HERE/repro_cpu.out" >"$WORK/golden-inf"
+            grep '^inference' "$golden" >"$WORK/golden-inf"
             same "repro cpu: inference on 1 thread" "$WORK/golden-inf" "$WORK/golden-inf1"
             same "repro cpu: inference on 4 threads" "$WORK/golden-inf" "$WORK/golden-inf4"
+            if [ "$fails" -ne "$before" ]; then
+                echo "repro cpu: golden $(basename "$golden") on: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1)"
+            fi
         else
-            echo "ok repro cpu: golden bits skipped (not an x86-64 machine with AVX2)"
+            echo "ok repro cpu: golden bits skipped (no golden for this processor: $(uname -m) ${vendor:-unknown vendor})"
         fi
     fi
     # `iron run` builds in a temporary directory and runs from there.

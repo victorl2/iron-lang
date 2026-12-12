@@ -2022,6 +2022,10 @@ if(NOT WIN32)
                      $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
     set_tests_properties(test_ml_install PROPERTIES
         LABELS "integration;ml" PASS_REGULAR_EXPRESSION "ml_install OK" SKIP_RETURN_CODE 77 TIMEOUT 300)
+    # test_ml_backend compares bits that depend on the processor (#1556):
+    # the configure log names it, so a CI run can be read against its machine.
+    cmake_host_system_information(RESULT IRON_HOST_PROCESSOR QUERY PROCESSOR_DESCRIPTION)
+    message(STATUS "Host processor: ${IRON_HOST_PROCESSOR}")
     add_test(NAME test_ml_backend
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})

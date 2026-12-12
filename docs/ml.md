@@ -859,7 +859,7 @@ These hold with `Ml.enable_full_determinism`, shown by `repro.iron`. That test t
 - **Restart:** resuming from the step-10 checkpoint in a new process repeats steps 11 to 20 bit for bit.
 - **Inference:** a loaded model in a new process, in eval mode under no-grad, gives the same bits.
 - **CPU thread count:** training bits depend on the intra-op thread count. The same count gives the same bits; 1, 2, 4 and 8 threads give four different results. Inference of this model does not depend on it: 1 to 24 threads give the same bits.
-- **CPU kernels:** the instruction set changes the bits. `ATEN_CPU_CAPABILITY` (ATen's kernels), `MKL_CBWR` (MKL's code path) and `ONEDNN_MAX_CPU_ISA` each do. `repro_cpu.out` holds the bits of the 20 steps and the inference on one thread with all three pinned to AVX2, on x86-64. It is expected to change only when LibTorch or the bridge's numeric behaviour changes, and such a change goes in the release notes.
+- **CPU kernels:** the instruction set changes the bits. `ATEN_CPU_CAPABILITY` (ATen's kernels), `MKL_CBWR` (MKL's code path) and `ONEDNN_MAX_CPU_ISA` each do. With all three pinned to AVX2 the bits are still those of one processor: an Intel Core i7-13700K and the AMD machines of GitHub's hosted runners each repeat their own bits and differ from each other (#1556). `repro_cpu.out` (Intel) and `repro_cpu_amd.out` (AMD) hold the bits of the 20 steps and the inference on one thread under those pins. Each is expected to change only when LibTorch or the bridge's numeric behaviour changes, and such a change goes in the release notes. Do not expect a model trained on one processor to be reproduced bit for bit on another.
 - **GPU bits:** these depend on the GPU, the driver and the toolkit, so the GPU test checks run-to-run and restart equality only, and prints all three.
 - **CPU and GPU agree within a tolerance, not bit for bit.** Measured on an RTX 4080 against values up to 0.68:
   - one forward pass of the same checkpoint: largest difference 1.2e-7 (the test allows 1e-5);
@@ -962,7 +962,8 @@ label `ml`:
   tensor, generators, Scalar results and factory options;
   `switches.iron` round-trips every switch and checks its errors and
   autocast; `repro.iron` checks two runs, a restart and a fresh
-  inference, and on x86-64 the bits of `repro_cpu.out`;
+  inference, and on Intel and AMD x86-64 the bits of the golden for
+  that vendor (`repro_cpu.out`, `repro_cpu_amd.out`);
   `archive_fixture.iron` reads the checked-in archive;
 - `test_ml_backend_asan`: the same programs under AddressSanitizer, with
   leak checking on;
