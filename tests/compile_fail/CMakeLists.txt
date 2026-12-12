@@ -22,4 +22,13 @@ if(NOT WIN32)
     )
     set_tests_properties(test_void_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # E0202: an unknown name in an impl list or a bound, once, at the name.
+    add_test(
+        NAME test_interface_name_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/interface_name_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_interface_name_positions PROPERTIES
+        LABELS "integration;compile-fail")
 endif()

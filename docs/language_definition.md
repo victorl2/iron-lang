@@ -906,7 +906,9 @@ These types are part of the memory model and are described in section 6:
 Functions, objects and enums may take type parameters in square brackets:
 `func largest[T](xs: [T]) -> T`, `object Pair[A, B]`,
 `enum Result[T, E]`. A parameter may carry an interface constraint,
-`[T: Hashable]`, which every type argument must satisfy (`E0206`). Type
+`[T: Hashable]`, which every type argument must satisfy (`E0206`). The
+constraint names an interface visible at the declaration, or the built-in
+`ThreadSafe`; an undeclared name is an unknown type (`E0202`). Type
 arguments are inferred from the arguments of a call or construction
 (`Pair(1, "one")`) or written on the type (`Stack[Int]()`,
 `val r: Result[Int, String]`). An argument without a complete type of its
@@ -2214,9 +2216,11 @@ An interface lists method signatures, each with a tier modifier. An object
 conforms by naming the interface after `impl` and defining every listed
 method without a default body (`E0205`) with a tier at least as strict as
 the interface's (`E0257`; a `pure` method satisfies a `readonly`
-signature). A signature with a body is a default: an implementor that does
-not define the method inherits it, and may override it. Interfaces may not
-declare `init` (`E0256`), and the keyword is `impl`, not `implements`. An
+signature). Each name after `impl`, on an object or a patch, is an
+interface visible there; an undeclared name is an unknown type (`E0202`).
+A signature with a body is a default: an implementor that does not define
+the method inherits it, and may override it. Interfaces may not declare
+`init` (`E0256`), and the keyword is `impl`, not `implements`. An
 interface may have any number of implementors; a value of interface type
 can be built from any of them and dispatches calls at run time. Interfaces
 may be the element type of lists and the type of fields and parameters,

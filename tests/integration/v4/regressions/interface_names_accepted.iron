@@ -1,0 +1,47 @@
+// The names an impl list or a bound may use (#1536): an interface declared
+// later in the file, the built-in Hashable as a map key, ThreadSafe as a
+// bound, and an interface a patch adds to an object that names others.
+object Key impl Hashable, Labeled {
+    val id: Int
+    pure func hash() -> Int { return self.id }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Key { return other.id == self.id }
+        return false
+    }
+    readonly func label() -> String { return "k{self.id}" }
+}
+
+object Crate impl Labeled {
+    val n: Int
+    readonly func label() -> String { return "b{self.n}" }
+}
+
+patch object Crate impl Sized {
+    readonly func size() -> Int { return self.n }
+}
+
+func biggest[T: Sized](a: T, b: T) -> Int {
+    if a.size() > b.size() { return a.size() }
+    return b.size()
+}
+
+func count[K: Hashable, V](m: Map[K, V]) -> Int { return m.len() }
+
+func shared_id[T: ThreadSafe](x: T) -> T { return x }
+
+func name[T: Labeled](x: T) -> String { return x.label() }
+
+interface Labeled {
+    readonly func label() -> String
+}
+
+interface Sized {
+    readonly func size() -> Int
+}
+
+func main() {
+    var m: Map[Key, Int] = Map()
+    m.put(Key(1), 10)
+    m.put(Key(2), 20)
+    println("{count(m)} {biggest(Crate(3), Crate(7))} {shared_id(5)} {name(Key(4))} {name(Crate(6))}")
+}

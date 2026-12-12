@@ -1541,6 +1541,7 @@ static Iron_Node **iron_parse_generic_params(Iron_Parser *p, int *out_count,
                 if (iron_check(p, IRON_TOK_IDENTIFIER)) {
                     Iron_Token *ct = iron_advance(p);
                     id->constraint_name = iron_arena_strdup(p->arena, ct->value, strlen(ct->value));
+                    id->constraint_col = ct->col;
                     if (!id->constraint_name) { /* HARD-09 REPLACE (audit: parser.c:519) — drop constraint */
                         id->constraint_name = NULL;
                     }
@@ -5203,6 +5204,7 @@ static Iron_Node *iron_parse_object_decl(Iron_Parser *p, bool is_private, bool i
      * recovery). */
     const char **impl_names = NULL;
     int          impl_count = 0;
+    Iron_Span   *impl_spans = NULL;
     if (iron_check_implements_word(p) || iron_check(p, IRON_TOK_IMPL)) {
         iron_advance(p);
         while (iron_check(p, IRON_TOK_IDENTIFIER)) {
@@ -5211,11 +5213,13 @@ static Iron_Node *iron_parse_object_decl(Iron_Parser *p, bool is_private, bool i
                                                    strlen(it->value));
             if (!iname) { /* HARD-09 REPLACE (iron_parse_object_decl impl iname) */ iname = "?"; }
             arrput(impl_names, iname);
+            arrput(impl_spans, iron_token_span(p, it));
             impl_count++;
             if (!iron_match(p, IRON_TOK_COMMA)) break;
         }
     }
     impl_names = AST_ARR(impl_names);
+    impl_spans = AST_ARR(impl_spans);
 
     /* Body: { field* } */
     if (!iron_expect(p, IRON_TOK_LBRACE)) return iron_make_error(p);
@@ -6328,6 +6332,8 @@ static Iron_Node *iron_parse_object_decl(Iron_Parser *p, bool is_private, bool i
     n->extends_name            = extends_name;
     n->implements_names        = impl_names;
     n->implements_count        = impl_count;
+    n->implements_spans        = impl_spans;
+    n->own_implements_count    = impl_count;
     n->generic_params          = generic_params;
     n->generic_param_count     = generic_count;
     /* Phase 86 PATCH-01: classic `object T {}` is never a patch. Defensive
@@ -6420,6 +6426,7 @@ static Iron_Node *iron_parse_patch_decl(Iron_Parser *p, bool is_pub,
      * `extends`. */
     const char **impl_names = NULL;
     int          impl_count = 0;
+    Iron_Span   *impl_spans = NULL;
     if (iron_check_implements_word(p) || iron_check(p, IRON_TOK_IMPL)) {
         iron_advance(p);  /* consume 'impl' */
         iron_skip_newlines(p);
@@ -6429,6 +6436,7 @@ static Iron_Node *iron_parse_patch_decl(Iron_Parser *p, bool is_pub,
                                                    strlen(it->value));
             if (!iname) iron_oom_abort("parser.c:iron_parse_patch_decl impl iname");
             arrput(impl_names, iname);
+            arrput(impl_spans, iron_token_span(p, it));
             impl_count++;
             iron_skip_newlines(p);
             if (!iron_match(p, IRON_TOK_COMMA)) break;
@@ -6436,6 +6444,7 @@ static Iron_Node *iron_parse_patch_decl(Iron_Parser *p, bool is_pub,
         }
     }
     impl_names = AST_ARR(impl_names);
+    impl_spans = AST_ARR(impl_spans);
 
     /* Body. Patches do NOT accept `extends`. */
     if (!iron_expect(p, IRON_TOK_LBRACE)) return iron_make_error(p);
@@ -6873,6 +6882,8 @@ static Iron_Node *iron_parse_patch_decl(Iron_Parser *p, bool is_pub,
     /* Phase 87-02 PATCH-08: populate implements clause if present. */
     n->implements_names    = impl_names;
     n->implements_count    = impl_count;
+    n->implements_spans    = impl_spans;
+    n->own_implements_count = impl_count;
     n->generic_params      = NULL;
     n->generic_param_count = 0;
     /* PATCH-01/02: the is_patch bit is the resolver's dispatch key; both

@@ -1,0 +1,9 @@
+// The bound of an object's type parameter names an interface (#1536).
+object G[T: Zzz] {
+    val x: T
+}
+
+func main() {
+    val g = G[Int](1)
+    println("{g.x}")
+}

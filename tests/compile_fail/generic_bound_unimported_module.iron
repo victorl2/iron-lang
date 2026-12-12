@@ -1,0 +1,9 @@
+// import websocket does not give the names of http, in a bound either
+// (#1536).
+import websocket
+
+func g[T: HttpRequest](x: T) -> Int { return 1 }
+
+func main() {
+    println("{g(1)}")
+}

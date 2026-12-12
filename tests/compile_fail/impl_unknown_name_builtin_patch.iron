@@ -1,0 +1,8 @@
+// A patch of a built-in type checks its impl list too (#1536).
+patch object String impl Zzz {
+    readonly func f2() -> Int { return 1 }
+}
+
+func main() {
+    println("{"a".f2()}")
+}

@@ -58,7 +58,7 @@ Iron_IfaceRegistry iron_iface_collect(Iron_Program *program, Iron_Arena *arena) 
         for (int j = 0; j < obj->implements_count; j++) {
             const char *iface_name = obj->implements_names[j];
             int idx = shgeti(reg.map, iface_name);
-            if (idx < 0) continue;  /* unknown interface — type checker will report */
+            if (idx < 0) continue;  /* an unknown name is E0202 (check_interface_names) */
 
             Iron_IfaceImpl impl = {
                 .type_name = obj->name,

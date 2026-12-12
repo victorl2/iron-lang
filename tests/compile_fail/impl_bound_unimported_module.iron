@@ -1,0 +1,9 @@
+// import websocket does not give the names of http, in an impl list or a
+// bound either (#1536).
+import websocket
+
+object O impl HttpRequest { }
+
+func main() {
+    println("1")
+}

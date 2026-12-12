@@ -1,0 +1,8 @@
+// The bound of a method's type parameter names an interface (#1536).
+object O {
+    readonly func m[U: Zzz](x: U) -> Int { return 1 }
+}
+
+func main() {
+    println("{O().m(1)}")
+}

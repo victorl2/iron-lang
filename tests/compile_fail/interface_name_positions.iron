@@ -1,0 +1,31 @@
+// Each unknown name in an impl list or a bound is reported once, at the
+// name (#1536). A marker `// E0202:<col>` gives the column of the name on
+// that line; interface_name_positions.sh checks them.
+interface I {
+    readonly func f() -> Int
+}
+
+object A impl I, Zap {                               // E0202:18
+    readonly func f() -> Int { return 1 }
+}
+
+object B impl I {
+    readonly func f() -> Int { return 3 }
+}
+
+patch object B impl I,
+    Qqq {                                            // E0202:5
+    readonly func g() -> Int { return 2 }
+}
+
+object C {
+    readonly func f() -> Int { return 4 }
+}
+
+patch object C impl I, Rrr { }                       // E0202:24
+
+func k[T: I, U: Bzz](x: T, y: U) -> Int { return x.f() }    // E0202:17
+
+func main() {
+    println("{k(A(), 1)} {B().g()}")
+}

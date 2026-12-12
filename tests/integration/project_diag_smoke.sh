@@ -150,7 +150,7 @@ IRON
 out=$(cd "${SANDBOX}/pkg" && "${IRON}" check 2>&1 || true)
 grep -q "E0320" <<< "${out}" || fail "private interface visible across files: ${out}"
 grep -qF "interface 'Hidden' is private to src/lib.iron" <<< "${out}" || fail "private interface message: ${out}"
-grep -qF -- "--> src/main.iron:1:1" <<< "${out}" || fail "private interface in an impl list: ${out}"
+grep -qF -- "--> src/main.iron:1:15" <<< "${out}" || fail "private interface in an impl list: ${out}"
 grep -qF -- "--> src/main.iron:6:12" <<< "${out}" || fail "private interface in an annotation: ${out}"
 #    ... and in the bound of a generic parameter.
 cat > "${SANDBOX}/pkg/src/main.iron" <<'IRON'
@@ -161,7 +161,7 @@ func main() {
 }
 IRON
 out=$(cd "${SANDBOX}/pkg" && "${IRON}" check 2>&1 || true)
-grep -qF -- "--> src/main.iron:1:11" <<< "${out}" || fail "private interface in a generic bound: ${out}"
+grep -qF -- "--> src/main.iron:1:14" <<< "${out}" || fail "private interface in a generic bound: ${out}"
 #    A private extern function.
 printf 'func main() {\n    println("{labs(-9)}")\n}\n' > "${SANDBOX}/pkg/src/main.iron"
 out=$(cd "${SANDBOX}/pkg" && "${IRON}" check 2>&1 || true)
