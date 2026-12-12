@@ -375,6 +375,7 @@ static size_t parse_only_kinds(yyjson_val *params, const char **out_kinds,
 static yyjson_mut_val *code_action_to_json(yyjson_mut_doc               *rd,
                                               const IronLsp_CodeAction     *act,
                                               const char                   *doc_uri,
+                                              uint32_t                      generation,
                                               int32_t                       doc_version,
                                               bool                          client_supports_doc_changes,
                                               bool                          include_edit) {
@@ -430,6 +431,8 @@ static yyjson_mut_val *code_action_to_json(yyjson_mut_doc               *rd,
      * disambiguate which slot the user picked. Legacy clients without
      * the key default to 0 in the decoder (RESEARCH Pitfall 8). */
     yyjson_mut_val *data = yyjson_mut_obj(rd);
+    yyjson_mut_obj_add_strcpy(rd, data, "uri", doc_uri);
+    yyjson_mut_obj_add_uint(rd, data, "generation", generation);
     yyjson_mut_obj_add_int(rd, data, "file_version",   act->data_file_version);
     yyjson_mut_obj_add_int(rd, data, "code",           act->data_code);
     yyjson_mut_obj_add_int(rd, data, "diagnostic_idx", act->data_diagnostic_idx);
@@ -603,7 +606,8 @@ void ilsp_handle_text_document_code_action(IronLsp_Server    *s,
     yyjson_mut_val *arr = yyjson_mut_arr(rd);
     for (size_t i = 0; i < n; i++) {
         yyjson_mut_val *o = code_action_to_json(rd, &actions[i],
-                                                    ilsp_editor_uri(s, d->uri, &work_arena), d->version,
+                                                    ilsp_editor_uri(s, d->uri, &work_arena),
+                                                    d->generation, d->version,
                                                     s->client_supports_document_changes,
                                                     /* include_edit = */ false);
         yyjson_mut_arr_append(arr, o);
@@ -657,31 +661,11 @@ void ilsp_handle_code_action_resolve(IronLsp_Server    *s,
     yyjson_mut_val *item = clone_json_val(rd, params, &body_arena);
     if (!yyjson_mut_is_obj(item)) item = yyjson_mut_obj(rd);
 
-    /* Locate the owning document for version comparison + facade call.
-     * The LSP spec does not require the client to send textDocument
-     * inside codeAction/resolve params; we try to recover it from the
-     * originating diagnostics[0].<relatedInformation>.location.uri or
-     * from a synthetic textDocument field if present. When absent we
-     * search every open document for one whose version matches fv —
-     * the only legitimate resolve target. */
-    IronLsp_Document *d = NULL;
-    yyjson_val *td = yyjson_obj_get(params, "textDocument");
-    if (td) {
-        yyjson_val *uri_v = yyjson_obj_get(td, "uri");
-        const char *uri = yyjson_get_str(uri_v);
-        if (uri) d = ilsp_open_document(s, uri);
-    }
-    if (!d) {
-        /* Walk diagnostics[0].<location?> — not in LSP 3.17 CodeAction
-         * shape, but our serializer never emitted a URI there; skip. */
-    }
-    if (!d && s->documents) {
-        /* Fallback: a unique open doc whose version matches fv. */
-        for (ptrdiff_t i = 0, m = shlen(s->documents); i < m; i++) {
-            IronLsp_Document *cd = s->documents[i].value;
-            if (cd && cd->version == fv) { d = cd; break; }
-        }
-    }
+    const char *uri = yyjson_get_str(yyjson_obj_get(data, "uri"));
+    IronLsp_Document *d = ilsp_open_document(s, uri);
+    yyjson_val *generation = yyjson_obj_get(data, "generation");
+    if (d && (!yyjson_is_uint(generation) || d->generation != yyjson_get_uint(generation)))
+        d = NULL;
 
     _Atomic bool *cancel = register_cancel(s, id_v);
 

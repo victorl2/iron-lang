@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { Build, probe, sameCommit } from './version';
 import { channel, registerUpdates } from './updates';
 import { matchingCli } from './toolchain';
-import { CodeActionResolveRequest, LanguageClient, State, TransportKind } from 'vscode-languageclient/node';
+import { LanguageClient, State, TransportKind } from 'vscode-languageclient/node';
 import { checkedVersion, findTool, selectManagedCli } from './server';
 import { runDiagnose } from './diagnose';
 import { registerDebugger } from './debug';
@@ -95,38 +95,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       trace = vscode.window.createOutputChannel('Iron Language Server (trace)');
       context.subscriptions.push(trace);
     }
-    const actionDocuments = new WeakMap<vscode.CodeAction, vscode.TextDocument>();
     const session: LanguageClient = new LanguageClient('iron.languageServer', 'Iron Language Server',
       { command: serverPath, transport: TransportKind.stdio },
       {
         documentSelector: [{ scheme: 'file', language: 'iron' }],
         // ironls dynamically registers **/*.iron and **/iron.toml on initialized.
-        middleware: {
-          async provideCodeActions(document, range, context, token, next) {
-            const actions = await next(document, range, context, token);
-            for (const action of actions ?? []) {
-              if (action instanceof vscode.CodeAction) actionDocuments.set(action, document);
-            }
-            return actions;
-          },
-          async resolveCodeAction(action, token, next) {
-            // ironls accepts the origin explicitly. Versions alone can match
-            // several open documents; resolving against the wrong one can edit it.
-            const document = actionDocuments.get(action);
-            if (!document) return next(action, token);
-            if (document.isClosed || token.isCancellationRequested) return action;
-            const params = {
-              ...session.code2ProtocolConverter.asCodeActionSync(action),
-              textDocument: session.code2ProtocolConverter.asTextDocumentIdentifier(document),
-            };
-            try {
-              const resolved = await session.sendRequest(CodeActionResolveRequest.type, params, token);
-              return session.protocol2CodeConverter.asCodeAction(resolved, token);
-            } catch (error) {
-              return session.handleFailedRequest(CodeActionResolveRequest.type, token, error, action);
-            }
-          },
-        },
         synchronize: { configurationSection: 'iron.inlayHints' },
         initializationOptions: { inlayHints: cfg.get('inlayHints') },
         diagnosticPullOptions: { onChange: true, onSave: true },

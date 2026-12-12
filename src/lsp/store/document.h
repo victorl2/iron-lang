@@ -61,6 +61,7 @@ struct IronLsp_Mailbox;
 typedef struct IronLsp_Document {
     char              *uri;          /* canonical file URI used in analysis and lookup */
     char              *editor_uri;   /* spelling supplied by didOpen */
+    uint32_t           generation;   /* changes when the URI is reopened */
     int32_t            version;      /* last applied textDocument version. */
 
     char              *text;         /* malloc'd + realloc'd UTF-8 buffer. */

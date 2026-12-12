@@ -197,6 +197,11 @@ async def test_code_action_resolve_materialises_edit(client, tmp_path):
     fp.write_text(src, encoding="utf-8")
     uri = fp.as_uri()
 
+    other = (tmp_path / "first.iron").as_uri()
+    client.text_document_did_open(types.DidOpenTextDocumentParams(
+        text_document=types.TextDocumentItem(uri=other, language_id="iron", version=1,
+                                             text="func other() {}\n")))
+    await _drain_diagnostics(client)
     client.text_document_did_open(
         types.DidOpenTextDocumentParams(
             text_document=types.TextDocumentItem(
@@ -221,9 +226,8 @@ async def test_code_action_resolve_materialises_edit(client, tmp_path):
         timeout=5.0,
     )
     actions = result or []
-    if not actions:
-        pytest.skip("no code actions to resolve in this environment")
-    first = actions[0]
+    first = next(a for a in actions if "println" in a.title)
+    assert first.data["uri"] == uri
 
     # Send codeAction/resolve with the returned CodeAction (lsprotocol
     # CodeAction dataclass is the resolve-request body).
@@ -243,6 +247,21 @@ async def test_code_action_resolve_materialises_edit(client, tmp_path):
     assert edit is not None, (
         f"codeAction/resolve must fill 'edit'; got resolved={resolved!r}"
     )
+
+    targets = dict(edit.changes or {})
+    for change in edit.document_changes or []:
+        targets[change.text_document.uri] = change.edits
+    assert set(targets) == {uri}
+    assert any(e.new_text == "println" for e in targets[uri])
+    client.text_document_did_close(types.DidCloseTextDocumentParams(
+        text_document=types.TextDocumentIdentifier(uri=uri)))
+    closed = await asyncio.wait_for(client.code_action_resolve_async(first), timeout=5.0)
+    assert closed.edit is None
+    client.text_document_did_open(types.DidOpenTextDocumentParams(
+        text_document=types.TextDocumentItem(uri=uri, language_id="iron", version=1, text=src)))
+    await _drain_diagnostics(client)
+    reopened = await asyncio.wait_for(client.code_action_resolve_async(first), timeout=5.0)
+    assert reopened.edit is None
 
 
 @pytest.mark.asyncio

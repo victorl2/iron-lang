@@ -178,6 +178,7 @@ void ilsp_handle_didOpen(IronLsp_Server *s, struct yyjson_doc *doc,
     IronLsp_Document *nd = ilsp_document_create(uri, text, strlen(text), version);
     if (!nd) return;
     nd->editor_uri = strdup(editor_uri);
+    nd->generation = ++s->next_document_generation;
     shput(s->documents, uri, nd);
     if (s->workspace_index) {
         char *path = ilsp_workspace_path_from_uri(uri);
