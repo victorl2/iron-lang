@@ -1,9 +1,9 @@
-import {Button} from '@astryxdesign/core/Button';
 import {Code} from '@astryxdesign/core/Code';
 import {List, ListItem} from '@astryxdesign/core/List';
 import {Section} from '@astryxdesign/core/Section';
 import {VStack} from '@astryxdesign/core/Stack';
 import {Heading, Text} from '@astryxdesign/core/Text';
+import {EditorIcon} from '../components/EditorIcon';
 import {Ledger, type LedgerRow} from '../components/Ledger';
 import {PageSection} from '../components/PageSection';
 import {SiteShell} from '../components/SiteShell';
@@ -61,6 +61,7 @@ const FEATURES: LedgerRow[] = [
 const EDITORS: LedgerRow[] = [
   {
     title: 'VSCode',
+    icon: <EditorIcon editor="vscode" />,
     body: (
       <>
         Search “Iron LSP” in the Marketplace (coming soon). Until the publish lands, package the extension from{' '}
@@ -71,11 +72,13 @@ const EDITORS: LedgerRow[] = [
   },
   {
     title: 'Neovim',
+    icon: <EditorIcon editor="neovim" />,
     body: 'Built-in LSP client + the Iron filetype plugin. Drop the snippet from the Neovim README into your config.',
     link: ['Neovim setup', `${GITHUB_REPO}/tree/main/editors/neovim`],
   },
   {
     title: 'Zed',
+    icon: <EditorIcon editor="zed" />,
     body: (
       <>
         Search “Iron LSP” in the Zed extensions panel. The extension downloads <Code size="inherit">ironls</Code> from the matching
@@ -186,23 +189,6 @@ export default function Lsp() {
 
       <PageSection variant="muted" title="Configuration" maxWidth={920}>
         <Ledger rows={CONFIGURATION} />
-      </PageSection>
-
-      <PageSection
-        title="The parity guarantee"
-        maxWidth={920}
-        subtitle={
-          <>
-            Iron’s LSP isn’t a parallel implementation of the language: it links the compiler frontend (
-            <Code size="inherit">iron_compiler</Code>) directly as a static library. Every diagnostic span, every
-            error code, every type lookup comes from the same code path that <Code size="inherit">ironc</Code> uses.
-            That is the core promise: what your editor flags, the compiler flags. CI runs a byte-identical comparison
-            on every commit to ensure they never drift.
-          </>
-        }>
-        <VStack hAlign="start">
-          <Button label="Read the LSP source" variant="secondary" href={`${GITHUB_REPO}/blob/main/src/lsp/`} />
-        </VStack>
       </PageSection>
     </SiteShell>
   );

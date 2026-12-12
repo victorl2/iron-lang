@@ -10,6 +10,7 @@ import source from '@repo/docs/examples/native_subset_sum.iron?raw';
 import excerptMarks from '../../content/hero/marks.json';
 import assembly from '../../content/hero/subset_sum.asm.txt?raw';
 import generatedC from '../../content/hero/subset_sum.c.txt?raw';
+import {asm} from '../asmLanguage';
 import {iron} from '../ironLanguage';
 
 type StageId = 'iron' | 'c' | 'asm';
@@ -89,7 +90,7 @@ const STAGES: Stage[] = [
     tab: 'Assembly',
     title: 'x86-64 release build, excerpts',
     code: assembly,
-    language: 'plaintext',
+    language: asm,
     about: 'The AVX2 copy of count_exact and the loop of main, disassembled from the release binary.',
     marks: {
       comptime: {

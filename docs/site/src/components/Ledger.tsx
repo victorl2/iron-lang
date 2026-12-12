@@ -8,6 +8,8 @@ import {Heading, Text} from '@astryxdesign/core/Text';
 export type LedgerRow = {
   title: ReactNode;
   body: ReactNode;
+  /** A mark shown before the title. */
+  icon?: ReactNode;
   /** A destination for the row: its label and where it goes. */
   link?: readonly [string, string];
 };
@@ -18,6 +20,7 @@ type LedgerProps = {
   isNumbered?: boolean;
 };
 
+const withIcon: CSSProperties = {display: 'flex', alignItems: 'center', alignSelf: 'start', gap: 'var(--spacing-3)'};
 const numeral: CSSProperties = {minWidth: 'var(--spacing-8)'};
 
 /**
@@ -31,7 +34,8 @@ export function Ledger({rows, isNumbered = false}: LedgerProps) {
         <VStack gap={0} key={index}>
           <Divider />
           <Grid columns={{minWidth: 260, max: 2}} columnGap={8} rowGap={2} style={{paddingBlock: 'var(--spacing-5)'}}>
-            <Heading level={3}>
+            <Heading level={3} style={row.icon ? withIcon : undefined}>
+              {row.icon}
               {isNumbered && (
                 <Text type="code" color="secondary" hasTabularNumbers style={numeral} display="inline">
                   {String(index + 1).padStart(2, '0')}{' '}
