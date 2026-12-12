@@ -53,11 +53,11 @@ const STAGES: Stage[] = [
         says: 'subset_sums runs in the compiler. The program starts with all 64 sums in it.',
       },
       simd: {
-        lines: [6, 11, 12, 13, 14],
+        lines: [6, 11, 12, 13, 14, 15],
         says: 'One vector holds all 64 sums. Each CPU level gets its own copy of count_exact, picked on the first call.',
       },
       fused: {
-        lines: [7, 16, 21],
+        lines: [7, 17, 22],
         says: 'Written as two calls, run as one loop with no list in between.',
       },
     },
