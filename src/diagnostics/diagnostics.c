@@ -300,97 +300,90 @@ static bool honored_marker_on_line(Iron_FileMarkerGate *gate, const char *line,
     return iron_file_marker_admit(gate, phys, out);
 }
 
-/* Replay the lexer's marker semantics over source_text.
- *
- * Maps (filename, logical line) to the physical line number: the return
- * value, `logical` itself (the exact legacy behavior) when no line matches.
- * When `query_phys` is not 0, *query_is_marker says whether that physical
- * line is an honored marker line. */
-static uint32_t replay_file_markers(const char *source_text,
-                                    const char *filename, uint32_t logical,
-                                    uint32_t query_phys, bool *query_is_marker) {
-    if (query_is_marker) *query_is_marker = false;
-    if (!source_text) return logical;
+/* One index per rendering, borrowing line starts only until the last
+ * excerpt is printed. Replaying markers and walking from byte zero for
+ * every context line made a batch of D errors in N bytes cost O(D*N).
+ * Each file maps logical lines to their FIRST physical occurrence, even
+ * when a later marker resets the line number or repeats a filename. */
+typedef struct { const char *start; bool marker; } SourceLine;
+typedef struct { uint32_t key, value; } LineEntry;
+typedef struct { char *key; LineEntry *lines; } FileEntry;
+typedef struct {
+    SourceLine *physical;
+    FileEntry *files;
+    LineEntry *any_file;  /* spans without a filename */
+    uint32_t unnamed;     /* lines before the first marker match any file */
+} SourceIndex;
 
+static void index_source(SourceIndex *src, const char *text) {
     Iron_FileMarkerGate gate = iron_file_marker_gate(g_diag_user_start_line);
-    const char *p           = source_text;
-    uint32_t    phys        = 1;
-    uint32_t    cur_logical = 1;
-    const char *cur_name     = NULL; /* NULL = entry region: match any file */
-    size_t      cur_name_len = 0;
-    uint32_t    found        = 0;
-
-    while (*p != '\0') {
-        const char *eol     = strchr(p, '\n');
-        size_t      linelen = eol ? (size_t)(eol - p) : strlen(p);
-
+    char *name = NULL;
+    FileEntry *file = NULL;
+    uint32_t logical = 1;
+    sh_new_arena(src->files);
+    const char *p = text;
+    for (;;) {
+        uint32_t phys = (uint32_t)arrlen(src->physical) + 1;
+        const char *eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
         Iron_FileMarker m;
-        if (honored_marker_on_line(&gate, p, linelen, phys, &m)) {
-            if (query_is_marker && phys == query_phys) *query_is_marker = true;
-            cur_name     = m.name;
-            cur_name_len = m.name_len;
-            /* @line marker: next physical line reports as line <n>.
-             * Plain marker: physical resync (lexer sets line = phys_line at
-             * the marker line; the newline bump makes the next line phys+1). */
-            cur_logical = (m.line_reset > 0) ? m.line_reset : phys + 1;
-        } else {
-            int name_match =
-                (filename == NULL) || (cur_name == NULL) ||
-                (strlen(filename) == cur_name_len &&
-                 strncmp(filename, cur_name, cur_name_len) == 0);
-            if (found == 0 && logical != 0 && name_match && cur_logical == logical) {
-                found = phys;
+        bool marker = honored_marker_on_line(&gate, p, len, phys, &m);
+        SourceLine line = { p, marker };
+        arrput(src->physical, line);
+        if (marker) {
+            arrsetlen(name, m.name_len + 1);
+            memcpy(name, m.name, m.name_len);
+            name[m.name_len] = '\0';
+            ptrdiff_t i = shgeti(src->files, name);
+            if (i < 0) {
+                FileEntry entry = { name, NULL };
+                shputs(src->files, entry);
+                i = shgeti(src->files, name);
             }
-            cur_logical++;
+            file = &src->files[i];
+            logical = m.line_reset ? m.line_reset : phys + 1;
+        } else if (*p) {
+            if (!file) src->unnamed = phys;
+            else if (hmgeti(file->lines, logical) < 0)
+                hmput(file->lines, logical, phys);
+            if (hmgeti(src->any_file, logical) < 0)
+                hmput(src->any_file, logical, phys);
+            logical++;
         }
-        if ((found != 0 || logical == 0) &&
-            (query_phys == 0 || phys >= query_phys)) break;
-
         if (!eol) break;
-        p = eol + 1;
-        phys++;
+        p = eol + 1;  /* include the empty line after a final newline */
     }
-    return found != 0 ? found : logical;
+    arrfree(name);
 }
 
-static uint32_t resolve_physical_line(const char *source_text,
-                                      const char *filename,
+static void free_index(SourceIndex *src) {
+    for (ptrdiff_t i = 0; i < shlen(src->files); i++) hmfree(src->files[i].lines);
+    shfree(src->files);
+    hmfree(src->any_file);
+    arrfree(src->physical);
+}
+
+static uint32_t resolve_physical_line(SourceIndex *src, const char *filename,
                                       uint32_t logical) {
-    if (logical == 0) return logical;
-    return replay_file_markers(source_text, filename, logical, 0, NULL);
+    if (logical <= src->unnamed) return logical;
+    LineEntry *lines = src->any_file;
+    if (filename) {
+        ptrdiff_t i = shgeti(src->files, filename);
+        if (i < 0) return logical;
+        lines = src->files[i].lines;
+    }
+    uint32_t phys = lines ? hmget(lines, logical) : 0;
+    return phys ? phys : logical;
 }
 
-/* Is the physical line `lineno` of source_text an honored marker line?
- * Used to suppress marker lines from the context window (they always sit on
- * file boundaries, so the "line above"/"line below" of a first/last file
- * line would otherwise leak the synthetic marker). */
-static int physical_line_is_marker(const char *source_text, uint32_t lineno) {
-    bool is_marker = false;
-    /* Logical line 0 never matches, so the walk runs up to `lineno`. */
-    replay_file_markers(source_text, NULL, 0, lineno, &is_marker);
-    return is_marker ? 1 : 0;
+static bool physical_line_is_marker(const SourceIndex *src, uint32_t lineno) {
+    return lineno && lineno <= arrlenu(src->physical) && src->physical[lineno - 1].marker;
 }
 
-/* Extract the Nth line (1-indexed) from source_text.
- * Writes up to buf_size-1 bytes into buf (whole UTF-8 sequences) and
- * null-terminates.
- * Returns 0 if line not found.
- */
-static int get_source_line(const char *source_text, uint32_t lineno,
-                            char *buf, size_t buf_size) {
-    const char *p     = source_text;
-    uint32_t    cur   = 1;
-
-    while (*p != '\0' && cur < lineno) {
-        if (*p == '\n') {
-            cur++;
-        }
-        p++;
-    }
-
-    if (*p == '\0' && cur < lineno) {
-        return 0; /* line not found */
-    }
+static int get_source_line(const SourceIndex *src, uint32_t lineno,
+                           char *buf, size_t buf_size) {
+    if (lineno > arrlenu(src->physical)) return 0;
+    const char *p = src->physical[lineno ? lineno - 1 : 0].start;
 
     /* Copy until newline or end. */
     size_t i = 0;
@@ -421,12 +414,12 @@ static void print_multiline(const char *kind, const char *text) {
 
 /* One source line with a marker (`^` for the primary span, `-` for the
  * related one) under its column and the label after it. */
-static void print_marked_line(const char *source_text, Iron_Span sp,
+static void print_marked_line(SourceIndex *src, Iron_Span sp,
                               char mark, const char *label,
                               const char *color_start, const char *color_end) {
     char line_buf[512];
-    uint32_t phys = resolve_physical_line(source_text, sp.filename, sp.line);
-    if (!get_source_line(source_text, phys, line_buf, sizeof(line_buf))) return;
+    uint32_t phys = resolve_physical_line(src, sp.filename, sp.line);
+    if (!get_source_line(src, phys, line_buf, sizeof(line_buf))) return;
     fprintf(stderr, "%5u | %s\n", sp.line, line_buf);
     fprintf(stderr, "      | ");
     uint32_t col = sp.col > 0 ? sp.col : 1;
@@ -439,7 +432,7 @@ static void print_marked_line(const char *source_text, Iron_Span sp,
 
 /* The source of a labeled diagnostic: the related line (a declaration,
  * usually above the use) and the primary line, each with its label. */
-static void print_labeled_source(const Iron_Diagnostic *d, const char *source_text,
+static void print_labeled_source(const Iron_Diagnostic *d, SourceIndex *src,
                                  const char *color_start, const char *color_end) {
     bool related = d->related_span.line > 0 &&
         (d->related_span.filename == d->span.filename ||
@@ -447,11 +440,11 @@ static void print_labeled_source(const Iron_Diagnostic *d, const char *source_te
           strcmp(d->related_span.filename, d->span.filename) == 0));
     fprintf(stderr, "      |\n");
     if (related && d->related_span.line < d->span.line) {
-        print_marked_line(source_text, d->related_span, '-', d->related_label,
+        print_marked_line(src, d->related_span, '-', d->related_label,
                           color_start, color_end);
         if (d->span.line > d->related_span.line + 1) fprintf(stderr, "  ... |\n");
     }
-    print_marked_line(source_text, d->span, '^', d->label, color_start, color_end);
+    print_marked_line(src, d->span, '^', d->label, color_start, color_end);
     if (related && d->related_span.line >= d->span.line) {
         if (d->related_span.line > d->span.line + 1) fprintf(stderr, "  ... |\n");
         if (d->related_span.line == d->span.line) {
@@ -460,7 +453,7 @@ static void print_labeled_source(const Iron_Diagnostic *d, const char *source_te
             for (uint32_t i = 1; i < col; i++) fputc(' ', stderr);
             fprintf(stderr, "- %s\n", d->related_label ? d->related_label : "");
         } else {
-            print_marked_line(source_text, d->related_span, '-', d->related_label,
+            print_marked_line(src, d->related_span, '-', d->related_label,
                               color_start, color_end);
         }
     }
@@ -490,7 +483,7 @@ const char *iron_diag_full_text(const Iron_Diagnostic *d, Iron_Arena *arena) {
     return out;
 }
 
-void iron_diag_print(const Iron_Diagnostic *d, const char *source_text) {
+static void print_diag(const Iron_Diagnostic *d, SourceIndex *src) {
     int color = use_color();
 
     const char *level_str;
@@ -538,33 +531,33 @@ void iron_diag_print(const Iron_Diagnostic *d, const char *source_text) {
 
     /* Source context: up to 3 lines (line above, error line, line below).
      * 2026-07 diagnostics remediation: spans carry per-file line numbers
-     * while source_text is the concatenated compile buffer, so the span's
+     * while src is the concatenated compile buffer, so the span's
      * (filename, line) is first mapped back to the physical buffer line
      * (identity for marker-less sources). Labels stay in the span's own
      * (per-file) numbering; `-- @file:` marker lines are suppressed from
      * the context window (they sit on file boundaries). */
     if (d->outside_source) {
         /* No excerpt: the file is not part of the source. */
-    } else if (source_text != NULL && (d->label || d->related_label || d->note)) {
-        print_labeled_source(d, source_text, color_start, color_end);
+    } else if (src != NULL && (d->label || d->related_label || d->note)) {
+        print_labeled_source(d, src, color_start, color_end);
         if (d->note) print_multiline("note", d->note);
-    } else if (source_text != NULL) {
+    } else if (src != NULL) {
         char line_buf[512];
         uint32_t error_line = d->span.line;
-        uint32_t phys_line  = resolve_physical_line(source_text,
+        uint32_t phys_line  = resolve_physical_line(src,
                                                     d->span.filename,
                                                     error_line);
 
         /* Line above (if it exists and is not a file-boundary marker). */
         if (error_line > 1 && phys_line > 1) {
-            if (get_source_line(source_text, phys_line - 1, line_buf, sizeof(line_buf)) &&
-                !physical_line_is_marker(source_text, phys_line - 1)) {
+            if (get_source_line(src, phys_line - 1, line_buf, sizeof(line_buf)) &&
+                !physical_line_is_marker(src, phys_line - 1)) {
                 fprintf(stderr, "%5u | %s\n", error_line - 1, line_buf);
             }
         }
 
         /* Error line. */
-        if (get_source_line(source_text, phys_line, line_buf, sizeof(line_buf))) {
+        if (get_source_line(src, phys_line, line_buf, sizeof(line_buf))) {
             fprintf(stderr, "%5u | %s\n", error_line, line_buf);
 
             /* Caret pointing to the column. */
@@ -577,13 +570,13 @@ void iron_diag_print(const Iron_Diagnostic *d, const char *source_text) {
         }
 
         /* Line below (unless it is a file-boundary marker). */
-        if (get_source_line(source_text, phys_line + 1, line_buf, sizeof(line_buf)) &&
-            !physical_line_is_marker(source_text, phys_line + 1)) {
+        if (get_source_line(src, phys_line + 1, line_buf, sizeof(line_buf)) &&
+            !physical_line_is_marker(src, phys_line + 1)) {
             fprintf(stderr, "%5u | %s\n", error_line + 1, line_buf);
         }
     }
 
-    if ((source_text == NULL || d->outside_source) && d->note) print_multiline("note", d->note);
+    if ((src == NULL || d->outside_source) && d->note) print_multiline("note", d->note);
 
     /* Suggestion. */
     if (d->suggestion != NULL) {
@@ -606,9 +599,19 @@ void iron_diag_emit_outside(Iron_DiagList *list, Iron_Arena *arena, Iron_DiagLev
 
 void iron_diag_print_all(const Iron_DiagList *list, const char *source_text) {
     int n = arrlen(list->items);
-    for (int i = 0; i < n; i++) {
-        iron_diag_print(&list->items[i], source_text);
-    }
+    if (!n) return;
+    SourceIndex index = {0};
+    if (source_text) index_source(&index, source_text);
+    for (int i = 0; i < n; i++)
+        print_diag(&list->items[i], source_text ? &index : NULL);
+    free_index(&index);
+}
+
+void iron_diag_print(const Iron_Diagnostic *d, const char *source_text) {
+    SourceIndex index = {0};
+    if (source_text) index_source(&index, source_text);
+    print_diag(d, source_text ? &index : NULL);
+    free_index(&index);
 }
 
 void iron_diaglist_free(Iron_DiagList *list) {

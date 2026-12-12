@@ -1,0 +1,26 @@
+#!/bin/sh
+# #1421: a file with many independent errors exercises both file-marker
+# lookup and the three-line excerpt. The default build takes 87M instructions
+# with an index. Rescanning for every line cost over 1,000M even in Release.
+set -eu
+command -v valgrind >/dev/null 2>&1 || exit 77
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+awk 'BEGIN {
+    print "func main() {"
+    for (i = 1; i <= 512; i++) print "    println(missing_" i ")"
+    print "}"
+}' >"$work/errors.iron"
+rc=0
+valgrind --tool=callgrind --callgrind-out-file="$work/cg" --log-file="$work/log" \
+    "$1" check "$work/errors.iron" 2>"$work/errors" || rc=$?
+# Dropping diagnostics or excerpts must not buy a passing result.
+if [ "$rc" != 1 ] || [ "$(grep -c '^error\[' "$work/errors")" != 512 ] ||
+   [ "$(grep -c ' |     println(missing_' "$work/errors")" != 1534 ]; then
+    head -20 "$work/errors"
+    exit 1
+fi
+refs=$(sed -n 's/.*I *refs: *\([0-9,]*\).*/\1/p' "$work/log" | tr -d ,)
+echo "512 diagnostics took $refs instructions (budget 150000000)"
+[ -n "$refs" ] && [ "$refs" -le 150000000 ]
+
