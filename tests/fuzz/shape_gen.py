@@ -175,7 +175,8 @@ class Gen:
             return ('Opt', inner)
         if k == 'tup':
             n = 3 if r.random() < 0.2 else 2
-            return ('Tup',) + tuple(self.rand_type(depth + 1, listless=True) for _ in range(n))
+            return ('Tup',) + tuple(self.tuple_part(depth + 1, allow_iface=not listless)
+                                    for _ in range(n))
         if k == 'gbox':
             self.uses_generics = True
             return ('Gb', self.rand_type(depth + 1, listless=listless))
@@ -196,6 +197,12 @@ class Gen:
         if k == 'enum':
             return ('Enum', self.rand_enum(depth, listless))
         return ('Iface', self.rand_iface(depth, listless))
+
+    def tuple_part(self, depth, allow_iface=True):
+        # Keep the implementors copyable so the tuple can be inspected twice.
+        if allow_iface and depth <= self.maxdepth and self.chance(0.2):
+            return ('Iface', self.rand_iface(depth, listless=True))
+        return self.rand_type(depth, listless=True)
 
     def rand_obj(self, kind, depth, listless=False):
         done = sorted(n for n, o in self.objs.items()
@@ -280,8 +287,8 @@ class Gen:
         """x.copy() exists for a value of t that holds_list: a list, a map,
         an object, an interface value, or an optional object or interface
         value (null or a copy)."""
-        return t[0] in ('List', 'Map', 'Obj', 'Gb', 'Iface') or (
-            t[0] == 'Opt' and t[1][0] in ('Obj', 'Iface'))
+        return t[0] in ('List', 'Map', 'Obj', 'Gb', 'Iface', 'Tup') or (
+            t[0] == 'Opt' and t[1][0] in ('Obj', 'Iface', 'Tup'))
 
     def shapes_of(self, t, out, seen):
         k = t[0]
@@ -459,10 +466,10 @@ class Gen:
             body = ['    if x != null {', f'        return "S(" + {self.show_fn(t[1])}(x) + ")"',
                     '    }', '    return "N"']
         elif k == 'Tup':
-            assert not self.holds_list(t), 'show of a tuple holding a list'
             names = [f't{i}' for i in range(len(t) - 1)]
             parts = ' + "," + '.join(f'{self.show_fn(x)}({n})' for x, n in zip(t[1:], names))
-            body = [f'    val ({", ".join(names)}) = x', f'    return "(" + {parts} + ")"']
+            source = self.consume('x', t)
+            body = [f'    val ({", ".join(names)}) = {source}', f'    return "(" + {parts} + ")"']
         elif k == 'Gb':
             body = [f'    return "Gb(" + {self.show_fn(t[1])}(x.v) + ")"']
         elif k == 'Mb':
@@ -843,7 +850,7 @@ class Gen:
         n = 3 if self.chance(0.2) else 2
         how = self.r.choice(['literal', 'literal', 'call', 'binding', 'annotated', 'enum'])
         listless = how in ('binding', 'enum')
-        ts = [self.any_type(no_tup=False, listless=listless) for _ in range(n)]
+        ts = [self.tuple_part(0) if listless else self.any_type() for _ in range(n)]
         vs = [self.rand_val(t) for t in ts]
         tt = ('Tup',) + tuple(ts)
         tv = ('T', vs)
@@ -880,8 +887,11 @@ class Gen:
             e = self.expr(tt, tv, pre)
             b = self.fresh('tb')
             names2 = [self.fresh('d') for _ in range(n)]
-            code = pre + [f'val {b}: {self.syn(tt)} = {e}', f'val {pat} = {b}',
-                          f'val ({", ".join(names2)}) = {b}']
+            source = self.consume(b, tt)
+            code = pre + [f'val {b}: {self.syn(tt)} = {e}', f'val {pat} = {source}',
+                          f'val ({", ".join(names2)}) = {source}']
+            if source != b:
+                alts.append((len(pre) + 1, f'val {pat} = {b}', IMPLICIT_COPY))
             out.append(' '.join(self.show(t, v) for t, v in zip(ts, vs)))
             code.append('println(' + ' + " " + '.join(f'{self.show_fn(t)}({nm})'
                                                       for t, nm in zip(ts, names2)) + ')')
@@ -892,9 +902,12 @@ class Gen:
             e = self.expr(tt, tv, pre)
             w = self.fresh('w')
             pl = self.fresh('pl')
+            source = self.consume(pl, tt)
             code = pre + [f'val {w}: {en} = {en}.B({e}, 3)', f'match {w} {{',
                           f'    {en}.A -> println("A")', f'    {en}.B({pl}, _) -> {{',
-                          f'        val {pat} = {pl}']
+                          f'        val {pat} = {source}']
+            if source != pl:
+                alts.append((len(code) - 1, f'        val {pat} = {pl}', IMPLICIT_COPY))
             shown = [f'{self.show_fn(t)}({nm})' for i, (t, nm) in enumerate(zip(ts, names))
                      if i != skip]
             code.append('        println(' + (' + " " + '.join(shown) or '"-"') + ')')
@@ -1119,7 +1132,8 @@ class Gen:
         else:
             try:
                 bound = f'val {y} = {self.consume(x, t)}'
-                if k == 'Iface' or (k == 'Opt' and t[1][0] == 'Iface'):
+                if k == 'Iface' or (k == 'Opt' and t[1][0] == 'Iface') or (
+                        k == 'Tup' and self.holds_list(t)):
                     alts.append((len(code), f'val {y} = {x}', IMPLICIT_COPY))
                 code.append(bound)
             except Bail:
