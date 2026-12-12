@@ -37,6 +37,7 @@
 #include "lsp/store/stdlib_cache.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/ml_prune.h"
+#include "analyzer/resolve.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "diagnostics/diagnostics.h"
@@ -557,6 +558,8 @@ static void emit_prelude(IronLsp_CompletionCandidate **out_arr,
         if (i % 64 == 0 && canceled(cancel)) return;
         Iron_Node *d = program->decls[i];
         if (!d) continue;
+        /* Not a name the document can write: http under `import websocket`. */
+        if (iron_stdlib_file_unimported(program, d->span.filename)) continue;
         const char *detail = NULL;
         switch ((int)d->kind) {
             case IRON_NODE_OBJECT_DECL:

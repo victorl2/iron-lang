@@ -53,6 +53,11 @@ typedef struct Iron_Symbol {
     bool               is_leaked;       /* Phase 21 POL-05: set by leak-stmt pass;
                                          * consumed by Phase 31 DBG-05 lint */
     const char        *extern_c_name;   /* C-side function name for FFI calls */
+    /* Declared by a standard library module that the program did not
+     * import and that is there only because another module depends on it
+     * (http under `import websocket`). The program cannot name it (manual
+     * 5.9); the library can. Set by the resolver. */
+    bool               is_unimported;
 } Iron_Symbol;
 
 /* ── stb_ds hash map entry ───────────────────────────────────────────────── */
@@ -77,9 +82,15 @@ typedef struct Iron_Scope {
 /* Create a new scope with the given parent (NULL for the root/global scope). */
 Iron_Scope *iron_scope_create(Iron_Arena *a, Iron_Scope *parent, Iron_ScopeKind kind);
 
-/* Look up a symbol by name, walking the parent chain.
- * Returns NULL if not found. */
+/* Look up a symbol by name, walking the parent chain, as the code that
+ * owns the scope may name it: on the program root a declaration of a
+ * standard library module the program did not import is not found
+ * (Iron_Symbol.is_unimported). Returns NULL if not found. */
 Iron_Symbol *iron_scope_lookup(Iron_Scope *s, const char *name);
+
+/* The same without that rule, for the passes after checking, which look a
+ * declaration up for itself and not on behalf of the code that names it. */
+Iron_Symbol *iron_scope_lookup_any(Iron_Scope *s, const char *name);
 
 /* Look up a symbol in the current scope only (does not walk parents).
  * Returns NULL if not found. */

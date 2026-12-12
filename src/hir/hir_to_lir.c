@@ -1690,7 +1690,7 @@ static void collect_mono_enums_node(HIR_to_LIR_Ctx *ctx, MonoEnumSeen **seen,
             /* The payload types of a plain enum (`V0([Mb[String]])`). */
             Iron_EnumDecl *ed = (Iron_EnumDecl *)node;
             if (ed->generic_param_count > 0 || !ctx->global_scope || !ed->name) break;
-            Iron_Symbol *es = iron_scope_lookup(ctx->global_scope, ed->name);
+            Iron_Symbol *es = iron_scope_lookup_any(ctx->global_scope, ed->name);
             Iron_Type *et = es ? es->type : NULL;
             if (!et || et->kind != IRON_TYPE_ENUM || !et->enu.variant_payload_types) break;
             for (int j = 0; j < ed->variant_count; j++) {
@@ -1997,7 +1997,7 @@ static void lower_type_decls_from_ast(HIR_to_LIR_Ctx *ctx) {
          * (including variant_payload_types set by the type checker). */
         Iron_Type *enum_type = NULL;
         if (ctx->global_scope) {
-            Iron_Symbol *esym = iron_scope_lookup(ctx->global_scope, en->name);
+            Iron_Symbol *esym = iron_scope_lookup_any(ctx->global_scope, en->name);
             if (esym && esym->type && esym->type->kind == IRON_TYPE_ENUM) {
                 enum_type = esym->type;
             }

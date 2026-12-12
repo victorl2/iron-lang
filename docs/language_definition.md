@@ -2613,11 +2613,22 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml` and `raylib`; their functions are
+`encoding`, `mysql`, `ml`, `raylib` and `simd`; their functions are
 called on the capitalized module object (`import math`, then
-`Math.sqrt(x)`). Everything else in section 9 (strings, lists, `Box`,
+`Math.sqrt(x)`), and `import simd` gives the short vector names (`U8x16`).
+Everything else in section 9 (strings, lists, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 is available without an import.
+
+A standard library import is per package, not per file: a module imported
+by one file of a package is usable in every file of it, and the other
+files need not repeat the import.
+
+An import gives the declarations of the module it names and of no other.
+A module may depend on another one (`websocket` on `http`, `json` on
+`simd`); that stays the library's own: a program that names
+`HttpConnection` or `HttpRequest` writes `import http`, also when it
+already imports `websocket`.
 
 ### 5.10 Visibility
 
@@ -7577,7 +7588,8 @@ are objects with `status`, `headers`, `body`, `error` and `error_message`
 fields. `websocket` provides `WebSocket.connect` (and the `_with_ca`,
 `_insecure` and `_with_protocols` variants), `send_text`, `send_bytes`,
 `ping`, `receive`, `close`, `abort`, `is_open` and the server side
-`HttpConnection.upgrade_websocket`. `url` provides `Url.parse(s) ->
+`HttpConnection.upgrade_websocket` (a server imports `http` too: section
+5.9). `url` provides `Url.parse(s) ->
 (Url, UrlError)`, `Url.build(u)`, `Url.resolve(base, ref)`,
 `Url.percent_encode`, `Url.percent_decode` and a `Url.builder()`.
 All timeouts are integer milliseconds.

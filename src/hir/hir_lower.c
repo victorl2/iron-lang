@@ -545,7 +545,7 @@ static IronHIR_Param *build_hir_params_named(IronHIR_LowerCtx *ctx,
      * would lose the generic instantiation information. */
     Iron_Type **resolved_types = NULL;
     if (func_name && ctx->global_scope) {
-        Iron_Symbol *fsym = iron_scope_lookup(ctx->global_scope, func_name);
+        Iron_Symbol *fsym = iron_scope_lookup_any(ctx->global_scope, func_name);
         if (fsym && fsym->type && fsym->type->kind == IRON_TYPE_FUNC &&
             fsym->type->func.param_count == param_count) {
             resolved_types = fsym->type->func.param_types;
@@ -1033,7 +1033,7 @@ static void inject_pattern_let_stmts(IronHIR_LowerCtx *ctx,
 
     /* Resolve enum type from pattern name if not provided */
     if (!enum_type && pat->enum_name) {
-        Iron_Symbol *esym = iron_scope_lookup(ctx->global_scope, pat->enum_name);
+        Iron_Symbol *esym = iron_scope_lookup_any(ctx->global_scope, pat->enum_name);
         if (esym && esym->type && esym->type->kind == IRON_TYPE_ENUM) {
             enum_type = esym->type;
         }
@@ -1090,7 +1090,7 @@ static void inject_pattern_let_stmts(IronHIR_LowerCtx *ctx,
             /* Resolve nested enum type */
             Iron_Type *nested_enum_type = ptype;
             if (npat->enum_name) {
-                Iron_Symbol *esym2 = iron_scope_lookup(ctx->global_scope, npat->enum_name);
+                Iron_Symbol *esym2 = iron_scope_lookup_any(ctx->global_scope, npat->enum_name);
                 if (esym2 && esym2->type && esym2->type->kind == IRON_TYPE_ENUM) {
                     nested_enum_type = esym2->type;
                 }
@@ -1826,7 +1826,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 } else if (mc->pattern->kind == IRON_NODE_IDENT) {
                     tn = ((Iron_Ident *)mc->pattern)->name;
                 }
-                Iron_Symbol *ts = tn ? iron_scope_lookup(ctx->global_scope, tn) : NULL;
+                Iron_Symbol *ts = tn ? iron_scope_lookup_any(ctx->global_scope, tn) : NULL;
                 Iron_Type *tt = ts ? ts->type : NULL;
                 if (!tt) continue;
                 IronHIR_Expr *subj_ref = iron_hir_expr_ident(mod, subj, subj_name, scrut_ty, span);

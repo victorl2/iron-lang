@@ -1,5 +1,6 @@
 -- Verified WSS echo server. Generate cert.pem/key.pem as shown in
 -- https_server.iron, then run this binary from that directory.
+import http
 import websocket
 
 func handle_secure_websocket(connection: HttpsConnection) -> Int {

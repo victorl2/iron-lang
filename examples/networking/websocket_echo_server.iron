@@ -2,6 +2,7 @@
 -- Build and run:
 --   ironc build examples/networking/websocket_echo_server.iron -o ws_server
 --   ./ws_server
+import http
 import websocket
 
 func handle_websocket(connection: HttpConnection) -> Int {

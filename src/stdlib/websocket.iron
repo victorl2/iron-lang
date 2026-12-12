@@ -4,6 +4,12 @@
 -- A socket supports one receiving task and any number of sending tasks; frame
 -- writes are serialized. Timeouts are milliseconds and cover the complete
 -- operation rather than restarting after each partial read/write.
+--
+-- The server side upgrades a connection of the http module, so this file
+-- imports it for itself. A program that names HttpConnection, HttpRequest or
+-- anything else of http imports http too (manual 5.9).
+
+import http
 
 //iron:caps net
 object WebSocket {

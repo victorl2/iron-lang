@@ -47,6 +47,19 @@ Iron_Symbol *iron_scope_lookup(Iron_Scope *s, const char *name) {
     Iron_Scope *cur = s;
     while (cur) {
         Iron_Symbol *found = iron_scope_lookup_local(cur, name);
+        /* The program root (the scope that carries the prelude's own) keeps
+         * every declaration, for duplicate detection and the later passes;
+         * what the program did not import is not there for its code. */
+        if (found && !(cur->stdlib_scope && found->is_unimported)) return found;
+        cur = cur->parent;
+    }
+    return NULL;
+}
+
+Iron_Symbol *iron_scope_lookup_any(Iron_Scope *s, const char *name) {
+    Iron_Scope *cur = s;
+    while (cur) {
+        Iron_Symbol *found = iron_scope_lookup_local(cur, name);
         if (found) return found;
         cur = cur->parent;
     }

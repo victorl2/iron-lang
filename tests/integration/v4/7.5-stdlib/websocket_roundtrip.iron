@@ -1,4 +1,5 @@
 -- Pure-Iron WebSocket client/server and ownership acceptance fixture.
+import http
 import websocket
 
 func serve_one(server: HttpServer) -> Int {
