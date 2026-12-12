@@ -2647,8 +2647,9 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                                       args, 1, mc->resolved_type, span);
         }
 
+        /* The owned result of a getter is the copy `.copy()` asks for. */
+        if (iron_is_getter_copy_request(node)) return lower_expr_hir(ctx, mc->object);
         if (mc->is_builtin_copy) {
-            if (iron_is_owned_element_getter(mc->object)) return lower_expr_hir(ctx, mc->object);
             /* Explicit object duplicate: lowered by hir_to_lir as the
              * copy glue applied to the receiver's value. */
             return iron_hir_expr_method_call(mod, lower_expr_hir(ctx, mc->object),

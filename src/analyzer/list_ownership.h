@@ -22,6 +22,8 @@ void iron_report_nocopy(Iron_DiagList *diags, Iron_Arena *arena, Iron_Node *sour
 bool iron_is_lending_getter(Iron_Node *n);
 /* An element read that always produces an owned result. */
 bool iron_is_owned_element_getter(Iron_Node *n);
+/* `.copy()` written on such an accessor: the request for its result. */
+bool iron_is_getter_copy_request(Iron_Node *n);
 
 /* Suffix for a field initialized from a borrowed parameter, or NULL when
  * copying it is unavailable. */

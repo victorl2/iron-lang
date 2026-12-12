@@ -1,0 +1,101 @@
+-- A table hands out a value that holds a list of interface values by
+-- lending it (#1523): no copy block runs unless the program writes copy().
+interface Show {
+    readonly func show() -> Int
+}
+
+object Loud impl Show {
+    val n: Int
+    copy {
+        println("copied {self.n}")
+    }
+    readonly func show() -> Int { return self.n }
+}
+
+object Bag {
+    val items: [Show]
+}
+
+func total(xs: [Show]) -> Int {
+    var t = 0
+    for s in xs { t += s.show() }
+    return t
+}
+
+func find(m: Map[String, [Show]], k: String) -> Int {
+    for s in m.get(k) {
+        if s.show() == 5 { return 50 }
+    }
+    return 0
+}
+
+func main() {
+    var m = Map[String, [Show]]()
+    m.put("a", [Loud(4), Loud(5)])
+    m.put("b", [Loud(6)])
+    println("get")
+    println("{m.get("a").len()} {m.get("a")[1].show()} {total(m.get("a"))}")
+    for s in m.get("a") {
+        if s.show() == 4 { continue }
+        println("{s.show()}")
+        break
+    }
+    println("{find(m, "a")} {find(m, "b")}")
+    m.put("c", [Loud(1)])
+    println("loop")
+    var seen = 0
+    for (k, v) in m { seen += v.len() }
+    println("{seen}")
+    println("copy")
+    val c = m.get("b").copy()
+    println("{c.len()} {m.get_or("b", []).copy().len()}")
+
+    println("object")
+    var bags = Map[String, Bag]()
+    bags.put("a", Bag([Loud(7)]))
+    println("{bags.get("a").items.len()}")
+    for s in bags.get("a").items { println("{s.show()}") }
+    for (k, b) in bags { println("{b.items.len()}") }
+    val b2 = bags.get("a").copy()
+    println("{b2.items.len()}")
+
+    println("tuple")
+    var pairs = Map[String, (Int, [Show])]()
+    pairs.put("a", (1, [Loud(8)]))
+    for (k, p) in pairs { println(k) }
+    val (n, xs) = pairs.get("a").copy()
+    println("{n} {xs.len()}")
+
+    println("optional")
+    var opts = Map[String, [Show]?]()
+    opts.put("a", [Loud(9)])
+    val present = opts.get("a") != null
+    println("{present}")
+    for (k, o) in opts { if o != null { println(k) } }
+
+    println("nested")
+    var outer = Map[String, Map[Int, [Show]]]()
+    var inner = Map[Int, [Show]]()
+    inner.put(1, [Loud(10)])
+    outer.put("x", inner.take())
+    println("{outer.get("x").len()} {outer.get("x").get(1).len()}")
+    for s in outer.get("x").get(1) { println("{s.show()}") }
+
+    println("shared")
+    val sm = shared Map[String, [Show]]()
+    sm.put("a", [Loud(11)])
+    println("{sm.get("a").len()}")
+
+    println("list")
+    var rows: [[Show]] = []
+    rows.push([Loud(12)])
+    println("{rows.get(0).len()}")
+    val row = rows.get(0).copy()
+    println("{row.len()}")
+
+    println("guard")
+    val mu = Mutex[[Show]]([Loud(13)])
+    val g = mu.lock()
+    val held = g.get().copy()
+    println("{held.len()}")
+}

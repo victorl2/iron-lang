@@ -1,0 +1,30 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- A loop over a list inside a value a map lends keeps the map pinned
+-- until it ends (#1523).
+interface Show {
+    readonly func show() -> Int
+}
+
+object Loud impl Show {
+    val n: Int
+    copy {
+        println("copied {self.n}")
+    }
+    readonly func show() -> Int { return self.n }
+}
+
+object Bag {
+    val tag: Show
+    val items: [Show]
+}
+
+func main() {
+    var m = Map[String, Bag]()
+    m.put("a", Bag(Loud(1), [Loud(2), Loud(3)]))
+    for s in m.get("a").items {
+        m.clear()
+        m.put("b", Bag(Loud(4), [Loud(5)]))
+        println("{s.show()}")
+    }
+    println("not reached")
+}

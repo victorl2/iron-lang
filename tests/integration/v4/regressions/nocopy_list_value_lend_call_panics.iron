@@ -1,0 +1,20 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- A list of nocopy values a map lends to a call keeps the map pinned for
+-- the call (#1561): the callee read the list after clearing the map.
+nocopy object Token {
+    val n: Int
+}
+
+func drop_it(var m: Map[String, [Token]], xs: [Token]) -> Int {
+    m.clear()
+    m.put("z", [Token(9)])
+    m.put("y", [Token(9)])
+    return xs[0].n
+}
+
+func main() {
+    var m = Map[String, [Token]]()
+    m.put("a", [Token(4), Token(5)])
+    println("{drop_it(m, m.get("a"))}")
+    println("not reached")
+}

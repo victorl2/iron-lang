@@ -1,0 +1,21 @@
+interface Show {
+    readonly func show() -> Int
+}
+
+object Loud impl Show {
+    val n: Int
+    copy {
+        println("copied {self.n}")
+    }
+    readonly func show() -> Int { return self.n }
+}
+
+func pick(m: Map[String, [Show]]) -> [Show] {
+    return m.get("a")
+}
+
+func main() {
+    var m = Map[String, [Show]]()
+    m.put("a", [Loud(4)])
+    println("{pick(m).len()}")
+}
