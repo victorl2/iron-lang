@@ -361,6 +361,7 @@ static bool reanalyze_open_documents(IronLsp_Server *s, const char *changed_uri)
         IronLsp_Document *d = s->documents[i].value;
         if (!d || !d->uri) continue;
         if (changed_uri && strcmp(d->uri, changed_uri) == 0) continue;
+        d->tokens_current = false;
         any = true;
         if (d->mailbox && d->worker_started) {
             ilsp_mailbox_post_compile(d->mailbox, d->version, NULL);

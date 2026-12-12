@@ -321,6 +321,73 @@ def main():
                               x["to"]["name"] == "item_label" for x in outgoing),
                           "outgoing calls return the resolved function")
 
+            # Range coordinates are relative to the document, in UTF-16.
+            rel = "tokens.iron"
+            initial = ('func main() {\n    val reading = "x"\n    println("😀" + reading)\n'
+                       '    val pair = reading + reading\n}\n')
+            (Path(root) / rel).write_text(initial)
+            c.open(rel)
+            td = {"textDocument": {"uri": c.uri(rel)}}
+            method = "textDocument/semanticTokens/"
+            line = initial.splitlines()[2]
+            start = len(line[:line.index("reading")].encode("utf-16-le")) // 2
+            selection = {"start": {"line": 2, "character": start + 1},
+                         "end": {"line": 2, "character": start + 5}}
+            provider = initialized["capabilities"]["semanticTokensProvider"]
+            check(provider["full"]["delta"] and provider["range"], "range and delta advertised")
+            clipped = c.request(method + "range", dict(td, range=selection))
+            check(clipped["data"][:3] == [2, start, 7] and len(clipped["data"]) == 5,
+                  "uncached range includes the complete overlapping token")
+            full = c.request(method + "full", td)
+            check(c.request(method + "range", dict(td, range=selection)) == clipped,
+                  "cached range agrees with uncached range")
+            empty = dict(selection, end=selection["start"])
+            check(c.request(method + "range", dict(td, range=empty))["data"] == [],
+                  "empty range inside a token is empty")
+            token_line = column = 0
+            expected = []
+            for dl, dc, length, kind, mods in zip(*[iter(full["data"])] * 5):
+                token_line += dl
+                column = dc if dl else column + dc
+                if token_line == 2 and column == start:
+                    expected = [2, start, length, kind, mods]
+            check(clipped["data"] == expected, "range agrees with full token type and modifiers")
+            pair_line = initial.splitlines()[3]
+            left = pair_line.index("reading") + 2
+            right = pair_line.rindex("reading")
+            pair_range = {"start": {"line": 3, "character": left},
+                          "end": {"line": 3, "character": right + 3}}
+            pair = c.request(method + "range", dict(td, range=pair_range))["data"]
+            check(len(pair) == 10 and pair[:3] == [3, left - 2, 7] and
+                  pair[5:8] == [0, right - left + 2, 7],
+                  "overlapping tokens retain their relative positions")
+            unchanged = c.request(method + "full/delta", dict(td, previousResultId=full["resultId"]))
+            check(unchanged["edits"] == [], "unchanged baseline returns no edits")
+            c.notify("textDocument/didChange", {
+                "textDocument": dict(td["textDocument"], version=2),
+                "contentChanges": [{"text": initial.replace("reading", "n")}]})
+            delta = c.request(method + "full/delta", dict(td, previousResultId=full["resultId"]))
+            rebuilt = full["data"][:]
+            for e in reversed(delta["edits"]):
+                rebuilt[e["start"]:e["start"] + e["deleteCount"]] = e.get("data", [])
+            latest = c.request(method + "full", td)
+            check(bool(delta["edits"]) and rebuilt == latest["data"], "delta reconstructs full stream")
+            stale = c.request(method + "full/delta", dict(td, previousResultId=full["resultId"]))
+            check(stale["data"] == rebuilt, "superseded result ID falls back to full tokens")
+            c.notify("textDocument/didClose", td)
+            c.open(rel)
+            fresh = c.request(method + "full/delta", dict(td, previousResultId=latest["resultId"]))
+            check("data" in fresh and fresh["resultId"] != latest["resultId"], "reopen invalidates token ID")
+
+            package_use = c.at("src/main.iron", "item_label")
+            start_pos = package_use["position"]
+            package_use["range"] = {"start": start_pos, "end": dict(start_pos, character=start_pos["character"] + 1)}
+            del package_use["position"]
+            sibling = c.request(method + "range", package_use)["data"]
+            library = provider["legend"]["tokenModifiers"].index("defaultLibrary")
+            check(len(sibling) == 5 and not sibling[4] & (1 << library),
+                  "a sibling function is not part of the default library")
+
             # Hover and definition reach the other file.
             h = c.request("textDocument/hover", c.at("src/main.iron", "item_label", 2))
             check(bool(h) and "pub func item_label(it: Item) -> String" in h["contents"]["value"],

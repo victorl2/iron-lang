@@ -46,6 +46,11 @@ uint32_t ilsp_utf8_byte_to_utf16_column(const char *line, size_t len,
     uint32_t col = 0;
     size_t   i   = 0;
     while (i < target_byte) {
+        if ((unsigned char)line[i] < 0x80) {
+            i++;
+            col++;
+            continue;
+        }
         size_t   nbytes; uint32_t nunits;
         classify((unsigned char)line[i], &nbytes, &nunits);
         /* Do not walk past target_byte (partial codepoint). Advance by

@@ -1,4 +1,4 @@
-/* semantic.c -- textDocument/semanticTokens/full and textDocument/inlayHint.
+/* semantic.c -- semantic tokens (full, delta, range) and textDocument/inlayHint.
  *
  * Semantic tokens classify every name the analyzer resolved, so the editor
  * colors a type, a function, a parameter, a field or an enum variant as
@@ -70,7 +70,9 @@ void ilsp_semantic_tokens_legend(yyjson_mut_doc *d, yyjson_mut_val *provider) {
     yyjson_mut_obj_add_val(d, legend, "tokenTypes", types);
     yyjson_mut_obj_add_val(d, legend, "tokenModifiers", mods);
     yyjson_mut_obj_add_val(d, provider, "legend", legend);
-    yyjson_mut_obj_add_bool(d, provider, "full", true);
+    yyjson_mut_val *full = yyjson_mut_obj_add_obj(d, provider, "full");
+    yyjson_mut_obj_add_bool(d, full, "delta", true);
+    yyjson_mut_obj_add_bool(d, provider, "range", true);
 }
 
 /* ── Source positions ─────────────────────────────────────────────── */
@@ -103,7 +105,7 @@ static bool word_at(const IronLsp_Document *doc, size_t off, const char *name) {
 static size_t find_word_on_line(const IronLsp_Document *doc, size_t off, const char *name) {
     if (off == SIZE_MAX || !name || !*name) return SIZE_MAX;
     for (size_t i = off; i < doc->text_len && doc->text[i] != '\n'; i++) {
-        if (word_at(doc, i, name)) return i;
+        if (doc->text[i] == name[0] && word_at(doc, i, name)) return i;
     }
     return SIZE_MAX;
 }
@@ -172,6 +174,8 @@ typedef struct {
     const Iron_Program     *program;
     Iron_Arena             *arena;
     SemTok                 *toks;   /* stb_ds */
+    const char             *path;
+    IronLsp_DeclIndex      *index;
 } TokCtx;
 
 static void add_tok(TokCtx *c, size_t off, const char *name, uint32_t type, uint32_t mods) {
@@ -181,8 +185,10 @@ static void add_tok(TokCtx *c, size_t off, const char *name, uint32_t type, uint
 }
 
 static bool from_prelude(const TokCtx *c, const Iron_Node *decl) {
-    return decl && decl->span.filename && c->doc->uri &&
-           strcmp(decl->span.filename, c->doc->uri) != 0;
+    /* The checked program also contains other user files in the package. */
+    return decl && decl->span.filename && c->path &&
+           strcmp(decl->span.filename, c->path) != 0 &&
+           ilsp_facade_is_stdlib_path(decl->span.filename);
 }
 
 /* Token type for a declaration node. */
@@ -253,7 +259,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
     TokCtx *c = (TokCtx *)v->ctx;
     if (n->kind == IRON_NODE_ERROR) return false;
     if (n->span.line == 0) return true;
-    if (n->span.filename && c->doc->uri && strcmp(n->span.filename, c->doc->uri) != 0) {
+    if (n->span.filename && c->path && strcmp(n->span.filename, c->path) != 0) {
         return true;  /* spliced in from elsewhere: no position here */
     }
 
@@ -275,7 +281,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
             if (mc->is_ctor_desugar) break;
-            Iron_Node *decl = ilsp_nav_member_decl(c->program, n, c->arena);
+            Iron_Node *decl = ilsp_nav_indexed_member_decl(c->program, n, c->arena, c->index);
             uint32_t mods = (!decl || from_prelude(c, decl)) ? MOD_DEFAULT_LIBRARY : 0;
             add_tok(c, member_name_at(c->doc, mc->object, mc->method), mc->method,
                     TOK_METHOD, mods);
@@ -283,7 +289,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
         }
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)n;
-            Iron_Node *decl = ilsp_nav_member_decl(c->program, n, c->arena);
+            Iron_Node *decl = ilsp_nav_indexed_member_decl(c->program, n, c->arena, c->index);
             uint32_t mods = 0;
             uint32_t type = TOK_PROPERTY;
             if (decl && decl->kind == IRON_NODE_ENUM_VARIANT) type = TOK_ENUM_MEMBER;
@@ -297,7 +303,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_ENUM_CONSTRUCT: {
             Iron_EnumConstruct *ec = (Iron_EnumConstruct *)n;
             if (!ec->enum_name || !ec->variant_name) break;
-            Iron_Node *decl = ilsp_nav_member_decl(c->program, n, c->arena);
+            Iron_Node *decl = ilsp_nav_indexed_member_decl(c->program, n, c->arena, c->index);
             uint32_t mods = (decl && from_prelude(c, decl)) ? MOD_DEFAULT_LIBRARY : 0;
             size_t off = offset_of(c->doc, n->span.line, n->span.col);
             if (!word_at(c->doc, off, ec->enum_name)) break;  /* `.Circle` shorthand */
@@ -318,7 +324,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
             if (!ta->name || ta->is_func || ta->is_tuple || ta->is_self_type) break;
             size_t off = offset_of(c->doc, n->span.line, n->span.col);
             if (!word_at(c->doc, off, ta->name)) break;
-            Iron_Node *decl = ilsp_nav_member_decl(c->program, n, c->arena);
+            Iron_Node *decl = ilsp_nav_indexed_member_decl(c->program, n, c->arena, c->index);
             uint32_t mods = 0;
             uint32_t type = TOK_TYPE;
             if (decl) {
@@ -344,6 +350,27 @@ static int cmp_tok(const void *a, const void *b) {
     return 0;
 }
 
+/* Most AST nodes visit their tokens in source order. Repair local inversions
+ * in one pass, falling back when synthesized declarations are far out of order. */
+static void sort_tokens(SemTok *tokens, size_t n) {
+    size_t shifts = 0;
+    for (size_t i = 1; i < n; i++) {
+        if (tokens[i - 1].off <= tokens[i].off) continue;
+        SemTok token = tokens[i];
+        size_t j = i;
+        do {
+            tokens[j] = tokens[j - 1];
+            j--;
+        } while (j && tokens[j - 1].off > token.off);
+        tokens[j] = token;
+        shifts += i - j;
+        if (shifts > n) {
+            qsort(tokens, n, sizeof(*tokens), cmp_tok);
+            return;
+        }
+    }
+}
+
 /* Position of a byte offset in the client's encoding. */
 static void lsp_pos(const IronLsp_Document *doc, size_t off, IronLsp_PositionEncoding enc,
                     uint32_t *line, uint32_t *character) {
@@ -361,42 +388,56 @@ static void lsp_pos(const IronLsp_Document *doc, size_t off, IronLsp_PositionEnc
 
 uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *doc,
                                       _Atomic bool *cancel, Iron_Arena *arena,
-                                      size_t *out_n) {
+                                      uint32_t first_line, uint32_t last_line, size_t *out_n) {
     *out_n = 0;
     if (!server || !doc || !doc->text) return NULL;
 
     Iron_Arena    walk_arena = iron_arena_create(64 * 1024);
-    Iron_DiagList diags      = iron_diaglist_create();
-    IronLsp_CompileRequest req = { .version = doc->version, .cancel_flag = cancel };
-    Iron_Program *program = ilsp_facade_compile_for_nav(doc, &req, &walk_arena, &diags);
+    const char *path = ilsp_nav_uri_to_path(doc->uri, &walk_arena);
+    Iron_Program *program = ilsp_facade_checked_program(server, path ? path : "<buffer>",
+        doc->text, doc->text_len, cancel, &walk_arena);
     uint32_t *data = NULL;
 
     if (program && !(cancel && atomic_load(cancel))) {
-        TokCtx c = { doc, program, &walk_arena, NULL };
+        TokCtx c = { doc, program, &walk_arena, NULL, path, ilsp_nav_index_decls(program, &walk_arena) };
         Iron_Visitor v = { .ctx = &c, .visit_node = tok_visit, .post_visit = NULL };
         for (int i = 0; i < program->decl_count; i++) {
             Iron_Node *d = program->decls[i];
             /* Instances of generics repeat their template's spans. */
-            if (d) iron_ast_walk(d, &v);
+            if (d && !(d->span.end_line && d->span.end_line - 1 < first_line) &&
+                !(d->span.line && d->span.line - 1 > last_line))
+                iron_ast_walk(d, &v);
         }
         size_t n = (size_t)arrlen(c.toks);
-        if (n > 0) qsort(c.toks, n, sizeof(SemTok), cmp_tok);
+        sort_tokens(c.toks, n);
 
         data = (uint32_t *)iron_arena_alloc(arena, sizeof(uint32_t) * 5 * (n ? n : 1),
                                             _Alignof(uint32_t));
         IronLsp_PositionEncoding enc = server->position_encoding;
         uint32_t prev_line = 0, prev_char = 0;
         size_t prev_end = 0, k = 0;
+        uint32_t line = 0, cursor_col = 0;
+        size_t cursor = 0;
+        const uint32_t *starts = doc->line_idx.starts;
+        size_t lines = (size_t)arrlen(starts);
         for (size_t i = 0; data && i < n; i++) {
             const SemTok *t = &c.toks[i];
             if (i > 0 && t->off < prev_end) continue;  /* duplicate or overlap */
-            uint32_t line, ch, end_line, end_ch;
-            lsp_pos(doc, t->off, enc, &line, &ch);
-            lsp_pos(doc, t->off + t->len, enc, &end_line, &end_ch);
-            if (end_line != line) continue;
+            while (line + 1 < lines && starts[line + 1] <= t->off) {
+                cursor = starts[++line];
+                cursor_col = 0;
+            }
+            if (line + 1 < lines && t->off + t->len >= starts[line + 1]) continue;
+            size_t gap = t->off - cursor;
+            uint32_t ch = cursor_col + (enc == ILSP_ENC_UTF16
+                ? ilsp_utf8_byte_to_utf16_column(doc->text + cursor, gap, gap) : (uint32_t)gap);
+            uint32_t width = enc == ILSP_ENC_UTF16
+                ? ilsp_utf8_byte_to_utf16_column(doc->text + t->off, t->len, t->len) : t->len;
+            cursor = t->off + t->len;
+            cursor_col = ch + width;
             data[k * 5 + 0] = line - prev_line;
             data[k * 5 + 1] = (line == prev_line) ? ch - prev_char : ch;
-            data[k * 5 + 2] = end_ch - ch;
+            data[k * 5 + 2] = width;
             data[k * 5 + 3] = t->type;
             data[k * 5 + 4] = t->mods;
             prev_line = line;
@@ -408,7 +449,6 @@ uint32_t *ilsp_facade_semantic_tokens(IronLsp_Server *server, IronLsp_Document *
         arrfree(c.toks);
     }
 
-    iron_diaglist_free(&diags);
     iron_arena_free(&walk_arena);
     return data;
 }
@@ -648,40 +688,117 @@ static _Atomic bool *cancel_flag_for(IronLsp_Server *s, yyjson_val *id_v) {
     return flag;
 }
 
-void ilsp_handle_text_document_semantic_tokens_full(IronLsp_Server    *s,
-                                                    struct yyjson_doc *doc,
-                                                    Iron_Arena        *arena) {
-    (void)arena;
-    if (!s || !doc) return;
-    yyjson_val *root   = yyjson_doc_get_root(doc);
-    yyjson_val *id_v   = yyjson_obj_get(root, "id");
-    yyjson_val *params = yyjson_obj_get(root, "params");
-    if (!params) return;
+static yyjson_mut_val *token_array(yyjson_mut_doc *reply, const uint32_t *data, size_t n) {
+    return yyjson_mut_arr_with_uint32(reply, data, n);
+}
 
-    Iron_Arena      body_arena = iron_arena_create(16 * 1024);
-    yyjson_alc      alc        = ilsp_json_alc(&body_arena);
-    yyjson_mut_doc *rd         = yyjson_mut_doc_new(&alc);
-    if (!rd) { iron_arena_free(&body_arena); return; }
-
-    IronLsp_Document *d = ilsp_open_document(s, ilsp_nav_parse_uri(params));
-    Iron_Arena work_arena = iron_arena_create(16 * 1024);
-    size_t n = 0;
-    uint32_t *data = NULL;
-    if (d) {
-        _Atomic bool *cancel = cancel_flag_for(s, id_v);
-        data = ilsp_facade_semantic_tokens(s, d, cancel, &work_arena, &n);
-        if (cancel && atomic_load(cancel)) goto out;
+static yyjson_mut_val *token_range(yyjson_mut_doc *reply, const uint32_t *data, size_t n,
+                                   yyjson_val *range, Iron_Arena *arena) {
+    yyjson_val *start = yyjson_obj_get(range, "start");
+    yyjson_val *end = yyjson_obj_get(range, "end");
+    uint32_t first = yyjson_get_uint(yyjson_obj_get(start, "line"));
+    uint32_t last = yyjson_get_uint(yyjson_obj_get(end, "line"));
+    uint32_t left = yyjson_get_uint(yyjson_obj_get(start, "character"));
+    uint32_t right = yyjson_get_uint(yyjson_obj_get(end, "character"));
+    size_t from = n, end_index = 0;
+    uint32_t line = 0, column = 0, start_line = 0, start_column = 0;
+    if (first > last || (first == last && left >= right)) return yyjson_mut_arr(reply);
+    for (size_t i = 0; i + 4 < n; i += 5) {
+        line += data[i];
+        column = (data[i] ? 0 : column) + data[i + 1];
+        if (line < first || (line == first && column + data[i + 2] <= left)) continue;
+        if (line > last || (line == last && column >= right)) break;
+        if (from == n) {
+            from = i;
+            start_line = line;
+            start_column = column;
+        }
+        end_index = i + 5;
     }
-    yyjson_mut_val *result = yyjson_mut_obj(rd);
-    yyjson_mut_val *arr = yyjson_mut_arr(rd);
-    for (size_t i = 0; data && i < n; i++) yyjson_mut_arr_add_uint(rd, arr, data[i]);
-    yyjson_mut_obj_add_val(rd, result, "data", arr);
-    respond(s, &body_arena, id_v, rd, result);
+    if (from == n) return yyjson_mut_arr(reply);
+    /* Keep partially overlapping tokens whole (LSP 3.17). Only the first
+     * token in this slice needs rebasing to the document origin. */
+    size_t count = end_index - from;
+    const uint32_t *slice = data + from;
+    if (slice[0] == start_line && slice[1] == start_column)
+        return token_array(reply, slice, count);
+    uint32_t *rebased = iron_arena_alloc(arena, count * sizeof(*rebased), _Alignof(uint32_t));
+    if (!rebased) return NULL;
+    memcpy(rebased, slice, count * sizeof(*rebased));
+    rebased[0] = start_line;
+    rebased[1] = start_column;
+    return token_array(reply, rebased, count);
+}
 
-out:
-    yyjson_mut_doc_free(rd);
-    iron_arena_free(&work_arena);
-    iron_arena_free(&body_arena);
+static yyjson_mut_val *token_edits(yyjson_mut_doc *reply, const IronLsp_Document *doc,
+                                   const uint32_t *data, size_t n) {
+    yyjson_mut_val *edits = yyjson_mut_arr(reply);
+    if (doc->tokens_current) return edits;
+    size_t start = 0, old_end = doc->token_count, end = n;
+    while (start < old_end && start < end && doc->token_data[start] == data[start]) start++;
+    while (old_end > start && end > start && doc->token_data[old_end - 1] == data[end - 1]) {
+        old_end--;
+        end--;
+    }
+    if (old_end != start || end != start) {
+        yyjson_mut_val *edit = yyjson_mut_obj(reply);
+        yyjson_mut_obj_add_uint(reply, edit, "start", start);
+        yyjson_mut_obj_add_uint(reply, edit, "deleteCount", old_end - start);
+        if (end > start)
+            yyjson_mut_obj_add_val(reply, edit, "data", token_array(reply, data + start, end - start));
+        yyjson_mut_arr_append(edits, edit);
+    }
+    return edits;
+}
+
+void ilsp_handle_text_document_semantic_tokens_full(IronLsp_Server *s, yyjson_doc *request,
+                                                    Iron_Arena *arena) {
+    yyjson_val *root = yyjson_doc_get_root(request);
+    yyjson_val *params = yyjson_obj_get(root, "params");
+    yyjson_val *id = yyjson_obj_get(root, "id");
+    const char *method = yyjson_get_str(yyjson_obj_get(root, "method"));
+    IronLsp_Document *doc = ilsp_open_document(s, ilsp_nav_parse_uri(params));
+    bool range = strcmp(method, "textDocument/semanticTokens/range") == 0;
+    bool delta = strcmp(method, "textDocument/semanticTokens/full/delta") == 0;
+    _Atomic bool *cancel = cancel_flag_for(s, id);
+    size_t n = doc ? doc->token_count : 0;
+    const uint32_t *data = doc ? doc->token_data : NULL;
+    yyjson_val *bounds = yyjson_obj_get(params, "range");
+    if (doc && !doc->tokens_current) {
+        uint32_t first = range ? yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(bounds, "start"), "line")) : 0;
+        uint32_t last = range ? yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(bounds, "end"), "line")) : UINT32_MAX;
+        data = ilsp_facade_semantic_tokens(s, doc, cancel, arena, first, last, &n);
+    }
+    if (cancel && atomic_load(cancel)) return;
+    yyjson_alc alc = ilsp_json_alc(arena);
+    yyjson_mut_doc *reply = yyjson_mut_doc_new(&alc);
+    if (!reply) return;
+    yyjson_mut_val *result = yyjson_mut_obj(reply);
+    if (range) {
+        yyjson_mut_obj_add_val(reply, result, "data", token_range(reply, data, n, bounds, arena));
+    } else {
+        const char *previous = yyjson_get_str(yyjson_obj_get(params, "previousResultId"));
+        char key[32];
+        snprintf(key, sizeof(key), "%u-%u", doc ? doc->generation : 0, doc ? doc->token_serial : 0);
+        if (delta && doc && doc->token_data && previous && strcmp(key, previous) == 0)
+            yyjson_mut_obj_add_val(reply, result, "edits", token_edits(reply, doc, data, n));
+        else
+            yyjson_mut_obj_add_val(reply, result, "data", token_array(reply, data, n));
+        if (doc && !doc->tokens_current) {
+            /* Retain one baseline per document, capped at four MiB. */
+            uint32_t *copy = n <= 1024 * 1024 ? malloc((n ? n : 1) * sizeof(*copy)) : NULL;
+            if (copy && n) memcpy(copy, data, n * sizeof(*copy));
+            free(doc->token_data);
+            doc->token_data = copy;
+            doc->token_count = copy ? n : 0;
+            doc->tokens_current = copy != NULL;
+            doc->token_serial++;
+            snprintf(key, sizeof(key), "%u-%u", doc->generation, doc->token_serial);
+        }
+        if (doc) yyjson_mut_obj_add_strcpy(reply, result, "resultId", key);
+    }
+    respond(s, arena, id, reply, result);
+    yyjson_mut_doc_free(reply);
 }
 
 void ilsp_handle_text_document_inlay_hint(IronLsp_Server    *s,

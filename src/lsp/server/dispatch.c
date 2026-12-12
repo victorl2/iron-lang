@@ -221,6 +221,8 @@ const IronLsp_HandlerEntry ilsp_handler_table[] = {
      * ('l' 0x6C < 'm' 0x6D) < "signatureHelp" ('e' 0x65 < 'i' 0x69). */
     { "textDocument/semanticTokens/full",  ilsp_handle_text_document_semantic_tokens_full, true, "semanticTokensProvider" },
     /* Plan 04 Task 03 (NAV-10): signatureHelp. */
+    { "textDocument/semanticTokens/full/delta", ilsp_handle_text_document_semantic_tokens_full, true, NULL },
+    { "textDocument/semanticTokens/range", ilsp_handle_text_document_semantic_tokens_full, true, NULL },
     { "textDocument/signatureHelp",        ilsp_handle_text_document_signature_help,   true,  "signatureHelpProvider" },
     /* Plan 03 Task 02 (NAV-04): typeDefinition. */
     { "textDocument/typeDefinition",       ilsp_handle_text_document_type_definition,  true,  "typeDefinitionProvider"},

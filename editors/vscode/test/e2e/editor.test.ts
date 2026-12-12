@@ -74,6 +74,19 @@ suite('Iron editor providers', () => {
   test('full semantic tokens, folding, selection and live inlay hint settings', async () => {
     const tokens = await command<vscode.SemanticTokens>('vscode.provideDocumentSemanticTokens', uri);
     assert.ok(tokens.data.length >= 5);
+    const functionName = pos(3, 'twice');
+    const rangeTokens = await command<vscode.SemanticTokens>('vscode.provideDocumentRangeSemanticTokens',
+      uri, new vscode.Range(functionName, functionName.translate(0, 5)));
+    assert.deepEqual([...rangeTokens.data].slice(0, 3), [3, functionName.character, 5]);
+    const changed = await vscode.window.showTextDocument(doc);
+    const at = doc.lineAt(3).range.start;
+    assert.ok(await changed.edit(edit => edit.insert(at, '\n')));
+    try {
+      const after = await command<vscode.SemanticTokens>('vscode.provideDocumentSemanticTokens', uri);
+      assert.notDeepEqual([...after.data], [...tokens.data]);
+    } finally {
+      await changed.edit(edit => edit.delete(new vscode.Range(at, at.translate(1, 0))));
+    }
     const legend = await command<vscode.SemanticTokensLegend>('vscode.provideDocumentSemanticTokensLegend', uri);
     assert.ok(legend.tokenModifiers.includes('readonly'));
     assert.ok(legend.tokenTypes.includes('enumMember'));

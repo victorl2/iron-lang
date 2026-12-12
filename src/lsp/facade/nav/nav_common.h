@@ -110,6 +110,10 @@ bool ilsp_nav_path_is_stdlib(const char *canonical_path);
  *   - IRON_NODE_ENUM_CONSTRUCT: the ENUM_VARIANT (`Shape.Circle(r)`).
  *   - IRON_NODE_TYPE_ANNOTATION: the OBJECT / ENUM / INTERFACE decl.
  * NULL for any other node or when nothing matches. */
+typedef struct IronLsp_DeclIndex IronLsp_DeclIndex;
+IronLsp_DeclIndex *ilsp_nav_index_decls(const Iron_Program *program, Iron_Arena *arena);
+Iron_Node *ilsp_nav_indexed_member_decl(const Iron_Program *program, Iron_Node *n,
+                                        Iron_Arena *arena, IronLsp_DeclIndex *index);
 Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
                                 Iron_Arena *arena);
 Iron_Node *ilsp_nav_find_type_decl(const Iron_Program *program, const char *name);
