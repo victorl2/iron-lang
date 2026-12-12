@@ -1,0 +1,36 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- An element of a list of interface values passed to a pointer parameter:
+-- the list is an element of another list, which the callee grows (#1575).
+interface Show {
+    readonly func show() -> String
+}
+object Loud impl Show {
+    val name: String
+    readonly func show() -> String { return self.name }
+}
+object Quiet impl Show {
+    val name: String
+    readonly func show() -> String { return "({self.name})" }
+}
+func two() -> [Show] {
+    return [Loud("one one one one one one one one one one one"), Loud("two two two two two two two two two")]
+}
+func change(var s: Show, f: func() -> Void) {
+    f()
+    s = Quiet("quiet quiet quiet quiet quiet quiet quiet quiet")
+    println(s.show())
+}
+func via(p: *Show, f: func() -> Void) {
+    f()
+    println(p.show())
+}
+var xss: [[Show]] = []
+func main() {
+    xss.push(two())
+    xss.push(two())
+    change(xss[0][0], func() { })
+    via(xss[1][1], func() {
+        for i in range(100) { xss.push(two()) }
+    })
+    println("{xss.len()}")
+}

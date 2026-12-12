@@ -174,6 +174,17 @@ that proof does. The pointer layout does not change either way.
   outlives the call; for a field or an element the list it is in is
   pinned, the heap, arena or pointed-to value it is in has its generation
   pinned, and the shared object it is in is retained for the call.
+- An element of a list of interface values is lent, to a `var` or a pointer
+  parameter, by the address of its list and its position (`IronIfaceRow`):
+  the callee reads the list each time it uses the element. So besides the
+  pin of the list's own buffers (I8), the storage that holds the list is
+  kept like that of a field lent by address: the list, heap, arena, pointed-to
+  or shared value the list is in (#1575). A receiver is resolved to its
+  implementor's array when the method is entered and needs only the list's
+  own pin.
+- A list element of a concrete type handed to a `var` parameter of an
+  interface it implements is used in the list's buffer, and the list is
+  pinned like for any element lent by address (#1587).
 
 ## I8. List layouts and loops
 

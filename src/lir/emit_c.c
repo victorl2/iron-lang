@@ -2072,6 +2072,53 @@ static IronLIR_ValueId emit_place_holder(IronLIR_Func *fn, IronLIR_ValueId v, in
     return emit_place_holder(fn, obj, kind, depth + 1);
 }
 
+static void emit_split_self_lvalue(Iron_StrBuf *sb, IronLIR_Func *fn,
+                                   EmitCtx *ctx, IronLIR_ValueId self_arg);
+/* Keep the storage that holds the place `v` where it is for the call
+ * `instr`, whose argument `i` reaches `v` by address: the buffer of the
+ * list it is in is pinned (3), the heap, arena or pointed-to value it is in
+ * has its generation pinned (1), the shared object it is in is retained
+ * (2). Returns the kind for the release after the call, 0 when the place
+ * is in storage that stays (a local, a global). */
+static int emit_pin_place_storage(Iron_StrBuf *sb, int ind, IronLIR_Func *fn, EmitCtx *ctx,
+                                  const IronLIR_Instr *instr, int i, IronLIR_ValueId v) {
+    IronLIR_ValueId lv = emit_elem_list(ctx, fn, v, 0);
+    if (lv != IRON_LIR_VALUE_INVALID) {
+        if (get_stack_array_origin(ctx, lv) != IRON_LIR_VALUE_INVALID) return 0;
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "const void *_vpb%u_%d = (const void *)", (unsigned)instr->id, i);
+        if (ctx->split_collection_ids && hmgeti(ctx->split_collection_ids, lv) >= 0) {
+            /* (A list of interface values: the registry of its buffers.) */
+            emit_split_self_lvalue(sb, fn, ctx, lv);
+            iron_strbuf_appendf(sb, "._tracked");
+        } else {
+            iron_strbuf_appendf(sb, "(");
+            emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, ").items");
+        }
+        iron_strbuf_appendf(sb, "; iron_list_iter_pin(_vpb%u_%d);\n", (unsigned)instr->id, i);
+        return 3;
+    }
+    int hk = 0;
+    IronLIR_ValueId hv = emit_place_holder(fn, v, &hk, 0);
+    if (!hv && emit_val_is_any_fat_ptr(fn, v)) {
+        hv = v;
+        hk = 1;
+    }
+    if (hv == IRON_LIR_VALUE_INVALID) return 0;
+    emit_indent(sb, ind);
+    if (hk == 1) {
+        iron_strbuf_appendf(sb, "uint64_t _vpg%u_%d = (", (unsigned)instr->id, i);
+        emit_expr_to_buf(sb, hv, fn, ctx, ctx->current_block_id, 0);
+        iron_strbuf_appendf(sb, ").gen; iron_gen_pin(_vpg%u_%d);\n", (unsigned)instr->id, i);
+    } else {
+        iron_strbuf_appendf(sb, "void *_vpr%u_%d = (void *)(", (unsigned)instr->id, i);
+        emit_expr_to_buf(sb, hv, fn, ctx, ctx->current_block_id, 0);
+        iron_strbuf_appendf(sb, "); iron_rc_retain(_vpr%u_%d);\n", (unsigned)instr->id, i);
+    }
+    return hk;
+}
+
 static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                            IronLIR_ValueId vid, int depth);
 /* Whether a call hands generations to its callee's var parameters: some
@@ -7451,11 +7498,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (lv == IRON_LIR_VALUE_INVALID && !narrowed) continue;
             lpinned[i] = true;
             emit_indent(sb, ind);
-            if (narrowed || get_stack_array_origin(ctx, lv) != IRON_LIR_VALUE_INVALID) {
+            if (lv == IRON_LIR_VALUE_INVALID ||
+                get_stack_array_origin(ctx, lv) != IRON_LIR_VALUE_INVALID) {
                 /* A list the optimizer keeps as a stack array never moves,
                  * but the pointer still lives only for the call, whatever
                  * the list's representation (the same program must behave
-                 * the same at every optimization level). */
+                 * the same at every optimization level). A narrowed place
+                 * inside a list element is in the list's buffer like any
+                 * other: that list is pinned below. */
                 iron_strbuf_appendf(sb, "const void *_lpb%u_%d = NULL; uint64_t _lpg%u_%d = iron_list_pin(NULL);\n",
                                     (unsigned)instr->id, i, (unsigned)instr->id, i);
                 continue;
@@ -7474,6 +7524,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
             iron_strbuf_appendf(sb, "; uint64_t _lpg%u_%d = iron_list_pin(_lpb%u_%d);\n",
                                 (unsigned)instr->id, i, (unsigned)instr->id, i);
+            /* The element of a list of interface values is lent by the
+             * address of its list and its position (IronIfaceRow), so the
+             * list itself has to stay where it is too: the storage that
+             * holds it is kept like that of any place lent by address
+             * (#1575). An element of any other list is lent by its address
+             * in the list's buffer, which the pin above keeps. A receiver
+             * is resolved to its implementor's array when the method is
+             * entered and not read through the list again. */
+            if (hmgeti(ctx->split_collection_ids, lv) >= 0 &&
+                !(instr->call.self_by_addr && i == 0))
+                vkind[i] = emit_pin_place_storage(sb, ind, fn, ctx, instr, i, lv);
         }
         /* A field or element handed to a `var` parameter by address: the
          * list it is in is pinned, the heap, arena or pointed-to value it
@@ -7484,34 +7545,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             IronLIR_ValueId av = instr->call.args[i];
             IronLIR_Instr *ad = emit_def_instr(fn, av);
             if (!ad || ad->kind == IRON_LIR_ALLOCA) continue;
-            IronLIR_ValueId lv = emit_elem_list(ctx, fn, av, 0);
-            if (lv != IRON_LIR_VALUE_INVALID) {
-                if (get_stack_array_origin(ctx, lv) != IRON_LIR_VALUE_INVALID) continue;
-                vkind[i] = 3;
-                emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "const void *_vpb%u_%d = (const void *)(", (unsigned)instr->id, i);
-                emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb, ").items; iron_list_iter_pin(_vpb%u_%d);\n", (unsigned)instr->id, i);
-                continue;
-            }
-            int hk = 0;
-            IronLIR_ValueId hv = emit_place_holder(fn, av, &hk, 0);
-            if (!hv && emit_val_is_any_fat_ptr(fn, av)) {
-                hv = av;
-                hk = 1;
-            }
-            if (hv == IRON_LIR_VALUE_INVALID) continue;
-            vkind[i] = hk;
-            emit_indent(sb, ind);
-            if (hk == 1) {
-                iron_strbuf_appendf(sb, "uint64_t _vpg%u_%d = (", (unsigned)instr->id, i);
-                emit_expr_to_buf(sb, hv, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb, ").gen; iron_gen_pin(_vpg%u_%d);\n", (unsigned)instr->id, i);
-            } else {
-                iron_strbuf_appendf(sb, "void *_vpr%u_%d = (void *)(", (unsigned)instr->id, i);
-                emit_expr_to_buf(sb, hv, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb, "); iron_rc_retain(_vpr%u_%d);\n", (unsigned)instr->id, i);
-            }
+            vkind[i] = emit_pin_place_storage(sb, ind, fn, ctx, instr, i, av);
         }
         bool rc_pin = instr->call.self_by_addr && instr->call.arg_count > 0 &&
                       emit_rc_receiver_needs_pin(fn, instr->call.args[0], 0);
@@ -8237,16 +8271,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_gen_unpin(_gpin%u);\n", (unsigned)instr->id);
         }
-        for (int i = instr->call.arg_count - 1; i >= 0; i--) {
-            if (!vkind[i]) continue;
-            emit_indent(sb, ind);
-            if (vkind[i] == 3)
-                iron_strbuf_appendf(sb, "iron_list_iter_unpin(_vpb%u_%d);\n", (unsigned)instr->id, i);
-            else if (vkind[i] == 1)
-                iron_strbuf_appendf(sb, "iron_gen_unpin(_vpg%u_%d);\n", (unsigned)instr->id, i);
-            else
-                iron_strbuf_appendf(sb, "iron_rc_release(_vpr%u_%d);\n", (unsigned)instr->id, i);
-        }
         if (iface_pin) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_recv_unpin(_ipin%u);\n", (unsigned)instr->id);
@@ -8256,6 +8280,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_list_unpin(_lpb%u_%d, _lpg%u_%d);\n",
                                 (unsigned)instr->id, i, (unsigned)instr->id, i);
+        }
+        /* (After the lists are unpinned: releasing the shared object that
+         * holds a list of interface values may free that list.) */
+        for (int i = instr->call.arg_count - 1; i >= 0; i--) {
+            if (!vkind[i]) continue;
+            emit_indent(sb, ind);
+            if (vkind[i] == 3)
+                iron_strbuf_appendf(sb, "iron_list_iter_unpin(_vpb%u_%d);\n", (unsigned)instr->id, i);
+            else if (vkind[i] == 1)
+                iron_strbuf_appendf(sb, "iron_gen_unpin(_vpg%u_%d);\n", (unsigned)instr->id, i);
+            else
+                iron_strbuf_appendf(sb, "iron_rc_release(_vpr%u_%d);\n", (unsigned)instr->id, i);
         }
         /* 2026-07 remediation (ARENA-10 arena-OOM panic name): an Arena ctor
          * bound by a LET carries its binding name (hir_to_lir

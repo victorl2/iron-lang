@@ -1,0 +1,28 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- An element of a list of objects given to a `var` parameter of an
+-- interface the object implements is used in the list's buffer: the list
+-- is pinned for the call, and the callee that grows it aborts (#1587).
+interface Game {
+    func tick()
+    readonly func score() -> Int
+}
+object Pong impl Game {
+    var s: Int
+    var name: String
+    init() {
+        self.s = 0
+        self.name = "pong pong pong pong pong pong pong pong pong"
+    }
+    func tick() { self.s += 1 }
+    readonly func score() -> Int { return self.s }
+}
+var gs: [Pong] = [Pong(), Pong()]
+func run(var g: Game) {
+    for i in range(100) { gs.push(Pong()) }
+    g.tick()
+    println("{g.score()}")
+}
+func main() {
+    run(gs[1])
+    println("{gs[1].score()}")
+}
