@@ -2399,6 +2399,16 @@ static void keep_getter_temps(HIR_to_LIR_Ctx *ctx, TempOwned *temps, bool scoped
     }
 }
 
+/* The key of a read by key on a Map or Set (get, get_or, has, remove) is
+ * lent to the table for the call (#1485): the caller's value is not copied,
+ * and a temporary is the caller's to drop. Insertion (put, add) and the
+ * default of get_or hand their arguments to the table. */
+static bool hash_method_lends_arg(const char *method, int arg_index) {
+    return arg_index == 0 && method &&
+           (strcmp(method, "get") == 0 || strcmp(method, "get_or") == 0 ||
+            strcmp(method, "has") == 0 || strcmp(method, "remove") == 0);
+}
+
 static void pin_map_get(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_ValueId receiver,
                         TempOwned *temps, bool by_addr, Iron_Span span) {
     if (!iron_hir_map_get_lends(expr)) return;
@@ -3406,13 +3416,25 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             for (int i = 0; i < expr->method_call.arg_count; i++) {
                 IronHIR_Expr *ae = expr->method_call.args[i];
                 IronLIR_ValueId av = lower_expr(ctx, ae);
-                if (ae && ae->type) {
+                if (hash_method_lends_arg(m, i)) {
+                    note_owned_temp(ctx, &htemps, ae, av, span);
+                } else if (ae && ae->type) {
                     if (type_is_rc_like(ae->type)) {
                         if (!rc_expr_transfers_ownership(ae))
                             emit_rc_retain_for_type(ctx, ae->type, av, span);
                     } else {
                         av = copy_for_new_owner(ctx, ae, av, ae->type, span);
                     }
+                }
+                /* A concrete object for an interface slot, or a T for a
+                 * `T?` slot, is converted as it is for a table held by
+                 * value (the C call was given the bare object). */
+                {
+                    Iron_Type *ht = expr->method_call.object->type->rc.inner;
+                    bool is_map = strcmp(ht->object.decl->name, "Map") == 0;
+                    Iron_Type *slot_t = is_map && i > 0 ? ht->object.elem2 : ht->object.elem;
+                    av = coerce_to_optional(ctx, av, slot_t, span);
+                    av = coerce_to_interface(ctx, av, slot_t, span);
                 }
                 arrput(cargs, av);
             }
@@ -3498,14 +3520,18 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 for (int i = 0; i < expr->method_call.arg_count; i++) {
                     IronHIR_Expr *ae = expr->method_call.args[i];
                     IronLIR_ValueId av = lower_expr(ctx, ae);
-                    /* Every key or value handed to a Map / Set method is
-                     * owned by the table from then on (it stores it, or
-                     * drops it after the lookup): a copy out of a place is
-                     * fixed up, a temporary moves in. */
+                    /* A key or value a Map / Set method stores (put, add,
+                     * the default of get_or) is owned by the table from
+                     * then on: a copy out of a place is fixed up, a
+                     * temporary moves in. The key of a read is lent
+                     * (hash_method_lends_arg): nothing is copied, and a
+                     * temporary key is dropped after the call. */
                     /* A value handed to `g.set(v)` or `ch.send(v)` is owned by
                      * the lock or the channel from then on, likewise. */
-                    bool takes = is_hash || (res_elem && (strcmp(m, "set") == 0 ||
-                                                          strcmp(m, "send") == 0));
+                    bool lends = is_hash && hash_method_lends_arg(m, i);
+                    bool takes = (is_hash && !lends) ||
+                                 (res_elem && (strcmp(m, "set") == 0 || strcmp(m, "send") == 0));
+                    if (lends) note_owned_temp(ctx, &htemps, ae, av, span);
                     if (takes && ae && ae->type) {
                         if (type_is_rc_like(ae->type)) {
                             if (!rc_expr_transfers_ownership(ae))

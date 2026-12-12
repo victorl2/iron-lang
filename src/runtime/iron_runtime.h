@@ -2297,8 +2297,11 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
  * Copy fixups are the same ones every other container applies when a value
  * is duplicated (string retain, rc retain, list clone, object copy glue);
  * drops are what scope exit runs. Keys and values are owned by the table:
- * put takes ownership of its arguments, remove and free drop what they
- * remove, get and get_or hand out a fixed-up copy. lend is get for a value
+ * put and add take ownership of their arguments, remove and free drop what
+ * they remove, get and get_or hand out a fixed-up copy. Every read by key
+ * (has, get, lend, get_or, remove) borrows the key: the caller keeps it,
+ * and drops it after the call when it is a temporary (#1485). get_or still
+ * owns its default. lend is get for a value
  * that holds a nocopy part: the table keeps it, and the caller reads it in
  * place for the rest of the expression (#1313).
  */
@@ -2402,27 +2405,27 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         m->keys[i] = key; m->vals[i] = val; m->st[i] = IRON_HSLOT_FULL; m->count++; \
     } \
     IRON_HT_FN bool NAME##_has(const NAME *m, K key) { \
-        bool r = NAME##_find(m, &key) >= 0; NAME##_kdrop(&key); return r; \
+        return NAME##_find(m, &key) >= 0; \
     } \
     IRON_HT_CHECK_FN V NAME##_get_at(const NAME *m, K key, const char *site_file, int site_line) { \
-        int64_t at = NAME##_find(m, &key); NAME##_kdrop(&key); \
+        int64_t at = NAME##_find(m, &key); \
         if (at < 0) iron_panic_key_missing(site_file, site_line); \
         V out = m->vals[at]; NAME##_vcopy(&out); return out; \
     } \
     IRON_HT_CHECK_FN V NAME##_lend_at(const NAME *m, K key, const char *site_file, int site_line) { \
-        int64_t at = NAME##_find(m, &key); NAME##_kdrop(&key); \
+        int64_t at = NAME##_find(m, &key); \
         if (at < 0) iron_panic_key_missing(site_file, site_line); \
         return m->vals[at]; \
     } \
     IRON_HT_FN V NAME##_get_or(const NAME *m, K key, V dflt) { \
-        int64_t at = NAME##_find(m, &key); NAME##_kdrop(&key); \
+        int64_t at = NAME##_find(m, &key); \
         if (at < 0) return dflt; \
         NAME##_vdrop(&dflt); \
         V out = m->vals[at]; NAME##_vcopy(&out); return out; \
     } \
     IRON_HT_FN bool NAME##_remove(NAME *m, K key) { \
         IRON_LIST_PIN_CHECK(m->st); \
-        int64_t at = NAME##_find(m, &key); NAME##_kdrop(&key); \
+        int64_t at = NAME##_find(m, &key); \
         if (at < 0) return false; \
         NAME##_kdrop(&m->keys[at]); NAME##_vdrop(&m->vals[at]); \
         m->st[at] = IRON_HSLOT_DELETED; m->count--; return true; \
@@ -2497,10 +2500,10 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
         s->items[i] = item; s->st[i] = IRON_HSLOT_FULL; s->count++; return true; \
     } \
     IRON_HT_FN bool NAME##_has(const NAME *s, T item) { \
-        bool r = NAME##_find(s, &item) >= 0; NAME##_kdrop(&item); return r; \
+        return NAME##_find(s, &item) >= 0; \
     } \
     IRON_HT_FN bool NAME##_remove(NAME *s, T item) { \
-        int64_t at = NAME##_find(s, &item); NAME##_kdrop(&item); \
+        int64_t at = NAME##_find(s, &item); \
         if (at < 0) return false; \
         NAME##_kdrop(&s->items[at]); s->st[at] = IRON_HSLOT_DELETED; s->count--; return true; \
     } \

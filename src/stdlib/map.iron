@@ -25,6 +25,11 @@
 --   m.take() -> Map[K, V]            moves the contents out; needs var
 --   for (k, v) in m { ... }          read-only key and value (see below)
 --
+-- put takes ownership of its key and value. Every read by key (get,
+-- get_or, has, remove) borrows the key: a key with an owner is not copied,
+-- and a temporary key is dropped after the call. get_or takes ownership of
+-- its default.
+--
 -- get and the loop lend values that are or contain an interface or nocopy
 -- part. For interface values get_or requires an explicit .copy(); for a
 -- nocopy part, get_or, values and copy are E0286. An interface key needs

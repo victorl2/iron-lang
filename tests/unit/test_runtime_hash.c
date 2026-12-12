@@ -8,6 +8,7 @@
  * churn: growth through several rehashes, tombstone reuse after removes,
  * overwrite dropping the old value and the duplicate key, string keys
  * retained and released exactly once, clone independence, take and clear.
+ * A read by key borrows the key (#1485): only put and add take ownership.
  */
 
 #define _GNU_SOURCE
@@ -22,11 +23,24 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-void setUp(void)    { iron_runtime_init(0, NULL); }
-void tearDown(void) { iron_runtime_shutdown(); }
-
 static Iron_String S(const char *cstr) {
     return iron_string_from_cstr(cstr, strlen(cstr));
+}
+
+/* A key lent to a read by key (has, get, get_or, remove): the table does
+ * not release it, so its owner does. The test owns these until tearDown. */
+static Iron_String g_lent[64];
+static int g_lent_count = 0;
+static Iron_String L(const char *cstr) {
+    TEST_ASSERT_TRUE(g_lent_count < 64);
+    g_lent[g_lent_count] = S(cstr);
+    return g_lent[g_lent_count++];
+}
+
+void setUp(void)    { iron_runtime_init(0, NULL); }
+void tearDown(void) {
+    while (g_lent_count > 0) iron_string_release(&g_lent[--g_lent_count]);
+    iron_runtime_shutdown();
 }
 
 /* ── Int -> Int: trivial keys and values ───────────────────────────────── */
@@ -56,6 +70,21 @@ static void     Iron_Map_Iron_String_Iron_String_kdrop(Iron_String *k) { iron_st
 static void     Iron_Map_Iron_String_Iron_String_vcopy(Iron_String *v) { iron_string_retain(v); }
 static void     Iron_Map_Iron_String_Iron_String_vdrop(Iron_String *v) { g_value_drops++; iron_string_release(v); }
 IRON_HMAP_DEFINE(Iron_Map_Iron_String_Iron_String, Iron_String, Iron_String)
+
+/* ── String -> Int and Set[String] that count key copies and drops ────── */
+static int g_key_copies = 0, g_key_drops = 0;
+static uint64_t KeyMap_khash(const Iron_String *k) { return iron_string_hash(k); }
+static bool     KeyMap_keq(const Iron_String *a, const Iron_String *b) { return iron_string_equals(a, b); }
+static void     KeyMap_kcopy(Iron_String *k) { g_key_copies++; iron_string_retain(k); }
+static void     KeyMap_kdrop(Iron_String *k) { g_key_drops++; iron_string_release(k); }
+static void     KeyMap_vcopy(int64_t *v) { (void)v; }
+static void     KeyMap_vdrop(int64_t *v) { (void)v; }
+IRON_HMAP_DEFINE(KeyMap, Iron_String, int64_t)
+static uint64_t KeySet_khash(const Iron_String *k) { return iron_string_hash(k); }
+static bool     KeySet_keq(const Iron_String *a, const Iron_String *b) { return iron_string_equals(a, b); }
+static void     KeySet_kcopy(Iron_String *k) { g_key_copies++; iron_string_retain(k); }
+static void     KeySet_kdrop(Iron_String *k) { g_key_drops++; iron_string_release(k); }
+IRON_HSET_DEFINE(KeySet, Iron_String)
 
 /* ── Set[Int] and Set[String] ──────────────────────────────────────────── */
 static uint64_t Iron_Set_int64_t_khash(const int64_t *k) { return iron_hash_u64((uint64_t)*k); }
@@ -197,12 +226,12 @@ void test_map_string_keys_by_content(void) {
     Iron_Map_Iron_String_int64_t_put(&m, S("alpha"), 1);
     Iron_Map_Iron_String_int64_t_put(&m, S("beta"), 2);
     /* A different allocation with the same bytes is the same key. */
-    TEST_ASSERT_TRUE(Iron_Map_Iron_String_int64_t_has(&m, S("alpha")));
-    TEST_ASSERT_EQUAL_INT64(2, Iron_Map_Iron_String_int64_t_get_at(&m, S("beta"), __FILE__, __LINE__));
-    TEST_ASSERT_FALSE(Iron_Map_Iron_String_int64_t_has(&m, S("gamma")));
-    TEST_ASSERT_FALSE(Iron_Map_Iron_String_int64_t_has(&m, S("")));
+    TEST_ASSERT_TRUE(Iron_Map_Iron_String_int64_t_has(&m, L("alpha")));
+    TEST_ASSERT_EQUAL_INT64(2, Iron_Map_Iron_String_int64_t_get_at(&m, L("beta"), __FILE__, __LINE__));
+    TEST_ASSERT_FALSE(Iron_Map_Iron_String_int64_t_has(&m, L("gamma")));
+    TEST_ASSERT_FALSE(Iron_Map_Iron_String_int64_t_has(&m, L("")));
     Iron_Map_Iron_String_int64_t_put(&m, S(""), 0);
-    TEST_ASSERT_TRUE(Iron_Map_Iron_String_int64_t_has(&m, S("")));
+    TEST_ASSERT_TRUE(Iron_Map_Iron_String_int64_t_has(&m, L("")));
     TEST_ASSERT_EQUAL_INT64(3, Iron_Map_Iron_String_int64_t_len(&m));
     Iron_Map_Iron_String_int64_t_free(&m);
 }
@@ -215,7 +244,7 @@ void test_map_string_overwrite_releases_duplicate_key(void) {
     Iron_Map_Iron_String_int64_t m = Iron_Map_Iron_String_int64_t_create();
     for (int i = 0; i < 50; i++) Iron_Map_Iron_String_int64_t_put(&m, S("same"), i);
     TEST_ASSERT_EQUAL_INT64(1, Iron_Map_Iron_String_int64_t_len(&m));
-    TEST_ASSERT_EQUAL_INT64(49, Iron_Map_Iron_String_int64_t_get_at(&m, S("same"), __FILE__, __LINE__));
+    TEST_ASSERT_EQUAL_INT64(49, Iron_Map_Iron_String_int64_t_get_at(&m, L("same"), __FILE__, __LINE__));
     Iron_Map_Iron_String_int64_t_free(&m);
 }
 
@@ -225,16 +254,16 @@ void test_map_string_string_values_dropped(void) {
     Iron_Map_Iron_String_Iron_String_put(&m, S("k"), S("v1"));
     Iron_Map_Iron_String_Iron_String_put(&m, S("k"), S("v2"));   /* drops v1 */
     TEST_ASSERT_EQUAL_INT(1, g_value_drops);
-    Iron_String got = Iron_Map_Iron_String_Iron_String_get_at(&m, S("k"), __FILE__, __LINE__);
+    Iron_String got = Iron_Map_Iron_String_Iron_String_get_at(&m, L("k"), __FILE__, __LINE__);
     TEST_ASSERT_EQUAL_STRING("v2", iron_string_cstr(&got));
     iron_string_release(&got);                                   /* get hands out a retained copy */
-    Iron_String dflt = Iron_Map_Iron_String_Iron_String_get_or(&m, S("missing"), S("d"));
+    Iron_String dflt = Iron_Map_Iron_String_Iron_String_get_or(&m, L("missing"), S("d"));
     TEST_ASSERT_EQUAL_STRING("d", iron_string_cstr(&dflt));
     iron_string_release(&dflt);
-    Iron_String present = Iron_Map_Iron_String_Iron_String_get_or(&m, S("k"), S("unused"));
+    Iron_String present = Iron_Map_Iron_String_Iron_String_get_or(&m, L("k"), S("unused"));
     TEST_ASSERT_EQUAL_INT(2, g_value_drops);                     /* the unused default was dropped */
     iron_string_release(&present);
-    TEST_ASSERT_TRUE(Iron_Map_Iron_String_Iron_String_remove(&m, S("k")));   /* drops v2 */
+    TEST_ASSERT_TRUE(Iron_Map_Iron_String_Iron_String_remove(&m, L("k")));   /* drops v2 */
     TEST_ASSERT_EQUAL_INT(3, g_value_drops);
     Iron_Map_Iron_String_Iron_String_put(&m, S("a"), S("1"));
     Iron_Map_Iron_String_Iron_String_put(&m, S("b"), S("2"));
@@ -253,7 +282,7 @@ void test_map_string_clone_independent_strings(void) {
     Iron_Map_Iron_String_Iron_String c = Iron_Map_Iron_String_Iron_String_clone(&m);
     Iron_Map_Iron_String_Iron_String_free(&m);                   /* the clone must survive */
     TEST_ASSERT_EQUAL_INT64(200, Iron_Map_Iron_String_Iron_String_len(&c));
-    Iron_String v = Iron_Map_Iron_String_Iron_String_get_at(&c, S("key123"), __FILE__, __LINE__);
+    Iron_String v = Iron_Map_Iron_String_Iron_String_get_at(&c, L("key123"), __FILE__, __LINE__);
     TEST_ASSERT_EQUAL_STRING("val123", iron_string_cstr(&v));
     iron_string_release(&v);
     Iron_Map_Iron_String_Iron_String_free(&c);
@@ -306,11 +335,11 @@ void test_set_string_dedup_by_content(void) {
     TEST_ASSERT_TRUE(Iron_Set_Iron_String_add(&s, S("x")));
     TEST_ASSERT_FALSE(Iron_Set_Iron_String_add(&s, S("x")));     /* duplicate released */
     TEST_ASSERT_TRUE(Iron_Set_Iron_String_add(&s, S("y")));
-    TEST_ASSERT_TRUE(Iron_Set_Iron_String_has(&s, S("x")));
-    TEST_ASSERT_FALSE(Iron_Set_Iron_String_has(&s, S("z")));
+    TEST_ASSERT_TRUE(Iron_Set_Iron_String_has(&s, L("x")));
+    TEST_ASSERT_FALSE(Iron_Set_Iron_String_has(&s, L("z")));
     Iron_Set_Iron_String c = Iron_Set_Iron_String_clone(&s);
-    TEST_ASSERT_TRUE(Iron_Set_Iron_String_remove(&s, S("x")));
-    TEST_ASSERT_TRUE(Iron_Set_Iron_String_has(&c, S("x")));
+    TEST_ASSERT_TRUE(Iron_Set_Iron_String_remove(&s, L("x")));
+    TEST_ASSERT_TRUE(Iron_Set_Iron_String_has(&c, L("x")));
     Iron_Set_Iron_String_free(&s);
     Iron_Set_Iron_String_free(&c);
 }
@@ -378,6 +407,61 @@ void test_map_rehash_oom_aborts(void) {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
+ * A read by key borrows the key (#1485)
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+#define LONG_KEY "a key long enough to live on the heap, not inline in the string"
+#define LONG_MISS "another key long enough to live on the heap, and not in the table"
+
+void test_map_lookup_borrows_key(void) {
+    g_key_copies = 0; g_key_drops = 0;
+    KeyMap m = KeyMap_create();
+    KeyMap_put(&m, S(LONG_KEY), 1);
+    Iron_String k = S(LONG_KEY), miss = S(LONG_MISS);
+    TEST_ASSERT_TRUE(KeyMap_has(&m, k));
+    TEST_ASSERT_FALSE(KeyMap_has(&m, miss));
+    TEST_ASSERT_EQUAL_INT64(1, KeyMap_get_at(&m, k, __FILE__, __LINE__));
+    TEST_ASSERT_EQUAL_INT64(1, KeyMap_lend_at(&m, k, __FILE__, __LINE__));
+    TEST_ASSERT_EQUAL_INT64(1, KeyMap_get_or(&m, k, 9));
+    TEST_ASSERT_EQUAL_INT64(9, KeyMap_get_or(&m, miss, 9));
+    TEST_ASSERT_FALSE(KeyMap_remove(&m, miss));
+    /* No read copied or dropped a key. */
+    TEST_ASSERT_EQUAL_INT(0, g_key_copies);
+    TEST_ASSERT_EQUAL_INT(0, g_key_drops);
+    TEST_ASSERT_TRUE(KeyMap_remove(&m, k));
+    TEST_ASSERT_EQUAL_INT(1, g_key_drops);          /* the stored key only */
+    TEST_ASSERT_FALSE(KeyMap_remove(&m, k));
+    TEST_ASSERT_EQUAL_INT(1, g_key_drops);
+    /* The lent keys are still the caller's: readable, released once here. */
+    TEST_ASSERT_EQUAL_STRING(LONG_KEY, iron_string_cstr(&k));
+    TEST_ASSERT_EQUAL_STRING(LONG_MISS, iron_string_cstr(&miss));
+    iron_string_release(&k); iron_string_release(&miss);
+    KeyMap_free(&m);
+    TEST_ASSERT_EQUAL_INT(0, g_key_copies);
+    TEST_ASSERT_EQUAL_INT(1, g_key_drops);
+}
+
+void test_set_lookup_borrows_key(void) {
+    g_key_copies = 0; g_key_drops = 0;
+    KeySet s = KeySet_create();
+    TEST_ASSERT_TRUE(KeySet_add(&s, S(LONG_KEY)));
+    TEST_ASSERT_FALSE(KeySet_add(&s, S(LONG_KEY)));  /* add owns and drops the duplicate */
+    TEST_ASSERT_EQUAL_INT(1, g_key_drops);
+    Iron_String k = S(LONG_KEY), miss = S(LONG_MISS);
+    TEST_ASSERT_TRUE(KeySet_has(&s, k));
+    TEST_ASSERT_FALSE(KeySet_has(&s, miss));
+    TEST_ASSERT_FALSE(KeySet_remove(&s, miss));
+    TEST_ASSERT_EQUAL_INT(1, g_key_drops);
+    TEST_ASSERT_TRUE(KeySet_remove(&s, k));
+    TEST_ASSERT_EQUAL_INT(2, g_key_drops);          /* the stored item only */
+    TEST_ASSERT_EQUAL_STRING(LONG_KEY, iron_string_cstr(&k));
+    iron_string_release(&k); iron_string_release(&miss);
+    KeySet_free(&s);
+    TEST_ASSERT_EQUAL_INT(0, g_key_copies);
+    TEST_ASSERT_EQUAL_INT(2, g_key_drops);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
  * Hash helpers
  * ══════════════════════════════════════════════════════════════════════════ */
 
@@ -414,6 +498,8 @@ int main(void) {
     RUN_TEST(test_set_int_add_has_remove);
     RUN_TEST(test_set_int_growth_and_churn);
     RUN_TEST(test_set_string_dedup_by_content);
+    RUN_TEST(test_map_lookup_borrows_key);
+    RUN_TEST(test_set_lookup_borrows_key);
     RUN_TEST(test_map_get_missing_key_panics);
     RUN_TEST(test_map_rehash_oom_aborts);
     RUN_TEST(test_hash_helpers);

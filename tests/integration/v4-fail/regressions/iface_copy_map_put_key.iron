@@ -1,0 +1,19 @@
+-- Inserting under an interface binding as the key: `put` takes ownership of
+-- its key as it does of its value, so the key would be copied (E0328,
+-- #1376, #1485). A lookup borrows the key and accepts the binding.
+object Id impl Hashable {
+    val n: Int
+    pure func hash() -> Int { return self.n }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Id { return self.n == other.n }
+        return false
+    }
+}
+
+func main() {
+    val k: Hashable = Id(1)
+    var m = Map[Hashable, Int]()
+    println("{m.has(k)}")
+    m.put(k, 2)
+    println("{m.len()}")
+}

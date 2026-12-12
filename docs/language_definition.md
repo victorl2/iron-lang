@@ -879,7 +879,9 @@ lists pass between generic and other code as they are; so are `T?`,
 never copied implicitly (section 6.8), in generic code as elsewhere: an
 instance with `T` = an interface whose body copies a `T` value (binds one
 from a binding or a lending getter, stores or returns a parameter) is `E0328`, reported in the
-generic body, and `E0286` when an implementor of the interface is `nocopy`
+generic body. Passing a `T` value as the key of a map or set lookup lends
+it, as passing it to a parameter does, and inserting it (`put`, `add`)
+stores it (section 9.10). The same body is `E0286` and `E0286` when an implementor of the interface is `nocopy`
 (section 6.7). Each of the following
 keeps an interface type from satisfying a constraint, and `E0206` names
 the member:
@@ -896,7 +898,8 @@ the member:
 - the constraint `Hashable`: of the interface types only `Hashable` itself
   satisfies it. A `Map` or `Set` key of type `Hashable` is hashed through
   its `hash` and compared through its `equals`, and so is a `T: Hashable`
-  with `T = Hashable`. Any other interface type is `E0206`, even one that
+  with `T = Hashable`. A lookup borrows such a key and never copies it;
+`put` and `add` take ownership of it (section 9.10). Any other interface type is `E0206`, even one that
   declares `hash` and `equals`: its values convert to no `Hashable` value,
   because whether every implementor of it declares `impl Hashable` depends
   on the whole program. Two keys of different concrete types are never
@@ -3320,7 +3323,7 @@ program or a module it imports) is `nocopy` or holds a `nocopy` value,
 those copies are `E0286`, as is every place that would copy the value
 implicitly, and the diagnostic names the implementor and where it is
 declared. Moving a fresh value in and lending (parameters, list and map `get`, list elements and map values in a `for`
-loop, method calls) keep working. Use the concrete type where
+loop, method calls, the key of a map or set lookup) keep working. Use the concrete type where
 values must be copied.
 
 A parameter of a `nocopy` type, or of a type holding one by value, borrows
@@ -3332,6 +3335,11 @@ returning or freeing the value, or capturing it beyond the permitted
 borrows below, is `E0286`. The rule also applies to methods, generic
 instantiations, interface dispatch and calls through function values.
 A foreign function needs an explicit pointer parameter to borrow a value.
+A map or set lookup borrows its key in the same way (9.10): with a
+`nocopy` key type, `m.has(t)`, `m.get(t)`, `m.get_or(t, d)` and
+`m.remove(t)` read `t` and leave it with its owner, whose `drop` runs once,
+where the owner ends. `m.put(t, v)` and `s.add(t)` of a binding are `E0286`:
+insertion takes ownership, so insert a fresh value.
 
 A closure or a thread can only borrow a `nocopy` value, as it borrows a
 list (6.8): a lambda passed directly as an argument to a callee that only
@@ -3478,7 +3486,14 @@ The rules, all enforced at compile time with `E0328`:
   the payload to another owner is the same error. For these types
   `xs.get(i)`, `xs.get_unchecked(i)` and `m.get(k)` lend the element for
   the expression. A map loop lends its value for the iteration (9.10).
-  Use `m.get(k).copy()` to keep a copy. A map's `get_or` and a mutex or
+  Use `m.get(k).copy()` to keep a copy. The key of a map or set lookup
+  is lent for the call, whatever its type: `m.get(k)`, `m.get_or(k, d)`,
+  `m.has(k)`, `m.remove(k)`, `s.has(x)` and `s.remove(x)` read a key that
+  is a binding, a parameter, a field or an element where it is and never
+  copy it, and a key that is a fresh value is dropped when the call
+  returns. Insertion takes ownership: the key and the value of `put`, the
+  item of `add` and the default of `get_or` are stored, so one that comes
+  from a binding is written `k.copy()`. A map's `get_or` and a mutex or
   read/write guard's `get` produce owned results. Write
   `m.get_or(k, d).copy()` or `g.get().copy()` to request that result.
   Removing an element with `pop` or `remove` from a list or `recv`
@@ -7342,21 +7357,33 @@ false 2
 
 | Method | Meaning |
 |---|---|
-| `m.put(k, v)` | insert or overwrite; the old value is dropped |
-| `m.get(k) -> V` | the value; panics when the key is absent |
-| `m.get_or(k, d) -> V` | the value, or `d` when the key is absent |
-| `m.has(k) -> Bool` | whether the key is present |
-| `m.remove(k) -> Bool` | drop the entry; whether it was present |
+| `m.put(k, v)` | insert or overwrite; the old value is dropped; takes ownership of `k` and `v` |
+| `m.get(k) -> V` | the value; panics when the key is absent; borrows `k` |
+| `m.get_or(k, d) -> V` | the value, or `d` when the key is absent; borrows `k`, takes ownership of `d` |
+| `m.has(k) -> Bool` | whether the key is present; borrows `k` |
+| `m.remove(k) -> Bool` | drop the entry; whether it was present; borrows `k` |
 | `m.len() -> Int`, `m.clear()` | entry count; drop every entry |
 | `m.keys() -> [K]`, `m.values() -> [V]` | fresh lists of copies, in no particular order |
 | `m.copy()`, `m.take()` | an independent copy; move the contents out, leaving `m` empty |
-| `s.add(x) -> Bool` | insert; whether `x` was new |
-| `s.has(x)`, `s.remove(x) -> Bool`, `s.len()`, `s.clear()` | as for a map |
+| `s.add(x) -> Bool` | insert; whether `x` was new; takes ownership of `x` |
+| `s.has(x)`, `s.remove(x) -> Bool`, `s.len()`, `s.clear()` | as for a map; `has` and `remove` borrow `x` |
 | `s.values() -> [T]`, `s.copy()`, `s.take()` | as for a map |
 
 A map or set owns its keys and values exactly as a list owns its elements
-(section 6.8): `put` and `add` take ownership of their arguments (a value
-copied out of a binding is retained or cloned first), `get` and `get_or`
+(section 6.8): `put` and `add` take ownership of their arguments, the key
+as well as the value (a value copied out of a binding is retained or
+cloned first; for a list, an interface value or a value holding one the
+copy is written, `E0328`, and a `nocopy` value cannot be inserted from a
+binding, `E0286`). Every read by key borrows the key: `get`, `get_or`,
+`has` and `remove` on a map, `has` and `remove` on a set, on a table held
+by value or behind a `shared` handle. The key is compared where it is. A
+key that is a binding, a parameter, a field or an element stays with its
+owner, with no copy and no `copy` block run, also when the key is an
+interface value, holds one, or is `nocopy`; a key that is a fresh value
+(`m.has(Pt(1, 2))`, a call's result) is dropped when the lookup returns.
+`remove` drops the entry's own key and value, never the key it was given.
+The default of `get_or` is not a key: the map takes ownership of it and
+returns it when the key is absent. `get` and `get_or`
 ordinarily hand out a copy that the caller owns. For an interface value or
 a value holding one by value, `get` lends the element and `get_or`
 requires an explicit `.copy()` on the result (6.8). A value that is or holds a `nocopy`
@@ -7427,6 +7454,42 @@ func main() {
 3 true false
 true false true 1
 3
+```
+
+A lookup borrows its key and insertion takes ownership of it. The `copy`
+block below runs only for the copy the program writes:
+
+```iron
+object Id impl Hashable {
+    val n: Int
+    copy {
+        println("copied")
+    }
+    pure func hash() -> Int {
+        return self.n
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Id {
+            return self.n == other.n
+        }
+        return false
+    }
+}
+
+func main() {
+    var m = Map[Hashable, Int]()
+    m.put(Id(1), 10)
+    val k: Hashable = Id(1)
+    println("{m.has(k)} {m.get(k)} {m.get_or(k, 0)} {m.remove(k)} {m.has(k)}")
+    m.put(k.copy(), 11)
+    println("{m.get(k)}")
+}
+```
+
+```output
+true 10 10 true false
+copied
+11
 ```
 
 ### 9.11 `net`, `http`, `websocket` and `url` (import)

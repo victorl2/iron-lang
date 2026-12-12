@@ -1,0 +1,191 @@
+-- A read by key borrows the key (#1485): `get`, `get_or`, `has` and
+-- `remove` on a map, `has` and `remove` on a set, held by value or behind a
+-- `shared` handle. The lookup used to take the key as its own: a key read
+-- from a binding was copied for the call (the `copy` hook ran, behind the
+-- program's back for an interface value) and the callee dropped it (the
+-- `drop` hook of a `nocopy` key ran on every lookup). Now a key that has an
+-- owner stays with it, and a temporary key is dropped by the caller after
+-- the call. Only `put` and `add` take ownership. The hooks print every copy
+-- and drop, and the leak oracle runs this under valgrind.
+interface Named {
+    pure func id() -> Int
+}
+
+object Label impl Named {
+    val n: Int
+    val text: String
+    copy {
+        println("  copied label {self.n}")
+    }
+    pure func id() -> Int { return self.n }
+}
+
+object Key impl Hashable {
+    val x: Int
+    val tag: String
+    copy {
+        println("  copied key {self.x}")
+    }
+    drop {
+        println("  dropped key {self.x} {self.tag}")
+    }
+    pure func hash() -> Int { return self.x }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Key { return self.x == other.x }
+        return false
+    }
+}
+
+-- A concrete key that holds an interface value.
+object Wrapped impl Hashable {
+    val inner: Named
+    pure func hash() -> Int { return self.inner.id() }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Wrapped { return self.inner.id() == other.inner.id() }
+        return false
+    }
+}
+
+nocopy object Token impl Hashable {
+    val x: Int
+    val tag: String
+    drop {
+        println("  dropped token {self.x} {self.tag}")
+    }
+    pure func hash() -> Int { return self.x }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Token { return self.x == other.x }
+        return false
+    }
+}
+
+object Holder {
+    val key: Hashable
+    val name: String
+}
+
+func text(i: Int) -> String {
+    return "text number {i}, long enough to live on the heap"
+}
+
+func make(i: Int) -> Hashable {
+    return Key(i, "made")
+}
+
+func look(m: Map[Hashable, Int], k: Hashable) -> Bool {
+    return m.has(k)
+}
+
+func interface_keys() {
+    println("interface keys")
+    var m = Map[Hashable, Int]()
+    m.put(Key(1, "stored"), 10)
+    m.put(Key(2, "stored"), 20)
+    val k: Hashable = Key(1, "bound")
+    println("binding: {m.get(k)} {m.has(k)} {m.get_or(k, 5)} {look(m, k)}")
+    println("temporary: {m.has(Key(2, "temp"))} {m.get(Key(2, "temp"))} {m.get_or(Key(3, "temp"), 7)}")
+    val ck = Key(2, "concrete")
+    println("concrete binding: {m.has(ck)} {m.get(ck)}")
+    println("call result: {m.has(make(1))} {m.get(make(2))}")
+    val ks: [Hashable] = [Key(1, "element"), Key(9, "element")]
+    val h = Holder(Key(2, "field"), "holder")
+    println("element and field: {m.has(ks[0])} {m.has(ks.get(1))} {m.has(h.key)} {m.get(h.key)}")
+    for e in ks {
+        println("loop variable: {m.has(e)}")
+    }
+    if m.len() > 5 and m.has(Key(4, "skipped")) {
+        println("unreachable")
+    }
+    if m.len() > 1 and m.has(Key(1, "second operand")) {
+        println("second operand: true")
+    }
+    var hits = 0
+    for i in range(6) {
+        if m.has(Key(i, "loop")) {
+            hits += m.get(make(i))
+        }
+    }
+    println("loop: {hits}")
+    println("remove: {m.remove(Key(5, "absent"))} {m.remove(k)} {m.remove(k)} {m.len()}")
+    println("end of interface keys")
+}
+
+func values_lent() {
+    println("values lent by get")
+    var m = Map[Hashable, Named]()
+    m.put(Key(1, "stored"), Label(100, text(100)))
+    val k: Hashable = Key(1, "bound")
+    println("{m.get(k).id()} {m.get(Key(1, "temp")).id()} {m.get(make(1)).id()}")
+    var chain = Map[Hashable, Hashable]()
+    chain.put(Key(1, "stored"), Key(2, "value"))
+    chain.put(Key(2, "stored"), Key(3, "value"))
+    println("{chain.has(chain.get(k))} {chain.has(chain.get(chain.get(k)))}")
+    println("end of values lent by get")
+}
+
+func wrapped_keys() {
+    println("keys holding an interface value")
+    var m = Map[Wrapped, String]()
+    m.put(Wrapped(Label(4, text(4))), text(40))
+    val w = Wrapped(Label(4, text(4)))
+    println("{m.has(w)} {m.get(w)} {m.has(Wrapped(Label(5, text(5))))}")
+    println("{m.get_or(w, text(0))} {m.get_or(Wrapped(Label(6, text(6))), text(60))}")
+    var s = Set[Wrapped]()
+    s.add(Wrapped(Label(7, text(7))))
+    val w7 = Wrapped(Label(7, text(7)))
+    println("{s.has(w7)} {s.remove(w7)} {s.remove(w7)} {m.remove(w)} {m.len()}")
+}
+
+func nocopy_keys() {
+    println("nocopy keys")
+    var m = Map[Token, Int]()
+    m.put(Token(1, "stored"), 10)
+    val t = Token(1, "bound")
+    println("{m.has(t)} {m.get(t)} {m.get_or(t, 3)} {m.has(Token(2, "temp"))}")
+    var s = Set[Token]()
+    s.add(Token(4, "stored"))
+    val t4 = Token(4, "bound")
+    println("{s.has(t4)} {s.remove(t4)} {s.len()}")
+    println("{m.remove(t)} {m.len()}")
+    println("end of nocopy keys")
+}
+
+func string_keys() {
+    println("string keys")
+    var m = Map[String, String]()
+    m.put(text(1), text(11))
+    val k = text(1)
+    val parts = ["text number 1, long enough ", "to live on the heap"]
+    println("{m.has(k)} {m.has(text(2))} {m.has(parts[0] + parts[1])} {m.has("literal")}")
+    println("{m.get(k)} {m.get(text(1))} {m.get_or(text(3), text(33))}")
+    println("{m.remove(text(1))} {m.has(k)} {k.len()}")
+    var s = Set[String]()
+    s.add(text(1))
+    println("{s.has(k)} {s.has(text(1))} {s.remove(k)} {s.remove(text(1))}")
+}
+
+func sets_and_handles() {
+    println("sets")
+    var s = Set[Hashable]()
+    s.add(Key(3, "stored"))
+    val k: Hashable = Key(3, "bound")
+    println("{s.has(k)} {s.has(Key(3, "temp"))} {s.remove(Key(8, "temp"))} {s.remove(k)} {s.len()}")
+    println("shared handles")
+    val sm = shared Map[Hashable, String]()
+    sm.put(Key(3, "stored"), text(3))
+    println("{sm.has(k)} {sm.get(k)} {sm.has(Key(3, "temp"))} {sm.get_or(Key(4, "temp"), text(4))}")
+    println("{sm.remove(k)} {sm.remove(make(3))} {sm.len()}")
+    val ss = shared Set[Hashable]()
+    ss.add(Key(3, "stored"))
+    println("{ss.has(k)} {ss.has(Key(3, "temp"))} {ss.remove(Key(3, "temp"))} {ss.len()}")
+    println("end of sets and handles")
+}
+
+func main() {
+    interface_keys()
+    values_lent()
+    wrapped_keys()
+    nocopy_keys()
+    string_keys()
+    sets_and_handles()
+}

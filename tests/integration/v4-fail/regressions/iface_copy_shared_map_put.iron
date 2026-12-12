@@ -1,0 +1,18 @@
+-- Storing an interface binding in a map behind a `shared` handle: the table
+-- stores it as a table held by value does, so it would be copied (E0328,
+-- #1376). The handle used to hide the store from the check.
+interface Show {
+    readonly func show() -> Int
+}
+
+object One impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+func main() {
+    val a: Show = One(1)
+    val m = shared Map[Int, Show]()
+    m.put(1, a)
+    println("{m.len()}")
+}
