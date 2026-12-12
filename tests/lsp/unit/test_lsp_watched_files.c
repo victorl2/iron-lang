@@ -172,6 +172,7 @@ static void test_find_root(void) {
 static void test_watched_files_dispatcher(void) {
     Harness h; harness_init(&h);
 
+    h.server.client_supports_diagnostic_refresh = true;
     /* Open a document so "source stale" path applies to it. */
     IronLsp_Document *d = ilsp_document_create(
         "file:///tmp/tracked.iron", "fun main(){}", 12, 1);

@@ -179,7 +179,7 @@ void ilsp_handle_workspace_diagnostic(struct IronLsp_Server *s,
 /* ── Push emitter: workspace/diagnostic/refresh ─────────────────── */
 
 void ilsp_send_workspace_diagnostic_refresh(struct IronLsp_Server *s) {
-    if (!s || !s->writer) return;
+    if (!s || !s->writer || !s->client_supports_diagnostic_refresh) return;
 
     /* LSP 3.17 classifies `workspace/diagnostic/refresh` as a
      * server-initiated REQUEST (not a pure notification): the server

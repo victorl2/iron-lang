@@ -158,7 +158,6 @@ IronLsp_TextEditList ilsp_facade_format_range(
         return empty;
     }
 
-    /* Resolve options: explicit > workspace cache > defaults. */
     IronFmtOptions opts = opts_in ? *opts_in : iron_fmt_options_default();
 
     /* Per-request diaglist (HARD-06). */

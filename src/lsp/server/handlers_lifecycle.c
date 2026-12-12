@@ -169,6 +169,9 @@ void ilsp_handle_initialize(IronLsp_Server    *s,
         }
         yyjson_val *ws = yyjson_obj_get(client_caps, "workspace");
         if (ws && yyjson_is_obj(ws)) {
+            yyjson_val *diagnostics = yyjson_obj_get(ws, "diagnostics");
+            s->client_supports_diagnostic_refresh =
+                yyjson_get_bool(yyjson_obj_get(diagnostics, "refreshSupport"));
             yyjson_val *ih = yyjson_obj_get(ws, "inlayHint");
             yyjson_val *rs = (ih && yyjson_is_obj(ih)) ? yyjson_obj_get(ih, "refreshSupport") : NULL;
             s->client_supports_inlay_refresh = rs && yyjson_is_bool(rs) && yyjson_get_bool(rs);

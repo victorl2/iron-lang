@@ -9,7 +9,7 @@
  * iron_arena_free + slot drop, no cross-entry pointer leaks possible.
  *
  * Warm-seed (post-`initialized`):
- *   Walk workspace_root recursively via opendir/readdir, excluding
+ *   Walk each workspace folder recursively via opendir/readdir, excluding
  *   `.git`, `build`, `.iron-build`, `node_modules`, and any
  *   dot-prefixed directory. For each `*.iron` file:
  *     1. realpath-normalise             -> canonical_path (heap-owned)
@@ -21,7 +21,7 @@
  *     5. ilsp_line_index_rebuild for span -> LSP Range conversion
  *     6. shput into the entries shmap under the coarse mutex.
  *   Cancel flag polled between each file (D-16 iteration-boundary).
- *   Cap at 5000 files (T-03-04 DoS mitigation).
+ *   Cap at 5000 files per folder (T-03-04 DoS mitigation).
  *
  * Lazy analyze (on-demand):
  *   When a nav endpoint needs resolved symbols for a non-open file,
@@ -37,9 +37,9 @@
  *                       module.
  *
  * Thread discipline:
- *   The coarse mutex wraps every read/write of `entries`. Readers hold
- *   it for the duration of a lookup and any arena access. Eviction runs
- *   on the dispatcher thread between requests (no concurrent free).
+ *   The mutex guards the map, the parse queue and publication of newly
+ *   parsed entries. The dispatcher owns folders, evicts entries between
+ *   requests and may borrow a published entry until the next eviction.
  */
 
 #include <stdatomic.h>
@@ -152,7 +152,7 @@ typedef struct IronLsp_WorkspaceIndex {
 IronLsp_WorkspaceIndex *ilsp_workspace_index_create(const char *workspace_root);
 void                    ilsp_workspace_index_destroy(IronLsp_WorkspaceIndex *wi);
 
-/* Warm-seed: walk workspace_root, parse-only every .iron file. Polls
+/* Warm-seed: walk each folder, parse-only every .iron file. Polls
  * cancel between files (may be NULL). Idempotent -- re-invoking is safe
  * (duplicates are replaced). */
 void                    ilsp_workspace_index_warm_seed(IronLsp_WorkspaceIndex *wi,

@@ -173,7 +173,6 @@ IronLsp_TextEditList ilsp_facade_format_on_type(
      * advertise them), but defend against stale client state. */
     if (trigger_char != '}') return empty;
 
-    /* Resolve options: explicit > workspace cache > defaults. */
     IronFmtOptions opts = opts_in ? *opts_in : iron_fmt_options_default();
 
     Iron_DiagList diags = iron_diaglist_create();
