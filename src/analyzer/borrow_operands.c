@@ -701,7 +701,7 @@ static void callee_changes(const Operands *c, const Iron_BorrowSummaries *table,
         switch (w->kind) {
             case IRON_OPW_UNKNOWN:
                 /* The callee runs one of its parameters: the argument. */
-                if (!only_far && w->index >= recv && count - recv == argc) {
+                if (!only_far && w->index >= recv && w->index < count && count - recv == argc) {
                     const Iron_Node *fn = args[w->index - recv];
                     const Iron_Type *ft = fn && fn->kind != IRON_NODE_LAMBDA && is_expression(fn)
                                               ? ((const Iron_ExprNode *)fn)->resolved_type : NULL;
@@ -731,8 +731,9 @@ static void callee_changes(const Operands *c, const Iron_BorrowSummaries *table,
                 if (w->kind == IRON_OPW_SELF) arg = receiver;
                 else if (w->index - recv >= 0 && w->index - recv < argc && count - recv == argc)
                     arg = args[w->index - recv];
-                else if (count - recv != argc) {
-                    /* The arguments cannot be told apart: any of them. */
+                else {
+                    /* The arguments cannot be told apart, or the index names
+                     * none of them: any of them. */
                     for (int k = 0; k < argc; k++)
                         if (path_of(c, table, args[k], &p))
                             emit_through(sink, ctx, &p, call, callee, w->cause, args[k]);
@@ -1216,7 +1217,18 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
     iron_borrow_operand_implementations(table, decl, &impls);
     for (int i = 0; i < (int)arrlen(impls); i++) {
         const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(impls[i]);
-        for (int k = 0; k < (int)arrlen(ws); k++) add_write(found, &ws[k]);
+        Iron_Node **iparams;
+        int icount, irecv;
+        decl_params(impls[i], &iparams, &icount, &irecv);
+        for (int k = 0; k < (int)arrlen(ws); k++) {
+            w = ws[k];
+            /* An index counts the implementation's parameters, its `self`
+             * included; the signature has no `self`. The same argument is
+             * the same distance past the receiver in both. */
+            if ((w.kind == IRON_OPW_PARAM || w.kind == IRON_OPW_UNKNOWN) && w.index >= irecv)
+                w.index = w.index - irecv + recv;
+            add_write(found, &w);
+        }
     }
     arrfree(impls);
 }
