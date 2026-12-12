@@ -714,12 +714,18 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                 (strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0 ||
                  strcmp(mc->method, "set") == 0))
                 require_fresh(c, mc->args[mc->arg_count - 1], "storing it in a list");
-            /* A map stores the value of put / get_or's default; a set stores
-             * what it adds (#193). */
-            if (rt && is_hash_container(rt) && mc->method && mc->arg_count > 0 &&
-                (strcmp(mc->method, "put") == 0 || strcmp(mc->method, "get_or") == 0 ||
-                 strcmp(mc->method, "add") == 0))
-                require_fresh(c, mc->args[mc->arg_count - 1], strcmp(mc->method, "add") == 0 ? "storing it in a set" : "storing it in a map");
+            /* A map stores the key and the value of put and get_or's
+             * default; a set stores what it adds (#193). The key of a read
+             * (get, get_or, has, remove) is lent and needs nothing (#1485).
+             * A table behind a `shared` handle stores them the same way. */
+            const Iron_Type *ht = rt && rt->kind == IRON_TYPE_RC ? rt->rc.inner : rt;
+            if (ht && is_hash_container(ht) && mc->method && mc->arg_count > 0) {
+                bool put = strcmp(mc->method, "put") == 0, add = strcmp(mc->method, "add") == 0;
+                const char *op = add ? "storing it in a set" : "storing it in a map";
+                if (put && mc->arg_count > 1) require_fresh(c, mc->args[0], op);
+                if (put || add || strcmp(mc->method, "get_or") == 0)
+                    require_fresh(c, mc->args[mc->arg_count - 1], op);
+            }
             /* A lock keeps what `set` gives it and a channel what `send`
              * gives it, as a map keeps what `put` gives it (#431). */
             if (rt && rt->kind == IRON_TYPE_OBJECT && rt->object.decl &&

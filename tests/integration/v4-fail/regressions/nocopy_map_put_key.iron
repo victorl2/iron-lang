@@ -1,0 +1,20 @@
+-- Inserting under a nocopy binding as the key: `put` takes ownership of its
+-- key, which would give the value a second owner (E0286). The key of `put`
+-- was not checked, so the table and the binding both dropped it. A lookup
+-- borrows the key and accepts the binding (#1485).
+nocopy object Token impl Hashable {
+    val x: Int
+    pure func hash() -> Int { return self.x }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Token { return self.x == other.x }
+        return false
+    }
+}
+
+func main() {
+    var m = Map[Token, Int]()
+    val t = Token(1)
+    println("{m.has(t)}")
+    m.put(t, 1)
+    println("{m.len()}")
+}

@@ -1,0 +1,27 @@
+-- Inserting under a binding whose object holds an interface value: the key
+-- of `put` is stored, so the binding would be copied (E0328, #1376, #1485).
+interface Named {
+    pure func id() -> Int
+}
+
+object Label impl Named {
+    val n: Int
+    pure func id() -> Int { return self.n }
+}
+
+object Wrapped impl Hashable {
+    val inner: Named
+    pure func hash() -> Int { return self.inner.id() }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Wrapped { return self.inner.id() == other.inner.id() }
+        return false
+    }
+}
+
+func main() {
+    val w = Wrapped(Label(4))
+    var m = Map[Wrapped, Int]()
+    println("{m.has(w)}")
+    m.put(w, 1)
+    println("{m.len()}")
+}

@@ -1,0 +1,19 @@
+-- Adding an interface binding to a set behind a `shared` handle: the set
+-- stores it, so it would be copied (E0328, #1376). A lookup through the
+-- handle borrows the item and accepts the binding (#1485).
+object Id impl Hashable {
+    val n: Int
+    pure func hash() -> Int { return self.n }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Id { return self.n == other.n }
+        return false
+    }
+}
+
+func main() {
+    val k: Hashable = Id(1)
+    val s = shared Set[Hashable]()
+    println("{s.has(k)}")
+    s.add(k)
+    println("{s.len()}")
+}

@@ -21,7 +21,9 @@
 --   for x in s { ... }               interface keys require an explicit s.values() snapshot
 --
 -- Ownership follows lists: the set owns its items and a set binding is
--- never duplicated implicitly (E0328).
+-- never duplicated implicitly (E0328). add takes ownership of its item;
+-- has and remove borrow theirs: an item with an owner is not copied, and a
+-- temporary item is dropped after the call.
 
 object Set[T: Hashable] {
     val inner: Int  -- opaque storage; the C runtime holds the real Iron_Set_<T>

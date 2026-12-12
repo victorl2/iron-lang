@@ -1,0 +1,9 @@
+-- Storing a list binding in a map behind a `shared` handle: the table
+-- stores it as a table held by value does, so the list would be duplicated
+-- (E0328, #174, #193). The handle used to hide the store from the check.
+func main() {
+    val xs = [1, 2]
+    val m = shared Map[Int, [Int]]()
+    m.put(1, xs)
+    println("{m.len()} {xs.len()}")
+}

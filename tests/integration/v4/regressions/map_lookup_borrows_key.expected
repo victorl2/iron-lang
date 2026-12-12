@@ -1,0 +1,83 @@
+interface keys
+binding: 10 true 10 true
+  dropped key 2 temp
+  dropped key 2 temp
+  dropped key 3 temp
+temporary: true 20 7
+concrete binding: true 20
+  dropped key 1 made
+  dropped key 2 made
+call result: true 20
+element and field: true false true 20
+loop variable: true
+loop variable: false
+  dropped key 1 second operand
+second operand: true
+  dropped key 0 loop
+  dropped key 1 loop
+  dropped key 1 made
+  dropped key 2 loop
+  dropped key 2 made
+  dropped key 3 loop
+  dropped key 4 loop
+  dropped key 5 loop
+loop: 30
+  dropped key 5 absent
+  dropped key 1 stored
+remove: false true false 1
+end of interface keys
+  dropped key 2 field
+  dropped key 1 element
+  dropped key 9 element
+  dropped key 2 concrete
+  dropped key 1 bound
+  dropped key 2 stored
+values lent by get
+100 100 100
+  dropped key 1 made
+  dropped key 1 temp
+true false
+end of values lent by get
+  dropped key 1 stored
+  dropped key 2 value
+  dropped key 2 stored
+  dropped key 3 value
+  dropped key 1 bound
+  dropped key 1 stored
+keys holding an interface value
+true text number 40, long enough to live on the heap false
+text number 40, long enough to live on the heap text number 60, long enough to live on the heap
+true true false true 0
+nocopy keys
+true 10 10 false
+  dropped token 2 temp
+  dropped token 4 stored
+true true 0
+  dropped token 1 stored
+true 0
+end of nocopy keys
+  dropped token 4 bound
+  dropped token 1 bound
+string keys
+true false true false
+text number 11, long enough to live on the heap text number 11, long enough to live on the heap text number 33, long enough to live on the heap
+true false 46
+true true true false
+sets
+  dropped key 3 temp
+  dropped key 8 temp
+  dropped key 3 stored
+true true false true 0
+shared handles
+  dropped key 3 temp
+  dropped key 4 temp
+true text number 3, long enough to live on the heap true text number 4, long enough to live on the heap
+  dropped key 3 stored
+  dropped key 3 made
+true false 0
+  dropped key 3 temp
+  dropped key 3 stored
+  dropped key 3 temp
+true true true 0
+end of sets and handles
+  dropped key 3 bound
