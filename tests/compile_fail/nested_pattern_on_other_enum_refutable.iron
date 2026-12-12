@@ -1,0 +1,12 @@
+// #1544: a nested pattern on a different enum with several variants (E0202, not E0332) payload is a type error.
+enum Other { Y(Int), Z }
+enum In { X(Int) }
+enum Out { A(Other), B }
+
+func main() {
+    val o = Out.A(Other.Y(8))
+    match o {
+        Out.A(In.X(a)) -> { println("x {a}") }
+        Out.B -> { println("b") }
+    }
+}

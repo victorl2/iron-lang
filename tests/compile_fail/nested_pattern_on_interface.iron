@@ -1,0 +1,20 @@
+// #1544: a nested pattern on an interface payload is a type error.
+interface Sh {
+    readonly func area() -> Int
+}
+
+object Sq impl Sh {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+
+enum In { X(Int) }
+enum Out { A(Sh), B }
+
+func main() {
+    val o = Out.A(Sq(1))
+    match o {
+        Out.A(In.X(a)) -> { println("x {a}") }
+        Out.B -> { println("b") }
+    }
+}

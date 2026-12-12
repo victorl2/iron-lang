@@ -1,0 +1,11 @@
+// #1544: a nested pattern on a shared In payload is a type error; the handle is not the enum.
+enum In { X(Int) }
+enum Out { A(shared In), B }
+
+func main() {
+    val o = Out.A(shared In.X(1))
+    match o {
+        Out.A(In.X(a)) -> { println("x {a}") }
+        Out.B -> { println("b") }
+    }
+}

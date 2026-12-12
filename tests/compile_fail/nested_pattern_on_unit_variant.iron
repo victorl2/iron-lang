@@ -1,0 +1,11 @@
+// #1544: a unit nested pattern on an Int payload is a type error.
+enum U { Only }
+enum Out { A(Int), B }
+
+func main() {
+    val o = Out.A(1)
+    match o {
+        Out.A(U.Only) -> { println("only") }
+        Out.B -> { println("b") }
+    }
+}

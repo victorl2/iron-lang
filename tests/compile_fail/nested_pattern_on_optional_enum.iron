@@ -1,0 +1,11 @@
+// #1544: a nested pattern on an In? payload is a type error; the optional is not the enum.
+enum In { X(Int) }
+enum Out { A(In?), B }
+
+func main() {
+    val o = Out.A(In.X(1))
+    match o {
+        Out.A(In.X(a)) -> { println("x {a}") }
+        Out.B -> { println("b") }
+    }
+}

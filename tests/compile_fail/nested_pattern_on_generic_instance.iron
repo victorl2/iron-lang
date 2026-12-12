@@ -1,0 +1,15 @@
+// #1544: in a generic function the nested pattern is checked per instance; T = Int is an error.
+enum Res[T, E] { Ok(T), Err(E) }
+enum In { X(Int) }
+
+func f[T](r: Res[T, Int]) {
+    match r {
+        Res.Ok(In.X(a)) -> { println("x {a}") }
+        Res.Err(e) -> { println("e {e}") }
+    }
+}
+
+func main() {
+    val r: Res[Int, Int] = Res.Ok(1)
+    f(r)
+}

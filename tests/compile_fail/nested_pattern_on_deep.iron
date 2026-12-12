@@ -1,0 +1,12 @@
+// #1544: the innermost of three nested patterns is on an Int payload.
+enum In { X(Int) }
+enum Mid { M(Int) }
+enum Out { A(Mid), B }
+
+func main() {
+    val o = Out.A(Mid.M(1))
+    match o {
+        Out.A(Mid.M(In.X(a))) -> { println("x {a}") }
+        Out.B -> { println("b") }
+    }
+}

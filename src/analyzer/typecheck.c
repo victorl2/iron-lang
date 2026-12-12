@@ -1174,6 +1174,32 @@ static void tc_define_pattern_bindings(TypeCtx *ctx,
                                            nested);
                 continue;
             }
+            /* The nested pattern must be a variant of the payload's own enum
+             * (#1544). It always writes its enum (the parser only nests
+             * `Upper.`), and the recursion below would otherwise resolve it
+             * by that name and ignore the payload type. Compared by
+             * declaration name, as names_scrutinee_enum does, so an instance
+             * of a generic enum matches its declaration. */
+            if (payload_type && payload_type->kind != IRON_TYPE_ERROR &&
+                nested->kind == IRON_NODE_PATTERN) {
+                Iron_Pattern *np = (Iron_Pattern *)nested;
+                bool same = payload_type->kind == IRON_TYPE_ENUM &&
+                    payload_type->enu.decl && payload_type->enu.decl->name &&
+                    np->enum_name &&
+                    strcmp(payload_type->enu.decl->name, np->enum_name) == 0;
+                if (!same) {
+                    const char *have = iron_type_to_string(payload_type, ctx->arena);
+                    char msg[512];
+                    snprintf(msg, sizeof(msg),
+                             "nested pattern is a variant of '%s' but the payload has type '%s'",
+                             np->enum_name ? np->enum_name : "?", have ? have : "?");
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, nested->span, msg,
+                               "bind the payload to a name, or skip it with `_`");
+                    tc_define_pattern_bindings(ctx, iron_type_make_primitive(IRON_TYPE_ERROR),
+                                               nested);
+                    continue;
+                }
+            }
             if (payload_type && payload_type->kind == IRON_TYPE_ENUM &&
                 payload_type->enu.decl && payload_type->enu.decl->variant_count > 1) {
                 char msg[256];

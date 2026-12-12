@@ -1,0 +1,35 @@
+-- #1544: a nested pattern that is a variant of the payload's own enum stays accepted.
+enum In { X(Int) }
+enum Mid { M(In) }
+enum U { Only }
+enum Res[T, E] { Ok(T), Err(E) }
+enum One { A(In), B }
+enum Deep { A(Mid), B }
+enum Unit { A(U), B }
+
+func f[T](r: Res[T, Int]) {
+    match r {
+        Res.Ok(In.X(a)) -> { println("generic {a}") }
+        Res.Err(e) -> { println("err {e}") }
+    }
+}
+
+func main() {
+    val o = One.A(In.X(3))
+    match o {
+        One.A(In.X(a)) -> { println("one {a}") }
+        One.B -> { println("b") }
+    }
+    val d = Deep.A(Mid.M(In.X(5)))
+    match d {
+        Deep.A(Mid.M(In.X(a))) -> { println("deep {a}") }
+        Deep.B -> { println("b") }
+    }
+    val u = Unit.A(U.Only)
+    match u {
+        Unit.A(U.Only) -> { println("unit") }
+        Unit.B -> { println("b") }
+    }
+    val r: Res[In, Int] = Res.Ok(In.X(7))
+    f(r)
+}

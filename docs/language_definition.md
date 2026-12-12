@@ -1622,8 +1622,10 @@ Patterns:
 
 A match on an enum or interface must cover every variant or implementor,
 or have an `else` arm (`E0224`); an arm that can never match is an error
-(`E0226`). A nested payload pattern such as `Outer.Some(Inner.Circle(r))` is
-rejected (`E0332`) when the inner enum has more than one variant, since the
+(`E0226`). A nested payload pattern must be a variant of the payload's own
+enum; on a payload of any other type, including an optional or a `shared`
+handle of that enum, it is a type error (`E0202`). A nested payload pattern
+such as `Outer.Some(Inner.Circle(r))` is rejected (`E0332`) when the inner enum has more than one variant, since the
 inner pattern is not tested at run time: bind the payload and match it in a
 second `match`.
 
