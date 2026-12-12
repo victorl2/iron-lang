@@ -1,7 +1,10 @@
-// The Void payload of a variant cannot be bound to a name.
+// The Void payload of a variant cannot be bound to a name or taken apart.
 enum Res[T, E] {
     Ok(T),
     Err(E),
+}
+enum Inner {
+    X(Int),
 }
 
 func main() {
@@ -9,5 +12,9 @@ func main() {
     match r {
         Res.Ok(v) -> { println("ok") }               // E0388
         Res.Err(code) -> { println("err {code}") }
+    }
+    match r {
+        Res.Ok(Inner.X(a)) -> { println("x") }       // E0388
+        Res.Err(_) -> { println("err") }
     }
 }

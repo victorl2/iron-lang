@@ -67,7 +67,7 @@
 #define TUPLE_LIST_HELP "tuples return several values and are taken apart at once; " \
                         "for a list of records, declare an object with named fields"
 
-/* Where Void is allowed (manual 2.2.1, #1428, #1533): as a result type, as
+/* Where Void is allowed (manual 2.1.1, #1428, #1533): as a result type, as
  * the pointee of `*unchecked Void`, as a type argument of an enum. Every
  * other position is E0388 with this message; the help says what the
  * position was. */
@@ -1160,6 +1160,13 @@ static void tc_define_pattern_bindings(TypeCtx *ctx,
              * selected on the outer tag alone, so it is only sound when
              * the inner enum has a single variant (nothing to test). */
             Iron_Type *payload_type = (ptypes && ptypes[j]) ? ptypes[j] : NULL;
+            /* A Void payload has nothing to take apart either. */
+            if (payload_type && payload_type->kind == IRON_TYPE_VOID) {
+                report_void(ctx, nested->span, VOID_HELP_BIND);
+                tc_define_pattern_bindings(ctx, iron_type_make_primitive(IRON_TYPE_ERROR),
+                                           nested);
+                continue;
+            }
             if (payload_type && payload_type->kind == IRON_TYPE_ENUM &&
                 payload_type->enu.decl && payload_type->enu.decl->variant_count > 1) {
                 char msg[256];
@@ -3199,7 +3206,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     else if (strcmp(name, "Void")    == 0) {
         /* A result (`-> Void`), the pointee of `*unchecked` or a type
          * argument of an enum, and nothing else; never `Void?` or `[Void]`
-         * (manual 2.2.1). The type is left as it is, so nothing else is
+         * (manual 2.1.1). The type is left as it is, so nothing else is
          * reported about the same code. */
         if ((!ann->is_result && !void_arg_ok) || ann->is_nullable || ann->is_array)
             report_void(ctx, ann->span, VOID_HELP_TYPE);
@@ -8488,6 +8495,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+            /* A receiver that is a call returning nothing is reported
+             * below, with the method named (E0220). */
+            ctx->void_receiver = mc->object;
             /* A method on an `rc [T]` handle is a method on its list. */
             rc_list_unwrap_expr(ctx, &mc->object);
 
@@ -8981,8 +8991,6 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
             }
-            /* A receiver that is a call returning nothing is reported
-             * below, with the method named (E0220). */
             ctx->void_receiver = mc->object;
             Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
             if (obj_type_mc && obj_type_mc->kind != IRON_TYPE_ERROR &&
