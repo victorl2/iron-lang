@@ -7500,6 +7500,21 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
         IronLIR_FuncSummary sm = iron_lir_func_summary_lookup(summaries, cname);
         return sm.may_free || sm.may_spawn;
     }
+    case IRON_LIR_SET_INDEX: {
+        /* Assigning an element of a list of interface values appends to
+         * the array of the new value's implementor, which may grow (#1562).
+         * In any other list the element is written where it is. */
+        Iron_Type *at = NULL;
+        IronLIR_ValueId a = in->index.array;
+        if (a != IRON_LIR_VALUE_INVALID && a < (IronLIR_ValueId)arrlen(fn->value_table) &&
+            fn->value_table[a])
+            at = fn->value_table[a]->type;
+        else if (a >= 1 && a <= (IronLIR_ValueId)fn->param_count)
+            at = fn->params[a - 1].type;
+        if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
+        return !at || at->kind != IRON_TYPE_ARRAY ||
+               (at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE);
+    }
     default:
         return false;
     }

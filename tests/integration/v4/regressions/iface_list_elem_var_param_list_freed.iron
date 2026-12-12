@@ -1,0 +1,32 @@
+-- @expect-panic: list changed
+-- An element of a list of interface values lent to a `var` parameter: the
+-- list is an element of another list, which the callee clears. The pin is
+-- on the buffers of the list, so freeing it through its container aborts
+-- (#1562).
+interface Show {
+    readonly func show() -> String
+}
+object Loud impl Show {
+    val name: String
+    readonly func show() -> String { return self.name }
+}
+object Quiet impl Show {
+    val name: String
+    readonly func show() -> String { return "({self.name})" }
+}
+var xss: [[Show]] = []
+func wipe() {
+    xss.clear()
+    xss.push([Loud("seven seven seven seven seven seven seven seven")])
+}
+func change(var s: Show) {
+    wipe()
+    s = Quiet("quiet quiet quiet quiet quiet quiet quiet quiet")
+    println(s.show())
+}
+func main() {
+    xss.push([Loud("zero zero zero zero zero zero zero zero zero")])
+    xss.push([Loud("one one one one one one one one one one one"), Loud("two two two two two two two two two")])
+    change(xss[1][1])
+    println("{xss.len()}")
+}

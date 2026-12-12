@@ -1959,6 +1959,14 @@ static bool emit_rc_receiver_needs_pin(IronLIR_Func *fn, IronLIR_ValueId v, int 
     }
 }
 
+/* A growable list of interface values: kept as a split list
+ * (Iron_SplitList_<Iface>, c_names.c), which has no `items`. */
+static bool emit_type_is_split_list(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded &&
+           t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE &&
+           t->array.elem->interface.decl;
+}
+
 /* The growable list whose element place `v` is in (a field or inline
  * element of one included), or INVALID (#543). */
 static IronLIR_ValueId emit_elem_list(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
@@ -6199,12 +6207,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* A for loop's pin on the list it iterates (#734). A list
                  * kept as a stack array has no buffer that could move. */
                 IronLIR_ValueId lv = instr->call.args[0];
+                Iron_Type *lt = emit_get_value_type(fn, lv);
                 if (get_stack_array_origin(ctx, lv) == IRON_LIR_VALUE_INVALID) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "%s((const void *)(",
                                         gname[6] == 'p' ? "iron_list_iter_pin" : "iron_list_iter_unpin");
                     emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ").items);\n");
+                    /* A split list has one buffer per implementor: the
+                     * pin is on the registry of them (#1562). */
+                    iron_strbuf_appendf(sb, ").%s);\n", emit_type_is_split_list(lt) ? "_tracked" : "items");
                 }
                 break;
             }
@@ -6619,9 +6630,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                          strcmp(coll_method, "insert") == 0 || strcmp(coll_method, "remove") == 0 ||
                          strcmp(coll_method, "clear") == 0 || strcmp(coll_method, "reverse") == 0)) {
                         emit_indent(sb, ind);
+                        /* (Any push and a reverse too: the element is lent
+                         * by its position. The pin is on the registry of
+                         * the list's buffers, emit_split.c.) */
                         iron_strbuf_appendf(sb, "IRON_LIST_PIN_CHECK(");
-                        emit_receiver_addr(sb, fn, ctx, self_arg, ctx->current_block_id);
-                        iron_strbuf_appendf(sb, ");\n");
+                        emit_split_self_lvalue(sb, fn, ctx, self_arg);
+                        iron_strbuf_appendf(sb, "._tracked);\n");
                     }
                     Iron_IfaceEntry *sp_entry = NULL;
                     if (ctx->iface_reg) {
@@ -7125,6 +7139,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 sp_iface);
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "}\n");
+                            /* A pinned list keeps its elements (#1562). */
+                            emit_indent(sb, ind + 1);
+                            iron_strbuf_appendf(sb, "IRON_LIST_PIN_CHECK(");
+                            emit_split_self_lvalue(sb, fn, ctx, self_arg);
+                            iron_strbuf_appendf(sb, "._tracked);\n");
                             /* Tag switch over _order[_sp_pop_i].tag */
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "switch (");
@@ -7487,9 +7506,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 continue;
             }
             iron_strbuf_appendf(sb, "const void *_lpb%u_%d = ", (unsigned)instr->id, i);
-            if (hmgeti(ctx->split_collection_ids, lv) >= 0)
-                emit_receiver_addr(sb, fn, ctx, lv, ctx->current_block_id);
-            else {
+            if (hmgeti(ctx->split_collection_ids, lv) >= 0) {
+                /* The registry of the split list's buffers stands for it
+                 * (emit_split.c): the list's own address would miss a free
+                 * of the list by the container it is in (#1562). */
+                emit_split_self_lvalue(sb, fn, ctx, lv);
+                iron_strbuf_appendf(sb, "._tracked");
+            } else {
                 iron_strbuf_appendf(sb, "(");
                 emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ").items");

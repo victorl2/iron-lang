@@ -202,6 +202,22 @@ spawn or await, and no call except to functions whose summary shows
 neither (printing is the one runtime call treated as harmless). A
 temporary list and a list kept as a stack array need no pin.
 
+A list of interface values is a split list: one array per implementor (or
+per field), the shared field arrays and the order index, with no `items`.
+Its pin is on `_tracked`, the registry of those buffers, which is allocated
+once for every buffer the list can have and so stays where it is while the
+list has a buffer (#1562). The loop pin and the pin of an element lent to a
+call both use it, and the split list functions of emit_split.c check it:
+growing or freeing a buffer the list has (`_iron_sl_realloc_tracked`,
+`free`, `realign`), `clear`, `remove`, `pop` and `insert` panic on a pinned
+list. A first buffer for an implementor the list did not hold yet moves
+nothing and is allowed, like a push within the capacity. Assigning an
+element (`xs[i] = v`) is allowed as for any list, but one that changes the
+element's implementor appends to the new implementor's array and panics
+when that array or the order index has to grow, so `prune_iter_pins` keeps
+the pin of a loop whose body assigns an element of a list of interface
+values.
+
 ## The checks as the borrow checker's oracle
 
 Each check here catches a mistake a rule of the borrow checker rules out

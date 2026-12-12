@@ -2,8 +2,9 @@
 # An operand read in place and changed by a later operand (#1522), under
 # valgrind:
 #   compile_fail/borrow/operand_*.iron  each is rejected (E0377), and the
-#       same program built with the checker off reads freed memory: the
-#       rejection stands for a real failure. If code generation comes to
+#       same program built with the checker off reads freed memory, or is
+#       stopped by the run-time pin of the list it changes: the rejection
+#       stands for a real failure. If code generation comes to
 #       keep such an operand alive, this fails and the rule can be relaxed.
 #   borrow_accept/operand_*.iron        accepted under --borrow-check=strict,
 #       prints its expected output and runs without a memory error.
@@ -21,6 +22,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
 rejected=0
+pinned=0
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     name="$(basename "${f}" .iron)"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -33,9 +35,15 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
-    [ "${rc}" -eq 77 ] || { cat "${work}/${name}.vg"; fail "no memory error at run time (exit ${rc}): ${f}"; }
-    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
-        { cat "${work}/${name}.vg"; fail "valgrind reports something other than an invalid access: ${f}"; }
+    if [ "${rc}" -eq 134 ] && grep -q 'list changed while a pointer to one of its elements is in use' "${work}/${name}.vg"; then
+        # The run-time pin of the list stops the program at the change
+        # (a list of interface values has one since #1562).
+        pinned=$((pinned + 1))
+    else
+        [ "${rc}" -eq 77 ] || { cat "${work}/${name}.vg"; fail "no memory error at run time (exit ${rc}): ${f}"; }
+        grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+            { cat "${work}/${name}.vg"; fail "valgrind reports something other than an invalid access: ${f}"; }
+    fi
     rejected=$((rejected + 1))
 done
 [ "${rejected}" -ge 30 ] || fail "only ${rejected} rejected fixtures found"
@@ -68,4 +76,4 @@ for f in "${TESTS}"/integration/borrow_operand_gaps/*.iron; do
         { cat "${work}/${name}.vg"; fail "a known gap no longer reads freed memory (exit ${rc}): ${f}"; }
     gaps=$((gaps + 1))
 done
-echo "borrow_operands_memcheck OK (${rejected} rejected read freed memory with the checker off, ${accepted} accepted ran clean, ${gaps} known gaps accepted and reading freed memory)"
+echo "borrow_operands_memcheck OK (${rejected} rejected read freed memory or were stopped by a list pin (${pinned}) with the checker off, ${accepted} accepted ran clean, ${gaps} known gaps accepted and reading freed memory)"

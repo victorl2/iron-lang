@@ -132,19 +132,23 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
 
 /* ── Arena-tracked allocation helpers ─────────────────────────────────────── */
 
+/* `slots` is the number of buffers a list of the interface can have: the
+ * registry is allocated for all of them at once and never moves after
+ * that, so it can stand for the list in the pin table (#1562). */
 void emit_split_arena_helpers(EmitCtx *ctx) {
     iron_strbuf_appendf(&ctx->struct_bodies,
         "/* Phase 50: Arena-tracked allocation helpers for split collections */\n"
-        "static inline void *_iron_sl_track(void ***tracked_arr, int *count, int *cap, void *ptr) {\n"
+        "static inline void *_iron_sl_track(void ***tracked_arr, int *count, int *cap, int slots, void *ptr) {\n"
         "    if (!ptr) return NULL;\n"
         "    if (*count >= *cap) {\n"
-        "        *cap = *cap ? *cap * 2 : 8;\n"
+        "        *cap = *cap ? *cap * 2 : slots > 8 ? slots : 8;\n"
         "        *tracked_arr = (void **)iron_mem_realloc(*tracked_arr, (size_t)*cap * sizeof(void *));\n"
         "    }\n"
         "    (*tracked_arr)[(*count)++] = ptr;\n"
         "    return ptr;\n"
         "}\n"
-        "static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, int *cap, size_t align, size_t old_bytes, void *old, size_t sz) {\n"
+        "static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, int *cap, int slots, size_t align, size_t old_bytes, void *old, size_t sz) {\n"
+        "    if (old) IRON_LIST_PIN_CHECK(*tracked_arr);\n"
         "    void *p = iron_list_grow_bytes(old, old_bytes, sz, align);\n"
         "    if (!p) return NULL;\n"
         "    if (old) {\n"
@@ -152,10 +156,10 @@ void emit_split_arena_helpers(EmitCtx *ctx) {
         "            if ((*tracked_arr)[i] == old) { (*tracked_arr)[i] = p; return p; }\n"
         "        }\n"
         "    }\n"
-        "    return _iron_sl_track(tracked_arr, count, cap, p);\n"
+        "    return _iron_sl_track(tracked_arr, count, cap, slots, p);\n"
         "}\n"
-        "#define _iron_sl_grow(sl, old_cap, p, bytes) "
-        "_iron_sl_realloc_tracked(&(sl)->_tracked, &(sl)->_tracked_count, &(sl)->_tracked_cap, "
+        "#define _iron_sl_grow(sl, slots, old_cap, p, bytes) "
+        "_iron_sl_realloc_tracked(&(sl)->_tracked, &(sl)->_tracked_count, &(sl)->_tracked_cap, (slots), "
         "(sl)->storage_align, (size_t)(old_cap) * sizeof(*(p)), (p), (bytes))\n"
         "static inline void _iron_sl_free_all(void **tracked, int count, size_t align) {\n"
         "    for (int i = 0; i < count; i++) iron_list_free_bytes(tracked[i], align);\n"
@@ -208,7 +212,24 @@ static IronLayoutKind split_layout_kind(EmitCtx *ctx, const char *iface_mangled,
     return iron_layout_get_kind(&ctx->layout, iface_mangled, impl->type_name);
 }
 
-/* The element-editing helpers of an interface list (#180):
+/* A pinned split list (#1562). The buffers of a split list are its
+ * per-implementor arrays (or per-field arrays), the shared field arrays and
+ * the order index; `_tracked` is the registry of them. A `for` loop
+ * over the list pins the registry (iron_list_iter_pin, emit_c.c) and reads
+ * the buffers through the list value it took. The registry is allocated
+ * once, for every buffer the list can have, so its address stands for the
+ * list as long as the list has a buffer. While the pin is held:
+ *   - no buffer it has is grown or freed (_iron_sl_realloc_tracked, free,
+ *     realign); a first buffer for an implementor the list did not hold
+ *     moves nothing and is allowed, like a push within the capacity;
+ *   - no element is dropped or moved out (clear, remove, pop, insert).
+ * Assigning an element (set) is allowed as for any list; one that changes
+ * the implementor appends to the new implementor's array and panics only
+ * if that array or the order index has to grow. reverse and take leave
+ * every buffer and element in place (the pin follows the buffers to the
+ * list that took them).
+ *
+ * The element-editing helpers of an interface list (#180):
  *   set(i, v)    `xs[i] = v`: drops the element it replaces; the same
  *                implementor overwrites its slot, another one moves it;
  *   insert(i, v) appends v to its implementor's array, then gives it
@@ -249,7 +270,8 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
     }
     /* clear() works on every layout: each count goes back to zero. */
     iron_strbuf_appendf(sb,
-        "static inline void Iron_SplitList_%s_clear(Iron_SplitList_%s *_sl) {\n",
+        "static inline void Iron_SplitList_%s_clear(Iron_SplitList_%s *_sl) {\n"
+        "    IRON_LIST_PIN_CHECK(_sl->_tracked);\n",
         iface_mangled, iface_mangled);
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
@@ -300,6 +322,7 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
     iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_insert(Iron_SplitList_%s *_sl, int64_t _i, %s _val) {\n"
         "    if ((uint64_t)_i > (uint64_t)_sl->_order_count) iron_panic_index_oob(%s, _i, _sl->_order_count);\n"
+        "    IRON_LIST_PIN_CHECK(_sl->_tracked);\n"
         "    if (!Iron_SplitList_%s__append(_sl, _val)) return;\n"
         "    int64_t _n = _sl->_order_count;\n"
         "    unsigned char _t[sizeof(*_sl->_order)];\n"
@@ -390,6 +413,7 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
     iron_strbuf_appendf(sb,
         "static inline %s Iron_SplitList_%s_remove(Iron_SplitList_%s *_sl, int64_t _i) {\n"
         "    if ((uint64_t)_i >= (uint64_t)_sl->_order_count) iron_panic_index_oob(%s, _i, _sl->_order_count);\n"
+        "    IRON_LIST_PIN_CHECK(_sl->_tracked);\n"
         "    uint8_t _ot = _sl->_order[_i].tag;\n"
         "    int64_t _oi = _sl->_order[_i].idx;\n"
         "    %s _out;\n"
@@ -707,6 +731,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         iron_strbuf_appendf(sb, "    int64_t _order_cap;\n");
     }
     iron_strbuf_appendf(sb, "    uint16_t storage_align;\n    int64_t _total_count;\n");
+    /* Every buffer the list can have, for the size of its registry. */
+    int sl_slots = (int)arrlen(sl_members);
     iron_strbuf_appendf(sb, "} Iron_SplitList_%s;\n\n", iface_mangled);
     iron_strbuf_free(&scratch);
     sb = &ctx->struct_bodies;
@@ -798,9 +824,9 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                 if (narrowed_r) c_type = narrowed_r;
                 iron_strbuf_appendf(sb,
                     "        _sl->%s_%s = (%s *)_iron_sl_grow("
-                    "_sl, _old_cap, "
+                    "_sl, %d, _old_cap, "
                     "_sl->%s_%s, (size_t)_sl->%s_cap * sizeof(%s));\n",
-                    lower_name, emit_c_user_identifier(f->name, ctx->arena), c_type,
+                    lower_name, emit_c_user_identifier(f->name, ctx->arena), c_type, sl_slots,
                     lower_name, emit_c_user_identifier(f->name, ctx->arena),
                     lower_name, c_type);
             }
@@ -865,11 +891,11 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                 for (int cfi = 0; cfi < (int)arrlen(common_fields); cfi++) {
                     iron_strbuf_appendf(sb,
                         "        _sl->%s_%s = (%s *)_iron_sl_grow("
-                        "_sl, _old_cap, "
+                        "_sl, %d, _old_cap, "
                         "_sl->%s_%s, (size_t)_sl->%s_common_cap * sizeof(%s));\n",
                         iface_lower,
                         emit_c_user_identifier(common_fields[cfi].name, ctx->arena),
-                        common_fields[cfi].c_type,
+                        common_fields[cfi].c_type, sl_slots,
                         iface_lower, emit_c_user_identifier(common_fields[cfi].name, ctx->arena),
                         iface_lower, common_fields[cfi].c_type);
                 }
@@ -899,12 +925,12 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                 "    if (_sl->%s_count >= _sl->%s_cap) {\n"
                 "        int64_t _old_cap = _sl->%s_cap; _sl->%s_cap = _old_cap ? (int64_t)(_sl->%s_cap * 1.5) : 8;\n"
                 "        _sl->%s_items = (%s *)_iron_sl_grow("
-                "_sl, _old_cap, "
+                "_sl, %d, _old_cap, "
                 "_sl->%s_items, (size_t)_sl->%s_cap * sizeof(%s));\n"
                 "    }\n",
                 lower_name, lower_name,
                 lower_name, lower_name, lower_name,
-                lower_name, stor_type,
+                lower_name, stor_type, sl_slots,
                 lower_name, lower_name, stor_type);
 
             /* Phase 48: For reduced storage, copy only used fields */
@@ -952,13 +978,13 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                 "    if (_sl->_order_count >= _sl->_order_cap) {\n"
                 "        int64_t _old_cap = _sl->_order_cap; _sl->_order_cap = _old_cap ? (int64_t)(_sl->_order_cap * 1.5) : 8;\n"
                 "        _sl->_order = _iron_sl_grow("
-                "_sl, _old_cap, "
+                "_sl, %d, _old_cap, "
                 "_sl->_order, (size_t)_sl->_order_cap * sizeof(*_sl->_order));\n"
                 "    }\n"
                 "    _sl->_order[_sl->_order_count].tag = %d;\n"
                 "    _sl->_order[_sl->_order_count].idx = _sl->%s_count;\n"
                 "    _sl->_order_count++;\n",
-                impl2->tag, lower_name);
+                sl_slots, impl2->tag, lower_name);
         }
         /* Increment counts */
         iron_strbuf_appendf(sb,
@@ -1025,17 +1051,18 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             "        size_t _cap = (size_t)_src->%s * sizeof(*_src->%s);\n"
             "        size_t _n = (size_t)_src->%s * sizeof(*_src->%s);\n"
             "        dst.%s = _iron_sl_realloc_tracked(&dst._tracked, &dst._tracked_count, "
-            "&dst._tracked_cap, dst.storage_align, 0, NULL, _cap ? _cap : 1);\n"
+            "&dst._tracked_cap, %d, dst.storage_align, 0, NULL, _cap ? _cap : 1);\n"
             "        if (!dst.%s) iron_oom_abort(\"split list copy\");\n"
             "        if (_n) iron_mem_copy(dst.%s, _src->%s, _n);\n"
             "    }\n",
             sl_members[mi].arr, sl_members[mi].cap, sl_members[mi].arr,
             cnt, sl_members[mi].arr,
-            sl_members[mi].arr, sl_members[mi].arr, sl_members[mi].arr, sl_members[mi].arr);
+            sl_members[mi].arr, sl_slots, sl_members[mi].arr, sl_members[mi].arr, sl_members[mi].arr);
     }
     iron_strbuf_appendf(sb, "    return dst;\n}\n"
         "static inline void Iron_SplitList_%s_realign(Iron_SplitList_%s *sl, uint16_t align) {\n"
         "    if (!align || sl->storage_align == align) return;\n"
+        "    IRON_LIST_PIN_CHECK(sl->_tracked);\n"
         "    Iron_SplitList_%s moved = Iron_SplitList_%s_copy_buffers(sl, align);\n"
         "    _iron_sl_free_all(sl->_tracked, sl->_tracked_count, sl->storage_align);\n"
         "    *sl = moved;\n}\n"
@@ -1068,7 +1095,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
     /* Free function -- Phase 50: single bulk free via tracked pointer registry */
     iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_free("
-        "Iron_SplitList_%s *_sl) {\n",
+        "Iron_SplitList_%s *_sl) {\n"
+        "    IRON_LIST_PIN_CHECK(_sl->_tracked);\n",
         iface_mangled, iface_mangled);
     /* Each element is dropped before the arrays go (#180). */
     for (int j = 0; j < entry->impl_count; j++) {

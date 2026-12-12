@@ -32,6 +32,17 @@ tests/integration/v4/regressions/cell_outer_holder_ends.iron | stale | E0376
 tests/integration/v4/regressions/closure_copy_ends_at_return.iron | dangling | E0376
 tests/integration/v4/regressions/closure_field_runs_reset.iron | stale | E0376
 tests/integration/v4/regressions/closure_list_element_runs_reset.iron | stale | E0376
+tests/integration/v4/regressions/for_iface_list_element_grows_array.iron | list-changed | missed: runtime-only
+tests/integration/v4/regressions/for_iface_list_field_cleared.iron | list-changed | E0377
+tests/integration/v4/regressions/for_iface_list_field_inserted.iron | list-changed | E0377
+tests/integration/v4/regressions/for_iface_list_field_popped.iron | list-changed | E0377
+tests/integration/v4/regressions/for_iface_list_field_removed.iron | list-changed | E0377
+tests/integration/v4/regressions/for_iface_list_field_replaced.iron | list-changed | E0377
+tests/integration/v4/regressions/for_iface_list_get_cleared.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_iface_list_grown_by_callee.iron | list-changed | E0377
+tests/integration/v4/regressions/for_iface_list_lambda_cleared.iron | list-changed | E0377
+tests/integration/v4/regressions/for_iface_list_nested_cleared.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_iface_list_unordered_grown.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_cleared_by_lambda.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_cleared_by_method.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_field_popped.iron | list-changed | E0377
@@ -48,6 +59,7 @@ tests/integration/v4/regressions/heap_pointer_in_closure_stale.iron | stale | E0
 tests/integration/v4/regressions/heap_pointer_in_field_stale.iron | stale | E0376
 tests/integration/v4/regressions/heap_pointer_to_heap_field_stale.iron | stale | E0376
 tests/integration/v4/regressions/heap_reuse_stale.iron | stale | E0376
+tests/integration/v4/regressions/iface_list_elem_var_param_list_freed.iron | list-changed | E0377
 tests/integration/v4/regressions/iface_list_value_lend_field_loop_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_list_value_lend_loop_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_through_pointer.iron | dangling | E0376
