@@ -23,4 +23,3 @@ fi
 refs=$(sed -n 's/.*I *refs: *\([0-9,]*\).*/\1/p' "$work/log" | tr -d ,)
 echo "512 diagnostics took $refs instructions (budget 150000000)"
 [ -n "$refs" ] && [ "$refs" -le 150000000 ]
-

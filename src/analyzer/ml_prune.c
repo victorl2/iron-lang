@@ -90,12 +90,6 @@ static const unsigned char k_ident[256] = {
 #define IDENT_START(c) (k_ident[(unsigned char)(c)] & 1)
 #define IDENT_CHAR(c)  (k_ident[(unsigned char)(c)] & 2)
 
-/* The bytes the brace scans stop at: a string, a line break, a comment's
- * first byte, a brace. Every other byte is skipped in a tight loop. */
-static const unsigned char k_stop[256] = {
-    ['"'] = 1, ['\n'] = 1, ['/'] = 1, ['-'] = 1, ['{'] = 1, ['}'] = 1,
-};
-
 typedef struct {
     const char *s;
     size_t      n;
@@ -103,6 +97,18 @@ typedef struct {
     uint32_t    line;
     bool        bad;     /* text the scan cannot follow */
 } Scan;
+
+/* The scan runs on the NUL-terminated copy. Skip ordinary text up to a
+ * string, line break, possible comment or brace. An embedded NUL stops
+ * strcspn too, and the caller consumes it as an ordinary byte. */
+static void skip_ordinary(Scan *c) {
+    c->i += strcspn(c->s + c->i, "\"\n/-{}");
+}
+
+static void skip_comment(Scan *c) {
+    const char *nl = memchr(c->s + c->i, '\n', c->n - c->i);
+    c->i = nl ? (size_t)(nl - c->s) : c->n;
+}
 
 #define IS_COMMENT(c) ((c)->i + 1 < (c)->n && ((c)->s[(c)->i] == '/' || (c)->s[(c)->i] == '-') && \
                         (c)->s[(c)->i + 1] == (c)->s[(c)->i])
@@ -143,7 +149,7 @@ static void skip_space(Scan *c) {
         char ch = c->s[c->i];
         if (ch == '\n') { c->line++; c->i++; }
         else if (ch == ' ' || ch == '\t' || ch == '\r') c->i++;
-        else if (IS_COMMENT(c)) { while (c->i < c->n && c->s[c->i] != '\n') c->i++; }
+        else if (IS_COMMENT(c)) skip_comment(c);
         else break;
     }
 }
@@ -167,7 +173,7 @@ static bool to_open_brace(Scan *c, const char **func_name, size_t *func_len) {
     bool after_func = false;
     while (c->i < c->n && !c->bad) {
         if (!func_name || *func_name) {   /* nothing left to find on the way */
-            while (c->i < c->n && !k_stop[(unsigned char)c->s[c->i]]) c->i++;
+            skip_ordinary(c);
             if (c->i >= c->n) break;
         }
         char ch = c->s[c->i];
@@ -175,7 +181,7 @@ static bool to_open_brace(Scan *c, const char **func_name, size_t *func_len) {
         if (ch == '}') return false;
         if (ch == '"') { skip_string(c); continue; }
         if (ch == '\n') { c->line++; c->i++; continue; }
-        if (IS_COMMENT(c)) { while (c->i < c->n && c->s[c->i] != '\n') c->i++; continue; }
+        if (IS_COMMENT(c)) { skip_comment(c); continue; }
         size_t len = ident_len(c);
         if (len) {
             if (after_func && func_name && !*func_name) {
@@ -202,12 +208,12 @@ static bool past_block(Scan *c) {
     int depth = 0;
     const char *s = c->s;
     while (c->i < c->n && !c->bad) {
-        while (c->i < c->n && !k_stop[(unsigned char)s[c->i]]) c->i++;
+        skip_ordinary(c);
         if (c->i >= c->n) break;
         char ch = s[c->i];
         if (ch == '"') { skip_string(c); continue; }
         if (ch == '\n') { c->line++; c->i++; continue; }
-        if (IS_COMMENT(c)) { while (c->i < c->n && c->s[c->i] != '\n') c->i++; continue; }
+        if (IS_COMMENT(c)) { skip_comment(c); continue; }
         c->i++;
         if (ch == '{') depth++;
         else if (ch == '}' && --depth == 0) return true;
@@ -391,7 +397,7 @@ bool iron_ml_prune_files(const char *const *texts, const size_t *lens,
         pf->text = texts[f];
         pf->len = lens[f];
         pf->path = paths[f];
-        if (!split_items(texts[f], lens[f], &pf->items, &arena)) {
+        if (!split_items(outs[f], lens[f], &pf->items, &arena)) {
             arrfree(pf->items);
             pf->items = NULL;
             pf->whole = true;
