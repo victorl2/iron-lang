@@ -5801,9 +5801,17 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
     case IRON_HIR_STMT_MATCH: {
         /* Evaluate scrutinee. An arm views the payload of a subject a map
-         * lends: the table stays pinned until the match is left. */
+         * lends: the table stays pinned until the match is left. A subject
+         * with no payload to view (a number, an enum of plain variants) is
+         * a copy once it is evaluated, `match m.get(k).kind`: the loan ends
+         * with the statement and an arm is free to change the table. */
         int match_loan_depth = 0;
-        if (scope_map_loans(stmt->match_stmt.scrutinee)) {
+        Iron_Type *loan_t = stmt->match_stmt.scrutinee ? stmt->match_stmt.scrutinee->type : NULL;
+        bool subject_is_copy = loan_t &&
+            (loan_t->kind == IRON_TYPE_BOOL || iron_type_is_numeric(loan_t) ||
+             (loan_t->kind == IRON_TYPE_ENUM && loan_t->enu.decl &&
+              !loan_t->enu.decl->has_payloads));
+        if (!subject_is_copy && scope_map_loans(stmt->match_stmt.scrutinee)) {
             push_defer_scope(ctx);
             match_loan_depth = ctx->defer_depth;
         }

@@ -1,0 +1,33 @@
+-- A plain enum read from a value a map lends is a copy: the arms of a match
+-- on it are free to change the map (#1579). The pin of the lending get was
+-- kept until the match ended and the removal panicked.
+interface Show {
+    readonly func show() -> Int
+}
+
+object Loud impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+enum Kind {
+    A,
+    B
+}
+
+object Wrap {
+    val s: Show
+    val kind: Kind
+}
+
+func main() {
+    var m = Map[String, Wrap]()
+    m.put("a", Wrap(Loud(1), Kind.A))
+    match m.get("a").kind {
+        Kind.A -> {
+            m.remove("a")
+            println("removed {m.len()}")
+        }
+        Kind.B -> println("b")
+    }
+}

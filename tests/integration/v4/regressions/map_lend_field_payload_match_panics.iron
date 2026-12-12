@@ -1,0 +1,26 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- The subject is a field of the value a map lends and its payload owns a
+-- list the arm views: the map stays pinned until the match ends (#1561).
+enum Bag {
+    Items([Int]),
+    None
+}
+
+nocopy object Wrap {
+    val n: Int
+    val bag: Bag
+}
+
+func main() {
+    var m = Map[String, Wrap]()
+    m.put("a", Wrap(1, Bag.Items([1, 2, 3])))
+    match m.get("a").bag {
+        Bag.Items(xs) -> {
+            m.clear()
+            m.put("b", Wrap(2, Bag.None))
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+    println("end")
+}
