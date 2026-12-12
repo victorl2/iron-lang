@@ -95,6 +95,21 @@ Iron_String           Iron_mlnative_backend_kind(void);
 Iron_String           Iron_mlnative_backend_version(void);
 int64_t               Iron_mlnative_abi_version(void);
 int64_t               Iron_mlnative_live_tensors(void);
+bool                  Iron_mlnative_cuda_work_started(void);
+bool                  Iron_mlnative_cudnn_is_available(void);
+Iron_MlStatusResult   Iron_mlnative_set_deterministic_algorithms(bool on, bool warn_only);
+bool                  Iron_mlnative_deterministic_algorithms(void);
+bool                  Iron_mlnative_deterministic_algorithms_warn_only(void);
+Iron_MlStatusResult   Iron_mlnative_flag_set(int64_t flag, bool on);
+int64_t               Iron_mlnative_flag(int64_t flag);
+Iron_MlStatusResult   Iron_mlnative_set_float32_matmul_precision(int64_t precision);
+int64_t               Iron_mlnative_float32_matmul_precision(void);
+Iron_MlStatusResult   Iron_mlnative_set_num_threads(int64_t n);
+int64_t               Iron_mlnative_num_threads(void);
+Iron_MlStatusResult   Iron_mlnative_set_num_interop_threads(int64_t n);
+int64_t               Iron_mlnative_num_interop_threads(void);
+Iron_MlStatusResult   Iron_mlnative_set_cublas_workspace_config(Iron_String config);
+Iron_String           Iron_mlnative_cublas_workspace_config(void);
 
 /* ml_autograd.iron */
 Iron_MlStatusResult   Iron_mlnative_backward_with(int64_t h, int64_t gradient, int64_t retain_graph,
@@ -111,6 +126,8 @@ bool                  Iron_mlnative_anomaly_mode_enabled(void);
 void                  Iron_mlnative_anomaly_mode_set(bool on, bool check_nan);
 int64_t               Iron_mlnative_guard_new(int64_t kind, bool on);
 void                  Iron_mlnative_guard_release(int64_t g);
+Iron_MlHandleResult   Iron_mlnative_autocast_guard_new(int64_t device_type, int64_t dtype);
+bool                  Iron_mlnative_autocast_enabled(int64_t device_type);
 void Iron_mlnative_callback_fail(int64_t code, Iron_String message);
 Iron_MlHandleResult Iron_mlnative_register_hook(int64_t t, Iron_Closure hook);
 Iron_MlStatusResult Iron_mlnative_remove_hook(int64_t t, int64_t id);

@@ -145,11 +145,16 @@ patch object Ml {
     // apply keeps its own copy of f; the caller's value stays usable. A
     // threadsafe object holds only vals and shared handles, so the copy
     // shares every shared field with the caller's: state backward should
-    // share with the caller belongs in a shared field.
+    // share with the caller belongs in a shared field. Each forward and
+    // backward call runs on a copy of its own, so a large value the
+    // function reads belongs in a Tensor or a shared field (copied as a
+    // handle), not in a val list (copied element by element per call).
     static func apply(f: MlFunction, inputs: [Tensor]) -> MlResult[[Tensor]] {
         // The two closures outlive this call and run on other threads:
         // they share the copy behind a lock, and each call takes its own
-        // from it.
+        // from it. The lock is held only for that copy, never during
+        // forward or backward: backward can run on several threads at
+        // once, and user code must not run under a lock it cannot see.
         val kept: shared Mutex[MlFunction] = shared Mutex(f.copy())
         val (hs, code, message) = MlNative.function_apply(func(c: Int) -> Int {
             val (ins, icode, imessage) = MlNative.call_inputs(c)
@@ -331,6 +336,10 @@ nocopy object MlAutogradContext {
 // restores nothing).
 
 // Gradients off (upstream NoGradGuard).
+// Belongs to the thread that made it. Dropped on another thread (sent on a
+// channel, kept in a shared value, returned from a task; the compiler does
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
 nocopy object MlNoGradGuard {
     val raw: Int
 
@@ -344,6 +353,10 @@ nocopy object MlNoGradGuard {
 }
 
 // Gradients on or off (upstream AutoGradMode).
+// Belongs to the thread that made it. Dropped on another thread (sent on a
+// channel, kept in a shared value, returned from a task; the compiler does
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
 nocopy object MlGradModeGuard {
     val raw: Int
 
@@ -358,6 +371,10 @@ nocopy object MlGradModeGuard {
 
 // Inference mode (upstream c10::InferenceMode): no graph and no version
 // counting; tensors made inside cannot take part in autograd later.
+// Belongs to the thread that made it. Dropped on another thread (sent on a
+// channel, kept in a shared value, returned from a task; the compiler does
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
 nocopy object MlInferenceModeGuard {
     val raw: Int
 
@@ -371,11 +388,44 @@ nocopy object MlInferenceModeGuard {
 }
 
 // Anomaly detection on (upstream DetectAnomalyGuard).
+// Belongs to the thread that made it. Dropped on another thread (sent on a
+// channel, kept in a shared value, returned from a task; the compiler does
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
 nocopy object MlAnomalyGuard {
     val raw: Int
 
     static func new(check_nan: Bool) -> MlAnomalyGuard {
         return MlAnomalyGuard(MlNative.guard_new(2, check_nan))
+    }
+
+    drop {
+        MlNative.guard_release(self.raw)
+    }
+}
+
+// Automatic mixed precision (upstream torch.autocast(device_type, dtype)):
+// while the guard lives, operations on devices of this type that autocast
+// lists run in dtype (Float16 or BFloat16) and the precision-sensitive
+// ones in Float32. The state is per thread: the guard affects only the
+// thread that made it, and backward of what it recorded. There is no
+// gradient scaler: Float16 training needs its own loss scaling; BFloat16
+// needs none.
+// Belongs to the thread that made it. Dropped on another thread (sent on a
+// channel, kept in a shared value, returned from a task; the compiler does
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
+nocopy object MlAutocastGuard {
+    val raw: Int
+
+    static func new(device: MlDevice, dtype: MlDtype) -> MlResult[MlAutocastGuard] {
+        val (h, code, message) = MlNative.autocast_guard_new(MlSupport.device_type(device), MlSupport.dtype_code(dtype))
+        if code != 0 {
+            val err: MlResult[MlAutocastGuard] = MlResult.Err(MlSupport.error(code, "MlAutocastGuard.new", message))
+            return err
+        }
+        val ok: MlResult[MlAutocastGuard] = MlResult.Ok(MlAutocastGuard(h))
+        return ok
     }
 
     drop {

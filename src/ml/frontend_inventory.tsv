@@ -232,24 +232,27 @@ optim	torch::optim::StepLR	MlScheduler.step_lr	verified	test_ml_frontend fronten
 optim	torch::optim::ReduceLROnPlateauScheduler	MlScheduler.reduce_on_plateau, MlPlateauOptions	verified	test_ml_frontend frontend/optim		
 runtime	torch::manual_seed	Ml.manual_seed	verified	test_ml_frontend frontend/optim frontend/data	repro	seeds the CPU and every CUDA device; the frontend programs give the bits native C++ gives from the same seed
 runtime	at::Generator (CPU)	MlGenerator	verified	test_ml_backend element_types	repro	same seed, same numbers
-runtime	at::Generator (CUDA)	MlGenerator	implemented		repro	MlGenerator.new(MlDevice.cuda(i), seed) builds; no test draws from it
-runtime	at::globalContext().setDeterministicAlgorithms		missing		repro	#1449: without it CUDA kernels that use atomics (index_add, scatter_add, some backward passes) can differ run to run
-runtime	at::globalContext().setDeterministicCuDNN / setBenchmarkCuDNN		missing		repro	#1449: cuDNN picks its algorithm per run while benchmark mode is on (LibTorch default: off)
-runtime	at::globalContext().setAllowTF32CuBLAS / setAllowTF32CuDNN		missing		repro	#1449: LibTorch defaults: cuBLAS TF32 off, cuDNN TF32 on, so GPU convolutions round to TF32 on Ampere and later
-runtime	at::set_num_threads / at::get_num_threads		missing		repro	#1449: CPU reductions can split differently with another intra-op thread count
-runtime	at::autocast (mixed precision)		missing		repro	#1449: Float16 and BFloat16 tensors are available; automatic casting is not
+runtime	at::Generator (CUDA)	MlGenerator	verified	test_ml_gpu gpu/switches_gpu	repro	same seed, same numbers on cuda:0; Ml.manual_seed seeds the default CUDA generator
+runtime	at::globalContext().setDeterministicAlgorithms	Ml.use_deterministic_algorithms, Ml.are_deterministic_algorithms_enabled, Ml.is_deterministic_algorithms_warn_only_enabled, Ml.enable_full_determinism	verified	test_ml_backend switches repro	repro	test_ml_gpu: gpu/determinism.out lists the CUDA operations that raise under it and those it makes repeatable; enable_full_determinism also sets CUBLAS_WORKSPACE_CONFIG and the cuDNN and TF32 switches
+runtime	at::globalContext().setDeterministicCuDNN / setBenchmarkCuDNN	Ml.set_cudnn_deterministic, Ml.cudnn_deterministic, Ml.set_cudnn_benchmark, Ml.cudnn_benchmark	verified	test_ml_backend switches	repro	round-trip only with the published packages: they ship without the cuDNN engines, so cuDNN never runs
+runtime	at::globalContext().setAllowTF32CuBLAS / setAllowTF32CuDNN / setFloat32MatmulPrecision	Ml.set_cuda_matmul_allow_tf32, Ml.cuda_matmul_allow_tf32, Ml.set_cudnn_allow_tf32, Ml.cudnn_allow_tf32, Ml.set_float32_matmul_precision, Ml.float32_matmul_precision, MlMatmulPrecision	verified	test_ml_backend switches	repro	LibTorch defaults: cuBLAS TF32 off, cuDNN TF32 on, precision highest
+runtime	at::set_num_threads / get_num_threads / set_num_interop_threads / get_num_interop_threads	Ml.set_num_threads, Ml.num_threads, Ml.set_num_interop_threads, Ml.num_interop_threads	verified	test_ml_backend switches repro	repro	training bits depend on the intra-op thread count, inference of the repro model does not; the inter-op count is an error after inter-op work or a second call
+runtime	at::autocast (mixed precision)	MlAutocastGuard, Ml.is_autocast_enabled	verified	test_ml_backend switches	repro	per thread (on cuda:0 in gpu/switches_gpu); Float16 or BFloat16; nested regions restore the outer one
 runtime	numerics: CPU and CUDA agree	Tensor.to	verified	test_ml_gpu gpu/gpu gpu/gpu_train	repro	within tolerance, not bit for bit: a 2048 matmul and backward, and Adam training losses (rtol 1e-4, atol 1e-5); the operator parity cases on CUDA in test_ml_parity_gpu
 runtime	checkpoint: save and resume on the same device	MlModule.save_to	verified	test_ml_frontend frontend/optim	repro	model and Adam state saved, loaded by Iron and by C++, and the next step is the same bits
 runtime	checkpoint: across devices	MlInputArchive.load_from_to	verified	test_ml_gpu gpu/gpu_train	repro	saved on the GPU, loaded on the CPU, and the other way
-runtime	checkpoint: across bridge ABI versions and LibTorch builds	MlInputArchive.load_from	implemented		repro	the archive is LibTorch's own format and the bridge ABI does not change it, but no test loads an archive written by another package
+runtime	checkpoint: across bridge ABI versions and LibTorch builds	MlInputArchive.load_from	verified	test_ml_backend archive_fixture	repro	fixtures/archive_2_15.pt, written by native C++ with the bridge ABI 4 package, loads with every value checked
 runtime	data: sampler state resume	MlSampler.save_to	verified	test_ml_frontend frontend/data	repro	a saved random sampler continues the same order in Iron and in C++
 runtime	data: ordered batches with workers	MlDataLoaderOptions	verified	test_ml_frontend frontend/data	repro	enforce_ordering with 2 workers gives the order of the sampler
+runtime	CUBLAS_WORKSPACE_CONFIG	Ml.set_cublas_workspace_config, Ml.cublas_workspace_config, Ml.cuda_work_started	verified	test_ml_backend switches	repro	checked and set before the first CUDA work; after it a different value is an error (cuBLAS has already read it)
+runtime	training: two runs, a restart, inference	Ml.enable_full_determinism	verified	test_ml_backend repro	repro	the same bits run to run and from the step-10 checkpoint on the CPU and cuda:0; repro_cpu.out holds the CPU bits (1 thread, AVX2)
+runtime	torch::cuda::amp GradScaler		missing		repro	no gradient scaler: Float16 autocast training scales the loss by hand
 device	torch::Device	MlDevice	verified	test_ml_gpu gpu/gpu		
 device	torch::cuda::is_available	Ml.cuda_is_available	verified	test_ml_gpu gpu/gpu		
 device	torch::cuda::device_count	Ml.cuda_device_count	verified	test_ml_gpu gpu/gpu		
 device	torch::cuda::synchronize	Ml.synchronize	verified	test_ml_gpu gpu/gpu		
 device	torch::cuda::manual_seed / manual_seed_all	Ml.manual_seed	verified	test_ml_gpu gpu/gpu		torch::manual_seed seeds every CUDA device; no per-device seed
-device	torch::cuda::cudnn_is_available		missing			
+device	torch::cuda::cudnn_is_available	Ml.cudnn_is_available	verified	test_ml_backend switches		false with the published packages, which ship without the cuDNN engines (cuDNN is off and LibTorch uses its own CUDA kernels); also false on cuda:0 in gpu/switches_gpu
 device	c10::cuda::CUDAStream, CUDAGuard, events		missing			every operation runs on the current device's default stream
 device	torch::mps::*		unavailable			no MPS backend package (macOS packages are CPU only)
 device	torch::xpu::*		unavailable			no XPU backend package

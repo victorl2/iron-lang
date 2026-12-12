@@ -1,0 +1,85 @@
+// archive_fixture.iron -- reads fixtures/archive_2_15.pt, an archive native
+// LibTorch C++ wrote against an older backend package
+// (fixtures/write_archive.cpp), and checks every value (#1449). Run by
+// run_ml_tests.sh with the fixture's path; compared with
+// archive_fixture.out.
+//
+// The archive format is LibTorch's, so a new bridge ABI must still read
+// it; it can change only with LibTorch, and then the fixture is written
+// again and the change goes in the release notes.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("FAIL {e.to_string()}")
+            OS.exit(1)
+        }
+    }
+    return must(r)
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var values: [String] = []
+    match t.to_dtype(MlDtype.Float64) {
+        MlResult.Ok(d) -> {
+            match d.contiguous() {
+                MlResult.Ok(c) -> {
+                    match c.to_floats() {
+                        MlResult.Ok(vs) -> {
+                            for v in vs {
+                                values.push("{v}")
+                            }
+                        }
+                        MlResult.Err(e) -> values.push("error {e.to_string()}")
+                    }
+                }
+                MlResult.Err(e) -> values.push("error {e.to_string()}")
+            }
+        }
+        MlResult.Err(e) -> values.push("error {e.to_string()}")
+    }
+    println("{label}: {t.dtype_name()} [{",".join(sizes)}] {" ".join(values)}")
+}
+
+func forward(linear: MlLinear) {
+    val x = must(Ml.from_floats([1.0, 2.0, 3.0], [1, 3], MlDevice.cpu()))
+    show("forward", must(linear.forward(must(x.to_dtype(MlDtype.Float32)))))
+}
+
+func main(args: [String]) {
+    if args.len() != 1 {
+        println("usage: archive_fixture FILE")
+        OS.exit(2)
+    }
+    val a = must(MlInputArchive.load_from(args[0]))
+    for key in ["f32", "f64", "i64", "bool", "bf16", "transposed"] {
+        show(key, must(a.read_tensor(key)))
+    }
+    println("step {must(a.read_int("step"))} lr {must(a.read_float("lr"))} nesterov {must(a.read_bool("nesterov"))} name {must(a.read_string("name"))}")
+
+    // The Linear(3, 2) loads into an Iron MlLinear and computes with the
+    // saved parameters.
+    val linear = must(MlLinear.new(3, 2))
+    val e = linear.module().load(must(a.read_archive("model")))
+    if e != null {
+        println("FAIL {e.to_string()}")
+        OS.exit(1)
+    }
+    for p in linear.module().named_parameters() {
+        show(p.name, p.tensor)
+    }
+    forward(linear)
+
+    match a.read_tensor("missing") {
+        MlResult.Ok(t) -> println("FAIL a missing key read")
+        MlResult.Err(err) -> println("missing key: {err.kind}")
+    }
+    println("live tensors: {Ml.live_tensors()}")
+}

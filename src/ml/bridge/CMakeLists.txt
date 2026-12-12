@@ -67,6 +67,9 @@ endif()
 target_compile_definitions(iron_ml_bridge PRIVATE
   IRON_ML_BACKEND_VERSION="${IRON_ML_LIBTORCH_VERSION}"
   IRON_ML_BACKEND_KIND="${IRON_ML_KIND}")
+if(IRON_ML_KIND STREQUAL "cuda")
+  target_compile_definitions(iron_ml_bridge PRIVATE IRON_ML_CUDA_BUILD=1)
+endif()
 if(NOT WIN32 AND NOT APPLE)
   target_link_libraries(iron_ml_bridge PRIVATE ${CMAKE_DL_LIBS})
 endif()
