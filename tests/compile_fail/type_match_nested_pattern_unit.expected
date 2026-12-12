@@ -1,0 +1,1 @@
+error[E0202]: nested pattern is a variant of 'Two' but a type match arm binds the whole 'Sq' value

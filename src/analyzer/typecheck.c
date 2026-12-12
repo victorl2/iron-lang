@@ -14386,6 +14386,27 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                         emit_error(ctx, IRON_ERR_PATTERN_ARITY, p->span,
                                    "a type match arm binds the whole value: use one name, e.g. `Circle(c)`",
                                    NULL);
+                    } else if (p->binding_count == 1 && p->nested_patterns &&
+                               p->nested_patterns[0]) {
+                        /* The slot holds the whole object, not an enum
+                         * payload, so a nested pattern there has nothing to
+                         * take apart (#1549). Rejected on the slot itself, so
+                         * `In.X(_)` and a unit variant are caught too. Its
+                         * names get the error type to keep the body quiet. */
+                        Iron_Node *nested = p->nested_patterns[0];
+                        const char *en = nested->kind == IRON_NODE_PATTERN &&
+                            ((Iron_Pattern *)nested)->enum_name
+                            ? ((Iron_Pattern *)nested)->enum_name : "?";
+                        char msg[512];
+                        snprintf(msg, sizeof(msg),
+                                 "nested pattern is a variant of '%s' but a type match"
+                                 " arm binds the whole '%s' value",
+                                 en, tn ? tn : "?");
+                        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, nested->span, msg,
+                                   "bind the value to one name, e.g. `Circle(c)`, and use"
+                                   " its fields inside the arm");
+                        tc_define_pattern_bindings(
+                            ctx, iron_type_make_primitive(IRON_TYPE_ERROR), nested);
                     } else if (p->binding_count == 1 && p->binding_names &&
                                p->binding_names[0]) {
                         tc_define(ctx, p->binding_names[0], IRON_SYM_VARIABLE,

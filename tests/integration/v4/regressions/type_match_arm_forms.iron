@@ -1,0 +1,35 @@
+-- A type match arm that binds nothing (#1549): `Type(_)` selects an
+-- implementor like a bare `Type`, on a plain and on a nullable subject. A
+-- nested pattern in that slot is rejected (see
+-- tests/compile_fail/type_match_nested_pattern*.iron).
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r * 3 }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s * self.s }
+}
+func plain(sh: Shape) -> String {
+    match sh {
+        Circle(_) -> { return "circle" }
+        Square -> { return "square" }
+    }
+}
+func nullable(sh: Shape?) -> String {
+    match sh {
+        Circle(_) -> { return "circle" }
+        Square(_) -> { return "square" }
+        else -> { return "none" }
+    }
+}
+func main() {
+    println(plain(Circle(1)))
+    println(plain(Square(2)))
+    println(nullable(Circle(1)))
+    println(nullable(Square(2)))
+    println(nullable(null))
+}

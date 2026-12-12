@@ -1620,7 +1620,8 @@ Patterns:
 - An integer literal (or constant expression) matches that value of an
   integer subject; an `else` arm is then required (`E0224`).
 - For an interface subject, `Type(name)` matches when the value holds a
-  `Type` and binds it as `name`, giving access to the object's fields.
+  `Type` and binds it as `name`, giving access to the object's fields. The
+  arm takes a single name; a nested pattern in its place is an error (`E0202`).
 
 A match on an enum or interface must cover every variant or implementor,
 or have an `else` arm (`E0224`); an arm that can never match is an error
