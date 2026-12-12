@@ -1660,6 +1660,49 @@ Decisions taken in the rule, each with a fixture:
   the whole program: see the decision recorded on #1522.
 - A site that already has an E0377, E0328 or E0330 gets no second report.
 
+Found by probing the rule with programs written against it (30 accepted
+programs that read freed memory, each now a fixture or a generated shape):
+
+- No bound on the number of operands (`operand_many_arguments`,
+  `operand_many_parts`): the arrays of a call are allocated past 8.
+- `drop` and `copy` blocks (`operand_drop_block`, `operand_copy_block`,
+  `operand_drop_in_callee`): an expression whose type holds an object with
+  such a block runs it, so the block's changes of globals and of what
+  handles refer to are changes of the expression, and of the function it
+  is in (`blocks_of`, an edge and a write for each).
+- A reference to a part (`operand_part_of_var_parameter`,
+  `operand_part_behind_pointer`, `operand_part_of_global`,
+  `operand_part_behind_handle`, `operand_part_of_fixed_array`): under
+  different roots, a held place reached through a reference conflicts with
+  a replaced value whose type may hold what the reference refers to
+  (`type_holds`, through fields, elements, payloads and handles), and a
+  value held as it was read conflicts with a change through a reference to
+  something its type holds by value. A number written frees nothing. An
+  object behind a handle that is a local or a value parameter is exempt
+  (`kept_by_handle`): the local retains it, and for a parameter the caller
+  is held to the rule for the place it read the handle from. Without that
+  exemption `obj.values.push(self.value(..))` in the JSON reader is
+  rejected, since a list of JSON values may hold a handle to an object.
+- The runtime's list methods (`operand_runtime_for_each`,
+  `operand_runtime_map_named`, `operand_runtime_map_later`,
+  `operand_for_each_element`): a bodiless method of the runtime reads its
+  receiver by value and runs every function it is given.
+- A callee that runs its function parameter between reading what it was
+  lent and using it (`operand_callee_runs_parameter`): the summary's
+  `then_uses` says the parameter is used after the function returned, not
+  that it was read before, so the callee check no longer asks for it. A
+  callee that is done with the parameter before it runs the function is
+  rejected too (`lent_during` in the generated test).
+- During the call an element replaced where it is counts when its type
+  owns memory (`operand_callee_iterates_element`,
+  `operand_callee_holds_element`), and a map lent by value is stale once
+  the function adds an entry (`operand_map_by_value_grows`).
+- A receiver given by address that is an element or lies behind a handle
+  (`operand_receiver_behind_handle`). A `var` argument behind a handle
+  keeps the object alive in generated code and is not held; an interface
+  value replaced while its method runs stops at a run-time check and is
+  not held either.
+
 Two rejections are of programs that do not read freed memory but read a
 list that is no longer the list: `total(xs, clear_it(xs))` (clear() empties
 the slots and keeps the buffer, so the callee reads empty elements of a

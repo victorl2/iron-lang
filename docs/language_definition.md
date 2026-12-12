@@ -4635,30 +4635,38 @@ The rule in full:
 - *A later operand changes a place* when evaluating it assigns the place or
   a place it is part of, adds to, removes from or replaces a list, a map or
   a set that holds it, or calls a function that does, directly or through
-  what it calls. A closure held by a `val` of the same function counts as
-  what its body does; a call of any other function value counts as
-  changing every place that is not a local of the function free of
-  captures and pointers.
+  what it calls. A value that is copied, replaced or dropped runs the
+  `copy` and `drop` blocks of its type: what they change counts. A closure
+  held by a `val` of the same function counts as what its body does; a
+  call of any other function value counts as changing every place that is
+  not a local of the function free of captures and pointers.
 - Two places are the same when they are the same path from the same
-  variable, or when one of them is reached through `self`, a `var`
-  parameter, a pointer or a handle and the other may be the same storage by
-  its type.
+  variable. When one of them is reached through `self`, a `var` parameter,
+  a pointer or a handle, they are also the same when the other may be the
+  same storage by its type, or may hold it: a `var s: String` may be a
+  field of the object another `var` parameter refers to, and `self` may be
+  a part of a global. An object reached through a handle that is a local
+  or a value parameter is not inside a value that is replaced elsewhere:
+  the handle keeps it.
 - A value stored by the operation is not in use: an argument of a
   positional construction, an element of a list, tuple or enum literal, a
   value given to `push`, `insert` or `put`. The store keeps its own copy
   or handle, taken when the operand is read.
 - Replacing one element where it is does not change a list that is in use
-  whole, and a change made through a handle is not a change of a place
-  that holds the handle.
+  whole by an operation that has not started, and a change made through a
+  handle is not a change of a place that holds the handle.
 - The function called is held to the same rule for what it was lent: a
-  call may not lend by value a place the callee itself changes while its
-  parameter still refers to it. This covers a global the callee assigns
-  (`f(g)` where `f` assigns `g`), a closure or a named function given as
-  an argument that the callee runs before it uses the lent place again,
-  and any other function value the callee runs, which counts as changing
-  every global and every local that a closure or a pointer shares. An object
-  behind a `shared` handle is exempt as a receiver: the method keeps it
-  alive while it runs.
+  call may not lend by value a place the callee itself changes during the
+  call. This covers a global the callee assigns (`f(g)` where `f` assigns
+  `g`), a closure or a named function given as an argument that the callee
+  runs (`xs.forEach(f)` and `xs.map(f)` included), and any other function
+  value the callee runs, which counts as changing every global and every
+  local that a closure or a pointer shares. During the call, replacing an
+  element whose type owns memory is a change of the list too: the callee
+  may have read the element before. A method that changes its receiver is
+  held to it for a receiver that is an element or lies behind a handle,
+  whose address the change ends. An object behind a `shared` handle is
+  exempt as a receiver: the method keeps it alive while it runs.
 - A call through an interface does what the methods that implement it in
   the program do.
 
