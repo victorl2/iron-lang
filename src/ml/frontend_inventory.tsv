@@ -31,21 +31,21 @@ nn.module	torch::nn::AdaptiveMaxPool2d		missing			its functional form is an oper
 nn.module	torch::nn::AdaptiveMaxPool3d		missing			its functional form is an operator
 nn.module	torch::nn::AlphaDropout		missing			its functional form is an operator
 nn.module	torch::nn::AvgPool1d		missing			its functional form is an operator
-nn.module	torch::nn::AvgPool2d	MlAvgPool2d	implemented			
+nn.module	torch::nn::AvgPool2d	MlAvgPool2d	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::AvgPool3d		missing			its functional form is an operator
-nn.module	torch::nn::BatchNorm1d	MlBatchNorm1d	implemented			
+nn.module	torch::nn::BatchNorm1d	MlBatchNorm1d	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::BatchNorm2d	MlBatchNorm2d	verified	test_ml_frontend frontend/layers		
-nn.module	torch::nn::BatchNorm3d	MlBatchNorm3d	implemented			
+nn.module	torch::nn::BatchNorm3d	MlBatchNorm3d	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::BCELoss		missing			its functional form is an operator
-nn.module	torch::nn::BCEWithLogitsLoss	MlBCEWithLogitsLoss	implemented			
+nn.module	torch::nn::BCEWithLogitsLoss	MlBCEWithLogitsLoss	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module (mean and sum); the weight and pos_weight options are not bound
 nn.module	torch::nn::Bilinear		missing			its functional form is an operator
 nn.module	torch::nn::CELU		missing			its functional form is an operator
 nn.module	torch::nn::ConstantPad1d		missing			its functional form is an operator
 nn.module	torch::nn::ConstantPad2d		missing			its functional form is an operator
 nn.module	torch::nn::ConstantPad3d		missing			its functional form is an operator
-nn.module	torch::nn::Conv1d	MlConv1d	implemented			
+nn.module	torch::nn::Conv1d	MlConv1d	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::Conv2d	MlConv2d	verified	test_ml_frontend frontend/layers		
-nn.module	torch::nn::Conv3d	MlConv3d	implemented			
+nn.module	torch::nn::Conv3d	MlConv3d	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::ConvTranspose1d		missing			its functional form is an operator
 nn.module	torch::nn::ConvTranspose2d		missing			its functional form is an operator
 nn.module	torch::nn::ConvTranspose3d		missing			its functional form is an operator
@@ -55,7 +55,7 @@ nn.module	torch::nn::CrossEntropyLoss	MlCrossEntropyLoss	verified	test_ml_fronte
 nn.module	torch::nn::CrossMapLRN2d		missing			composite: no single operator
 nn.module	torch::nn::CTCLoss		missing			its functional form is an operator
 nn.module	torch::nn::Dropout	MlDropout	verified	test_ml_frontend frontend/nn		
-nn.module	torch::nn::Dropout2d	MlDropout2d	implemented			
+nn.module	torch::nn::Dropout2d	MlDropout2d	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::Dropout3d		missing			its functional form is an operator
 nn.module	torch::nn::ELU		missing			its functional form is an operator
 nn.module	torch::nn::Embedding	MlEmbedding	verified	test_ml_frontend frontend/layers		
@@ -68,21 +68,21 @@ nn.module	torch::nn::FractionalMaxPool3d		missing			its functional form is an op
 nn.module	torch::nn::Functional		missing			an MlLayer object whose forward calls an operator covers it
 nn.module	torch::nn::GELU	MlGELU	verified	test_ml_frontend frontend/layers		
 nn.module	torch::nn::GLU		missing			its functional form is an operator
-nn.module	torch::nn::GroupNorm	MlGroupNorm	implemented			
+nn.module	torch::nn::GroupNorm	MlGroupNorm	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::GRU	MlGRU	verified	test_ml_frontend frontend/layers		
 nn.module	torch::nn::GRUCell		missing			its functional form is an operator
 nn.module	torch::nn::Hardshrink		missing			its functional form is an operator
 nn.module	torch::nn::Hardtanh		missing			its functional form is an operator
 nn.module	torch::nn::HingeEmbeddingLoss		missing			its functional form is an operator
 nn.module	torch::nn::HuberLoss		missing			its functional form is an operator
-nn.module	torch::nn::Identity	MlIdentity	implemented			
+nn.module	torch::nn::Identity	MlIdentity	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::InstanceNorm1d		missing			its functional form is an operator
 nn.module	torch::nn::InstanceNorm2d		missing			its functional form is an operator
 nn.module	torch::nn::InstanceNorm3d		missing			its functional form is an operator
 nn.module	torch::nn::KLDivLoss		missing			its functional form is an operator
-nn.module	torch::nn::L1Loss	MlL1Loss	implemented			
+nn.module	torch::nn::L1Loss	MlL1Loss	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::LayerNorm	MlLayerNorm	verified	test_ml_frontend frontend/layers		
-nn.module	torch::nn::LeakyReLU	MlLeakyReLU	implemented			
+nn.module	torch::nn::LeakyReLU	MlLeakyReLU	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::Linear	MlLinear	verified	test_ml_frontend frontend/nn		
 nn.module	torch::nn::LocalResponseNorm		missing			composite: no single operator; built from pow, avg_pool and div
 nn.module	torch::nn::LogSigmoid		missing			its functional form is an operator
@@ -107,7 +107,7 @@ nn.module	torch::nn::MultiheadAttention		missing			composite: no single operator
 nn.module	torch::nn::MultiLabelMarginLoss		missing			its functional form is an operator
 nn.module	torch::nn::MultiLabelSoftMarginLoss		missing			its functional form is an operator
 nn.module	torch::nn::MultiMarginLoss		missing			its functional form is an operator
-nn.module	torch::nn::NLLLoss	MlNLLLoss	implemented			
+nn.module	torch::nn::NLLLoss	MlNLLLoss	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module, with ignore_index; the weight option is not bound
 nn.module	torch::nn::PairwiseDistance		missing			its functional form is an operator
 nn.module	torch::nn::ParameterDict		missing			MlModule.register_parameter covers the registration
 nn.module	torch::nn::ParameterList		missing			MlModule.register_parameter covers the registration
@@ -128,11 +128,11 @@ nn.module	torch::nn::RNNCell		missing			its functional form is an operator
 nn.module	torch::nn::RReLU		missing			its functional form is an operator
 nn.module	torch::nn::SELU		missing			its functional form is an operator
 nn.module	torch::nn::Sequential	MlSequential	verified	test_ml_frontend frontend/nn		an Iron object over MlLayer; registers "0", "1", ... as upstream
-nn.module	torch::nn::Sigmoid	MlSigmoid	implemented			
+nn.module	torch::nn::Sigmoid	MlSigmoid	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::SiLU		missing			its functional form is an operator
 nn.module	torch::nn::SmoothL1Loss		missing			its functional form is an operator
 nn.module	torch::nn::SoftMarginLoss		missing			its functional form is an operator
-nn.module	torch::nn::Softmax	MlSoftmax	implemented			
+nn.module	torch::nn::Softmax	MlSoftmax	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::Softmax2d		missing			its functional form is an operator
 nn.module	torch::nn::Softmin		missing			its functional form is an operator
 nn.module	torch::nn::Softplus		missing			its functional form is an operator
@@ -156,22 +156,22 @@ nn.module	torch::nn::ZeroPad2d		missing			its functional form is an operator
 nn.module	torch::nn::ZeroPad3d		missing			its functional form is an operator
 nn.init	torch::nn::init::calculate_gain	MlInit.calculate_gain	verified	test_ml_frontend frontend/layers		
 nn.init	torch::nn::init::constant_	MlInit.constant	verified	test_ml_frontend frontend/layers		
-nn.init	torch::nn::init::dirac_	MlInit.dirac	implemented			
-nn.init	torch::nn::init::eye_	MlInit.eye	implemented			
-nn.init	torch::nn::init::normal_	MlInit.normal	implemented			
-nn.init	torch::nn::init::ones_	MlInit.ones	implemented			
-nn.init	torch::nn::init::orthogonal_	MlInit.orthogonal	implemented			
-nn.init	torch::nn::init::sparse_	MlInit.sparse	implemented			
-nn.init	torch::nn::init::uniform_	MlInit.uniform	implemented			
+nn.init	torch::nn::init::dirac_	MlInit.dirac	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
+nn.init	torch::nn::init::eye_	MlInit.eye	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
+nn.init	torch::nn::init::normal_	MlInit.normal	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
+nn.init	torch::nn::init::ones_	MlInit.ones	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
+nn.init	torch::nn::init::orthogonal_	MlInit.orthogonal	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
+nn.init	torch::nn::init::sparse_	MlInit.sparse	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
+nn.init	torch::nn::init::uniform_	MlInit.uniform	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
 nn.init	torch::nn::init::kaiming_normal_	MlInit.kaiming_normal	verified	test_ml_frontend frontend/layers		
-nn.init	torch::nn::init::kaiming_uniform_	MlInit.kaiming_uniform	implemented			
-nn.init	torch::nn::init::xavier_normal_	MlInit.xavier_normal	implemented			
+nn.init	torch::nn::init::kaiming_uniform_	MlInit.kaiming_uniform	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
+nn.init	torch::nn::init::xavier_normal_	MlInit.xavier_normal	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
 nn.init	torch::nn::init::xavier_uniform_	MlInit.xavier_uniform	verified	test_ml_frontend frontend/layers		
-nn.init	torch::nn::init::zeros_	MlInit.zeros	implemented			
+nn.init	torch::nn::init::zeros_	MlInit.zeros	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
 nn.utils	torch::nn::utils::clip_grad_norm_	Ml.clip_grad_norm	verified	test_ml_frontend frontend/nn		
-nn.utils	torch::nn::utils::clip_grad_value_	Ml.clip_grad_value	implemented			
-nn.utils	torch::nn::utils::parameters_to_vector	Ml.parameters_to_vector	implemented			
-nn.utils	torch::nn::utils::vector_to_parameters	Ml.vector_to_parameters	implemented			
+nn.utils	torch::nn::utils::clip_grad_value_	Ml.clip_grad_value	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
+nn.utils	torch::nn::utils::parameters_to_vector	Ml.parameters_to_vector	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
+nn.utils	torch::nn::utils::vector_to_parameters	Ml.vector_to_parameters	verified	test_ml_frontend frontend/modules		bit for bit against C++ from the same seed
 serialize	torch::serialize::OutputArchive	MlOutputArchive	verified	test_ml_frontend frontend/serialize		
 serialize	torch::serialize::InputArchive	MlInputArchive	verified	test_ml_frontend frontend/serialize		
 serialize	torch::save(std::vector<Tensor>)	Ml.save_tensors	verified	test_ml_frontend frontend/serialize		

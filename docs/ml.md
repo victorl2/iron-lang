@@ -736,8 +736,8 @@ With a backend package, `test_ml_frontend_inventory_pin` also checks that the mo
 
 | Surface | verified | implemented | missing | other |
 | --- | --- | --- | --- | --- |
-| `nn.module` (133 modules) | 18 | 14 | 101 | |
-| `nn.init`, `nn.utils` | 5 | 13 | | |
+| `nn.module` (133 modules) | 32 | | 101 | |
+| `nn.init`, `nn.utils` | 18 | | | |
 | `serialize` | 6 | | | |
 | `data` | 14 | 1 | 9 | |
 | `autograd` | 11 | 1 | 4 | |
@@ -965,6 +965,11 @@ label `ml`:
   the same lines. `autograd` covers first and second derivatives, a supplied
   gradient, graph retention, chosen and unused inputs, and the guards on an
   early return, two in one scope, and nested no-grad inside inference mode.
+  `modules` covers the remaining modules, initializations and parameter
+  utilities: each layer's output, the gradients of its input and
+  parameters, its buffers, and training and evaluation mode where they
+  differ. Every comparison is of bits, without a tolerance: both sides
+  run the same LibTorch kernels on one thread from the same seeds.
   For `serialize`, each side writes an archive and reads both, so a C++
   archive reads in Iron and the reverse. `nn` builds an Iron-defined model
   and the built-in layers from the same seed as its C++ twin (same
