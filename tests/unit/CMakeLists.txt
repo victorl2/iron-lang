@@ -234,6 +234,13 @@ target_link_libraries(test_types_init_once iron_compiler unity pthread)
 add_test(NAME test_types_init_once COMMAND test_types_init_once)
 set_tests_properties(test_types_init_once PROPERTIES LABELS "unit;phase-m0-invariant" TIMEOUT 60)
 
+# Independent hash maps created from several threads at once (#1481).
+# A data race report in a ThreadSanitizer build.
+add_executable(test_stb_ds_concurrent_maps test_stb_ds_concurrent_maps.c)
+target_link_libraries(test_stb_ds_concurrent_maps iron_runtime unity pthread)
+add_test(NAME test_stb_ds_concurrent_maps COMMAND test_stb_ds_concurrent_maps)
+set_tests_properties(test_stb_ds_concurrent_maps PROPERTIES LABELS "unit" TIMEOUT 120)
+
 # ── Phase 01 M0 Plan 04 (HARD-08): parser recursion-depth guard ─────────────
 add_executable(test_parser_recursion_guard test_parser_recursion_guard.c)
 target_link_libraries(test_parser_recursion_guard iron_compiler unity)
