@@ -114,7 +114,11 @@ export IRON_ML_PARITY_DEVICE
 # One intra-op thread on both sides: the same reduction order.
 OMP_NUM_THREADS=1
 export OMP_NUM_THREADS
-(cd / && ASAN_OPTIONS=detect_leaks=1 "$WORK/parity") >"$WORK/iron.out" 2>"$WORK/iron.err"
+# protect_shadow_gap=0: the CUDA driver maps memory where AddressSanitizer
+# would otherwise reserve its shadow gap, so with a cuda package CUDA
+# itself fails ("out of memory" from cudaGetDeviceCount) and the cases
+# that reach it (pin_memory) differ from the uninstrumented C++ side.
+(cd / && ASAN_OPTIONS=detect_leaks=1:protect_shadow_gap=0 "$WORK/parity") >"$WORK/iron.out" 2>"$WORK/iron.err"
 irc=$?
 (cd / && "$WORK/parity_ref") >"$WORK/ref.out" 2>"$WORK/ref.err"
 rrc=$?

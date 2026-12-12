@@ -1,7 +1,9 @@
 // switches.iron -- the reproducibility and runtime switches and autocast
 // on the CPU (#1449): each switch round-trips, bad values are errors, the
 // inter-op thread count is set once, and an autocast region lowers
-// precision on its thread only and ends with its guard.
+// precision on its thread only and ends with its guard. CUDA autocast is
+// checked against what the installed package reports, so the output is
+// the same on the cpu and cu132 packages.
 import ml
 import os
 
@@ -138,9 +140,41 @@ func autocast() {
         MlResult.Ok(g) -> println("float64 autocast: no error")
         MlResult.Err(e) -> println("float64 autocast: {e.kind} {e.to_string()}")
     }
-    match MlAutocastGuard.new(MlDevice.cuda(0), MlDtype.Float16) {
-        MlResult.Ok(g) -> println("cuda autocast on the cpu package: no error")
-        MlResult.Err(e) -> println("cuda autocast on the cpu package: {e.kind}")
+    cuda_autocast()
+}
+
+// CUDA autocast as the installed package reports it: refused with
+// DeviceUnavailable on the cpu package (or a cuda package with no device);
+// on a cuda package with a device, a Float16 region in which a matmul is
+// Float16, and Float again after the guard. One line either way, so the
+// expected output is the same for both packages.
+// What a Float16 region on device 0 gives: the matmul dtype inside, or
+// the error kind of the guard.
+func cuda_region(cuda: MlDevice) -> String {
+    match MlAutocastGuard.new(cuda, MlDtype.Float16) {
+        MlResult.Ok(g) -> {
+            val a = ok(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)], [2, 2], cuda))
+            return "region matmul {ok(a.matmul(a)).dtype_name()} autocast {Ml.is_autocast_enabled(cuda)}"
+        }
+        MlResult.Err(e) -> return "{e.kind}"
+    }
+    return "?"
+}
+
+func cuda_autocast() {
+    val cuda = MlDevice.cuda(0)
+    val usable = Ml.backend_kind() == "cuda" and Ml.cuda_is_available()
+    var got = cuda_region(cuda)
+    var want = "DeviceUnavailable"
+    if usable {
+        val b = ok(Ml.from_float32s([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)], [2, 2], cuda))
+        got = "{got}; after matmul {ok(b.matmul(b)).dtype_name()} autocast {Ml.is_autocast_enabled(cuda)}"
+        want = "region matmul Half autocast true; after matmul Float autocast false"
+    }
+    if got == want {
+        println("cuda autocast: as the installed package reports")
+    } else {
+        println("cuda autocast on the {Ml.backend_kind()} package, cuda available {Ml.cuda_is_available()}: got {got}, want {want}")
     }
 }
 
