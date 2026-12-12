@@ -1,0 +1,10 @@
+// #1550: a Float arm is not an arm of an integer subject.
+
+
+func main() {
+    val n = 5
+    match n {
+        1.0 -> { println("f") }   // E0202
+        else -> { println("e") }
+    }
+}

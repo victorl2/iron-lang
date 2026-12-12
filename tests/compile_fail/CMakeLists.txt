@@ -31,4 +31,13 @@ if(NOT WIN32)
     )
     set_tests_properties(test_interface_name_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # E0202: a match arm of the wrong kind, once, at the arm (#1550).
+    add_test(
+        NAME test_match_arm_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/match_arm_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_match_arm_positions PROPERTIES
+        LABELS "integration;compile-fail")
 endif()

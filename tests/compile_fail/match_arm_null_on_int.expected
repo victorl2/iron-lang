@@ -1,0 +1,1 @@
+error[E0202]: match arm pattern has type 'Null' but the subject has type 'Int'
