@@ -59,6 +59,14 @@ FILES = {
     ),
     "src/meter.iron": "pub interface Meter {}\n",
     "src/reading.iron": "pub object Reading impl Meter {}\n",
+    "src/catalog.iron": (
+        "pub object Catalog {\n    pub static func label() -> Int { return 1 }\n}\n"
+    ),
+    "src/catalog_users.iron": (
+        "object OtherCatalog {\n    static func label() -> Int { return 2 }\n}\n"
+        "func own_label() -> Int { return OtherCatalog.label() }\n"
+        "func catalog_label() -> Int { return Catalog.label() }\n"
+    ),
     "src/pricing.iron": (
         "pub func add_item(cart: shared Cart, it: Item) -> Int {\n"
         "    cart.total = cart.total + it.cents\n"
@@ -276,6 +284,28 @@ def main():
                 expected = {"start": {"line": 0, "character": 11}, "end": {"line": 0, "character": 15}}
                 check(len(links) == 1 and links[0]["targetUri"] == c.uri("src/model.iron") and
                       links[0]["targetSelectionRange"] == expected, "object type definition from " + name)
+
+            # Call hierarchy identifies the declaring file and each call site.
+            c.open("src/catalog.iron")
+            target, = c.request("textDocument/prepareCallHierarchy", c.at("src/catalog.iron", "label"))
+            incoming = c.request("callHierarchy/incomingCalls", {"item": target})
+            check([(edge["from"]["name"], edge["from"]["uri"]) for edge in incoming] ==
+                  [("catalog_label", c.uri("src/catalog_users.iron"))],
+                  "the static method has exactly its caller in the unopened file")
+            prepared = c.request("textDocument/prepareCallHierarchy",
+                                 c.at("src/main.iron", "item_label", 2))
+            check(len(prepared) == 1 and prepared[0]["uri"] == c.uri("src/model.iron"),
+                  "prepare on a call reaches the declaring file")
+            if prepared:
+                calls = c.request("callHierarchy/incomingCalls", {"item": prepared[0]})
+                check(any(x["from"]["name"] == "main" and x["fromRanges"][0]["start"]["line"] == 3
+                          for x in calls), "incoming calls include main's call site")
+                caller = next((x["from"] for x in calls if x["from"]["name"] == "main"), None)
+                if caller:
+                    outgoing = c.request("callHierarchy/outgoingCalls", {"item": caller})
+                    check(any(x["to"]["uri"] == c.uri("src/model.iron") and
+                              x["to"]["name"] == "item_label" for x in outgoing),
+                          "outgoing calls return the resolved function")
 
             # Hover and definition reach the other file.
             h = c.request("textDocument/hover", c.at("src/main.iron", "item_label", 2))

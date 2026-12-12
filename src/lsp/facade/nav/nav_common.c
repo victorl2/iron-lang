@@ -61,8 +61,7 @@ char *ilsp_nav_stringify_id(yyjson_val *id) {
 
 /* ── Span -> Range via line index ────────────────────────────────── */
 
-static void attach_range_local(yyjson_mut_doc *d, yyjson_mut_val *parent,
-                                const char *key, IronLsp_Range r) {
+yyjson_mut_val *ilsp_nav_json_range(yyjson_mut_doc *d, IronLsp_Range r) {
     yyjson_mut_val *range = yyjson_mut_obj(d);
     yyjson_mut_val *start = yyjson_mut_obj(d);
     yyjson_mut_val *end   = yyjson_mut_obj(d);
@@ -72,7 +71,12 @@ static void attach_range_local(yyjson_mut_doc *d, yyjson_mut_val *parent,
     yyjson_mut_obj_add_uint(d, end,   "character", r.end.character);
     yyjson_mut_obj_add_val (d, range, "start", start);
     yyjson_mut_obj_add_val (d, range, "end",   end);
-    yyjson_mut_obj_add_val (d, parent, key, range);
+    return range;
+}
+
+void ilsp_nav_attach_range(yyjson_mut_doc *d, yyjson_mut_val *parent,
+                           const char *key, IronLsp_Range r) {
+    yyjson_mut_obj_add_val(d, parent, key, ilsp_nav_json_range(d, r));
 }
 
 /* Given a line number (1-based Iron) and a column (1-based byte offset
@@ -278,7 +282,7 @@ static int all_decl_count(const Iron_Program *program) {
     return program->decl_count + program->prelude_decl_count;
 }
 
-static Iron_Node *find_type_decl(const Iron_Program *program, const char *name) {
+Iron_Node *ilsp_nav_find_type_decl(const Iron_Program *program, const char *name) {
     if (!name) return NULL;
     for (int i = 0; i < all_decl_count(program); i++) {
         Iron_Node *d = program->decls[i];
@@ -376,7 +380,7 @@ static Iron_Node *generic_static_method_decl(const Iron_Program *program,
             }
         }
     }
-    Iron_Node *decl = find_type_decl(program, constraint);
+    Iron_Node *decl = ilsp_nav_find_type_decl(program, constraint);
     if (!decl || decl->kind != IRON_NODE_INTERFACE_DECL) return NULL;
     Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)decl;
     for (int i = 0; i < id->method_count; i++) {
@@ -460,7 +464,7 @@ Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
         }
         case IRON_NODE_ENUM_CONSTRUCT: {
             Iron_EnumConstruct *ec = (Iron_EnumConstruct *)n;
-            Iron_Node *ed = find_type_decl(program, ec->enum_name);
+            Iron_Node *ed = ilsp_nav_find_type_decl(program, ec->enum_name);
             if (!ed && ec->resolved_type && ec->resolved_type->kind == IRON_TYPE_ENUM) {
                 ed = (Iron_Node *)ec->resolved_type->enu.decl;  /* `.Circle` */
             }
@@ -473,7 +477,7 @@ Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
             return NULL;
         }
         case IRON_NODE_TYPE_ANNOTATION:
-            return find_type_decl(program, ((Iron_TypeAnnotation *)n)->name);
+            return ilsp_nav_find_type_decl(program, ((Iron_TypeAnnotation *)n)->name);
         default:
             return NULL;
     }
@@ -526,15 +530,18 @@ static bool name_byte(char c) {
            (c >= '0' && c <= '9') || c == '_';
 }
 
-Iron_Span ilsp_nav_decl_name_span(const Iron_Node *decl, const char *text,
-                                  size_t text_len) {
+static Iron_Span decl_name_span(const Iron_Node *decl, const char *text, size_t text_len,
+                                const IronLsp_LineIndex *lines) {
     Iron_Span sp = decl ? decl->span : (Iron_Span){0};
     const char *name = decl ? decl_own_name(decl) : NULL;
     if (!name || !*name || !text || sp.line == 0 || sp.col == 0) return sp;
-    /* Byte offset of the span's start: walk to its line. */
     size_t off = 0;
-    for (uint32_t l = 1; l < sp.line && off < text_len; off++) {
-        if (text[off] == '\n') l++;
+    if (lines) {
+        off = ilsp_byte_of_line(lines, sp.line - 1);
+    } else {
+        for (uint32_t l = 1; l < sp.line && off < text_len; off++) {
+            if (text[off] == '\n') l++;
+        }
     }
     off += sp.col - 1;
     size_t n = strlen(name);
@@ -552,6 +559,14 @@ Iron_Span ilsp_nav_decl_name_span(const Iron_Node *decl, const char *text,
         return r;
     }
     return sp;
+}
+
+Iron_Span ilsp_nav_decl_name_span(const Iron_Node *decl, const char *text, size_t text_len) {
+    return decl_name_span(decl, text, text_len, NULL);
+}
+
+Iron_Span ilsp_nav_entry_decl_name_span(const IronLsp_IndexEntry *entry, const Iron_Node *decl) {
+    return decl_name_span(decl, entry->source_bytes, entry->source_len, &entry->line_idx);
 }
 
 /* ── Names in a document and what they name ──────────────────────── */
@@ -635,7 +650,7 @@ static void occ_push(OccCtx *c, size_t off, const Iron_Node *decl, const char *n
 
 /* `.name` after `object` (spaces and line breaks allowed around the
  * dot): the offset of `name`, or SIZE_MAX. */
-static size_t occ_member(const IronLsp_Document *doc, const Iron_Node *object,
+size_t ilsp_nav_member_offset(const IronLsp_Document *doc, const Iron_Node *object,
                          const char *name) {
     if (!object || object->span.line == 0 || !name) return SIZE_MAX;
     size_t i = SIZE_MAX;
@@ -643,7 +658,7 @@ static size_t occ_member(const IronLsp_Document *doc, const Iron_Node *object,
         /* `a.b.c`: the object `a.b` ends with its own member name (its span
          * does not always reach it). */
         const Iron_FieldAccess *inner = (const Iron_FieldAccess *)object;
-        size_t m = inner->field ? occ_member(doc, inner->object, inner->field) : SIZE_MAX;
+        size_t m = inner->field ? ilsp_nav_member_offset(doc, inner->object, inner->field) : SIZE_MAX;
         if (m != SIZE_MAX) i = m + strlen(inner->field) - 1;
     }
     if (i == SIZE_MAX) i = occ_offset(doc, object->span.end_line, object->span.end_col);
@@ -672,7 +687,7 @@ static Iron_Node *variant_of(Iron_Node *enum_decl, const char *variant) {
  * the variant name (or `start`). */
 static size_t occ_enum_ref(OccCtx *c, size_t start, size_t limit, const char *enum_name,
                            const char *variant, Iron_Node *variant_decl) {
-    Iron_Node *ed = find_type_decl(c->program, enum_name);
+    Iron_Node *ed = ilsp_nav_find_type_decl(c->program, enum_name);
     size_t at = start;
     if (enum_name && ed && occ_word_at(c->doc, start, enum_name)) {
         occ_push(c, start, ed, ed->kind == IRON_NODE_ENUM_DECL
@@ -695,7 +710,7 @@ static void occ_pattern(OccCtx *c, Iron_Pattern *p) {
     size_t end = occ_offset(c->doc, p->span.end_line, p->span.end_col);
     size_t eol = occ_line_end(c->doc, start);
     size_t limit = (end != SIZE_MAX && end + 1 > eol) ? end + 1 : eol;
-    Iron_Node *ed = find_type_decl(c->program, p->enum_name);
+    Iron_Node *ed = ilsp_nav_find_type_decl(c->program, p->enum_name);
     size_t at = occ_enum_ref(c, start, limit, p->enum_name, p->variant_name,
                              variant_of(ed, p->variant_name));
     for (int i = 0; i < p->binding_count; i++) {
@@ -732,13 +747,13 @@ static bool occ_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)n;
             Iron_Node *d = ilsp_nav_member_decl(c->program, n, c->arena);
-            if (d) occ_push(c, occ_member(doc, fa->object, fa->field), d, fa->field, false);
+            if (d) occ_push(c, ilsp_nav_member_offset(doc, fa->object, fa->field), d, fa->field, false);
             break;
         }
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
             Iron_Node *d = ilsp_nav_member_decl(c->program, n, c->arena);
-            if (d) occ_push(c, occ_member(doc, mc->object, mc->method), d, mc->method, false);
+            if (d) occ_push(c, ilsp_nav_member_offset(doc, mc->object, mc->method), d, mc->method, false);
             break;
         }
         case IRON_NODE_ENUM_CONSTRUCT: {
@@ -757,7 +772,7 @@ static bool occ_visit(Iron_Visitor *v, Iron_Node *n) {
             /* `rc T`, `*T`, `[rc T]`, function and tuple types: the names
              * inside are occurrences too. */
             ilsp_nav_walk_type_inner(n, v);
-            Iron_Node *d = ta->name ? find_type_decl(c->program, ta->name) : NULL;
+            Iron_Node *d = ta->name ? ilsp_nav_find_type_decl(c->program, ta->name) : NULL;
             if (!d) break;
             size_t start = occ_offset(doc, n->span.line, n->span.col);
             if (start == SIZE_MAX) break;
@@ -833,7 +848,7 @@ static bool occ_visit(Iron_Visitor *v, Iron_Node *n) {
                 if (!md->is_array_extension && md->type_name && off >= 1 &&
                     doc->text[off - 1] == '.') {
                     size_t tl = strlen(md->type_name);
-                    Iron_Node *td = find_type_decl(c->program, md->type_name);
+                    Iron_Node *td = ilsp_nav_find_type_decl(c->program, md->type_name);
                     if (td && off >= 1 + tl && occ_word_at(doc, off - 1 - tl, md->type_name)) {
                         occ_push(c, off - 1 - tl, td, decl_type_name(td), false);
                     }
@@ -903,17 +918,17 @@ yyjson_mut_val *ilsp_nav_build_location_link_json(
     if (client_supports_link) {
         /* LocationLink shape: originSelectionRange?, targetUri,
          * targetRange, targetSelectionRange. */
-        attach_range_local(doc, obj, "originSelectionRange",
+        ilsp_nav_attach_range(doc, obj, "originSelectionRange",
                             link->origin_selection_range);
         yyjson_mut_obj_add_strcpy(doc, obj, "targetUri",
                                     link->target_uri ? link->target_uri : "");
-        attach_range_local(doc, obj, "targetRange",          link->target_range);
-        attach_range_local(doc, obj, "targetSelectionRange", link->target_selection_range);
+        ilsp_nav_attach_range(doc, obj, "targetRange",          link->target_range);
+        ilsp_nav_attach_range(doc, obj, "targetSelectionRange", link->target_selection_range);
     } else {
         /* Location shape: { uri, range }. */
         yyjson_mut_obj_add_strcpy(doc, obj, "uri",
                                     link->target_uri ? link->target_uri : "");
-        attach_range_local(doc, obj, "range", link->target_range);
+        ilsp_nav_attach_range(doc, obj, "range", link->target_range);
     }
     return obj;
 }

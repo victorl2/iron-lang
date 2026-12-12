@@ -121,6 +121,7 @@ if(IRON_BUILD_LSP)
         # dispatch.c; every test linking dispatch.c must also link
         # handlers_nav.c plus the facade/nav endpoint TUs it delegates to.
         ${CMAKE_SOURCE_DIR}/src/lsp/server/handlers_nav.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/call_hierarchy.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/nav_common.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/node_at.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/symbol_id.c
@@ -1416,6 +1417,7 @@ if(IRON_BUILD_LSP)
         ${CMAKE_SOURCE_DIR}/src/lsp/server/handlers_lifecycle.c
         ${CMAKE_SOURCE_DIR}/src/lsp/server/handlers_document.c
         ${CMAKE_SOURCE_DIR}/src/lsp/server/handlers_nav.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/call_hierarchy.c
         ${CMAKE_SOURCE_DIR}/src/lsp/workers/mailbox.c
         ${CMAKE_SOURCE_DIR}/src/lsp/workers/ast_worker.c
         ${CMAKE_SOURCE_DIR}/src/lsp/obs/abort_handler.c

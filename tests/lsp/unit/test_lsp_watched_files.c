@@ -19,6 +19,7 @@
 #include "lsp/store/workspace.h"
 #include "lsp/transport/writer.h"
 #include "lsp/facade/types.h"
+#include "lsp/facade/compile.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
@@ -234,11 +235,40 @@ static void test_watched_files_dispatcher(void) {
     harness_destroy(&h);
 }
 
+static void test_manifest_drops_checked_programs_for_all_buffers(void) {
+    Harness h;
+    harness_init(&h);
+    const char text[] = "func example() {}\n";
+    const char *paths[] = {"/tmp/first.iron", "/tmp/second.iron"};
+    Iron_Program *first[2];
+    for (size_t i = 0; i < 2; i++) {
+        first[i] = ilsp_facade_checked_program(&h.server, paths[i], text, sizeof(text) - 1,
+                                               NULL, &h.arena);
+        TEST_ASSERT_NOT_NULL(first[i]);
+    }
+    for (size_t i = 0; i < 2; i++)
+        TEST_ASSERT_EQUAL_PTR(first[i], ilsp_facade_checked_program(&h.server, paths[i], text,
+                              sizeof(text) - 1, NULL, &h.arena));
+
+    const char event[] = "{\"jsonrpc\":\"2.0\",\"method\":\"workspace/didChangeWatchedFiles\","
+                         "\"params\":{\"changes\":[{\"uri\":\"file:///tmp/iron.toml\",\"type\":2}]}}";
+    ilsp_dispatch_route(&h.server, event, sizeof(event) - 1, &h.arena);
+    for (size_t i = 0; i < 2; i++) {
+        Iron_Program *next = ilsp_facade_checked_program(&h.server, paths[i], text,
+                              sizeof(text) - 1, NULL, &h.arena);
+        TEST_ASSERT_NOT_NULL(next);
+        TEST_ASSERT_TRUE(first[i] != next);
+    }
+    ilsp_facade_invalidate_checked(&h.server);
+    harness_destroy(&h);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_classify_paths);
     RUN_TEST(test_path_from_uri);
     RUN_TEST(test_find_root);
     RUN_TEST(test_watched_files_dispatcher);
+    RUN_TEST(test_manifest_drops_checked_programs_for_all_buffers);
     return UNITY_END();
 }

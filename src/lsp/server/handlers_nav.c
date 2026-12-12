@@ -31,6 +31,7 @@
 #include "lsp/facade/nav/nav_core.h"
 #include "lsp/facade/nav/iface_workspace.h"
 #include "lsp/facade/nav/type_hierarchy.h"
+#include "lsp/facade/nav/call_hierarchy.h"
 #include "lsp/facade/types.h"
 #include "lsp/transport/writer.h"
 #include "lsp/transport/json.h"
@@ -858,4 +859,16 @@ void ilsp_handle_type_hierarchy_subtypes(
     (void)arena;
     handle_type_hierarchy_followup(s, doc,
         ilsp_facade_nav_type_hierarchy_subtypes);
+}
+
+void ilsp_handle_call_hierarchy(IronLsp_Server *server, yyjson_doc *request, Iron_Arena *arena) {
+    yyjson_val *root = yyjson_doc_get_root(request);
+    yyjson_val *id = yyjson_obj_get(root, "id");
+    yyjson_alc alc = ilsp_json_alc(arena);
+    yyjson_mut_doc *reply = yyjson_mut_doc_new(&alc);
+    if (!reply) return;
+    yyjson_mut_val *items = ilsp_call_hierarchy(server, yyjson_get_str(yyjson_obj_get(root, "method")),
+        yyjson_obj_get(root, "params"), register_cancel(server, id), reply, arena);
+    enqueue_result(server, arena, id, reply, items);
+    yyjson_mut_doc_free(reply);
 }

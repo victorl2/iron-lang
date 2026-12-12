@@ -76,6 +76,12 @@ IronLsp_Range ilsp_nav_entry_span_to_range(
     Iron_Span                       span,
     IronLsp_PositionEncoding        enc);
 
+yyjson_mut_val *ilsp_nav_json_range(yyjson_mut_doc *doc, IronLsp_Range range);
+void ilsp_nav_attach_range(yyjson_mut_doc *doc, yyjson_mut_val *parent,
+                           const char *key, IronLsp_Range range);
+size_t ilsp_nav_member_offset(const IronLsp_Document *doc, const Iron_Node *object,
+                              const char *name);
+
 /* ── URI / path helpers ──────────────────────────────────────────── */
 
 /* Turn a canonical filesystem path into a file:// URI (arena-allocated). */
@@ -106,6 +112,7 @@ bool ilsp_nav_path_is_stdlib(const char *canonical_path);
  * NULL for any other node or when nothing matches. */
 Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
                                 Iron_Arena *arena);
+Iron_Node *ilsp_nav_find_type_decl(const Iron_Program *program, const char *name);
 
 /* The span of a declaration's own name (`area` in `func area(...)`, `x`
  * in `val x: Int`), found in `text`, the source of the declaration's
@@ -120,6 +127,8 @@ struct Iron_Symbol *ilsp_nav_symbol_of_decl(const Iron_Program *program,
 
 Iron_Span ilsp_nav_decl_name_span(const Iron_Node *decl, const char *text,
                                   size_t text_len);
+
+Iron_Span ilsp_nav_entry_decl_name_span(const IronLsp_IndexEntry *entry, const Iron_Node *decl);
 
 /* ── Names in a document and what they name ──────────────────────── */
 

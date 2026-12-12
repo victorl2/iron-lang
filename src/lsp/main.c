@@ -64,6 +64,7 @@
 #include "util/arena.h"
 #include "lsp/server/server.h"     /* IronLsp_Server body -- DO NOT re-declare. */
 #include "lsp/server/dispatch.h"
+#include "lsp/facade/compile.h"
 #include "lsp/server/lifecycle.h"
 #include "lsp/server/cancel.h"
 #include "lsp/server/dyn_register.h"
@@ -356,6 +357,7 @@ int main(int argc, char **argv) {
         free(g_server.workspace_root);
         g_server.workspace_root = NULL;
     }
+    ilsp_facade_invalidate_checked(&g_server);
     if (g_server.workspace_index) {
         ilsp_workspace_index_destroy(g_server.workspace_index);
         g_server.workspace_index = NULL;

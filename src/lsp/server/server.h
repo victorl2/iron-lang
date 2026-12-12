@@ -32,6 +32,7 @@
  * undecodable message and never answered client/registerCapability or
  * workspace/inlayHint/refresh. */
 #define ILSP_SERVER_REQUEST_ID_BASE 0x40000000ULL
+#define ILSP_CHECKED_FILE_LIMIT 4
 
 /* Forward declarations -- each subsystem owns its own struct body. */
 typedef struct IronLsp_Writer         IronLsp_Writer;
@@ -80,6 +81,8 @@ typedef struct IronLsp_Server {
      * `initialize` once workspace_root is known; warm-seeded on a
      * detached thread after `initialized`; destroyed in main.c teardown.
      * NULL until `initialize` resolves a workspace root. */
+    struct IronLsp_CheckedFile *checked_files[ILSP_CHECKED_FILE_LIMIT]; /* most recent first */
+    uint64_t                  checked_revision;
     IronLsp_WorkspaceIndex   *workspace_index;
 
     /* Phase 3 Plan 06 (NAV-12, D-12): workspace/diagnostic per-file cache.

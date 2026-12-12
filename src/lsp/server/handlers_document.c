@@ -344,6 +344,7 @@ void ilsp_handle_didClose(IronLsp_Server *s, struct yyjson_doc *doc,
             free(path);
         }
     }
+    ilsp_facade_invalidate_checked(s);
     shdel(s->documents, d->uri);
     ilsp_document_destroy(d);
 }
@@ -352,8 +353,9 @@ void ilsp_handle_didClose(IronLsp_Server *s, struct yyjson_doc *doc,
  * analyzed together with it (the saved contents of the package's other
  * files), so their diagnostics may have changed: analyze them again, and
  * ask a client that pulls diagnostics to pull again. */
-static void reanalyze_open_documents(IronLsp_Server *s, const char *changed_uri) {
-    if (!s || !s->documents) return;
+static bool reanalyze_open_documents(IronLsp_Server *s, const char *changed_uri) {
+    ilsp_facade_invalidate_checked(s);
+    if (!s->documents) return false;
     bool any = false;
     for (ptrdiff_t i = 0; i < shlen(s->documents); i++) {
         IronLsp_Document *d = s->documents[i].value;
@@ -364,7 +366,7 @@ static void reanalyze_open_documents(IronLsp_Server *s, const char *changed_uri)
             ilsp_mailbox_post_compile(d->mailbox, d->version, NULL);
         }
     }
-    if (any && s->client_pulls_diagnostics) ilsp_send_workspace_diagnostic_refresh(s);
+    return any && s->client_pulls_diagnostics;
 }
 
 /* ── textDocument/didSave ──────────────────────────────────────────── */
@@ -403,7 +405,8 @@ void ilsp_handle_didSave(IronLsp_Server *s, struct yyjson_doc *doc,
         }
     }
     /* else: signal-only save -- no state change needed. */
-    reanalyze_open_documents(s, ilsp_document_key(uri, arena));
+    if (reanalyze_open_documents(s, ilsp_document_key(uri, arena)))
+        ilsp_send_workspace_diagnostic_refresh(s);
 }
 
 /* ── workspace/didChangeWatchedFiles ───────────────────────────────── */
@@ -448,7 +451,7 @@ void ilsp_handle_didChangeWatchedFiles(IronLsp_Server *s,
                     ilsp_ws_diag_cache_evict_path(s->ws_diag_cache, path);
                 }
                 free(path);
-                reanalyze_open_documents(s, uri);
+                bool refresh = reanalyze_open_documents(s, uri);
                 if (open_doc) {
                     fprintf(stderr,
                             "ironls: watched-files source stale-on-disk %s\n",
@@ -461,10 +464,11 @@ void ilsp_handle_didChangeWatchedFiles(IronLsp_Server *s,
                      * when a NON-OPEN file is invalidated. Open docs already
                      * get publishDiagnostics push; only non-open files need
                      * the workspace-pull re-trigger. */
-                    ilsp_send_workspace_diagnostic_refresh(s);
                 }
+                if (!open_doc || refresh) ilsp_send_workspace_diagnostic_refresh(s);
                 break; }
             case ILSP_WATCHED_MANIFEST:
+                reanalyze_open_documents(s, NULL);
                 /* Phase 3 Plan 02: invalidate ALL user-workspace entries. */
                 if (s->workspace_index) {
                     ilsp_workspace_index_invalidate_dep(
