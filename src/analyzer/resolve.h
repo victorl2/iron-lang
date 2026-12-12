@@ -12,6 +12,8 @@
 
 /* The root of the lexical scope chain for this declaration. */
 Iron_Scope *iron_decl_scope(Iron_Scope *global, const Iron_Node *decl, Iron_Arena *arena);
+bool iron_is_stdlib_module(const char *name);
+bool iron_file_matches_module(const char *filename, const char *module, const char *root);
 
 /* Run name resolution on the given program.
  * Builds scope tree, populates symbol tables, and sets resolved_sym on all

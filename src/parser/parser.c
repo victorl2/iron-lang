@@ -4563,6 +4563,7 @@ static Iron_Node *iron_parse_import_decl(Iron_Parser *p) {
     char   path_buf[256];
     size_t path_len = 0;
     Iron_Token *first = iron_advance(p);
+    Iron_Token *last = first;
     size_t flen = strlen(first->value);
     /* Bound the first segment copy: an identifier >= sizeof(path_buf) would
      * otherwise overflow the fixed buffer (later segments are already
@@ -4584,6 +4585,7 @@ static Iron_Node *iron_parse_import_decl(Iron_Parser *p) {
             p->tokens[p->pos + 1].kind == IRON_TOK_IDENTIFIER) {
             iron_advance(p);  /* consume '.' */
             Iron_Token *seg = iron_advance(p);
+            last = seg;
             if (path_len < sizeof(path_buf) - 2) {
                 path_buf[path_len++] = '.';
                 size_t slen = strlen(seg->value);
@@ -4617,6 +4619,7 @@ static Iron_Node *iron_parse_import_decl(Iron_Parser *p) {
     n->kind            = IRON_NODE_IMPORT_DECL;
     n->span            = iron_span_merge(iron_token_span(p, start),
                                           iron_token_span(p, iron_current(p)));
+    n->path_span       = iron_span_merge(iron_token_span(p, first), iron_token_span(p, last));
     n->path            = path;
     n->alias           = alias;
     return (Iron_Node *)n;

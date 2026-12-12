@@ -200,6 +200,9 @@ suite('Iron editor providers', () => {
     const file = vscode.Uri.file(path.join(dir, 'imports.iron'));
     await fs.writeFile(file.fsPath, 'import math\nimport io\nimport io\n\nfunc sample() {}\n');
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
+    const links = await command<vscode.DocumentLink[]>('vscode.executeLinkProvider', file);
+    assert.ok(links.some(l => l.target?.path.endsWith('/stdlib/math.iron') &&
+      l.range.start.line === 0 && l.range.start.character === 7));
     const actions = await command<vscode.CodeAction[]>('vscode.executeCodeActionProvider',
       file, new vscode.Range(0, 0, 2, 9), 'source.organizeImports', 1);
     const edit = actions.find(a => a.edit)?.edit;
