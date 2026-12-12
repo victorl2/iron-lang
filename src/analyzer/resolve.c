@@ -221,6 +221,15 @@ static bool is_stdlib_decl(ResolveCtx *ctx, Iron_Symbol *sym) {
            sym->span.line < (uint32_t)ctx->user_source_start_line;
 }
 
+/* The file a name is written in. The body of a reflection loop is cloned
+ * once per field and each clone carries the span of the field, which may
+ * be declared in another file: there the code is the enclosing function's
+ * (#1539). */
+static const char *use_site_file(const ResolveCtx *ctx, const Iron_Ident *id) {
+    return id->in_reflection_body && ctx->body_file ? ctx->body_file
+                                                    : id->span.filename;
+}
+
 /* Phase 93 VIS-03: emit E0320 for a cross-module reference to a non-pub
  * symbol. Includes the declaring file, the use-site file, and (on the first
  * emission per build only) a help+note pair recommending `grep -n '^pub '`
@@ -229,12 +238,20 @@ static bool is_stdlib_decl(ResolveCtx *ctx, Iron_Symbol *sym) {
 static void emit_cross_module_private(ResolveCtx *ctx,
                                       Iron_Symbol *sym,
                                       Iron_Ident  *id) {
+    const char *use_file = use_site_file(ctx, id);
+    /* A name in the expansion of a reflection loop carries the span of the
+     * reflected field: report it at the function that holds the loop. */
+    Iron_Span at = id->span;
+    bool expanded = id->in_reflection_body && ctx->body_file && id->span.filename &&
+                    strcmp(ctx->body_file, id->span.filename) != 0;
+    if (expanded) at = ctx->body_span;
     char msg[512];
     snprintf(msg, sizeof(msg),
-             "private symbol '%s' (declared in %s) is not visible from %s",
+             "private symbol '%s' (declared in %s) is not visible from %s%s",
              id->name,
              sym->span.filename ? sym->span.filename : "<unknown>",
-             id->span.filename  ? id->span.filename  : "<unknown>");
+             use_file ? use_file : "<unknown>",
+             expanded ? ": a reflection loop of this function uses it" : "");
     const char *msg_copy = iron_arena_strdup(ctx->arena, msg, strlen(msg));
     if (!msg_copy) iron_oom_abort("resolve.c:emit_cross_module_private msg");
 
@@ -247,7 +264,7 @@ static void emit_cross_module_private(ResolveCtx *ctx,
     }
 
     iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
-                   IRON_ERR_CROSS_MODULE_PRIVATE, id->span, msg_copy, hint);
+                   IRON_ERR_CROSS_MODULE_PRIVATE, at, msg_copy, hint);
     ctx->emitted_first_e0320 = true;
 }
 
@@ -823,9 +840,10 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                 if (is_global && !sym->is_pub &&
                     sym->span.filename && id->span.filename &&
                     !is_stdlib_decl(ctx, sym)) {
+                    const char *use_file = use_site_file(ctx, id);
                     bool same_file =
-                        sym->span.filename == id->span.filename ||
-                        strcmp(sym->span.filename, id->span.filename) == 0;
+                        sym->span.filename == use_file ||
+                        strcmp(sym->span.filename, use_file) == 0;
                     if (!same_file) {
                         emit_cross_module_private(ctx, sym, id);
                     }
