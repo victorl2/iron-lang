@@ -125,6 +125,7 @@ typedef struct {
     Iron_Arena        *arena;
     Iron_DiagList     *diags;
     Iron_Scope        *global_scope;
+    Iron_Scope        *program_scope;  /* all materialized instances */
     Iron_Scope        *current_scope;   /* type-checker's own scope chain */
     Iron_Type         *current_return_type;  /* expected return type; NULL outside funcs */
     const char        *current_method_type;  /* owning type name if in method */
@@ -3128,6 +3129,10 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                         : NULL;
                     Iron_Symbol *isym = mangled
                         ? iron_scope_lookup(ctx->global_scope, mangled) : NULL;
+                    /* The template is in scope, but its concrete instance
+                     * may have been materialized in the importing program. */
+                    if (!isym && mangled && ctx->program_scope)
+                        isym = iron_scope_lookup(ctx->program_scope, mangled);
                     if (isym && isym->type) {
                         /* `C[Int]?`: the instance, nullable (the `?` was
                          * dropped, so null was rejected and a value never
@@ -14658,6 +14663,16 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
 
 /* ── Check function / method declarations ────────────────────────────────── */
 
+/* Duplicate recovery within a package uses the later signature for
+ * diagnostics. A rejected client declaration must never change a symbol
+ * shared with the prelude, including a built-in. */
+static bool can_set_global_type(TypeCtx *ctx, Iron_Symbol *sym, Iron_Node *decl) {
+    if (!sym) return false;
+    if (sym->decl_node == decl) return true;
+    Iron_Scope *prelude = ctx->program_scope ? ctx->program_scope->stdlib_scope : NULL;
+    return !prelude || iron_scope_lookup_local(prelude, sym->name) != sym;
+}
+
 static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     /* The entry point takes nothing or the command-line arguments,
      * `func main(args: [String])`. */
@@ -14767,7 +14782,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     Iron_Symbol *func_sym = iron_scope_lookup(ctx->global_scope, fd->name);
     Iron_Type *func_type = iron_type_make_func(ctx->arena, param_types,
                                                 fd->param_count, ret_type);
-    if (func_sym) func_sym->type = func_type;
+    if (can_set_global_type(ctx, func_sym, (Iron_Node *)fd)) func_sym->type = func_type;
 
     /* Set return type context and check body */
     Iron_Type *prev_ret = ctx->current_return_type;
@@ -15559,6 +15574,12 @@ static void forget_waiting_lambda_types(Iron_Program *program) {
     iron_ast_walk((Iron_Node *)program, &vis);
 }
 
+/* Use the same root as resolution, including for direct global lookups
+ * (e.g. deciding whether a call is a constructor). */
+static void enter_decl(TypeCtx *ctx, Iron_Scope *global, Iron_Node *decl) {
+    ctx->global_scope = ctx->current_scope = iron_decl_scope(global, decl, ctx->arena);
+}
+
 void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                     Iron_Arena *arena, Iron_DiagList *diags,
                     const _Atomic bool *cancel_flag) {
@@ -15582,6 +15603,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     ctx.arena               = arena;
     ctx.diags               = diags;
     ctx.global_scope        = global_scope;
+    ctx.program_scope       = global_scope;
     ctx.current_scope       = global_scope;
     ctx.current_return_type = NULL;
     ctx.current_method_type = NULL;
@@ -15619,6 +15641,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         Iron_EnumDecl *ed = (Iron_EnumDecl *)decl;
         if (!ed->has_payloads) continue;
         if (ed->generic_param_count > 0) continue; /* monomorphized in resolve_type_annotation */
+        enter_decl(&ctx, global_scope, decl);
         /* Look up the enum's type (registered by resolver in global scope) */
         Iron_Symbol *esym = iron_scope_lookup(ctx.global_scope, ed->name);
         if (!esym || !esym->type || esym->type->kind != IRON_TYPE_ENUM) continue;
@@ -15675,6 +15698,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl) continue;
+        enter_decl(&ctx, global_scope, decl);
         if (decl->kind == IRON_NODE_FUNC_DECL) {
             Iron_FuncDecl *fd = (Iron_FuncDecl *)decl;
             /* Phase 33 OQ-02 unblock: register func-level generic params in a
@@ -15719,7 +15743,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             Iron_Type *func_type = iron_type_make_func(ctx.arena, param_types,
                                                         fd->param_count, ret_type);
             Iron_Symbol *sym = iron_scope_lookup(ctx.global_scope, fd->name);
-            if (sym) sym->type = func_type;
+            if (can_set_global_type(&ctx, sym, decl)) sym->type = func_type;
         } else if (decl->kind == IRON_NODE_METHOD_DECL) {
             Iron_MethodDecl *md = (Iron_MethodDecl *)decl;
             /* Skip symbol-type resolution for array extension methods: their
@@ -15836,6 +15860,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         if (!decl) continue;
 
         if (decl->kind == IRON_NODE_VAL_DECL) {
+            enter_decl(&ctx, global_scope, decl);
             Iron_ValDecl *vd = (Iron_ValDecl *)decl;
             /* The annotation is the initializer's expected type, as for a
              * local binding: an empty list takes its element type, and a
@@ -15866,8 +15891,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             /* Update the resolver's existing symbol with the resolved type */
             Iron_Symbol *sym = vd->name
                 ? iron_scope_lookup(ctx.global_scope, vd->name) : NULL;
-            if (sym) sym->type = decl_type;
+            if (can_set_global_type(&ctx, sym, decl)) sym->type = decl_type;
         } else if (decl->kind == IRON_NODE_VAR_DECL) {
+            enter_decl(&ctx, global_scope, decl);
             Iron_VarDecl *vd = (Iron_VarDecl *)decl;
             /* The annotation is the initializer's expected type, as for a
              * local binding: an empty list takes its element type, and a
@@ -15890,9 +15916,10 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             /* Update the resolver's existing symbol with the resolved type */
             Iron_Symbol *sym = vd->name
                 ? iron_scope_lookup(ctx.global_scope, vd->name) : NULL;
-            if (sym) sym->type = decl_type;
+            if (can_set_global_type(&ctx, sym, decl)) sym->type = decl_type;
         }
     }
+    enter_decl(&ctx, global_scope, NULL);
 
     /* Phase 86 PATCH-03/06: cross-patch + patch-vs-in-object collision
      * scan. Build the program-global patch registry on the same global
@@ -16049,7 +16076,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
 
         /* Warm the user-copy transitivity cache for this type */
         Iron_Symbol *type_sym = iron_scope_lookup(ctx.global_scope, od->name);
-        if (type_sym && type_sym->type) {
+        if (type_sym && type_sym->decl_node == decl && type_sym->type) {
             compute_has_user_copy_transitive(type_sym->type, &ctx);
         }
     }
@@ -16060,6 +16087,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
         if (od->is_patch) continue;
+        enter_decl(&ctx, global_scope, d);
         Iron_Scope *outer = ctx.global_scope;
         if (iron_generics_is_template(tc_objects(&ctx), d)) {
             if (!od->is_threadsafe && !iron_thread_interface(od, outer)) continue;
@@ -16083,6 +16111,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         ctx.global_scope = outer;
     }
 
+    enter_decl(&ctx, global_scope, NULL);
     /* Forward references and fields of aggregate types are resolved now. */
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
@@ -16103,6 +16132,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl) continue;
+        enter_decl(&ctx, global_scope, decl);
         if (iron_generics_is_template(tc_objects(&ctx), decl)) {
             if (decl->kind == IRON_NODE_FUNC_DECL) {
                 Iron_FuncDecl *tfd = (Iron_FuncDecl *)decl;
@@ -16138,6 +16168,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         }
     }
 
+    enter_decl(&ctx, global_scope, NULL);
     /* Phase 86: release the patch registry. MethodDecl * elements inside
      * are arena-shared; the registry itself is heap-owned via stb_ds.
      * Must run before arena teardown but after method-body typechecking

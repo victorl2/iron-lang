@@ -15,6 +15,7 @@
 #include "analyzer/method_index.h"
 #include "analyzer/resolve.h"
 #include "analyzer/typo_candidate.h"
+#include "lexer/lexer.h"
 #include "parser/ast.h"
 #include "vendor/stb_ds.h"
 
@@ -2284,9 +2285,70 @@ static void validate_imports(ResolveCtx *ctx, Iron_Program *program) {
 
 /* ── Entry point ─────────────────────────────────────────────────────────── */
 
+static bool in_prelude(const char *file) {
+    return iron_stdlib_origin_classify(file) == 1 && !iron_origin_is_library_stub(file);
+}
+
+/* The program sees the prelude, but the prelude does not import the
+ * program. Share symbols (including their eventual types), not the map.
+ * Keep the combined root for duplicate detection and later passes. */
+static void collect_prelude_scope(Iron_Scope *global, Iron_Arena *arena) {
+    if (iron_stdlib_origin_classify(NULL) < 0) return;
+    Iron_Scope *prelude = iron_scope_create(arena, NULL, IRON_SCOPE_GLOBAL);
+    if (!prelude) iron_oom_abort("prelude scope");
+    for (ptrdiff_t i = 0; i < shlen(global->symbols); i++) {
+        Iron_Symbol *sym = global->symbols[i].value;
+        if (!sym->decl_node || in_prelude(sym->span.filename))
+            iron_scope_define(prelude, arena, sym);
+    }
+    global->stdlib_scope = prelude;
+}
+
+/* Instantiation writes concrete type names into a template. Give the
+ * instance just those types (also in compound arguments), and give a
+ * copied interface default its receiver. Neither imports caller values. */
+Iron_Scope *iron_decl_scope(Iron_Scope *global, const Iron_Node *decl, Iron_Arena *arena) {
+    if (!global || !global->stdlib_scope || !decl || !in_prelude(decl->span.filename))
+        return global;
+    int count = 0;
+    const char *const *args = NULL;
+    Iron_Symbol *owner = NULL;
+    if (decl->kind == IRON_NODE_FUNC_DECL)
+        args = iron_generics_argument_texts(((Iron_FuncDecl *)decl)->name, &count);
+    if (decl->kind == IRON_NODE_OBJECT_DECL)
+        args = iron_generics_argument_texts(((Iron_ObjectDecl *)decl)->name, &count);
+    if (decl->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
+        args = iron_generics_argument_texts(md->method_name, &count);
+        if (!args) args = iron_generics_argument_texts(md->type_name, &count);
+        if (md->is_iface_default && !iron_scope_lookup(global->stdlib_scope, md->type_name))
+            owner = iron_scope_lookup(global, md->type_name);
+    }
+    if (!args && !owner) return global->stdlib_scope;
+    Iron_Scope *scope = iron_scope_create(arena, global->stdlib_scope, IRON_SCOPE_BLOCK);
+    if (!scope) iron_oom_abort("stdlib instance scope");
+    if (owner) iron_scope_define(scope, arena, owner);
+    Iron_DiagList scratch = iron_diaglist_create();
+    for (int i = 0; i < count; i++) {
+        Iron_Lexer lexer = iron_lexer_create(args[i], decl->span.filename, arena, &scratch);
+        Iron_Token *tokens = iron_lex_all(&lexer);
+        for (ptrdiff_t j = 0; j < arrlen(tokens); j++) {
+            if (tokens[j].kind != IRON_TOK_IDENTIFIER) continue;
+            Iron_Symbol *s = iron_scope_lookup(global, tokens[j].value);
+            if (s && (s->sym_kind == IRON_SYM_TYPE || s->sym_kind == IRON_SYM_ENUM ||
+                      s->sym_kind == IRON_SYM_INTERFACE))
+                iron_scope_define(scope, arena, s);
+        }
+        arrfree(tokens);
+    }
+    iron_diaglist_free(&scratch);
+    return scope;
+}
+
 /* Bind names for the symbolic task summary after materialization. Type-dependent
  * names in a template are diagnosed when its concrete instance is resolved. */
 void iron_resolve_template_bindings(Iron_Node *decl, Iron_Scope *scope, Iron_Arena *arena) {
+    scope = iron_decl_scope(scope, decl, arena);
     Iron_DiagList deferred = iron_diaglist_create();
     ResolveCtx ctx = { .arena = arena, .diags = &deferred, .global_scope = scope,
                        .current_scope = scope };
@@ -2560,9 +2622,12 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
     }
 
     /* Pass 2: Resolve identifiers in all declaration bodies */
+    Iron_Scope *global = ctx.global_scope;
+    collect_prelude_scope(global, arena);
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl) continue;
+        ctx.current_scope = ctx.global_scope = iron_decl_scope(global, decl, arena);
 
         switch ((int)(decl->kind)) {
             case IRON_NODE_FUNC_DECL:
@@ -2586,6 +2651,7 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
         }
     }
 
+    ctx.current_scope = ctx.global_scope = global;
     order_global_inits(program);
 
     /* Phase 4 Plan 04-01 (EDIT-07): post-pass — flag any aliased imports
