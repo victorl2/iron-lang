@@ -10,6 +10,9 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
+/* The root of the lexical scope chain for this declaration. */
+Iron_Scope *iron_decl_scope(Iron_Scope *global, const Iron_Node *decl, Iron_Arena *arena);
+
 /* Run name resolution on the given program.
  * Builds scope tree, populates symbol tables, and sets resolved_sym on all
  * Iron_Ident nodes.

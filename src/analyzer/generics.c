@@ -236,6 +236,17 @@ Iron_Node *iron_generics_instance_of(const char *mangled, Iron_Type ***out_args,
     return NULL;
 }
 
+const char *const *iron_generics_argument_texts(const char *mangled, int *count) {
+    *count = 0;
+    if (!mangled || !strstr(mangled, "__")) return NULL;
+    for (ptrdiff_t i = 0; i < arrlen(g_insts); i++) {
+        if (strcmp(g_insts[i].mangled, mangled) != 0) continue;
+        *count = (int)arrlen(g_insts[i].arg_texts);
+        return g_insts[i].arg_texts;
+    }
+    return NULL;
+}
+
 /* ── Cloning ────────────────────────────────────────────────────────────── */
 
 static bool is_param_name(Iron_Node **gps, int n, const char *v, int *idx) {

@@ -66,6 +66,7 @@ typedef struct {
 
 typedef struct Iron_Scope {
     struct Iron_Scope  *parent;
+    struct Iron_Scope  *stdlib_scope; /* on the program root, globals visible to the prelude */
     Iron_SymbolEntry   *symbols;    /* stb_ds string-keyed hash map */
     Iron_ScopeKind      kind;
     const char         *owner_name; /* for debugging: function/type name or NULL */
