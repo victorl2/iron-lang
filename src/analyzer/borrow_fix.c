@@ -1579,6 +1579,15 @@ static void gen_bind(Cands *c, const Tree *t, const Iron_Diagnostic *d) {
                               edit_at(c, a, b, iron_arena_strdup(c->arena, name, strlen(name))) };
         const Iron_Node *el = expr_at(c, p.stmt, made->span);
         if (el) label_hoist(c, NULL, 0, -1, p.stmt, el, true);
+        if (made->label && (strstr(made->label, "in use until the operation") ||
+                            strstr(made->label, "lent here until the call returns"))) {
+            /* An operand in use (#1522): the program before the fix reads
+             * what the later operand left or freed, the fixed one reads
+             * the value as it was. No run can show the two alike. */
+            c->behaviour = IRON_FIX_CHANGES_ORDER;
+            c->order = fmt(c->arena, "the operation uses `%s` as it was before the later "
+                                     "change, not what the change left", expr);
+        }
         add(c, "bind", fmt(c->arena, "Pass a copy of `%s` taken before the call", expr),
             fmt(c->arena, "copies one element; the call no longer holds an element of the list "
                           "while it changes it"), 1, e, 2, group);
@@ -2467,7 +2476,11 @@ int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
             if (made && made->label &&
                 (strstr(made->label, "iterated") || strstr(made->label, "`for` loop over it")))
                 gen_copy(&c, &tree, target);
-            if (made) gen_bind(&c, &tree, target);
+            /* An operand given by address (a `var` argument, the place of
+             * a compound assignment): a copy would take the change meant
+             * for the place. */
+            if (made && !(made->label && strstr(made->label, "its place is taken here")))
+                gen_bind(&c, &tree, target);
             gen_reorder(&c, &tree, target);
             break;
         }

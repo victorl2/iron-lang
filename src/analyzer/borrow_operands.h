@@ -52,6 +52,8 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
  * (appended to `out`, stb_ds). */
 void iron_borrow_operand_write_edges(const Iron_BorrowSummaries *table, Iron_Node *n,
                                      const Iron_Node ***out);
+/* A method signature of an interface, with or without a default body. */
+bool iron_borrow_operand_is_signature(const Iron_Node *decl);
 void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,
                                          const Iron_Node ***out);
 

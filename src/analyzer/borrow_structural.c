@@ -1072,6 +1072,13 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
     iron_ast_walk(body, &v);
     arrfree(w.keeps);
     *writes = w.writes;
+    if (iron_borrow_operand_is_signature(decl)) {
+        /* A default body under an interface signature: what runs is its
+         * copy in each implementor, or the implementor's own method. */
+        arrfree(*writes);
+        *writes = NULL;
+        iron_borrow_operand_write_summary(g_effect_summaries, decl, writes);
+    }
     return w.found;
 }
 
@@ -1115,6 +1122,8 @@ static const Iron_Node **callees_of(const Iron_Node *decl) {
     }
     Iron_Visitor v = { &out, callees_visit, NULL };
     iron_ast_walk(body, &v);
+    if (iron_borrow_operand_is_signature(decl))
+        iron_borrow_operand_implementations(g_effect_summaries, decl, &out);
     return out;
 }
 

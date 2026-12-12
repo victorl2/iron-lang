@@ -818,6 +818,24 @@ void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Ir
     node_changes(NULL, table, n, write_sink, &s);
 }
 
+/* Is `decl` a method signature of an interface? One with a default body
+ * is still a signature: the body is copied into each implementor that does
+ * not write its own (iface_defaults.c), and the copies are what runs. The
+ * body under the signature is not analyzed and says nothing. */
+bool iron_borrow_operand_is_signature(const Iron_Node *decl) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    if (!program || !decl || decl->kind != IRON_NODE_FUNC_DECL) return false;
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int j = 0; j < total; j++) {
+        const Iron_Node *cand = program->decls[j];
+        if (!cand || cand->kind != IRON_NODE_INTERFACE_DECL) continue;
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)cand;
+        for (int m = 0; m < id->method_count; m++)
+            if (id->method_sigs[m] == decl) return true;
+    }
+    return false;
+}
+
 void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,
                                          const Iron_Node ***out) {
     const Iron_Program *program = iron_borrow_structural_program();
@@ -1047,9 +1065,14 @@ static void report(Operands *c, const Iron_Node *op, const Hold *h, const Change
                  held, word, word);
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, ch->at->span, msg, label,
-        h->expr->span, own ? "lent here until the call returns" : "read here, in use until the operation has run",
+        h->expr->span,
+        own ? "lent here until the call returns"
+            : h->how == HELD_ADDRESS ? "its place is taken here for the operation"
+                                     : "read here, in use until the operation has run",
         own ? "pass a copy of it, or make the change after the call"
-            : "evaluate the later operand into a `val` before this statement, or pass a copy of the earlier one");
+            : h->how == HELD_ADDRESS
+                  ? "evaluate the later operand into a `val` before this statement"
+                  : "evaluate the later operand into a `val` before this statement, or pass a copy of the earlier one");
 }
 
 /* ── The walk ────────────────────────────────────────────────────────────── */
