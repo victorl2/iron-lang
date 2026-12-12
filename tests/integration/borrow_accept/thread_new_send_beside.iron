@@ -1,0 +1,91 @@
+-- Sending an object made in the send, new at every depth, is no access by
+-- the sender, in the code beside a task as in the task itself: nothing
+-- names the object but the channel, so it is not the one a task took from
+-- another channel, nor the one a handle sent before it hands over (#1505).
+-- What the send reads to make the object is an access of its own.
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+func give(ch: Channel[shared Cell]) -> Task[Int] {
+    val taker = spawn("taker") {
+        val c: shared Cell = ch.recv()
+        c.v = 9
+        return c.v
+    }
+    return taker.take()
+}
+
+-- The program of #1505: the receiver writes the handle it took while the
+-- sender sends a new object.
+func beside_receiver() {
+    val results = Channel[shared Cell](4)
+    val cell = shared Cell(0)
+    val pipe = Channel[shared Cell](4)
+    val receiver = spawn("receiver") {
+        val got: shared Cell = pipe.recv()
+        got.v = 7
+        results.send(shared Cell(1))
+        return 0
+    }
+    val sender = spawn("sender") {
+        pipe.send(cell)
+        results.send(shared Cell(2))
+        return 0
+    }
+    await sender
+    await receiver
+    val a: shared Cell = results.recv()
+    a.v += 10
+    val b: shared Cell = results.recv()
+    b.v += 10
+    println("{a.v + b.v}")
+}
+
+-- A task hands a handle on and then sends a new object: the new one is
+-- not the object the taker writes.
+func after_handle() {
+    val results = Channel[shared Cell](4)
+    val cell = shared Cell(0)
+    val pipe = Channel[shared Cell](4)
+    val taker = give(pipe)
+    val sender = spawn("sender") {
+        pipe.send(cell)
+        results.send(shared Cell(3))
+        return 0
+    }
+    await sender
+    val got: shared Cell = results.recv()
+    got.v += 1
+    val t = await taker
+    println("{got.v} {t}")
+}
+
+-- The starter sends new objects, one made from a field of its own object
+-- it reads, while a task writes the one it took.
+func starter_sends() {
+    val results = Channel[shared Cell](4)
+    val own = shared Cell(5)
+    val pipe = Channel[shared Cell](4)
+    val worker = spawn("worker") {
+        val got: shared Cell = pipe.recv()
+        got.v = 6
+        return got.v
+    }
+    results.send(shared Cell(own.v))
+    pipe.send(shared Cell(0))
+    val r = await worker
+    val mine: shared Cell = results.recv()
+    mine.v += r
+    println("{mine.v}")
+}
+
+//iron:borrow
+func main() {
+    beside_receiver()
+    after_handle()
+    starter_sends()
+}

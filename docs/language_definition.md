@@ -4733,8 +4733,10 @@ the program has ("Values that hide state" below).
   (`ch.send(shared Cell(i))`, not a binding and not a value built from
   one that is named again). Nothing names such an object but the channel,
   so whoever takes it holds the only handle: a local `val c = ch.recv()`
-  that is only reached through is no object another thread reaches, and
-  sending such a value is no access by the sender.
+  that is only reached through is no object another thread reaches. On
+  any channel, sending a value written in the send and new at every depth
+  is no access by the sender, whether the sender is a task or the code
+  beside one; what the send reads to make it (`shared Cell(c.v)`) is.
 - **Handles to locks, channels and atomics.** A `shared` or `weak`
   handle to a `Mutex`, an `RWLock`, a `Channel`, an atomic, an `Arena`
   or a `Pool` is that object under one more name. Every operation on it
