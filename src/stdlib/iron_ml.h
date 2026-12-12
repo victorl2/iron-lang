@@ -182,7 +182,8 @@ Iron_MlStatusResult Iron_mlnative_module_to(int64_t m, bool has_device, int64_t 
 Iron_MlStatusResult Iron_mlnative_module_zero_grad(int64_t m, bool set_to_none);
 Iron_MlStatusResult Iron_mlnative_module_save(int64_t m, int64_t a);
 Iron_MlStatusResult Iron_mlnative_module_load(int64_t m, int64_t a);
-Iron_MlHandleResult Iron_mlnative_layer_new(int64_t kind, Iron_List_int64_t ints, Iron_List_double floats);
+Iron_MlHandleResult Iron_mlnative_layer_new(int64_t kind, Iron_List_int64_t ints, Iron_List_double floats,
+                                            Iron_List_int64_t tensors);
 Iron_MlHandlesResult Iron_mlnative_layer_forward(int64_t m, Iron_List_int64_t inputs);
 Iron_MlFloatResult Iron_mlnative_init_calculate_gain(int64_t nonlinearity, double param);
 Iron_MlHandleResult Iron_mlnative_init_apply(int64_t kind, int64_t t, double a, double b, int64_t mode, int64_t nonlinearity);

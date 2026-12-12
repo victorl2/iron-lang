@@ -25,7 +25,7 @@ module math.iron verified=0 vouched=0 foreign=21
 module ml.iron verified=144 vouched=0 foreign=62
 module ml_autograd.iron verified=48 vouched=0 foreign=27
 module ml_data.iron verified=42 vouched=0 foreign=10
-module ml_nn.iron verified=486 vouched=0 foreign=24
+module ml_nn.iron verified=487 vouched=0 foreign=24
 module ml_ops.iron verified=4612 vouched=0 foreign=2250
 module ml_optim.iron verified=55 vouched=0 foreign=18
 module ml_serialize.iron verified=25 vouched=0 foreign=15

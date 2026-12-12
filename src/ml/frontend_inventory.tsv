@@ -36,8 +36,8 @@ nn.module	torch::nn::AvgPool3d		missing			its functional form is an operator
 nn.module	torch::nn::BatchNorm1d	MlBatchNorm1d	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
 nn.module	torch::nn::BatchNorm2d	MlBatchNorm2d	verified	test_ml_frontend frontend/layers		
 nn.module	torch::nn::BatchNorm3d	MlBatchNorm3d	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module: output, input and parameter gradients, buffers
-nn.module	torch::nn::BCELoss		missing			its functional form is an operator
-nn.module	torch::nn::BCEWithLogitsLoss	MlBCEWithLogitsLoss	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module (mean and sum); the weight and pos_weight options are not bound
+nn.module	torch::nn::BCELoss		missing			its functional form is an operator; binary_cross_entropy takes the weight
+nn.module	torch::nn::BCEWithLogitsLoss	MlBCEWithLogitsLoss	verified	test_ml_frontend frontend/modules frontend/losses		bit for bit against the C++ module (mean, sum, none): loss, input gradient, buffers; weight and pos_weight bound, on imbalanced targets
 nn.module	torch::nn::Bilinear		missing			its functional form is an operator
 nn.module	torch::nn::CELU		missing			its functional form is an operator
 nn.module	torch::nn::ConstantPad1d		missing			its functional form is an operator
@@ -51,7 +51,7 @@ nn.module	torch::nn::ConvTranspose2d		missing			its functional form is an operat
 nn.module	torch::nn::ConvTranspose3d		missing			its functional form is an operator
 nn.module	torch::nn::CosineEmbeddingLoss		missing			its functional form is an operator
 nn.module	torch::nn::CosineSimilarity		missing			its functional form is an operator
-nn.module	torch::nn::CrossEntropyLoss	MlCrossEntropyLoss	verified	test_ml_frontend frontend/layers		
+nn.module	torch::nn::CrossEntropyLoss	MlCrossEntropyLoss	verified	test_ml_frontend frontend/layers frontend/losses		bit for bit against the C++ module with the class weight (mean, sum, none; ignore_index, label smoothing, probability targets), on imbalanced targets
 nn.module	torch::nn::CrossMapLRN2d		missing			composite: no single operator
 nn.module	torch::nn::CTCLoss		missing			its functional form is an operator
 nn.module	torch::nn::Dropout	MlDropout	verified	test_ml_frontend frontend/nn		
@@ -105,9 +105,9 @@ nn.module	torch::nn::ModuleList		missing
 nn.module	torch::nn::MSELoss	MlMSELoss	verified	test_ml_frontend frontend/nn		
 nn.module	torch::nn::MultiheadAttention		missing			composite: no single operator; built from linear and scaled_dot_product_attention
 nn.module	torch::nn::MultiLabelMarginLoss		missing			its functional form is an operator
-nn.module	torch::nn::MultiLabelSoftMarginLoss		missing			its functional form is an operator
-nn.module	torch::nn::MultiMarginLoss		missing			its functional form is an operator
-nn.module	torch::nn::NLLLoss	MlNLLLoss	verified	test_ml_frontend frontend/modules		bit for bit against the C++ module, with ignore_index; the weight option is not bound
+nn.module	torch::nn::MultiLabelSoftMarginLoss		missing			composite: no single operator; built from log_sigmoid, with an optional class weight
+nn.module	torch::nn::MultiMarginLoss		missing			its functional form is an operator; multi_margin_loss takes the weight
+nn.module	torch::nn::NLLLoss	MlNLLLoss	verified	test_ml_frontend frontend/modules frontend/losses		bit for bit against the C++ module, with ignore_index and the class weight, on imbalanced targets
 nn.module	torch::nn::PairwiseDistance		missing			its functional form is an operator
 nn.module	torch::nn::ParameterDict		missing			MlModule.register_parameter covers the registration
 nn.module	torch::nn::ParameterList		missing			MlModule.register_parameter covers the registration
