@@ -581,6 +581,27 @@ static IronLIR_ValueId global_ident_slot(HIR_to_LIR_Ctx *ctx,
     return get_global_slot(ctx, g);
 }
 
+/* The slot of a module global that holds its value in place (an object, an
+ * interface value, a heap binding): the place a field write or a mutating
+ * method goes through, since a load of it is a copy. A global holding a
+ * `shared` or `weak` handle or a pointer has no such place: the loaded value
+ * is the pointer, as for a local (see the receiver rule in the method call
+ * arm), and its slot is the address of the static that holds the pointer.
+ * The declared type decides, not the expression's type, which differs for a
+ * narrowed global. IRON_LIR_VALUE_INVALID for those and for a non-global. */
+static IronLIR_ValueId global_value_place(HIR_to_LIR_Ctx *ctx,
+                                          IronHIR_Expr *e) {
+    if (!e || e->kind != IRON_HIR_EXPR_IDENT) return IRON_LIR_VALUE_INVALID;
+    if (e->ident.var_id != IRON_HIR_VAR_INVALID) return IRON_LIR_VALUE_INVALID;
+    const IronHIR_Global *g = find_module_global(ctx, e->ident.name);
+    if (!g) return IRON_LIR_VALUE_INVALID;
+    if (g->type && (g->type->kind == IRON_TYPE_RC ||
+                    g->type->kind == IRON_TYPE_WEAK_RC ||
+                    g->type->kind == IRON_TYPE_PTR))
+        return IRON_LIR_VALUE_INVALID;
+    return get_global_slot(ctx, g);
+}
+
 /* Emit an instruction into the entry block, ensuring it goes BEFORE any
  * terminator.  Used for constants that need to be visible everywhere. */
 static void insert_in_entry_before_terminator(HIR_to_LIR_Ctx *ctx,
@@ -4086,16 +4107,18 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         if (!is_static_call) {
             IronLIR_ValueId self_val = IRON_LIR_VALUE_INVALID;
             /* Module-global receiver + pointer-receiver callee (2026-07
-             * remediation): pass the SLOT so the callee mutates the static
-             * in place (lowering the ident yields a struct COPY and the
-             * mutation would vanish — the local-var path has no such copy
-             * because self_by_addr takes the alloca'd binding's address). */
+             * remediation): for a global holding its value in place, pass
+             * the SLOT so the callee mutates the static in place (lowering
+             * the ident yields a struct COPY and the mutation would vanish).
+             * A global `shared` / `weak` handle or pointer takes the LOAD
+             * below, which is the handle the callee wants and keeps the
+             * receiver pinned for the call (#1531). */
             bool pointer_receiver_callee =
                 callee_is_mut_receiver ||
                 strcmp(mangled, "timer_update") == 0 ||
                 strcmp(mangled, "timer_reset") == 0;
             if (pointer_receiver_callee) {
-                self_val = global_ident_slot(ctx, expr->method_call.object);
+                self_val = global_value_place(ctx, expr->method_call.object);
             }
             /* Pointer-receiver callee + receiver is a mutable binding with a
              * value-typed alloca (local `var`, honored `var` param, or a
@@ -5404,12 +5427,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 if (fai >= 0) obj = ctx->var_alloca_map[fai].value;
             }
             /* Module global (2026-07 remediation): same in-place rule —
-             * SET_FIELD on the slot writes the static's field directly
-             * (lowering the object yields a LOAD whose emitted value is a
-             * struct COPY; the write would vanish). emit_c's SET_FIELD arm
-             * renders a slot object as `_vSlot->field = ...`. */
+             * SET_FIELD on the slot of a global holding its value in place
+             * writes the static's field directly (lowering the object yields
+             * a LOAD whose emitted value is a struct COPY; the write would
+             * vanish). emit_c's SET_FIELD arm renders a slot object as
+             * `_vSlot->field = ...`. A global `shared` / `weak` handle or
+             * pointer writes through the loaded handle instead (#1531). */
             if (obj == IRON_LIR_VALUE_INVALID) {
-                obj = global_ident_slot(ctx, target->field_access.object);
+                obj = global_value_place(ctx, target->field_access.object);
             }
             if (obj == IRON_LIR_VALUE_INVALID) {
                 obj = lower_expr(ctx, target->field_access.object);
