@@ -500,6 +500,7 @@ def main():
                   "diagnostics refresh when another file is saved: %s" % codes(got))
 
             for rel, text in {"src/deep/util.iron": "pub func utility() {}\n",
+                              "vendor/tools/tests/check.iron": "func skip_me() {}\n",
                               "vendor/tools/src/lib.iron": "pub func tool_fn() {}\n",
                               "src/links.iron": "import deep.util\nimport tools as t\nimport absent\n"}.items():
                 path = Path(root) / rel
@@ -512,6 +513,14 @@ def main():
                    for x in links] == [(c.uri("src/deep/util.iron"), 7, 16),
                                        (c.uri("vendor/tools/src/lib.iron"), 7, 12)],
                   "dotted and vendored import links cover only the module path")
+
+            # The resolver sees package files outside the editor's index.
+            extra = Path(root) / "src/deep/util"
+            extra.mkdir()
+            (extra / "other.iron").write_text("")
+            (Path(root) / "vendor/tools/src/lib.iron").unlink()
+            links = c.request("textDocument/documentLink", {"textDocument": {"uri": c.uri("src/links.iron")}})
+            check(links == [], "no links to ambiguous, deleted or excluded sources")
 
             c.request("shutdown", None)
             c.notify("exit", None)

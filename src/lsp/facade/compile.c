@@ -246,6 +246,20 @@ bool ilsp_package_source_root(const char *path, char *root, size_t cap) {
     return strncmp(rel, "src/", 4) == 0 || strncmp(rel, "vendor/", 7) == 0;
 }
 
+char **ilsp_package_sources(const char *root) {
+    char **files = NULL;
+    char dir[4200];
+    snprintf(dir, sizeof(dir), "%s/vendor", root);
+    if (path_is_dir(dir)) collect_package_dir(dir, true, &files);
+    ptrdiff_t vendored = arrlen(files);
+    snprintf(dir, sizeof(dir), "%s/src", root);
+    collect_package_dir(dir, false, &files);
+    if (vendored > 1) qsort(files, (size_t)vendored, sizeof(char *), path_ptr_cmp);
+    if (arrlen(files) - vendored > 1)
+        qsort(files + vendored, (size_t)(arrlen(files) - vendored), sizeof(char *), path_ptr_cmp);
+    return files;
+}
+
 /* When the document is a source file of a package (under the src/ or
  * vendor/ of the nearest directory with an iron.toml), prepend the
  * package's other files to *source_io, each under a marker naming its
@@ -268,16 +282,7 @@ static bool package_prepend(char **source_io, const char *doc_file) {
 
     if (!ilsp_package_source_root(path, root, sizeof(root))) return false;
 
-    char **files = NULL;
-    char dir[4200];
-    snprintf(dir, sizeof(dir), "%s/vendor", root);
-    if (path_is_dir(dir)) collect_package_dir(dir, true, &files);
-    ptrdiff_t vendored = arrlen(files);
-    snprintf(dir, sizeof(dir), "%s/src", root);
-    collect_package_dir(dir, false, &files);
-    if (vendored > 1) qsort(files, (size_t)vendored, sizeof(char *), path_ptr_cmp);
-    if (arrlen(files) - vendored > 1)
-        qsort(files + vendored, (size_t)(arrlen(files) - vendored), sizeof(char *), path_ptr_cmp);
+    char **files = ilsp_package_sources(root);
 
     size_t cap = 4096, len = 0, total = 0;
     char *buf = (char *)malloc(cap);

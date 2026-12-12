@@ -926,7 +926,7 @@ void ilsp_handle_code_lens(IronLsp_Server *s, yyjson_doc *request, Iron_Arena *a
 
 /* A module may match a whole directory. Only a unique source has one
  * document-link target. Use the same component matching as the resolver. */
-static const char *module_target(const char *name, const char *root, char **paths, size_t count,
+static const char *module_target(const char *name, const char *root, char **paths,
                                  Iron_Arena *arena) {
     if (iron_is_stdlib_module(name)) {
         char *base = iron_stdlib_lib_dir();
@@ -939,12 +939,9 @@ static const char *module_target(const char *name, const char *root, char **path
         return path && stat(path, &st) == 0 && S_ISREG(st.st_mode) ? path : NULL;
     }
     if (!root) return NULL;
-    size_t prefix = strlen(root);
     const char *found = NULL;
-    for (size_t i = 0; i < count; i++) {
+    for (ptrdiff_t i = 0; i < arrlen(paths); i++) {
         const char *path = paths[i];
-        if (!path || strncmp(path, root, prefix) != 0 ||
-            (strncmp(path + prefix, "/src/", 5) && strncmp(path + prefix, "/vendor/", 8))) continue;
         if (!iron_file_matches_module(path, name, root)) continue;
         if (found) return NULL;
         found = path;
@@ -961,7 +958,7 @@ void ilsp_handle_document_link(IronLsp_Server *s, yyjson_doc *request, Iron_Aren
     if (!reply) return;
     yyjson_mut_val *links = yyjson_mut_arr(reply);
     Iron_Program *program = entry ? entry->program : NULL;
-    size_t count = 0;
+    bool collected = false;
     char **paths = NULL;
     char package[PATH_MAX];
     bool in_package = entry && ilsp_package_source_root(entry->canonical_path, package, sizeof(package));
@@ -971,9 +968,11 @@ void ilsp_handle_document_link(IronLsp_Server *s, yyjson_doc *request, Iron_Aren
             strcmp(decl->span.filename, entry->canonical_path) != 0) continue;
         Iron_ImportDecl *imp = (Iron_ImportDecl *)decl;
         if (!imp->path) continue;
-        if (!paths && in_package && !iron_is_stdlib_module(imp->path))
-            paths = ilsp_workspace_index_snapshot_paths(s->workspace_index, &count);
-        const char *path = module_target(imp->path, in_package ? package : NULL, paths, count, arena);
+        if (!collected && in_package && !iron_is_stdlib_module(imp->path)) {
+            paths = ilsp_package_sources(package);
+            collected = true;
+        }
+        const char *path = module_target(imp->path, in_package ? package : NULL, paths, arena);
         if (!path) continue;
         yyjson_mut_val *link = yyjson_mut_obj(reply);
         ilsp_nav_attach_range(reply, link, "range",
@@ -982,8 +981,8 @@ void ilsp_handle_document_link(IronLsp_Server *s, yyjson_doc *request, Iron_Aren
         yyjson_mut_obj_add_strcpy(reply, link, "target", ilsp_editor_uri(s, target, arena));
         yyjson_mut_arr_append(links, link);
     }
-    for (size_t i = 0; i < count; i++) free(paths[i]);
-    free(paths);
+    for (ptrdiff_t i = 0; i < arrlen(paths); i++) free(paths[i]);
+    arrfree(paths);
     enqueue_result(s, arena, yyjson_obj_get(root, "id"), reply, links);
     yyjson_mut_doc_free(reply);
 }
