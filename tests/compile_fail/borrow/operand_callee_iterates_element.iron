@@ -1,0 +1,17 @@
+-- #1522: the callee iterates the list it was lent and runs the function
+-- on each element; the function replaces the element and reads its parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func each(xs: [String], f: func(String) -> Void) {
+    for x in xs {
+        f(x)
+    }
+}
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    each(xs, func(s: String) {
+        xs[0] = name(9)
+        xs[1] = name(8)
+        println(s.upper())
+    })
+}

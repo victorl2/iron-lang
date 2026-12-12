@@ -1562,7 +1562,8 @@ def operand_callee(g, b):
     value) that does, and reads its parameter afterwards. Near misses: the
     function changes another list, the callee reads its parameter only
     before it runs the function, or the list lent is a local nothing else
-    refers to."""
+    refers to. A callee that reads its parameter only before it runs the
+    function is rejected too and counted apart (`lent_during`)."""
     odecl(g, 'oxs', 'oys')
     g.tag('callee')
     how = g.pick('self', 'lambda', 'named', 'value', 'chain')
@@ -1606,6 +1607,79 @@ def operand_callee(g, b):
     b.line('println("{total}")')
     g.safe = near is not None
     g.must = near is None
+    if near == 'before':
+        # The callee is done with what it was lent before it runs the
+        # function: no memory is read after it is freed. Rejected all the
+        # same, since whether a callee uses a parameter after a function
+        # returned does not tell whether it read it before (`width(k, f())`).
+        g.safe = False
+        g.tag('lent_during')
+    return b
+
+
+def operand_parts(g, b):
+    """The shapes found by probing the rule (#1522): a reference to a part
+    against a change of what holds it (`var` parameters, `self` inside a
+    global), a `drop` block run by a later operand, the runtime's `forEach`
+    given a function that replaces the list or the element, a callee that
+    runs its function parameter as a later operand of its own call. Near
+    misses: the change is of a value that cannot hold the part (an object
+    of numbers), of another list, of another string."""
+    g.tag('parts')
+    kind = g.pick('var_part', 'self_global', 'drop', 'foreach', 'foreach_elem', 'callee_operand')
+    near = g.chance(0.4)
+    g.tag(kind)
+    if near:
+        g.tag('near_other')
+    odecl(g, 'owidth', 'OP')
+    top(g, 'object ONum {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n}')
+    if kind == 'var_part':
+        odecl(g, 'o_renew')
+        top(g, 'func o_renum(var c: ONum) -> Int {\n    c = ONum(4)\n    return 1\n}')
+        if near:
+            top(g, 'func o_part(var c: ONum, var s: String) -> Int {\n    val n = owidth(s, o_renum(c))\n'
+                   '    s = s + "x"\n    return n\n}')
+            b.line('var p = OP(oname(1))')
+            b.line('var c = ONum(1)')
+            b.line('println("{o_part(c, p.nm)}")')
+        else:
+            top(g, 'func o_part(var p: OP, var s: String) -> Int {\n    val n = owidth(s, o_renew(p))\n'
+                   '    s = s + "x"\n    return n\n}')
+            b.line('var p = OP(oname(1))')
+            b.line('println("{o_part(p, p.nm)}")')
+    elif kind == 'self_global':
+        top(g, 'object OHold {\n    var p: OInner\n    init(p: OInner) {\n        self.p = p\n    }\n}')
+        top(g, 'var ohold = OHold(OInner(oname(1)))')
+        top(g, 'var onum = ONum(1)')
+        fn = 'o_renum_g' if near else 'o_rehold'
+        top(g, 'func o_rehold() -> Int {\n    ohold = OHold(OInner(oname(2)))\n    return 1\n}')
+        top(g, 'func o_renum_g() -> Int {\n    onum = ONum(2)\n    return 1\n}')
+        top(g, 'object OInner {\n    var nm: String\n    init(nm: String) {\n        self.nm = nm\n    }\n'
+               f'    func m() -> Int {{\n        val n = owidth(self.nm, {fn}())\n'
+               '        self.nm = self.nm + "x"\n        return n\n    }\n}')
+        b.line('println("{ohold.p.m()}")')
+    elif kind == 'drop':
+        odecl(g, 'oxs', 'oys')
+        target = 'oys' if near else 'oxs'
+        top(g, 'object ODrop {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n'
+               f'    drop {{\n        {target} = [oname(7)]\n    }}\n}}')
+        b.line('println("{owidth(oxs[0], ODrop(1).n)}")')
+    elif kind in ('foreach', 'foreach_elem'):
+        b.line('var xs = [oname(1), oname(2)]')
+        b.line('var ys = [oname(3), oname(4)]')
+        target = 'ys' if near else 'xs'
+        change = f'{target} = [oname(7)]' if kind == 'foreach' else \
+            f'{target}[0] = oname(9)\n    {target}[1] = oname(8)'
+        b.line(f'xs.forEach(func(s: String) {{\n    {change}\n    println(s.upper())\n}})')
+    else:
+        top(g, 'func o_use(s: String, f: func() -> Int) -> Int {\n    return owidth(s, f())\n}')
+        b.line('var s = oname(1)')
+        b.line('var t = oname(2)')
+        target = 't' if near else 's'
+        b.line(f'val total = o_use(s, func() -> Int {{\n    {target} = oname(7)\n    return 1\n}})')
+        b.line('println("{total} {t.len()}")')
+    g.safe = near
+    g.must = not near
     return b
 
 
@@ -1620,8 +1694,11 @@ def area_operand(g):
     g.family = 'operand'
     odecl(g, 'oname')
     b = Body()
-    if g.chance(0.22):
+    r = g.rng.random()
+    if r < 0.2:
         return operand_callee(g, b)
+    if r < 0.4:
+        return operand_parts(g, b)
     what = g.pick('elem', 'elem', 'elem', 'list', 'field', 'object')
     g.tag(what)
     near = g.pick(None, None, None, 'other', 'first', 'bound', 'copy', 'stored', 'inplace') \

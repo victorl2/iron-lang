@@ -1,0 +1,18 @@
+-- #1522: the callee reads what it was lent, runs the function it was
+-- given as a later operand of the same call, and uses what it read.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func use(s: String, f: func() -> Int) -> Int { return width(s, f()) }
+//iron:borrow
+func main() {
+    var s = name(1)
+    val n = use(s, func() -> Int {
+        s = name(7)
+        return 1
+    })
+    println("{n}")
+}

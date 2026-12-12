@@ -1,7 +1,7 @@
 // B3: a callee iterates the map and the set it is given while running the
 // closure; the closure updates the value of a key that is present, which
 // changes no entry, and adds to and removes from other tables.
-func each_m(m: Map[Int, Int], f: func(Int) -> Void) {
+func each_m(var m: Map[Int, Int], f: func(Int) -> Void) {
     for (k, v) in m {
         f(k)
     }

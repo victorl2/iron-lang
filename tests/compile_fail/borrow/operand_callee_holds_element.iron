@@ -1,0 +1,16 @@
+-- #1522: the callee reads an element of the list it was lent, and a later
+-- operand of its own call replaces that element of the global list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+var g = [name(1), name(2)]
+func set_g0() -> Int {
+    g[0] = name(9)
+    return 1
+}
+func f(k: [String]) -> Int {
+    return width(k[0], set_g0())
+}
+//iron:borrow
+func main() {
+    println("{f(g)}")
+}

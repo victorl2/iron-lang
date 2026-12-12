@@ -52,6 +52,13 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
  * (appended to `out`, stb_ds). */
 void iron_borrow_operand_write_edges(const Iron_BorrowSummaries *table, Iron_Node *n,
                                      const Iron_Node ***out);
+/* The `drop` and `copy` blocks the parameters of `decl` may run: what they
+ * change (added to `found`), and the blocks themselves (appended to `out`). */
+void iron_borrow_operand_write_params(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                      Iron_OperandWrite **found);
+void iron_borrow_operand_param_edges(const Iron_Node *decl, const Iron_Node ***out);
+/* Forget what was read of a program (its `drop` and `copy` blocks). */
+void iron_borrow_operand_forget(void);
 /* A method signature of an interface, with or without a default body. */
 bool iron_borrow_operand_is_signature(const Iron_Node *decl);
 void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,

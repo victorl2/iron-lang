@@ -1,0 +1,26 @@
+-- #1522: `map` reads the list it is given as it was when the call was
+-- made and runs the function it is given by name, which replaces the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var gs = [name(1), name(2)]
+func wipe() {
+    gs = [name(7)]
+}
+func wipei() -> Int {
+    gs = [name(7)]
+    return 5
+}
+
+func m(s: String) -> String {
+    gs = [name(7)]
+    return s.upper()
+}
+//iron:borrow
+func main() {
+    val r = gs.map(m)
+    println("{r.len()}")
+}

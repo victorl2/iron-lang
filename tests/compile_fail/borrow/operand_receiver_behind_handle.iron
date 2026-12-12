@@ -1,0 +1,27 @@
+-- #1522: a method that changes its receiver is given the address of a
+-- field of an object behind a handle, and replaces the handle.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object P {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+    func bump() -> Int {
+        gh = shared Holder(P(name(2)))
+        self.nm = self.nm + "x"
+        return self.nm.len()
+    }
+}
+object Holder {
+    var p: P
+    init(p: P) { self.p = p }
+}
+
+var gh = shared Holder(P(name(1)))
+//iron:borrow
+func main() {
+    println("{gh.p.bump()}")
+}

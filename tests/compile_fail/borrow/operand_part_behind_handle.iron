@@ -1,0 +1,31 @@
+-- #1522: a `var` parameter may be a field of an object behind a handle:
+-- the string is read, the later operand replaces the field through the handle.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object P {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+}
+object Holder {
+    var p: P
+    init(p: P) { self.p = p }
+}
+
+func reset(h: shared Holder) -> Int {
+    h.p = P(name(2))
+    return 1
+}
+//iron:borrow
+func f(var s: String, h: shared Holder) -> Int {
+    val n = width(s, reset(h))
+    s = s + "x"
+    return n
+}
+func main() {
+    val h = shared Holder(P(name(1)))
+    println("{f(h.p.nm, h)}")
+}

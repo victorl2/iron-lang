@@ -1,0 +1,29 @@
+-- #1522: the later operand makes a value whose `drop` block replaces the
+-- global list the first argument was read from.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var gs = [name(1), name(2)]
+func wipe() {
+    gs = [name(7)]
+}
+func wipei() -> Int {
+    gs = [name(7)]
+    return 5
+}
+
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop {
+        gs = [name(7)]
+    }
+}
+
+//iron:borrow
+func main() {
+    println("{width(gs[0], D(1).n)}")
+}

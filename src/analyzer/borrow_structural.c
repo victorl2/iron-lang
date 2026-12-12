@@ -689,6 +689,7 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
         arrfree(g_effects[i].writes);
     }
     hmfree(g_effects);
+    iron_borrow_operand_forget();
     g_effect_program = NULL;
     g_effects = NULL;
     iron_method_index_free(g_methods);
@@ -1071,6 +1072,7 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
     Iron_Visitor v = { &w, effect_visit, effect_leave };
     iron_ast_walk(body, &v);
     arrfree(w.keeps);
+    iron_borrow_operand_write_params(g_effect_summaries, decl, &w.writes);
     *writes = w.writes;
     if (iron_borrow_operand_is_signature(decl)) {
         /* A default body under an interface signature: what runs is its
@@ -1122,6 +1124,7 @@ static const Iron_Node **callees_of(const Iron_Node *decl) {
     }
     Iron_Visitor v = { &out, callees_visit, NULL };
     iron_ast_walk(body, &v);
+    iron_borrow_operand_param_edges(decl, &out);
     if (iron_borrow_operand_is_signature(decl))
         iron_borrow_operand_implementations(g_effect_summaries, decl, &out);
     return out;

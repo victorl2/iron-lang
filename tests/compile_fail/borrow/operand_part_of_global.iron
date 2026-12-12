@@ -1,0 +1,30 @@
+-- #1522: `self` may be a part of a global: `self.nm` is read, the later
+-- operand replaces the global object that holds `self`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var gh = Holder(P(name(1)))
+func renew() -> Int {
+    gh = Holder(P(name(2)))
+    return 1
+}
+object P {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+    //iron:borrow
+    func m() -> Int {
+        val n = width(self.nm, renew())
+        self.nm = self.nm + "x"
+        return n
+    }
+}
+object Holder {
+    var p: P
+    init(p: P) { self.p = p }
+}
+func main() {
+    println("{gh.p.m()}")
+}

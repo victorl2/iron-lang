@@ -156,6 +156,39 @@ func main() {
 9
 ```
 
+**An argument changed by a later argument of the same call (`E0377`).** An
+argument that names a variable, a field or an element is read where it is,
+and the call uses it after every argument has been evaluated. Evaluate the
+argument that makes the change first:
+
+```iron
+func width(k: String, n: Int) -> Int {
+    return k.len() + n
+}
+
+func drain(var xs: [String]) -> Int {
+    xs = []
+    return 0
+}
+
+//iron:borrow
+func main() {
+    var xs = ["first", "second"]
+    val n = drain(xs)
+    xs.push("third")
+    println("{width(xs[0], n)}")
+}
+```
+
+```output
+5
+```
+
+`width(xs[0], drain(xs))` is rejected: `drain` would free the string
+`width` was given. The same holds for the two sides of an operator, the
+parts of a string interpolation and a receiver against its arguments
+(manual section 6.9.7).
+
 ## Vouch for a function that needs raw memory
 
 A checked function may not call C directly or touch `*unchecked T`,
