@@ -195,6 +195,8 @@ static _Thread_local BlocksByName *g_blocks;
 static _Thread_local BlocksByType *g_type_blocks;
 static _Thread_local bool          g_blocks_read;
 
+static void forget_signatures(void);
+
 void iron_borrow_operand_forget(void) {
     for (int i = 0; i < (int)shlen(g_blocks); i++) arrfree(g_blocks[i].value);
     shfree(g_blocks);
@@ -203,6 +205,7 @@ void iron_borrow_operand_forget(void) {
     g_blocks = NULL;
     g_type_blocks = NULL;
     g_blocks_read = false;
+    forget_signatures();
 }
 
 static void read_blocks(void) {
@@ -1032,24 +1035,40 @@ void iron_borrow_operand_param_edges(const Iron_Node *decl, const Iron_Node ***o
  * is still a signature: the body is copied into each implementor that does
  * not write its own (iface_defaults.c), and the copies are what runs. The
  * body under the signature is not analyzed and says nothing. */
+typedef struct { const Iron_Node *key; bool value; } SignatureSet;
+static _Thread_local SignatureSet       *g_signatures;
+static _Thread_local const Iron_Program *g_signatures_of;
+
+static void forget_signatures(void) {
+    hmfree(g_signatures);
+    g_signatures = NULL;
+    g_signatures_of = NULL;
+}
+
 bool iron_borrow_operand_is_signature(const Iron_Node *decl) {
     const Iron_Program *program = iron_borrow_structural_program();
     if (!program || !decl || decl->kind != IRON_NODE_FUNC_DECL) return false;
-    int total = program->decl_count + program->prelude_decl_count;
-    for (int j = 0; j < total; j++) {
-        const Iron_Node *cand = program->decls[j];
-        if (!cand || cand->kind != IRON_NODE_INTERFACE_DECL) continue;
-        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)cand;
-        for (int m = 0; m < id->method_count; m++)
-            if (id->method_sigs[m] == decl) return true;
+    /* Asked once for every call in the program: the signatures are read
+     * once, not looked for among the declarations each time. */
+    if (g_signatures_of != program) {
+        forget_signatures();
+        g_signatures_of = program;
+        int total = program->decl_count + program->prelude_decl_count;
+        for (int j = 0; j < total; j++) {
+            const Iron_Node *cand = program->decls[j];
+            if (!cand || cand->kind != IRON_NODE_INTERFACE_DECL) continue;
+            const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)cand;
+            for (int m = 0; m < id->method_count; m++)
+                if (id->method_sigs[m]) hmput(g_signatures, (const Iron_Node *)id->method_sigs[m], true);
+        }
     }
-    return false;
+    return g_signatures && hmgeti(g_signatures, decl) >= 0;
 }
 
 void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,
                                          const Iron_Node ***out) {
     const Iron_Program *program = iron_borrow_structural_program();
-    if (!program || !sig || sig->kind != IRON_NODE_FUNC_DECL) return;
+    if (!program || !iron_borrow_operand_is_signature(sig)) return;
     const char *method = ((const Iron_FuncDecl *)sig)->name;
     int total = program->decl_count + program->prelude_decl_count;
     for (int j = 0; method && j < total; j++) {
