@@ -612,6 +612,17 @@ add_executable(test_borrow_structural test_borrow_structural.c)
 target_link_libraries(test_borrow_structural iron_compiler unity)
 add_test(NAME test_borrow_structural COMMAND test_borrow_structural)
 set_tests_properties(test_borrow_structural PROPERTIES LABELS "unit")
+# What a check leaves on its thread (#1466): the structural rule's method
+# index and effect table, and the prelude's registry. Leak detection is on
+# for these tests in Linux sanitizer builds, as for test_arena_hooks.
+add_executable(test_check_leaks test_check_leaks.c)
+target_link_libraries(test_check_leaks iron_compiler unity pthread)
+add_test(NAME test_check_leaks COMMAND test_check_leaks)
+set_tests_properties(test_check_leaks PROPERTIES LABELS "unit")
+if(IRON_ENABLE_SANITIZERS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_tests_properties(test_check_leaks test_borrow_structural test_method_index PROPERTIES
+        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1:abort_on_error=1")
+endif()
 # Borrow check: B7, threads (#967)
 add_executable(test_borrow_threads test_borrow_threads.c)
 target_link_libraries(test_borrow_threads iron_compiler unity)

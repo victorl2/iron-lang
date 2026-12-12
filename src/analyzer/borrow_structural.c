@@ -338,7 +338,7 @@ static bool element_list(Structural *c, const Iron_Node *e, Place *out, const Ir
  * a named function, or a method of an object type. `params` receives its
  * parameters. NULL for a function value, an interface method, a built-in. */
 /* The methods of the program being checked, by name: built on first use
- * and dropped by iron_borrow_structural_begin. */
+ * and dropped by iron_borrow_structural_begin and iron_borrow_structural_end. */
 static _Thread_local Iron_MethodIndex   *g_methods;
 static _Thread_local const Iron_Program *g_methods_program;
 
@@ -687,6 +687,10 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     g_methods_program = NULL;
     g_effect_summaries = summaries;
     g_generation = 0;
+}
+
+void iron_borrow_structural_end(void) {
+    iron_borrow_structural_begin(NULL);
 }
 
 static void decl_params(const Iron_Node *decl, Iron_Node ***params, int *count, int *recv,

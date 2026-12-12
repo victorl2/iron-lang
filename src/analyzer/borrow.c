@@ -340,6 +340,9 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     clock_t close_started = trace ? clock() : 0;
     iron_borrow_keys_free(keys);
     iron_borrow_cache_close(cache);
+    /* The rules are done: the effect table and the method index they
+     * shared go with them, not with the next check on this thread. */
+    iron_borrow_structural_end();
     clock_t close_done = trace ? clock() : 0;
 
     /* Reported in declaration order, whatever order they were found in. */

@@ -36,6 +36,7 @@
 #include "lsp/server/server.h"
 #include "lsp/server/notifications.h"
 #include "lsp/facade/compile.h"
+#include "analyzer/stdlib_prepend.h"
 #include "runtime/iron_runtime.h"   /* IRON_THREAD_* + iron_cond_timedwait_ms */
 
 #include <setjmp.h>
@@ -98,6 +99,13 @@ static void worker_pull(IronLsp_Server *server, IronLsp_Document *doc,
     ilsp_document_snapshot_free(&snap);
 }
 
+/* The worker is ending (its document closed, or the server is shutting
+ * down): what its last analysis registered on this thread goes with it. */
+static void worker_exit(IronLsp_AstWorkerCtx *ctx) {
+    iron_stdlib_prelude_release();
+    free(ctx);
+}
+
 /* Main thread function. arg is a heap IronLsp_AstWorkerCtx* owned by
  * this function; freed before return. */
 static void *ilsp_ast_worker_main(void *arg) {
@@ -132,7 +140,7 @@ static void *ilsp_ast_worker_main(void *arg) {
                 if (next.kind == ILSP_MSG_SHUTDOWN) {
                     /* Thread exit: free any pending ids; skip the compile. */
                     if (next.pull_request_id) free(next.pull_request_id);
-                    free(ctx);
+                    worker_exit(ctx);
                     return NULL;
                 }
                 if (next.kind == ILSP_MSG_COMPILE) {
@@ -175,7 +183,7 @@ static void *ilsp_ast_worker_main(void *arg) {
         }
     }
 
-    free(ctx);
+    worker_exit(ctx);
     return NULL;
 }
 

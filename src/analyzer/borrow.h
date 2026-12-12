@@ -269,6 +269,9 @@ bool iron_borrow_param_self_iterated_during(const Iron_Node *decl, const Iron_No
  * change. Starts the table of what was read for one check of a program;
  * call it before the keys are built and before the rule runs. */
 void iron_borrow_structural_begin(const struct Iron_BorrowSummaries *summaries);
+/* Frees that table and the method index the rule built, once the rules of
+ * a check have run: nothing of one check is held until the thread's next. */
+void iron_borrow_structural_end(void);
 /* A hash of the lists `decl` (a function or a method) may change, as B3
  * sees them from a call, with the positions its reports quote. */
 uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl);

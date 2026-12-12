@@ -1788,6 +1788,19 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_switches_smoke OK"
         TIMEOUT 300
     )
+    # `ironc check` leaves nothing allocated when it exits (#1466).
+    # LeakSanitizer is unsupported on macOS and the suite runs with
+    # detect_leaks=0, so the script turns it on for itself.
+    if(IRON_ENABLE_SANITIZERS AND IRON_SANITIZER STREQUAL "address" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(
+            NAME test_check_leaks_smoke
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/check_leaks.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_check_leaks_smoke PROPERTIES
+            PASS_REGULAR_EXPRESSION "check_leaks OK"
+            TIMEOUT 300
+        )
+    endif()
     # Doc Test directives: a misspelt one fails instead of being ignored.
     add_test(
         NAME test_doc_examples_directives_smoke

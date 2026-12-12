@@ -682,6 +682,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
         free(original);
         free(base_dir);
         iron_stdlib_elide_request(false);
+        iron_stdlib_prelude_release();
         return found ? 0 : 1;
     }
     if ((json || witness) && original) {
@@ -725,5 +726,6 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     free(source);
     free(original);
     free(base_dir);
+    iron_stdlib_prelude_release();
     return exit_code;
 }
