@@ -2631,6 +2631,39 @@ file unless marked `pub` (section 5.3). The word `private` is not accepted
 share one namespace, so two files may not declare the same top-level name,
 whether or not either is `pub` (`E0201`).
 
+**The standard library.** The declarations of the standard library
+(section 9) are not marked `pub`, and a program may use them, with these
+exceptions, which are private to the library (`E0320` in any file of a
+program):
+
+- its top-level helper functions and tables, and its `extern`
+  declarations (`json_validate_blocks`, `JSON_POW10`,
+  `iron_worker_pool_close`);
+- the fields in which an object of the library holds a runtime handle: a
+  pointer, a handle of the runtime, a placeholder for the runtime's own
+  representation, or a `shared` reference to an object made only of
+  these (`handle` of `Pool`, `inner` of `Arena`, `owner` of `Tensor`).
+  Reading and writing such a field are both uses.
+
+An object with such a field has no field-wise constructor in a program:
+`JsonBuffer(4096)` is `E0320`. Values of these types come from the
+documented constructors and functions (`Arena(bytes)`, `Pool(name,
+workers)`, `AtomicInt.new(0)`, `Json.parse(text)`).
+
+The rule goes by where code is written, not by what it is expanded for: a
+reflection loop (section 8.1) in a program that reaches such a field with
+`value.(f)`, or names such a function in its body, is rejected like the
+written access, and the error is reported on the function that holds the
+loop. Reflection in the library's own functions is unaffected, and so are
+the properties of a field (`f.name`, `f.type`).
+
+The list is `src/analyzer/stdlib_private.c`. Everything else in the library
+is usable from a program whether or not it is documented in section 9:
+other fields, methods, static functions and types have not been divided
+into public and private yet. Descriptor fields (`fd` of `FileHandle`,
+`TcpSocket` and the http connection types) and `handle` of `Hasher`,
+`MysqlStmt` and `MysqlResult` are still readable for that reason.
+
 ### 5.11 Capabilities
 
 Every function has a set of *capabilities*: the kinds of effect on the
@@ -6705,6 +6738,8 @@ handle, `await value.(f)` waits for that field's task.
 `value.(f)` becomes a direct access to that field. It may appear on either
 side of assignment when the field and value are writable. A default method
 in an interface may read private fields after an object opts in with `impl`.
+The fields the standard library keeps to itself are the exception: a
+program's reflection loop that reaches one is `E0320` (section 5.10).
 
 ```iron
 interface Describe {
@@ -6764,6 +6799,9 @@ values. A module function may be generic, like a top-level function
 (section 5.2): its type arguments are inferred from the arguments, as in
 `Json.encode_list(points)` (`func Json.encode_list[T: JsonEncodable](xs:
 [T]) -> String`).
+
+The library's helper functions, tables, `extern` declarations and the
+fields that hold a runtime handle are private to it (section 5.10).
 
 ### 9.1 Built-in functions
 
@@ -8121,7 +8159,7 @@ codes cited in this manual:
 | E0299, E0301 | dereferencing a `weak`; `shared` inside an arena block |
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
-| E0320, E0321 | private declaration used from another file; standalone `func Type.method` form |
+| E0320, E0321 | private declaration used from another file, or a name private to the standard library used in a program; standalone `func Type.method` form |
 | E0322, E0323, E0324, E0325, E0326 | unsupported `is`; unsupported match subject; lambda parameter type; awaited twice; thread pools |
 | E0328, E0329, E0330 | implicit copy or capture of a list or an interface value; indexing an unordered list; address of a growable list element or of a field inside one |
 | E0368 | invalid `//iron:align`, or over-aligned storage not supported yet |
