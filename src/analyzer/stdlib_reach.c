@@ -82,8 +82,7 @@ typedef struct {
     NameSet  *method_names;  /* method call and field names seen */
     NameSet  *type_names;    /* types reached */
     NameSet  *iface_names;   /* names of interface methods */
-    NameList *iface_of;      /* interface method name -> interface decls */
-    NameList *implementors;  /* interface name -> its standard library implementors */
+    NameList *implementors;  /* interface name -> every type declaring it (impl, patch impl) */
     NameSet  *dispatched;    /* implementors of a reached interface */
     NameSet  *all_funcs;     /* names of every free function */
     NameList *funcs;         /* candidate free functions by name */
@@ -191,51 +190,6 @@ static void reach_method(Reach *r, const char *name) {
     }
     if (shgeti(r->iface_names, name) >= 0)
         for (ptrdiff_t k = 0; k < shlen(r->dispatched); k++) reach_dispatch(r, r->dispatched[k].key, name);
-}
-
-/* The parameters of a method, its receiver left out. */
-static int method_arity(const Iron_MethodDecl *m) {
-    return m->param_count - (m->is_receiver_form ? 1 : 0);
-}
-
-/* The parameters interface `id` gives its method `name`, or -1. */
-static int interface_arity(const Iron_InterfaceDecl *id, const char *name) {
-    for (int i = 0; i < id->method_count; i++) {
-        const Iron_Node *s = id->method_sigs[i];
-        if (s && s->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)s)->name &&
-            strcmp(((const Iron_FuncDecl *)s)->name, name) == 0)
-            return ((const Iron_FuncDecl *)s)->param_count;
-    }
-    return -1;
-}
-
-/* Whether every interface declaring method `name` with m's number of
- * parameters is one `type` declares it implements. Otherwise the method
- * may satisfy an interface by its shape alone (a constraint), and a call
- * through that interface is not followed here: the method stays a root.
- * A method with another number of parameters cannot satisfy that
- * interface's (MlLayer.forward(x) and MlFunction.forward(ctx, inputs)). */
-static bool implements_all(Reach *r, const Iron_MethodDecl *m) {
-    const char *type = m->type_name;
-    const char *name = m->method_name;
-    ptrdiff_t f = shgeti(r->iface_of, name);
-    ptrdiff_t t = shgeti(r->types, type);
-    if (f < 0 || t < 0) return false;
-    const Iron_ObjectDecl *o = NULL;
-    for (ptrdiff_t k = 0; k < arrlen(r->types[t].value) && !o; k++) {
-        const Iron_Node *d = r->program->decls[r->types[t].value[k]];
-        if (d->kind == IRON_NODE_OBJECT_DECL) o = (const Iron_ObjectDecl *)d;
-    }
-    if (!o) return false;
-    for (ptrdiff_t k = 0; k < arrlen(r->iface_of[f].value); k++) {
-        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)r->program->decls[r->iface_of[f].value[k]];
-        if (interface_arity(id, name) != method_arity(m)) continue;
-        bool found = false;
-        for (int j = 0; j < o->implements_count && !found; j++)
-            found = o->implements_names[j] && id->name && strcmp(o->implements_names[j], id->name) == 0;
-        if (!found) return false;
-    }
-    return true;
 }
 
 static void reach_ident(Reach *r, const char *name) {
@@ -393,7 +347,6 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
     sh_new_arena(r.method_names);
     sh_new_arena(r.type_names);
     sh_new_arena(r.iface_names);
-    sh_new_arena(r.iface_of);
     sh_new_arena(r.implementors);
     sh_new_arena(r.dispatched);
     sh_new_arena(r.all_funcs);
@@ -416,17 +369,21 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
             Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)d;
             for (int k = 0; k < id->method_count; k++) {
                 Iron_Node *s = id->method_sigs[k];
-                if (s && s->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)s)->name) {
+                if (s && s->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)s)->name)
                     shput(r.iface_names, (char *)((Iron_FuncDecl *)s)->name, 1);
-                    list_add(&r.iface_of, ((Iron_FuncDecl *)s)->name, i);
-                }
             }
         } else if (d->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)d)->name) {
             shput(r.all_funcs, (char *)((Iron_FuncDecl *)d)->name, 1);
-        } else if (is_stdlib(d) && d->kind == IRON_NODE_OBJECT_DECL &&
-                   !((Iron_ObjectDecl *)d)->is_patch && ((Iron_ObjectDecl *)d)->name) {
-            list_add(&r.types, ((Iron_ObjectDecl *)d)->name, i);
+        } else if (d->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)d)->name) {
+            /* Conformance is nominal (#1224, type_satisfies_constraint):
+             * a type implements an interface through its own `impl` list
+             * or a `patch object T impl I`, in any file, the program's
+             * included. `extends` passes no conformance on. A method
+             * reached only through such an interface is kept by
+             * reach_interface, so every method with a body is a
+             * candidate (#1448). */
             Iron_ObjectDecl *o = (Iron_ObjectDecl *)d;
+            if (is_stdlib(d) && !o->is_patch) list_add(&r.types, o->name, i);
             for (int k = 0; k < o->implements_count; k++)
                 if (o->implements_names[k]) list_add(&r.implementors, o->implements_names[k], i);
         } else if (is_stdlib(d) && d->kind == IRON_NODE_ENUM_DECL && ((Iron_EnumDecl *)d)->name) {
@@ -452,11 +409,6 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
                            : ((Iron_MethodDecl *)d)->generic_param_count > 0;
         bool candidate = has_statements(*slot) && !generic;
         if (candidate && !all) candidate = !takes_values(&r, *slot);
-        if (candidate && !all && d->kind == IRON_NODE_METHOD_DECL)
-            candidate = !((Iron_MethodDecl *)d)->method_name ||
-                        shgeti(r.iface_names, ((Iron_MethodDecl *)d)->method_name) < 0 ||
-                        (((Iron_MethodDecl *)d)->type_name &&
-                         implements_all(&r, (Iron_MethodDecl *)d));
         if (!candidate && !all) { keep(&r, i); continue; }
         if (d->kind == IRON_NODE_FUNC_DECL) {
             const char *name = ((Iron_FuncDecl *)d)->name;
@@ -513,7 +465,6 @@ int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
     shfree(r.method_names);
     shfree(r.type_names);
     shfree(r.iface_names);
-    list_free(&r.iface_of);
     list_free(&r.implementors);
     shfree(r.dispatched);
     shfree(r.all_funcs);
