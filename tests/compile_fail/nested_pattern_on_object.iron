@@ -1,0 +1,15 @@
+// #1544: a nested pattern on a object payload is a type error.
+object P {
+    val n: Int
+}
+
+enum In { X(Int) }
+enum Out { A(P), B }
+
+func main() {
+    val o = Out.A(P(1))
+    match o {
+        Out.A(In.X(a)) -> { println("x {a}") }
+        Out.B -> { println("b") }
+    }
+}
