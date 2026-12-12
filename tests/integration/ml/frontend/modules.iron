@@ -1,0 +1,231 @@
+// modules.iron -- the modules, initializations and parameter utilities
+// that had no test of their own, against native C++ (#1100).
+//
+// modules_ref.cpp does the same with LibTorch's C++ API: each layer is
+// made right after a fixed seed, and each input is drawn right after
+// another, so both sides draw the same numbers; run_frontend.sh checks the
+// two print the same lines. Every value is printed as its bits, so the
+// comparison has no tolerance: both sides run the same LibTorch kernels
+// on one thread, and any difference is a binding error.
+//
+// For each layer: the output, the gradient of the input and of every
+// parameter after backward of the output's sum, and the buffers; training
+// and evaluation mode where they differ.
+import ml
+import os
+
+func must[T](r: MlResult[T]) -> T {
+    match r {
+        MlResult.Ok(v) -> return v
+        MlResult.Err(e) -> {
+            println("unexpected error: {e.to_string()}")
+            OS.exit(2)
+        }
+    }
+    return must(r)
+}
+
+func expect_ok(e: MlError?) {
+    if e != null {
+        println("unexpected error: {e.to_string()}")
+        OS.exit(2)
+    }
+}
+
+func show(label: String, t: Tensor) {
+    var sizes: [String] = []
+    for s in t.sizes() {
+        sizes.push("{s}")
+    }
+    var bits: [String] = []
+    match t.to_floats() {
+        MlResult.Ok(vs) -> {
+            for v in vs {
+                bits.push("{v.to_bits()}")
+            }
+        }
+        MlResult.Err(e) -> bits.push("error")
+    }
+    var g = 0
+    if t.requires_grad() {
+        g = 1
+    }
+    println("{label}: dtype={t.dtype_name()} sizes=[{",".join(sizes)}] grad={g} values=[{" ".join(bits)}]")
+}
+
+func f32() -> MlTensorOptions {
+    return MlTensorOptions.of(MlDtype.Float32, MlDevice.cpu())
+}
+
+// An input drawn right after seed.
+func input(seed: Int, sizes: [Int]) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(must(Ml.randn_with(sizes, f32())).requires_grad_())
+}
+
+// Values in [0, 1) drawn right after seed, without gradients.
+func target(seed: Int, sizes: [Int]) -> Tensor {
+    Ml.manual_seed(seed)
+    return must(Ml.rand_with(sizes, f32()))
+}
+
+// The output, then backward of its sum: the input's gradient and each
+// parameter's.
+func check(label: String, m: MlModule, x: Tensor, out: Tensor) {
+    show("{label} out", out)
+    expect_ok(must(out.sum()).backward())
+    val gx = x.grad()
+    if gx != null {
+        show("{label} input grad", gx)
+    }
+    for p in m.named_parameters() {
+        val g = p.tensor.grad()
+        if g != null {
+            show("{label} {p.name} grad", g)
+        }
+    }
+    for b in m.named_buffers() {
+        show("{label} buffer {b.name}", b.tensor)
+    }
+}
+
+func layers() {
+    Ml.manual_seed(1)
+    val avg = must(MlAvgPool2d.new_with(MlAvgPool2dOptions([3], [2], [1], true, false)))
+    val x1 = input(101, [1, 2, 5, 5])
+    check("avg_pool2d", avg.module(), x1, must(avg.forward(x1)))
+
+    Ml.manual_seed(2)
+    val bn1 = must(MlBatchNorm1d.new(3))
+    val x2 = input(102, [4, 3, 5])
+    check("batch_norm1d train", bn1.module(), x2, must(bn1.forward(x2)))
+    expect_ok(bn1.module().eval())
+    show("batch_norm1d eval out", must(bn1.forward(input(112, [4, 3, 5]))))
+
+    // momentum null: the running statistics are a cumulative average.
+    Ml.manual_seed(3)
+    val bn3 = must(MlBatchNorm3d.new_with(MlBatchNorm3dOptions(2, 0.001, null, true, true)))
+    show("batch_norm3d first", must(bn3.forward(input(103, [2, 2, 3, 3, 3]))))
+    val x3 = input(113, [2, 2, 3, 3, 3])
+    check("batch_norm3d second", bn3.module(), x3, must(bn3.forward(x3)))
+
+    Ml.manual_seed(4)
+    val bce = must(MlBCEWithLogitsLoss.new())
+    val x4 = input(104, [4, 3])
+    check("bce_with_logits mean", bce.module(), x4, must(bce.forward(x4, target(114, [4, 3]))))
+    val bce_sum = must(MlBCEWithLogitsLoss.new_with(MlBCEWithLogitsLossOptions(MlReduction.Sum)))
+    val x4b = input(124, [4, 3])
+    check("bce_with_logits sum", bce_sum.module(), x4b, must(bce_sum.forward(x4b, target(134, [4, 3]))))
+
+    Ml.manual_seed(5)
+    val conv1 = must(MlConv1d.new_with(MlConv1dOptions(2, 4, [3], [2], [1], [1], 2, true, MlPaddingMode.Reflect)))
+    val x5 = input(105, [2, 2, 7])
+    check("conv1d", conv1.module(), x5, must(conv1.forward(x5)))
+
+    Ml.manual_seed(6)
+    val conv3 = must(MlConv3d.new(2, 3, [2]))
+    val x6 = input(106, [1, 2, 3, 4, 3])
+    check("conv3d", conv3.module(), x6, must(conv3.forward(x6)))
+
+    Ml.manual_seed(7)
+    val dropout = must(MlDropout2d.new_with(MlDropout2dOptions(0.5)))
+    val x7 = input(107, [2, 4, 3, 3])
+    Ml.manual_seed(117)
+    check("dropout2d train", dropout.module(), x7, must(dropout.forward(x7)))
+    expect_ok(dropout.module().eval())
+    show("dropout2d eval out", must(dropout.forward(input(127, [2, 4, 3, 3]))))
+
+    Ml.manual_seed(8)
+    val gn = must(MlGroupNorm.new_with(MlGroupNormOptions(2, 4, 0.0001, true)))
+    val x8 = input(108, [2, 4, 3])
+    check("group_norm", gn.module(), x8, must(gn.forward(x8)))
+
+    Ml.manual_seed(9)
+    val id = must(MlIdentity.new())
+    val x9 = input(109, [2, 3])
+    check("identity", id.module(), x9, must(id.forward(x9)))
+
+    Ml.manual_seed(10)
+    val l1 = must(MlL1Loss.new())
+    val x10 = input(110, [3, 4])
+    check("l1 mean", l1.module(), x10, must(l1.forward(x10, target(120, [3, 4]))))
+    val l1_none = must(MlL1Loss.new_with(MlL1LossOptions(MlReduction.None)))
+    val x10b = input(130, [3, 4])
+    check("l1 none", l1_none.module(), x10b, must(l1_none.forward(x10b, target(140, [3, 4]))))
+
+    Ml.manual_seed(11)
+    val leaky = must(MlLeakyReLU.new_with(MlLeakyReLUOptions(0.1)))
+    val x11 = input(111, [2, 5])
+    check("leaky_relu", leaky.module(), x11, must(leaky.forward(x11)))
+
+    // ignore_index 1: the rows labelled 1 count for nothing.
+    Ml.manual_seed(12)
+    val nll = must(MlNLLLoss.new_with(MlNLLLossOptions(MlReduction.Mean, 1)))
+    val x12 = input(121, [4, 3])
+    val labels = must(Ml.from_ints([0, 1, 2, 1], [4], MlDevice.cpu()))
+    check("nll", nll.module(), x12, must(nll.forward(must(x12.log_softmax_int(1)), labels)))
+
+    Ml.manual_seed(13)
+    val sig = must(MlSigmoid.new())
+    val x13 = input(131, [2, 4])
+    check("sigmoid", sig.module(), x13, must(sig.forward(x13)))
+
+    Ml.manual_seed(14)
+    val soft = must(MlSoftmax.new(1))
+    val x14 = input(141, [3, 4])
+    check("softmax", soft.module(), x14, must(soft.forward(x14)))
+}
+
+func zeros(sizes: [Int]) -> Tensor {
+    return must(Ml.zeros_with(sizes, f32()))
+}
+
+func inits() {
+    Ml.manual_seed(21)
+    show("dirac", must(MlInit.dirac(zeros([4, 2, 3]))))
+    Ml.manual_seed(22)
+    show("eye", must(MlInit.eye(zeros([3, 5]))))
+    Ml.manual_seed(23)
+    show("normal", must(MlInit.normal(zeros([3, 4]), 0.5, 2.0)))
+    Ml.manual_seed(24)
+    show("ones", must(MlInit.ones(zeros([2, 3]))))
+    Ml.manual_seed(25)
+    show("orthogonal", must(MlInit.orthogonal(zeros([3, 5]), 1.5)))
+    Ml.manual_seed(26)
+    show("sparse", must(MlInit.sparse(zeros([6, 3]), 0.5, 0.01)))
+    Ml.manual_seed(27)
+    show("uniform", must(MlInit.uniform(zeros([3, 4]), -1.0, 2.0)))
+    Ml.manual_seed(28)
+    show("kaiming_uniform", must(MlInit.kaiming_uniform(zeros([4, 6]), 0.1, MlFanMode.FanIn, MlNonlinearity.LeakyReLU)))
+    Ml.manual_seed(29)
+    show("xavier_normal", must(MlInit.xavier_normal(zeros([4, 6]), 2.0)))
+    Ml.manual_seed(30)
+    show("zeros", must(MlInit.zeros(must(Ml.ones_with([2, 3], f32())))))
+}
+
+func utils() {
+    Ml.manual_seed(31)
+    val lin = must(MlLinear.new(3, 2))
+    val x = input(131, [4, 3])
+    expect_ok(must(must(lin.forward(x)).sum()).backward())
+    val params = lin.module().parameters()
+    expect_ok(Ml.clip_grad_value(params, 0.5))
+    for p in lin.module().named_parameters() {
+        val g = p.tensor.grad()
+        if g != null {
+            show("clipped {p.name} grad", g)
+        }
+    }
+    val vec = must(Ml.parameters_to_vector(params))
+    show("parameters_to_vector", vec)
+    expect_ok(Ml.vector_to_parameters(must(vec.mul_scalar(MlScalar.float(-2.0))), params))
+    for p in lin.module().named_parameters() {
+        show("vector_to_parameters {p.name}", p.tensor)
+    }
+}
+
+func main() {
+    layers()
+    inits()
+    utils()
+}
