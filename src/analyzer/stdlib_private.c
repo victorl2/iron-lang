@@ -107,7 +107,6 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "RWWriteGuard", "inner" },
     { "Set", "inner" },
     { "StringBuilder", "data" },
-    { "WebSocket", "handle" },
     /* END PRIVATE FIELDS */
     { NULL, NULL }
 };

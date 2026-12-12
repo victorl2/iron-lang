@@ -32,7 +32,9 @@ OPEN_DECLS = {"json_encode_list", "json_decode_list",
 # Fields that hold a runtime handle and stay reachable because a test or an
 # app of the repository uses them. Descriptors (`fd`) are left as a family:
 # apps/inventory writes to a connection with TcpSocket(connection.fd).
-OPEN_FIELDS = {("Hasher", "handle"), ("MysqlStmt", "handle"), ("MysqlResult", "handle")}
+# tests/fuzz/pf_ws.py passes made-up WebSocket handles to the runtime.
+OPEN_FIELDS = {("Hasher", "handle"), ("MysqlStmt", "handle"), ("MysqlResult", "handle"),
+               ("WebSocket", "handle")}
 # The representation of a task: a program cannot name these types at all
 # (E0202, "task handles can only be created by spawn").
 TASK_TYPES = {"IronTaskTicket", "IronTaskHandle"}
