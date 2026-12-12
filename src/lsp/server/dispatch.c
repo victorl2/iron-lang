@@ -50,6 +50,7 @@ void ilsp_handle_didChangeWatchedFiles   (IronLsp_Server *s, yyjson_doc *doc, Ir
 /* Plan 05: pull-diagnostic request. */
 void ilsp_handle_text_document_diagnostic(IronLsp_Server *s, yyjson_doc *doc, Iron_Arena *arena);
 
+void ilsp_handle_code_lens(IronLsp_Server *, yyjson_doc *, Iron_Arena *);
 void ilsp_handle_call_hierarchy(IronLsp_Server *, yyjson_doc *, Iron_Arena *);
 
 /* Phase 3 Plan 03: navigation handlers (handlers_nav.c). */
@@ -147,6 +148,7 @@ const IronLsp_HandlerEntry ilsp_handler_table[] = {
     { "textDocument/codeAction",           ilsp_handle_text_document_code_action,      true,  "codeActionProvider"    },
     /* Phase 4 Plan 04-02 (EDIT-01): textDocument/completion. Sort:
      * "completion" < "declaration" because 'c'(0x63) < 'd'(0x64). */
+    { "textDocument/codeLens",             ilsp_handle_code_lens, true, "codeLensProvider" },
     { "textDocument/completion",           ilsp_handle_text_document_completion,       true,  "completionProvider"    },
     /* Plan 03 Task 02 (NAV-03): declaration. */
     { "textDocument/declaration",          ilsp_handle_text_document_declaration,      true,  "declarationProvider"   },

@@ -872,3 +872,48 @@ void ilsp_handle_call_hierarchy(IronLsp_Server *server, yyjson_doc *request, Iro
     enqueue_result(server, arena, id, reply, items);
     yyjson_mut_doc_free(reply);
 }
+
+static void add_lens(yyjson_mut_doc *reply, yyjson_mut_val *lenses, IronLsp_Range range,
+                     const char *title, const char *command, const char *uri, const char *test) {
+    yyjson_mut_val *lens = yyjson_mut_obj(reply);
+    ilsp_nav_attach_range(reply, lens, "range", range);
+    yyjson_mut_val *cmd = yyjson_mut_obj_add_obj(reply, lens, "command");
+    yyjson_mut_obj_add_str(reply, cmd, "command", command);
+    yyjson_mut_obj_add_str(reply, cmd, "title", title);
+    yyjson_mut_val *args = yyjson_mut_obj_add_arr(reply, cmd, "arguments");
+    yyjson_mut_arr_add_strcpy(reply, args, uri);
+    if (test) yyjson_mut_arr_add_strcpy(reply, args, test);
+    yyjson_mut_arr_append(lenses, lens);
+}
+
+void ilsp_handle_code_lens(IronLsp_Server *s, yyjson_doc *request, Iron_Arena *arena) {
+    yyjson_val *root = yyjson_doc_get_root(request);
+    const char *uri = ilsp_nav_parse_uri(yyjson_obj_get(root, "params"));
+    IronLsp_IndexEntry *entry = ilsp_workspace_index_lookup(s->workspace_index, uri);
+    yyjson_alc alc = ilsp_json_alc(arena);
+    yyjson_mut_doc *reply = yyjson_mut_doc_new(&alc);
+    if (!reply) return;
+    yyjson_mut_val *lenses = yyjson_mut_arr(reply);
+    Iron_Program *program = entry ? entry->program : NULL;
+    for (int i = 0; program && i < program->decl_count; i++) {
+        Iron_Node *decl = program->decls[i];
+        if (!decl || decl->kind != IRON_NODE_FUNC_DECL || !decl->span.filename ||
+            strcmp(decl->span.filename, entry->canonical_path) != 0) continue;
+        Iron_FuncDecl *fn = (Iron_FuncDecl *)decl;
+        if (fn->is_test) {
+            Iron_Span span = fn->span;
+            span.end_line = span.line;
+            span.end_col = span.col + 3;
+            IronLsp_Range range = ilsp_nav_entry_span_to_range(entry, span, s->position_encoding);
+            add_lens(reply, lenses, range, "Run Test", "iron.runTest", uri, fn->test_name);
+            add_lens(reply, lenses, range, "Debug Test", "iron.debugTest", uri, fn->test_name);
+        } else if (fn->name && strcmp(fn->name, "main") == 0 && fn->body) {
+            Iron_Span span = ilsp_nav_entry_decl_name_span(entry, decl);
+            IronLsp_Range range = ilsp_nav_entry_span_to_range(entry, span, s->position_encoding);
+            add_lens(reply, lenses, range, "Run", "iron.runFile", uri, NULL);
+            add_lens(reply, lenses, range, "Debug", "iron.debugFile", uri, NULL);
+        }
+    }
+    enqueue_result(s, arena, yyjson_obj_get(root, "id"), reply, lenses);
+    yyjson_mut_doc_free(reply);
+}

@@ -24,7 +24,8 @@ import { IRON_SESSION, registerPanicFocus } from './panicFocus';
 
 const TYPE = 'iron';
 
-export function registerDebugger(context: vscode.ExtensionContext, output: vscode.OutputChannel): void {
+export function registerDebugger(context: vscode.ExtensionContext, output: vscode.OutputChannel,
+  serverProvidesLenses: () => boolean): void {
   context.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider(TYPE, new IronConfigurationProvider(output)),
     vscode.debug.registerDebugConfigurationProvider(TYPE, {
@@ -37,31 +38,33 @@ export function registerDebugger(context: vscode.ExtensionContext, output: vscod
       },
     }),
     // Run / Debug in the editor title of a .iron file, and on each test block.
-    vscode.commands.registerCommand('iron.runFile', (uri?: vscode.Uri) => {
+    vscode.commands.registerCommand('iron.runFile', (uri?: vscode.Uri | string) => {
       const file = targetFile(uri);
       if (file) runInTerminal(['run', file], path.dirname(file));
     }),
-    vscode.commands.registerCommand('iron.debugFile', (uri?: vscode.Uri) => {
+    vscode.commands.registerCommand('iron.debugFile', (uri?: vscode.Uri | string) => {
       const file = targetFile(uri);
       if (file) void vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file)),
         { type: TYPE, request: 'launch', name: `Iron: debug ${path.basename(file)}`, program: file });
     }),
-    vscode.commands.registerCommand('iron.runTest', (uri: vscode.Uri, name: string) => {
+    vscode.commands.registerCommand('iron.runTest', (input: vscode.Uri | string, name: string) => {
+      const uri = typeof input === 'string' ? vscode.Uri.parse(input) : input;
       runInTerminal(['test', uri.fsPath, name], path.dirname(uri.fsPath));
     }),
-    vscode.commands.registerCommand('iron.debugTest', (uri: vscode.Uri, name: string) => {
+    vscode.commands.registerCommand('iron.debugTest', (input: vscode.Uri | string, name: string) => {
+      const uri = typeof input === 'string' ? vscode.Uri.parse(input) : input;
       void vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(uri),
         { type: TYPE, request: 'launch', name: `Iron: debug test "${name}"`, program: uri.fsPath, test: name });
     }),
-    vscode.languages.registerCodeLensProvider({ scheme: 'file', language: 'iron' }, new TestLensProvider()),
+    vscode.languages.registerCodeLensProvider({ scheme: 'file', language: 'iron' }, new TestLensProvider(serverProvidesLenses)),
   );
   registerPanicFocus(context);
 }
 
 /** The .iron file a command acts on: the one clicked, else the active editor's. */
-function targetFile(uri?: vscode.Uri): string | undefined {
+function targetFile(uri?: vscode.Uri | string): string | undefined {
   const doc = uri ? undefined : vscode.window.activeTextEditor?.document;
-  const file = uri?.fsPath ?? (doc?.languageId === 'iron' ? doc.uri.fsPath : undefined);
+  const file = (typeof uri === 'string' ? vscode.Uri.parse(uri) : uri)?.fsPath ?? (doc?.languageId === 'iron' ? doc.uri.fsPath : undefined);
   if (!file) void vscode.window.showErrorMessage('Iron: open a .iron file first.');
   return file;
 }
@@ -100,7 +103,10 @@ export function terminalCommand(shell: string, argv: string[]): string {
 
 /** "Run Test | Debug Test" above every `test "name" {` line. */
 export class TestLensProvider implements vscode.CodeLensProvider {
+  constructor(private readonly serverProvidesLenses: () => boolean) {}
+
   async provideCodeLenses(doc: vscode.TextDocument): Promise<vscode.CodeLens[]> {
+    if (this.serverProvidesLenses()) return [];
     const lenses: vscode.CodeLens[] = [];
     const symbols = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>('vscode.executeDocumentSymbolProvider', doc.uri);
     const main = symbols?.find(symbol => symbol.kind === vscode.SymbolKind.Function && symbol.name === 'main');
