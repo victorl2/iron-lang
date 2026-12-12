@@ -798,7 +798,7 @@ LibTorch 2.15 no longer checks the variable itself, so a run that never sets it 
 
 `MlAutocastGuard` runs a region in Float16 or BFloat16 (upstream `torch.autocast`). Regions nest, and the guard's drop restores the outer region. There is no gradient scaler.
 
-The guards (`MlNoGradGuard`, `MlGradModeGuard`, `MlInferenceModeGuard`, `MlAnomalyGuard`, `MlAutocastGuard`) set a mode for the thread that made them. A guard dropped on another thread restores nothing, and the thread that made it keeps the mode. The compiler does not prevent sending a guard to another thread yet (#1467).
+The guards (`MlNoGradGuard`, `MlGradModeGuard`, `MlInferenceModeGuard`, `MlAnomalyGuard`, `MlAutocastGuard`) set a mode for the thread that made them. A guard dropped on another thread restores nothing, and the thread that made it keeps the mode. The compiler does not prevent sending a guard to another thread: the guard holds no state the thread rule can see, only a handle.
 
 #### cuDNN
 

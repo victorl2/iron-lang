@@ -338,8 +338,8 @@ nocopy object MlAutogradContext {
 // Gradients off (upstream NoGradGuard).
 // Belongs to the thread that made it. Dropped on another thread (sent on a
 // channel, kept in a shared value, returned from a task; the compiler does
-// not stop that yet, #1467) it restores nothing: the thread that made it
-// keeps the mode.
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
 nocopy object MlNoGradGuard {
     val raw: Int
 
@@ -355,8 +355,8 @@ nocopy object MlNoGradGuard {
 // Gradients on or off (upstream AutoGradMode).
 // Belongs to the thread that made it. Dropped on another thread (sent on a
 // channel, kept in a shared value, returned from a task; the compiler does
-// not stop that yet, #1467) it restores nothing: the thread that made it
-// keeps the mode.
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
 nocopy object MlGradModeGuard {
     val raw: Int
 
@@ -373,8 +373,8 @@ nocopy object MlGradModeGuard {
 // counting; tensors made inside cannot take part in autograd later.
 // Belongs to the thread that made it. Dropped on another thread (sent on a
 // channel, kept in a shared value, returned from a task; the compiler does
-// not stop that yet, #1467) it restores nothing: the thread that made it
-// keeps the mode.
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
 nocopy object MlInferenceModeGuard {
     val raw: Int
 
@@ -390,8 +390,8 @@ nocopy object MlInferenceModeGuard {
 // Anomaly detection on (upstream DetectAnomalyGuard).
 // Belongs to the thread that made it. Dropped on another thread (sent on a
 // channel, kept in a shared value, returned from a task; the compiler does
-// not stop that yet, #1467) it restores nothing: the thread that made it
-// keeps the mode.
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
 nocopy object MlAnomalyGuard {
     val raw: Int
 
@@ -413,8 +413,8 @@ nocopy object MlAnomalyGuard {
 // needs none.
 // Belongs to the thread that made it. Dropped on another thread (sent on a
 // channel, kept in a shared value, returned from a task; the compiler does
-// not stop that yet, #1467) it restores nothing: the thread that made it
-// keeps the mode.
+// not stop that, since the guard holds no state the thread rule can see)
+// it restores nothing: the thread that made it keeps the mode.
 nocopy object MlAutocastGuard {
     val raw: Int
 
