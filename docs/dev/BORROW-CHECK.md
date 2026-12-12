@@ -1703,6 +1703,45 @@ programs that read freed memory, each now a fixture or a generated shape):
   value replaced while its method runs stops at a run-time check and is
   not held either.
 
+Found by a second probe (23 more accepted programs that read freed memory,
+and 4 that were inside the gap as worded and are closed all the same):
+
+- The function called is a value (`operand_function_value_called`,
+  `operand_function_field_called`, `operand_function_element_called`,
+  `operand_closure_called_on_capture`): a call with no declaration behind
+  it is held to the callee's side of the rule. A lambda held by a `val` of
+  the function is what its body does; any other value may be any function,
+  which changes every global and every local a closure or a pointer
+  shares. The function value itself is an operand of the call. A closure
+  called through a local binding is kept by generated code for the call
+  (`closure_replaces_itself.iron`) and is not held; one read from a
+  global, a field or an element is not kept (#1542), so a call of a
+  function kept in a mutable global is rejected whatever the function does.
+- A place given to a function value (`operand_var_to_function_value`,
+  `operand_var_forwarded_to_function_value`,
+  `operand_callee_gives_to_function_value`): the type of a function value
+  does not say which parameters are `var` (#1541), so every place given to
+  one counts as replaced, and a function that gives a parameter on to a
+  function value has a write of that parameter in its list even when it
+  received it by value (`Change.given`).
+- A fixed array and a bounded vector (`operand_fixed_array_element`,
+  `operand_bounded_vector_element`, `operand_fixed_array_of_lists`) are
+  read element by element: the exemption for an element replaced where it
+  is holds for growable lists only.
+- `drop` and `copy` blocks behind an interface value, a function value or a
+  type parameter (`operand_drop_through_interface`,
+  `operand_drop_through_closure`): what such a value is, or captured, is
+  not known where it is replaced, so it may run any block of the program.
+- A lambda written in an argument (`operand_lambda_run_from_list`,
+  `operand_lambda_in_object_argument`) is compared with what the call is
+  lent whether or not the callee's summary says it runs its parameter: the
+  callee may run it from a list, a field or another closure. Lambdas
+  written inside a construction that is an argument are found too.
+- A local of the function named directly is never a part of an object
+  behind a `shared` handle (`own_storage`, `in_shared_object`): without
+  this a lambda that assigns a captured local string conflicts with a lent
+  `h.name`.
+
 Two rejections are of programs that do not read freed memory but read a
 list that is no longer the list: `total(xs, clear_it(xs))` (clear() empties
 the slots and keeps the buffer, so the callee reads empty elements of a
@@ -1761,7 +1800,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | Empty list warning | Fields, parameters, globals and locals passed by name, addressed or captured can be changed through another name. Reassignment and potentially growing methods discard the fact. A length that may guard access also discards it. A length used only for printing or for the index of the same list preserves the fact. |
 | B2 | E0325 handles repeated awaits on every build. A user-defined method can reorder a list parameter between awaits, even if the method is named `len` or `is_empty`. B2 does not follow a handle in an element whose index is anything but proven integer function calls or `+`, `-`, `*`, `/`, `%` of integer literals, local bindings and fields of local values that no closure mentions and whose address is not taken (`index_known` in `borrow_consume.c`), or a handle a callee ends without proving the end on every path compatible with a known argument or with a later test of the immutable binding given for its entry test, in a place its summary names (`borrow_takes.c`: a parameter, fields of it, and at most one element at a literal or value-parameter index, not used again after the take and not mentioned by a closure or handed on); a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | a list a method changes when it is called through an interface (`gpoke.poke()` with `Wiper.poke` popping a global list) while a loop or a lent element holds the list: B3 reads what a body changes, and the signature has no body; its summary's `globals(w: g)` also counts element and field writes, so reading it would reject a method that only assigns `g[0].v` (`iface_effects` in the generated test); a `shared` list in a field iterated by a `for` loop and changed in its body: the field may be given another list (`start_for`; `rc_list_field` in the generated test); callback invocation through an unknown function value, including during a `nocopy` loan; an interface variable replaced during one of its methods by anything but an assignment written in a closure that the method runs, or a call in that closure of a function that may assign the global as a whole (an inferred mark on its `globals(w: g)` entry, kept through callers; a declared summary or a library stub does not carry it): see the gap table; lists reached through an unresolved pointer field or through a function value whose body is not known; a list iterated while a closure runs by a method the callee hands both on to (`iron_borrow_param_iterated_during` follows functions), or through a path longer than one field of the receiver |
-| B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value and then uses what it was lent, when the function value reaches that place (`run(f)` doing `after(self.items, f)` with `f` a closure that replaces `items` of the same object; a closure kept in a field of the object). A function's list of changes says which of its parameters it runs, not which places it lends while it runs them, and without that fact the only sound answer is to reject every such call, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`). Pinned in `tests/integration/borrow_operand_gaps/` (accepted, and valgrind reports the read). A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
+| B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value and then uses what it was lent, when the function value reaches that place (`run(f)` doing `after(self.items, f)` with `f` a closure that replaces `items` of the same object; a closure kept in a field of the object). A function's list of changes says which of its parameters it runs, not which places it lends while it runs them, and without that fact the only sound answer is to reject every such call, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`). The same holds for a method that gives the function it was given to `forEach` on its own list, and for a closure kept in a field behind a handle or `self` that replaces the field while it runs (#1542). Pinned in `tests/integration/borrow_operand_gaps/` (accepted, and valgrind reports the read). A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
 | The always-on view check (E0370) | a global list changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments and lambdas at the call only (`view_callee` in the generated test). A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
 | B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |

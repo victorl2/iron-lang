@@ -4639,7 +4639,11 @@ The rule in full:
   `copy` and `drop` blocks of its type: what they change counts. A closure
   held by a `val` of the same function counts as what its body does; a
   call of any other function value counts as changing every place that is
-  not a local of the function free of captures and pointers.
+  not a local of the function free of captures and pointers, and every
+  place it is given as an argument: the type of a function value does not
+  say which of its parameters are `var`. A value whose type is an
+  interface, a function or a type parameter may run any `drop` or `copy`
+  block of the program.
 - Two places are the same when they are the same path from the same
   variable. When one of them is reached through `self`, a `var` parameter,
   a pointer or a handle, they are also the same when the other may be the
@@ -4652,16 +4656,23 @@ The rule in full:
   positional construction, an element of a list, tuple or enum literal, a
   value given to `push`, `insert` or `put`. The store keeps its own copy
   or handle, taken when the operand is read.
-- Replacing one element where it is does not change a list that is in use
-  whole by an operation that has not started, and a change made through a
-  handle is not a change of a place that holds the handle.
+- Replacing one element where it is does not change a growable list that
+  is in use whole by an operation that has not started, and a change made
+  through a handle is not a change of a place that holds the handle. A
+  fixed array and a bounded vector are read element by element: replacing
+  one of their elements changes them.
 - The function called is held to the same rule for what it was lent: a
   call may not lend by value a place the callee itself changes during the
   call. This covers a global the callee assigns (`f(g)` where `f` assigns
-  `g`), a closure or a named function given as an argument that the callee
-  runs (`xs.forEach(f)` and `xs.map(f)` included), and any other function
-  value the callee runs, which counts as changing every global and every
-  local that a closure or a pointer shares. During the call, replacing an
+  `g`), a lambda written in an argument or a named function given as one,
+  which the callee may run (`xs.forEach(f)` and `xs.map(f)` included), and
+  any other function value the callee runs, which counts as changing every
+  global and every local that a closure or a pointer shares. When the
+  function called is itself a value, it is such a function value, and it
+  is an operand of the call like the arguments: `g(1)` with `g` a mutable
+  global of function type is rejected, since the function may replace `g`
+  while it runs. A function called through a local binding is kept for
+  the call. During the call, replacing an
   element whose type owns memory is a change of the list too: the callee
   may have read the element before. A method that changes its receiver is
   held to it for a receiver that is an element or lies behind a handle,
@@ -5605,7 +5616,9 @@ body. It is not a proof about the program, for these reasons:
   - For operands in use (section 6.9.7): a function that lends by value
     a place behind `self`, a `var` parameter, a pointer or a handle to a
     call that runs a function value, when that function value changes the
-    place. Such a call is accepted and reads freed memory.
+    place, and a function kept in a field behind `self` or a handle that
+    replaces the field while it runs. Such a call is accepted and reads
+    freed memory.
   - A pointer to an element of a growable list that a function without a
     body leaves in storage of its caller, unless its declared summary says
     `stale(a)`.
