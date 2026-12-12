@@ -254,6 +254,13 @@ def main():
             check("E0200" in codes(c.diagnostics("tests/tool.iron")),
                   "tests/tool.iron is analyzed alone (E0200 for a package name)")
 
+            for rel, name in [("src/main.iron", "val it"), ("src/pricing.iron", "it.cents")]:
+                position = c.at(rel, name, 4 if name == "val it" else 0)
+                links = c.request("textDocument/typeDefinition", position)
+                expected = {"start": {"line": 0, "character": 11}, "end": {"line": 0, "character": 15}}
+                check(len(links) == 1 and links[0]["targetUri"] == c.uri("src/model.iron") and
+                      links[0]["targetSelectionRange"] == expected, "object type definition from " + name)
+
             # Hover and definition reach the other file.
             h = c.request("textDocument/hover", c.at("src/main.iron", "item_label", 2))
             check(bool(h) and "pub func item_label(it: Item) -> String" in h["contents"]["value"],

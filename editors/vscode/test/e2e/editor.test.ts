@@ -41,7 +41,12 @@ suite('Iron editor providers', () => {
       const locations = await command<unknown[]>('vscode.execute' + provider + 'Provider', uri, at);
       assert.ok(locations?.length, provider);
     }
-    // A primitive has no source declaration. Object-typed local lookup is tracked in #1440.
+    for (const at of [pos(7, 'reading'), pos(10, 'reading'), pos(13, 'arg.value')]) {
+      const [link] = await command<vscode.LocationLink[]>('vscode.executeTypeDefinitionProvider', uri, at);
+      assert.equal(link.targetUri.toString(), uri.toString());
+      assert.equal(doc.getText(link.targetSelectionRange!), 'Reading');
+    }
+    // A primitive has no source declaration.
     assert.deepEqual(await command('vscode.executeTypeDefinitionProvider', uri, pos(4, 'input')), []);
     const highlights = await command<vscode.DocumentHighlight[]>('vscode.executeDocumentHighlights', uri, pos(3, 'input'));
     assert.ok(highlights.length);
