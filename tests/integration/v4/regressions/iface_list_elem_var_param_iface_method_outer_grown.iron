@@ -1,0 +1,45 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- An element of a list of interface values lent to the `var` parameter of
+-- a method called through an interface: the list is an element of another
+-- list, which the method grows (#1575).
+interface Show {
+    readonly func show() -> String
+}
+object Loud impl Show {
+    val name: String
+    readonly func show() -> String { return self.name }
+}
+object Quiet impl Show {
+    val name: String
+    readonly func show() -> String { return "({self.name})" }
+}
+func two() -> [Show] {
+    return [Loud("one one one one one one one one one one one"), Loud("two two two two two two two two two")]
+}
+var xss: [[Show]] = []
+func grow() { for i in range(100) { xss.push(two()) } }
+interface Ch {
+    func ch(var s: Show)
+}
+object C1 impl Ch {
+    val k: Int
+    func ch(var s: Show) {
+        grow()
+        s = Quiet("quiet quiet quiet quiet quiet quiet quiet quiet")
+    }
+}
+object C2 impl Ch {
+    val k: Int
+    func ch(var s: Show) { s = Quiet("q2 q2 q2 q2 q2 q2 q2 q2 q2 q2 q2 q2") }
+}
+func pick(n: Int) -> Ch {
+    if n > 0 { return C1(1) }
+    return C2(2)
+}
+func main() {
+    xss.push(two())
+    xss.push(two())
+    var c = pick(xss.len())
+    c.ch(xss[1][1])
+    println(xss[1][1].show())
+}

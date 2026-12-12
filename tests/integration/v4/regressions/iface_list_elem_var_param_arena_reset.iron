@@ -1,0 +1,37 @@
+-- @expect-panic: an arena value was reset while one of its methods is running
+-- An element of a list of interface values lent to a `var` parameter: the
+-- list is a field of an arena value. The value is pinned for the call, so
+-- resetting the arena aborts instead of leaving the callee with a list
+-- header the next allocation overwrites (#1575).
+interface Show {
+    readonly func show() -> String
+}
+object Loud impl Show {
+    val name: String
+    readonly func show() -> String { return self.name }
+}
+object Quiet impl Show {
+    val name: String
+    readonly func show() -> String { return "({self.name})" }
+}
+func two() -> [Show] {
+    return [Loud("one one one one one one one one one one one"), Loud("two two two two two two two two two")]
+}
+object Bag {
+    var shows: [Show]
+    init(shows: [Show]) { self.shows = shows.copy() }
+}
+func change(var s: Show, f: func() -> Void) {
+    f()
+    s = Quiet("quiet quiet quiet quiet quiet quiet quiet quiet")
+    println(s.show())
+}
+func main() {
+    val a = Arena(4096)
+    var q = heap(in: a, allow_drop_skip: true) Bag(two())
+    change(q.shows[1], func() {
+        a.reset()
+        val o = heap(in: a, allow_drop_skip: true) Bag([Loud("other other other other other other")])
+        println("{o.shows.len()}")
+    })
+}
