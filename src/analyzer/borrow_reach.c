@@ -151,7 +151,17 @@ static int field_call_arity(const Iron_Node *n) {
 
 /* The units a value of type `t` may run without a call being written:
  * the `drop` and `copy` blocks of every object in it, and `hash` and
- * `equals` of the key of a Map or a Set. `key`: `t` is such a key. */
+ * `equals` of the key of a Map or a Set. `key`: `t` is such a key.
+ *
+ * A pointer is not followed (#1445): destroying or copying a `*T` or a
+ * `*unchecked T` leaves the `T` alone, and a pointer has no operation
+ * that runs a block of its pointee by itself. A checked pointer reads
+ * fields and calls methods; an unchecked one also writes fields. A
+ * method is a call the tree has, and a field that is read, copied or
+ * overwritten is an expression of its own type, which is followed from
+ * there. `free` takes a `heap` binding, whose
+ * type is the object, and a `Box[T]` names `T` as its argument. The same
+ * holds in `type_blocks` of effects.c and of borrow_stub.c. */
 static void type_units(Reach *x, const Iron_Type *t, bool key, int **out, const Iron_Type ***seen,
                        int depth) {
     if (!t || depth > 16) return;
@@ -162,7 +172,6 @@ static void type_units(Reach *x, const Iron_Type *t, bool key, int **out, const 
         case IRON_TYPE_NULLABLE: type_units(x, t->nullable.inner, key, out, seen, depth + 1); break;
         case IRON_TYPE_RC:       type_units(x, t->rc.inner, false, out, seen, depth + 1); break;
         case IRON_TYPE_WEAK_RC:  type_units(x, t->weak_rc.inner, false, out, seen, depth + 1); break;
-        case IRON_TYPE_PTR:      type_units(x, t->ptr.pointee, false, out, seen, depth + 1); break;
         case IRON_TYPE_ARRAY:    type_units(x, t->array.elem, false, out, seen, depth + 1); break;
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)

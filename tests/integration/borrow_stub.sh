@@ -586,6 +586,116 @@ pack silent.stub keeper_app.iron
 out="$(check)" && { echo "${out}"; fail "keeper: accepted with nothing stated about the global"; }
 grep -qF "${released}" <<< "${out}" || { echo "${out}"; fail "keeper: no E0376 with nothing stated"; }
 
+# ── A pointer to a type whose blocks are not verified (#1445) ─────────────
+# A value that holds a pointer does not run the blocks of what it points
+# to: neither the library's stamps and capabilities nor a strict consumer
+# count them. Reading the pointee's value out, or owning one, still does.
+mkdir -p "${WORK}/links/src"
+cd "${WORK}/links"
+printf '[package]\nname = "links"\nversion = "0.1.0"\ntype = "lib"\n' > iron.toml
+cat > src/lib.iron <<'IRON'
+pub object Buf {
+    pub val id: Int
+}
+pub func broken() -> Int {
+    val b = heap Buf(7)
+    free b
+    return b.id
+}
+pub object Loud {
+    pub val n: Int
+    drop {
+        println("{broken()}")
+    }
+}
+pub object Echo {
+    pub val n: Int
+    copy {
+        println("{broken()}")
+    }
+}
+pub object Link {
+    val to: ?*Loud
+    val from: ?*Echo
+    pub init() {
+        self.to = null
+        self.from = null
+    }
+}
+pub object Owner {
+    val loud: Loud
+    pub init() {
+        self.loud = Loud(1)
+    }
+}
+IRON
+iron build > build.log 2>&1 || { cat build.log; fail "links library build"; }
+STUB=target/links.iron-stub
+above() {   # the hint lines directly above the line that holds $1
+    awk -v sig="$1" '{ if (index($0, sig)) { printf "%s", held; exit }
+                       if ($0 ~ /^ *\/\/iron:/) held = held $0 "\n"; else held = "" }' "${STUB}"
+}
+[ -z "$(above 'pub object Link ')" ] || { above 'pub object Link '; fail "links: a pointer field gives its holder block stamps or capabilities"; }
+grep -q '//iron:caps blocks io' <<< "$(above 'pub object Owner ')" || fail "links: a field held by value gives its holder no block capability"
+link_init="$(sed -n '/^pub object Link /,/^}/p' "${STUB}")"
+grep -qF '//iron:stamp verified full' <<< "${link_init}" || { echo "${link_init}"; fail "links: \`Link.init\` is not fully verified"; }
+grep -qF '//iron:caps none' <<< "${link_init}" || { echo "${link_init}"; fail "links: \`Link.init\` has a capability"; }
+cd "${WORK}"
+cat > link_app.iron <<'IRON'
+//iron:caps none
+func made() -> Int {
+    val x = Link()
+    return 1
+}
+func peek(e: ?*Echo) -> Int {
+    if e != null {
+        val same = e
+        return same.n
+    }
+    return 0
+}
+func main() {
+    val x = Link()
+    println("live {made()} {peek(null)}")
+}
+IRON
+for format in 2 3 5 6; do
+    sed "s/^-- iron-stub-borrow: 6\$/-- iron-stub-borrow: ${format}/" links/target/links.iron-stub > links.stub
+    # Before format 6 a stub states no capabilities: the bound is left out.
+    grep -v '^//iron:caps none$' link_app.iron > link_unbound.iron
+    pack links.stub link_unbound.iron links.iron-stub
+    out="$(check --borrow-check=strict)" || { echo "${out}"; fail "links, format ${format}: a holder of a null pointer is rejected"; }
+    grep -q 'E0381' <<< "${out}" && { echo "${out}"; fail "links, format ${format}: E0381 for a pointer"; }
+done
+pack links/target/links.iron-stub link_app.iron links.iron-stub
+out="$(check --borrow-check=strict)" || { echo "${out}"; fail "links: a function bound to no capability that holds a pointer is rejected"; }
+json="$(check --borrow-check=strict --report-borrow=json)"
+for name in main made peek; do
+    grep "\"name\": \"${name}\"" <<< "${json}" | grep -q '"fully_verified": true' \
+        || { grep "\"name\": \"${name}\"" <<< "${json}"; fail "links: ${name} is not fully verified"; }
+done
+"${IRONC}" build --borrow-check=strict --packed-source package.iron -Llinks/target -llinks -o link_app > link_app.log 2>&1 \
+    || { cat link_app.log; fail "links: linking the checked consumer to its library"; }
+[ "$(./link_app)" = "live 1 0" ] || { ./link_app; fail "links: the consumer ran a block of the pointee"; }
+# A value of the pointee's type runs its block, and a holder by value too.
+link_reject() {   # $1: body of main, $2: the block reported
+    printf 'func main() {\n%s\n    println("live")\n}\n' "$1" > link_bad.iron
+    pack links/target/links.iron-stub link_bad.iron links.iron-stub
+    out="$(check --borrow-check=strict)" && { echo "${out}"; fail "links: accepted under strict: $1"; }
+    grep -qF "error[E0381]: the compiler runs \`$2\` of a library type for a value used here, and it can reach code that is not verified" <<< "${out}" \
+        || { echo "${out}"; fail "links: wrong message for: $1"; }
+}
+link_reject '    val l = Loud(1)' 'Loud.drop'
+link_reject '    val o = Owner()' 'Loud.drop'
+link_reject '    val e = Echo(1)
+    val p: *Echo = e
+    val c = p.copy()' 'Echo.copy'
+# A capability of the block is not one of a function that holds a pointer.
+printf '//iron:caps none\nfunc held() -> Int {\n    val o = Owner()\n    return 1\n}\nfunc main() {\n    println("{held()}")\n}\n' > link_caps.iron
+pack links/target/links.iron-stub link_caps.iron links.iron-stub
+out="$(check)" && { echo "${out}"; fail "links: a holder by value has no capability of its block"; }
+grep -q 'error\[E0384\]: `held` may use `io`' <<< "${out}" || { echo "${out}"; fail "links: no E0384 for a holder by value"; }
+
 # ── A type with many fields, and a long chain of them ────────────────────
 # The stamp of a public type's `drop` covers the blocks of every private
 # type its fields reach: the 70th field's, and the 20th link's.
@@ -606,12 +716,15 @@ printf '[package]\nname = "wide"\nversion = "0.1.0"\ntype = "lib"\n' > iron.toml
     for i in $(seq 19 -1 1); do printf 'object Link%d {\n    val next: Link%d\n}\n' "$i" "$((i + 1))"; done
     printf 'pub object Deep {\n    val next: Link1\n    drop {\n        println("deep")\n    }\n}\n'
     printf 'pub object Plain {\n    val id: Int\n    drop {\n        println("plain")\n    }\n}\n'
+    printf 'pub object Far {\n    val next: ?*Link20\n    val part: ?*Part69\n    val n: Int\n}\n'
 } > src/lib.iron
 iron build > build.log 2>&1 || { cat build.log; fail "wide library build"; }
 STUB=target/wide.iron-stub
 expect_above "pub object Wide " "//iron:stamp drop unverified"
 expect_above "pub object Deep " "//iron:stamp drop unverified"
 expect_above "pub object Plain " "//iron:stamp drop verified full"
+# A pointer to a private type is not a holder of it (#1445).
+[ -z "$(above 'pub object Far ')" ] || { above 'pub object Far '; fail "wide: a pointer to a private type gives its holder block stamps or capabilities"; }
 
 # Both declared promises and inferred task facts survive a library boundary.
 cd "${WORK}"

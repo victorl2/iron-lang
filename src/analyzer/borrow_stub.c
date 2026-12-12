@@ -266,7 +266,9 @@ typedef struct { const Iron_Type *key; int value; } TypeSeen;
 /* The `drop` and `copy` blocks a value of type `t` may run that a consumer
  * of the stub cannot see for itself: those of `root`, and those of the
  * types reached from it, up to another public object, which states its
- * own. Blocks of other packages are units of the consumer's build too. */
+ * own. Blocks of other packages are units of the consumer's build too.
+ * A pointer is not followed: a value that holds one does not run the
+ * blocks of what it points to (`type_units` in borrow_reach.c). */
 static void type_blocks(const Iron_BorrowResult *r, const Iron_Type *first,
                         const Iron_ObjectDecl *root, BlockJoin *drop, BlockJoin *copy,
                         TypeSeen **seen) {
@@ -287,7 +289,6 @@ static void type_blocks(const Iron_BorrowResult *r, const Iron_Type *first,
             case IRON_TYPE_NULLABLE: INTO(t->nullable.inner); break;
             case IRON_TYPE_RC:       INTO(t->rc.inner); break;
             case IRON_TYPE_WEAK_RC:  INTO(t->weak_rc.inner); break;
-            case IRON_TYPE_PTR:      INTO(t->ptr.pointee); break;
             case IRON_TYPE_ARRAY:    INTO(t->array.elem); break;
             case IRON_TYPE_TUPLE:
                 for (int i = 0; i < t->tuple.elem_count; i++) INTO(t->tuple.elem_types[i]);

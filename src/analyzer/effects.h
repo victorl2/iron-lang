@@ -24,7 +24,8 @@
  *
  * A call reaches the function, method or `init` it names, every
  * implementation of an interface method it names, and the `drop`, `copy`,
- * `hash` and `equals` blocks of the types its expressions have. A function
+ * `hash` and `equals` blocks of the types its expressions have (a pointer
+ * is not such a holder: it runs no block of what it points to). A function
  * value carries its capabilities to where it is made: naming a function as
  * a value, or writing a lambda, adds what it does to the function that
  * does so, and a call through a function value adds nothing.

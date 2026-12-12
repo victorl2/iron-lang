@@ -33,8 +33,9 @@ inserts are edges too. `to_string()` of an interpolation and a deferred
 call are nodes of the tree. `drop`, `copy`, and `hash` and `equals` of a
 Map or Set key have no node: a unit gets one edge to each such block of
 every type one of its expressions has (`type_units`, through fields,
-elements, payloads and handles), anchored at the first expression of that
-type. A new inserted call (an operator method, an iterator protocol) needs
+elements, payloads and `shared` and `weak` handles, not through a pointer:
+see "A pointer runs no block of its pointee" below), anchored at the first
+expression of that type. A new inserted call (an operator method, an iterator protocol) needs
 an edge there. The report's foreign boundary is the set of bodiless
 functions reached from the package, built-in functions included
 (`Iron_BorrowResult.foreign`), and each function's own bodiless callees
@@ -2013,16 +2014,49 @@ the reasons, row by row:
   three verdicts as 6. Rebuilding removes the missing-block diagnostic for
   those first two programs. It cannot separate a private field type's block
   from its public container's stamp, or distinguish individual uses of that
-  container. A further over-count remains in every format from 2 to 6: a
-  public object whose only field is a null `?*T`, with `T`'s `drop` or
-  `copy` reaching `broken`, gets E0381 in a consumer that only constructs
-  it, because both the writer (`type_blocks`) and the consumer
-  (`type_units` in `borrow_reach.c`) follow a pointer to its pointee's
-  blocks (#1445).
+  container. The over-count through a pointer field that stood here (#1445)
+  is closed: see "A pointer runs no block of its pointee" below.
 - *Foreign code.* Unchanged.
 
 A guard kept in a field is no longer a gap: a guard may only be held by a
 local, a parameter or a temporary (`E0386`, #1382).
+
+### A pointer runs no block of its pointee (#1445)
+
+The three walks that collect the blocks a value may run (`type_units` in
+`borrow_reach.c` for strict mode and the fully verified fact, `type_blocks`
+in `borrow_stub.c` for the stamps of a library's types, `type_blocks` in
+`effects.c` for capabilities) followed `*T` and `*unchecked T` to `T`. A
+function that only held, passed, stored or read through a pointer was
+taken to run `T.drop` and `T.copy`: `E0381` under strict, a library `init`
+that was not ` full`, a `drop` stamp and `//iron:caps blocks` on a type
+with a pointer field, and `E0384` for a `//iron:caps none` function with a
+pointer parameter. None of the walks follows a pointer now.
+
+Why nothing is lost. A block of `T` runs when a `T` is destroyed, copied
+or overwritten, and a pointer can do none of these without an expression
+whose type is `T` or holds a `T` by value:
+
+- destroying or copying the pointer, or a value that holds it, moves an
+  address;
+- a checked pointer reads fields and calls methods. `p.f` is an expression
+  of the field's type and a method call is a call of the tree. There is no
+  dereference of the whole value: `*T` is not assignable to `T` (`E0202`,
+  `E0215`, `E0217`), and a pointer is not matched, destructured or
+  iterated (`E0323`, `E0202`), nor indexed or used as its collection
+  (`E0220`);
+- an unchecked pointer also writes fields. The target `p.f` is an
+  expression of the field's type (`strict_pointer_field_write`);
+- `free` and `leak` take a `heap` binding, whose type is `T`; `Box[T]`
+  names `T` as its type argument, which the walks follow;
+- `Ptr.of`, `Ptr.cast`, `Ptr.offset` and `Ptr.diff` yield addresses.
+
+A new operation that reads or replaces a whole pointee through a pointer
+without an expression of the pointee's type would need an edge of its own.
+Fixtures: `borrow_strict/accept_pointer_to_unverified_block`,
+`strict_pointer_field_copy`, `strict_pointer_field_write`, the `links`
+library of `borrow_stub.sh`, `caps/pointer_to_block` and
+`compile_fail/caps/pointer_field_copy`.
 
 ### Closed gaps
 

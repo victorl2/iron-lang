@@ -435,7 +435,6 @@ static void type_blocks(EffCtx *c, const Iron_Type *t, TypeBlocks *out, const Ir
         case IRON_TYPE_NULLABLE: type_blocks(c, t->nullable.inner, out, seen, depth + 1); break;
         case IRON_TYPE_RC:       type_blocks(c, t->rc.inner, out, seen, depth + 1); break;
         case IRON_TYPE_WEAK_RC:  type_blocks(c, t->weak_rc.inner, out, seen, depth + 1); break;
-        case IRON_TYPE_PTR:      type_blocks(c, t->ptr.pointee, out, seen, depth + 1); break;
         case IRON_TYPE_ARRAY:    type_blocks(c, t->array.elem, out, seen, depth + 1); break;
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
