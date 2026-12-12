@@ -1,0 +1,34 @@
+-- Sending a new object is no access, but what the send reads to make it
+-- is: here a field of the object a holder reaches, which is the one the
+-- worker took from the channel and writes (#1505).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+object Holder {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+}
+
+//iron:borrow
+func main() {
+    val results = Channel[shared Cell](4)
+    val cell = shared Cell(0)
+    val holder = shared Holder(cell)
+    val pipe = Channel[shared Cell](4)
+    val worker = spawn("worker") {
+        val got: shared Cell = pipe.recv()
+        got.v = 7
+        return 0
+    }
+    pipe.send(cell)
+    results.send(shared Cell(holder.c.v))
+    await worker
+    val r: shared Cell = results.recv()
+    println("{r.v}")
+}

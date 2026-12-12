@@ -273,7 +273,11 @@ func kglobal_hit() -> Int {
 #                             `recvh` access takes one and writes through it
 #   ('sendn', chan)           a new object made in the send
 #                             (`ch.send(shared Cell(0))`): nothing of the
-#                             sender names it (#1408)
+#                             sender names it, so the send is an access of
+#                             nothing (#1408, #1505)
+#   ('sendn', chan, read)     the same, made from a field the sender reads
+#                             (`ch.send(shared Cell(c.v))`): `read` is an
+#                             ('acc', 'direct', name, 'r') made before the send
 #   ('loop', body)            `for i in range(2)`
 #   ('if0', body)             `if i == 0`, in a loop
 #   ('continue',)
@@ -543,7 +547,13 @@ def render(prog):
                 # (an interface value is sent as an explicit copy, E0328)
                 out.append(pad + f'{s[1]}.send({s[2]}{".copy()" if s[2] in works else ""})')
             elif k == 'sendn':
-                out.append(pad + f'{s[1]}.send(shared Cell(0))')
+                value = '0'
+                if len(s) == 3:
+                    read = s[2]
+                    assert read[:2] == ('acc', 'direct') and read[3] == 'r'
+                    lines[id(read)] = lines[id(s)]
+                    value = f'{read[2]}.v'
+                out.append(pad + f'{s[1]}.send(shared Cell({value}))')
             elif k == 'recv':
                 out.append(pad + f'{s[1]}.recv()')
             elif k == 'drain':
@@ -774,6 +784,8 @@ class Run:
                 e.form = env[s[2]]              # what the value is
                 env[s[1]].sends.append(e)
             elif k == 'sendn':
+                if len(s) == 3:
+                    yield from self._access(task, s[2], env)
                 e = self._event(task, s, what='send')
                 e.form = _Cell()                # an object of this send alone
                 env[s[1]].sends.append(e)
@@ -1096,6 +1108,8 @@ def _uses(prog):
                     captured.setdefault(s[3], set()).add(spawn)
             elif s[0] == 'sendn':
                 users.setdefault(s[1], set()).add(spawn)
+                if len(s) == 3:
+                    go([s[2]], spawn, path)
             elif s[0] == 'sendh':
                 # handed over, not kept: nothing of the sender holds it after
                 sent.add(s[2])
@@ -1426,6 +1440,10 @@ def verdict(prog, lines=None):
                     ok = top and me.plain and sig[2] == me.turn
                     me.signal = [sig[1], ok, True]
             elif k == 'sendn':
+                if len(s) == 3:
+                    reads, _ = access(s[2], env, who)
+                    for read in reads:
+                        seen(read)
                 # A new object made in the send: the sender never reaches
                 # it, so the send is an access of nothing. The task has
                 # still handed a handle to another thread, and its `await`

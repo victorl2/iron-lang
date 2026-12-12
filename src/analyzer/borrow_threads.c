@@ -1323,6 +1323,18 @@ static const Iron_Node *sent_value(Ctx *c, const Iron_Node *n) {
     return mc->args[0];
 }
 
+/* The value a send hands to the thread that takes it, as an access of the
+ * sender: NULL when the value is made in the send and new at every depth
+ * (not a binding, fresh_in with `deep`). Nothing but the channel names
+ * such an object, so the sender never reaches it, and whoever takes it
+ * holds the only handle (#1408, #1505). What the send reads to make it
+ * (`shared Cell(other.v)`) is an operand, met as an access of its own. */
+static const Iron_Node *sent_access(Ctx *c, const Iron_Node *n) {
+    const Iron_Node *sent = sent_value(c, n);
+    if (sent && sent->kind != IRON_NODE_IDENT && fresh_in(c, sent, 0, true)) return NULL;
+    return sent;
+}
+
 /* In the window of a captured `shared` handle: does the binding `id` names,
  * another one than the capture, hold the object the task captured? It does
  * when it may hold the object of one allocation the capture may hold, and
@@ -1408,7 +1420,9 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
             if (type) arrput(acc, ((CallAccess){ y, type, NULL, false, NULL }));
         } else {
             call_accesses(w->c, n, &acc);
-            const Iron_Node *sent = sent_value(w->c, n);
+            /* A send by the code beside the task: what is sent, unless it
+             * is a new object made in the send (#1505). */
+            const Iron_Node *sent = sent_access(w->c, n);
             if (sent) {
                 value_accesses(sent, &acc);
                 sent_on = ((const Iron_MethodCallExpr *)n)->object;
@@ -3070,9 +3084,8 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
      * made in the send, new at every depth, is an object nothing else
      * names: the task never reaches it, and whoever takes it holds the
      * only handle (#1408). */
-    const Iron_Node *sent = sent_value(hs->c, n);
-    if (sent && !(sent->kind != IRON_NODE_IDENT && fresh_in(hs->c, sent, 0, true)))
-        value_accesses(sent, &acc);
+    const Iron_Node *sent = sent_access(hs->c, n);
+    if (sent) value_accesses(sent, &acc);
     for (ptrdiff_t i = 0; i < arrlen(acc); i++)
         holder_record(hs, n, acc[i].x, acc[i].type, !acc[i].reads, acc[i].lock, acc[i].root);
     arrfree(acc);

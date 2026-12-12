@@ -1352,8 +1352,42 @@ thread holds. One program in seven of the generator gets such a channel
 their trees). Seeds 1 to 6,000, both writings alike: before, accept 1,407
 and rejected without a race 1,457; now accept 1,503 and 1,361; accepted
 with a race 0 in both. The 96 changed verdicts are all race-free programs
-newly accepted. Seven `strict` remain, in hand-off programs where a task
-that sent a handle is awaited.
+newly accepted. Seven `strict` remained, closed by #1505 (below).
+
+### A send of a new object beside a task (#1505, #1420)
+
+The seven `strict` programs left by #1408 (seeds 1178, 1586, 1847, 1858,
+3221, 4983, 5983) had one cause: `holder_scan_visit` took a send of a
+value made in the send and new at every depth as no access, but the walk
+of the code beside the task (`window_node`) still counted it as an access
+of an object with no identity. Five were reported by the holder window of
+a task (a task holding a handle it took from a channel, through a field
+or a lock guard, beside another task's `results.send(shared Cell(0))`),
+two by the window of a sent handle (`pipe.send(cell)` and then
+`results.send(shared Cell(0))` in the same task). `sent_access` now
+answers for both: such a send is no access by whoever makes it. What the
+send reads to make the object (`shared Cell(other.v)`) is an operand and
+is met by the window as an access of its own
+(`new_send_reads_unknown.iron`).
+
+The model's `sendn` already said so. The generator now also makes some of
+those objects from a field the sender reads (`('sendn', chan, read)`), and
+has the first thread send one beside the running tasks
+(`sends_made_from_reads`, a stream of its own). Stored cases
+`1505_receiver_beside_new_send` and `1505_new_send_after_handle` (no
+race) and `1505_new_send_reads_racing` (a race through the read).
+
+| Seeds 1-6000 | accept | reject | accepted with a race | rejected without a race |
+|---|---|---|---|---|
+| main, generator of #1408, plain or handles | 1,503 | 4,497 | 0 | 1,361 |
+| this, generator of #1408, plain or handles | 1,510 | 4,490 | 0 | 1,354 |
+| main and this, generator of #1408, `--closures`, either writing | 386 | 5,595 | 0 | 1,720 |
+| main, this generator, plain or handles | 1,482 | 4,518 | 0 | 1,333 |
+| this, this generator, plain or handles | 1,491 | 4,509 | 0 | 1,324 |
+| main and this, this generator, `--closures`, either writing | 382 | 5,599 | 0 | 1,687 |
+
+The changed verdicts are the `strict` programs, all newly accepted; no
+`strict` remains in any writing.
 
 ### Values that hide state (#1467, #1419)
 

@@ -331,8 +331,41 @@ def results_channel(prog, seed):
     # (a task of the hand-off shape first waits for what comes later)
     at = len(body) if prog.note == 'handoff' else r.choice([len(body), last])
     body.insert(at, ('acc', 'recvh', out, r.choice('rww')))
-    prog.body = [('decl', 'hchan', out, None)] + body
+    prog.body = [('decl', 'hchan', out, None)] + sends_made_from_reads(body, seed)
     return True
+
+
+def sends_made_from_reads(body, seed):
+    """Some of the new objects are made from a field the sender reads
+    (`results.send(shared Cell(cell1.v))`), and the first thread sends one
+    too, beside the tasks that may run (#1505): the send is no access, what
+    it reads is. Drawn from a stream of its own, so the programs without
+    them stay what they were. At most three sends: the channel holds four."""
+    r = random.Random(seed * 7919 + 1505)
+    cells = [s[2] for s in body if s[0] == 'decl' and s[1] == 'new']
+
+    def made(s):
+        if cells and r.random() < 0.35:
+            return ('sendn', s[1], ('acc', 'direct', r.choice(cells), 'r'))
+        return s
+
+    def walk(stmts):
+        res = []
+        for s in stmts:
+            if s[0] == 'sendn':
+                s = made(s)
+            elif s[0] == 'spawn':
+                s = ('spawn', s[1], walk(s[2]))
+            elif s[0] in ('loop', 'if0'):
+                s = (s[0], walk(s[1]))
+            res.append(s)
+        return res
+
+    body = walk(body)
+    if r.random() < 0.3:
+        first = max(i for i, s in enumerate(body) if s[0] == 'decl') + 1
+        body.insert(r.randint(first, len(body)), made(('sendn', 'results')))
+    return body
 
 
 def hidden_values(prog, seed):
@@ -561,6 +594,24 @@ CASES = {
         ('decl', 'mutex', 'lock', None), ('decl', 'hchan', 'results', None),
         ('loop', [('spawn', None, [('acc', 'guard', 'lock', 'w'), ('sendn', 'results')])]),
         ('loop', [('acc', 'recvh', 'results', 'w')])),
+    # a send of a new object beside a task that holds a received handle,
+    # or after a send of a handle, is no access (#1505)
+    '1505_receiver_beside_new_send': _case(
+        ('decl', 'hchan', 'results', None), ('decl', 'new', C, None),
+        ('decl', 'hchan', 'pipe', None),
+        ('spawn', 'r', [('acc', 'recvh', 'pipe', 'w'), ('sendn', 'results')]),
+        ('spawn', 's', [('sendh', 'pipe', C), ('sendn', 'results')]),
+        ('await', 's'), ('await', 'r'), ('acc', 'recvh', 'results', 'r')),
+    '1505_new_send_after_handle': _case(
+        ('decl', 'hchan', 'results', None), ('decl', 'new', C, None),
+        ('decl', 'tuple', 'pair', C), ('decl', 'hchan', 'pipe', None), ('drain', 'pipe'),
+        ('spawn', 's', [('sendh', 'pipe', C), ('sendn', 'results')]),
+        ('await', 's'), ('acc', 'recvh', 'results', 'w')),
+    # what the send reads to make the object is still an access
+    '1505_new_send_reads_racing': _case(
+        ('decl', 'hchan', 'results', None), ('decl', 'new', C, None),
+        ('spawn', 't', [('sendn', 'results', ('acc', 'direct', C, 'r'))]),
+        ('acc', 'direct', C, 'w'), ('await', 't'), ('acc', 'recvh', 'results', 'w')),
     '1296_guard_twin': _case(
         ('decl', 'new', C, None), ('decl', 'mutexof', 'lock', C),
         ('spawn', 't', [('acc', 'guard', 'lock', 'w')]),
@@ -887,7 +938,8 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
 
 # Stored cases the checker is documented to accept though they race.
 # Stored cases with no race: what the rule accepts must stay accepted.
-NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '1408_workers_send_new', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
+NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '1408_workers_send_new',
+           '1505_receiver_beside_new_send', '1505_new_send_after_handle', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
            '1324_lock_holds_holder', '1343_lock_twice'}
 GAPS = {}
 
