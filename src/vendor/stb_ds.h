@@ -732,6 +732,7 @@ template<class T> static T * stbds_shmode_func_wrapper(T *, size_t elemsize, int
 #ifdef STB_DS_IMPLEMENTATION
 #include <assert.h>
 #include <string.h>
+#include <stdatomic.h>   // Iron: the hash seed generator is atomic (#1481)
 
 #ifndef STBDS_ASSERT
 #define STBDS_ASSERT_WAS_UNDEFINED
@@ -846,11 +847,15 @@ typedef struct
 #define STBDS_HASH_EMPTY      0
 #define STBDS_HASH_DELETED    1
 
-static size_t stbds_hash_seed=0x31415926;
+// Iron: the seed generator is the one piece of state every hash map in the
+// process shares, and maps owned by different threads are created at the same
+// time (analysis workers, parallel compiler passes). It is atomic so that
+// creating independent maps concurrently is not a data race (#1481).
+static _Atomic size_t stbds_hash_seed=0x31415926;
 
 void stbds_rand_seed(size_t seed)
 {
-  stbds_hash_seed = seed;
+  atomic_store_explicit(&stbds_hash_seed, seed, memory_order_relaxed);
 }
 
 #define stbds_load_32_or_64(var, temp, v32, v64_hi, v64_lo)                                          \
@@ -941,13 +946,22 @@ static stbds_hash_index *stbds_make_hash_index(size_t slot_count, stbds_hash_ind
   } else {
     size_t a,b,temp;
     memset(&t->string, 0, sizeof(t->string));
-    t->seed = stbds_hash_seed;
     // LCG
     // in 32-bit, a =          2147001325   b =  715136305
     // in 64-bit, a = 2862933555777941757   b = 3037000493
     stbds_load_32_or_64(a,temp, 2147001325, 0x27bb2ee6, 0x87b0b0fd);
     stbds_load_32_or_64(b,temp,  715136305,          0, 0xb504f32d);
-    stbds_hash_seed = stbds_hash_seed  * a + b;
+    // Iron: take the current seed and advance the generator in one atomic
+    // step, so each map gets its own seed and no step of the sequence is
+    // lost. A single thread sees exactly the sequence it always did. Only
+    // the value is shared, hence relaxed ordering.
+    {
+      size_t seed = atomic_load_explicit(&stbds_hash_seed, memory_order_relaxed);
+      while (!atomic_compare_exchange_weak_explicit(&stbds_hash_seed, &seed, seed * a + b,
+                                                    memory_order_relaxed, memory_order_relaxed))
+        ;
+      t->seed = seed;
+    }
   }
 
   {
