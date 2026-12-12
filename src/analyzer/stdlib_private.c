@@ -3,6 +3,7 @@
 #include "hir/stdlib_origin.h"
 
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 /* One name per line: tests/integration/stdlib_private.py reads this table. */
@@ -134,12 +135,9 @@ bool iron_stdlib_private_object(const char *object) {
     return false;
 }
 
-static bool library_file(const char *file) {
-    return file && iron_stdlib_origin_classify(file) == 1 &&
-           !iron_origin_is_library_stub(file);
-}
-
-bool iron_stdlib_private_crossing(const char *decl_file, const char *use_file) {
-    if (iron_stdlib_origin_classify(NULL) < 0) return false;
-    return library_file(decl_file) && use_file && !library_file(use_file);
+bool iron_stdlib_private_in_library(Iron_Span span, int user_start_line) {
+    int origin = iron_stdlib_origin_classify(span.filename);
+    if (origin >= 0)
+        return origin == 1 && span.filename && !iron_origin_is_library_stub(span.filename);
+    return user_start_line > 0 && span.line > 0 && span.line < (uint32_t)user_start_line;
 }

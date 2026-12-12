@@ -1387,14 +1387,14 @@ static bool report_library_private_field(TypeCtx *ctx, Iron_ObjectDecl *od, Iron
     if (!od || !od->name || !f || !f->name) return false;
     /* A program's own type of the same name is E0201 already. */
     if (type_name_declared_twice(ctx, od->name)) return false;
-    if (!iron_stdlib_private_field(od->name, f->name) ||
-        !iron_stdlib_private_crossing(od->span.filename,
-                                      ctx->body_file ? ctx->body_file : use_span.filename))
+    if (!iron_stdlib_private_field(od->name, f->name)) return false;
+    int start = ctx->program ? ctx->program->user_source_start_line : 0;
+    if (!iron_stdlib_private_in_library(od->span, start) ||
+        iron_stdlib_private_in_library(ctx->body_file ? ctx->body_span : use_span, start))
         return false;
     /* An access expanded from a reflection loop (`x.(f)`) carries the
      * field's own span: report it where the program can act on it. */
-    bool expanded = ctx->body_file && use_span.filename &&
-                    strcmp(ctx->body_file, use_span.filename) != 0;
+    bool expanded = ctx->body_file && iron_stdlib_private_in_library(use_span, start);
     if (expanded) use_span = ctx->body_span;
     char msg[512];
     snprintf(msg, sizeof(msg), "field '%s' of '%s'%s is private to the standard library%s",

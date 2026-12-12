@@ -2637,8 +2637,8 @@ exceptions, which are private to the library (`E0320` in any file of a
 program):
 
 - its top-level helper functions and tables, and its `extern`
-  declarations (`json_validate_blocks`, `JSON_POW10`,
-  `iron_worker_pool_close`);
+  declarations (the scanner of `json`, the functions that open and close a
+  worker pool);
 - the fields in which an object of the library holds a runtime handle: a
   pointer, a handle of the runtime, a placeholder for the runtime's own
   representation, or a `shared` reference to an object made only of

@@ -1,6 +1,8 @@
 #ifndef IRON_STDLIB_PRIVATE_H
 #define IRON_STDLIB_PRIVATE_H
 
+#include "diagnostics/diagnostics.h"
+
 #include <stdbool.h>
 
 /* What the standard library keeps to itself (manual 5.10, #1524, #1525).
@@ -26,8 +28,11 @@ bool iron_stdlib_private_field(const char *object, const char *field);
  * constructor is private with it. */
 bool iron_stdlib_private_object(const char *object);
 
-/* True when a declaration in `decl_file` is the library's and the use in
- * `use_file` is not. False when the origin of files is unknown. */
-bool iron_stdlib_private_crossing(const char *decl_file, const char *use_file);
+/* True when `span` is in the library's own files. When the library was
+ * prepended without file markers (a source path that cannot be quoted),
+ * every span carries the user file's name and the library is the lines
+ * before `user_start_line`, as in the resolver's carve-out. False when
+ * neither is known (a unit test without the library). */
+bool iron_stdlib_private_in_library(Iron_Span span, int user_start_line);
 
 #endif

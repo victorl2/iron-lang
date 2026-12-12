@@ -834,14 +834,14 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                  * (stdlib_private.h). */
                 if ((sym->sym_kind == IRON_SYM_FUNCTION || global_binding) &&
                     iron_stdlib_private_decl(sym->name) &&
-                    iron_stdlib_private_crossing(sym->span.filename,
-                                                 ctx->body_file ? ctx->body_file
-                                                                : id->span.filename)) {
+                    iron_stdlib_private_in_library(sym->span, ctx->user_source_start_line) &&
+                    !iron_stdlib_private_in_library(ctx->body_file ? ctx->body_span : id->span,
+                                                    ctx->user_source_start_line)) {
                     /* Inside the expansion of a reflection loop the name
                      * carries the span of the reflected field. */
                     Iron_Span at = id->span;
-                    bool expanded = ctx->body_file && at.filename &&
-                                    strcmp(ctx->body_file, at.filename) != 0;
+                    bool expanded = ctx->body_file &&
+                        iron_stdlib_private_in_library(at, ctx->user_source_start_line);
                     if (expanded) at = ctx->body_span;
                     char msg[256];
                     snprintf(msg, sizeof(msg), "'%s' is private to the standard library%s",

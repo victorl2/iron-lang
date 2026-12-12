@@ -243,6 +243,15 @@ def test(work):
          "    val d = xs[0].cell\n}\nfunc main() {}\n",
          {3: {("AtomicInt", "cell", False)}, 4: {("AtomicInt", "cell", False)},
           5: {("AtomicInt", "cell", False)}, 6: {("AtomicInt", "cell", False)}}),
+        # A program's patch of a library type, its own methods, lambdas
+        # and global initializers are the program's code.
+        ("val OPENED = iron_worker_pool_open(\"g\", 1)\npatch object Pool {\n"
+         "    readonly func raw_handle() -> Int {\n        iron_worker_pool_close(self.handle)\n"
+         "        return 1\n    }\n}\nobject Mine {\n    val p: Int\n"
+         "    func peek(a: Arena) -> Int { return a.inner }\n}\n"
+         "func main() {\n    val f = func() -> Int { val a = Arena(8)\n        return a.inner }\n}\n",
+         {1: {"iron_worker_pool_open"}, 4: {"iron_worker_pool_close", ("Pool", "handle", False)},
+          10: {("Arena", "inner", False)}, 14: {("Arena", "inner", False)}}),
         # A write is a use like a read.
         ("func main() {\n    var sb = StringBuilder.new()\n    sb.data = 12345\n    sb.data += 1\n}\n",
          {3: {("StringBuilder", "data", False)}, 4: {("StringBuilder", "data", False)}}),
@@ -265,6 +274,19 @@ def test(work):
             found, p = run(cmd, path, text)
             if found != errors or p.returncode != 1:
                 raise SystemExit(f"{cmd} exited {p.returncode}: {found}\n{text}\n{p.stderr[:3000]}")
+
+    # A source path that cannot be quoted in a file marker (it holds a
+    # `"`): the library is then told apart by line, and stays private.
+    odd = work / 'cli"ent.iron'
+    odd.write_text("import json\nfunc dump[T](x: T) {\n    comptime for f in fields(T) {\n"
+                   "        println(\"{x.(f)}\")\n    }\n}\n"
+                   "func main() {\n    val p = Pool(\"x\", 2)\n    iron_worker_pool_close(p.handle)\n"
+                   "    val b = JsonBuffer(4096)\n    dump(p)\n    println(\"{Json.parse(\"[1]\").value}\")\n}\n")
+    for cmd in ("check", "build"):
+        p = subprocess.run([CC, cmd, odd.name], cwd=work, env=ENV, capture_output=True, text=True)
+        if p.returncode != 1 or p.stderr.count("error[E0320]") != 4 or p.stderr.count("error[") != 4 \
+                or p.stderr.count("is private to the standard library") != 4:
+            raise SystemExit(f"{cmd} of an unquotable path exited {p.returncode}\n{p.stderr[:3000]}")
 
     # The library goes on using what it keeps to itself, and a program's
     # own fields and functions of the same names are the program's.
