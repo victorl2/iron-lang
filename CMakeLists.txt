@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.25)
 # has to come before project().
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PinnedToolchain.cmake")
 
-project(iron VERSION 6.0.0 LANGUAGES C)
+project(iron VERSION 7.0.0 LANGUAGES C)
 
 include(cmake/IronVersion.cmake)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
