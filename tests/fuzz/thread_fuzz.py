@@ -17,7 +17,9 @@ With `--closures` every program also holds a value that hides state
 captured, used as it is or inside a `func` value, a list, an optional, a
 tuple, an enum payload, a generic object or an interface value, and
 crossing to another thread by a task's capture, a task's result, a
-channel, a lock or a callee that starts a task, or staying where it is.
+channel, a lock (`Mutex`, `RWLock`, or the lock field of a `shared`
+object, #1419), a parallel `for`, a global or a callee that starts a
+task, or staying where it is.
 The trees without it are the ones of the same seed. `suite` runs it in
 both writings.
 
@@ -342,7 +344,8 @@ def hidden_values(prog, seed):
     r = random.Random(seed * 104729 + 1467)
     wrap = r.choice(sorted(tm.KW))
     how = r.choice(['capture', 'capture', 'channel', 'mutex', 'result', 'callee', 'local',
-                    'local_channel', 'local_mutex'])
+                    'local_channel', 'local_mutex', 'parallel_for', 'global', 'rwlock',
+                    'lock_field'])
     body = list(prog.body)
     head = [('decl', 'counter', 'kc', None), ('decl', 'kw:' + wrap, 'kv', 'kc')]
     call = ('acc', 'k:' + wrap, 'kv', 'w')
@@ -412,6 +415,21 @@ def hidden_values(prog, seed):
                      ('await', 'ku')]
         at = r.randrange(len(body) + 1)
         body[at:at] = made
+    elif how == 'parallel_for':
+        body.insert(r.randrange(len(body) + 1), ('pfor', [call]))
+        by_first_thread(call, own)
+    elif how == 'global':
+        hit = ('acc', 'kglobal', None, 'w')
+        into_tasks(hit)
+        by_first_thread(hit)
+    elif how in ('rwlock', 'lock_field'):
+        # a read guard orders nothing between readers; a `shared` object
+        # with a lock field is the lock under one more name (#1419)
+        decl, form = ('crwlock:', 'krguard:') if how == 'rwlock' else ('cvault:', 'kvault:')
+        head.append(('decl', decl + wrap, 'kl', 'kc'))
+        guarded = ('acc', form + wrap, 'kl', 'w')
+        into_tasks(guarded)
+        by_first_thread(own, own, guarded)
     elif how == 'callee':
         body.insert(r.randrange(len(body) + 1), ('acc', 'kdetach', 'kc', 'w'))
         by_first_thread(call, own)
@@ -694,6 +712,23 @@ CASES = {
     '1467_mutex': _case(
         ('decl', 'counter', 'kc', None), ('decl', 'cmutex:obj', 'km', 'kc'),
         ('spawn', 'a', [('acc', 'kguard:obj', 'km', 'w')]),
+        ('acc', 'k:obj', 'kc', 'w'), ('await', 'a')),
+    # The positions the fuzzer did not draw at first: a parallel `for`, a
+    # global read through a function, an `RWLock` (two read guards order
+    # nothing), and a `shared` object whose lock field holds it (#1419).
+    '1467_parallel_for': _case(
+        ('decl', 'counter', 'kc', None),
+        ('pfor', [('acc', 'k:obj', 'kc', 'w')])),
+    '1467_global': _case(
+        ('spawn', 'a', [('acc', 'kglobal', None, 'w')]),
+        ('acc', 'kglobal', None, 'w'), ('await', 'a')),
+    '1467_rwlock': _case(
+        ('decl', 'counter', 'kc', None), ('decl', 'crwlock:obj', 'kl', 'kc'),
+        ('spawn', 'a', [('acc', 'krguard:obj', 'kl', 'w')]),
+        ('acc', 'krguard:obj', 'kl', 'w'), ('await', 'a')),
+    '1419_lock_field': _case(
+        ('decl', 'counter', 'kc', None), ('decl', 'cvault:obj', 'kl', 'kc'),
+        ('spawn', 'a', [('acc', 'kvault:obj', 'kl', 'w')]),
         ('acc', 'k:obj', 'kc', 'w'), ('await', 'a')),
     # Inside another value: a list, and an interface value.
     '1467_in_list': _case(
