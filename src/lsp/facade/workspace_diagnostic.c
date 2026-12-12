@@ -1,22 +1,11 @@
 /* Phase 3 Plan 06 Task 01 (NAV-12, D-12) -- workspace/diagnostic facade.
  *
- * Pull-aggregates per-file diagnostics across the workspace. On cache
- * hit returns kind="unchanged"; on miss runs facade analyze via
- * ilsp_facade_compile_for_nav (the single iron_analyze_buffer call
- * site is preserved via the shared private static facade_analyze in
- * compile.c -- CORE-22 stays at 1 hit).
+ * A hit returns unchanged only if the client has the matching result ID.
+ * Other hits replay the cached diagnostics. Misses are analyzed within the
+ * request budget. Unexamined files are omitted.
  *
- * Per D-12: 2000 ms wall-clock budget; files not yet analyzed at the
- * deadline return kind="unchanged" with the previous resultId so the
- * client re-requests on the next workspace/diagnostic/refresh push.
- *
- * Cache: keyed on canonical_path; each slot holds content_hash +
- * arena-owned Iron_DiagList + resultId. LRU eviction at 200 entries.
- *
- * Note: the cache intentionally stores Iron_DiagList in a dedicated
- * per-entry arena. When the underlying workspace entry's content_hash
- * changes we evict (via ilsp_ws_diag_cache_evict_path on invalidate)
- * OR detect the mismatch here and rebuild.
+ * The cache stores up to 200 reports, each with its own arena. A report
+ * depends on both the indexed text and the saved sources of its package.
  */
 
 #include "lsp/facade/workspace_diagnostic.h"
@@ -51,9 +40,8 @@
  * remains valid independent of the workspace entry's own arena (which
  * may get replaced when analyze_lazy re-runs). */
 typedef struct IronLsp_WsDiagCacheSlot {
-    char          *canonical_path;   /* malloc'd; matches stb_ds key */
     uint64_t       content_hash;     /* must match index entry to stay fresh */
-    char          *result_id;        /* "w<ver>-<hash8hex>", malloc'd */
+    uint64_t       workspace_version; /* invalidated by saved package changes */
     Iron_Arena    *arena;            /* heap-alloc; owns cached_diags arena slabs */
     Iron_DiagList  cached_diags;     /* cached DiagList; items live in `arena` */
     int64_t        last_used_tick;   /* LRU stamp */
@@ -75,8 +63,6 @@ static void free_slot(IronLsp_WsDiagCacheSlot *slot) {
         iron_arena_free(slot->arena);
         free(slot->arena);
     }
-    if (slot->canonical_path) free(slot->canonical_path);
-    if (slot->result_id)      free(slot->result_id);
     iron_diaglist_free(&slot->cached_diags);
     free(slot);
 }
@@ -159,12 +145,10 @@ static void evict_lru_locked(IronLsp_WsDiagCache *c) {
     }
     if (victim_idx < 0) return;
     IronLsp_WsDiagCacheSlot *s = c->slots[victim_idx].value;
-    char *key_copy = s && s->canonical_path ? strdup(s->canonical_path) : NULL;
+    /* The map owns its own copy of the key. Remove it before releasing
+     * the slot so eviction never depends on a successful allocation. */
+    shdel(c->slots, c->slots[victim_idx].key);
     free_slot(s);
-    if (key_copy) {
-        shdel(c->slots, key_copy);
-        free(key_copy);
-    }
 }
 
 /* ── Cache public API ─────────────────────────────────────────────── */
@@ -355,12 +339,11 @@ void ilsp_facade_workspace_diagnostic(struct IronLsp_Server    *server,
         ptrdiff_t slot_idx = shgeti(cache->slots, canon);
         if (slot_idx >= 0) {
             IronLsp_WsDiagCacheSlot *slot = cache->slots[slot_idx].value;
-            if (slot && slot->content_hash == content_hash) {
+            /* A sibling can change this file's diagnostics even if the
+             * file's own bytes still match the previous report. */
+            if (slot && slot->content_hash == content_hash && slot->workspace_version == ws_version) {
                 cache_hit = true;
                 slot->last_used_tick = atomic_fetch_add(&cache->tick, 1);
-                /* The cached resultId is stable for (path, hash). */
-                snprintf(resultid_buf, sizeof(resultid_buf), "%s",
-                          slot->result_id ? slot->result_id : resultid_buf);
                 if (!previous_id || strcmp(previous_id, resultid_buf) != 0)
                     cached_items = build_items_array_for_entry(json_doc, &slot->cached_diags,
                                                                entry, enc);
@@ -412,9 +395,8 @@ void ilsp_facade_workspace_diagnostic(struct IronLsp_Server    *server,
             Iron_Arena *slot_arena = (Iron_Arena *)malloc(sizeof(Iron_Arena));
             if (slot_arena) {
                 *slot_arena = iron_arena_create(16 * 1024);
-                new_slot->canonical_path = strdup(canon);
                 new_slot->content_hash   = content_hash;
-                new_slot->result_id      = strdup(resultid_buf);
+                new_slot->workspace_version = ws_version;
                 new_slot->arena          = slot_arena;
                 new_slot->last_used_tick = atomic_fetch_add(&cache->tick, 1);
                 clone_diaglist(slot_arena, &new_slot->cached_diags, &work_diags);
