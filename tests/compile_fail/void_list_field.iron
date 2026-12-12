@@ -1,0 +1,9 @@
+// A field, with the list inside another type (#1428).
+object O {
+    val xs: [Void]?
+    val n: Int
+}
+func main() {
+    val o = O(null, 1)
+    println("{o.n}")
+}

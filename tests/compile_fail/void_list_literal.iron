@@ -1,0 +1,6 @@
+// A list literal of calls that return nothing is a list of Void (#1428).
+func f() {}
+func main() {
+    val xs = [f(), f()]
+    println("{xs.len()}")
+}

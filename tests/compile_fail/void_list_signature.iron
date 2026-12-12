@@ -1,0 +1,4 @@
+// A parameter of a function nothing calls: the type is checked where it
+// is written, not only where C is emitted for it (#1428).
+func g(xs: [Void]) -> Int { return xs.len() }
+func main() {}

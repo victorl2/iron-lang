@@ -67,6 +67,12 @@
 #define TUPLE_LIST_HELP "tuples return several values and are taken apart at once; " \
                         "for a list of records, declare an object with named fields"
 
+/* Void has no value to store. A list of it compiled into C that used a
+ * list type the runtime does not have (#1428). */
+#define VOID_LIST_MSG  "a list cannot have the element type Void"
+#define VOID_LIST_HELP "Void has no value to store in a list; " \
+                       "give the elements a type that has values"
+
 #define LOOP_VAR_MUT_HELP \
     "the loop variable is a copy of the element; index the collection " \
     "to mutate it in place: 'for i in range(len(xs)) { xs[i].m() }'"
@@ -242,6 +248,11 @@ typedef struct {
      * binding has the tuple list in its type and in its literal (#322). */
     const char        *tuple_list_file;
     uint32_t           tuple_list_line;
+    /* Where "a list cannot have the element type Void" was last reported:
+     * the same list type is met in the annotation, in the value and again
+     * when a signature is resolved a second time. */
+    const char        *void_list_file;
+    uint32_t           void_list_line;
     /* Where a private interface of another file was last reported: an
      * annotation is resolved more than once (signature pre-pass, body). */
     const char        *private_iface_file;
@@ -315,6 +326,57 @@ static void report_tuple_list(TypeCtx *ctx, Iron_Span sp) {
     ctx->tuple_list_file = sp.filename;
     ctx->tuple_list_line = sp.line;
     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, sp, TUPLE_LIST_MSG, TUPLE_LIST_HELP);
+}
+
+/* Does `t` name a list or a fixed array of Void, at any depth? */
+static bool has_void_list(const Iron_Type *t, int depth) {
+    if (!t || depth > 24) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_ARRAY:
+            return (t->array.elem && t->array.elem->kind == IRON_TYPE_VOID) ||
+                   has_void_list(t->array.elem, depth + 1);
+        case IRON_TYPE_NULLABLE: return has_void_list(t->nullable.inner, depth + 1);
+        case IRON_TYPE_RC:       return has_void_list(t->rc.inner, depth + 1);
+        case IRON_TYPE_WEAK_RC:  return has_void_list(t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_PTR:      return has_void_list(t->ptr.pointee, depth + 1);
+        case IRON_TYPE_VIEW:     return has_void_list(t->view.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (has_void_list(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_FUNC:
+            for (int i = 0; i < t->func.param_count; i++)
+                if (has_void_list(t->func.param_types[i], depth + 1)) return true;
+            return has_void_list(t->func.return_type, depth + 1);
+        case IRON_TYPE_OBJECT:
+            return has_void_list(t->object.elem, depth + 1) ||
+                   has_void_list(t->object.elem2, depth + 1);
+        case IRON_TYPE_ENUM:
+            for (int i = 0; i < t->enu.type_arg_count; i++)
+                if (has_void_list(t->enu.type_args[i], depth + 1)) return true;
+            return false;
+        default:
+            return false;
+    }
+}
+
+/* A list of Void, written or inferred (#1428). Reported once per line; the
+ * type is left as it is, so nothing else is reported about the same code. */
+static void report_void_list(TypeCtx *ctx, Iron_Span sp) {
+    if (ctx->void_list_file && sp.filename && sp.line == ctx->void_list_line &&
+        strcmp(ctx->void_list_file, sp.filename) == 0)
+        return;
+    for (int i = 0; i < ctx->diags->count; i++) {
+        const Iron_Diagnostic *d = &ctx->diags->items[i];
+        if (d->code == IRON_ERR_TYPE_MISMATCH && d->span.line == sp.line &&
+            d->span.filename && sp.filename &&
+            strcmp(d->span.filename, sp.filename) == 0 &&
+            d->message && strcmp(d->message, VOID_LIST_MSG) == 0)
+            return;
+    }
+    ctx->void_list_file = sp.filename;
+    ctx->void_list_line = sp.line;
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, sp, VOID_LIST_MSG, VOID_LIST_HELP);
 }
 
 /* `guard.get()` hands out a copy of the locked value: not for a nocopy
@@ -2791,6 +2853,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             report_tuple_list(ctx, ann->span);
             return iron_type_make_primitive(IRON_TYPE_ERROR);
         }
+        if (elem->kind == IRON_TYPE_VOID) report_void_list(ctx, ann->span);
         int size = -1;
         if (ann->array_size) size = array_size_value(ctx, ann->array_size);
         Iron_Type *arr = iron_type_make_array(ctx->arena, elem, size, ann->bounded);
@@ -3337,6 +3400,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
 
     /* Wrap in array if needed */
     if (ann->is_array) {
+        if (base->kind == IRON_TYPE_VOID) report_void_list(ctx, ann->span);
         int size = -1;  /* dynamic by default */
         if (ann->array_size) size = array_size_value(ctx, ann->array_size);
         Iron_Type *arr = iron_type_make_array(ctx->arena, base, size, ann->bounded);
@@ -6645,6 +6709,14 @@ static bool arg_waits_for_param(TypeCtx *ctx, Iron_Node *n) {
 
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
     Iron_Type *t = check_expr_impl(ctx, node);
+    /* A list of Void that no annotation names: `[f()]`, `fill(n, f())`,
+     * `m.values()` of a Map with Void values. Only where the list is made:
+     * a name or a field has it from a declaration reported already. */
+    if (node && t && t->kind != IRON_TYPE_ERROR &&
+        (node->kind == IRON_NODE_ARRAY_LIT || node->kind == IRON_NODE_CALL ||
+         node->kind == IRON_NODE_METHOD_CALL) &&
+        has_void_list(t, 0))
+        report_void_list(ctx, node->span);
     if (node && node->kind == IRON_NODE_METHOD_CALL) {
         Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
         for (int i = 0; i < mc->arg_count; i++) {

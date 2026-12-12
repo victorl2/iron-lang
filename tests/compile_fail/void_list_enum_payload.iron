@@ -1,0 +1,12 @@
+// A list of Void as an enum payload (#1428).
+enum E {
+    A([Void]),
+    B(Int),
+}
+func main() {
+    val e = E.B(1)
+    match e {
+        E.A(_) -> { println("a") }
+        E.B(n) -> { println("{n}") }
+    }
+}
