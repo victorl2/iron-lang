@@ -1,0 +1,39 @@
+-- #1522: a `var` argument behind a handle more than eight steps down, and the
+-- list changed through another handle to the same object.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object Holder { var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func reset() { self.items = [name(7)] } }
+object N8 { var h: shared Holder
+    init(h: shared Holder) { self.h = h } }
+object N7 { var a: N8
+    init(h: shared Holder) { self.a = N8(h) } }
+object N6 { var a: N7
+    init(h: shared Holder) { self.a = N7(h) } }
+object N5 { var a: N6
+    init(h: shared Holder) { self.a = N6(h) } }
+object N4 { var a: N5
+    init(h: shared Holder) { self.a = N5(h) } }
+object N3 { var a: N4
+    init(h: shared Holder) { self.a = N4(h) } }
+object N2 { var a: N3
+    init(h: shared Holder) { self.a = N3(h) } }
+object N1 { var a: N2
+    init(h: shared Holder) { self.a = N2(h) } }
+object N0 { var a: N1
+    init(h: shared Holder) { self.a = N1(h) } }
+var gal = [shared Holder()]
+var g = N0(gal[0])
+func wipe() -> Int { gal[0].reset()
+    return 1 }
+func bump(var s: String, n: Int) -> Int { s = s + "x"
+    return s.len() + n }
+//iron:borrow
+func main() {
+    println("{bump(g.a.a.a.a.a.a.a.a.h.items[0], wipe())}")
+}

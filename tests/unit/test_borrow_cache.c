@@ -552,25 +552,27 @@ void test_stored_global_field_is_in_the_callers_key(void) {
 }
 
 #define TOUCH(BODY) \
-    "func touch(var x: Int, f: func() -> Void) {\n" \
+    "var names = [\"a name long enough to be kept on the heap\", \"b\"]\n" \
+    "func wipe() -> Int {\n    names = []\n    return 1\n}\n" \
+    "func width(k: String, n: Int) -> Int {\n    return k.len() + n\n}\n" \
+    "func touch(f: func() -> Int) -> Int {\n" \
     BODY \
-    "    x += 1\n" \
     "}\n" \
     "func user() -> Int {\n" \
-    "    var xs = [1, 2, 3]\n" \
-    "    touch(xs[0], func() {\n" \
-    "        xs.pop()\n" \
-    "    })\n" \
-    "    return xs.len()\n" \
+    "    val h = wipe\n" \
+    "    return width(names[0], touch(h))\n" \
     "}\n"
 
 void test_what_a_callee_does_with_a_function_it_is_given_is_in_the_key(void) {
-    /* B3 reports the lambda only when `touch` runs it during the call. */
-    Iron_BorrowResult *first = run_and_compare(TOUCH("    f()\n"));
+    /* B3 counts the function value as run, and `names[0]` as changed while
+     * it is in use, only when `touch` runs its parameter. (A lambda written
+     * at the call is compared whatever the callee does with it, #1522, so
+     * it no longer shows the difference.) */
+    Iron_BorrowResult *first = run_and_compare(TOUCH("    return f()\n"));
     TEST_ASSERT_EQUAL_INT(1, find(first, "user")->violations);
-    Iron_BorrowResult *r = run_and_compare(TOUCH("    val g = f\n    g()\n"));
+    Iron_BorrowResult *r = run_and_compare(TOUCH("    return 1\n"));
     TEST_ASSERT_EQUAL_INT(0, find(r, "user")->violations);
-    Iron_BorrowResult *back = run_and_compare(TOUCH("    f()\n"));
+    Iron_BorrowResult *back = run_and_compare(TOUCH("    return f()\n"));
     TEST_ASSERT_EQUAL_INT(1, find(back, "user")->violations);
 }
 

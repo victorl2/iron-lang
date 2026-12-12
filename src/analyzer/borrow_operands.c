@@ -1,0 +1,2074 @@
+/* borrow_operands.c — B3: an operand read in place is not changed by a later
+ * operand of the same operation (#1522).
+ *
+ * The operands of an operation are evaluated in program order (manual
+ * 7.5.1) and the operation runs after the last of them. An operand that
+ * names a place (a binding, a field, an element, what a list or map getter
+ * lends) is not copied when it is evaluated: the operation is handed the
+ * string, the list header, the interface value or the object as it sits in
+ * the place, or the address of the place. Until the operation has run,
+ * that operand is in use. A later operand that replaces the place, or
+ * adds to, removes from or replaces a list the place is read out of, frees
+ * what the earlier operand refers to:
+ *
+ *     width(xs[0], drain(xs))        xs[0] is read, drain empties xs,
+ *                                    width reads the freed string
+ *
+ * The operations: a call and a construction through an `init` (the
+ * arguments), a method call (the receiver, then the arguments), a binary
+ * operator, a string interpolation, a subscript and a slice (the list,
+ * then the index), a compound assignment (the place, then the value).
+ * The values stored by a positional construction, a list literal, an enum
+ * construction and the storing built-ins (`push`, `insert`, `set`, `put`,
+ * `add`, the default of `get_or`) are copied or retained when they are
+ * read and are not in use afterwards.
+ *
+ * An operand is held in one of two ways:
+ *
+ *   - by value, when its type owns memory (a string, a list, a map, an
+ *     interface value, a function, a handle, an object, tuple, optional or
+ *     enum holding one): any change of the place, of a place that contains
+ *     it or of a place inside it ends what was read, except a change made
+ *     through a handle the value holds, which the value does not own;
+ *   - by address (a `var` argument, the receiver of a method that changes
+ *     it, the place of a compound assignment): the address stays good
+ *     unless the place lies inside a growable list, a map, an optional or
+ *     behind a handle, and that container is changed or replaced.
+ *
+ * What a later operand changes is read from its tree: the built-in
+ * methods that change a collection, assignments in a lambda written there
+ * (taken to run), and for each call what the callee changes, itself or
+ * through what it calls, placed in this function through the arguments
+ * (iron_borrow_structural_writes_of). The same list of changes of the
+ * operation's own callee is compared with the arguments it holds by
+ * value: `f(g)` where `f` assigns the global `g` reads its parameter
+ * after the string it was lent is gone.
+ *
+ * Two places are the same when they have the same root and the same
+ * steps. Two different roots may still name one value when both are
+ * references: `self`, a `var` parameter, a global, a local whose address
+ * was taken or that a closure shares, and anything behind a pointer or a
+ * handle. Those are compared by the type of what is referred to and the
+ * steps below it. A call of a function value changes what cannot be seen
+ * here: every such reference is taken to be changed by it. */
+
+#include "analyzer/borrow_operands.h"
+#include "analyzer/borrow_builtins.h"
+#include "analyzer/scope.h"
+#include "analyzer/types.h"
+#include "lexer/lexer.h"
+#include "vendor/stb_ds.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define STEPS IRON_OPERAND_STEPS
+/* Operands kept on the stack; a longer list is allocated. */
+#define OPERANDS_FEW 8
+
+/* A place: a root and the steps from it. */
+typedef struct {
+    const Iron_Symbol *root;        /* NULL for `self`, a global a callee names, a change behind a handle */
+    const Iron_Node   *decl;        /* the declaration of the root, or NULL */
+    bool               self;
+    const char        *steps[STEPS];
+    const Iron_Type   *types[STEPS]; /* of the value step i is taken from; NULL: not known */
+    int                depth;
+    bool               cut;         /* deeper than STEPS: the place is somewhere under this one */
+    bool               indirect;    /* reached through a parameter, `self`, a pointer or a handle */
+    int                handle;      /* steps[handle..] lie behind the last pointer or handle; -1 */
+    int                alias;       /* steps[alias..] lie under a reference; -1: a private local */
+    const Iron_Type   *pointee;     /* the type the reference of `alias` refers to */
+    int                unstable;    /* the last step whose storage a change above it frees; -1 */
+    const Iron_Type   *type;        /* of the place itself */
+} Path;
+
+typedef struct { const Iron_Symbol *key; char value; } SymSet;
+typedef struct { const Iron_Node *key; char value; } NodeSet;
+
+typedef struct {
+    Iron_BorrowFunc            *fn;
+    const Iron_BorrowSummaries *summaries;
+    Iron_Arena                 *arena;
+    Iron_DiagList              *diags;
+    SymSet                     *shared_locals;   /* address taken, or shared with a closure */
+    bool                        scanned;
+    NodeSet                    *reported;
+} Operands;
+
+static bool shared_has(const Operands *c, const Iron_Symbol *sym) {
+    /* A lookup in a map that was never written allocates one: no map, no
+     * entry. */
+    SymSet *set = c->shared_locals;
+    return set && hmgeti(set, sym) >= 0;
+}
+
+/* ── Types ───────────────────────────────────────────────────────────────── */
+
+static const Iron_Type *expr_type(const Iron_Node *e) {
+    switch ((int)e->kind) {
+        case IRON_NODE_IDENT: case IRON_NODE_FIELD_ACCESS: case IRON_NODE_INDEX:
+        case IRON_NODE_METHOD_CALL: case IRON_NODE_CALL: case IRON_NODE_UNARY:
+        case IRON_NODE_BINARY: case IRON_NODE_SLICE:
+            return ((const Iron_ExprNode *)e)->resolved_type;
+        default:
+            return NULL;
+    }
+}
+
+static const Iron_Type *strip_null(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t;
+}
+
+static bool is_handle(const Iron_Type *t) {
+    t = strip_null(t);
+    return t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
+}
+
+/* What a pointer or a handle refers to. */
+static const Iron_Type *referred(const Iron_Type *t) {
+    for (int i = 0; t && i < 8; i++) {
+        if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        else if (t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+        else if (t->kind == IRON_TYPE_RC) t = t->rc.inner;
+        else if (t->kind == IRON_TYPE_WEAK_RC) t = t->weak_rc.inner;
+        else break;
+    }
+    return t;
+}
+
+static const char *object_name(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl ? t->object.decl->name : NULL;
+}
+
+static bool named(const Iron_Type *t, const char *name) {
+    const char *n = object_name(t);
+    return n && strcmp(n, name) == 0;
+}
+
+/* Does a value of this type own memory that replacing it gives back? A
+ * type that is not known is taken to. A checked pointer owns nothing. */
+static bool owns_memory(const Iron_Type *t, int depth) {
+    if (!t || depth > 12) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_BOOL: case IRON_TYPE_VOID: case IRON_TYPE_NULL: case IRON_TYPE_PTR:
+        case IRON_TYPE_SIMD: case IRON_TYPE_VIEW: case IRON_TYPE_ERROR:
+            return false;
+        case IRON_TYPE_ENUM:
+            return t->enu.decl ? t->enu.decl->has_payloads : true;
+        case IRON_TYPE_NULLABLE:
+            return owns_memory(t->nullable.inner, depth + 1);
+        case IRON_TYPE_ARRAY:
+            return t->array.size < 0 || owns_memory(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (owns_memory(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || t->object.elem || t->object.elem2) return true;
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached)
+                                        : NULL;
+                if (!f || f->kind != IRON_NODE_FIELD || owns_memory(ft, depth + 1)) return true;
+            }
+            /* No field owns anything; a `drop` block still runs. */
+            return false;
+        }
+        default:
+            return !iron_type_is_numeric(t);
+    }
+}
+
+/* ── Blocks a value runs without a call being written ────────────────────── */
+
+/* The `drop` and `copy` blocks of the program by the name of their type,
+ * and for each type seen the blocks a value of it may run when it is
+ * copied, replaced or goes out of scope. Kept for one program
+ * (iron_borrow_operand_forget). */
+typedef struct { const char *key; const Iron_Node **value; } BlocksByName;
+typedef struct { const Iron_Type *key; const Iron_Node **value; } BlocksByType;
+static _Thread_local BlocksByName *g_blocks;
+static _Thread_local BlocksByType *g_type_blocks;
+static _Thread_local bool          g_blocks_read;
+
+static void forget_signatures(void);
+
+void iron_borrow_operand_forget(void) {
+    for (int i = 0; i < (int)shlen(g_blocks); i++) arrfree(g_blocks[i].value);
+    shfree(g_blocks);
+    for (int i = 0; i < (int)hmlen(g_type_blocks); i++) arrfree(g_type_blocks[i].value);
+    hmfree(g_type_blocks);
+    g_blocks = NULL;
+    g_type_blocks = NULL;
+    g_blocks_read = false;
+    forget_signatures();
+}
+
+static void read_blocks(void) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    if (g_blocks_read || !program) return;
+    g_blocks_read = true;
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        if ((!md->is_drop && !md->is_copy) || !md->type_name || !md->body) continue;
+        ptrdiff_t at = shgeti(g_blocks, md->type_name);
+        if (at < 0) {
+            shput(g_blocks, md->type_name, NULL);
+            at = shgeti(g_blocks, md->type_name);
+        }
+        arrput(g_blocks[at].value, d);
+    }
+}
+
+static void collect_blocks(const Iron_Type *t, const Iron_Node ***out, const Iron_Type ***seen,
+                           int depth) {
+    if (!t) return;
+    for (int i = 0; i < (int)arrlen(*seen); i++)
+        if ((*seen)[i] == t) return;
+    arrput(*seen, t);
+    int kind = depth > 16 ? (int)IRON_TYPE_ERROR : (int)t->kind;   /* too deep to follow: any block */
+    switch (kind) {
+        case IRON_TYPE_NULLABLE: collect_blocks(t->nullable.inner, out, seen, depth + 1); break;
+        case IRON_TYPE_RC:       collect_blocks(t->rc.inner, out, seen, depth + 1); break;
+        case IRON_TYPE_ARRAY:    collect_blocks(t->array.elem, out, seen, depth + 1); break;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                collect_blocks(t->tuple.elem_types[i], out, seen, depth + 1);
+            break;
+        case IRON_TYPE_ENUM:
+            for (int i = 0; i < t->enu.type_arg_count; i++)
+                collect_blocks(t->enu.type_args[i], out, seen, depth + 1);
+            if (t->enu.decl && t->enu.variant_payload_types) {
+                for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                    const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                    for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                        collect_blocks(t->enu.variant_payload_types[i][k], out, seen, depth + 1);
+                }
+            }
+            break;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od || !od->name) break;
+            ptrdiff_t at = shgeti(g_blocks, od->name);
+            for (int i = 0; at >= 0 && i < (int)arrlen(g_blocks[at].value); i++)
+                arrput(*out, g_blocks[at].value[i]);
+            collect_blocks(t->object.elem, out, seen, depth + 1);
+            collect_blocks(t->object.elem2, out, seen, depth + 1);
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                if (!fd || fd->kind != IRON_NODE_FIELD) continue;
+                collect_blocks(fd->resolved_type ? fd->resolved_type : fd->field_type_cached, out,
+                               seen, depth + 1);
+            }
+            break;
+        }
+        case IRON_TYPE_INTERFACE: case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM:
+        case IRON_TYPE_ERROR:
+            /* What an interface value is, what a closure captured and what
+             * a type parameter stands for are not known here: any block of
+             * the program. */
+            for (int i = 0; i < (int)shlen(g_blocks); i++)
+                for (int k = 0; k < (int)arrlen(g_blocks[i].value); k++)
+                    arrput(*out, g_blocks[i].value[k]);
+            break;
+        default: break;
+    }
+}
+
+/* The blocks a value of type `t` may run (stb_ds array, kept). */
+static const Iron_Node **blocks_of(const Iron_Type *t) {
+    read_blocks();
+    if (!t || !g_blocks) return NULL;
+    switch ((int)t->kind) {
+        case IRON_TYPE_OBJECT: case IRON_TYPE_ENUM: case IRON_TYPE_NULLABLE: case IRON_TYPE_RC:
+        case IRON_TYPE_ARRAY: case IRON_TYPE_TUPLE: case IRON_TYPE_INTERFACE: case IRON_TYPE_FUNC:
+        case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
+            break;
+        default: return NULL;
+    }
+    ptrdiff_t at = hmgeti(g_type_blocks, t);
+    if (at < 0) {
+        const Iron_Node **found = NULL;
+        const Iron_Type **seen = NULL;
+        collect_blocks(t, &found, &seen, 0);
+        arrfree(seen);
+        hmput(g_type_blocks, t, found);
+        at = hmgeti(g_type_blocks, t);
+    }
+    return g_type_blocks[at].value;
+}
+
+static bool is_expression(const Iron_Node *n) {
+    return n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT;
+}
+
+/* ── Places ──────────────────────────────────────────────────────────────── */
+
+static bool is_global_decl(const Iron_Node *d) {
+    return d && ((d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global) ||
+                 (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global));
+}
+
+/* The built-in table a receiver's methods are in, or -1. */
+static int builtin_recv(const Iron_Type *t) {
+    t = referred(t);
+    if (!t) return -1;
+    if (t->kind == IRON_TYPE_ARRAY) return IRON_BORROW_BUILTIN_LIST;
+    if (t->kind == IRON_TYPE_STRING) return IRON_BORROW_BUILTIN_STRING;
+    if (t->kind == IRON_TYPE_VIEW) return IRON_BORROW_BUILTIN_VIEW;
+    if (named(t, "Map")) return IRON_BORROW_BUILTIN_MAP;
+    if (named(t, "Set")) return IRON_BORROW_BUILTIN_SET;
+    if (named(t, "StringBuilder")) return IRON_BORROW_BUILTIN_STRING_BUILDER;
+    return -1;
+}
+
+/* `xs.get(i)`, `xs.get_unchecked(i)`, `m.get(k)`: the element where it is. */
+static bool is_getter(const Iron_BorrowSummaries *table, const Iron_Node *e) {
+    if (e->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+    if (!mc->object || !mc->method || iron_borrow_callee_of(table, e)) return false;
+    int recv = builtin_recv(expr_type(mc->object));
+    if (recv == IRON_BORROW_BUILTIN_LIST)
+        return strcmp(mc->method, "get") == 0 || strcmp(mc->method, "get_unchecked") == 0;
+    return recv == IRON_BORROW_BUILTIN_MAP && strcmp(mc->method, "get") == 0;
+}
+
+/* One step further, from a place of type `p->type`. */
+static void extend(Path *p, const char *step, bool element, const Iron_Type *to) {
+    const Iron_Type *from = p->type;
+    const Iron_Type *in = strip_null(from);
+    if (p->depth >= STEPS) {
+        p->cut = true;
+        p->type = NULL;
+        return;
+    }
+    p->types[p->depth] = from;
+    if (is_handle(from)) {
+        p->handle = p->depth;
+        if (p->alias < 0) p->alias = p->depth;
+        p->indirect = true;
+        p->pointee = referred(from);
+        p->unstable = p->depth;
+    } else if (from && from->kind == IRON_TYPE_NULLABLE) {
+        p->unstable = p->depth;
+    }
+    if (element && in) {
+        const Iron_Type *c = referred(in);
+        bool fixed = c && c->kind == IRON_TYPE_ARRAY && c->array.size >= 0 && !c->array.is_bounded;
+        if (!fixed) p->unstable = p->depth;
+    }
+    p->steps[p->depth++] = element ? NULL : step;
+    p->type = to;
+}
+
+/* The place `e` names; false when it names none (a call's result, a
+ * literal, a type). `shared`: the locals that are references. */
+static bool path_of(const Operands *c, const Iron_BorrowSummaries *table, const Iron_Node *e,
+                    Path *p) {
+    if (!e) return false;
+    switch ((int)e->kind) {
+        case IRON_NODE_UNARY: {
+            const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
+            if (u->op != (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) return false;
+            return path_of(c, table, u->operand, p);
+        }
+        case IRON_NODE_IDENT: {
+            const Iron_Ident *id = (const Iron_Ident *)e;
+            memset(p, 0, sizeof(*p));
+            p->handle = p->alias = p->unstable = -1;
+            p->type = id->resolved_type;
+            if (id->name && strcmp(id->name, "self") == 0) {
+                p->self = true;
+                p->indirect = true;
+                p->alias = 0;
+                p->pointee = referred(p->type);
+                return true;
+            }
+            const Iron_Symbol *sym = id->resolved_sym;
+            if (!sym || (sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM &&
+                         sym->sym_kind != IRON_SYM_FIELD))
+                return false;
+            p->root = sym;
+            p->decl = sym->decl_node;
+            const Iron_Node *d = sym->decl_node;
+            bool param = sym->sym_kind == IRON_SYM_FIELD ||
+                         (d && d->kind == IRON_NODE_PARAM &&
+                          (((const Iron_Param *)d)->is_var || ((const Iron_Param *)d)->is_mut_receiver));
+            bool reference = param || is_global_decl(d) || (c && shared_has(c, sym));
+            p->indirect = param;
+            if (reference) {
+                p->alias = 0;
+                p->pointee = referred(p->type);
+            }
+            return true;
+        }
+        case IRON_NODE_FIELD_ACCESS: {
+            const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
+            if (!fa->object || !fa->field || fa->target_text || fa->simd_query) return false;
+            if (!path_of(c, table, fa->object, p)) return false;
+            extend(p, fa->field, false, fa->resolved_type);
+            return true;
+        }
+        case IRON_NODE_INDEX: {
+            const Iron_IndexExpr *ix = (const Iron_IndexExpr *)e;
+            if (!ix->object || ix->type_arg_count > 0) return false;
+            const Iron_Type *ot = referred(expr_type(ix->object));
+            /* A subscript of a string makes a new string. */
+            if (ot && ot->kind == IRON_TYPE_STRING) return false;
+            if (!path_of(c, table, ix->object, p)) return false;
+            extend(p, NULL, true, ix->resolved_type);
+            return true;
+        }
+        case IRON_NODE_METHOD_CALL: {
+            if (!is_getter(table, e)) break;
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+            if (!path_of(c, table, mc->object, p)) return false;
+            extend(p, NULL, true, mc->resolved_type);
+            return true;
+        }
+        default:
+            break;
+    }
+    /* A handle or a pointer that is the result of a call or of any other
+     * expression: what it refers to is some value of its type. */
+    if (is_expression(e) && is_handle(((const Iron_ExprNode *)e)->resolved_type)) {
+        memset(p, 0, sizeof(*p));
+        p->handle = p->alias = p->unstable = -1;
+        p->type = ((const Iron_ExprNode *)e)->resolved_type;
+        p->indirect = true;
+        p->alias = 0;
+        p->pointee = referred(p->type);
+        return true;
+    }
+    return false;
+}
+
+static const char *global_name(const Iron_Node *d) {
+    if (!d) return NULL;
+    if (d->kind == IRON_NODE_VAR_DECL) return ((const Iron_VarDecl *)d)->name;
+    if (d->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)d)->name;
+    return NULL;
+}
+
+static bool step_eq(const char *a, const char *b) {
+    return a == b || (a && b && strcmp(a, b) == 0);
+}
+
+/* ── What a function changes ─────────────────────────────────────────────── */
+
+#define WRITES_MAX 64
+
+bool iron_borrow_operand_writes_same(const Iron_OperandWrite *a, const Iron_OperandWrite *b) {
+    if (a->kind != b->kind || a->index != b->index || a->global != b->global ||
+        a->depth != b->depth)
+        return false;
+    if (a->kind == IRON_OPW_HANDLE && !iron_type_equals(a->pointee, b->pointee)) return false;
+    for (int i = 0; i < a->depth; i++)
+        if (!step_eq(a->steps[i], b->steps[i])) return false;
+    for (int i = 0; i < (a->depth ? a->depth : 1); i++)
+        if (a->types[i] != b->types[i] &&
+            (!a->types[i] || !b->types[i] || !iron_type_equals(a->types[i], b->types[i])))
+            return false;
+    return true;
+}
+
+static void add_write(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
+    for (int i = 0; i < (int)arrlen(*list); i++) {
+        const Iron_OperandWrite *o = &(*list)[i];
+        if (o->kind == IRON_OPW_ALL) return;
+        /* One that covers it is there already. */
+        if (o->kind == w->kind && o->index == w->index && o->global == w->global &&
+            o->depth <= w->depth &&
+            (o->kind != IRON_OPW_HANDLE || iron_type_equals(o->pointee, w->pointee))) {
+            bool prefix = true;
+            for (int k = 0; prefix && k < o->depth; k++) prefix = step_eq(o->steps[k], w->steps[k]);
+            if (prefix) return;
+        }
+    }
+    if ((int)arrlen(*list) >= WRITES_MAX || w->kind == IRON_OPW_ALL) {
+        Iron_OperandWrite all;
+        memset(&all, 0, sizeof(all));
+        all.kind = IRON_OPW_ALL;
+        all.cause = w->cause;
+        arrsetlen(*list, 0);
+        arrput(*list, all);
+        return;
+    }
+    arrput(*list, *w);
+}
+
+static uint64_t type_hash(uint64_t h, const Iron_Type *t, int depth) {
+    if (!t || depth > 6) return (h ^ 0x3f) * 0x100000001b3ull;
+    h = (h ^ (uint64_t)t->kind) * 0x100000001b3ull;
+    const char *name = NULL;
+    switch ((int)t->kind) {
+        case IRON_TYPE_OBJECT:
+            name = t->object.decl ? t->object.decl->name : NULL;
+            h = type_hash(h, t->object.elem, depth + 1);
+            h = type_hash(h, t->object.elem2, depth + 1);
+            break;
+        case IRON_TYPE_INTERFACE: name = t->interface.decl ? t->interface.decl->name : NULL; break;
+        case IRON_TYPE_ENUM: name = t->enu.decl ? t->enu.decl->name : NULL; break;
+        case IRON_TYPE_NULLABLE: h = type_hash(h, t->nullable.inner, depth + 1); break;
+        case IRON_TYPE_RC: h = type_hash(h, t->rc.inner, depth + 1); break;
+        case IRON_TYPE_WEAK_RC: h = type_hash(h, t->weak_rc.inner, depth + 1); break;
+        case IRON_TYPE_PTR: h = type_hash(h, t->ptr.pointee, depth + 1); break;
+        case IRON_TYPE_ARRAY:
+            h = (h ^ (uint64_t)(uint32_t)t->array.size) * 0x100000001b3ull;
+            h = type_hash(h, t->array.elem, depth + 1);
+            break;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++) h = type_hash(h, t->tuple.elem_types[i], depth + 1);
+            break;
+        case IRON_TYPE_GENERIC_PARAM: name = t->generic_param.name; break;
+        default: break;
+    }
+    for (const char *s = name; s && *s; s++) h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
+    return h;
+}
+
+uint64_t iron_borrow_operand_writes_hash(const Iron_OperandWrite *list) {
+    uint64_t h = 0x9e3779b97f4a7c15ull ^ (uint64_t)arrlen(list);
+    for (int i = 0; i < (int)arrlen(list); i++) {
+        const Iron_OperandWrite *w = &list[i];
+        h = (h ^ ((uint64_t)w->kind | ((uint64_t)(uint32_t)w->index << 8) |
+                  ((uint64_t)w->depth << 40))) * 0x100000001b3ull;
+        for (const char *s = global_name(w->global); s && *s; s++)
+            h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
+        h = type_hash(h, w->pointee, 0);
+        for (int k = 0; k < (w->depth ? w->depth : 1); k++) h = type_hash(h, w->types[k], 0);
+        for (int k = 0; k < w->depth; k++) {
+            for (const char *s = w->steps[k] ? w->steps[k] : "[]"; *s; s++)
+                h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
+            h = (h ^ 0x2e) * 0x100000001b3ull;
+        }
+        if (w->cause.filename)
+            for (const char *s = w->cause.filename; *s; s++) h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
+        h = (h ^ (((uint64_t)w->cause.line << 32) | w->cause.col)) * 0x100000001b3ull;
+    }
+    return h;
+}
+
+/* A change, in the function that is being read: a place, or one of the
+ * kinds that name none. */
+typedef struct {
+    Iron_OperandWriteKind kind;     /* PARAM: `path` is the place; else as the write */
+    Path                  path;
+    Iron_Span             cause;    /* where, in the callee that does it (line 0: here) */
+    const Iron_Node      *callee;   /* the function a call of which brings it, or NULL */
+    const Iron_Node      *at;       /* the node in this function */
+    const Iron_Node      *through;  /* the receiver or argument the callee reaches it through */
+    /* UNKNOWN: the function value that is run, when it is a binding (its
+     * declaration), and whether it is a lambda or a function named at
+     * this call, whose changes are listed apart. */
+    const Iron_Node      *fn_decl;
+    bool                  arg_known;
+    /* PARAM: the place is given to a function value, which may replace it
+     * whatever the parameter it is given from. */
+    bool                  given;
+} Change;
+
+typedef void (*ChangeSink)(void *ctx, const Change *ch);
+
+static void decl_params(const Iron_Node *decl, Iron_Node ***params, int *count, int *recv) {
+    *recv = 0;
+    *params = NULL;
+    *count = 0;
+    if (decl->kind == IRON_NODE_FUNC_DECL) {
+        *params = ((const Iron_FuncDecl *)decl)->params;
+        *count = ((const Iron_FuncDecl *)decl)->param_count;
+    } else if (decl->kind == IRON_NODE_METHOD_DECL) {
+        *params = ((const Iron_MethodDecl *)decl)->params;
+        *count = ((const Iron_MethodDecl *)decl)->param_count;
+        *recv = iron_method_recv_count((const Iron_MethodDecl *)decl);
+    }
+}
+
+static void call_parts(const Iron_Node *call, const Iron_Node **receiver, Iron_Node ***args,
+                       int *argc) {
+    *receiver = NULL;
+    *args = NULL;
+    *argc = 0;
+    if (call->kind == IRON_NODE_CALL) {
+        *args = ((const Iron_CallExpr *)call)->args;
+        *argc = ((const Iron_CallExpr *)call)->arg_count;
+    } else if (call->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+        *args = mc->args;
+        *argc = mc->arg_count;
+        *receiver = mc->object;
+        /* `T.make(...)`: the type is no receiver. */
+        if (mc->object && mc->object->kind == IRON_NODE_IDENT) {
+            const Iron_Symbol *sym = ((const Iron_Ident *)mc->object)->resolved_sym;
+            if (sym && sym->sym_kind != IRON_SYM_VARIABLE && sym->sym_kind != IRON_SYM_PARAM &&
+                sym->sym_kind != IRON_SYM_FIELD)
+                *receiver = NULL;
+        }
+    } else if (call->kind == IRON_NODE_CONSTRUCT) {
+        *args = ((const Iron_ConstructExpr *)call)->args;
+        *argc = ((const Iron_ConstructExpr *)call)->arg_count;
+    }
+}
+
+static const Iron_Node *function_named(const Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+    const Iron_Node *d = sym && sym->sym_kind == IRON_SYM_FUNCTION ? sym->decl_node : NULL;
+    return d && d->kind == IRON_NODE_FUNC_DECL ? d : NULL;
+}
+
+static bool is_func_type(const Iron_Type *t) {
+    t = strip_null(t);
+    return t && t->kind == IRON_TYPE_FUNC;
+}
+
+static void emit_kind(ChangeSink sink, void *ctx, Iron_OperandWriteKind kind, const Iron_Node *at,
+                      const Iron_Node *callee, Iron_Span cause) {
+    Change ch;
+    memset(&ch, 0, sizeof(ch));
+    ch.kind = kind;
+    ch.at = at;
+    ch.callee = callee;
+    ch.cause = cause;
+    sink(ctx, &ch);
+}
+
+/* A function value is run: `fn` is the expression that names it, or NULL. */
+static void emit_unknown(ChangeSink sink, void *ctx, const Iron_Node *at, const Iron_Node *callee,
+                         Iron_Span cause, const Iron_Node *fn) {
+    Change ch;
+    memset(&ch, 0, sizeof(ch));
+    ch.kind = IRON_OPW_UNKNOWN;
+    ch.at = at;
+    ch.callee = callee;
+    ch.cause = cause;
+    if (fn && (fn->kind == IRON_NODE_LAMBDA || function_named(fn))) ch.arg_known = true;
+    else if (fn && fn->kind == IRON_NODE_IDENT && ((const Iron_Ident *)fn)->resolved_sym)
+        ch.fn_decl = ((const Iron_Ident *)fn)->resolved_sym->decl_node;
+    sink(ctx, &ch);
+}
+
+static void emit_through(ChangeSink sink, void *ctx, const Path *p, const Iron_Node *at,
+                         const Iron_Node *callee, Iron_Span cause, const Iron_Node *through) {
+    Change ch;
+    memset(&ch, 0, sizeof(ch));
+    ch.kind = IRON_OPW_PARAM;
+    ch.path = *p;
+    ch.at = at;
+    ch.callee = callee;
+    ch.cause = cause;
+    ch.through = through;
+    sink(ctx, &ch);
+}
+
+static void emit_place(ChangeSink sink, void *ctx, const Path *p, const Iron_Node *at,
+                       const Iron_Node *callee, Iron_Span cause) {
+    Change ch;
+    memset(&ch, 0, sizeof(ch));
+    ch.kind = IRON_OPW_PARAM;
+    ch.path = *p;
+    ch.at = at;
+    ch.callee = callee;
+    ch.cause = cause;
+    sink(ctx, &ch);
+}
+
+/* The changes of `callee`, as the call `call` makes them here. `only_far`:
+ * the callee's parameters are not this call's arguments (a function given
+ * by name, which someone else calls). */
+static void callee_changes(const Operands *c, const Iron_BorrowSummaries *table,
+                           const Iron_Node *call, const Iron_Node *callee, bool only_far,
+                           ChangeSink sink, void *ctx) {
+    const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(callee);
+    Iron_Node **params, **args;
+    int count, recv, argc;
+    const Iron_Node *receiver;
+    decl_params(callee, &params, &count, &recv);
+    call_parts(call, &receiver, &args, &argc);
+    for (int i = 0; i < (int)arrlen(ws); i++) {
+        const Iron_OperandWrite *w = &ws[i];
+        Path p;
+        const Iron_Node *through = NULL;
+        memset(&p, 0, sizeof(p));
+        p.handle = p.alias = p.unstable = -1;
+        switch (w->kind) {
+            case IRON_OPW_UNKNOWN:
+                /* The callee runs one of its parameters: the argument. */
+                if (!only_far && w->index >= recv && count - recv == argc) {
+                    const Iron_Node *fn = args[w->index - recv];
+                    const Iron_Type *ft = fn && fn->kind != IRON_NODE_LAMBDA && is_expression(fn)
+                                              ? ((const Iron_ExprNode *)fn)->resolved_type : NULL;
+                    /* Not a function: nothing is run. */
+                    if (ft && !is_func_type(ft)) continue;
+                    emit_unknown(sink, ctx, call, callee, w->cause, fn);
+                } else
+                    emit_unknown(sink, ctx, call, callee, w->cause, NULL);
+                continue;
+            case IRON_OPW_GLOBALS: case IRON_OPW_ALL:
+                emit_kind(sink, ctx, w->kind, call, callee, w->cause);
+                continue;
+            case IRON_OPW_GLOBAL:
+                p.decl = w->global;
+                p.alias = 0;
+                p.type = w->types[0];
+                break;
+            case IRON_OPW_HANDLE:
+                p.handle = p.alias = 0;
+                p.indirect = true;
+                p.pointee = w->pointee;
+                p.type = w->types[0];
+                break;
+            case IRON_OPW_SELF: case IRON_OPW_PARAM: {
+                if (only_far) continue;
+                const Iron_Node *arg = NULL;
+                if (w->kind == IRON_OPW_SELF) arg = receiver;
+                else if (w->index - recv >= 0 && w->index - recv < argc && count - recv == argc)
+                    arg = args[w->index - recv];
+                else if (count - recv != argc) {
+                    /* The arguments cannot be told apart: any of them. */
+                    for (int k = 0; k < argc; k++)
+                        if (path_of(c, table, args[k], &p))
+                            emit_through(sink, ctx, &p, call, callee, w->cause, args[k]);
+                    continue;
+                }
+                if (!arg || !path_of(c, table, arg, &p)) continue;
+                through = arg;
+                break;
+            }
+        }
+        for (int k = 0; k < w->depth; k++) {
+            const char *step = w->steps[k];
+            /* The types below the argument are the callee's to know: only
+             * the first step can cross the handle the argument is. */
+            const Iron_Type *from = p.type;
+            if (p.depth >= STEPS) { p.cut = true; break; }
+            if (k == 0 && is_handle(from)) {
+                p.handle = p.depth;
+                if (p.alias < 0) p.alias = p.depth;
+                p.indirect = true;
+                p.pointee = referred(from);
+            }
+            p.types[p.depth] = k == 0 && from ? from : w->types[k];
+            p.steps[p.depth++] = step;
+            p.type = NULL;
+        }
+        if (w->depth > 0) p.type = NULL;
+        emit_through(sink, ctx, &p, call, callee, w->cause, through);
+    }
+}
+
+static bool unknown_method(const Iron_MethodCallExpr *mc, bool *field);
+static void value_call_arguments(const Operands *c, const Iron_BorrowSummaries *table,
+                                 const Iron_Node *n, Iron_Node **args, int argc, ChangeSink sink,
+                                 void *ctx);
+
+/* What the built-in method `mc` changes of its receiver. */
+static void builtin_changes(const Operands *c, const Iron_BorrowSummaries *table, Iron_Node *n,
+                            ChangeSink sink, void *ctx) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_Type *rt = expr_type(mc->object);
+    int recv = builtin_recv(rt);
+    Path p;
+    if (recv < 0) {
+        /* A function kept in a field is run; a method of a type that is
+         * not known may also change its receiver. */
+        bool field = false;
+        if (!unknown_method(mc, &field)) return;
+        if (!field && path_of(c, table, mc->object, &p))
+            emit_place(sink, ctx, &p, n, NULL, (Iron_Span){0});
+        emit_kind(sink, ctx, IRON_OPW_UNKNOWN, n, NULL, (Iron_Span){0});
+        if (field) value_call_arguments(c, table, n, mc->args, mc->arg_count, sink, ctx);
+        return;
+    }
+    const Iron_BorrowBuiltin *b = iron_borrow_builtin((Iron_BorrowBuiltinRecv)recv, mc->method);
+    /* `free()` has no row in the table: it ends the storage. */
+    bool frees = mc->method && strcmp(mc->method, "free") == 0;
+    if (!frees && (!b || !b->summary)) return;
+    bool restructures = frees || strstr(b->summary, "restructures(self)") != NULL;
+    /* `set`, `fill`, `copy_from`: an element is replaced where it is. */
+    bool stores = !frees && strstr(b->summary, ">self") != NULL;
+    if (!restructures && !stores) return;
+    if (!path_of(c, table, mc->object, &p)) return;
+    if (!restructures) extend(&p, NULL, true, NULL);
+    else if (is_handle(p.type)) {
+        /* The list behind a handle: the handle itself stays. */
+        extend(&p, "items", false, NULL);
+    }
+    emit_place(sink, ctx, &p, n, NULL, (Iron_Span){0});
+}
+
+/* A method call the checker has no declaration for, on a value that is
+ * not a built-in collection: a function kept in a field, a method of a type
+ * parameter. `*field`: the name is a field of the receiver's type. */
+static bool unknown_method(const Iron_MethodCallExpr *mc, bool *field) {
+    const Iron_Type *rt = expr_type(mc->object);
+    const Iron_Type *t = referred(rt);
+    *field = false;
+    if (builtin_recv(rt) >= 0) return false;
+    if (mc->intrinsic || mc->is_builtin_copy || mc->is_builtin_to_string || mc->is_builtin_len ||
+        mc->is_memberwise || mc->is_task_take)
+        return false;
+    if (t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_ENUM ||
+              t->kind == IRON_TYPE_TUPLE))
+        return false;
+    if (t && t->kind == IRON_TYPE_OBJECT && t->object.decl) {
+        const Iron_ObjectDecl *od = t->object.decl;
+        for (int i = 0; i < od->field_count && !*field; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            *field = f && f->kind == IRON_NODE_FIELD && f->name && mc->method &&
+                     strcmp(f->name, mc->method) == 0;
+        }
+    }
+    return true;
+}
+
+/* A call written `f(...)` with no declaration behind it. A built-in
+ * function, a cast, a positional construction and a desugared container
+ * constructor run no code of the program; anything else is a function
+ * value. */
+static bool value_call(const Iron_CallExpr *ce) {
+    const Iron_Node *target = ce->callee;
+    const Iron_Symbol *sym = target && target->kind == IRON_NODE_IDENT
+                                 ? ((const Iron_Ident *)target)->resolved_sym : NULL;
+    bool quiet = ce->desugared || ce->is_primitive_cast ||
+                 (sym && (sym->sym_kind == IRON_SYM_FUNCTION || sym->sym_kind == IRON_SYM_TYPE ||
+                          sym->sym_kind == IRON_SYM_ENUM || sym->sym_kind == IRON_SYM_ENUM_VARIANT)) ||
+                 (target && target->kind == IRON_NODE_IDENT && !sym);
+    return !quiet;
+}
+
+/* The type of a function value does not say which of its parameters are
+ * `var`: a function with a `var` parameter is a value of the same type as
+ * one without. A place given to a function value may be replaced by it. */
+static void value_call_arguments(const Operands *c, const Iron_BorrowSummaries *table,
+                                 const Iron_Node *n, Iron_Node **args, int argc, ChangeSink sink,
+                                 void *ctx) {
+    for (int i = 0; i < argc; i++) {
+        Path p;
+        if (!args[i] || !path_of(c, table, args[i], &p) || !owns_memory(p.type, 0)) continue;
+        Change ch;
+        memset(&ch, 0, sizeof(ch));
+        ch.kind = IRON_OPW_PARAM;
+        ch.path = p;
+        ch.at = n;
+        ch.given = true;
+        sink(ctx, &ch);
+    }
+}
+
+/* The lambda a `val` was declared with, when `x` names such a `val`. */
+static const Iron_Node *held_lambda(const Iron_Node *x) {
+    if (!x || x->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Symbol *sym = ((const Iron_Ident *)x)->resolved_sym;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!d || d->kind != IRON_NODE_VAL_DECL) return NULL;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+    return vd->binding_count == 0 && vd->init && vd->init->kind == IRON_NODE_LAMBDA ? vd->init : NULL;
+}
+
+static void lambda_changes(const Operands *c, const Iron_BorrowSummaries *table,
+                           const Iron_Node *lambda, ChangeSink sink, void *ctx);
+
+/* The changes one node makes: an assignment, a built-in method, a call. */
+static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, Iron_Node *n,
+                         ChangeSink sink, void *ctx) {
+    /* A value that is copied, replaced or dropped runs the `copy` and
+     * `drop` blocks of its type and of what it holds: what they change
+     * elsewhere is a change made here. */
+    if (is_expression(n) && !function_named(n)) {
+        const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
+        for (int i = 0; i < (int)arrlen(blocks); i++)
+            callee_changes(c, table, n, blocks[i], true, sink, ctx);
+    }
+    if (n->kind == IRON_NODE_ASSIGN) {
+        const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
+        Path p;
+        if (!as->target || !path_of(c, table, as->target, &p)) return;
+        /* A number written into a place frees nothing. */
+        if (!owns_memory(p.type, 0)) return;
+        emit_place(sink, ctx, &p, n, NULL, (Iron_Span){0});
+        return;
+    }
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
+        n->kind != IRON_NODE_CONSTRUCT)
+        return;
+    const Iron_Node *callee = iron_borrow_call_target(table, n);
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &argc);
+    if (!callee) {
+        if (n->kind == IRON_NODE_METHOD_CALL) {
+            builtin_changes(c, table, n, sink, ctx);
+        } else if (n->kind == IRON_NODE_CALL) {
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+            const Iron_Node *target = ce->callee;
+            const Iron_Node *held = held_lambda(target);
+            if (held) {
+                /* A lambda this function wrote: its body is read where it
+                 * is written when the function's own changes are listed,
+                 * and here when a call of it is a later operand. */
+                if (c) lambda_changes(c, table, held, sink, ctx);
+                return;
+            }
+            if (value_call(ce)) {
+                emit_unknown(sink, ctx, n, NULL, (Iron_Span){0}, target);
+                value_call_arguments(c, table, n, args, argc, sink, ctx);
+            }
+        }
+    } else {
+        callee_changes(c, table, n, callee, false, sink, ctx);
+    }
+    /* A function handed to the call may run during it. */
+    const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(table, callee) : NULL;
+    Iron_Node **params = NULL;
+    int count = 0, recv = 0;
+    if (callee) decl_params(callee, &params, &count, &recv);
+    for (int i = 0; i < argc; i++) {
+        const Iron_Node *a = args[i];
+        if (!a || a->kind == IRON_NODE_LAMBDA) continue;   /* its body is read where it is written */
+        const Iron_Node *fn = function_named(a);
+        if (fn) {
+            callee_changes(c, table, n, fn, true, sink, ctx);
+            continue;
+        }
+        if (!is_func_type(expr_type(a))) continue;
+        bool calls = true;
+        if (callee && count - recv == argc) {
+            int slot = iron_borrow_summary_slot(s, callee, recv + i);
+            calls = iron_borrow_summary_param(s, slot)->calls ||
+                    iron_borrow_decl_is_foreign(callee);
+        }
+        if (calls) emit_unknown(sink, ctx, n, callee, (Iron_Span){0}, a);
+    }
+}
+
+typedef struct {
+    const Operands             *c;
+    const Iron_BorrowSummaries *table;
+    ChangeSink                  sink;
+    void                       *ctx;
+    int                         depth;
+} BodyWalk;
+
+static _Thread_local int g_lambda_depth;
+
+static bool body_visit(Iron_Visitor *v, Iron_Node *n) {
+    BodyWalk *b = v->ctx;
+    node_changes(b->c, b->table, n, b->sink, b->ctx);
+    return true;
+}
+
+/* What running `lambda` changes: every statement of its body, and of the
+ * lambdas written in it, is taken to run. */
+static void lambda_changes(const Operands *c, const Iron_BorrowSummaries *table,
+                           const Iron_Node *lambda, ChangeSink sink, void *ctx) {
+    Iron_Node *body = ((const Iron_LambdaExpr *)lambda)->body;
+    if (!body) return;
+    if (g_lambda_depth >= 6) {
+        /* Too deep to read: it may change anything. */
+        emit_kind(sink, ctx, IRON_OPW_ALL, lambda, NULL, (Iron_Span){0});
+        return;
+    }
+    g_lambda_depth++;
+    BodyWalk b = { c, table, sink, ctx, 0 };
+    Iron_Visitor v = { &b, body_visit, NULL };
+    iron_ast_walk(body, &v);
+    g_lambda_depth--;
+}
+
+/* ── The table's side: a change as the callers of `decl` see it ──────────── */
+
+typedef struct {
+    const Iron_Node    *decl;
+    Iron_OperandWrite **found;
+} WriteSink;
+
+static void write_sink(void *ctx, const Change *ch) {
+    WriteSink *s = ctx;
+    Iron_OperandWrite w;
+    memset(&w, 0, sizeof(w));
+    w.cause = ch->cause.line ? ch->cause : ch->at->span;
+    if (ch->kind != IRON_OPW_PARAM) {
+        w.kind = ch->kind;
+        if (ch->kind == IRON_OPW_UNKNOWN) {
+            /* A lambda or a function named at the call: what it changes is
+             * listed with this function's own changes. */
+            if (ch->arg_known) return;
+            /* A parameter of this function that is run: the caller knows
+             * what it gave. */
+            w.index = -1;
+            if (ch->fn_decl && ch->fn_decl->kind == IRON_NODE_PARAM) {
+                Iron_Node **params;
+                int count, recv;
+                decl_params(s->decl, &params, &count, &recv);
+                for (int i = 0; i < count; i++)
+                    if (params[i] == ch->fn_decl) w.index = i;
+            }
+        }
+        add_write(s->found, &w);
+        return;
+    }
+    const Path *p = &ch->path;
+    int from = 0;
+    if (p->handle >= 0 && (p->handle < p->depth || (!p->decl && !p->self))) {
+        /* Behind a pointer or a handle: whose, the caller cannot tell. */
+        w.kind = IRON_OPW_HANDLE;
+        w.pointee = p->pointee;
+        from = p->handle;
+    } else if (p->self) {
+        if (s->decl->kind != IRON_NODE_METHOD_DECL) return;
+        w.kind = IRON_OPW_SELF;
+    } else if (p->root && p->root->sym_kind == IRON_SYM_FIELD) {
+        w.kind = IRON_OPW_SELF;
+        if (p->depth < STEPS) w.steps[w.depth++] = p->root->name;
+        from = 0;
+        for (int k = 0; k < p->depth && w.depth < STEPS; k++) {
+            w.types[w.depth] = p->types[k];
+            w.steps[w.depth++] = p->steps[k];
+        }
+        add_write(s->found, &w);
+        return;
+    } else {
+        const Iron_Node *d = p->decl;
+        if (!d) return;
+        if (is_global_decl(d)) {
+            w.kind = IRON_OPW_GLOBAL;
+            w.global = d;
+        } else if (d->kind == IRON_NODE_PARAM) {
+            Iron_Node **params;
+            int count, recv;
+            decl_params(s->decl, &params, &count, &recv);
+            const Iron_Param *pm = (const Iron_Param *)d;
+            /* A parameter passed by value is the callee's own, unless it
+             * is given on to a function value: what that replaces is the
+             * storage the caller still refers to. */
+            if (!pm->is_var && !pm->is_mut_receiver && !ch->given) return;
+            int at = -1;
+            for (int i = 0; i < count; i++)
+                if (params[i] == d) at = i;
+            if (at < 0) return;   /* of a lambda in the body */
+            if (at < recv) w.kind = IRON_OPW_SELF;
+            else { w.kind = IRON_OPW_PARAM; w.index = at; }
+        } else {
+            return;   /* a local */
+        }
+    }
+    for (int k = from; k < p->depth && w.depth < STEPS; k++) {
+        w.types[w.depth] = p->types[k];
+        w.steps[w.depth++] = p->steps[k];
+    }
+    if (w.depth == 0) w.types[0] = p->type;
+    add_write(s->found, &w);
+}
+
+void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                     Iron_Node *n, Iron_OperandWrite **found) {
+    if (n->kind != IRON_NODE_ASSIGN && !is_expression(n)) return;
+    WriteSink s = { decl, found };
+    node_changes(NULL, table, n, write_sink, &s);
+}
+
+/* The blocks the parameters of `decl` may run when the function returns. */
+static void param_blocks(const Iron_Node *decl, const Iron_Node ***out) {
+    Iron_Node **params;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv);
+    for (int i = 0; i < count; i++) {
+        const Iron_Param *pm = params[i] && params[i]->kind == IRON_NODE_PARAM
+                                   ? (const Iron_Param *)params[i] : NULL;
+        const Iron_Node **blocks = pm ? blocks_of(pm->resolved_type) : NULL;
+        for (int k = 0; k < (int)arrlen(blocks); k++)
+            if (blocks[k] != decl) arrput(*out, blocks[k]);
+    }
+}
+
+void iron_borrow_operand_write_params(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                      Iron_OperandWrite **found) {
+    const Iron_Node **blocks = NULL;
+    param_blocks(decl, &blocks);
+    WriteSink s = { decl, found };
+    for (int i = 0; i < (int)arrlen(blocks); i++)
+        callee_changes(NULL, table, decl, blocks[i], true, write_sink, &s);
+    arrfree(blocks);
+}
+
+void iron_borrow_operand_param_edges(const Iron_Node *decl, const Iron_Node ***out) {
+    param_blocks(decl, out);
+}
+
+/* Is `decl` a method signature of an interface? One with a default body
+ * is still a signature: the body is copied into each implementor that does
+ * not write its own (iface_defaults.c), and the copies are what runs. The
+ * body under the signature is not analyzed and says nothing. */
+typedef struct { const Iron_Node *key; bool value; } SignatureSet;
+static _Thread_local SignatureSet       *g_signatures;
+static _Thread_local const Iron_Program *g_signatures_of;
+
+static void forget_signatures(void) {
+    hmfree(g_signatures);
+    g_signatures = NULL;
+    g_signatures_of = NULL;
+}
+
+bool iron_borrow_operand_is_signature(const Iron_Node *decl) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    if (!program || !decl || decl->kind != IRON_NODE_FUNC_DECL) return false;
+    /* Asked once for every call in the program: the signatures are read
+     * once, not looked for among the declarations each time. */
+    if (g_signatures_of != program) {
+        forget_signatures();
+        g_signatures_of = program;
+        int total = program->decl_count + program->prelude_decl_count;
+        for (int j = 0; j < total; j++) {
+            const Iron_Node *cand = program->decls[j];
+            if (!cand || cand->kind != IRON_NODE_INTERFACE_DECL) continue;
+            const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)cand;
+            for (int m = 0; m < id->method_count; m++)
+                if (id->method_sigs[m]) hmput(g_signatures, (const Iron_Node *)id->method_sigs[m], true);
+        }
+    }
+    return g_signatures && hmgeti(g_signatures, decl) >= 0;
+}
+
+void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,
+                                         const Iron_Node ***out) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    if (!program || !iron_borrow_operand_is_signature(sig)) return;
+    const char *method = ((const Iron_FuncDecl *)sig)->name;
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int j = 0; method && j < total; j++) {
+        const Iron_Node *cand = program->decls[j];
+        if (!cand || cand->kind != IRON_NODE_INTERFACE_DECL) continue;
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)cand;
+        bool has = false;
+        for (int m = 0; m < id->method_count && !has; m++) has = id->method_sigs[m] == sig;
+        if (!has || !id->name) continue;
+        for (int i = 0; i < total; i++) {
+            const Iron_Node *d = program->decls[i];
+            if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+            const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+            for (int k = 0; od->name && od->implements_names && k < od->implements_count; k++) {
+                if (!od->implements_names[k] || strcmp(od->implements_names[k], id->name) != 0) continue;
+                const Iron_Node *impl = iron_borrow_method_decl(table, od->name, method);
+                if (impl && impl != sig) arrput(*out, impl);
+            }
+        }
+    }
+}
+
+void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                       Iron_OperandWrite **found) {
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(table, decl);
+    Iron_Node **params;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv);
+    Iron_OperandWrite w;
+    for (int i = -1; s && i < count; i++) {
+        if (i >= 0 && i < recv) continue;
+        int slot = i < 0 ? iron_borrow_summary_self_slot(s) : iron_borrow_summary_slot(s, decl, i);
+        if (slot < 0 || !iron_borrow_summary_writes_slot(s, slot)) continue;
+        const Iron_BorrowParamSummary *ps = iron_borrow_summary_param(s, slot);
+        memset(&w, 0, sizeof(w));
+        w.kind = i < 0 ? IRON_OPW_SELF : IRON_OPW_PARAM;
+        w.index = i < 0 ? 0 : i;
+        w.cause = ps->cause[IRON_BORROW_FACT_RESTRUCTURES];
+        add_write(found, &w);
+    }
+    for (int i = 0; s && i < s->written_global_count; i++) {
+        const Iron_BorrowGlobal *g = &s->written_globals[i];
+        memset(&w, 0, sizeof(w));
+        /* A global the program cannot see is one of those it cannot name. */
+        w.kind = is_global_decl(g->decl) ? IRON_OPW_GLOBAL : IRON_OPW_GLOBALS;
+        w.global = is_global_decl(g->decl) ? g->decl : NULL;
+        add_write(found, &w);
+    }
+    if (s && s->writes_globals) {
+        memset(&w, 0, sizeof(w));
+        w.kind = IRON_OPW_GLOBALS;
+        add_write(found, &w);
+    }
+    /* A function it is given and runs. */
+    for (int i = recv; s && i < count; i++) {
+        int slot = iron_borrow_summary_slot(s, decl, i);
+        const Iron_Param *pm = params[i] && params[i]->kind == IRON_NODE_PARAM
+                                   ? (const Iron_Param *)params[i] : NULL;
+        /* Code without a body is taken to run every function it is given. */
+        bool runs = slot >= 0 && iron_borrow_summary_param(s, slot)->calls;
+        if (!runs && pm && (!pm->resolved_type || is_func_type(pm->resolved_type)) &&
+            iron_borrow_decl_is_foreign(decl))
+            runs = true;
+        if (!runs) continue;
+        memset(&w, 0, sizeof(w));
+        w.kind = IRON_OPW_UNKNOWN;
+        w.index = i;
+        add_write(found, &w);
+    }
+    /* The signature of an interface method: what each implementation does. */
+    const Iron_Node **impls = NULL;
+    iron_borrow_operand_implementations(table, decl, &impls);
+    for (int i = 0; i < (int)arrlen(impls); i++) {
+        const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(impls[i]);
+        for (int k = 0; k < (int)arrlen(ws); k++) add_write(found, &ws[k]);
+    }
+    arrfree(impls);
+}
+
+void iron_borrow_operand_write_edges(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                     const Iron_Node ***out) {
+    if (is_expression(n)) {
+        const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
+        for (int i = 0; i < (int)arrlen(blocks); i++) arrput(*out, blocks[i]);
+    }
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
+        n->kind != IRON_NODE_CONSTRUCT)
+        return;
+    const Iron_Node *callee = iron_borrow_call_target(table, n);
+    if (callee && callee != iron_borrow_callee_of(table, n)) arrput(*out, callee);
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &argc);
+    for (int i = 0; i < argc; i++) {
+        const Iron_Node *fn = function_named(args[i]);
+        if (fn) arrput(*out, fn);
+    }
+}
+
+/* ── Holds ───────────────────────────────────────────────────────────────── */
+
+typedef enum { HELD_NOT, HELD_VALUE, HELD_ADDRESS } Held;
+
+typedef struct {
+    Held             how;
+    Path             path;
+    const Iron_Node *expr;
+    /* Held by a callee that is running when the change is made: it may
+     * have read an element before the element is replaced. */
+    bool             during;
+} Hold;
+
+static bool is_shared_local(const Operands *c, const Path *p) {
+    return p->root && shared_has(c, p->root);
+}
+
+/* A `val` global read without crossing a pointer or a handle: nothing
+ * assigns it. */
+static bool is_constant_global(const Path *p) {
+    const Iron_Node *d = p->decl;
+    return d && d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global && p->handle < 0;
+}
+
+static bool is_mutable_global(const Path *p) {
+    const Iron_Node *d = p->decl;
+    return d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
+}
+
+/* Do the steps of a change, from `cs`, meet those of a held place, from
+ * `ps`? `k`: the held place's last unstable step, counted from `ps`. */
+static bool steps_meet(const Hold *h, int pfrom, const Path *ch, int cfrom) {
+    const Path *p = &h->path;
+    int pn = p->depth - pfrom, cn = ch->depth - cfrom;
+    int common = pn < cn ? pn : cn;
+    for (int i = 0; i < common; i++)
+        if (!step_eq(p->steps[pfrom + i], ch->steps[cfrom + i])) return false;
+    if (h->how == HELD_ADDRESS) {
+        /* The container of the last unstable step, or a place around it. */
+        int k = p->unstable - pfrom;
+        if (p->cut) return true;
+        return k >= 0 && cn <= k && !ch->cut;
+    }
+    /* An element replaced where it is leaves the list that holds it as
+     * it was read: the same buffer, the same length. A fixed array and a
+     * bounded vector are read element by element: what was read keeps the
+     * element that is released. */
+    const Iron_Type *held = strip_null(p->type);
+    /* A callee that is running may have read an element before it is
+     * replaced: that is harmless only for elements that own no memory. */
+    if (cn > pn && !p->cut && !ch->steps[cfrom + pn] && held && held->kind == IRON_TYPE_ARRAY &&
+        held->array.size < 0 && (!h->during || !owns_memory(held->array.elem, 0)))
+        return false;
+    /* A change behind a handle the held value holds is not in the value. */
+    if (cn > pn && !p->cut && ch->handle >= p->depth - pfrom + cfrom && ch->handle < ch->depth)
+        return false;
+    return true;
+}
+
+/* Does a value of type `t` hold a value of type `u` in memory it owns?
+ * `freed`: when the value of type `t` is replaced or ended, which frees
+ * what its lists, maps and handles own too; otherwise when it is read as
+ * it is, where a list, a map and a handle stay what they were. */
+static bool type_holds(const Iron_Type *t, const Iron_Type *u, bool freed, const Iron_Type **seen,
+                       int *seen_count) {
+    if (!t || !u) return true;
+    if (iron_type_equals(t, u)) return true;
+    for (int i = 0; i < *seen_count; i++)
+        if (seen[i] == t) return false;
+    if (*seen_count >= 32) return true;
+    seen[(*seen_count)++] = t;
+    switch ((int)t->kind) {
+        case IRON_TYPE_BOOL: case IRON_TYPE_VOID: case IRON_TYPE_NULL: case IRON_TYPE_PTR:
+        case IRON_TYPE_SIMD: case IRON_TYPE_VIEW: case IRON_TYPE_ERROR: case IRON_TYPE_STRING:
+        case IRON_TYPE_WEAK_RC:
+            return false;
+        case IRON_TYPE_NULLABLE:
+            return type_holds(t->nullable.inner, u, freed, seen, seen_count);
+        case IRON_TYPE_RC:
+            return freed && type_holds(t->rc.inner, u, freed, seen, seen_count);
+        case IRON_TYPE_ARRAY:
+            if (t->array.size < 0 && !freed) return false;
+            return type_holds(t->array.elem, u, freed, seen, seen_count);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (type_holds(t->tuple.elem_types[i], u, freed, seen, seen_count)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl) return true;
+            if (!t->enu.decl->has_payloads) return false;
+            if (!t->enu.variant_payload_types) return true;
+            for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                    if (type_holds(t->enu.variant_payload_types[i][k], u, freed, seen, seen_count))
+                        return true;
+            }
+            return false;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od) return true;
+            /* Map[K, V], Set[K], Box[T]: entries, as a list's elements. */
+            if (t->object.elem || t->object.elem2) {
+                if (!freed) return false;
+                if (t->object.elem && type_holds(t->object.elem, u, freed, seen, seen_count)) return true;
+                if (t->object.elem2 && type_holds(t->object.elem2, u, freed, seen, seen_count)) return true;
+            }
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (!f || f->kind != IRON_NODE_FIELD) return true;
+                if (type_holds(f->resolved_type ? f->resolved_type : f->field_type_cached, u, freed,
+                               seen, seen_count))
+                    return true;
+            }
+            return false;
+        }
+        default:
+            /* A number holds nothing; an interface value, a function and a
+             * type not known here may hold anything. */
+            return !iron_type_is_numeric(t);
+    }
+}
+
+/* The type of the value at the end of a path, or NULL when not known. */
+static const Iron_Type *end_type(const Path *p) {
+    if (p->cut) return NULL;
+    if (p->type || p->depth == 0) return p->type;
+    const Iron_Type *from = referred(p->types[p->depth - 1]);
+    const char *step = p->steps[p->depth - 1];
+    if (!from) return NULL;
+    if (!step) return from->kind == IRON_TYPE_ARRAY ? from->array.elem : NULL;
+    if (from->kind != IRON_TYPE_OBJECT || !from->object.decl) return NULL;
+    const Iron_ObjectDecl *od = from->object.decl;
+    if (od->generic_param_count > 0) return NULL;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && f->kind == IRON_NODE_FIELD && f->name && strcmp(f->name, step) == 0)
+            return f->resolved_type ? f->resolved_type : f->field_type_cached;
+    }
+    return NULL;
+}
+
+/* Is the first reference of the path a handle held by a local binding or
+ * a value parameter? */
+static bool kept_by_handle(const Path *p) {
+    if (p->self || !p->root || !p->decl || p->alias != 0 || p->handle != 0) return false;
+    const Iron_Type *t = strip_null(p->depth > 0 ? p->types[0] : p->type);
+    if (!t || t->kind != IRON_TYPE_RC) return false;
+    if (p->decl->kind == IRON_NODE_PARAM) {
+        const Iron_Param *pm = (const Iron_Param *)p->decl;
+        return !pm->is_var && !pm->is_mut_receiver;
+    }
+    return (p->decl->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)p->decl)->is_global) ||
+           (p->decl->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)p->decl)->is_global);
+}
+
+/* A local of this function named directly, no pointer or handle crossed:
+ * its own storage. */
+static bool own_storage(const Path *p) {
+    const Iron_Node *d = p->decl;
+    if (p->self || p->indirect || p->handle >= 0 || !p->root || !d) return false;
+    return (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global) ||
+           (d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global);
+}
+
+/* A place inside an object that a `shared` handle owns: the first step
+ * from the root crosses the handle, and no step crosses a pointer, which
+ * may lead anywhere. */
+static bool in_shared_object(const Path *p) {
+    const Iron_Type *t = p->depth > 0 ? strip_null(p->types[0]) : NULL;
+    if (p->cut || !t || (t->kind != IRON_TYPE_RC && t->kind != IRON_TYPE_WEAK_RC)) return false;
+    for (int i = 1; i < p->depth; i++) {
+        const Iron_Type *s = strip_null(p->types[i]);
+        if (!s || s->kind == IRON_TYPE_PTR) return false;
+    }
+    return true;
+}
+
+/* A global or a local named directly whose value is not a pointer or a
+ * handle: the path starts in the variable's own storage. */
+static bool variable_storage(const Path *p) {
+    const Iron_Node *d = p->decl;
+    /* (A global written by a callee has its declaration and no symbol.) */
+    if (p->self || p->indirect || !d) return false;
+    if (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL) return false;
+    return !is_handle(p->depth > 0 ? p->types[0] : p->type);
+}
+
+static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
+    const Path *p = &h->path;
+    if (ch->kind == IRON_OPW_ALL) return true;
+    if (ch->kind == IRON_OPW_GLOBALS) return is_mutable_global(p);
+    if (ch->kind == IRON_OPW_UNKNOWN)
+        return is_mutable_global(p) || is_shared_local(c, p) || p->cut ||
+               (p->alias >= 0 && !is_constant_global(p));
+    const Path *q = &ch->path;
+    /* One declaration; `val (left, right) = ...` declares two variables. */
+    bool same = (p->self && q->self) ||
+                (p->decl && p->decl == q->decl &&
+                 (!p->root || !q->root || p->root == q->root ||
+                  (p->root->name && q->root->name && strcmp(p->root->name, q->root->name) == 0)));
+    if (same) return steps_meet(h, 0, q, 0);
+    /* Two references may name one value, or one a part of the other's:
+     * a value of the same type somewhere along each, and the same steps
+     * below it. Two bindings named directly are two values. */
+    /* Past the steps that are kept a path may cross a handle to anything:
+     * it meets every change made through a reference or to a variable
+     * that others can reach, and a cut change meets every such place. */
+    if (p->cut) return q->cut || q->indirect || q->alias >= 0;
+    if (q->cut) return p->indirect || p->alias >= 0;
+    if (p->alias < 0 || q->alias < 0 || (!p->indirect && !q->indirect)) return false;
+    /* An object behind a `shared` handle is on the heap: no local of this
+     * function is a part of it, whoever shares the local. */
+    if ((own_storage(p) && in_shared_object(q)) || (own_storage(q) && in_shared_object(p))) return false;
+    bool p_variable = variable_storage(p), q_variable = variable_storage(q);
+    for (int i = p->alias; i <= p->depth; i++) {
+        const Iron_Type *pt = referred(i < p->depth ? p->types[i] : p->type);
+        if (!pt) continue;
+        for (int j = q->alias; j <= q->depth; j++) {
+            const Iron_Type *qt = referred(j < q->depth ? q->types[j] : q->type);
+            /* A variable named directly is its own storage: not a field
+             * or an element of another value. */
+            if ((q_variable && j == 0 && i > 0) || (p_variable && i == 0 && j > 0)) continue;
+            if (qt && iron_type_equals(pt, qt) && steps_meet(h, i, q, j)) return true;
+        }
+    }
+    const Iron_Type *seen[32];
+    int seen_count = 0;
+    /* What the held reference refers to may lie inside the value that is
+     * replaced: `var s: String` given `p.nm`, and `p` replaced. */
+    const Iron_Type *referent = referred(p->alias < p->depth ? p->types[p->alias] : p->type);
+    const Iron_Type *replaced = end_type(q);
+    /* A number written into a place frees nothing. */
+    if (replaced && !owns_memory(replaced, 0)) return false;
+    /* An object reached through a handle that is a local or a value
+     * parameter lives as long as the handle the argument was read from:
+     * the local holds it, and the caller of this function is held to the
+     * rule for the place it lent the handle from. */
+    if (p->indirect && !kept_by_handle(p) &&
+        (!referent || !replaced || type_holds(replaced, referent, true, seen, &seen_count)))
+        return true;
+    /* And the other way: what the changed reference refers to may be a
+     * part of the value that is held as it was read. */
+    if (h->how == HELD_VALUE && q->indirect) {
+        const Iron_Type *part = referred(q->alias < q->depth ? q->types[q->alias] : q->type);
+        const Iron_Type *whole = end_type(p);
+        seen_count = 0;
+        if (!part || !whole || type_holds(whole, part, false, seen, &seen_count)) return true;
+    }
+    return false;
+}
+
+/* ── Reports ─────────────────────────────────────────────────────────────── */
+
+static void path_text(const Path *p, char *buf, size_t size) {
+    const char *root = p->self ? "self" : p->root && p->root->name ? p->root->name : global_name(p->decl);
+    size_t at = (size_t)snprintf(buf, size, "%s", root ? root : "the result of a call");
+    for (int i = 0; i < p->depth && at < size; i++) {
+        if (!p->steps[i]) at += (size_t)snprintf(buf + at, size - at, "[..]");
+        else if (strcmp(p->steps[i], "items") == 0 && i == p->handle && builtin_recv(p->types[i]) >= 0)
+            continue;   /* what a `shared` list, map or set refers to, not a field named `items` */
+        else at += (size_t)snprintf(buf + at, size - at, ".%s", p->steps[i]);
+    }
+}
+
+static void callee_text(const Iron_Node *d, char *buf, size_t size) {
+    if (d->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        snprintf(buf, size, "%s.%s", md->type_name ? md->type_name : "?",
+                 md->method_name ? md->method_name : "?");
+    } else if (d->kind == IRON_NODE_FUNC_DECL) {
+        snprintf(buf, size, "%s", ((const Iron_FuncDecl *)d)->name ? ((const Iron_FuncDecl *)d)->name : "?");
+    } else {
+        snprintf(buf, size, "?");
+    }
+}
+
+static const char *operation_word(const Iron_Node *op) {
+    switch ((int)op->kind) {
+        case IRON_NODE_BINARY: return "operator";
+        case IRON_NODE_INTERP_STRING: return "string interpolation";
+        case IRON_NODE_INDEX: case IRON_NODE_SLICE: return "subscript";
+        case IRON_NODE_ASSIGN: return "assignment";
+        default: return "call";
+    }
+}
+
+static void report(Operands *c, const Iron_Node *op, const Hold *h, const Change *ch, bool own) {
+    if (hmgeti(c->reported, op) >= 0) return;
+    hmput(c->reported, op, 1);
+    /* The older part of B3 reports a change under a pinned element there. */
+    if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span)) return;
+    char held[160], what[160], who[160], msg[520], label[520], where[320];
+    path_text(&h->path, held, sizeof(held));
+    where[0] = '\0';
+    if (ch->cause.line != 0) {
+        const char *file = ch->cause.filename ? ch->cause.filename : "";
+        const char *slash = strrchr(file, '/');
+        snprintf(where, sizeof(where), ", %s:%u", slash ? slash + 1 : file, (unsigned)ch->cause.line);
+    }
+    who[0] = '\0';
+    if (ch->callee) callee_text(ch->callee, who, sizeof(who));
+    if (ch->kind == IRON_OPW_PARAM && (ch->path.decl || ch->path.self)) {
+        path_text(&ch->path, what, sizeof(what));
+        if (who[0]) snprintf(label, sizeof(label), "`%s` changes `%s`%s", who, what, where);
+        else snprintf(label, sizeof(label), "`%s` is changed here", what);
+    } else if (ch->kind == IRON_OPW_PARAM) {
+        snprintf(label, sizeof(label), "%s%s%s changes a value of this type through a pointer or a handle%s",
+                 who[0] ? "`" : "", who[0] ? who : "this", who[0] ? "`" : "", where);
+    } else if (ch->kind == IRON_OPW_UNKNOWN) {
+        snprintf(label, sizeof(label), "%s%s%s runs a function value, which may change `%s`%s",
+                 who[0] ? "`" : "", who[0] ? who : "this call", who[0] ? "`" : "", held, where);
+    } else {
+        snprintf(label, sizeof(label), "%s%s%s may change `%s`%s", who[0] ? "`" : "",
+                 who[0] ? who : "this call", who[0] ? "`" : "", held, where);
+    }
+    const char *word = operation_word(op);
+    if (own && h->expr == op)
+        snprintf(msg, sizeof(msg),
+                 "`%s` holds values whose `drop` or `copy` block changes it: an operation that ends or copies them would use it after the change",
+                 held);
+    else if (own)
+        snprintf(msg, sizeof(msg),
+                 "`%s` is lent to this call, which changes it while the parameter still refers to it",
+                 held);
+    else
+        snprintf(msg, sizeof(msg),
+                 "`%s` is read for this %s and changed by a later operand before the %s uses it",
+                 held, word, word);
+    iron_borrow_violation_labeled(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, ch->at->span, msg, label,
+        h->expr->span,
+        own ? "lent here until the call returns"
+            : h->how == HELD_ADDRESS ? "its place is taken here for the operation"
+                                     : "read here, in use until the operation has run",
+        own ? "pass a copy of it, or make the change after the call"
+            : h->how == HELD_ADDRESS
+                  ? "evaluate the later operand into a `val` before this statement"
+                  : "evaluate the later operand into a `val` before this statement, or pass a copy of the earlier one");
+}
+
+/* ── The walk ────────────────────────────────────────────────────────────── */
+
+static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    Operands *c = v->ctx;
+    if (n->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
+        const Iron_Node *e = ((const Iron_UnaryExpr *)n)->operand;
+        while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX))
+            e = e->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)e)->object
+                                                  : ((const Iron_IndexExpr *)e)->object;
+        if (e && e->kind == IRON_NODE_IDENT && ((const Iron_Ident *)e)->resolved_sym)
+            hmput(c->shared_locals, (const Iron_Symbol *)((const Iron_Ident *)e)->resolved_sym, 1);
+    } else if (n->kind == IRON_NODE_LAMBDA) {
+        const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
+        for (int i = 0; i < le->capture_count; i++)
+            if (le->captures[i].sym && (le->captures[i].is_mutable || le->captures[i].is_borrowed))
+                hmput(c->shared_locals, (const Iron_Symbol *)le->captures[i].sym, 1);
+    }
+    return true;
+}
+
+/* The locals of the function that something else may refer to. */
+static void scan(Operands *c) {
+    if (c->scanned) return;
+    c->scanned = true;
+    Iron_Visitor v = { c, scan_visit, NULL };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+}
+
+typedef struct {
+    Operands        *c;
+    const Iron_Node *op;
+    const Hold      *holds;
+    int              count;
+    bool             done;
+    bool             own;    /* the changes are the operation's own callee's */
+} Later;
+
+static void later_sink(void *ctx, const Change *ch) {
+    Later *l = ctx;
+    /* A lambda or a function named at the call, run by the callee: its
+     * changes are compared apart, where the callee uses what it was lent
+     * after running it (check_call). */
+    if (l->own && ch->kind == IRON_OPW_UNKNOWN && ch->arg_known) return;
+    for (int i = 0; i < l->count && !l->done; i++) {
+        if (l->holds[i].how == HELD_NOT || !change_hits(l->c, &l->holds[i], ch)) continue;
+        /* A function value the callee runs reaches a global, and a local
+         * that a closure or a pointer of this function shares. Whether it
+         * reaches a place behind `self`, a `var` parameter, a pointer or
+         * a handle is not known here, and nearly every method lends such
+         * a place to the next: not followed ("Not followed" in
+         * BORROW-CHECK.md). */
+        if (l->own && ch->kind == IRON_OPW_UNKNOWN &&
+            !is_mutable_global(&l->holds[i].path) && !is_shared_local(l->c, &l->holds[i].path))
+            continue;
+        /* Through the parameter it was lent to: the callee's own affair. */
+        if (l->own && ch->through == l->holds[i].expr) continue;
+        report(l->c, l->op, &l->holds[i], ch, l->own);
+        l->done = true;
+    }
+}
+
+static bool later_visit(Iron_Visitor *v, Iron_Node *n) {
+    Later *l = v->ctx;
+    if (l->done) return false;
+    /* A lambda or a task written as an operand does not run while the
+     * operands are evaluated. */
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) return false;
+    node_changes(l->c, l->c->summaries, n, later_sink, l);
+    return !l->done;
+}
+
+/* How the operand `e` is held while the operands after it are evaluated. */
+static Hold hold_of(Operands *c, const Iron_Node *e, bool by_address) {
+    Hold h;
+    memset(&h, 0, sizeof(h));
+    h.expr = e;
+    if (!e) return h;
+    if (e->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+        by_address = true;
+    if (e->kind != IRON_NODE_IDENT && e->kind != IRON_NODE_FIELD_ACCESS &&
+        e->kind != IRON_NODE_INDEX && e->kind != IRON_NODE_METHOD_CALL &&
+        e->kind != IRON_NODE_UNARY)
+        return h;
+    scan(c);
+    if (!path_of(c, c->summaries, e, &h.path)) return h;
+    if (by_address) {
+        /* Past the steps that are kept nothing says the place is stable. */
+        if (h.path.unstable >= 0 || h.path.cut) h.how = HELD_ADDRESS;
+        return h;
+    }
+    /* A handle that is the result of a call is held by the temporary. */
+    if (!h.path.root && !h.path.self && h.path.depth == 0) return h;
+    if (owns_memory(h.path.type, 0)) h.how = HELD_VALUE;
+    return h;
+}
+
+/* A name whose value runs a `copy` or `drop` block when it is stored. */
+static bool runs_blocks(const Iron_Node *e) {
+    return e->kind == IRON_NODE_IDENT && !function_named(e) &&
+           arrlen(blocks_of(((const Iron_ExprNode *)e)->resolved_type)) > 0;
+}
+
+static bool trivial(const Iron_Node *e) {
+    switch ((int)e->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_STRING_LIT:
+        case IRON_NODE_BOOL_LIT: case IRON_NODE_NULL_LIT: case IRON_NODE_IDENT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* The operands of `op` in program order, `address[i]` when operand i is
+ * taken by address: each is held while those after it are evaluated. */
+static void check_operands(Operands *c, const Iron_Node *op, Iron_Node **operands,
+                           const bool *address, const bool *stored, int count) {
+    Hold few[OPERANDS_FEW];
+    Hold *holds = count > OPERANDS_FEW ? (Hold *)malloc(sizeof(Hold) * (size_t)count) : few;
+    int held = 0, n = 0;
+    if (!holds) { c->fn->incomplete = true; return; }
+    for (int i = 0; i < count; i++) {
+        Iron_Node *e = operands[i];
+        if (!e) continue;
+        if (held > 0 && (!trivial(e) || runs_blocks(e)) && hmgeti(c->reported, op) < 0) {
+            Later l = { c, op, holds, n, false, false };
+            Iron_Visitor v = { &l, later_visit, NULL };
+            iron_ast_walk(e, &v);
+        }
+        holds[n] = stored && stored[i] ? (Hold){ HELD_NOT, {0}, e, false } : hold_of(c, e, address && address[i]);
+        if (holds[n].how != HELD_NOT) held++;
+        n++;
+    }
+    if (holds != few) free(holds);
+}
+
+/* A list given twice to a call that may grow it, or an element address
+ * beside the list that may grow, is E0328 or E0330 on every build
+ * (list_ownership.c, which runs first), reported at the argument. */
+static bool already_ownership_error(const Operands *c, Iron_Node **operands, int count) {
+    for (int i = 0; c->diags && i < c->diags->count; i++) {
+        const Iron_Diagnostic *d = &c->diags->items[i];
+        if (d->code != IRON_ERR_PTR_INTO_LIST && d->code != IRON_ERR_LIST_IMPLICIT_COPY) continue;
+        for (int k = 0; k < count; k++) {
+            const Iron_Span *sp = &operands[k]->span;
+            if (d->span.line == sp->line && d->span.col == sp->col &&
+                (d->span.filename == sp->filename ||
+                 (d->span.filename && sp->filename && strcmp(d->span.filename, sp->filename) == 0)))
+                return true;
+        }
+    }
+    return false;
+}
+
+static bool pointer_receiver(const Iron_Node *callee) {
+    if (!callee) return false;
+    if (callee->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)callee;
+        return !md->is_static && !md->is_readonly && !md->is_pure;
+    }
+    /* The signature of an interface method. */
+    if (callee->kind == IRON_NODE_FUNC_DECL) {
+        const Iron_FuncDecl *fd = (const Iron_FuncDecl *)callee;
+        return !fd->is_readonly && !fd->is_pure;
+    }
+    return false;
+}
+
+/* The arguments a built-in stores: read once, copied or retained there. */
+static void builtin_stored(const Iron_MethodCallExpr *mc, int recv, bool *stored, int base) {
+    const char *m = mc->method;
+    int last = base + mc->arg_count - 1;
+    if (mc->arg_count == 0) return;
+    if (recv == IRON_BORROW_BUILTIN_LIST &&
+        (!strcmp(m, "push") || !strcmp(m, "insert") || !strcmp(m, "set") || !strcmp(m, "set_unchecked")))
+        stored[last] = true;
+    if (recv == IRON_BORROW_BUILTIN_MAP && !strcmp(m, "put")) {
+        stored[base] = true;
+        stored[last] = true;
+    }
+    if (recv == IRON_BORROW_BUILTIN_MAP && !strcmp(m, "get_or")) stored[last] = true;
+    if (recv == IRON_BORROW_BUILTIN_SET && !strcmp(m, "add")) stored[last] = true;
+}
+
+static bool builtin_mutates(int recv, const char *method) {
+    const Iron_BorrowBuiltin *b = recv >= 0 ? iron_borrow_builtin((Iron_BorrowBuiltinRecv)recv, method) : NULL;
+    return b && b->summary && strstr(b->summary, "restructures(self)") != NULL;
+}
+
+/* The arrays of check_call, one entry for each operand. */
+typedef struct {
+    Iron_Node **operands;
+    bool       *address, *stored;
+    Hold       *holds, *mine;
+} CallScratch;
+
+/* The lambdas written in an argument, those inside another lambda apart
+ * (they are read with it). */
+static bool given_visit(Iron_Visitor *v, Iron_Node *n) {
+    Later *l = v->ctx;
+    if (l->done) return false;
+    if (n->kind != IRON_NODE_LAMBDA) return true;
+    lambda_changes(l->c, l->c->summaries, n, later_sink, l);
+    return false;
+}
+
+static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
+    Iron_Node **operands = x->operands;
+    bool *address = x->address, *stored = x->stored;
+    int count = 0;
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &argc);
+    if (n->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)n)->is_primitive_cast) return;
+    const Iron_Node *callee = iron_borrow_call_target(c->summaries, n);
+    Iron_Node **params = NULL;
+    int pcount = 0, recv = 0;
+    if (callee) decl_params(callee, &params, &pcount, &recv);
+    bool positional = false;
+    int kept = -1;
+    if (!callee && n->kind == IRON_NODE_CONSTRUCT) positional = true;
+    if (!callee && n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        const Iron_Symbol *sym = ce->callee && ce->callee->kind == IRON_NODE_IDENT
+                                     ? ((const Iron_Ident *)ce->callee)->resolved_sym : NULL;
+        if (sym && sym->sym_kind == IRON_SYM_TYPE && !ce->desugared) positional = true;
+        /* A function value is read before its arguments. */
+        if (!sym && ce->callee && ce->callee->kind != IRON_NODE_IDENT) operands[count++] = ce->callee;
+        else if (sym && (sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM)) {
+            /* A closure called through a local binding is kept for the
+             * call: one that replaces the binding it is in goes on running
+             * (tests/integration/v4/regressions/closure_replaces_itself).
+             * One called from a global, a field or an element is not. */
+            const Iron_Node *d = sym->decl_node;
+            if (d && ((d->kind == IRON_NODE_PARAM && !((const Iron_Param *)d)->is_var) ||
+                      (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global) ||
+                      (d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global)))
+                kept = count;
+            operands[count++] = ce->callee;
+        }
+    }
+    int base = 0;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        if (mc->is_memberwise) positional = true;
+        if (receiver) {
+            int kind = callee ? -1 : builtin_recv(expr_type(receiver));
+            /* A binding given by address to a method that changes it. */
+            /* A method that changes its receiver is given its address;
+             * a handle is read like any other value. */
+            /* A method of the runtime (`map`, `forEach`) reads the list
+             * it is given as it was when the call was made. */
+            bool by_address = !is_handle(expr_type(receiver)) &&
+                              (callee ? pointer_receiver(callee) &&
+                                            (!iron_borrow_decl_is_foreign(callee) ||
+                                             iron_borrow_operand_is_signature(callee))
+                                      : builtin_mutates(kind, mc->method));
+            address[count] = by_address;
+            operands[count++] = (Iron_Node *)receiver;
+            base = count;
+            if (!callee && kind >= 0) builtin_stored(mc, kind, stored, base);
+        }
+    }
+    base = count;
+    for (int i = 0; i < argc; i++) {
+        const Iron_Param *p = callee && pcount - recv == argc && params[recv + i] &&
+                                      params[recv + i]->kind == IRON_NODE_PARAM
+                                  ? (const Iron_Param *)params[recv + i] : NULL;
+        if (positional) stored[count] = true;
+        if (p && p->is_var) address[count] = true;
+        operands[count++] = args[i];
+    }
+    if (count >= 2) check_operands(c, n, operands, address, stored, count);
+    if (count < 1 || hmgeti(c->reported, n) >= 0) return;
+    /* What the call itself changes, against what it is lent by value: the
+     * callee's own changes, and those of a lambda written as an argument
+     * that the callee runs before it is done with the other argument. */
+    Hold *holds = x->holds;
+    int held = 0;
+    for (int i = 0; i < count; i++) {
+        /* A method called through a `shared` handle keeps the object alive
+         * while it runs (#544). */
+        const Iron_Type *ot = strip_null(expr_type(operands[i]));
+        bool kept_alive = i < base && ot && ot->kind == IRON_TYPE_RC;
+        /* By value, or by an address that a change of its container
+         * ends (an element, a place behind a handle). */
+        bool function = address[i] && is_func_type(ot);
+        holds[i] = (stored[i] || kept_alive || i == kept) ? (Hold){ HELD_NOT, {0}, operands[i], false }
+                                             : hold_of(c, operands[i], address[i] && !function);
+        holds[i].during = true;
+        /* By address: the receiver of a method, and an element given to a
+         * `var` parameter (the older part of this rule does not follow a
+         * change of the list that is made through an interface call). A
+         * `var` argument or a receiver behind a handle keeps the object
+         * alive for the call (#544), and an interface value in a variable
+         * or a field that is replaced while one of its methods runs stops
+         * at a run-time check; one that is an element of a list that is
+         * replaced does not. */
+        bool element = false;
+        for (int k = 0; k < holds[i].path.depth; k++)
+            if (!holds[i].path.steps[k]) element = true;
+        bool moves = element || holds[i].path.cut;
+        if (holds[i].how == HELD_ADDRESS &&
+            ((i >= base && !moves) || !address[i] || !ot ||
+             (ot->kind == IRON_TYPE_INTERFACE && !moves)))
+            holds[i].how = HELD_NOT;
+        if (holds[i].how != HELD_NOT) held++;
+    }
+    if (!held || already_ownership_error(c, operands, count)) return;
+    if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, n->span)) return;
+    Later l = { c, n, holds, count, false, true };
+    if (callee && arrlen(iron_borrow_structural_writes_of(callee)) > 0)
+        callee_changes(c, c->summaries, n, callee, false, later_sink, &l);
+    /* The function called is a value: a lambda this function wrote is what
+     * its body does; any other may be any function of the program. */
+    if (!callee && n->kind == IRON_NODE_CALL) {
+        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
+        const Iron_Node *lambda = held_lambda(ce->callee);
+        if (lambda) lambda_changes(c, c->summaries, lambda, later_sink, &l);
+        else if (value_call(ce)) emit_unknown(later_sink, &l, n, NULL, (Iron_Span){0}, ce->callee);
+    } else if (!callee && n->kind == IRON_NODE_METHOD_CALL) {
+        bool field = false;
+        if (unknown_method((const Iron_MethodCallExpr *)n, &field))
+            emit_kind(later_sink, &l, IRON_OPW_UNKNOWN, n, NULL, (Iron_Span){0});
+    }
+    /* A lambda written in an argument, or a function named as one, may be
+     * run by the callee between the read of what the call was lent and its
+     * use (`width(k, f())` in the callee). Whether the callee runs it is
+     * not asked: it may run it from a list, a field or another closure it
+     * put it in, which its summary does not say. */
+    for (int i = 0; i < argc && !l.done; i++) {
+        if (!args[i]) continue;
+        const Iron_Node *named = function_named(args[i]);
+        Later inner = { c, n, holds, count, false, true };
+        if (named) {
+            callee_changes(c, c->summaries, n, named, true, later_sink, &inner);
+        } else {
+            Iron_Visitor v = { &inner, given_visit, NULL };
+            iron_ast_walk(args[i], &v);
+        }
+        l.done = inner.done;
+    }
+}
+
+static void check_call(Operands *c, Iron_Node *n) {
+    Iron_Node **args;
+    int argc;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &argc);
+    /* The function value or the receiver, then the arguments. */
+    int cap = argc + 2;
+    Iron_Node *operands[OPERANDS_FEW];
+    bool address[OPERANDS_FEW], stored[OPERANDS_FEW];
+    Hold holds[OPERANDS_FEW], mine[OPERANDS_FEW];
+    CallScratch x = { operands, address, stored, holds, mine };
+    if (cap > OPERANDS_FEW) {
+        x.operands = (Iron_Node **)malloc(sizeof(Iron_Node *) * (size_t)cap);
+        x.address = (bool *)malloc(sizeof(bool) * (size_t)cap);
+        x.stored = (bool *)malloc(sizeof(bool) * (size_t)cap);
+        x.holds = (Hold *)malloc(sizeof(Hold) * (size_t)cap);
+        x.mine = (Hold *)malloc(sizeof(Hold) * (size_t)cap);
+    }
+    if (x.operands && x.address && x.stored && x.holds && x.mine) {
+        memset(x.address, 0, sizeof(bool) * (size_t)cap);
+        memset(x.stored, 0, sizeof(bool) * (size_t)cap);
+        check_call_in(c, n, &x);
+    } else {
+        /* Not checked is not verified. */
+        c->fn->incomplete = true;
+    }
+    if (cap > OPERANDS_FEW) {
+        free(x.operands);
+        free(x.address);
+        free(x.stored);
+        free(x.holds);
+        free(x.mine);
+    }
+}
+
+/* A place whose type holds values with a `drop` or `copy` block: an
+ * operation on it that ends or copies them (`clear()`, `remove`, a slice,
+ * `copy()`) runs the blocks while it works on the place, so a block that
+ * changes the place frees what the operation is using. */
+static void check_blocks(Operands *c, Iron_Node *n) {
+    if (function_named(n)) return;
+    const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
+    if (arrlen(blocks) == 0 || hmgeti(c->reported, n) >= 0) return;
+    Hold h;
+    memset(&h, 0, sizeof(h));
+    h.expr = n;
+    scan(c);
+    if (!path_of(c, c->summaries, n, &h.path)) return;
+    /* A `shared` list, map or set: the operation works on what the handle
+     * refers to, which is where a block's `put` or `push` lands. */
+    if (is_handle(h.path.type)) extend(&h.path, "items", false, NULL);
+    h.how = HELD_VALUE;
+    h.during = true;
+    Later l = { c, n, &h, 1, false, true };
+    for (int i = 0; i < (int)arrlen(blocks) && !l.done; i++)
+        callee_changes(c, c->summaries, n, blocks[i], true, later_sink, &l);
+}
+
+static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
+    Operands *c = v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_METHOD_CALL: {
+            /* A built-in method of a list, a map or a set, and `copy()`:
+             * the operation ends or copies the values in its receiver. */
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+            int recv = mc->object ? builtin_recv(expr_type(mc->object)) : -1;
+            bool runs = mc->is_builtin_copy || mc->is_memberwise;
+            if (!runs && mc->method &&
+                (recv == IRON_BORROW_BUILTIN_LIST || recv == IRON_BORROW_BUILTIN_MAP ||
+                 recv == IRON_BORROW_BUILTIN_SET)) {
+                /* Not a method that only reads (`len`, `get`, `contains`). */
+                const Iron_BorrowBuiltin *b = iron_borrow_builtin((Iron_BorrowBuiltinRecv)recv, mc->method);
+                runs = strcmp(mc->method, "free") == 0 || strcmp(mc->method, "copy") == 0 ||
+                       (b && b->summary && (strstr(b->summary, "restructures(self)") ||
+                                            strstr(b->summary, ">self")));
+            }
+            if (runs && mc->object && !iron_borrow_call_target(c->summaries, n))
+                check_blocks(c, mc->object);
+            check_call(c, n);
+            break;
+        }
+        case IRON_NODE_CALL: case IRON_NODE_CONSTRUCT:
+            check_call(c, n);
+            break;
+        case IRON_NODE_BINARY: {
+            Iron_BinaryExpr *b = (Iron_BinaryExpr *)n;
+            Iron_Node *ops[2] = { b->left, b->right };
+            if (b->left && b->right && !trivial(b->right)) check_operands(c, n, ops, NULL, NULL, 2);
+            break;
+        }
+        case IRON_NODE_INTERP_STRING: {
+            Iron_InterpString *s = (Iron_InterpString *)n;
+            if (s->part_count >= 2) check_operands(c, n, s->parts, NULL, NULL, s->part_count);
+            break;
+        }
+        case IRON_NODE_INDEX: {
+            Iron_IndexExpr *ix = (Iron_IndexExpr *)n;
+            Iron_Node *ops[2] = { ix->object, ix->index };
+            if (ix->object && ix->index && ix->type_arg_count == 0 && !trivial(ix->index))
+                check_operands(c, n, ops, NULL, NULL, 2);
+            break;
+        }
+        case IRON_NODE_SLICE: {
+            Iron_SliceExpr *sl = (Iron_SliceExpr *)n;
+            Iron_Node *ops[3] = { sl->object, sl->start, sl->end };
+            if (sl->object) check_blocks(c, sl->object);   /* a slice copies the elements */
+            check_operands(c, n, ops, NULL, NULL, 3);
+            break;
+        }
+        case IRON_NODE_ASSIGN: {
+            Iron_AssignStmt *as = (Iron_AssignStmt *)n;
+            if (as->op == IRON_TOK_ASSIGN || !as->target || !as->value || trivial(as->value)) break;
+            /* The place first, once, then the value (manual 7.5.1). The
+             * place is written through its address; its old value is read
+             * as well when it owns memory. */
+            Iron_Node *ops[2] = { as->target, as->value };
+            Path p;
+            scan(c);
+            bool by_address = !path_of(c, c->summaries, as->target, &p) || !owns_memory(p.type, 0);
+            bool address[2] = { by_address, false };
+            check_operands(c, n, ops, address, NULL, 2);
+            break;
+        }
+        default:
+            break;
+    }
+    return true;
+}
+
+void iron_borrow_rule_operands(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *summaries,
+                               Iron_Arena *arena, Iron_DiagList *diags) {
+    if (!fn || !fn->decl || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
+    Operands c;
+    memset(&c, 0, sizeof(c));
+    c.fn = fn;
+    c.summaries = summaries;
+    c.arena = arena;
+    c.diags = diags;
+    Iron_Visitor v = { &c, walk_visit, NULL };
+    iron_ast_walk((Iron_Node *)fn->decl, &v);
+    hmfree(c.shared_locals);
+    hmfree(c.reported);
+}

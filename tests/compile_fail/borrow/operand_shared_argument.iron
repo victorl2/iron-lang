@@ -1,0 +1,23 @@
+-- B3 (#1522): a `shared` handle read as an argument is not counted; a later
+-- argument that replaces the variable lets go of the object.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object C {
+    var s: String
+    init(s: String) { self.s = s }
+}
+var gc = shared C(name(1))
+func sw(c: shared C, n: Int) -> Int { return c.s.upper().len() + n }
+func clob() -> Int {
+    gc = shared C(name(2))
+    return 1
+}
+
+//iron:borrow
+func main() {
+    println("{sw(gc, clob())}")
+}

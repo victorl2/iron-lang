@@ -1,0 +1,1 @@
+error[E0377]: `h.items` is lent to this call, which changes it while the parameter still refers to it

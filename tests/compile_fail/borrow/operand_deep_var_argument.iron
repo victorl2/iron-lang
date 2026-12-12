@@ -1,0 +1,38 @@
+-- #1522: a `var` argument more than eight steps down.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object E { var nm: String
+    init(nm: String) { self.nm = nm } }
+object L8 { var es: [E]
+  init(k: Int) { self.es = [E(name(k))] } }
+object L7 { var f8: L8
+  init(k: Int) { self.f8 = L8(k) } }
+object L6 { var f7: L7
+  init(k: Int) { self.f7 = L7(k) } }
+object L5 { var f6: L6
+  init(k: Int) { self.f6 = L6(k) } }
+object L4 { var f5: L5
+  init(k: Int) { self.f5 = L5(k) } }
+object L3 { var f4: L4
+  init(k: Int) { self.f4 = L4(k) } }
+object L2 { var f3: L3
+  init(k: Int) { self.f3 = L3(k) } }
+object L1 { var f2: L2
+  init(k: Int) { self.f2 = L2(k) } }
+object L0 { var f1: L1
+  init(k: Int) { self.f1 = L1(k) } }
+var g = L0(1)
+func regrow() -> Int {
+    g.f1.f2.f3.f4.f5.f6.f7.f8.es = [E(name(2)), E(name(3))]
+    return 1
+}
+func app(var s: String, n: Int) -> Int { s = s + "x"
+  return s.len() + n }
+//iron:borrow
+func main() {
+    println("{app(g.f1.f2.f3.f4.f5.f6.f7.f8.es[0].nm, regrow())}")
+}

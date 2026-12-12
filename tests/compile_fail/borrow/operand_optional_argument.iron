@@ -1,0 +1,22 @@
+-- B3 (#1522): an optional string read as an argument, set to null by a later
+-- argument.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func ow(s: String?, n: Int) -> Int {
+    if s != null { return s.upper().len() + n }
+    return n
+}
+var go: String? = name(1)
+func clob() -> Int {
+    go = null
+    return 1
+}
+
+//iron:borrow
+func main() {
+    println("{ow(go, clob())}")
+}

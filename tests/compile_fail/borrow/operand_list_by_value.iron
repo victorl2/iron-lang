@@ -1,0 +1,15 @@
+-- B3 (#1522): a list argument is the list as it was when the argument was
+-- read; a later argument may not replace or grow it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func total(k: [String], n: Int) -> Int { return k[0].upper().len() + n }
+
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    println("{total(xs, drain(xs))}")
+}

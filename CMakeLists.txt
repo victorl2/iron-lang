@@ -322,6 +322,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_places.c
     src/analyzer/borrow_loans.c
     src/analyzer/borrow_structural.c
+    src/analyzer/borrow_operands.c
     src/analyzer/thread_safety.c
     src/analyzer/borrow_tasks.c
     src/analyzer/borrow_threads.c
@@ -1927,6 +1928,18 @@ if(NOT WIN32)
     # The runner reports failures by exit status and prints the program's
     # output for diagnosis. Give the suite room for the per-program deadlines.
     set_tests_properties(test_borrow_corpus PROPERTIES TIMEOUT 1200)
+    # An operand changed by a later operand of the same operation (#1522):
+    # the rejected programs read freed memory when the checker is off, the
+    # accepted ones run clean, both under valgrind where it is installed.
+    if(NOT WIN32)
+        add_test(
+            NAME test_borrow_operands_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_operands_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_operands_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
+    endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -2547,6 +2560,17 @@ if(Python3_EXECUTABLE)
             --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_runtime)
     set_tests_properties(prog_fuzz_borrow PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600)
+    # The same oracle over operands read in place and changed by a later
+    # operand of the same operation (#1522): seeds of their own, so the
+    # programs above stay what they were. A break the checker accepts and a
+    # near miss it rejects both fail.
+    add_test(NAME prog_fuzz_borrow_operands
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_operands 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_operands_runtime)
+    set_tests_properties(prog_fuzz_borrow_operands PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=operand")
     # The same for concurrency (spawn / await, Mutex, channels, parallel
     # for; outputs deterministic by construction) and for arenas.
     add_test(NAME prog_fuzz_conc

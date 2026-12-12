@@ -1,0 +1,82 @@
+/* borrow_operands.h — B3: an operand read in place is not changed by a later
+ * operand of the same operation (#1522). See borrow_operands.c. */
+#ifndef IRON_BORROW_OPERANDS_H
+#define IRON_BORROW_OPERANDS_H
+
+#include "analyzer/borrow.h"
+#include "analyzer/borrow_summary.h"
+#include "parser/ast.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define IRON_OPERAND_STEPS 8
+
+/* What a function may change that its caller can name. */
+typedef enum {
+    IRON_OPW_PARAM,     /* under the argument given for params[index] (a `var` parameter) */
+    IRON_OPW_SELF,      /* under the receiver */
+    IRON_OPW_GLOBAL,    /* under a global */
+    IRON_OPW_HANDLE,    /* under some value of type `pointee` reached through a pointer or a handle */
+    IRON_OPW_GLOBALS,   /* some global the summary cannot name */
+    IRON_OPW_UNKNOWN,   /* it runs a function value: what that changes is not known here */
+    IRON_OPW_ALL        /* more than is recorded */
+} Iron_OperandWriteKind;
+
+typedef struct Iron_OperandWrite {
+    Iron_OperandWriteKind kind;
+    int                   index;
+    const Iron_Node      *global;   /* its declaration */
+    const struct Iron_Type *pointee;
+    const char           *steps[IRON_OPERAND_STEPS];   /* a field; NULL: an element */
+    /* The type of the value step i is taken from (types[0] with no step:
+     * of the place itself); NULL when not known. */
+    const struct Iron_Type *types[IRON_OPERAND_STEPS];
+    int                   depth;
+    Iron_Span             cause;    /* where the function does it */
+} Iron_OperandWrite;
+
+/* One node of the body of `decl`, seen by the walk that reads what a
+ * function changes (borrow_structural.c): adds to `found` (stb_ds). */
+void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                     Iron_Node *n, Iron_OperandWrite **found);
+
+/* What a declaration without an Iron body changes, from its summary; for
+ * the signature of an interface method, what its implementations change. */
+void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                       Iron_OperandWrite **found);
+
+/* The declarations whose changes a call or an argument of `n` brings into
+ * the function that contains it, beyond its callee: an `init`, the
+ * implementations behind an interface signature, a function given by name
+ * (appended to `out`, stb_ds). */
+void iron_borrow_operand_write_edges(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                     const Iron_Node ***out);
+/* The `drop` and `copy` blocks the parameters of `decl` may run: what they
+ * change (added to `found`), and the blocks themselves (appended to `out`). */
+void iron_borrow_operand_write_params(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                      Iron_OperandWrite **found);
+void iron_borrow_operand_param_edges(const Iron_Node *decl, const Iron_Node ***out);
+/* Forget what was read of a program (its `drop` and `copy` blocks). */
+void iron_borrow_operand_forget(void);
+/* A method signature of an interface, with or without a default body. */
+bool iron_borrow_operand_is_signature(const Iron_Node *decl);
+void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,
+                                         const Iron_Node ***out);
+
+bool iron_borrow_operand_writes_same(const Iron_OperandWrite *a, const Iron_OperandWrite *b);
+uint64_t iron_borrow_operand_writes_hash(const Iron_OperandWrite *list);
+
+/* The table of borrow_structural.c: what `decl` changes (stb_ds, owned by
+ * the table). */
+const Iron_OperandWrite *iron_borrow_structural_writes_of(const Iron_Node *decl);
+const Iron_Program *iron_borrow_structural_program(void);
+
+/* B3: an operand that names a place is not changed by a later operand of
+ * the same operation, nor an argument lent by value by the callee itself
+ * (borrow_operands.c). */
+void iron_borrow_rule_operands(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *summaries,
+                               Iron_Arena *arena, Iron_DiagList *diags);
+void iron_borrow_structural_set_program(const Iron_Program *program);
+
+#endif

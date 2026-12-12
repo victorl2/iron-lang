@@ -36,6 +36,7 @@
  * payload of a nullable is followed by the loan model (borrow_loans.c). */
 
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
@@ -666,6 +667,9 @@ typedef struct {
 typedef struct {
     const Iron_Node *key;
     Effect          *effects;      /* stb_ds */
+    /* What it changes that an operand of its caller may be reading
+     * (borrow_operands.c): read in the same walk, kept apart. */
+    Iron_OperandWrite *writes;     /* stb_ds */
     int              generation;   /* the pass that last computed it */
     bool             open;         /* being computed: a recursive call reads what is there */
     bool             final;
@@ -674,19 +678,33 @@ typedef struct {
 /* One table per check of a program (iron_borrow_structural_begin). */
 static _Thread_local EffectSlot                 *g_effects;
 static _Thread_local const Iron_BorrowSummaries *g_effect_summaries;
+static _Thread_local const Iron_Program         *g_effect_program;
 static _Thread_local int                         g_generation;
 static _Thread_local bool                        g_grew;
 static _Thread_local bool                        g_cycle;
 
 void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
-    for (int i = 0; i < (int)hmlen(g_effects); i++) arrfree(g_effects[i].effects);
+    for (int i = 0; i < (int)hmlen(g_effects); i++) {
+        arrfree(g_effects[i].effects);
+        arrfree(g_effects[i].writes);
+    }
     hmfree(g_effects);
+    iron_borrow_operand_forget();
+    g_effect_program = NULL;
     g_effects = NULL;
     iron_method_index_free(g_methods);
     g_methods = NULL;
     g_methods_program = NULL;
     g_effect_summaries = summaries;
     g_generation = 0;
+}
+
+void iron_borrow_structural_set_program(const Iron_Program *program) {
+    g_effect_program = program;
+}
+
+const Iron_Program *iron_borrow_structural_program(void) {
+    return g_effect_program;
 }
 
 void iron_borrow_structural_end(void) {
@@ -869,6 +887,7 @@ typedef struct {
     Effect          *found;    /* stb_ds */
     int              nested;   /* lambdas and spawns entered: they run at another time */
     KeptHandle      *keeps;    /* stb_ds */
+    Iron_OperandWrite *writes; /* stb_ds */
 } EffectWalk;
 
 static void collect_keeps(EffectWalk *w, const Iron_Node *body) {
@@ -912,6 +931,8 @@ static bool handle_kept(const EffectWalk *w, const Effect *e, Iron_Span at) {
 
 static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
     EffectWalk *w = (EffectWalk *)v->ctx;
+    /* A lambda or a task of the body may run before the function returns. */
+    iron_borrow_operand_write_visit(g_effect_summaries, w->decl, n, &w->writes);
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) { w->nested++; return true; }
     if (w->nested > 0) return true;
     Effect e;
@@ -1035,19 +1056,39 @@ static Effect *summary_effects(const Iron_Node *decl) {
     return found;
 }
 
-static Effect *compute_effects(const Iron_Node *decl) {
+static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes) {
     Iron_Node **params, *body;
     int count, recv;
     decl_params(decl, &params, &count, &recv, &body);
+    *writes = NULL;
     /* A runtime stub of the standard library has an empty body, which says
      * nothing: its declared summary does. */
-    if (!body || iron_borrow_decl_is_foreign(decl)) return summary_effects(decl);
-    EffectWalk w = { decl, NULL, 0, NULL };
+    if (!body || iron_borrow_decl_is_foreign(decl)) {
+        iron_borrow_operand_write_summary(g_effect_summaries, decl, writes);
+        return summary_effects(decl);
+    }
+    EffectWalk w = { decl, NULL, 0, NULL, NULL };
     collect_keeps(&w, body);
     Iron_Visitor v = { &w, effect_visit, effect_leave };
     iron_ast_walk(body, &v);
     arrfree(w.keeps);
+    iron_borrow_operand_write_params(g_effect_summaries, decl, &w.writes);
+    *writes = w.writes;
+    if (iron_borrow_operand_is_signature(decl)) {
+        /* A default body under an interface signature: what runs is its
+         * copy in each implementor, or the implementor's own method. */
+        arrfree(*writes);
+        *writes = NULL;
+        iron_borrow_operand_write_summary(g_effect_summaries, decl, writes);
+    }
     return w.found;
+}
+
+static bool writes_stable(const Iron_OperandWrite *before, const Iron_OperandWrite *now) {
+    if (arrlen(before) != arrlen(now)) return false;
+    for (int i = 0; i < (int)arrlen(now); i++)
+        if (!iron_borrow_operand_writes_same(&before[i], &now[i])) return false;
+    return true;
 }
 
 /* The same effects as the pass before found, flags included? */
@@ -1066,6 +1107,7 @@ static bool callees_visit(Iron_Visitor *v, Iron_Node *n) {
     const Iron_Node ***out = (const Iron_Node ***)v->ctx;
     const Iron_Node *callee = iron_borrow_callee_of(g_effect_summaries, n);
     if (effect_decl(callee)) arrput(*out, callee);
+    iron_borrow_operand_write_edges(g_effect_summaries, n, out);
     return true;
 }
 
@@ -1075,14 +1117,21 @@ static const Iron_Node **callees_of(const Iron_Node *decl) {
     Iron_Node **params, *body;
     int count, recv;
     decl_params(decl, &params, &count, &recv, &body);
-    if (!body || iron_borrow_decl_is_foreign(decl)) return NULL;
+    if (!body || iron_borrow_decl_is_foreign(decl)) {
+        /* The signature of an interface method stands for its implementations. */
+        iron_borrow_operand_implementations(g_effect_summaries, decl, &out);
+        return out;
+    }
     Iron_Visitor v = { &out, callees_visit, NULL };
     iron_ast_walk(body, &v);
+    iron_borrow_operand_param_edges(decl, &out);
+    if (iron_borrow_operand_is_signature(decl))
+        iron_borrow_operand_implementations(g_effect_summaries, decl, &out);
     return out;
 }
 
 static void effect_slot_open(const Iron_Node *decl) {
-    EffectSlot slot = { decl, NULL, 0, true, false };
+    EffectSlot slot = { decl, NULL, NULL, 0, true, false };
     hmputs(g_effects, slot);
 }
 
@@ -1136,11 +1185,16 @@ static const Effect *effects_of(const Iron_Node *decl) {
         g_grew = false;
         g_cycle = false;
         for (int i = 0; i < (int)arrlen(order); i++) {
-            Effect *found = compute_effects(order[i]);
+            Iron_OperandWrite *writes = NULL;
+            Effect *found = compute_effects(order[i], &writes);
             ptrdiff_t slot = hmgeti(g_effects, order[i]);
-            if (!effects_stable(g_effects[slot].effects, found)) g_grew = true;
+            if (!effects_stable(g_effects[slot].effects, found) ||
+                !writes_stable(g_effects[slot].writes, writes))
+                g_grew = true;
             arrfree(g_effects[slot].effects);
+            arrfree(g_effects[slot].writes);
             g_effects[slot].effects = found;
+            g_effects[slot].writes = writes;
             g_effects[slot].generation = g_generation;
         }
         /* Every function read was computed earlier in this pass: one pass
@@ -1157,9 +1211,17 @@ static const Effect *effects_of(const Iron_Node *decl) {
     return at >= 0 ? g_effects[at].effects : NULL;
 }
 
+const Iron_OperandWrite *iron_borrow_structural_writes_of(const Iron_Node *decl) {
+    if (!effect_decl(decl)) return NULL;
+    (void)effects_of(decl);
+    ptrdiff_t at = hmgeti(g_effects, decl);
+    return at >= 0 ? g_effects[at].writes : NULL;
+}
+
 uint64_t iron_borrow_structural_effects_hash(const Iron_Node *decl) {
     const Effect *list = effects_of(decl);
     uint64_t h = 0x9e3779b97f4a7c15ull ^ (uint64_t)arrlen(list);
+    h = (h ^ iron_borrow_operand_writes_hash(iron_borrow_structural_writes_of(decl))) * 0x100000001b3ull;
     for (int i = 0; i < (int)arrlen(list); i++) {
         const Effect *e = &list[i];
         uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
@@ -1837,7 +1899,10 @@ void iron_borrow_rule_structural(Iron_BorrowFunc *fn, Iron_Program *program,
     c.fn = fn;
     c.program = program;
     c.summaries = summaries;
-    if (summaries != g_effect_summaries) iron_borrow_structural_begin(summaries);
+    if (summaries != g_effect_summaries) {
+        iron_borrow_structural_begin(summaries);
+        iron_borrow_structural_set_program(program);
+    }
     c.arena = arena;
     c.diags = diags;
     Iron_Visitor v = { &c, walk_visit, walk_leave };

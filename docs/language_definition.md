@@ -3699,6 +3699,8 @@ func main() {
 With the borrow checker on, a list changed while a call holds one of its
 elements, or while a `for` loop over it runs, is a compile error where the
 checker can see the change (`E0377`, section 6.9.7).
+An operand that names a place is read where it is, and the same section
+rejects a later operand of the same operation that changes the place.
 
 ### 6.9 Borrow checking
 
@@ -4584,6 +4586,111 @@ func main() {
     })
 }
 ```
+
+**Operands in use.** The operands of a call, a construction, an operator,
+a string interpolation, a subscript and a compound assignment are evaluated
+in the order they are written (section 7.5.1), and an operand that names a
+place (a variable, a field, an element, the value behind a handle) is read
+where it is: no copy is made and no handle is retained. Such an operand is
+in use from its evaluation until the operation has used it, and a later
+operand of the same operation may not change the place it was read from
+(`E0377`). Without this rule the operation would read memory the later
+operand freed:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+func width(k: String, n: Int) -> Int {
+    return k.len() + n
+}
+
+func drain(var xs: [String]) -> Int {
+    xs = []
+    return 0
+}
+
+//iron:borrow
+func main() {
+    var xs = ["a long enough name", "another"]
+    println("{width(xs[0], drain(xs))}")
+}
+```
+
+The rule in full:
+
+- *An operand is in use by value* when its type owns memory (a `String`, a
+  list, a map, a set, an object or enum with such a part, an optional of
+  one, a handle) and the operation receives the value: an argument of a
+  value parameter, the receiver of a `readonly` method or of a method on a
+  handle, an operand of an operator or an interpolation, the list or map of
+  a subscript, the receiver and the arguments of a built-in accessor
+  (`get`, `get_or`, `contains`, `len` and the like). A number, a Boolean or
+  a pointer is not in use: reading it again later is the plain read of a
+  value.
+- *An operand is in use by address* when the operation receives where it
+  is (a `var` argument, the receiver of a method that changes it, the left
+  side of a compound assignment) and where it is can move: an element of a
+  growable list or of a map, the payload of an optional, a place behind a
+  handle. A variable or a field of a variable does not move: `p.bump(f(p))`
+  and `xs.push(f(xs))` are accepted, and the method runs on what `f` left.
+- *A later operand changes a place* when evaluating it assigns the place or
+  a place it is part of, adds to, removes from or replaces a list, a map or
+  a set that holds it, or calls a function that does, directly or through
+  what it calls. A value that is copied, replaced or dropped runs the
+  `copy` and `drop` blocks of its type: what they change counts. A closure
+  held by a `val` of the same function counts as what its body does; a
+  call of any other function value counts as changing every place that is
+  not a local of the function free of captures and pointers, and every
+  place it is given as an argument: the type of a function value does not
+  say which of its parameters are `var`. A value whose type is an
+  interface, a function or a type parameter may run any `drop` or `copy`
+  block of the program. A built-in that ends, replaces or copies the
+  values in its receiver (`clear`, `remove`, `pop`, `put`, `set`, `free`,
+  `copy()`, a slice) runs their blocks while it works on the receiver: a
+  block that changes that receiver is rejected at the operation.
+- Two places are the same when they are the same path from the same
+  variable. A handle that is the result of a call is some object of its
+  type. When one of them is reached through `self`, a `var` parameter,
+  a pointer or a handle, they are also the same when the other may be the
+  same storage by its type, or may hold it: a `var s: String` may be a
+  field of the object another `var` parameter refers to, and `self` may be
+  a part of a global. An object reached through a handle that is a local
+  or a value parameter is not inside a value that is replaced elsewhere:
+  the handle keeps it.
+- A value stored by the operation is not in use: an argument of a
+  positional construction, an element of a list, tuple or enum literal, a
+  value given to `push`, `insert` or `put`. The store keeps its own copy
+  or handle, taken when the operand is read.
+- Replacing one element where it is does not change a growable list that
+  is in use whole by an operation that has not started, and a change made
+  through a handle is not a change of a place that holds the handle. A
+  fixed array and a bounded vector are read element by element: replacing
+  one of their elements changes them.
+- The function called is held to the same rule for what it was lent: a
+  call may not lend by value a place the callee itself changes during the
+  call. This covers a global the callee assigns (`f(g)` where `f` assigns
+  `g`), a lambda written in an argument or a named function given as one,
+  which the callee may run (`xs.forEach(f)` and `xs.map(f)` included), and
+  any other function value the callee runs, which counts as changing every
+  global and every local that a closure or a pointer shares. When the
+  function called is itself a value, it is such a function value, and it
+  is an operand of the call like the arguments: `g(1)` with `g` a mutable
+  global of function type is rejected, since the function may replace `g`
+  while it runs. A function called through a local binding is kept for
+  the call. During the call, replacing an
+  element whose type owns memory is a change of the list too: the callee
+  may have read the element before. A method that changes its receiver is
+  held to it for a receiver that is an element or lies behind a handle,
+  whose address the change ends. An object behind a `shared` handle is
+  exempt as a receiver: the method keeps it alive while it runs.
+- A call through an interface does what the methods that implement it in
+  the program do.
+
+Write the later operand first to fix such a call (`val n = drain(xs)`,
+then `width(xs[0], n)`), or pass a copy (`xs[0].copy()`).
+
+This rule is checked where borrow checking is on (section 6.9.1). A
+program built without it is not checked and can read freed memory in these
+calls.
 
 #### 6.9.8 A task shares only what is safe to share
 
@@ -5510,6 +5617,12 @@ body. It is not a proof about the program, for these reasons:
   guarantee, a declared summary is taken at its word, and so is the body of
   a `//iron:noborrow` function.
 - **Some flows are not followed yet.**
+  - For operands in use (section 6.9.7): a function that lends by value
+    a place behind `self`, a `var` parameter, a pointer or a handle to a
+    call that runs a function value, when that function value changes the
+    place, and a function kept in a field behind `self` or a handle that
+    replaces the field while it runs. Such a call is accepted and reads
+    freed memory.
   - A pointer to an element of a growable list that a function without a
     body leaves in storage of its caller, unless its declared summary says
     `stale(a)`.
@@ -8188,7 +8301,7 @@ codes cited in this manual:
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
-| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function |

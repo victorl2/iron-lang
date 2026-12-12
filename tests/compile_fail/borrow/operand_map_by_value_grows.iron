@@ -1,0 +1,23 @@
+-- #1522: a map lent by value is the table as it was when the call was
+-- made; the function the callee runs adds entries and the table moves.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func each_m(m: Map[Int, String], f: func(Int) -> Void) -> Int {
+    var n = 0
+    for (k, v) in m {
+        f(k)
+        n += v.upper().len()
+    }
+    return n + m.len()
+}
+//iron:borrow
+func main() {
+    var m = Map[Int, String]()
+    m.put(1, name(1))
+    m.put(2, name(2))
+    val t = each_m(m, func(k: Int) {
+        for i in range(200) {
+            m.put(100 + i + k * 1000, name(i))
+        }
+    })
+    println("{t}")
+}

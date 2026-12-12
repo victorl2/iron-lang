@@ -1,0 +1,27 @@
+-- #1522: a `var` parameter may be a part of another one: the string is
+-- read, the later operand replaces the object that holds it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object P {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+}
+func renew(var p: P) -> Int {
+    p = P(name(4))
+    return 1
+}
+
+//iron:borrow
+func f(var p: P, var s: String) -> Int {
+    val n = width(s, renew(p))
+    s = s + "x"
+    return n
+}
+func main() {
+    var p = P(name(1))
+    println("{f(p, p.nm)}")
+}

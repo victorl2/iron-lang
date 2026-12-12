@@ -1,0 +1,30 @@
+-- Known gap of "operands in use" (#1522, BORROW-CHECK.md "Not followed"):
+-- `total` lends `self.items` by value to `after`, which runs the function
+-- kept in `self.hook` and then reads the list. The function is a closure
+-- that replaces the list of the same object. Accepted, and reads freed
+-- memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func nothing() {
+}
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Shelf {
+    var items: [String]
+    var hook: func() -> Void
+    init() {
+        self.items = [name(1), name(2)]
+        self.hook = nothing
+    }
+    func total() -> Int {
+        return after(self.items, self.hook)
+    }
+}
+func main() {
+    val s = shared Shelf()
+    s.hook = func() {
+        s.items = [name(7)]
+    }
+    println("{s.total()}")
+}

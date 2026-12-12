@@ -984,7 +984,9 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
 
 
 # statuses that fail the run; the others are counted
-FAILING = ('disagree', 'switch', 'elide', 'cfail', 'ironc_crash', 'timeout', 'missed')
+# (`over_reject`: a near miss of pf_borrow_areas.area_operand rejected)
+FAILING = ('disagree', 'switch', 'elide', 'cfail', 'ironc_crash', 'timeout', 'missed',
+           'over_reject')
 
 # Choices that lead to a disagreement the checker does not follow by design
 # (docs/dev/BORROW-CHECK.md, "Not followed"); such a program is counted as

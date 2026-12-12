@@ -1,0 +1,26 @@
+-- B3 (#1522): a method that changes its receiver is given the address of
+-- the element; an argument may not replace the list meanwhile.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object P {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+    func bump(n: Int) -> Int {
+        self.nm = self.nm.upper()
+        return self.nm.len() + n
+    }
+}
+func dr(var ps: [P]) -> Int {
+    ps = [P(name(9))]
+    return 1
+}
+
+//iron:borrow
+func main() {
+    var ps = [P(name(1)), P(name(2))]
+    println("{ps[1].bump(dr(ps))}")
+}

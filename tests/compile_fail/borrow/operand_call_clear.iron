@@ -1,0 +1,13 @@
+-- B3 (#1522): the program of the issue, with `clear()`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs.clear()
+    return 5
+}
+
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    println("{width(xs[0], drain(xs))}")
+}

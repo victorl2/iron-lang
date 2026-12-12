@@ -1,0 +1,15 @@
+-- #1522: the callee runs the function it is given by name, which replaces
+-- the global list the callee was lent by value, and then reads the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gxs = [name(1), name(2)]
+func clobber() {
+    gxs = [name(7)]
+}
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+//iron:borrow
+func main() {
+    println("{after(gxs, clobber)}")
+}

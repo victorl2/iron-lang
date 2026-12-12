@@ -1,0 +1,23 @@
+-- #1522: a call through an interface is what its implementations do. The
+-- default body of `act` is copied into `Small`; it replaces the global list
+-- the first argument was read from, and `width` reads the freed string.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+var gxs = [name(1), name(2)]
+interface Act {
+    readonly func act() -> Int {
+        gxs = [name(7)]
+        return 1
+    }
+}
+object Small impl Act {
+    val n: Int
+}
+//iron:borrow
+func run(a: Act) -> Int {
+    return width(gxs[0], a.act())
+}
+func main() {
+    val s = Small(1)
+    println("{run(s)}")
+}

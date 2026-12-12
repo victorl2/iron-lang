@@ -1,0 +1,21 @@
+-- Known gap (#1522, #1534): the method lends its own list by value to
+-- `forEach` and gives it the function it was given, which replaces the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object Bag {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func each(f: func(String) -> Void) { self.items.forEach(f) }
+}
+//iron:borrow
+func main() {
+    val h = shared Bag()
+    var n = 0
+    h.each(func(s: String) { h.items = [name(7)]
+n += s.upper().len() })
+    println("{n}")
+}

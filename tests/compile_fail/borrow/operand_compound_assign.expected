@@ -1,0 +1,1 @@
+error[E0377]: `xs[..]` is read for this assignment and changed by a later operand before the assignment uses it

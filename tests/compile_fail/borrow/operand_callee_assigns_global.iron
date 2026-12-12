@@ -1,0 +1,13 @@
+-- B3 (#1522): the callee itself assigns the global it was lent, then reads
+-- its parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var g = name(1)
+func cl(k: String) -> Int {
+    g = name(2)
+    return k.upper().len()
+}
+
+//iron:borrow
+func main() {
+    println("{cl(g)}")
+}

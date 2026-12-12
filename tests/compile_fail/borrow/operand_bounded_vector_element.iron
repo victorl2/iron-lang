@@ -1,0 +1,15 @@
+-- #1522: a bounded vector is read element by element, as a fixed array.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func first(a: [String; <=4], n: Int) -> Int { return width(a[0], n) }
+func set0(var a: [String; <=4]) -> Int { a[0] = name(9)
+return 1 }
+//iron:borrow
+func main() {
+    var arr: [String; <=4] = [name(1), name(2)]
+    println("{first(arr, set0(arr))}")
+}

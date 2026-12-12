@@ -1,0 +1,14 @@
+-- B3 (#1522): the change is anywhere in the later argument.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func id(n: Int) -> Int { return n }
+
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    println("{width(xs[0], id(id(drain(xs)) + 1))}")
+}

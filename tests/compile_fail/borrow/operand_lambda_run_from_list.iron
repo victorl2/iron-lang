@@ -1,0 +1,23 @@
+-- #1522: the callee puts the lambda it was given in a list and runs it from
+-- there: its summary does not say that it runs its parameter.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object Node { var name: String
+    init(n: String) { self.name = n } }
+
+func viaList(s: String, f: func() -> Int) -> Int {
+    val fs = [f]
+    val n = fs[0]()
+    return width(s, n)
+}
+//iron:borrow
+func main() {
+    val h = shared Node(name(1))
+    val r = viaList(h.name, func() -> Int { h.name = name(7)
+return 1 })
+    println("{r}")
+}

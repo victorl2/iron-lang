@@ -1,0 +1,25 @@
+-- B3 (#1522): two references may name one value: `self.nm` and the `var`
+-- parameter are the same string when the method is called with its own field.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object P {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+    //iron:borrow
+    func m(var s: String) -> Int {
+        return width(self.nm, set(s))
+    }
+}
+func set(var s: String) -> Int {
+    s = name(5)
+    return 1
+}
+
+func main() {
+    var p = P(name(1))
+    println("{p.m(p.nm)}")
+}

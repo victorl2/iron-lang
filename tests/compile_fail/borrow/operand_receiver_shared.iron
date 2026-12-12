@@ -1,0 +1,27 @@
+-- B3 (#1522): a `shared` handle read as a receiver, replaced by an argument:
+-- the last handle to the object is gone before the method runs.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object C {
+    var s: String
+    init(s: String) { self.s = s }
+    readonly func w(n: Int) -> Int { return self.s.upper().len() + n }
+}
+object H {
+    var r: shared C
+    init() { self.r = shared C(name(1)) }
+}
+func swap(var h: H) -> Int {
+    h.r = shared C(name(2))
+    return 1
+}
+
+//iron:borrow
+func main() {
+    var h = H()
+    println("{h.r.w(swap(h))}")
+}

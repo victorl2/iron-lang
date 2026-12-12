@@ -1,0 +1,35 @@
+-- #1522: `remove` on a `shared Set` runs the `drop` block of the key, which adds to
+-- the same set.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var armed = 1
+object K impl Hashable {
+    var n: Int
+    var nm: String
+    init(n: Int) { self.n = n
+        self.nm = name(n) }
+    pure func hash() -> Int { return self.n }
+    pure func equals(other: Hashable) -> Bool {
+        if other is K { return self.n == other.n }
+        return false }
+    drop { if self.n == 5 and armed == 1 { armed = 0
+        var i = 0
+        while i < 64 { gsh.add(K(i + 100))
+            i += 1 } } }
+}
+var gsh: shared Set[K] = shared Set[K]()
+//iron:borrow
+func main() {
+    gsh.add(K(5))
+    gsh.add(K(6))
+    val probe = K(5)
+    armed = 0
+    val p2 = K(5)
+    armed = 1
+    gsh.remove(p2)
+    println("{gsh.len()}")
+}

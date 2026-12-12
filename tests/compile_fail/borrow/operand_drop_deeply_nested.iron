@@ -1,0 +1,23 @@
+-- #1522: a `drop` block more type levels down than are followed: any block.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var gs = [name(1), name(2)]
+var armed = 1
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { if armed == 1 { armed = 0
+        gs = [name(7)] } }
+}
+var gd = [[[[[[[[[[[[[[[[[[D(5)]]]]]]]]]]]]]]]]]]
+object T { val k: Int
+    static func wipe_d() -> Int { gd.clear()
+        return 1 } }
+//iron:borrow
+func main() {
+    println("{width(gs[0], T.wipe_d())}")
+}

@@ -1,0 +1,24 @@
+-- B3 (#1522): inside a method, a list field read while a later argument
+-- calls a method that empties it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+object B {
+    var xs: [String]
+    init() { self.xs = [name(1), name(2)] }
+    func wipe() -> Int {
+        self.xs.clear()
+        self.xs.push(name(3))
+        return 3
+    }
+    //iron:borrow
+    func go() -> Int { return width(self.xs[0], self.wipe()) }
+}
+
+func main() {
+    var b = B()
+    println("{b.go()}")
+}

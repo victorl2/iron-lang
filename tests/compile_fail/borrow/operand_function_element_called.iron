@@ -1,0 +1,16 @@
+-- #1522: a function kept in a list is called with an element of a global list
+-- that it replaces.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var gs = [name(1), name(2)]
+func wipe_then_read(s: String) -> Int { gs = [name(7)]
+return width(s, 1) }
+//iron:borrow
+func main() {
+    val fs = [wipe_then_read]
+    println("{fs[0](gs[0])}")
+}

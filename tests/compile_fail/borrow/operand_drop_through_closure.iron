@@ -1,0 +1,26 @@
+-- #1522: the `drop` block of an object a closure captured, run when a later
+-- operand replaces the closure.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var gs = [name(1), name(2)]
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { gs = [name(7)] }
+}
+func make_cb() -> func() -> Int {
+    val d = shared D(1)
+    return func() -> Int { return d.n }
+}
+func zero() -> Int { return 0 }
+var gcb: func() -> Int = make_cb()
+func swap_cb(f: func() -> Int) -> Int { gcb = f
+return 1 }
+//iron:borrow
+func main() {
+    println("{width(gs[0], swap_cb(zero))}")
+}

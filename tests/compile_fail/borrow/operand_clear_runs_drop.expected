@@ -1,0 +1,1 @@
+error[E0377]: `gds` holds values whose `drop` or `copy` block changes it: an operation that ends or copies them would use it after the change

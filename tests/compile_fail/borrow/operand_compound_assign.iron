@@ -1,0 +1,19 @@
+-- B3 (#1522): the place of a compound assignment is taken first, then the
+-- value is evaluated: the value may not replace the list the place is in.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func mk(var xs: [String]) -> String {
+    xs = [name(7)]
+    return name(3)
+}
+
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    xs[0] += mk(xs)
+    println(xs[0].upper())
+}

@@ -40,6 +40,9 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   stdlib   declared summaries of the standard library: raylib's
            `Image.unload` (`consumes(self)`), pointers kept in a `Mutex` or
            an `RWLock` through guards, `StringBuilder.bytes()`.
+  operand  an operand read in place and a later operand of the same call,
+           construction, operator or interpolation that replaces or empties
+           the place (#1522); drawn only when PF_BORROW_AREAS names it.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -1487,6 +1490,480 @@ def area_stdlib(g):
     return b
 
 
+# ------------------------------------------------------------------ operands
+#
+# An operand read in place and a later operand of the same operation that
+# changes the place (#1522). The memory the earlier operand refers to is
+# freed before the operation uses it: no run-time check looks, so the truth
+# is the generator's own (a small model: what is read, how, what the later
+# operand changes, and in which order the two are written).
+
+OPERAND_DECLS = {
+    'oname': 'func oname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}',
+    'owidth': 'func owidth(k: String, n: Int) -> Int {\n    return k.upper().len() + n\n}',
+    'owidth2': 'func owidth2(n: Int, k: String) -> Int {\n    return k.upper().len() + n\n}',
+    'ototal': 'func ototal(k: [String], n: Int) -> Int {\n    return k[0].upper().len() + n\n}',
+    'ototal2': 'func ototal2(n: Int, k: [String]) -> Int {\n    return k[0].upper().len() + n\n}',
+    'oid': 'func oid(n: Int) -> Int {\n    return n\n}',
+    'OQ': 'object OQ {\n    var a: String\n    var n: Int\n    init(a: String, n: Int) {\n'
+          '        self.a = a.upper()\n        self.n = n\n    }\n}',
+    'OPair': 'object OPair {\n    val a: String\n    val n: Int\n}',
+    'OP': 'object OP {\n    var nm: String\n    init(nm: String) {\n        self.nm = nm\n    }\n'
+          '    readonly func w(n: Int) -> Int {\n        return self.nm.upper().len() + n\n    }\n'
+          '    func reset() -> Int {\n        self.nm = oname(8)\n        return 2\n    }\n}',
+    'opw': 'func opw(p: OP, n: Int) -> Int {\n    return p.nm.upper().len() + n\n}',
+    # the changes: a list replaced, emptied, one element replaced where it is
+    'o_assign': 'func o_assign(var xs: [String]) -> Int {\n    xs = [oname(7)]\n    return 5\n}',
+    'o_clear': 'func o_clear(var xs: [String]) -> Int {\n    xs.clear()\n    return 5\n}',
+    'o_chain': 'func o_chain(var xs: [String]) -> Int {\n    return o_assign(xs) + 1\n}',
+    'o_under': 'func o_under(var xs: [String], k: Int) -> Int {\n    if cond(k) {\n        xs = [oname(7)]\n'
+               '    }\n    return 5\n}',
+    'o_elem': 'func o_elem(var xs: [String]) -> Int {\n    xs[0] = oname(5)\n    return 1\n}',
+    'oxs': 'var oxs = [oname(1), oname(2)]',
+    'oys': 'var oys = [oname(3), oname(4)]',
+    'o_gassign': 'func o_gassign() -> Int {\n    oxs = [oname(7)]\n    return 5\n}',
+    'o_gother': 'func o_gother() -> Int {\n    oys = [oname(7)]\n    return 5\n}',
+    'o_renew': 'func o_renew(var p: OP) -> Int {\n    p = OP(oname(4))\n    return 1\n}',
+    'o_rename': 'func o_rename(var p: OP) -> Int {\n    p.nm = oname(4)\n    return 1\n}',
+}
+OPERAND_DECLS.update({
+    # a callee that runs a function and reads what it was lent after, or before
+    'o_after': 'func o_after(k: [String], f: func() -> Void) -> Int {\n    f()\n'
+               '    return k[0].upper().len() + k.len()\n}',
+    'o_after_s': 'func o_after_s(k: String, f: func() -> Void) -> Int {\n    f()\n'
+                 '    return k.upper().len()\n}',
+    'o_before': 'func o_before(k: [String], f: func() -> Void) -> Int {\n'
+                '    val n = k[0].upper().len() + k.len()\n    f()\n    return n\n}',
+    'o_run': 'func o_run(f: func() -> Void) {\n    f()\n}',
+    'o_after2': 'func o_after2(k: [String], f: func() -> Void) -> Int {\n    o_run(f)\n'
+                '    return k[0].upper().len() + k.len()\n}',
+    'o_gclob': 'func o_gclob() {\n    oxs = [oname(7)]\n}',
+    'o_gclob_other': 'func o_gclob_other() {\n    oys = [oname(7)]\n}',
+    'o_pick': 'func o_pick(n: Int) -> func() -> Void {\n    if cond(n) {\n        return o_gclob\n    }\n'
+              '    return o_gclob\n}',
+    'o_self': 'func o_self(k: [String]) -> Int {\n    oxs = [oname(7)]\n'
+              '    return k[0].upper().len() + k.len()\n}',
+})
+OPERAND_DEPS = {'o_after2': ('o_run',), 'o_gclob': ('oxs',), 'o_gclob_other': ('oys',),
+                'o_pick': ('o_gclob',), 'o_self': ('oxs',),'o_chain': ('o_assign',), 'o_gassign': ('oxs',), 'o_gother': ('oys',),
+                'opw': ('OP',), 'o_renew': ('OP',), 'o_rename': ('OP',)}
+
+
+def odecl(g, *names):
+    for n in names:
+        for d in OPERAND_DEPS.get(n, ()):
+            odecl(g, d)
+        top(g, OPERAND_DECLS[n])
+
+
+def operand_callee(g, b):
+    """The callee itself changes what it was lent by value: it assigns the
+    global, or runs a function (a lambda, a named function, a function
+    value) that does, and reads its parameter afterwards. Near misses: the
+    function changes another list, the callee reads its parameter only
+    before it runs the function, or the list lent is a local nothing else
+    refers to. A callee that reads its parameter only before it runs the
+    function is rejected too and counted apart (`lent_during`)."""
+    odecl(g, 'oxs', 'oys')
+    g.tag('callee')
+    how = g.pick('self', 'lambda', 'named', 'value', 'chain')
+    near = g.pick('other', 'before', 'local') if g.chance(0.4) else None
+    if how == 'self':
+        near = None
+    if how == 'value' and near in ('other', 'before'):
+        # a function value is not followed: rejected whatever it does
+        near = 'local'
+    g.tag('fn_' + how)
+    if near:
+        g.tag('near_' + near)
+    lent = 'oxs'
+    if near == 'local':
+        b.line('val ls = [oname(1), oname(2)]')
+        lent = 'ls'
+    if how == 'self':
+        odecl(g, 'o_self')
+        b.line('println("{o_self(oxs)}")')
+        g.safe, g.must = False, True
+        return b
+    clob = 'o_gclob_other' if near == 'other' else 'o_gclob'
+    odecl(g, clob)
+    target = 'oys' if near == 'other' else 'oxs'
+    if how == 'lambda':
+        fn = f'func() {{\n    {target} = [oname(9)]\n}}'
+    elif how == 'value':
+        odecl(g, 'o_pick')
+        b.line(f'val fv = o_pick({g.k()})')
+        fn = 'fv'
+    else:
+        fn = clob
+    callee = 'o_before' if near == 'before' else 'o_after2' if how == 'chain' else 'o_after'
+    if callee == 'o_after' and near is None and how != 'value' and g.chance(0.3):
+        odecl(g, 'o_after_s')
+        g.tag('string')
+        b.line(f'val total = o_after_s(oxs[0], {fn})')
+    else:
+        odecl(g, callee)
+        b.line(f'val total = {callee}({lent}, {fn})')
+    b.line('println("{total}")')
+    g.safe = near is not None
+    g.must = near is None
+    if near == 'before':
+        # The callee is done with what it was lent before it runs the
+        # function: no memory is read after it is freed. Rejected all the
+        # same, since whether a callee uses a parameter after a function
+        # returned does not tell whether it read it before (`width(k, f())`).
+        g.safe = False
+        g.tag('lent_during')
+    return b
+
+
+def operand_parts(g, b):
+    """The shapes found by probing the rule (#1522): a reference to a part
+    against a change of what holds it (`var` parameters, `self` inside a
+    global), a `drop` block run by a later operand, the runtime's `forEach`
+    given a function that replaces the list or the element, a callee that
+    runs its function parameter as a later operand of its own call. Near
+    misses: the change is of a value that cannot hold the part (an object
+    of numbers), of another list, of another string."""
+    g.tag('parts')
+    kind = g.pick('var_part', 'self_global', 'drop', 'foreach', 'foreach_elem', 'callee_operand')
+    near = g.chance(0.4)
+    g.tag(kind)
+    if near:
+        g.tag('near_other')
+    odecl(g, 'owidth', 'OP')
+    top(g, 'object ONum {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n}')
+    if kind == 'var_part':
+        odecl(g, 'o_renew')
+        top(g, 'func o_renum(var c: ONum) -> Int {\n    c = ONum(4)\n    return 1\n}')
+        if near:
+            top(g, 'func o_part(var c: ONum, var s: String) -> Int {\n    val n = owidth(s, o_renum(c))\n'
+                   '    s = s + "x"\n    return n\n}')
+            b.line('var p = OP(oname(1))')
+            b.line('var c = ONum(1)')
+            b.line('println("{o_part(c, p.nm)}")')
+        else:
+            top(g, 'func o_part(var p: OP, var s: String) -> Int {\n    val n = owidth(s, o_renew(p))\n'
+                   '    s = s + "x"\n    return n\n}')
+            b.line('var p = OP(oname(1))')
+            b.line('println("{o_part(p, p.nm)}")')
+    elif kind == 'self_global':
+        top(g, 'object OHold {\n    var p: OInner\n    init(p: OInner) {\n        self.p = p\n    }\n}')
+        top(g, 'var ohold = OHold(OInner(oname(1)))')
+        top(g, 'var onum = ONum(1)')
+        fn = 'o_renum_g' if near else 'o_rehold'
+        top(g, 'func o_rehold() -> Int {\n    ohold = OHold(OInner(oname(2)))\n    return 1\n}')
+        top(g, 'func o_renum_g() -> Int {\n    onum = ONum(2)\n    return 1\n}')
+        top(g, 'object OInner {\n    var nm: String\n    init(nm: String) {\n        self.nm = nm\n    }\n'
+               f'    func m() -> Int {{\n        val n = owidth(self.nm, {fn}())\n'
+               '        self.nm = self.nm + "x"\n        return n\n    }\n}')
+        b.line('println("{ohold.p.m()}")')
+    elif kind == 'drop':
+        odecl(g, 'oxs', 'oys')
+        target = 'oys' if near else 'oxs'
+        top(g, 'object ODrop {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n'
+               f'    drop {{\n        {target} = [oname(7)]\n    }}\n}}')
+        b.line('println("{owidth(oxs[0], ODrop(1).n)}")')
+    elif kind in ('foreach', 'foreach_elem'):
+        b.line('var xs = [oname(1), oname(2)]')
+        b.line('var ys = [oname(3), oname(4)]')
+        target = 'ys' if near else 'xs'
+        change = f'{target} = [oname(7)]' if kind == 'foreach' else \
+            f'{target}[0] = oname(9)\n    {target}[1] = oname(8)'
+        b.line(f'xs.forEach(func(s: String) {{\n    {change}\n    println(s.upper())\n}})')
+    else:
+        top(g, 'func o_use(s: String, f: func() -> Int) -> Int {\n    return owidth(s, f())\n}')
+        b.line('var s = oname(1)')
+        b.line('var t = oname(2)')
+        target = 't' if near else 's'
+        b.line(f'val total = o_use(s, func() -> Int {{\n    {target} = oname(7)\n    return 1\n}})')
+        b.line('println("{total} {t.len()}")')
+    g.safe = near
+    g.must = not near
+    return b
+
+
+def operand_values(g, b):
+    """The shapes found by the second probe of the rule (#1522): the function
+    called is a value (a named function held by a `val`, a closure lent the
+    local it captures), a place given to a function value whose parameter is
+    `var`, a fixed array read whole and one of its elements replaced, a
+    `drop` block reached through an interface value, a lambda the callee
+    runs from a list. Near misses: the function value, the later operand or
+    the lambda changes another place."""
+    g.tag('values')
+    kind = g.pick('value_called', 'closure_called', 'var_given', 'fixed', 'drop_iface', 'lambda_list',
+                  'call_result', 'list_free', 'clear_drop')
+    near = g.chance(0.4)
+    g.tag(kind)
+    if near:
+        g.tag('near_other')
+    odecl(g, 'owidth')
+    if kind == 'value_called':
+        odecl(g, 'oxs', 'oys')
+        top(g, 'func o_wipe_read(s: String) -> Int {\n    oxs = [oname(7)]\n    return owidth(s, 1)\n}')
+        b.line('val u = o_wipe_read')
+        if near:
+            # a local that no closure shares: an unknown function cannot reach it
+            b.line('var ls = [oname(1), oname(2)]')
+            b.line('println("{u(ls[0])}")')
+        else:
+            b.line('println("{u(oxs[0])}")')
+    elif kind == 'closure_called':
+        b.line('var s = oname(1)')
+        b.line('var t = oname(2)')
+        target = 't' if near else 's'
+        b.line(f'val u = func(k: String) -> Int {{\n    {target} = oname(7)\n    return owidth(k, 1)\n}}')
+        b.line('println("{u(s)} {t.len()}")')
+    elif kind == 'var_given':
+        b.line('var xs = [oname(1), oname(2)]')
+        b.line('var ys = [oname(3), oname(4)]')
+        if near:
+            # by value: a function value with a `var` parameter given `ys`
+            # frees it under the caller, with or without an earlier operand
+            top(g, 'func o_count(k: [String]) -> Int {\n    return k.len()\n}')
+            b.line('val f = o_count')
+            b.line('println("{owidth(xs[0], f(ys))}")')
+        else:
+            odecl(g, 'o_assign')
+            b.line('val f = o_assign')
+            b.line('println("{owidth(xs[0], f(xs))}")')
+    elif kind == 'fixed':
+        top(g, 'func o_first(a: [String; 2], n: Int) -> Int {\n    return owidth(a[0], n)\n}')
+        top(g, 'func o_set0(var a: [String; 2]) -> Int {\n    a[0] = oname(9)\n    return 1\n}')
+        b.line('var arr: [String; 2] = [oname(1), oname(2)]')
+        b.line('var brr: [String; 2] = [oname(3), oname(4)]')
+        b.line(f'println("{{o_first(arr, o_set0({"brr" if near else "arr"}))}}")')
+    elif kind == 'drop_iface':
+        odecl(g, 'oxs', 'oys')
+        target = 'oys' if near else 'oxs'
+        top(g, 'object ODropI {\n    var n: Int\n    init(n: Int) {\n        self.n = n\n    }\n'
+               f'    drop {{\n        {target} = [oname(7)]\n    }}\n}}')
+        top(g, 'interface OThing {\n    func id() -> Int\n}')
+        top(g, 'patch object ODropI impl OThing {\n    func id() -> Int {\n        return self.n\n    }\n}')
+        top(g, 'var othing: OThing? = ODropI(1)')
+        top(g, 'func o_unthing() -> Int {\n    othing = null\n    return 1\n}')
+        b.line('println("{owidth(oxs[0], o_unthing())}")')
+    elif kind == 'call_result':
+        # the later operand changes the object through a handle that is the
+        # result of a call; the near miss only reads through it
+        top(g, 'object OHold2 {\n    var items: [String]\n    init() {\n        self.items = [oname(1), oname(2)]\n    }\n'
+               '    func reset() -> Int {\n        self.items = [oname(7)]\n        return 1\n    }\n'
+               '    readonly func count() -> Int {\n        return self.items.len()\n    }\n}')
+        top(g, 'func o_same(h: shared OHold2) -> shared OHold2 {\n    return h\n}')
+        b.line('val h = shared OHold2()')
+        b.line(f'println("{{owidth(h.items[0], o_same(h).{"count" if near else "reset"}())}}")')
+    elif kind == 'list_free':
+        odecl(g, 'oxs', 'oys')
+        target = 'oys' if near else 'oxs'
+        top(g, f'func o_free() -> Int {{\n    {target}.free()\n    return 1\n}}')
+        b.line('println("{owidth(oxs[0], o_free())}")')
+    elif kind == 'clear_drop':
+        # `clear()` runs the drop block of each element while it works on
+        # the list; the block replaces that list, or another one
+        top(g, 'var o_armed = 1')
+        target = 'o_others' if near else 'o_drops'
+        top(g, 'object ODropE {\n    var n: Int\n    var nm: String\n    init(n: Int) {\n        self.n = n\n'
+               '        self.nm = oname(n)\n    }\n'
+               f'    drop {{\n        if self.n == 5 and o_armed == 1 {{\n            o_armed = 0\n'
+               f'            {target} = [ODropE(1), ODropE(2), ODropE(3), ODropE(4)]\n        }}\n    }}\n}}')
+        top(g, 'var o_drops = [ODropE(5), ODropE(6), ODropE(7)]')
+        top(g, 'var o_others = [ODropE(8)]')
+        b.line('o_drops.clear()')
+        b.line('println("{o_drops.len()} {o_others.len()}")')
+    else:
+        odecl(g, 'OP')
+        top(g, 'func o_via_list(s: String, f: func() -> Int) -> Int {\n    val fs = [f]\n'
+               '    val n = fs[0]()\n    return owidth(s, n)\n}')
+        b.line('val h = shared OP(oname(1))')
+        b.line('var t = oname(2)')
+        # another handle of the same type may name the same object: the near
+        # miss changes a local string instead
+        target = 't' if near else 'h.nm'
+        b.line(f'val total = o_via_list(h.nm, func() -> Int {{\n    {target} = oname(7)\n    return 1\n}})')
+        b.line('println("{total} {t.len()}")')
+    g.safe = near
+    g.must = not near
+    return b
+
+
+def area_operand(g):
+    """An operand that names a place (a list element, a whole list, a field,
+    an object) is read where it is, and a later operand of the same call,
+    construction, operator or interpolation replaces or empties the place
+    (`g.must`). Near misses (`g.safe`): the later operand changes something
+    else, is written first, is evaluated into a binding before, the earlier
+    operand is a copy, the operation keeps its own copy of what it reads,
+    or one element is replaced under a list read whole."""
+    g.family = 'operand'
+    odecl(g, 'oname')
+    b = Body()
+    r = g.rng.random()
+    if r < 0.2:
+        return operand_callee(g, b)
+    if r < 0.4:
+        return operand_parts(g, b)
+    if r < 0.55:
+        return operand_values(g, b)
+    what = g.pick('elem', 'elem', 'elem', 'list', 'field', 'object')
+    g.tag(what)
+    near = g.pick(None, None, None, 'other', 'first', 'bound', 'copy', 'stored', 'inplace') \
+        if g.chance(0.45) else None
+    # the place and the changes that free what a read of it refers to
+    if what in ('elem', 'list'):
+        glob = g.chance(0.3)
+        if near == 'inplace':
+            what = 'list'
+            g.tags[-1] = 'list'
+        if glob:
+            odecl(g, 'oxs', 'oys')
+            xs, other = 'oxs', 'oys'
+        else:
+            b.line('var xs = [oname(1), oname(2)]')
+            b.line('var ys = [oname(3), oname(4)]')
+            xs, other = 'xs', 'ys'
+        g.tag('global' if glob else 'local')
+        target = other if near == 'other' else xs
+        kinds = ['assign', 'clear', 'chain', 'under', 'nested']
+        if what == 'elem':
+            kinds.append('elem')
+        if glob:
+            kinds.append('named')
+        if what == 'list' and near in ('copy', 'stored'):
+            near = 'first'
+        if near in ('bound', 'first'):
+            # the place is read after the change: an emptied list has no
+            # first element to read
+            kinds = [k for k in kinds if k != 'clear']
+        ch = 'elem' if near == 'inplace' else g.pick(*kinds)
+        g.tag('ch_' + ch)
+        if ch == 'named':
+            fn = 'o_gother' if near == 'other' else 'o_gassign'
+            odecl(g, fn)
+            later = f'{fn}()'
+        elif ch == 'under':
+            odecl(g, 'o_under')
+            # cond() holds for these: the checker cannot see that it does
+            later = f'o_under({target}, {g.pick(1, 4)})'
+        elif ch == 'nested':
+            odecl(g, 'o_assign', 'oid')
+            later = f'oid(oid(o_assign({target})) + 1)'
+        else:
+            odecl(g, 'o_' + ch)
+            later = f'o_{ch}({target})'
+        place = f'{xs}[0]' if what == 'elem' else xs
+    else:
+        odecl(g, 'OP')
+        b.line('var p = OP(oname(1))')
+        b.line('var q = OP(oname(2))')
+        target = 'q' if near == 'other' else 'p'
+        if near == 'inplace':
+            near = 'other'
+            target = 'q'
+        ch = g.pick('renew', 'rename', 'reset', 'lambda')
+        g.tag('ch_' + ch)
+        if ch == 'reset':
+            later = f'{target}.reset()'
+        elif ch == 'lambda':
+            # a closure kept in a binding: its body is what the call does
+            b.line(f'val of = func() -> Int {{\n    {target}.nm = oname(9)\n    return 1\n}}')
+            later = 'of()'
+        else:
+            odecl(g, 'o_' + ch)
+            later = f'o_{ch}({target})'
+        place = 'p.nm' if what == 'field' else 'p'
+    if near:
+        g.tag('near_' + near)
+    if near == 'bound':
+        b.line(f'val on = {later}')
+        later = 'on'
+    # the operation
+    if what in ('elem', 'field'):
+        earlier = place + '.upper()' if near == 'copy' else place
+        if near == 'stored':
+            form = g.pick('positional', 'literal', 'push', 'put')
+        elif near == 'first':
+            form = 'call'
+        else:
+            form = g.pick('call', 'call', 'init', 'concat', 'compare', 'interp', 'method', 'get_or')
+            if what == 'elem' and form == 'call' and near is None and g.chance(0.25):
+                form = 'getter'
+        g.tag(form)
+        if near == 'first':
+            odecl(g, 'owidth2')
+            b.line(f'println("{{owidth2({later}, {earlier})}}")')
+        elif form == 'call':
+            odecl(g, 'owidth')
+            b.line(f'println("{{owidth({earlier}, {later})}}")')
+        elif form == 'getter':
+            odecl(g, 'owidth')
+            b.line(f'println("{{owidth({xs}.get(0), {later})}}")')
+        elif form == 'init':
+            odecl(g, 'OQ')
+            b.line(f'val oq = OQ({earlier}, {later})')
+            b.line('println("{oq.a} {oq.n}")')
+        elif form == 'concat':
+            b.line(f'println({earlier} + oname({later}))')
+        elif form == 'compare':
+            b.line(f'println("{{{earlier} == oname({later})}}")')
+        elif form == 'interp':
+            b.line(f'println("{{{earlier}}} {{{later}}}")')
+        elif form == 'method':
+            b.line(f'println("{{{earlier}.contains(oname({later}))}}")')
+        elif form == 'get_or':
+            b.line('var om: Map[String, Int] = Map()')
+            b.line('om.put(oname(1), 3)')
+            b.line(f'println("{{om.get_or({earlier}, {later})}}")')
+        elif form == 'positional':
+            odecl(g, 'OPair')
+            b.line(f'val pr = OPair({earlier}, {later})')
+            b.line('println("{pr.a.upper()} {pr.n}")')
+        elif form == 'literal':
+            b.line(f'val kept = [{earlier}, oname({later})]')
+            b.line('println("{kept[0].upper()} {kept.len()}")')
+        elif form == 'push':
+            b.line('var zs: [String] = []')
+            b.line(f'zs.push({earlier})')
+            b.line(f'println("{{zs[0].upper()}} {{{later}}}")')
+        else:
+            b.line('var om: Map[String, Int] = Map()')
+            b.line(f'om.put({earlier}, {later})')
+            b.line('println("{om.len()}")')
+    elif what == 'list':
+        if near == 'first':
+            odecl(g, 'ototal2')
+            b.line(f'println("{{ototal2({later}, {place})}}")')
+        else:
+            odecl(g, 'ototal')
+            b.line(f'println("{{ototal({place}, {later})}}")')
+    else:
+        if near in ('copy', 'stored'):
+            near = 'bound'
+            g.tags[-1] = 'near_bound'
+            b.line(f'val on = {later}')
+            later = 'on'
+        form = 'call' if near == 'first' else g.pick('call', 'receiver')
+        g.tag(form)
+        if near == 'first':
+            top(g, 'func opw2(n: Int, p: OP) -> Int {\n    return p.nm.upper().len() + n\n}')
+            b.line(f'println("{{opw2({later}, p)}}")')
+        elif form == 'call':
+            odecl(g, 'opw')
+            b.line(f'println("{{opw(p, {later})}}")')
+        else:
+            b.line(f'println("{{p.w({later})}}")')
+    g.safe = near is not None
+    g.must = near is None
+    if what == 'list' and ch == 'clear' and near is None:
+        # clear() empties the slots and keeps the buffer: the list read
+        # before it still has its old length and reads empty elements, not
+        # freed memory. Rejected all the same (the list was restructured
+        # under a read of it), and counted apart.
+        g.must = False
+        g.tag('stale_length')
+    return b
+
+
 # ------------------------------------------------------------------ the oracle's additions
 
 # A known gap that rejects a correct program: a `false_reject` of a program
@@ -1548,6 +2025,9 @@ AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': are
 # pinned 1)
 WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime': 2, 'stdlib': 2}
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
+# Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
+# the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
+OWN = {'operand': area_operand}
 
 
 def choose(g):
@@ -1555,6 +2035,9 @@ def choose(g):
     pf_borrow's own families. PF_BORROW_AREAS=a,b restricts the choice."""
     import os
     only = [a for a in os.environ.get('PF_BORROW_AREAS', '').split(',') if a]
+    own = [a for a in only if a in OWN]
+    if own:
+        return OWN[g.rng.choice(own)]
     names = [a for a in list(OLD) + list(AREAS) if not only or a in only]
     w = [OLD.get(a) or WEIGHTS[a] for a in names]
     a = g.rng.choices(names, w)[0]
@@ -1584,6 +2067,13 @@ def settle(g, res):
     """The outcome after the generator's own knowledge: a definite violation
     no run-time check sees, and the listed gaps that reject correct code."""
     st = res['status']
+    if g.family == 'operand':
+        # nothing at run time sees a read of freed memory, and the near
+        # misses are exact: an accepted break and a rejected near miss fail
+        if getattr(g, 'must', False) and res.get('all_verified'):
+            st = res['status'] = 'clean'
+        elif g.safe and st == 'false_reject':
+            res['status'] = 'over_reject'
     if st == 'clean' and getattr(g, 'must', False):
         res['status'] = 'missed'
         res['detail'] = 'every function is verified and the program breaks a rule ' \

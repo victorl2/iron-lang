@@ -39,7 +39,7 @@ func counted(jobs: [Task[Int]], index: Int) -> Task[Int] {
 }
 var pending: [Task[Int]] = []
 // Takes from the list it is given, and fills the global by its name.
-func take_and_fill(jobs: [Task[Int]]) -> Task[Int] {
+func take_and_fill(var jobs: [Task[Int]]) -> Task[Int] {
     val t = jobs[0].take()
     pending[0] = start(8)
     return t.take()

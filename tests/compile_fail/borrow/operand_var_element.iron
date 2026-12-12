@@ -1,0 +1,18 @@
+-- B3 (#1522): an element given to a `var` parameter is passed by address;
+-- a later argument may not replace the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func app(var s: String, n: Int) -> Int {
+    s = s + "x"
+    return s.len() + n
+}
+
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    println("{app(xs[1], drain(xs))}")
+}

@@ -1,0 +1,12 @@
+-- B3 (#1522): the same with a string element lent by value.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func w2(k: String, f: func() -> Void) -> Int {
+    f()
+    return k.upper().len()
+}
+
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    println("{w2(xs[0], func() { xs.clear() })}")
+}
