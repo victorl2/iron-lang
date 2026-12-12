@@ -323,7 +323,8 @@ def main():
 
             # Range coordinates are relative to the document, in UTF-16.
             rel = "tokens.iron"
-            initial = 'func main() {\n    val reading = "x"\n    println("😀" + reading)\n}\n'
+            initial = ('func main() {\n    val reading = "x"\n    println("😀" + reading)\n'
+                       '    val pair = reading + reading\n}\n')
             (Path(root) / rel).write_text(initial)
             c.open(rel)
             td = {"textDocument": {"uri": c.uri(rel)}}
@@ -344,6 +345,15 @@ def main():
                 if token_line == 2 and column == start:
                     expected = [2, start + 1, 4, kind, mods]
             check(clipped["data"] == expected, "range agrees with full token type and modifiers")
+            pair_line = initial.splitlines()[3]
+            left = pair_line.index("reading") + 2
+            right = pair_line.rindex("reading")
+            pair_range = {"start": {"line": 3, "character": left},
+                          "end": {"line": 3, "character": right + 3}}
+            pair = c.request(method + "range", dict(td, range=pair_range))["data"]
+            check(len(pair) == 10 and pair[:3] == [3, left, 5] and
+                  pair[5:8] == [0, right - left, 3],
+                  "a clipped first token moves the next token's relative column")
             c.notify("textDocument/didChange", {
                 "textDocument": dict(td["textDocument"], version=2),
                 "contentChanges": [{"text": initial.replace("reading", "n")}]})

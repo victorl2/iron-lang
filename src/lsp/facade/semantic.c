@@ -691,33 +691,51 @@ static yyjson_mut_val *token_array(yyjson_mut_doc *reply, const uint32_t *data, 
 }
 
 static yyjson_mut_val *token_range(yyjson_mut_doc *reply, const uint32_t *data, size_t n,
-                                   yyjson_val *range) {
-    yyjson_mut_val *out = yyjson_mut_arr(reply);
+                                   yyjson_val *range, Iron_Arena *arena) {
     yyjson_val *start = yyjson_obj_get(range, "start");
     yyjson_val *end = yyjson_obj_get(range, "end");
     uint32_t first = yyjson_get_uint(yyjson_obj_get(start, "line"));
     uint32_t last = yyjson_get_uint(yyjson_obj_get(end, "line"));
     uint32_t left = yyjson_get_uint(yyjson_obj_get(start, "character"));
     uint32_t right = yyjson_get_uint(yyjson_obj_get(end, "character"));
-    uint32_t line = 0, column = 0, prev_line = 0, prev_column = 0;
+    size_t from = n, end_index = 0;
+    uint32_t line = 0, column = 0, start_line = 0, start_column = 0;
+    uint32_t trim_left = 0, trim_right = 0;
     for (size_t i = 0; i + 4 < n; i += 5) {
         line += data[i];
         column = (data[i] ? 0 : column) + data[i + 1];
         if (line < first) continue;
-        if (line > last) break;
+        if (line > last || (line == last && column >= right)) break;
         uint32_t begin = line == first && column < left ? left : column;
         uint32_t stop = column + data[i + 2];
         if (line == last && stop > right) stop = right;
         if (stop <= begin) continue;
-        yyjson_mut_arr_add_uint(reply, out, line - prev_line);
-        yyjson_mut_arr_add_uint(reply, out, line == prev_line ? begin - prev_column : begin);
-        yyjson_mut_arr_add_uint(reply, out, stop - begin);
-        yyjson_mut_arr_add_uint(reply, out, data[i + 3]);
-        yyjson_mut_arr_add_uint(reply, out, data[i + 4]);
-        prev_line = line;
-        prev_column = begin;
+        if (from == n) {
+            from = i;
+            start_line = line;
+            start_column = begin;
+            trim_left = begin - column;
+        }
+        trim_right = column + data[i + 2] - stop;
+        end_index = i + 5;
     }
-    return out;
+    if (from == n) return yyjson_mut_arr(reply);
+    /* Sorted, nonoverlapping tokens make the result a contiguous slice.
+     * Interior deltas already match the wire format. Only the clipped ends
+     * and the token following a clipped start on the same line need edits. */
+    size_t count = end_index - from;
+    const uint32_t *slice = data + from;
+    if (slice[0] == start_line && slice[1] == start_column && !trim_left && !trim_right)
+        return token_array(reply, slice, count);
+    uint32_t *clipped = iron_arena_alloc(arena, count * sizeof(*clipped), _Alignof(uint32_t));
+    if (!clipped) return NULL;
+    memcpy(clipped, slice, count * sizeof(*clipped));
+    clipped[0] = start_line;
+    clipped[1] = start_column;
+    clipped[2] -= trim_left;
+    if (count > 5 && clipped[5] == 0) clipped[6] -= trim_left;
+    clipped[count - 3] -= trim_right;
+    return token_array(reply, clipped, count);
 }
 
 static yyjson_mut_val *token_edits(yyjson_mut_doc *reply, const IronLsp_Document *doc,
@@ -765,7 +783,7 @@ void ilsp_handle_text_document_semantic_tokens_full(IronLsp_Server *s, yyjson_do
     if (!reply) return;
     yyjson_mut_val *result = yyjson_mut_obj(reply);
     if (range) {
-        yyjson_mut_obj_add_val(reply, result, "data", token_range(reply, data, n, bounds));
+        yyjson_mut_obj_add_val(reply, result, "data", token_range(reply, data, n, bounds, arena));
     } else {
         const char *previous = yyjson_get_str(yyjson_obj_get(params, "previousResultId"));
         char key[32];
