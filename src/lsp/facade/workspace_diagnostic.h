@@ -4,21 +4,15 @@
 /* Phase 3 Plan 06 Task 01 (NAV-12, D-12) -- workspace/diagnostic facade.
  *
  * Walks every IronLsp_WorkspaceIndex entry; for each file:
- *   - if (canonical_path, content_hash) is already in this cache, return
- *     kind="unchanged" with the cached resultId,
- *   - else run facade analyze via ilsp_facade_compile_for_nav (single
- *     iron_analyze_buffer call site preserved, CORE-22), cache the
- *     Iron_DiagList, build a DocumentDiagnosticReport-shaped JSON items[],
- *     and return kind="full".
- *
- * Budget: 2000 ms wall-clock. Files not yet analyzed at the deadline get
- * kind="unchanged" with previousResultId so the client re-pulls.
+ *   - Reuse cached diagnostics for the same content and workspace version.
+ *     Return unchanged only for a matching client result ID.
+ *   - Analyze cache misses until the deadline, omitting unexamined files.
  *
  * Cancel: D-16 iteration-boundary polling. The cancel flag is checked
  * at every per-file loop entry; cancelled walks return the accumulated
  * reports up to that point.
  *
- * Cache: LRU = 200 entries; keyed on (canonical_path, content_hash).
+ * Cache: LRU = 200 entries; keyed on canonical path, content hash and workspace version.
  * resultId = "w<workspace_version>-<hash_prefix_8hex>". workspace_version
  * is a monotonic counter maintained alongside the cache (one cache per
  * server). */

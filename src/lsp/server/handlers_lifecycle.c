@@ -27,6 +27,8 @@
 #include "lsp/server/capabilities.h"
 #include "lsp/server/cancel.h"
 #include "lsp/server/dyn_register.h"
+#include "lsp/facade/compile.h"
+#include "lsp/facade/workspace_diagnostic.h"
 #include "lsp/facade/semantic.h"         /* #311: inlay hint settings */
 #include "lsp/store/workspace.h"          /* Phase 5 Plan 05-02 (D-13): URI->path */
 #include "lsp/store/workspace_index.h"   /* Phase 5 Plan 05-02 (D-13): fmt_opts load */
@@ -113,6 +115,13 @@ void ilsp_handle_workspace_folders(IronLsp_Server *s, yyjson_doc *request, Iron_
     yyjson_val *added = yyjson_obj_get(event, "added");
     yyjson_arr_foreach(added, i, n, folder)
         add_folder(s, yyjson_get_str(yyjson_obj_get(folder, "uri")), true);
+    /* A folder's saved sources may have changed while unwatched. */
+    ilsp_facade_invalidate_checked(s);
+    ilsp_ws_diag_cache_bump_version(s->ws_diag_cache);
+    for (ptrdiff_t j = 0; j < shlen(s->documents); j++) {
+        IronLsp_Document *document = s->documents[j].value;
+        if (document) document->tokens_current = false;
+    }
     ilsp_send_workspace_diagnostic_refresh(s);
     (void)arena;
 }

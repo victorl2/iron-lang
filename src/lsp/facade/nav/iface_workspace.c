@@ -263,7 +263,7 @@ void ilsp_iface_ws_populate_for_entry(IronLsp_IfaceWorkspace *iws,
     bool has_implementor = false;
     for (int i = 0; i < p->decl_count; i++) {
         Iron_Node *decl = p->decls[i];
-        if (decl->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)decl)->implements_count) {
+        if (decl && decl->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)decl)->implements_count) {
             has_implementor = true;
             break;
         }

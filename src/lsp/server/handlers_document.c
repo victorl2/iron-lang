@@ -358,6 +358,7 @@ void ilsp_handle_didClose(IronLsp_Server *s, struct yyjson_doc *doc,
  * ask a client that pulls diagnostics to pull again. */
 static bool reanalyze_open_documents(IronLsp_Server *s, const char *changed_uri) {
     ilsp_facade_invalidate_checked(s);
+    ilsp_ws_diag_cache_bump_version(s->ws_diag_cache);
     if (!s->documents) return false;
     bool any = false;
     for (ptrdiff_t i = 0; i < shlen(s->documents); i++) {
@@ -452,7 +453,6 @@ void ilsp_handle_didChangeWatchedFiles(IronLsp_Server *s,
                         ilsp_workspace_index_invalidate_path(s->workspace_index, path);
                     else
                         ilsp_workspace_index_refresh_path(s->workspace_index, path);
-                    ilsp_ws_diag_cache_evict_path(s->ws_diag_cache, path);
                 }
                 free(path);
                 bool refresh = reanalyze_open_documents(s, uri);

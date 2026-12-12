@@ -84,10 +84,13 @@ static IronLsp_TypeHierarchyItem item_from_object(
         ? ilsp_workspace_index_lookup(wi, cp) : NULL;
     if (entry) {
         it.range           = ilsp_nav_entry_span_to_range(entry, od->span, enc);
-        it.selection_range = ilsp_nav_entry_span_to_range(entry, od->span, enc);
+        it.selection_range = ilsp_nav_entry_span_to_range(entry,
+            ilsp_nav_entry_decl_name_span(entry, (const Iron_Node *)od), enc);
     } else if (origin_doc) {
         it.range           = ilsp_span_to_lsp_range(od->span, origin_doc, enc);
-        it.selection_range = ilsp_span_to_lsp_range(od->span, origin_doc, enc);
+        it.selection_range = ilsp_span_to_lsp_range(
+            ilsp_nav_decl_name_span((const Iron_Node *)od, origin_doc->text, origin_doc->text_len),
+            origin_doc, enc);
     }
     return it;
 }
@@ -113,10 +116,13 @@ static IronLsp_TypeHierarchyItem item_from_interface(
         ? ilsp_workspace_index_lookup(wi, cp) : NULL;
     if (entry) {
         it.range           = ilsp_nav_entry_span_to_range(entry, ifc->span, enc);
-        it.selection_range = ilsp_nav_entry_span_to_range(entry, ifc->span, enc);
+        it.selection_range = ilsp_nav_entry_span_to_range(entry,
+            ilsp_nav_entry_decl_name_span(entry, (const Iron_Node *)ifc), enc);
     } else if (origin_doc) {
         it.range           = ilsp_span_to_lsp_range(ifc->span, origin_doc, enc);
-        it.selection_range = ilsp_span_to_lsp_range(ifc->span, origin_doc, enc);
+        it.selection_range = ilsp_span_to_lsp_range(
+            ilsp_nav_decl_name_span((const Iron_Node *)ifc, origin_doc->text, origin_doc->text_len),
+            origin_doc, enc);
     }
     return it;
 }
@@ -200,7 +206,13 @@ void ilsp_facade_nav_prepare_type_hierarchy(
     }
     if (!node) goto done;
 
-    const char *doc_key = ilsp_nav_uri_to_path(doc->uri ? doc->uri : "", arena);
+    if (node->kind == IRON_NODE_IDENT) {
+        Iron_Ident *id = (Iron_Ident *)node;
+        node = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+    }
+    if (!node) goto done;
+    const char *doc_key = ilsp_nav_same_file(node->span.filename, doc->uri, arena)
+        ? ilsp_nav_uri_to_path(doc->uri, arena) : node->span.filename;
 
     IronLsp_TypeHierarchyItem *arr =
         (IronLsp_TypeHierarchyItem *)iron_arena_alloc(
@@ -219,25 +231,6 @@ void ilsp_facade_nav_prepare_type_hierarchy(
                                        enc, arena);
         *out = arr;
         *out_n = 1;
-    } else if (node->kind == IRON_NODE_IDENT) {
-        /* Ident resolving to object or interface type. */
-        Iron_Ident *id = (Iron_Ident *)node;
-        if (id->resolved_sym && id->resolved_sym->decl_node) {
-            Iron_Node *d = id->resolved_sym->decl_node;
-            if (d->kind == IRON_NODE_OBJECT_DECL) {
-                arr[0] = item_from_object((const Iron_ObjectDecl *)d,
-                                            doc_key, doc, server->workspace_index,
-                                            enc, arena);
-                *out = arr;
-                *out_n = 1;
-            } else if (d->kind == IRON_NODE_INTERFACE_DECL) {
-                arr[0] = item_from_interface((const Iron_InterfaceDecl *)d,
-                                               doc_key, doc, server->workspace_index,
-                                               enc, arena);
-                *out = arr;
-                *out_n = 1;
-            }
-        }
     }
 
 done:

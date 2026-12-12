@@ -265,6 +265,9 @@ def main():
             check([(k["name"], k["uri"]) for k in children] == [("Reading", c.uri("src/reading.iron"))],
                   "subtypes reach the declaration in an unopened sibling")
             if children:
+                check(children[0]["selectionRange"] == {"start": {"line": 0, "character": 11},
+                                                        "end": {"line": 0, "character": 18}},
+                      "select only the implementing type name")
                 parents = c.request("typeHierarchy/supertypes", {"item": children[0]})
                 check([(k["name"], k["uri"]) for k in parents] == [("Meter", c.uri("src/meter.iron"))],
                       "round trip from an implementor to the interface's owning file")
@@ -272,6 +275,13 @@ def main():
             c.open("src/reading.iron")
             prepared = c.request("textDocument/prepareTypeHierarchy", c.at("src/reading.iron", "Reading"))
             check(bool(prepared) and prepared[0]["name"] == "Reading", "prepare on the name of an empty object")
+
+            c.open("src/catalog_users.iron")
+            use = c.request("textDocument/prepareTypeHierarchy",
+                            c.at("src/catalog_users.iron", "return Catalog.label()", 9))
+            check(bool(use) and use[0]["uri"] == c.uri("src/catalog.iron"),
+                  "prepare on a sibling type use returns the declaration URI")
+            c.notify("textDocument/didClose", {"textDocument": {"uri": c.uri("src/catalog_users.iron")}})
 
             # A file outside src/ is not part of the package.
             c.open("tests/tool.iron")

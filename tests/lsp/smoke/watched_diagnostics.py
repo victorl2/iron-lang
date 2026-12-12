@@ -56,6 +56,25 @@ def main(binary):
             client.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
             change(3)
             assert pull()["items"] == [] and "disk" not in symbols()
+            # A saved sibling can change diagnostics without changing the
+            # text of the file the client is pulling.
+            (root / "iron.toml").write_text('[package]\nname = "shop"\nversion = "0.1.0"\n')
+            (root / "src").mkdir()
+            consumer = root / "src/main.iron"
+            provider = root / "src/helper.iron"
+            consumer.write_text("func main() { helper() }\n")
+            client.notify("workspace/didChangeWatchedFiles",
+                          {"changes": [{"uri": consumer.as_uri(), "type": 1}]})
+            uri = consumer.as_uri()
+            previous.clear()
+            assert pull()["items"]
+            provider.write_text("pub func helper() {}\n")
+            client.notify("workspace/didChangeWatchedFiles",
+                          {"changes": [{"uri": provider.as_uri(), "type": 1}]})
+            reports = client.request("workspace/diagnostic", {"previousResultIds": previous})
+            fixed, = [r for r in reports["items"] if r["uri"] == uri]
+            assert fixed["kind"] == "full" and fixed["items"] == [], fixed
+            assert fixed["resultId"] != previous[0]["value"]
             client.request("shutdown", None)
             client.notify("exit", None)
         finally:
