@@ -604,9 +604,19 @@ as upstream. The module keeps them as buffers, so `to` moves them with it.
   positives, set it to negatives / positives.
 
 ```iron
-val pos_weight = must(Ml.from_floats([9.0], [1], MlDevice.cpu()))
-val loss = MlBCEWithLogitsLoss.new_with(
-    MlBCEWithLogitsLossOptions(MlReduction.Mean, null, pos_weight))
+import ml
+
+// One label with nine negatives for each positive: pos_weight is [9.0].
+func imbalanced_loss() -> MlResult[MlBCEWithLogitsLoss] {
+    match Ml.from_floats([9.0], [1], MlDevice.cpu()) {
+        MlResult.Ok(pos_weight) -> return MlBCEWithLogitsLoss.new_with(
+            MlBCEWithLogitsLossOptions(MlReduction.Mean, null, pos_weight))
+        MlResult.Err(e) -> {
+            val err: MlResult[MlBCEWithLogitsLoss] = MlResult.Err(e)
+            return err
+        }
+    }
+}
 ```
 
 Three other upstream losses take a weight, and none of them has a module here:
@@ -777,9 +787,13 @@ Rows tagged `repro` are what a program needs for training and inference it can r
 Call this first in `main`, before any tensor work:
 
 ```iron
-val e = Ml.enable_full_determinism(1449)
-if e != null {
-    println(e.to_string())
+import ml
+
+func main() {
+    val e = Ml.enable_full_determinism(1449)
+    if e != null {
+        println(e.to_string())
+    }
 }
 ```
 
@@ -832,6 +846,10 @@ The consequences:
 - Performance: convolutions and RNNs run slower than with cuDNN.
 
 `gpu/determinism.iron` calls every entry point that picks cuDNN by its own switch, on `cuda:0`.
+
+#### AddressSanitizer
+
+A program that uses CUDA and is built with AddressSanitizer must run with `ASAN_OPTIONS=protect_shadow_gap=0`. Without it, the CUDA driver fails to start: `cudaGetDeviceCount` reports an out-of-memory error, because AddressSanitizer has reserved the address range the driver maps. `run_parity.sh --asan` sets it.
 
 #### What is repeatable
 
