@@ -1,1 +1,1 @@
-add `init(value: Int, children: [Node], tags: Map[String, Int], label: String?)` whose body assigns each field (`self.value = value`, `self.children = children.copy()`, `self.tags = tags.copy()`, `self.label = label`)
+add `init(value: Int, children: [Node], tags: Map[String, Int], label: String?, item: Show)` whose body assigns each field (`self.value = value`, `self.children = children.copy()`, `self.tags = tags.copy()`, `self.label = label`, `self.item = item.copy()`)

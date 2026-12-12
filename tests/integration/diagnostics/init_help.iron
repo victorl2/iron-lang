@@ -5,7 +5,10 @@ object Node {
     var children: [Node]
     var tags: Map[String, Int]
     val label: String?
+    var item: Show
 }
+
+interface Show { readonly func show() -> Int }
 
 func main() {
 }

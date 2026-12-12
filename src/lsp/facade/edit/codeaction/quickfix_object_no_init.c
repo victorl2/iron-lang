@@ -1,26 +1,11 @@
-/* Phase 12 Plan 12-02 (QF-02) — quickfix for IRON_ERR_V3_NO_INIT (264).
- *
- * Recipe (D-22, D-23, D-25):
- *   title         = "Synthesize default init(...)"
- *   kind          = "quickfix"
- *   is_preferred  = true (mechanical fix; user clearly intended an init)
- *   edit          = zero-width insertion at line after the object's `{`
- *   newText       = "<indent>init(<f>: <T>, ...) {\n
- *                    <body_indent>self.<f> = <f>\n...\n<indent>}\n"
- *
- * Walks Iron_ObjectDecl.fields[] (Iron_Node** of IRON_NODE_FIELD); filters
- * `is_var == true` to mirror the parser's E0264 emit guard at parser.c:3993
- * (var_field_count > 0). Renders type via a small Iron_TypeAnnotation
- * walker mirroring src/parser/printer.c:185-200 (RESEARCH Open Item #3:
- * type_ann is a node, not a resolved Iron_Type — co-located walker
- * deferred to avoid lifting a single consumer).
- */
+/* E0264: generate the field assignments suggested by the type checker. */
 
 #include "lsp/facade/edit/codeaction/registry.h"
 #include "lsp/facade/edit/codeaction/codeaction_indent.h"
 #include "lsp/facade/compile.h"
 #include "lsp/store/document.h"
-#include "parser/ast.h"
+#include "parser/printer.h"
+#include "analyzer/list_ownership.h"
 #include "util/arena.h"
 
 #include <stdbool.h>
@@ -28,51 +13,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-
-/* type_ann_to_string — small Iron_TypeAnnotation walker; arena-allocates
- * result. Mirrors src/parser/printer.c:185-200; co-located here as the
- * sole Phase 12 consumer (lifting to a shared helper deferred). Returns
- * NULL on OOM, malformed input, or buffer overflow. T-12-02-04
- * mitigation: bounded buf[256] + size checks prevent runaway recursion. */
-static const char *type_ann_to_string(const Iron_Node *type_ann,
-                                         Iron_Arena      *a) {
-    if (!type_ann || type_ann->kind != IRON_NODE_TYPE_ANNOTATION) return NULL;
-    const Iron_TypeAnnotation *t = (const Iron_TypeAnnotation *)type_ann;
-    if (!t->name) return NULL;
-    char buf[256];
-    size_t n = 0;
-    if (t->is_array) {
-        if (n + 2 >= sizeof(buf)) return NULL;
-        buf[n++] = '['; buf[n++] = ']';
-    }
-    size_t nl = strlen(t->name);
-    if (n + nl >= sizeof(buf)) return NULL;
-    memcpy(buf + n, t->name, nl);
-    n += nl;
-    if (t->generic_arg_count > 0) {
-        if (n + 1 >= sizeof(buf)) return NULL;
-        buf[n++] = '<';
-        for (int i = 0; i < t->generic_arg_count; i++) {
-            if (i > 0) {
-                if (n + 2 >= sizeof(buf)) return NULL;
-                buf[n++] = ','; buf[n++] = ' ';
-            }
-            const char *child = type_ann_to_string(t->generic_args[i], a);
-            if (!child) return NULL;
-            size_t cl = strlen(child);
-            if (n + cl >= sizeof(buf)) return NULL;
-            memcpy(buf + n, child, cl);
-            n += cl;
-        }
-        if (n + 1 >= sizeof(buf)) return NULL;
-        buf[n++] = '>';
-    }
-    if (t->is_nullable) {
-        if (n + 1 >= sizeof(buf)) return NULL;
-        buf[n++] = '?';
-    }
-    return iron_arena_strdup(a, buf, n);
-}
 
 /* Find the Iron_ObjectDecl whose 1-indexed span line range covers
  * `diag->span.line`. The diagnostic emit at parser.c:4011 fires on the
@@ -160,14 +100,14 @@ void ilsp_quickfix_object_no_init(const Iron_Diagnostic           *diag,
         const Iron_Node *fnode = od->fields[j];
         if (!fnode || fnode->kind != IRON_NODE_FIELD) continue;
         const Iron_Field *f = (const Iron_Field *)fnode;
-        if (!f->is_var) continue;        /* var-only — RESEARCH Open Item #4 */
         if (!f->name || !f->type_ann) {  /* parser recovery state */
             iron_diaglist_free(&diags);
             iron_arena_free(&walk_arena);
             return;
         }
-        const char *type_text = type_ann_to_string(f->type_ann, arena);
-        if (!type_text) {
+        const char *type_text = iron_print_ast(f->type_ann, NULL, arena);
+        const char *suffix = iron_init_copy_suffix(f);
+        if (!type_text || !suffix) {
             iron_diaglist_free(&diags);
             iron_arena_free(&walk_arena);
             return;
@@ -181,8 +121,8 @@ void ilsp_quickfix_object_no_init(const Iron_Diagnostic           *diag,
         }
         pn += (size_t)written;
         written = snprintf(body + bn, cap - bn,
-            "%*sself.%s = %s\n",
-            (int)body_indent, "", f->name, f->name);
+            "%*sself.%s = %s%s\n",
+            (int)body_indent, "", f->name, f->name, suffix);
         if (written < 0 || (size_t)written >= cap - bn) {
             iron_diaglist_free(&diags);
             iron_arena_free(&walk_arena);
@@ -209,8 +149,17 @@ void ilsp_quickfix_object_no_init(const Iron_Diagnostic           *diag,
         iron_arena_free(&walk_arena);
         return;
     }
+    uint32_t close_line = od->span.end_line - 1;
+    uint32_t close_col = od->span.end_col - 1;
+    size_t line_start = ilsp_byte_of_line(&doc->line_idx, close_line);
+    if (line_start + close_col >= doc->text_len || doc->text[line_start + close_col] != '}') {
+        iron_diaglist_free(&diags);
+        iron_arena_free(&walk_arena);
+        return;
+    }
+    bool inline_close = close_col > strspn(doc->text + line_start, " \t");
     int total = snprintf(new_text, need,
-        "%*sinit(%s) {\n%s%*s}\n",
+        "%s%*sinit(%s) {\n%s%*s}\n", inline_close ? "\n" : "",
         (int)outer_indent, "",
         params,
         body,
@@ -221,19 +170,17 @@ void ilsp_quickfix_object_no_init(const Iron_Diagnostic           *diag,
         return;
     }
 
-    /* Insertion point: zero-width at line AFTER the object's `{`. The
-     * Iron span uses 1-indexed lines; LSP Range uses 0-indexed lines.
-     * Object decl `span.line` = the line containing `object Foo {`
-     * (1-indexed); the line right after that in 0-indexed terms is
-     * `(span.line - 1) + 1 = span.line`. The +1 / -1 cancel. */
+    /* Insert before the closing brace, including on a one-line object. */
     out_arr[0].title             = "Synthesize default init(...)";
     out_arr[0].kind              = "quickfix";
     out_arr[0].originating_diag  = diag;
     out_arr[0].is_preferred      = true;
-    out_arr[0].edit_start_line   = (uint32_t)od->span.line;
-    out_arr[0].edit_start_char   = 0;
-    out_arr[0].edit_end_line     = (uint32_t)od->span.line;
-    out_arr[0].edit_end_char     = 0;
+    out_arr[0].edit_start_line = out_arr[0].edit_end_line = close_line;
+    if (inline_close) {
+        out_arr[0].edit_start_char = out_arr[0].edit_end_char = close_col;
+        out_arr[0].insert_after = iron_span_make(NULL, close_line + 1, close_col,
+                                                 close_line + 1, close_col);
+    }
     out_arr[0].edit_new_text     = new_text;
     *out_n = 1;
 

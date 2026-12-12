@@ -23,6 +23,10 @@ bool iron_is_lending_getter(Iron_Node *n);
 /* An element read that always produces an owned result. */
 bool iron_is_owned_element_getter(Iron_Node *n);
 
+/* Suffix for a field initialized from a borrowed parameter, or NULL when
+ * copying it is unavailable. */
+const char *iron_init_copy_suffix(const Iron_Field *field);
+
 /* Report an operation that would duplicate or consume caller-owned storage. */
 Iron_Param *iron_lent_parameter(Iron_Node *value);
 bool iron_report_lent_use(Iron_Arena *arena, Iron_DiagList *diags, Iron_Node *value,

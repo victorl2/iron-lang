@@ -85,6 +85,15 @@ static bool tuple_owns_list(const Iron_Type *t) {
     return false;
 }
 
+/* A memberwise init stores a borrowed parameter into each owned field.
+ * Return NULL when a mechanical assignment cannot initialize that field. */
+const char *iron_init_copy_suffix(const Iron_Field *field) {
+    const Iron_Type *t = field ? field->resolved_type : NULL;
+    if (!t || t->kind == IRON_TYPE_ERROR || iron_type_held_nocopy_part(t)) return NULL;
+    if (t->kind == IRON_TYPE_NULLABLE && is_dynamic_list(t->nullable.inner)) return NULL;
+    return owns_list(t) || iron_type_holds_interface(t) ? ".copy()" : "";
+}
+
 static bool tuple_holds_interface(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_TUPLE && iron_type_holds_interface(t);
 }

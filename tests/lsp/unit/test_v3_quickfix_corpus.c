@@ -29,6 +29,7 @@
 
 #include "lsp/facade/edit/codeaction/registry.h"
 #include "lsp/facade/types.h"
+#include "lsp/facade/compile.h"
 #include "lsp/store/document.h"
 #include "diagnostics/diagnostics.h"
 #include "parser/ast.h"
@@ -133,12 +134,7 @@ static Iron_Span mk_span_filed(Iron_Arena *a, const char *filename,
 /* ── Per-fixture tests ─────────────────────────────────────────── */
 
 /* QF-02: synthesize default init for object with no init (code 264). */
-static void test_qf02_object_no_init(void) {
-    char path[1024];
-    const char *p = fixture_path(path, sizeof(path), "qf02_object_no_init.iron");
-    TEST_ASSERT_NOT_NULL(p);
-    char *src = load_file(p);
-    TEST_ASSERT_NOT_NULL(src);
+static void check_qf02_init(const char *src) {
     IronLsp_Document *doc = ilsp_document_create("file:///qf02.iron",
                                                    src, strlen(src), 1);
     TEST_ASSERT_NOT_NULL(doc);
@@ -162,6 +158,9 @@ static void test_qf02_object_no_init(void) {
         "QF-02 title must read 'Synthesize default init(...)'");
     TEST_ASSERT_TRUE_MESSAGE(out[0].is_preferred,
         "QF-02 is_preferred must be true (D-23)");
+    TEST_ASSERT_NOT_NULL(strstr(out[0].edit_new_text, "items: [Int], show: Show"));
+    TEST_ASSERT_NOT_NULL(strstr(out[0].edit_new_text, "self.items = items.copy()"));
+    TEST_ASSERT_NOT_NULL(strstr(out[0].edit_new_text, "self.show = show.copy()"));
     /* Single-edit; new_text contains the synthesized init body. */
     TEST_ASSERT_NOT_NULL(out[0].edit_new_text);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(out[0].edit_new_text, "init("),
@@ -171,9 +170,32 @@ static void test_qf02_object_no_init(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(out[0].edit_new_text, "self.name = name"),
         "QF-02 must contain self.name = name assignment");
 
+    IronLsp_Range edit = {
+        .start = { out[0].edit_start_line, out[0].edit_start_char },
+        .end = { out[0].edit_end_line, out[0].edit_end_char },
+    };
+    TEST_ASSERT_TRUE(ilsp_document_apply_incremental(doc, edit, out[0].edit_new_text,
+                          strlen(out[0].edit_new_text), ILSP_ENC_UTF8, 2));
+    IronLsp_CompileRequest req = { .version = 2 };
+    Iron_DiagList diags = iron_diaglist_create();
+    ilsp_facade_compile_pure(doc, &req, &arena, &diags);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, diags.error_count, "the generated init must type-check");
+    iron_diaglist_free(&diags);
+
     iron_arena_free(&arena);
     ilsp_document_destroy(doc);
+}
+
+static void test_qf02_object_no_init(void) {
+    char path[1024];
+    const char *p = fixture_path(path, sizeof(path), "qf02_object_no_init.iron");
+    TEST_ASSERT_NOT_NULL(p);
+    char *src = load_file(p);
+    TEST_ASSERT_NOT_NULL(src);
+    check_qf02_init(src);
     free(src);
+    check_qf02_init("object Player { var health: Int var name: String val items: [Int] var show: Show }\n"
+                    "interface Show { readonly func show() -> Int }\nfunc main() {}\n");
 }
 
 /* QF-03 (no existing init): multi-edit; deletes inline default + synthesizes
