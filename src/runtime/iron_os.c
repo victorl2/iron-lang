@@ -463,6 +463,16 @@ static void adopt_exit(void *v) {
     (void)v;
     iron_stack_thread_exit();
 }
+#ifdef __APPLE__
+/* On macOS a thread's _Thread_local storage is itself freed by a key
+ * destructor, of a key made when the program was loaded: it runs before
+ * the destructor of the key above, which then finds the storage new and
+ * empty and has no scope number to give back. A function registered with
+ * _tlv_atexit runs when the thread exits, before that storage is freed
+ * (it is how the destructor of a C++ thread_local runs). The key stays:
+ * it reports the failures, and its destructor finds nothing left to do. */
+extern void _tlv_atexit(void (*fn)(void *), void *arg);
+#endif
 bool iron_thread_adopt(void) {
     if (t_adopted) return true;
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -471,6 +481,9 @@ bool iron_thread_adopt(void) {
     bool ready = s_adopt_ok;
     pthread_mutex_unlock(&lock);
     t_adopted = ready && pthread_setspecific(s_adopt_key, (void *)1) == 0;
+#ifdef __APPLE__
+    if (t_adopted) _tlv_atexit(adopt_exit, NULL);
+#endif
     return t_adopted;
 }
 
