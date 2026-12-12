@@ -7640,7 +7640,15 @@ a value holding one by value, also inside a list, a map or a set
 requires an explicit `.copy()` on the result (6.8). A value that is or holds a `nocopy`
 value such as a `Box` cannot be copied: `get` lends it for the expression,
 `m.get(k).unwrap()`, and binding, storing or returning it, `get_or`,
-`values()` and `copy()` are `E0286` (section 6.7). `remove`, `clear` and scope exit
+`values()` and `copy()` are `E0286` (section 6.7). The table cannot
+change while it lends a value, of either kind: a `put`, `remove` or
+`clear` of it by a call that was passed the value or a part of it, by a
+method called on the value, by a later operand of the statement that
+still reads it, or in an arm of a `match` on the value or on a part of
+it with a payload, is a panic (`list changed while a pointer to one of
+its elements is in use`). A number or an enum of plain variants read
+from the value is a copy and lends nothing: after `m.get(k).n`, and in
+the arms of `match m.get(k).kind`, the table is free to change. `remove`, `clear` and scope exit
 drop what they remove, and a map binding is never duplicated implicitly
 (`E0328`): write `copy()` or `take()`, or share it as `shared Map[K, V]`.
 `put`, `remove`, `clear`, `add` and `take` need a `var` binding (`E0235`).

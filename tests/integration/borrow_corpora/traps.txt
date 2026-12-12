@@ -77,8 +77,17 @@ tests/integration/v4/regressions/list_elem_ptr_rc_list.iron | list-changed | E03
 tests/integration/v4/regressions/list_elem_receiver_grow.iron | list-changed | E0377
 tests/integration/v4/regressions/list_held_through_pointer_field.iron | list-changed | E0377
 tests/integration/v4/regressions/list_held_through_var_pointer_field.iron | list-changed | E0377
+tests/integration/v4/regressions/map_lend_field_payload_match_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/nocopy_enum_value_lend_field_match_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/nocopy_enum_value_lend_match_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/nocopy_list_value_lend_call_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/nocopy_list_value_lend_element_call_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/nocopy_list_value_lend_nested_call_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/nocopy_list_value_lend_shared_call_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/nocopy_value_lend_call_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/nocopy_value_lend_field_call_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/nocopy_value_lend_interpolation_panics.iron | list-changed | E0374
+tests/integration/v4/regressions/nocopy_value_lend_method_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/ptr_arena_in_field.iron | stale | E0376
 tests/integration/v4/regressions/ptr_arena_outlives_arena.iron | stale | E0376
 tests/integration/v4/regressions/ptr_arena_reset_in_callee.iron | stale | E0376
