@@ -24,6 +24,7 @@
  * Narrowing map: stb_ds hash map from symbol name to narrowed type.
  */
 
+#include "analyzer/stdlib_private.h"
 #include "analyzer/typecheck.h"
 #include "analyzer/thread_safety.h"
 #include "analyzer/list_ownership.h"
@@ -291,6 +292,12 @@ typedef struct {
     Iron_MethodIndex  *methods;
     /* Its objects by name (tc_objects), for iron_generics_is_template. */
     Iron_ObjectIndex  *objects;
+    /* The file of the function or method whose body is being checked. The
+     * nodes of a reflection loop's expansion carry the span of the field
+     * they were expanded for, which may be in another file: what the
+     * standard library keeps private is decided by where the code is. */
+    const char        *body_file;
+    Iron_Span          body_span;
 } TypeCtx;
 
 /* The method index of ctx->program, current with its declarations. */
@@ -1373,6 +1380,33 @@ static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span
     return true;
 }
 
+/* A field the standard library keeps to itself (stdlib_private.h): E0320
+ * when the use is outside the library. */
+static bool report_library_private_field(TypeCtx *ctx, Iron_ObjectDecl *od, Iron_Field *f,
+                                         Iron_Span use_span, bool construction) {
+    if (!od || !od->name || !f || !f->name) return false;
+    /* A program's own type of the same name is E0201 already. */
+    if (type_name_declared_twice(ctx, od->name)) return false;
+    if (!iron_stdlib_private_field(od->name, f->name)) return false;
+    int start = ctx->program ? ctx->program->user_source_start_line : 0;
+    if (!iron_stdlib_private_in_library(od->span, start) ||
+        iron_stdlib_private_in_library(ctx->body_file ? ctx->body_span : use_span, start))
+        return false;
+    /* An access expanded from a reflection loop (`x.(f)`) carries the
+     * field's own span: report it where the program can act on it. */
+    bool expanded = ctx->body_file && iron_stdlib_private_in_library(use_span, start);
+    if (expanded) use_span = ctx->body_span;
+    char msg[512];
+    snprintf(msg, sizeof(msg), "field '%s' of '%s'%s is private to the standard library%s",
+             f->name, od->name, construction ? " (set by its field-wise constructor)" : "",
+             expanded ? ": a reflection loop of this function uses it" : "");
+    emit_error(ctx, IRON_ERR_CROSS_MODULE_PRIVATE, use_span, msg,
+               construction
+                   ? "the library makes values of this type: use its documented functions"
+                   : "the field is the library's own state: use the methods of the type");
+    return true;
+}
+
 /* An interface without `pub` is private to the file that declares it, as
  * every other top-level declaration (#842). An interface is named in type
  * annotations, `impl` lists and generic bounds, which the resolver's check
@@ -1423,7 +1457,14 @@ static bool method_implements_interface(TypeCtx *ctx, const char *type_name,
  * every field; from another file that needs every field to be `pub`. */
 static void report_private_field_construction(TypeCtx *ctx, Iron_ObjectDecl *od,
                                               Iron_Span use_span) {
-    if (!od || !od->is_pub) return;  /* a private object is reported by name */
+    if (!od) return;
+    if (iron_stdlib_private_object(od->name)) {
+        for (int i = 0; i < od->field_count; i++)
+            if (report_library_private_field(ctx, od, (Iron_Field *)od->fields[i],
+                                             use_span, true))
+                return;
+    }
+    if (!od->is_pub) return;  /* a private object is reported by name */
     for (int i = 0; i < od->field_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         if (!f || f->is_pub) continue;
@@ -10464,7 +10505,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            if (matched_field && !ctx->in_synth_accessor && !fa->is_generated) {
+            /* A field the library keeps to itself is not read through
+             * reflection either (`x.(f)`, a generated access). */
+            if (matched_field &&
+                !report_library_private_field(ctx, od, matched_field, fa->span, false) &&
+                !ctx->in_synth_accessor && !fa->is_generated) {
                 char what_f[256];
                 snprintf(what_f, sizeof(what_f), "field '%s' of '%s'",
                          matched_field->name, od->name ? od->name : "?");
@@ -15191,9 +15236,13 @@ static void check_method_decl(TypeCtx *ctx, Iron_MethodDecl *md) {
                    "give the member another name");
     }
     bool saved = ctx->in_iface_default;
+    const char *saved_file = ctx->body_file;
     ctx->in_iface_default = md && md->is_iface_default;
+    ctx->body_file = md ? md->span.filename : NULL;
+    if (md) ctx->body_span = md->span;
     check_method_decl_inner(ctx, md);
     ctx->in_iface_default = saved;
+    ctx->body_file = saved_file;
 }
 
 static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
@@ -16520,7 +16569,10 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
         }
 
         if (decl->kind == IRON_NODE_FUNC_DECL) {
+            ctx.body_file = decl->span.filename;
+            ctx.body_span = decl->span;
             check_func_decl(&ctx, (Iron_FuncDecl *)decl);
+            ctx.body_file = NULL;
         } else if (decl->kind == IRON_NODE_METHOD_DECL) {
             check_method_decl(&ctx, (Iron_MethodDecl *)decl);
         }

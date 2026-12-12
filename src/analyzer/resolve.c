@@ -8,6 +8,7 @@
  * full control over scope push/pop ordering.
  */
 
+#include "analyzer/stdlib_private.h"
 #include "analyzer/intrinsics.h"
 #include "hir/stdlib_origin.h"
 #include "comptime/comptime.h"
@@ -87,6 +88,10 @@ typedef struct {
     /* True while resolving a bare-identifier match arm pattern, the one
      * place an unqualified enum variant name is allowed. */
     bool in_match_pattern;
+    /* The file and span of the function or method whose body is being
+     * resolved (see TypeCtx.body_file in typecheck.c). */
+    const char *body_file;
+    Iron_Span   body_span;
 } ResolveCtx;
 
 /* ── Forward declarations ────────────────────────────────────────────────── */
@@ -824,6 +829,30 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     if (!same_file) {
                         emit_cross_module_private(ctx, sym, id);
                     }
+                }
+                /* The library's own helpers, tables and externs
+                 * (stdlib_private.h). */
+                if ((sym->sym_kind == IRON_SYM_FUNCTION || global_binding) &&
+                    iron_stdlib_private_decl(sym->name) &&
+                    iron_stdlib_private_in_library(sym->span, ctx->user_source_start_line) &&
+                    !iron_stdlib_private_in_library(ctx->body_file ? ctx->body_span : id->span,
+                                                    ctx->user_source_start_line)) {
+                    /* Inside the expansion of a reflection loop the name
+                     * carries the span of the reflected field. */
+                    Iron_Span at = id->span;
+                    bool expanded = ctx->body_file &&
+                        iron_stdlib_private_in_library(at, ctx->user_source_start_line);
+                    if (expanded) at = ctx->body_span;
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "'%s' is private to the standard library%s",
+                             id->name,
+                             expanded ? ": a reflection loop of this function uses it" : "");
+                    const char *mc = iron_arena_strdup(ctx->arena, msg, strlen(msg));
+                    if (!mc) iron_oom_abort("resolve.c:stdlib private msg");
+                    iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
+                                   IRON_ERR_CROSS_MODULE_PRIVATE, at, mc,
+                                   "it is an internal of the library, not part of a module's "
+                                   "documented functions");
                 }
             } else {
                 emit_undefined(ctx, id->name, id->span);
@@ -2712,10 +2741,11 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
 
         switch ((int)(decl->kind)) {
             case IRON_NODE_FUNC_DECL:
-                resolve_node(&ctx, decl);
-                break;
             case IRON_NODE_METHOD_DECL:
+                ctx.body_file = decl->span.filename;
+                ctx.body_span = decl->span;
                 resolve_node(&ctx, decl);
+                ctx.body_file = NULL;
                 break;
             case IRON_NODE_OBJECT_DECL:
             case IRON_NODE_INTERFACE_DECL:

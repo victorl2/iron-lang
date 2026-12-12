@@ -299,6 +299,7 @@ add_library(iron_compiler STATIC
     src/analyzer/typo_candidate.c
     src/analyzer/stdlib_prepend.c
     src/analyzer/ml_prune.c
+    src/analyzer/stdlib_private.c
     src/analyzer/stdlib_reach.c
     src/cli/iron_import_detect.c
     src/analyzer/escape.c
@@ -2235,6 +2236,12 @@ if(Python3_FOUND)
                      ${CMAKE_SOURCE_DIR}/tests/integration/stdlib_imports.py
                      $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
     set_tests_properties(test_stdlib_imports PROPERTIES
+        LABELS "integration" TIMEOUT 600)
+    add_test(NAME test_stdlib_private
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/stdlib_private.py
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
+    set_tests_properties(test_stdlib_private PROPERTIES
         LABELS "integration" TIMEOUT 600)
 
     # The standard library bodies a program cannot reach are left out of
