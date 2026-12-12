@@ -218,6 +218,19 @@ when that array or the order index has to grow, so `prune_iter_pins` keeps
 the pin of a loop whose body assigns an element of a list of interface
 values.
 
+A method that changes its receiver, called on an element of a list of
+interface values (`xs[i].m()`), is given the element in place, as an
+element lent to a `var` parameter is, and holds the list for the call
+(#1574). It is not run on a copy that is stored back afterwards: the callee
+could free the list before the store, and an assignment of the same element
+made during the call would be lost. An interface with such a call anywhere
+in the program keeps whole elements in its lists (no per-field arrays). An
+assignment that changes an element's implementor takes the element out of
+its implementor's array and moves that array's last element into the slot,
+so `set` checks the receiver pin of both and panics ("an interface value
+was replaced while one of its methods is running") when either is the
+receiver of a running method.
+
 ## The checks as the borrow checker's oracle
 
 Each check here catches a mistake a rule of the borrow checker rules out

@@ -1,0 +1,33 @@
+-- @expect-panic: list changed
+-- A method that changes its receiver, called on an element of a list of
+-- interface values: the element is lent in place and its list is held for
+-- the call. The list is an element of another list, which the method
+-- clears; before, the method ran on a copy that was stored back into the
+-- freed list (#1574).
+interface Show {
+    func bump() -> Int
+}
+object Loud impl Show {
+    var n: Int
+    var name: String
+    init(n: Int, name: String) {
+        self.n = n
+        self.name = name
+    }
+    func bump() -> Int {
+        wipe()
+        self.n += 1
+        self.name = self.name + "x"
+        return self.n
+    }
+}
+var xss: [[Show]] = []
+func wipe() {
+    xss.clear()
+    xss.push([Loud(7, "seven seven seven seven seven seven seven seven")])
+}
+func main() {
+    xss.push([Loud(0, "zero zero zero zero zero zero zero zero zero")])
+    xss.push([Loud(1, "one one one one one one one one one one one"), Loud(2, "two two two two two two two two two")])
+    println("{xss[1][1].bump()}")
+}

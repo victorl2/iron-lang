@@ -1,0 +1,32 @@
+-- @expect-panic: an interface value was replaced while one of its methods is running
+-- A method that changes its receiver, called on the last element of its
+-- implementor in a list of interface values, assigns another implementor to
+-- an earlier element. The receiver would move into the slot that element
+-- leaves, and the method would go on writing the slot it left (#1574).
+interface Show {
+    func bump() -> Int
+    func get() -> Int
+}
+object Loud impl Show {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func bump() -> Int {
+        xs[0] = Quiet(50)
+        self.n += 1
+        return self.n
+    }
+    func get() -> Int { return self.n }
+}
+object Quiet impl Show {
+    var s: Int
+    init(s: Int) { self.s = s }
+    func bump() -> Int { return 0 }
+    func get() -> Int { return self.s }
+}
+var xs: [Show] = []
+func main() {
+    xs.push(Loud(0))
+    xs.push(Loud(1))
+    println("{xs[1].bump()}")
+    println("{xs[0].get()} {xs[1].get()}")
+}

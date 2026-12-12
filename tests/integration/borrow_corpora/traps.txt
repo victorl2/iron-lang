@@ -59,6 +59,9 @@ tests/integration/v4/regressions/heap_pointer_in_closure_stale.iron | stale | E0
 tests/integration/v4/regressions/heap_pointer_in_field_stale.iron | stale | E0376
 tests/integration/v4/regressions/heap_pointer_to_heap_field_stale.iron | stale | E0376
 tests/integration/v4/regressions/heap_reuse_stale.iron | stale | E0376
+tests/integration/v4/regressions/iface_list_elem_method_implementor_changed.iron | in-use | E0377
+tests/integration/v4/regressions/iface_list_elem_method_list_freed.iron | list-changed | E0377
+tests/integration/v4/regressions/iface_list_elem_method_receiver_moved.iron | in-use | E0377
 tests/integration/v4/regressions/iface_list_elem_var_param_list_freed.iron | list-changed | E0377
 tests/integration/v4/regressions/iface_list_value_lend_field_loop_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_list_value_lend_loop_panics.iron | list-changed | missed: checker-gap

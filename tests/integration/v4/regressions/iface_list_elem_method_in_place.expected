@@ -1,0 +1,5 @@
+12
+chain=1 second of ys, long enough for the heap!=11
+bag loud, long enough for the heap!=2 quiet=102 104
+bag loud, long enough for the heap!=2 quiet=102 quiet=105
+quiet=101 nested loud, long enough for the heap!=4 quiet=104
