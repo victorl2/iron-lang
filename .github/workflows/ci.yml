@@ -184,6 +184,12 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: ctest --test-dir build -R '^test_runtime_threads$' --output-on-failure
 
+      - name: LeakSanitizer smoke (Linux)
+        if: needs.changes.outputs.ci == 'true' && runner.os == 'Linux'
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build -R '^(test_check_leaks_smoke|test_check_leaks|test_borrow_structural|test_method_index|test_arena_hooks)$' --output-on-failure
+
       - name: Start a MySQL server (Linux)
         if: needs.changes.outputs.ci == 'true' && runner.os == 'Linux'
         # test_mysql_integration (tests/mysql/run.sh) and test_inventory_service
