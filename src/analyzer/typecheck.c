@@ -1140,13 +1140,27 @@ static void tc_define_pattern_bindings(TypeCtx *ctx,
     if (pat_enum_type && pat_enum_type->kind == IRON_TYPE_ENUM) {
         ed = pat_enum_type->enu.decl;
     }
-    if (!ed || !pat_enum_type || !pat_enum_type->enu.variant_payload_types) return;
+    if (!ed) return;
 
     int vi = find_variant_index(ed, pat->variant_name);
     if (vi < 0) return;
 
-    Iron_Type **ptypes = pat_enum_type->enu.variant_payload_types[vi];
+    /* Pattern arity, at every depth (#1548): the number of bindings must
+     * equal the payload count of the variant the pattern names. Checked
+     * against the declaration, before the payload types are needed, so an
+     * enum without payloads (no variant_payload_types) is checked too. With
+     * a wrong count the bindings that exist are still defined and nested
+     * patterns still visited, so a mistake deeper down is reported as well. */
     Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[vi];
+    if (pat->binding_count != ev->payload_count) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "%s expects %d field(s) but pattern has %d",
+                 pat->variant_name, ev->payload_count, pat->binding_count);
+        emit_error(ctx, IRON_ERR_PATTERN_ARITY, pat->span, msg, NULL);
+    }
+    if (!pat_enum_type->enu.variant_payload_types) return;
+
+    Iron_Type **ptypes = pat_enum_type->enu.variant_payload_types[vi];
     for (int j = 0; j < pat->binding_count && j < ev->payload_count; j++) {
         const char *bname = pat->binding_names ? pat->binding_names[j] : NULL;
         Iron_Node  *nested = (pat->nested_patterns && pat->nested_patterns[j])
@@ -14157,11 +14171,10 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                          * identifier expression; it covers its variant just
                          * as `Tok.Empty ->` does. */
                         const char *vname = NULL;
-                        int pat_bindings = 0;
+                        bool bare_ident = false;
                         if (mc->pattern->kind == IRON_NODE_PATTERN) {
                             Iron_Pattern *pp = (Iron_Pattern *)mc->pattern;
                             vname = pp->variant_name;
-                            pat_bindings = pp->binding_count;
                         } else if (mc->pattern->kind == IRON_NODE_IDENT) {
                             Iron_Ident *pid = (Iron_Ident *)mc->pattern;
                             if (pid->resolved_sym &&
@@ -14169,6 +14182,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                                 pid->resolved_sym->type &&
                                 iron_type_equals(pid->resolved_sym->type, subject_type)) {
                                 vname = pid->name;
+                                bare_ident = true;
                             }
                         }
                         if (!vname) continue;
@@ -14187,13 +14201,16 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                         } else {
                             covered[vi] = true;
                         }
-                        /* Check pattern arity (binding_count must match payload_count) */
+                        /* Arity of a bare identifier arm (`X ->` naming a
+                         * payload variant binds nothing). A pattern arm's
+                         * arity is checked where its bindings are defined
+                         * (tc_define_pattern_bindings), at every depth. */
                         Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[vi];
-                        if (pat_bindings != ev->payload_count) {
+                        if (bare_ident && ev->payload_count != 0) {
                             char msg[256];
                             snprintf(msg, sizeof(msg),
-                                     "%s expects %d field(s) but pattern has %d",
-                                     vname, ev->payload_count, pat_bindings);
+                                     "%s expects %d field(s) but pattern has 0",
+                                     vname, ev->payload_count);
                             emit_error(ctx, IRON_ERR_PATTERN_ARITY, mc->pattern->span,
                                        msg, NULL);
                         }

@@ -1615,8 +1615,9 @@ Patterns:
   field. The `Enum.` qualifier may be omitted when the variant name is
   unambiguous. A pattern may not bind a name that already exists in scope
   (`E0227`), and the number of bindings must equal the payload arity
-  (`E0225`). A payload that is `Void` (`Ok` of a `Result[Void, E]`) is
-  skipped with `_`; binding it to a name is `E0388`.
+  of every pattern, nested ones included (`E0225`). A payload that is
+  `Void` (`Ok` of a `Result[Void, E]`) is skipped with `_`; binding it to a
+  name is `E0388`.
 - An integer literal (or constant expression) matches that value of an
   integer subject; an `else` arm is then required (`E0224`).
 - For an interface subject, `Type(name)` matches when the value holds a

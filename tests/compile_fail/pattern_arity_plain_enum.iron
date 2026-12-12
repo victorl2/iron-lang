@@ -1,0 +1,10 @@
+// #1548: a binding on a variant of an enum without payloads is an arity error.
+enum C { R, G }
+
+func main() {
+    val c = C.R
+    match c {
+        C.R(x) -> { println("r {x}") }
+        C.G -> { println("g") }
+    }
+}

@@ -1,0 +1,11 @@
+// #1548: a nested pattern that names a payload variant without bindings is an arity error.
+enum In { X(Int, Int) }
+enum Out { A(In), B }
+
+func main() {
+    val o = Out.A(In.X(1, 2))
+    match o {
+        Out.A(In.X) -> { println("x") }
+        Out.B -> { println("b") }
+    }
+}
