@@ -322,6 +322,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_places.c
     src/analyzer/borrow_loans.c
     src/analyzer/borrow_structural.c
+    src/analyzer/borrow_operands.c
     src/analyzer/thread_safety.c
     src/analyzer/borrow_tasks.c
     src/analyzer/borrow_threads.c
@@ -1927,6 +1928,18 @@ if(NOT WIN32)
     # The runner reports failures by exit status and prints the program's
     # output for diagnosis. Give the suite room for the per-program deadlines.
     set_tests_properties(test_borrow_corpus PROPERTIES TIMEOUT 1200)
+    # An operand changed by a later operand of the same operation (#1522):
+    # the rejected programs read freed memory when the checker is off, the
+    # accepted ones run clean, both under valgrind where it is installed.
+    if(NOT WIN32)
+        add_test(
+            NAME test_borrow_operands_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_operands_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_operands_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
+    endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

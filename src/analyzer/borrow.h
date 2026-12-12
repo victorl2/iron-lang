@@ -187,6 +187,10 @@ bool iron_borrow_decl_is_foreign(const Iron_Node *decl);
 void iron_borrow_violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
                            int code, Iron_Span span, const char *message, const char *hint);
 
+/* Has a rule recorded a violation with this code at this position of `fn`
+ * during the check in progress? */
+bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span);
+
 /* The same, with a label under the caret and a second location with its
  * own label (related_span.line == 0 for none). */
 void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,

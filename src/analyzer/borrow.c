@@ -1,4 +1,5 @@
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_operands.h"
 #include "analyzer/stdlib_reach.h"
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_cache.h"
@@ -143,7 +144,16 @@ static void run_rules(Iron_BorrowFunc *fn, Iron_Program *program,
     iron_borrow_rule_consume(fn, summaries, arena, diags, cancel_flag);
     iron_borrow_rule_loans(fn, program, summaries, arena, diags, cancel_flag);
     iron_borrow_rule_structural(fn, program, summaries, arena, diags);
+    iron_borrow_rule_operands(fn, summaries, arena, diags);
     iron_borrow_rule_threads(fn, program, summaries, arena, diags, cancel_flag);
+}
+
+bool iron_borrow_violation_at(const Iron_BorrowFunc *fn, int code, Iron_Span span) {
+    for (int i = 0; fn && fn->log && i < fn->log->count; i++) {
+        const Iron_BorrowViolation *v = &fn->log->items[i];
+        if (v->code == code && v->span.line == span.line && v->span.col == span.col) return true;
+    }
+    return false;
 }
 
 /* What a violation does to the function's stamp, whatever the enforcement. */
@@ -266,6 +276,7 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     clock_t infer_started = trace ? clock() : 0;
     iron_borrow_summaries_infer(program, result->summaries, arena, cancel_flag);
     iron_borrow_structural_begin(result->summaries);
+    iron_borrow_structural_set_program(program);
     clock_t infer_done = trace ? clock() : 0;
     int units = 0;
     for (int i = 0; i < total; i++)

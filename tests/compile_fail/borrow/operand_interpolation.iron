@@ -1,0 +1,14 @@
+-- B3 (#1522): the parts of a string interpolation are read from left to
+-- right and joined at the end.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    println("{xs[0]} {drain(xs)}")
+}

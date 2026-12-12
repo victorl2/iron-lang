@@ -1,0 +1,18 @@
+-- B3 (#1522): the left operand of a comparison is in use while the right
+-- one runs.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func ds(var xs: [String]) -> String {
+    xs = [name(7)]
+    return name(3)
+}
+
+//iron:borrow
+func main() {
+    var xs = [name(1), name(2)]
+    println("{xs[0] == ds(xs)}")
+}

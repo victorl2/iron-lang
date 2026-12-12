@@ -1,0 +1,96 @@
+-- Near misses of compile_fail/borrow/operand_* (#1522): an earlier operand
+-- that is no longer in use when the later one runs, or a later operand that
+-- changes something else.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func total(k: [String], n: Int) -> Int { return k[0].upper().len() + n }
+func set_first(var xs: [String]) -> Int {
+    xs[0] = name(5)
+    return 1
+}
+func fresh(var xs: [String]) -> String {
+    xs = [name(7)]
+    return name(3)
+}
+
+object P {
+    var nm: String
+    var count: Int
+    init(nm: String) {
+        self.nm = nm
+        self.count = 0
+    }
+    func next() -> Int {
+        self.count += 1
+        return self.count
+    }
+    func bump(n: Int) -> Int {
+        self.nm = self.nm.upper()
+        return self.nm.len() + n
+    }
+    readonly func w(n: Int) -> Int { return self.nm.upper().len() + n }
+    -- A number field written by a later operand frees nothing.
+    func both() -> Int { return width(self.nm, self.next()) }
+    func add() -> Int {
+        self.count += self.next()
+        return self.count
+    }
+}
+func renew(var p: P) -> Int {
+    p = P(name(4))
+    return 1
+}
+
+object Pair {
+    val a: String
+    val n: Int
+}
+
+object C {
+    var s: String
+    init(s: String) { self.s = s }
+    readonly func w(n: Int) -> Int { return self.s.upper().len() + n }
+    func rename() -> Int {
+        self.s = name(6)
+        return 1
+    }
+}
+
+func main() {
+    var xs = [name(1), name(2)]
+    var ys = [name(3)]
+    -- The later argument changes another list.
+    println("{width(xs[0], drain(ys))}")
+    -- The method call is over before the right operand runs.
+    println("{xs[0].upper().len() + drain(xs)}")
+    -- The later operand is evaluated first, into a binding.
+    val n = drain(xs)
+    println("{width(xs[0], n)}")
+    -- A copy is read, not the element.
+    xs.push(name(8))
+    println("{width(xs[0].upper(), drain(xs))}")
+    -- An element replaced where it is: the list read before is the same list.
+    println("{total(xs, set_first(xs))}")
+    -- A value stored by a list literal, a construction or a storing built-in
+    -- is retained when it is read.
+    val kept = [xs[0], name(drain(xs))]
+    val pair = Pair(xs[0], drain(xs))
+    var zs: [String] = []
+    zs.push(xs[0])
+    var m: Map[String, Int] = Map()
+    m.put(xs[0], drain(xs))
+    println("{kept[0].upper()} {pair.a.upper()} {zs[0].upper()} {m.len()}")
+    -- A receiver that the method changes is given by address: the binding is
+    -- still there, with its new value, when the method runs.
+    xs.push(fresh(xs))
+    var p = P(name(1))
+    println("{xs.len()} {p.bump(renew(p))}")
+    println("{p.both()} {p.add()} {p.w(p.next())}")
+    -- A change made through a handle is not a change of the handle.
+    val c = shared C(name(1))
+    println("{c.w(c.rename())}")
+}

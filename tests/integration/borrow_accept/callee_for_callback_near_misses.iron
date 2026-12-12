@@ -1,6 +1,8 @@
 -- B3: a callee that iterates the list it is given while it runs the
--- closure; the closure changes another list, or the callee reads the list
--- only after the loop, or the list is changed once the call returned.
+-- closure; the closure changes another list, also when the callee reads
+-- the list it was given after the closure ran, or the list is changed once
+-- the call returned. (A closure that changes the list the callee still
+-- reads is compile_fail/borrow/operand_callee_callback, #1522.)
 object Cell {
     val v: Int
 }
@@ -27,7 +29,7 @@ func main() {
         ys.push(Cell(n))
     })
     val total = after(xs, func() {
-        xs.clear()
+        ys.clear()
     })
     xs.push(Cell(5))
     println("{xs.len()} {ys.len()} {total}")

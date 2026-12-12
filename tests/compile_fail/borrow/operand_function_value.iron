@@ -1,0 +1,21 @@
+-- B3 (#1522): a function value called in a later argument may change a
+-- global: what it does cannot be seen at the call.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+var g = name(1)
+func clobber() -> Int {
+    g = name(7)
+    return 1
+}
+//iron:borrow
+func run(f: func() -> Int) -> Int {
+    return width(g, f())
+}
+
+func main() {
+    println("{run(clobber)}")
+}
