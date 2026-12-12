@@ -196,12 +196,14 @@ fn every_query_zed_loads_is_present_and_highlights_are_in_sync() {
 }
 
 #[test]
-fn version_range_accepts_6x_and_refuses_others() {
+fn version_range_accepts_6x_and_7x_and_refuses_others() {
     assert!(config::version_in_range("6.0.0"));
     assert!(config::version_in_range("6.0.0-alpha"));
-    assert!(config::version_in_range("v6.3.0-alpha"));
+    assert!(config::version_in_range("6.0.0-alpha.dev.226+g12345678"));
+    assert!(config::version_in_range("7.0.0-alpha"));
+    assert!(config::version_in_range("v7.3.0-alpha"));
     assert!(!config::version_in_range("5.0.0-alpha"));
-    assert!(!config::version_in_range("7.0.0"));
+    assert!(!config::version_in_range("8.0.0"));
     assert!(!config::version_in_range("garbage"));
     assert_eq!(
         config::version_from_output("ironls 4.10.0-alpha (a14e8c58, 2026-10-10)\n").as_deref(),

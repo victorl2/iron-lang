@@ -3,6 +3,48 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
+## v7.0.0-alpha: Explicit Interface Copies, Checked Lock Guards, and Training in ml (2026-12-12)
+
+- **Breaking, for every program:** a function type states its return type
+  (E0177); an interface value is never copied implicitly, also out of
+  `get` (E0328, E0286 with a `nocopy` implementor; write `x.copy()`);
+  map and set insertion takes ownership of the key and lookups borrow it;
+  a constraint is satisfied only by declaring `impl` (E0206), and an
+  unknown name in an `impl` list or bound is E0202; a lock guard is held
+  only by a local, and a lock is not taken twice (E0386, E0387, and a
+  run-time panic instead of a hang); `Void` is only a result type, the
+  pointee of `*unchecked Void` or an enum type argument (E0388); bindings
+  and matches with no complete type are E0229; list methods check their
+  arguments (E0217); `shared` of an optional is E0302; standard library
+  internals are private (E0320); `import websocket` no longer gives
+  http's names, nor `import json` simd's; ml operator options are
+  `Ml<Name>OpOptions`, and the ml bridge ABI is 10. No migration tool.
+- **Breaking, borrow checker only:** the thread rule (E0379, E0380) and
+  rules B1-B3 (E0375-E0377) reject programs that raced or failed at run
+  time; a new part of B3 rejects an operand that a later operand of the
+  same operation frees. Rules version 134.
+- **Language:** capabilities (`//iron:caps`, `caps = "..."`, E0384,
+  `--report-caps`); `Map[Hashable, V]`; `shared` handles to locks,
+  channels and atomics cross threads; more inference for lambdas, list
+  literals and generic constructions; top-level destructuring.
+- **Borrow checker:** `--why`, `--why-summary`, `--format=json` with
+  verified fixes, `--emit-witness`, contracts in `iron.borrow`, ratchets,
+  `borrow_check = "changed"`, and reference models of the borrow and
+  thread rules.
+- **ml (experimental, Linux x86-64):** the backend installs on first use;
+  every generatable operator; autograd, hooks and custom functions;
+  modules, layers, losses, optimizers and schedulers; datasets and a data
+  loader; archives; reproducible training. The pinned CPU bits are those
+  of one processor (#1556).
+- **Tooling:** call hierarchy, code lenses, multi-root workspaces and
+  semantic token deltas in ironls; an offline VS Code extension that can
+  follow the rolling `dev` build; versions derived from release history
+  (`--version --json`); smaller generated C. Editors accept ironls 6.x
+  and 7.x.
+- **Fixes:** miscompiles, double frees, leaks and generated C that did
+  not compile, most found by a shape fuzzer; the two known issues of
+  v6.0.0-alpha (#1119, #1121).
+
 ## v6.0.0-alpha: An Optional Borrow Checker, and Pointers Without `&` (2026-12-10)
 
 - **Borrow checker:** optional and off by default. Enable it with
