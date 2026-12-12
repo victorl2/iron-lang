@@ -38,5 +38,5 @@ loss BFloat16 backward true
 grad Float
 after: matmul Float autocast false
 float64 autocast: InvalidArgument MlAutocastGuard.new: autocast lowers precision to Float16 or BFloat16, not Double
-cuda autocast on the cpu package: DeviceUnavailable
+cuda autocast: as the installed package reports
 live tensors: 0
