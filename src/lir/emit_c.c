@@ -2232,51 +2232,6 @@ static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
     return false;
 }
 
-/* After a pointer-receiver call on an element read out of a split
- * (interface) collection, copy the union payload back into the concrete
- * sub-array slot the element came from. No-op for any other receiver. */
-static void emit_split_elem_writeback(Iron_StrBuf *sb, int ind, IronLIR_Func *fn,
-                                      EmitCtx *ctx, IronLIR_ValueId recv) {
-    if (!ctx->split_collection_ids || recv == IRON_LIR_VALUE_INVALID ||
-        (ptrdiff_t)recv >= arrlen(fn->value_table)) return;
-    IronLIR_Instr *gi = fn->value_table[recv];
-    if (!gi || gi->kind != IRON_LIR_GET_INDEX) return;
-    ptrdiff_t sp_idx = hmgeti(ctx->split_collection_ids, gi->index.array);
-    if (sp_idx < 0 || !ctx->iface_reg) return;
-    const char *sp_iface = ctx->split_collection_ids[sp_idx].value;
-    if (shgeti(ctx->iface_elem_lent, sp_iface) >= 0) return;
-    Iron_IfaceEntry *entry = NULL;
-    for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map); ri++) {
-        const char *m = emit_mangle_name(ctx->iface_reg->map[ri].value.iface_name, ctx->arena);
-        if (strcmp(m, sp_iface) == 0) { entry = &ctx->iface_reg->map[ri].value; break; }
-    }
-    if (!entry) return;
-    emit_indent(sb, ind);
-    iron_strbuf_appendf(sb, "switch (");
-    emit_expr_to_buf(sb, gi->index.array, fn, ctx, ctx->current_block_id, 0);
-    iron_strbuf_appendf(sb, "._order[");
-    emit_expr_to_buf(sb, gi->index.index, fn, ctx, ctx->current_block_id, 0);
-    iron_strbuf_appendf(sb, "].tag) {\n");
-    for (int ji = 0; ji < entry->impl_count; ji++) {
-        Iron_IfaceImpl *impl = &entry->impls[ji];
-        if (!impl->is_alive) continue;
-        const char *lower = emit_c_lower_user_identifier(impl->type_name, ctx->arena);
-        emit_indent(sb, ind + 1);
-        iron_strbuf_appendf(sb, "case %d: ", impl->tag);
-        emit_expr_to_buf(sb, gi->index.array, fn, ctx, ctx->current_block_id, 0);
-        iron_strbuf_appendf(sb, ".%s_items[", lower);
-        emit_expr_to_buf(sb, gi->index.array, fn, ctx, ctx->current_block_id, 0);
-        iron_strbuf_appendf(sb, "._order[");
-        emit_expr_to_buf(sb, gi->index.index, fn, ctx, ctx->current_block_id, 0);
-        iron_strbuf_appendf(sb, "].idx] = ");
-        emit_val(sb, recv);
-        iron_strbuf_appendf(sb, ".data.%s; break;\n",
-                            emit_c_user_identifier(impl->type_name, ctx->arena));
-    }
-    emit_indent(sb, ind);
-    iron_strbuf_appendf(sb, "}\n");
-}
-
 /* The storage a mutating split-collection operation (push / pop) works
  * on. The receiver value may be a materialized copy of the binding (always
  * under --no-optimize), so address the binding itself: popping from the
@@ -8302,11 +8257,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "iron_list_unpin(_lpb%u_%d, _lpg%u_%d);\n",
                                 (unsigned)instr->id, i, (unsigned)instr->id, i);
         }
-        /* `xs[i].m()` on an interface array: the element was unpacked from
-         * its typed sub-array into a union temporary, so a mutating method
-         * changed the temporary. Store the payload back into the element. */
-        if (self_by_addr && instr->call.arg_count > 0)
-            emit_split_elem_writeback(sb, ind, fn, ctx, instr->call.args[0]);
         /* 2026-07 remediation (ARENA-10 arena-OOM panic name): an Arena ctor
          * bound by a LET carries its binding name (hir_to_lir
          * tag_arena_ctor_binding). The result C local is the runtime handle

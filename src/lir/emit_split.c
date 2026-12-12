@@ -55,6 +55,11 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                 if (in2->kind == IRON_LIR_CALL && in2->call.args_by_addr)
                     for (int i = 0; i < in2->call.arg_count; i++)
                         if (in2->call.args_by_addr[i]) note_lent_element(ctx, fn, in2->call.args[i]);
+                /* A receiver the callee changes is lent in place too: a copy
+                 * stored back after the call would land in a list the callee
+                 * freed, or over an element the callee assigned (#1574). */
+                if (in2->kind == IRON_LIR_CALL && in2->call.self_by_addr && in2->call.arg_count > 0)
+                    note_lent_element(ctx, fn, in2->call.args[0]);
                 if (in2->kind == IRON_LIR_CALL && in2->call.arg_count >= 2 &&
                     in2->call.func_ptr != IRON_LIR_VALUE_INVALID &&
                     (ptrdiff_t)in2->call.func_ptr < arrlen(fn->value_table) &&
@@ -365,10 +370,22 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         "static inline void Iron_SplitList_%s_set(Iron_SplitList_%s *_sl, int64_t _i, %s _val) {\n"
         "    if ((uint64_t)_i >= (uint64_t)_sl->_order_count) iron_panic_index_oob(%s, _i, _sl->_order_count);\n"
         "    uint8_t _ot = _sl->_order[_i].tag;\n"
-        "    int64_t _oi = _sl->_order[_i].idx;\n"
-        "    switch (_ot) {\n",
+        "    int64_t _oi = _sl->_order[_i].idx;\n",
         iface_mangled, iface_mangled, iface_mangled,
         split_site(site, sizeof(site), iface_mangled, "set"));
+    /* Another implementor takes the element out of its array and moves
+     * that array's last element into the slot: neither may be the receiver
+     * of a method that is still running (#1574). */
+    iron_strbuf_appendf(sb, "    if (_ot != _val.tag) switch (_ot) {\n");
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl2 = &entry->impls[j];
+        if (!impl2->is_alive) continue;
+        const char *ln = lower_impl_name(ctx, impl2->type_name);
+        iron_strbuf_appendf(sb, "    case %d: IRON_RECV_PIN_CHECK(&_sl->%s_items[_oi]); "
+                            "IRON_RECV_PIN_CHECK(&_sl->%s_items[_sl->%s_count - 1]); break;\n",
+                            impl2->tag, ln, ln, ln);
+    }
+    iron_strbuf_appendf(sb, "    default: break;\n    }\n    switch (_ot) {\n");
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl2 = &entry->impls[j];
         if (!impl2->is_alive || !impl2->decl || !od_needs_drop(ctx, impl2->decl)) continue;
