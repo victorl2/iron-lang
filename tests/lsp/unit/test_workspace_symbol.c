@@ -93,12 +93,15 @@ static void fx_init(fx_t *f) {
      * temporary directory is reached through a symbolic link (/var and
      * /tmp on macOS), a URI built from the path as given names no open
      * document: use the canonical root, as a document opened through the
-     * dispatcher has. */
+     * dispatcher has. Windows has no such link here and its temporary
+     * path is used as given. */
+#ifndef _WIN32
     char *canonical = realpath(f->root, NULL);
     TEST_ASSERT_NOT_NULL(canonical);
     TEST_ASSERT_TRUE(strlen(canonical) < sizeof(f->root));
     strcpy(f->root, canonical);
     free(canonical);
+#endif
     f->wi = ilsp_workspace_index_create(f->root);
     TEST_ASSERT_NOT_NULL(f->wi);
     ilsp_workspace_index_warm_seed(f->wi, NULL);

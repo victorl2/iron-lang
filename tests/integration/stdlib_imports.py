@@ -103,7 +103,8 @@ def commands(module):
             Path(tmp, "probe.iron").write_text("import ml\nfunc main() {}\n")
             p = subprocess.run([CC, "build", "probe.iron"], cwd=tmp, env=ENV,
                                capture_output=True, text=True)
-        _ML_BUILDS = "needs the ml backend package" not in p.stderr
+        _ML_BUILDS = not any(m in p.stderr for m in (
+            "needs the ml backend package", "has no backend for Windows yet"))
         if not _ML_BUILDS:
             print("no ml backend installed: programs that import ml are checked, not built")
     return ("check", "build") if _ML_BUILDS else ("check",)
