@@ -1,0 +1,26 @@
+-- Known gap of "operands in use" (#1522, BORROW-CHECK.md "Not followed"):
+-- `run` lends `self.items` by value to `after`, which runs `f` and then
+-- reads the list. Whether `f` reaches the object is not known in `run`,
+-- and its caller is not told that `run` lends a field while it runs its
+-- parameter. Accepted, and reads freed memory.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+object Shelf {
+    var items: [String]
+    init() {
+        self.items = [name(1), name(2)]
+    }
+    func run(f: func() -> Void) -> Int {
+        return after(self.items, f)
+    }
+}
+func main() {
+    var s = Shelf()
+    val total = s.run(func() {
+        s.items = [name(7)]
+    })
+    println("{total}")
+}

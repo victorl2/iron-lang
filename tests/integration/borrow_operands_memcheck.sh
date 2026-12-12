@@ -7,6 +7,10 @@
 #       keep such an operand alive, this fails and the rule can be relaxed.
 #   borrow_accept/operand_*.iron        accepted under --borrow-check=strict,
 #       prints its expected output and runs without a memory error.
+#   borrow_operand_gaps/*.iron          known gaps (BORROW-CHECK.md, "Not
+#       followed"): accepted under --borrow-check=strict and reading freed
+#       memory all the same. When one is rejected the gap is closed: move it
+#       to compile_fail/borrow and take it off the list of gaps.
 # Usage: borrow_operands_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -50,4 +54,18 @@ for f in "${TESTS}"/integration/borrow_accept/operand_*.iron; do
     accepted=$((accepted + 1))
 done
 [ "${accepted}" -gt 0 ] || fail "no accepted fixtures found"
-echo "borrow_operands_memcheck OK (${rejected} rejected read freed memory with the checker off, ${accepted} accepted ran clean)"
+gaps=0
+for f in "${TESTS}"/integration/borrow_operand_gaps/*.iron; do
+    [ -e "${f}" ] || continue
+    name="gap_$(basename "${f}" .iron)"
+    out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" ||
+        { echo "${out}"; fail "a known gap is closed, move the fixture to compile_fail/borrow: ${f}"; }
+    (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
+        { cat "${work}/${name}.log"; fail "does not build: ${f}"; }
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    rc=$?
+    { [ "${rc}" -eq 77 ] && grep -qE 'Invalid (read|write)' "${work}/${name}.vg"; } ||
+        { cat "${work}/${name}.vg"; fail "a known gap no longer reads freed memory (exit ${rc}): ${f}"; }
+    gaps=$((gaps + 1))
+done
+echo "borrow_operands_memcheck OK (${rejected} rejected read freed memory with the checker off, ${accepted} accepted ran clean, ${gaps} known gaps accepted and reading freed memory)"

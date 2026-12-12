@@ -1526,7 +1526,26 @@ OPERAND_DECLS = {
     'o_renew': 'func o_renew(var p: OP) -> Int {\n    p = OP(oname(4))\n    return 1\n}',
     'o_rename': 'func o_rename(var p: OP) -> Int {\n    p.nm = oname(4)\n    return 1\n}',
 }
-OPERAND_DEPS = {'o_chain': ('o_assign',), 'o_gassign': ('oxs',), 'o_gother': ('oys',),
+OPERAND_DECLS.update({
+    # a callee that runs a function and reads what it was lent after, or before
+    'o_after': 'func o_after(k: [String], f: func() -> Void) -> Int {\n    f()\n'
+               '    return k[0].upper().len() + k.len()\n}',
+    'o_after_s': 'func o_after_s(k: String, f: func() -> Void) -> Int {\n    f()\n'
+                 '    return k.upper().len()\n}',
+    'o_before': 'func o_before(k: [String], f: func() -> Void) -> Int {\n'
+                '    val n = k[0].upper().len() + k.len()\n    f()\n    return n\n}',
+    'o_run': 'func o_run(f: func() -> Void) {\n    f()\n}',
+    'o_after2': 'func o_after2(k: [String], f: func() -> Void) -> Int {\n    o_run(f)\n'
+                '    return k[0].upper().len() + k.len()\n}',
+    'o_gclob': 'func o_gclob() {\n    oxs = [oname(7)]\n}',
+    'o_gclob_other': 'func o_gclob_other() {\n    oys = [oname(7)]\n}',
+    'o_pick': 'func o_pick(n: Int) -> func() -> Void {\n    if cond(n) {\n        return o_gclob\n    }\n'
+              '    return o_gclob\n}',
+    'o_self': 'func o_self(k: [String]) -> Int {\n    oxs = [oname(7)]\n'
+              '    return k[0].upper().len() + k.len()\n}',
+})
+OPERAND_DEPS = {'o_after2': ('o_run',), 'o_gclob': ('oxs',), 'o_gclob_other': ('oys',),
+                'o_pick': ('o_gclob',), 'o_self': ('oxs',),'o_chain': ('o_assign',), 'o_gassign': ('oxs',), 'o_gother': ('oys',),
                 'opw': ('OP',), 'o_renew': ('OP',), 'o_rename': ('OP',)}
 
 
@@ -1535,6 +1554,59 @@ def odecl(g, *names):
         for d in OPERAND_DEPS.get(n, ()):
             odecl(g, d)
         top(g, OPERAND_DECLS[n])
+
+
+def operand_callee(g, b):
+    """The callee itself changes what it was lent by value: it assigns the
+    global, or runs a function (a lambda, a named function, a function
+    value) that does, and reads its parameter afterwards. Near misses: the
+    function changes another list, the callee reads its parameter only
+    before it runs the function, or the list lent is a local nothing else
+    refers to."""
+    odecl(g, 'oxs', 'oys')
+    g.tag('callee')
+    how = g.pick('self', 'lambda', 'named', 'value', 'chain')
+    near = g.pick('other', 'before', 'local') if g.chance(0.4) else None
+    if how == 'self':
+        near = None
+    if how == 'value' and near in ('other', 'before'):
+        # a function value is not followed: rejected whatever it does
+        near = 'local'
+    g.tag('fn_' + how)
+    if near:
+        g.tag('near_' + near)
+    lent = 'oxs'
+    if near == 'local':
+        b.line('val ls = [oname(1), oname(2)]')
+        lent = 'ls'
+    if how == 'self':
+        odecl(g, 'o_self')
+        b.line('println("{o_self(oxs)}")')
+        g.safe, g.must = False, True
+        return b
+    clob = 'o_gclob_other' if near == 'other' else 'o_gclob'
+    odecl(g, clob)
+    target = 'oys' if near == 'other' else 'oxs'
+    if how == 'lambda':
+        fn = f'func() {{\n    {target} = [oname(9)]\n}}'
+    elif how == 'value':
+        odecl(g, 'o_pick')
+        b.line(f'val fv = o_pick({g.k()})')
+        fn = 'fv'
+    else:
+        fn = clob
+    callee = 'o_before' if near == 'before' else 'o_after2' if how == 'chain' else 'o_after'
+    if callee == 'o_after' and near is None and how != 'value' and g.chance(0.3):
+        odecl(g, 'o_after_s')
+        g.tag('string')
+        b.line(f'val total = o_after_s(oxs[0], {fn})')
+    else:
+        odecl(g, callee)
+        b.line(f'val total = {callee}({lent}, {fn})')
+    b.line('println("{total}")')
+    g.safe = near is not None
+    g.must = near is None
+    return b
 
 
 def area_operand(g):
@@ -1548,6 +1620,8 @@ def area_operand(g):
     g.family = 'operand'
     odecl(g, 'oname')
     b = Body()
+    if g.chance(0.22):
+        return operand_callee(g, b)
     what = g.pick('elem', 'elem', 'elem', 'list', 'field', 'object')
     g.tag(what)
     near = g.pick(None, None, None, 'other', 'first', 'bound', 'copy', 'stored', 'inplace') \

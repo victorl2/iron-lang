@@ -45,6 +45,19 @@ func renew(var p: P) -> Int {
     return 1
 }
 
+func noop() {
+}
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+-- A local list that nothing else refers to: whatever `f` does, it cannot
+-- reach it.
+func outer(f: func() -> Void) -> Int {
+    val xs = [name(1), name(2)]
+    return after(xs, f)
+}
+
 object Pair {
     val a: String
     val n: Int
@@ -90,6 +103,11 @@ func main() {
     var p = P(name(1))
     println("{xs.len()} {p.bump(renew(p))}")
     println("{p.both()} {p.add()} {p.w(p.next())}")
+    -- A callee that runs a function and then reads what it was lent: a
+    -- function that changes something else, a lambda that changes nothing.
+    var ws = [name(3)]
+    ws.push(name(4))
+    println("{outer(noop)} {after(ws, noop)} {after(ws, func() { println("x") })}")
     -- A change made through a handle is not a change of the handle.
     val c = shared C(name(1))
     println("{c.w(c.rename())}")

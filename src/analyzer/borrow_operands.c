@@ -424,6 +424,11 @@ typedef struct {
     const Iron_Node      *callee;   /* the function a call of which brings it, or NULL */
     const Iron_Node      *at;       /* the node in this function */
     const Iron_Node      *through;  /* the receiver or argument the callee reaches it through */
+    /* UNKNOWN: the function value that is run, when it is a binding (its
+     * declaration), and whether it is a lambda or a function named at
+     * this call, whose changes are listed apart. */
+    const Iron_Node      *fn_decl;
+    bool                  arg_known;
 } Change;
 
 typedef void (*ChangeSink)(void *ctx, const Change *ch);
@@ -491,6 +496,21 @@ static void emit_kind(ChangeSink sink, void *ctx, Iron_OperandWriteKind kind, co
     sink(ctx, &ch);
 }
 
+/* A function value is run: `fn` is the expression that names it, or NULL. */
+static void emit_unknown(ChangeSink sink, void *ctx, const Iron_Node *at, const Iron_Node *callee,
+                         Iron_Span cause, const Iron_Node *fn) {
+    Change ch;
+    memset(&ch, 0, sizeof(ch));
+    ch.kind = IRON_OPW_UNKNOWN;
+    ch.at = at;
+    ch.callee = callee;
+    ch.cause = cause;
+    if (fn && (fn->kind == IRON_NODE_LAMBDA || function_named(fn))) ch.arg_known = true;
+    else if (fn && fn->kind == IRON_NODE_IDENT && ((const Iron_Ident *)fn)->resolved_sym)
+        ch.fn_decl = ((const Iron_Ident *)fn)->resolved_sym->decl_node;
+    sink(ctx, &ch);
+}
+
 static void emit_through(ChangeSink sink, void *ctx, const Path *p, const Iron_Node *at,
                          const Iron_Node *callee, Iron_Span cause, const Iron_Node *through) {
     Change ch;
@@ -535,7 +555,14 @@ static void callee_changes(const Operands *c, const Iron_BorrowSummaries *table,
         memset(&p, 0, sizeof(p));
         p.handle = p.alias = p.unstable = -1;
         switch (w->kind) {
-            case IRON_OPW_GLOBALS: case IRON_OPW_UNKNOWN: case IRON_OPW_ALL:
+            case IRON_OPW_UNKNOWN:
+                /* The callee runs one of its parameters: the argument. */
+                if (!only_far && w->index >= recv && count - recv == argc)
+                    emit_unknown(sink, ctx, call, callee, w->cause, args[w->index - recv]);
+                else
+                    emit_unknown(sink, ctx, call, callee, w->cause, NULL);
+                continue;
+            case IRON_OPW_GLOBALS: case IRON_OPW_ALL:
                 emit_kind(sink, ctx, w->kind, call, callee, w->cause);
                 continue;
             case IRON_OPW_GLOBAL:
@@ -681,7 +708,7 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
                          (sym && (sym->sym_kind == IRON_SYM_FUNCTION || sym->sym_kind == IRON_SYM_TYPE ||
                                   sym->sym_kind == IRON_SYM_ENUM || sym->sym_kind == IRON_SYM_ENUM_VARIANT)) ||
                          (target && target->kind == IRON_NODE_IDENT && !sym);
-            if (!quiet) emit_kind(sink, ctx, IRON_OPW_UNKNOWN, n, NULL, (Iron_Span){0});
+            if (!quiet) emit_unknown(sink, ctx, n, NULL, (Iron_Span){0}, target);
         }
     } else {
         callee_changes(c, table, n, callee, false, sink, ctx);
@@ -706,7 +733,7 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
             calls = iron_borrow_summary_param(s, slot)->calls ||
                     iron_borrow_decl_is_foreign(callee);
         }
-        if (calls) emit_kind(sink, ctx, IRON_OPW_UNKNOWN, n, callee, (Iron_Span){0});
+        if (calls) emit_unknown(sink, ctx, n, callee, (Iron_Span){0}, a);
     }
 }
 
@@ -757,6 +784,21 @@ static void write_sink(void *ctx, const Change *ch) {
     w.cause = ch->cause.line ? ch->cause : ch->at->span;
     if (ch->kind != IRON_OPW_PARAM) {
         w.kind = ch->kind;
+        if (ch->kind == IRON_OPW_UNKNOWN) {
+            /* A lambda or a function named at the call: what it changes is
+             * listed with this function's own changes. */
+            if (ch->arg_known) return;
+            /* A parameter of this function that is run: the caller knows
+             * what it gave. */
+            w.index = -1;
+            if (ch->fn_decl && ch->fn_decl->kind == IRON_NODE_PARAM) {
+                Iron_Node **params;
+                int count, recv;
+                decl_params(s->decl, &params, &count, &recv);
+                for (int i = 0; i < count; i++)
+                    if (params[i] == ch->fn_decl) w.index = i;
+            }
+        }
         add_write(s->found, &w);
         return;
     }
@@ -893,6 +935,15 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
     if (s && s->writes_globals) {
         memset(&w, 0, sizeof(w));
         w.kind = IRON_OPW_GLOBALS;
+        add_write(found, &w);
+    }
+    /* A function it is given and runs. */
+    for (int i = recv; s && i < count; i++) {
+        int slot = iron_borrow_summary_slot(s, decl, i);
+        if (slot < 0 || !iron_borrow_summary_param(s, slot)->calls) continue;
+        memset(&w, 0, sizeof(w));
+        w.kind = IRON_OPW_UNKNOWN;
+        w.index = i;
         add_write(found, &w);
     }
     /* The signature of an interface method: what each implementation does. */
@@ -1117,11 +1168,21 @@ typedef struct {
 
 static void later_sink(void *ctx, const Change *ch) {
     Later *l = ctx;
-    /* What a callee does that its caller cannot see is not followed for
-     * the call's own arguments ("Not followed" in BORROW-CHECK.md). */
-    if (l->own && (ch->kind == IRON_OPW_UNKNOWN || ch->kind == IRON_OPW_GLOBALS)) return;
+    /* A lambda or a function named at the call, run by the callee: its
+     * changes are compared apart, where the callee uses what it was lent
+     * after running it (check_call). */
+    if (l->own && ch->kind == IRON_OPW_UNKNOWN && ch->arg_known) return;
     for (int i = 0; i < l->count && !l->done; i++) {
         if (l->holds[i].how == HELD_NOT || !change_hits(l->c, &l->holds[i], ch)) continue;
+        /* A function value the callee runs reaches a global, and a local
+         * that a closure or a pointer of this function shares. Whether it
+         * reaches a place behind `self`, a `var` parameter, a pointer or
+         * a handle is not known here, and nearly every method lends such
+         * a place to the next: not followed ("Not followed" in
+         * BORROW-CHECK.md). */
+        if (l->own && ch->kind == IRON_OPW_UNKNOWN &&
+            !is_mutable_global(&l->holds[i].path) && !is_shared_local(l->c, &l->holds[i].path))
+            continue;
         /* Through the parameter it was lent to: the callee's own affair. */
         if (l->own && ch->through == l->holds[i].expr) continue;
         report(l->c, l->op, &l->holds[i], ch, l->own);
@@ -1322,7 +1383,8 @@ static void check_call(Operands *c, Iron_Node *n) {
         callee_changes(c, c->summaries, n, callee, false, later_sink, &l);
     const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(c->summaries, callee) : NULL;
     for (int i = 0; i < argc && !l.done; i++) {
-        if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
+        const Iron_Node *named = function_named(args[i]);
+        if (!args[i] || (args[i]->kind != IRON_NODE_LAMBDA && !named)) continue;
         Hold mine[24];
         int any = 0;
         for (int k = 0; k < count; k++) {
@@ -1342,7 +1404,8 @@ static void check_call(Operands *c, Iron_Node *n) {
         }
         if (!any) continue;
         Later inner = { c, n, mine, count, false, true };
-        lambda_changes(c, c->summaries, args[i], later_sink, &inner);
+        if (named) callee_changes(c, c->summaries, n, named, true, later_sink, &inner);
+        else lambda_changes(c, c->summaries, args[i], later_sink, &inner);
         l.done = inner.done;
     }
 }

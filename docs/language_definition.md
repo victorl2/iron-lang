@@ -4653,9 +4653,14 @@ The rule in full:
 - The function called is held to the same rule for what it was lent: a
   call may not lend by value a place the callee itself changes while its
   parameter still refers to it. This covers a global the callee assigns
-  (`f(g)` where `f` assigns `g`) and a closure argument the callee runs
-  that changes the lent place. An object behind a `shared` handle is
-  exempt as a receiver: the method keeps it alive while it runs.
+  (`f(g)` where `f` assigns `g`), a closure or a named function given as
+  an argument that the callee runs before it uses the lent place again,
+  and any other function value the callee runs, which counts as changing
+  every global and every local that a closure or a pointer shares. An object
+  behind a `shared` handle is exempt as a receiver: the method keeps it
+  alive while it runs.
+- A call through an interface does what the methods that implement it in
+  the program do.
 
 Write the later operand first to fix such a call (`val n = drain(xs)`,
 then `width(xs[0], n)`), or pass a copy (`xs[0].copy()`).
@@ -5589,9 +5594,10 @@ body. It is not a proof about the program, for these reasons:
   guarantee, a declared summary is taken at its word, and so is the body of
   a `//iron:noborrow` function.
 - **Some flows are not followed yet.**
-  - For operands in use (section 6.9.7): what a function value run by the
-    callee changes, unless the value is a closure written as the argument;
-    a place reached through a pointer kept in a binding.
+  - For operands in use (section 6.9.7): a function that lends by value
+    a place behind `self`, a `var` parameter, a pointer or a handle to a
+    call that runs a function value, when that function value changes the
+    place. Such a call is accepted and reads freed memory.
   - A pointer to an element of a growable list that a function without a
     body leaves in storage of its caller, unless its declared summary says
     `stale(a)`.

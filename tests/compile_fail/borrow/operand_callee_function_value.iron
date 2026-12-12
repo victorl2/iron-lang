@@ -1,0 +1,19 @@
+-- #1522: the callee runs a function value nothing is known about and then
+-- reads the global list it was lent by value: the value may change it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var gxs = [name(1), name(2)]
+func clobber() {
+    gxs = [name(7)]
+}
+func after(xs: [String], f: func() -> Void) -> Int {
+    f()
+    return xs[0].upper().len() + xs.len()
+}
+func pick(n: Int) -> func() -> Void {
+    return clobber
+}
+//iron:borrow
+func main() {
+    val fv = pick(1)
+    println("{after(gxs, fv)}")
+}
