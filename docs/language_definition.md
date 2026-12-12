@@ -4482,13 +4482,41 @@ to be visible. Library stubs carry these summaries across package boundaries.
 A field or interface fact covers every instance of that type, including
 instances never shared. Such facts appear in `--report-borrow`. Checking
 stores to a field or implementations of an interface requires a written
-`threadsafe` promise (5.3.1).
+`threadsafe` promise (5.3.1). Without the promise, a field of function
+or interface type is judged by the closures and the implementing types
+the program has ("Values that hide state" below).
 
 - **Pointers and views.** A value the task captures may not hold a checked
   pointer or a view, which point into storage another thread owns. A
   read-only pointer (`*T`) is allowed when the task is over before the code
   that started it goes on: in a parallel `for`, and in a spawn surely
   awaited in its own block.
+- **Values that hide state.** The type of a function value or of an
+  interface value does not show what the value holds. The program does: a
+  `func` value is one of the program's closures of that type, and an
+  interface value is an object of a type that implements the interface. A
+  closure that captures a `var`, a `heap` value, a checked pointer or a
+  view shares it with every copy of the closure, and no lock orders the
+  copies. So a `func` type is not thread-safe when some closure of that
+  type in the program captures one of these (or a value that is not
+  thread-safe for this reason), and an interface is not when a type that
+  implements it holds such a value. A value with such a part at any
+  depth (a field, a list element, an optional, a tuple part, an enum
+  payload, a generic object, behind a `shared` handle, inside a `Mutex`
+  or an `RWLock`) may not be captured by a task, awaited or not, may not
+  be sent on a channel another thread uses, and a task may not read a
+  global that holds one (`E0380`). A lock does not change this: it orders
+  its guards, and the state of the closure is reached as well through the
+  copy of the closure outside the lock. Two things are exempt. A type
+  written `threadsafe` (`threadsafe func(A) -> R`, a `threadsafe
+  interface`, a field `val f: threadsafe func() -> Int`) is checked where
+  the value is made (5.3.1, `E0840`) and crosses freely. And a `func`
+  value that is itself captured or sent, when the closure it holds is in
+  view (a local `val` initialized with a lambda or with a named
+  function), is judged by the captures of that closure. State that the
+  copies of a closure are to share goes in a `Mutex` or an atomic the
+  closure captures.
+
 - **`shared` handles.** A `shared` or `weak` handle shares one object. When
   that object can be written (it has a `var` field, or it is a list, a map
   or a set), the code that started the task may not use the same binding
@@ -4712,8 +4740,8 @@ stores to a field or implementations of an interface requires a written
   or a `Pool` is that object under one more name. Every operation on it
   synchronizes whichever handle it is reached through, so the handle is
   thread-safe exactly when the object is: a channel and an atomic always,
-  a lock when what it holds may be shared under it (no checked pointer
-  and no view in it). A task may capture the handle, copy it, keep it in
+  a lock when what it holds may be shared under it (no checked pointer,
+  no view and no value that hides state in it). A task may capture the handle, copy it, keep it in
   a `val` field, hand it to a function and send it on a channel, and the
   code that started the task may go on using its own; an object holding
   such handles in `val` fields is thread-safe too. Nothing else changes.
@@ -4906,6 +4934,34 @@ func main() {
         return 1
     }
     println("{n}")
+    await t
+}
+```
+
+A value that hides state does not cross, whatever holds it:
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+//iron:borrow
+func main() {
+    val c = make()
+    val t = spawn("bump") {
+        c.bump()            -- E0379: the closure in `c` writes a `var`
+        return 0
+    }
+    c.bump()
     await t
 }
 ```
@@ -7946,7 +8002,7 @@ codes cited in this manual:
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
-| E0380 | a task writes a global, or reads one that a function writes, without a lock, in a borrow-checked function |
+| E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
 | E0383 | checked pointer to `Void`, or pointee access or arithmetic on an opaque unchecked pointer |

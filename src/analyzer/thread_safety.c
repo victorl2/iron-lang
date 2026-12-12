@@ -14,7 +14,47 @@ typedef struct {
     int in_lock;
     const char *writable_field;
     bool allow_ro_ptr, proof;
+    /* The first pass of a question looks only for what no ordering of the
+     * threads makes safe (a pointer, a view, hidden state): a handle is
+     * looked through, and nothing behind one but hidden state counts. */
+    bool flat;
+    int behind_handle;
+    /* Only: does the type hold a function or interface value at all? */
+    bool may_hide;
 } Ctx;
+
+/* ── What a value hides (#1467) ──────────────────────────────────────────── */
+
+typedef struct {
+    const Iron_Type *fn;      /* a function type; or */
+    const char *iface;        /* an interface, by name */
+    const char *why;
+} HiddenPart;
+
+static _Thread_local HiddenPart *g_hidden_parts;   /* stb_ds */
+static _Thread_local bool g_hidden_parts_on;
+/* The table is made when it is first asked: most functions never ask. */
+static _Thread_local const Iron_Program *g_hidden_program;
+static _Thread_local Iron_Arena *g_hidden_arena;
+static void hidden_parts_make(void);
+
+static const HiddenPart *hidden_part(const Iron_Type *t) {
+    if (g_hidden_program && !g_hidden_parts_on) hidden_parts_make();
+    if (!g_hidden_parts_on || !t) return NULL;
+    for (ptrdiff_t i = 0; i < arrlen(g_hidden_parts); i++) {
+        const HiddenPart *h = &g_hidden_parts[i];
+        if (t->kind == IRON_TYPE_FUNC) {
+            if (!h->fn) continue;
+            /* The promise is not part of what the value is. */
+            if (h->fn == t || iron_type_same_value(h->fn, t)) return h;
+        } else if (t->kind == IRON_TYPE_INTERFACE) {
+            if (h->iface && t->interface.decl && t->interface.decl->name &&
+                strcmp(h->iface, t->interface.decl->name) == 0)
+                return h;
+        }
+    }
+    return NULL;
+}
 
 static bool is_named_object(const Iron_Type *t, const char *name) {
     return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
@@ -46,10 +86,14 @@ static bool frozen(Ctx *c, const Iron_Type *t, int depth) {
     if (!t) return true;
     if (depth > 256) return false;
     switch ((int)t->kind) {
-        case IRON_TYPE_FUNC: return !c->proof || t->func.is_threadsafe;
+        case IRON_TYPE_FUNC:
+            if (t->func.is_threadsafe) return true;
+            return !c->proof && !hidden_part(t);
         /* A ThreadSafe bound permits objects with var fields: passing one
          * by value is safe, sharing its storage still requires a lock. */
         case IRON_TYPE_INTERFACE:
+            if (t->interface.decl && t->interface.decl->is_threadsafe) return !c->proof;
+            return !c->proof && !hidden_part(t);
         case IRON_TYPE_GENERIC_PARAM: return !c->proof;
         case IRON_TYPE_PTR:
         case IRON_TYPE_VIEW:
@@ -73,7 +117,20 @@ static bool frozen(Ctx *c, const Iron_Type *t, int depth) {
             return true;
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
-            if (!od || iron_sync_type(t)) return true;
+            if (!od) return true;
+            if (iron_sync_type(t)) {
+                /* A lock synchronizes its own writes, and guards what it
+                 * holds only when that may be shared under a lock: not a
+                 * pointer, a view or hidden state (#1419). */
+                if (!is_named_object(t, "Mutex") && !is_named_object(t, "RWLock")) return true;
+                Iron_ThreadPart held;
+                memset(&held, 0, sizeof(held));
+                int was = c->in_lock;
+                c->in_lock = 1;
+                bool bad = part_of(c, t->object.elem, &held, depth + 1);
+                c->in_lock = was;
+                return !bad;
+            }
             if (is_named_object(t, "Map") || is_named_object(t, "Set")) return false;
             if (!frozen(c, t->object.elem, depth + 1) || !frozen(c, t->object.elem2, depth + 1))
                 return false;
@@ -168,18 +225,27 @@ static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth)
     switch ((int)t->kind) {
         case IRON_TYPE_PTR:
             /* An unchecked pointer is the raw memory rule's (E0374). */
-            if (t->ptr.is_unchecked) return false;
+            if (t->ptr.is_unchecked || c->may_hide) return false;
             if (c->allow_ro_ptr) return false;   /* every checked *T is read-only */
+            if (c->flat && c->behind_handle) return false;
             return part_leaf(out, IRON_THREAD_PART_POINTER, t);
-        case IRON_TYPE_VIEW:     return part_leaf(out, IRON_THREAD_PART_VIEW, t);
+        case IRON_TYPE_VIEW:
+            if (c->may_hide || (c->flat && c->behind_handle)) return false;
+            return part_leaf(out, IRON_THREAD_PART_VIEW, t);
         case IRON_TYPE_RC:
-            if (c->in_lock || iron_sync_handle_target(t->rc.inner))
-                return part_of(c, t->rc.inner, out, depth + 1);
-            return handle_is_frozen(c, t->rc.inner) ? false : part_leaf(out, IRON_THREAD_PART_RC, t);
-        case IRON_TYPE_WEAK_RC:
-            if (c->in_lock || iron_sync_handle_target(t->weak_rc.inner))
-                return part_of(c, t->weak_rc.inner, out, depth + 1);
-            return handle_is_frozen(c, t->weak_rc.inner) ? false : part_leaf(out, IRON_THREAD_PART_WEAK, t);
+        case IRON_TYPE_WEAK_RC: {
+            const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
+            if (c->in_lock || iron_sync_handle_target(in)) return part_of(c, in, out, depth + 1);
+            if (c->flat) {
+                c->behind_handle++;
+                bool bad = part_of(c, in, out, depth + 1);
+                c->behind_handle--;
+                return bad;
+            }
+            return handle_is_frozen(c, in)
+                       ? false
+                       : part_leaf(out, t->kind == IRON_TYPE_RC ? IRON_THREAD_PART_RC : IRON_THREAD_PART_WEAK, t);
+        }
         case IRON_TYPE_NULLABLE: return part_of(c, t->nullable.inner, out, depth + 1);
         case IRON_TYPE_ARRAY:    return part_of(c, t->array.elem, out, depth + 1);
         case IRON_TYPE_TUPLE:
@@ -196,11 +262,22 @@ static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth)
                         return true;
             }
             return false;
-        case IRON_TYPE_FUNC:
-            return c->proof && !t->func.is_threadsafe && part_leaf(out, IRON_THREAD_PART_OPAQUE, t);
-        case IRON_TYPE_INTERFACE:
-            return c->proof && (!t->interface.decl || !t->interface.decl->is_threadsafe) &&
-                   part_leaf(out, IRON_THREAD_PART_OPAQUE, t);
+        case IRON_TYPE_FUNC: {
+            if (t->func.is_threadsafe) return false;
+            if (c->proof || c->may_hide) return part_leaf(out, IRON_THREAD_PART_OPAQUE, t);
+            const HiddenPart *h = hidden_part(t);
+            if (!h) return false;
+            out->hidden = h->why;
+            return part_leaf(out, IRON_THREAD_PART_HIDDEN, t);
+        }
+        case IRON_TYPE_INTERFACE: {
+            if (t->interface.decl && t->interface.decl->is_threadsafe) return false;
+            if (c->proof || c->may_hide) return part_leaf(out, IRON_THREAD_PART_OPAQUE, t);
+            const HiddenPart *h = hidden_part(t);
+            if (!h) return false;
+            out->hidden = h->why;
+            return part_leaf(out, IRON_THREAD_PART_HIDDEN, t);
+        }
         case IRON_TYPE_GENERIC_PARAM:
             return c->proof && !t->generic_param.is_threadsafe && part_leaf(out, IRON_THREAD_PART_OPAQUE, t);
         case IRON_TYPE_OBJECT:
@@ -210,11 +287,190 @@ static bool part_of(Ctx *c, const Iron_Type *t, Iron_ThreadPart *out, int depth)
     }
 }
 
+/* A part of `t` that no ordering of the threads makes safe. */
+static bool flat_part(const Iron_Type *t, Iron_ThreadPart *out) {
+    Ctx state = { .flat = true };
+    memset(out, 0, sizeof(*out));
+    bool bad = part_of(&state, t, out, 0);
+    hmfree(state.frozen);
+    hmfree(state.sendable);
+    hmfree(state.sendable_locked);
+    return bad;
+}
+
+/* Does a value of `t` hold a function or an interface value that is not
+ * promised thread-safe, anywhere in it? What the type alone says, whatever
+ * the program's closures are: the facts a function's summary keeps may ask
+ * no more than this. */
+bool iron_thread_may_hide(const Iron_Type *t) {
+    Ctx state = { .flat = true, .may_hide = true };
+    Iron_ThreadPart part;
+    memset(&part, 0, sizeof(part));
+    bool found = part_of(&state, t, &part, 0);
+    hmfree(state.frozen);
+    hmfree(state.sendable);
+    hmfree(state.sendable_locked);
+    return found;
+}
+
+typedef struct {
+    Iron_Arena *arena;
+    bool changed;
+} HiddenScan;
+
+static void hidden_add(HiddenScan *k, const Iron_Type *fn, const char *iface, const char *why) {
+    HiddenPart h = { fn, iface, k->arena && why ? iron_arena_strdup(k->arena, why, strlen(why)) : NULL };
+    arrput(g_hidden_parts, h);
+    k->changed = true;
+}
+
+static bool hidden_lambda_visit(Iron_Visitor *v, Iron_Node *n) {
+    HiddenScan *k = v->ctx;
+    if (n->kind != IRON_NODE_LAMBDA) return true;
+    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
+    const Iron_Type *ft = le->resolved_type;
+    if (!ft || ft->kind != IRON_TYPE_FUNC || hidden_part(ft)) return true;
+    char why[480], detail[320];
+    for (int i = 0; i < le->capture_count; i++) {
+        const Iron_CaptureEntry *cap = &le->captures[i];
+        const Iron_Node *d = cap->sym ? cap->sym->decl_node : NULL;
+        const Iron_Node *init = d && d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
+                              : d && d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
+        Iron_ThreadPart part;
+        if (cap->is_mutable)
+            snprintf(why, sizeof(why), "a closure of that type captures the `var` `%s` (line %u)",
+                     cap->name, (unsigned)n->span.line);
+        else if (init && init->kind == IRON_NODE_HEAP)
+            snprintf(why, sizeof(why), "a closure of that type captures the `heap` value `%s` (line %u)",
+                     cap->name, (unsigned)n->span.line);
+        else if (flat_part(cap->type ? cap->type : cap->sym ? cap->sym->type : NULL, &part)) {
+            /* (no arena: only which types hide something is wanted) */
+            detail[0] = '\0';
+            if (k->arena) iron_describe_thread_part(k->arena, &part, detail, sizeof(detail));
+            snprintf(why, sizeof(why), "a closure of that type captures `%s` (line %u): %s", cap->name,
+                     (unsigned)n->span.line, detail);
+        } else
+            continue;
+        hidden_add(k, ft, NULL, why);
+        break;
+    }
+    return true;
+}
+
+void iron_thread_hidden_free(void) {
+    arrfree(g_hidden_parts);
+    g_hidden_parts = NULL;
+    g_hidden_parts_on = false;
+    g_hidden_program = NULL;
+    g_hidden_arena = NULL;
+}
+
+void iron_thread_hidden_build(const Iron_Program *program, Iron_Arena *arena) {
+    iron_thread_hidden_free();
+    g_hidden_program = program;
+    g_hidden_arena = arena;
+}
+
+static void hidden_parts_make(void) {
+    const Iron_Program *program = g_hidden_program;
+    Iron_Arena *arena = g_hidden_arena;
+    g_hidden_parts_on = true;
+    HiddenScan k = { arena, false };
+    int total = program->decl_count + program->prelude_decl_count;
+    /* A capture may itself be a closure, and a field an interface value:
+     * until nothing is added. */
+    for (int pass = 0; pass < 16; pass++) {
+        k.changed = false;
+        for (int i = 0; i < total; i++) {
+            Iron_Node *d = program->decls[i];
+            if (!d) continue;
+            if (d->kind == IRON_NODE_OBJECT_DECL) {
+                const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+                if (od->implements_count <= 0 || od->is_threadsafe) continue;
+                Iron_Type self = { .kind = IRON_TYPE_OBJECT, .object.decl = (Iron_ObjectDecl *)d };
+                Iron_ThreadPart part;
+                if (!flat_part(&self, &part)) continue;
+                char why[480], detail[320];
+                detail[0] = '\0';
+                if (arena) iron_describe_thread_part(arena, &part, detail, sizeof(detail));
+                snprintf(why, sizeof(why), "`%s` implements it: %s", od->name ? od->name : "?", detail);
+                for (int j = 0; j < od->implements_count; j++) {
+                    const char *name = od->implements_names[j];
+                    bool had = false;
+                    for (ptrdiff_t h = 0; name && h < arrlen(g_hidden_parts); h++)
+                        had |= g_hidden_parts[h].iface && strcmp(g_hidden_parts[h].iface, name) == 0;
+                    if (name && !had) hidden_add(&k, NULL, name, why);
+                }
+            } else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
+                Iron_Visitor v = { &k, hidden_lambda_visit, NULL };
+                iron_ast_walk(d, &v);
+            }
+        }
+        if (!k.changed) break;
+    }
+}
+
+static uint64_t hidden_hash_mix(uint64_t h, uint64_t v) {
+    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    return h;
+}
+
+static uint64_t hidden_hash_type(const Iron_Type *t, int depth) {
+    if (!t || depth > 16) return 7;
+    uint64_t h = hidden_hash_mix(0x53, (uint64_t)t->kind);
+    switch ((int)t->kind) {
+        case IRON_TYPE_FUNC:
+            for (int i = 0; i < t->func.param_count; i++)
+                h = hidden_hash_mix(h, hidden_hash_type(t->func.param_types[i], depth + 1));
+            return hidden_hash_mix(h, hidden_hash_type(t->func.return_type, depth + 1));
+        case IRON_TYPE_RC:       return hidden_hash_mix(h, hidden_hash_type(t->rc.inner, depth + 1));
+        case IRON_TYPE_WEAK_RC:  return hidden_hash_mix(h, hidden_hash_type(t->weak_rc.inner, depth + 1));
+        case IRON_TYPE_NULLABLE: return hidden_hash_mix(h, hidden_hash_type(t->nullable.inner, depth + 1));
+        case IRON_TYPE_ARRAY:    return hidden_hash_mix(h, hidden_hash_type(t->array.elem, depth + 1));
+        case IRON_TYPE_OBJECT:
+            for (const char *s = t->object.decl ? t->object.decl->name : NULL; s && *s; s++)
+                h = hidden_hash_mix(h, (unsigned char)*s);
+            h = hidden_hash_mix(h, hidden_hash_type(t->object.elem, depth + 1));
+            return hidden_hash_mix(h, hidden_hash_type(t->object.elem2, depth + 1));
+        case IRON_TYPE_INTERFACE:
+            for (const char *s = t->interface.decl ? t->interface.decl->name : NULL; s && *s; s++)
+                h = hidden_hash_mix(h, (unsigned char)*s);
+            return h;
+        default:
+            return h;
+    }
+}
+
+/* Of the table as it stands: which types hide something, not why. */
+uint64_t iron_thread_hidden_hash(void) {
+    uint64_t h = 0x70617274;
+    if (g_hidden_program && !g_hidden_parts_on) hidden_parts_make();
+    for (ptrdiff_t i = 0; i < arrlen(g_hidden_parts); i++) {
+        const HiddenPart *p = &g_hidden_parts[i];
+        if (p->fn) h = hidden_hash_mix(h, hidden_hash_type(p->fn, 0));
+        for (const char *s = p->iface; s && *s; s++) h = hidden_hash_mix(h, (unsigned char)*s);
+        h = hidden_hash_mix(h, 0xff);
+    }
+    return h;
+}
+
 bool iron_thread_unsafe_type(const Iron_Type *t, bool allow_ro_ptr, bool require_proof, Iron_ThreadPart *out) {
     Ctx state = { .allow_ro_ptr = allow_ro_ptr, .proof = require_proof };
     Ctx *c = &state;
     memset(out, 0, sizeof(*out));
+    /* What no ordering makes safe first, wherever in the type it is: a
+     * handle met before it must not answer for the whole value. */
+    c->flat = true;
     bool bad = part_of(c, t, out, 0);
+    c->flat = false;
+    if (!bad) {
+        hmfree(c->sendable);
+        hmfree(c->sendable_locked);
+        c->sendable = NULL;
+        c->sendable_locked = NULL;
+        memset(out, 0, sizeof(*out));
+        bad = part_of(c, t, out, 0);
+    }
     /* What was entered belongs to this question alone. The answer for an
      * object depends on whether the task is awaited (a read-only pointer
      * is then let through) and, inside a cycle, on where the walk came in:
@@ -240,6 +496,11 @@ void iron_describe_thread_part(Iron_Arena *arena, const Iron_ThreadPart *p, char
     const char *type = iron_type_to_string(p->type, arena);
     if (p->writable_field) {
         snprintf(buf, n, "%s is a `%s`, which has the `var` field `%s`", where, type, p->writable_field);
+        return;
+    }
+    if (p->kind == IRON_THREAD_PART_HIDDEN) {
+        snprintf(buf, n, "%s is a `%s`, and %s", where, type,
+                 p->hidden ? p->hidden : "a value of that type may hold state that one thread owns");
         return;
     }
     if (p->kind == IRON_THREAD_PART_OPAQUE) {

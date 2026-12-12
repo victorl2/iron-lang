@@ -59,6 +59,7 @@
  * forgets that the aggregate was dangling: both lose reports rather than
  * invent them. */
 
+#include "analyzer/thread_safety.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_builtins.h"
@@ -4764,7 +4765,11 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             int idx = binding_of(c, n);
             if (idx < 0) {
                 const Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
-                if (c->infer && sym && sym->is_mutable && is_global_var(c, n) &&
+                /* A global nobody writes is read by any thread, unless it
+                 * holds a function or interface value: what that hides
+                 * is the thread rule's to ask about (#1467). */
+                if (c->infer && sym && is_global_var(c, n) &&
+                    (sym->is_mutable || iron_thread_may_hide(sym->type)) &&
                     hmgeti(c->nonuse, (const Iron_Node *)n) < 0)
                     own_global(c, n, false);
                 if (c->infer && c->own && sym && is_global_var(c, n) &&

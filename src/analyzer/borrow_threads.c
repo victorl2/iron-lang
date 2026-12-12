@@ -125,6 +125,11 @@ static bool is_named_object(const Iron_Type *t, const char *name) {
            strcmp(t->object.decl->name, name) == 0;
 }
 
+/* The value is a `func`, and its type is all that is held against it. */
+static bool hidden_func_itself(const Iron_Type *t, const Iron_ThreadPart *part) {
+    return t && t->kind == IRON_TYPE_FUNC && part->kind == IRON_THREAD_PART_HIDDEN && !part->depth;
+}
+
 static const char *part_hint(const Iron_ThreadPart *p) {
     switch (p->kind) {
         case IRON_THREAD_PART_RC:
@@ -133,6 +138,10 @@ static const char *part_hint(const Iron_ThreadPart *p) {
                    "`Mutex(shared ...)`, or give the task a copy";
         case IRON_THREAD_PART_VIEW:
             return "a view borrows elements another thread owns: give the task a copy of them";
+        case IRON_THREAD_PART_HIDDEN:
+            return "the type does not show what such a value holds, and nothing orders the two "
+                   "threads' uses of it: keep the state in a `Mutex` or an atomic the closure "
+                   "captures, or declare the type `threadsafe`";
         case IRON_THREAD_PART_POINTER:
         case IRON_THREAD_PART_OPAQUE:
         case IRON_THREAD_PART_NONE:
@@ -399,6 +408,34 @@ static const char *global_name(const Iron_Node *g) {
     return ((const Iron_VarDecl *)g)->name;
 }
 
+/* A global that holds a function or interface value which may hide state
+ * one thread owns (#1467): every thread that reads the global runs the
+ * same closure, over the same state, and no lock orders them. */
+static bool global_hides(Ctx *c, const Iron_Node *g, char *why, size_t size) {
+    Iron_ThreadPart part;
+    if (!g || !iron_thread_unsafe_type(global_type(g), false, false, &part) ||
+        part.kind != IRON_THREAD_PART_HIDDEN)
+        return false;
+    iron_describe_thread_part(c->arena, &part, why, size);
+    return true;
+}
+
+static bool report_hidden_global(Ctx *c, const Iron_Node *g, Iron_Span span, const char *who,
+                                 const char *via) {
+    char why[400], msg[800];
+    if (!global_hides(c, g, why, sizeof(why))) return false;
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    snprintf(msg, sizeof(msg), "%s %s the global `%s`, which cannot be shared between threads: %s",
+             who, via, global_name(g), why);
+    iron_borrow_violation_labeled(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "used by the task here",
+        g->span, "declared here",
+        "keep the state in a `Mutex` or an atomic the closure captures, or pass the task the "
+        "value it needs");
+    return true;
+}
+
 static void report_global(Ctx *c, const Iron_Node *g, Iron_Span span, bool is_write) {
     if (global_is_guarded(g) || !report_once(c, g)) return;
     const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
@@ -406,6 +443,7 @@ static void report_global(Ctx *c, const Iron_Node *g, Iron_Span span, bool is_wr
     Iron_Span none;
     memset(&none, 0, sizeof(none));
     task_name(task, who, sizeof(who));
+    if (!is_write && report_hidden_global(c, g, span, who, "reads")) return;
     if (is_write) {
         snprintf(msg, sizeof(msg), "%s writes the global `%s` without a lock", who,
                  global_name(g));
@@ -787,6 +825,10 @@ static uint64_t hidden_sig(const Iron_Type *t, int depth) {
 uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program) {
     hidden_build(program);
     uint64_t h = 0x68696464;
+    /* Which function and interface values may hide state (#1467). */
+    iron_thread_hidden_build(program, NULL);
+    h = hidden_mix(h, iron_thread_hidden_hash());
+    iron_thread_hidden_free();
     for (ptrdiff_t i = 0; i < arrlen(g_hidden); i++) {
         const HiddenRow *r = &g_hidden[i];
         h = r->iface ? hidden_str(h, r->iface) : hidden_mix(h, hidden_sig(r->fn, 0));
@@ -3326,7 +3368,15 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
         const Iron_CaptureEntry *cap = &caps[i];
         Iron_ThreadPart part;
         bool bad = iron_thread_unsafe_type(cap->type, waited, false, &part);
+        /* A function value itself: the closure it was made from says more
+         * than its type does, when it is in view. */
+        bool own_func = bad && hidden_func_itself(cap->type, &part);
+        if (own_func) bad = false;
         Iron_Ident value = { .kind = IRON_NODE_IDENT, .resolved_type = cap->type, .resolved_sym = cap->sym };
+        /* A function the caller gave: each call is checked with the
+         * closure it passes (`task(parameter)`, 6.9.8). */
+        if (own_func && cap->sym && cap->sym->decl_node && cap->sym->decl_node->kind == IRON_NODE_PARAM)
+            continue;
         /* A joined task may borrow its caller's storage until await. The
          * structural check above has already validated that capture. A
          * closure also brings its own environment across the boundary. */
@@ -3511,6 +3561,11 @@ static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
     const Iron_Node *arg = mc->args[0];
     char why[320], msg[480];
     bool bad_type = iron_thread_unsafe_type(((const Iron_ExprNode *)arg)->resolved_type, false, false, &part);
+    if (bad_type && hidden_func_itself(((const Iron_ExprNode *)arg)->resolved_type, &part)) {
+        bad_type = false;
+        const Iron_Symbol *given = arg->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)arg)->resolved_sym : NULL;
+        if (given && given->decl_node && given->decl_node->kind == IRON_NODE_PARAM) return;
+    }
     if (!bad_type && !iron_thread_unsafe_value(arg, false, c->arena, why, sizeof(why))) return;
     if (channel_stays_local(c, mc->object)) return;
     const Iron_Node *later = NULL;
@@ -3603,6 +3658,14 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
                 build_written(c);
                 ptrdiff_t at = hmgeti(c->written, g->decl);
                 if (at >= 0) w = &c->written[at].value;
+            }
+            if (!is_write && g->decl) {
+                char via[280], why[8];
+                snprintf(via, sizeof(via), "calls `%s`, which reads", name);
+                if (global_hides(c, g->decl, why, sizeof(why))) {
+                    if (report_once(c, g->decl)) report_hidden_global(c, g->decl, call->span, who, via);
+                    continue;
+                }
             }
             /* A read matters when the global is written at all; one named
              * by a library's stub is not known to be. */
@@ -4130,7 +4193,11 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     if (!fn || !fn->decl || !program || fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
     if (cancel_flag && atomic_load_explicit(cancel_flag, memory_order_relaxed)) return;
 
+    /* What function and interface values may hide, for the arguments of
+     * calls that give them to a task and for the tasks of this function. */
+    iron_thread_hidden_build(program, arena);
     iron_borrow_task_calls(fn, summaries, arena, diags);
+    iron_thread_hidden_free();
     bool guards = false;
     Iron_Visitor gpre = { &guards, has_guard_get_visit, NULL };
     iron_ast_walk((Iron_Node *)fn->decl, &gpre);
@@ -4163,6 +4230,7 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     c.diags = diags;
     c.cancel = cancel_flag;
     hidden_build(program);
+    iron_thread_hidden_build(program, arena);
     /* Where each local is declared, before any task is checked: a task's
      * await asks whether a channel declared in it stays there. */
     Iron_Visitor homes = { &c, home_visit, home_post };
@@ -4182,4 +4250,5 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     hmfree(c.if_of);
     arrfree(c.lock_globals);
     hidden_free();
+    iron_thread_hidden_free();
 }

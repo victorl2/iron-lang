@@ -1,0 +1,31 @@
+-- B7: a value that hides state may not be sent on a channel another
+-- thread uses (#1467).
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+//iron:borrow
+func main() {
+    val ch = shared Channel[Counter](1)
+    val c = make()
+    val t = spawn("bump") {
+        val got = ch.recv()
+        for i in range(1000) {
+            got.bump()
+        }
+        return 0
+    }
+    ch.send(c)
+    for i in range(1000) {
+        c.bump()
+    }
+    await t
+}

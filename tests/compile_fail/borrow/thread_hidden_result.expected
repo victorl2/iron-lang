@@ -1,0 +1,1 @@
+error[E0379]: task `inner` captures `c`, which cannot cross threads: its field `bump` is a `func() -> Int`

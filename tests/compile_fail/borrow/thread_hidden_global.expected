@@ -1,0 +1,1 @@
+error[E0380]: task `bump` calls `hit`, which reads the global `tally`, which cannot be shared between threads: its field `bump` is a `func() -> Int`

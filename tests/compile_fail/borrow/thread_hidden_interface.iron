@@ -1,0 +1,44 @@
+-- B7: an interface value is an object of a type that implements the
+-- interface; one that holds a value hiding state may not cross (#1467).
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+interface Ticker {
+    readonly func tick() -> Int
+}
+
+object ByCounter impl Ticker {
+    val c: Counter
+    readonly func tick() -> Int {
+        return self.c.bump()
+    }
+}
+
+func as_ticker(c: Counter) -> Ticker {
+    return ByCounter(c)
+}
+
+//iron:borrow
+func main() {
+    val c = make()
+    val v: Ticker = as_ticker(c)
+    val t = spawn("tick") {
+        for i in range(1000) {
+            v.tick()
+        }
+        return 0
+    }
+    for i in range(1000) {
+        c.bump()
+    }
+    await t
+}

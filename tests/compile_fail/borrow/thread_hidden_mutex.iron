@@ -1,0 +1,31 @@
+-- B7: a lock orders its guards. The state of a closure the lock holds is
+-- reached through the copy outside the lock too, so a lock that holds a
+-- value hiding state may not cross (#1467).
+object Counter {
+    val bump: func() -> Int
+}
+
+func make() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+//iron:borrow
+func main() {
+    val c = make()
+    val m = shared Mutex(c)
+    val t = spawn("bump") {
+        for i in range(1000) {
+            val g = m.lock()
+            g.get().bump()
+        }
+        return 0
+    }
+    for i in range(1000) {
+        c.bump()
+    }
+    await t
+}

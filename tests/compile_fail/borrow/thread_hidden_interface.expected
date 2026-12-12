@@ -1,0 +1,1 @@
+error[E0379]: task `tick` captures `v`, which cannot cross threads: it is a `Ticker`, and `ByCounter` implements it: its field `c.bump` is a `func() -> Int`

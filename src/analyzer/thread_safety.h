@@ -9,7 +9,8 @@ typedef enum {
     IRON_THREAD_PART_VIEW,      /* View[T], ViewMut[T], Bytes */
     IRON_THREAD_PART_RC,        /* rc T */
     IRON_THREAD_PART_WEAK,      /* weak T */
-    IRON_THREAD_PART_OPAQUE     /* requires a checked promise */
+    IRON_THREAD_PART_OPAQUE,    /* requires a checked promise */
+    IRON_THREAD_PART_HIDDEN     /* a func or interface value that may hide state one thread owns */
 } Iron_ThreadPartKind;
 
 #define IRON_THREAD_PATH_MAX_FIELDS 6
@@ -22,7 +23,29 @@ typedef struct {
     const char      *fields[IRON_THREAD_PATH_MAX_FIELDS];
     const char      *writable_field;
     int              depth;
+    /* IRON_THREAD_PART_HIDDEN: what a value of the type may hide. */
+    const char      *hidden;
 } Iron_ThreadPart;
+
+/* What a function value or an interface value may hide (#1467). Its type
+ * does not show what it holds; the program does: a `func` value is one of
+ * the program's lambdas of that type, and an interface value an object of
+ * a type that implements the interface. A lambda that captures a `var`, a
+ * `heap` value, a pointer or a view (or a value that hides one of these)
+ * shares that with every copy of the closure, with no lock; so does an
+ * implementor that holds such a value in a field. A `func` type with such
+ * a lambda, and an interface with such an implementor, is then not
+ * thread-safe wherever a value of it crosses to another thread, unless
+ * the type is written `threadsafe`, which is checked where the value is
+ * made (5.3.1).
+ *
+ * The table is built for the thread rule (and its task facts) and is off
+ * everywhere else. `arena` holds the texts of the reasons; NULL when only
+ * the hash is wanted. */
+void iron_thread_hidden_build(const Iron_Program *program, Iron_Arena *arena);
+void iron_thread_hidden_free(void);
+uint64_t iron_thread_hidden_hash(void);
+bool iron_thread_may_hide(const Iron_Type *t);
 
 
 bool iron_sync_type(const Iron_Type *t);

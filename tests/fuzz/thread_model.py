@@ -51,6 +51,17 @@ captured `var`s; tasks
 `for` loops with bindings declared again on each turn; atomic flags and
 channels used as signals, with accesses before and after the signal.
 
+Values that hide state (#1467): a `Counter` holds a `func` field whose
+closure writes a `var` it captured, so every copy of the value writes the
+same cell with no lock, and its type does not say so. It is used as it is
+and inside a `func` value, a list, an optional, a tuple, an enum payload,
+a generic object and an interface value, and it crosses by a task's
+capture, a task's result, a channel, a lock and a callee that starts a
+task. The first half runs the closure's cell as the place it is; the
+second states the rule: such a value is not thread-safe, so no task may
+name one made outside it, in a lock or out of one, and no channel another
+thread uses may carry one.
+
 Every program has a second writing (`Prog.handles`), in which each lock,
 channel and flag is made behind a `shared` handle and tasks capture the
 handle. A handle to a synchronization object is that object under one more
@@ -150,6 +161,80 @@ object Job impl Work {
     }
 }
 ''',
+    # a value that hides state: every copy of a `Counter` runs the same
+    # closure over the same `var` (#1467)
+    'counter': '''object Counter {
+    val bump: func() -> Int
+}
+
+func make_counter() -> Counter {
+    var n = 0
+    return Counter(func() -> Int {
+        n = n + 1
+        return n
+    })
+}
+
+object Wrap[T] {
+    val item: T
+}
+
+enum Slot {
+    Empty,
+    Full(Counter),
+}
+
+interface Ticker {
+    readonly func tick() -> Int
+}
+
+object ByCounter impl Ticker {
+    val c: Counter
+    readonly func tick() -> Int {
+        return self.c.bump()
+    }
+}
+
+func first_of(p: (Counter, Int)) -> Int {
+    val (a, k) = p
+    return a.bump() + k
+}
+
+func as_optional(c: Counter) -> Counter? {
+    return c
+}
+
+func use_optional(x: Counter?) -> Int {
+    if x != null {
+        return x.bump()
+    }
+    return 0
+}
+
+func poke(s: Slot) -> Int {
+    match s {
+        Slot.Full(c) -> {
+            return c.bump()
+        }
+        Slot.Empty -> {
+            return 0
+        }
+    }
+    return 0
+}
+
+func as_ticker(c: Counter) -> Ticker {
+    return ByCounter(c)
+}
+''',
+    # (after `counter` in the order the helpers are written)
+    'kdetach': '''func kdetach(c: Counter) {
+    spawn("detached") {
+        c.bump()
+        return 0
+    }
+}
+''',
     'slip': '''func slip(m: Mutex[shared Cell]) {
     val q: shared Cell = m.lock().get()
     q.v = q.v + 1
@@ -183,7 +268,41 @@ object Job impl Work {
 #   ('if0', body)             `if i == 0`, in a loop
 #   ('continue',)
 
+#
+# Values that hide state (#1467); `<w>` is a key of KW, the way the
+# `Counter` is held:
+#   ('decl', 'counter', name, None)       `val name = make_counter()`
+#   ('decl', 'kw:<w>', name, counter)     the counter inside a value
+#   ('decl', 'cmutex:<w>', name, counter) a lock that holds such a value
+#   ('decl', 'cchan:<w>', name, None)     a channel of such values
+#   ('acc', 'k:<w>', name, 'w')           the closure is called
+#   ('acc', 'kguard:<w>', lock, 'w')      called under a guard of the lock
+#   ('acc', 'krecv:<w>', chan, 'w')       one is received, and called
+#   ('acc', 'kdetach', counter, 'w')      a callee starts a task that calls it
+#   ('sendk', chan, counter, <w>)        the value is made in the send
+#   ('spawnr', handle, body, name)        a task whose result is `name`
+#   ('awaitr', handle, name)              `val name = await handle`
+
 WRITE_ONLY = {'hmethod', 'touch', 'locked', 'slip', 'detach'}
+
+# how a Counter is held: the type, the value made from the counter `{c}`,
+# and a call of its closure through `{x}`
+KW = {
+    'obj': ('Counter', '{c}', '{x}.bump()'),
+    'func': ('func() -> Int', '{c}.bump', '{x}()'),
+    'list': ('[Counter]', '[{c}]', '{x}[0].bump()'),
+    'optional': ('Counter?', 'as_optional({c})', 'use_optional({x})'),
+    'tuple': ('(Counter, Int)', '({c}, 1)', 'first_of({x})'),
+    'enum': ('Slot', 'Slot.Full({c})', 'poke({x})'),
+    'generic': ('Wrap[Counter]', 'Wrap[Counter]({c})', '{x}.item.bump()'),
+    'interface': ('Ticker', 'as_ticker({c})', '{x}.tick()'),
+}
+
+
+def hides(word):
+    """Is this declaration or access form one of a value that hides state?"""
+    return word in ('counter', 'kdetach') or word.split(':')[0] in ('kw', 'cmutex', 'cchan', 'k',
+                                                                    'kguard', 'krecv')
 
 
 class Prog:
@@ -201,6 +320,20 @@ class Prog:
 
 def _acc_lines(form, name, rw, uid):
     w = rw == 'w'
+    if form == 'kdetach':
+        return [f'kdetach({name})']
+    if ':' in form:
+        kind, wrap = form.split(':')
+        ty, _, call = KW[wrap]
+        if kind == 'k':
+            return [f'eat({call.format(x=name)})']
+        if kind == 'kguard':
+            g = f'guard{uid}'
+            return ['{', f'    val {g} = {name}.lock()',
+                    f'    eat({call.format(x=g + ".get()")})', '}']
+        if kind == 'krecv':
+            q = f'got{uid}'
+            return [f'val {q}: {ty} = {name}.recv()', f'eat({call.format(x=q)})']
     if form == 'global_read':
         return ['eat(global_cell.v)']
     if form == 'global_store':
@@ -261,11 +394,22 @@ def _acc_lines(form, name, rw, uid):
 
 
 # What a `shared` handle may name on any thread (manual 6.9.8).
-SYNC_DECLS = {'flag', 'chan', 'mutex', 'mutexof', 'mutexh', 'rwlock', 'hchan', 'wchan'}
+SYNC_DECLS = {'flag', 'chan', 'mutex', 'mutexof', 'mutexh', 'rwlock', 'hchan', 'wchan', 'cmutex',
+              'cchan'}
 
 
 def _decl_line(how, name, of, handles=False):
-    h = 'shared ' if handles and how in SYNC_DECLS else ''
+    h = 'shared ' if handles and how.split(':')[0] in SYNC_DECLS else ''
+    if how == 'counter':
+        return f'val {name} = make_counter()'
+    if ':' in how:
+        kind, wrap = how.split(':')
+        ty, make, _ = KW[wrap]
+        if kind == 'kw':
+            return f'val {name}: {ty} = {make.format(c=of)}'
+        if kind == 'cmutex':
+            return f'val {name} = {h}Mutex[{ty}]({make.format(c=of)})'
+        return f'val {name} = {h}Channel[{ty}](8)'
     return {
         'new': f'val {name} = shared Cell(0)',
         'alias': f'val {name} = {of}',
@@ -298,6 +442,8 @@ def render(prog):
 
     def helpers(stmts):
         for s in stmts:
+            if s[0] in ('decl', 'acc') and hides(s[1]):
+                yield 'counter'
             if s[0] == 'acc' and s[1] in HELPERS:
                 yield s[1]
             elif s[0] == 'decl' and s[1] in ('global', 'parcel'):
@@ -306,7 +452,7 @@ def render(prog):
                 yield 'drain'
             elif s[0] == 'decl' and s[1] in ('work', 'wchan'):
                 yield 'work'
-            elif s[0] == 'spawn':
+            elif s[0] in ('spawn', 'spawnr'):
                 yield from helpers(s[2])
             elif s[0] in ('loop', 'if0'):
                 yield from helpers(s[1])
@@ -342,6 +488,16 @@ def render(prog):
                 block(s[2], ind + 1, depth, True)
                 out.append(pad + '    return 0')
                 out.append(pad + '}')
+            elif k == 'spawnr':
+                uid[0] += 1
+                out.append(pad + f'val {s[1]} = spawn("task{uid[0]}") {{')
+                block(s[2], ind + 1, depth, True)
+                out.append(pad + f'    return {s[3]}')
+                out.append(pad + '}')
+            elif k == 'awaitr':
+                out.append(pad + f'val {s[2]} = await {s[1]}')
+            elif k == 'sendk':
+                out.append(pad + f'{s[1]}.send({KW[s[3]][1].format(c=s[2])})')
             elif k == 'await':
                 out.append(pad + f'await {s[1]}')
             elif k == 'set':
@@ -494,17 +650,32 @@ class Run:
         task.last = e.id
         return e
 
-    def _thread(self, task, body, env, depth):
+    def _thread(self, task, body, env, depth, result=None):
         self._event(task, None, what='start')
-        yield from self._block(task, body, dict(env), [])
+        env = dict(env)
+        yield from self._block(task, body, env, [])
+        task.result = env.get(result)
         self._event(task, None, what='end')
         task.done = True
+
+    @staticmethod
+    def _hidden_cell(x):
+        """The cell the closure in X writes."""
+        while not isinstance(x, _Cell) or isinstance(x, _Mutex):
+            x = x.c
+        return x
 
     def _block(self, task, stmts, env, counters):
         """Runs STMTS; returns 'continue' when one was reached."""
         for s in stmts:
             k = s[0]
-            if k == 'decl':
+            if k == 'decl' and hides(s[1]):
+                kind = s[1].split(':')[0]
+                src = env.get(s[3])
+                env[s[2]] = (_Cell() if kind == 'counter' else _Holder(src) if kind == 'kw'
+                             else _Mutex(src) if kind == 'cmutex'
+                             else self._new(_Chan(), self.chans))
+            elif k == 'decl':
                 how, name, of = s[1], s[2], s[3]
                 src = env.get(of)
                 env[name] = {
@@ -525,20 +696,27 @@ class Run:
                 }[how]()
             elif k == 'acc':
                 yield from self._access(task, s, env)
-            elif k == 'spawn':
+            elif k in ('spawn', 'spawnr'):
                 child = _Task(len(self.tasks))
                 self.tasks.append(child)
                 e = self._event(task, s, what='spawn')
                 child.last = e.id
                 if s[1]:
                     env[s[1]] = child
-                self._spawned.append(self._thread(child, s[2], dict(env), 0))
-            elif k == 'await':
+                self._spawned.append(self._thread(child, s[2], dict(env), 0,
+                                                  s[3] if k == 'spawnr' else None))
+            elif k in ('await', 'awaitr'):
                 child = env[s[1]]
                 while not child.done:
                     yield
                 e = self._event(task, s, what='await')
                 self.after[child.last].add(e.id)
+                if k == 'awaitr':
+                    env[s[2]] = child.result
+            elif k == 'sendk':
+                e = self._event(task, s, what='send')
+                e.form = self._hidden_cell(env[s[2]])
+                env[s[1]].sends.append(e)
             elif k == 'set':
                 env[s[1]].sets.append(self._event(task, s, what='set'))
             elif k == 'wait':
@@ -599,7 +777,34 @@ class Run:
         form, name, rw = s[1], s[2], s[3]
         x = env[name]
         w = rw == 'w'
-        if form in ('recvh', 'recvw'):
+        if hides(form):
+            kind = form.split(':')[0]
+            if kind == 'krecv':
+                while len(x.sends) <= len(x.recvs):
+                    yield
+                cell = x.sends[len(x.recvs)].form
+                x.recvs.append(self._event(task, s, what='recv'))
+                self._event(task, s, ('cell', cell.id), True, 'closure call').form = form
+            elif kind == 'kguard':
+                held = task.locks
+                task.locks = held | {(x.id, 'w')}
+                self._event(task, s, ('cell', self._hidden_cell(x).id), True, 'locked closure call')
+                task.locks = held
+            elif kind == 'kdetach':
+                child = _Task(len(self.tasks))
+                self.tasks.append(child)
+                child.last = self._event(task, s, what='spawn').id
+
+                def body(child=child, cell=self._hidden_cell(x), s=s):
+                    self._event(child, None, what='start')
+                    self._event(child, s, ('cell', cell.id), True, 'closure call in detached task')
+                    self._event(child, None, what='end')
+                    child.done = True
+                    yield
+                self._spawned.append(body())
+            else:
+                self._event(task, s, ('cell', self._hidden_cell(x).id), True, 'closure call')
+        elif form in ('recvh', 'recvw'):
             while len(x.sends) <= len(x.recvs):
                 yield
             cell = x.sends[len(x.recvs)].form
@@ -807,7 +1012,7 @@ def _new_only(prog):
                 new.add(s[1])
             elif s[0] in ('sendh', 'drain'):
                 other.add(s[1])
-            elif s[0] == 'spawn':
+            elif s[0] in ('spawn', 'spawnr'):
                 walk(s[2])
             elif s[0] in ('loop', 'if0'):
                 walk(s[1])
@@ -859,7 +1064,7 @@ def _uses(prog):
                     kept[s[2]] = kept.get(s[2], 0) + 1
                 if spawn is not None:
                     captured.setdefault(s[2], set()).add(spawn)
-            elif s[0] == 'spawn':
+            elif s[0] in ('spawn', 'spawnr'):
                 go(s[2], id(s) if spawn is None else spawn, path + (id(s),))
             elif s[0] == 'loop':
                 go(s[1], spawn, path + (id(s),))
@@ -869,9 +1074,63 @@ def _uses(prog):
     return kept, captured, users, sent, seen
 
 
+def _hidden_verdict(prog, lines):
+    """Why a program is rejected for a value that hides state, or None. Such
+    a value is not thread-safe (5.3.1): a task may not name one that was
+    made outside it, as it is, inside another value or inside a lock; a
+    channel that another thread uses may not be sent one; and a function
+    may not give one to a task it starts."""
+    home, uses = {}, {}
+
+    def scan(stmts, chain):
+        for s in stmts:
+            k = s[0]
+            if k == 'decl':
+                home[s[2]] = chain
+            elif k == 'awaitr':
+                home[s[2]] = chain
+            elif k == 'sendk' or (k == 'acc' and s[1].startswith('krecv:')):
+                uses.setdefault(s[1] if k == 'sendk' else s[2], set()).add(chain)
+            if k in ('spawn', 'spawnr'):
+                scan(s[2], chain + (id(s),))
+            elif k in ('loop', 'if0'):
+                scan(s[1], chain)
+    scan(prog.body, ())
+
+    def judge(stmts, chain):
+        for s in stmts:
+            k, line = s[0], lines.get(id(s), 0)
+            named = None
+            if k == 'decl' and hides(s[1]) and s[3]:
+                named = s[3]
+            elif k == 'acc' and s[1] == 'kdetach':
+                return f'a value that hides state is given to a task by a callee: line {line}'
+            elif k == 'acc' and hides(s[1]) and not s[1].startswith('krecv:'):
+                named = s[2]
+            elif k == 'sendk':
+                named = s[2]
+                if uses[s[1]] != {home[s[1]]}:
+                    return f'a value that hides state is sent to another thread: line {line}'
+            if named is not None and home[named] != chain:
+                return f'a task captures a value that hides state: {named} at line {line}'
+            if k in ('spawn', 'spawnr'):
+                r = judge(s[2], chain + (id(s),))
+            elif k in ('loop', 'if0'):
+                r = judge(s[1], chain)
+            else:
+                r = None
+            if r:
+                return r
+        return None
+    return judge(prog.body, ())
+
+
 def verdict(prog, lines=None):
     """('accept', '') or ('reject', why) as manual 6.9.8 states the rule."""
     lines = lines or {}
+    hidden = _hidden_verdict(prog, lines)
+    if hidden:
+        return 'reject', hidden
     kept, captured, users, sent, decls = _uses(prog)
     new_only = _new_only(prog)
     sets = {}                   # signal name -> number of set/send statements
@@ -880,7 +1139,7 @@ def verdict(prog, lines=None):
         for s in stmts:
             if s[0] in ('set', 'send'):
                 sets[s[1]] = sets.get(s[1], 0) + 1
-            elif s[0] == 'spawn':
+            elif s[0] in ('spawn', 'spawnr'):
                 count(s[2])
             elif s[0] in ('loop', 'if0'):
                 count(s[1])
@@ -952,6 +1211,10 @@ def verdict(prog, lines=None):
         """The abstract accesses of one access statement, and the task it
         leaves running, if any."""
         form, name, rw = s[1], s[2], s[3]
+        if hides(form):
+            # judged as a whole, before the walk: its closure's cell is no
+            # `shared` object
+            return [], None
         v = env[name]
         line = lines.get(id(s), 0)
         w = rw == 'w' or form in WRITE_ONLY
@@ -1068,7 +1331,7 @@ def verdict(prog, lines=None):
                     if me is not None:
                         me.unended = True
                         me.accs += child.accs
-            elif k == 'spawn':
+            elif k in ('spawn', 'spawnr'):
                 inst = _Inst(s)
                 inst.plain = True
                 inst.turn = turn
@@ -1091,12 +1354,14 @@ def verdict(prog, lines=None):
                     me.accs += inst.accs    # what its task does, it may do meanwhile
                     me.gone += inst.gone
                     me.plain = False
-            elif k == 'await':
+            elif k in ('await', 'awaitr'):
                 inst = env[s[1]][1]
                 if inst in open_ and not inst.unended:
                     open_.remove(inst)
                 if inst.rest in open_ and not inst.unended:
                     open_.remove(inst.rest)
+                if k == 'awaitr':
+                    env[s[2]] = ('wrap',)
             elif k in ('set', 'send'):
                 if me is not None:
                     sig = env[s[1]]
