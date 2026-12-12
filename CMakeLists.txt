@@ -2299,6 +2299,14 @@ if(UNIX)
         PASS_REGULAR_EXPRESSION "total: check off"
         FAIL_REGULAR_EXPRESSION "FAIL:")
 
+    if(NOT IRON_ENABLE_SANITIZERS AND UNIX)
+        add_test(NAME test_diagnostic_budget
+            COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/diagnostic_budget.sh
+                       $<TARGET_FILE:ironc>)
+        set_tests_properties(test_diagnostic_budget PROPERTIES
+            LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endif()
+
     # The cost of `ironc check` itself on programs that import every module
     # and only `ml` (#1165): a lookup that scans every declaration once per
     # call made it quadratic in what a program imports. The limit grows
