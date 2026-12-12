@@ -1,0 +1,11 @@
+// #1550: an unqualified pattern names a variant of the subject's enum, not of another enum.
+enum In { X(Int), Y }
+enum Q { W(Int) }
+
+func main() {
+    val n = In.X(1)
+    match n {
+        W(a) -> { println("w {a + 1}") }   // E0228
+        else -> { println("e") }
+    }
+}

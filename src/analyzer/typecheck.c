@@ -14471,6 +14471,19 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->pattern->span,
                                msg, "an integer subject takes integer constants as arms");
                     bind_subj = iron_type_make_primitive(IRON_TYPE_ERROR);
+                } else if (!top->enum_name && top->variant_name && subj &&
+                           subj->kind == IRON_TYPE_ENUM && subj->enu.decl &&
+                           find_variant_index(subj->enu.decl, top->variant_name) < 0) {
+                    /* An unqualified pattern names a variant of the
+                     * subject's enum; another enum's variant, or no variant
+                     * at all, used to reach the C compiler. */
+                    Iron_EnumDecl *sed = subj->enu.decl;
+                    char msg[512];
+                    snprintf(msg, sizeof(msg), "enum '%s' has no variant '%s'",
+                             sed->name ? sed->name : "?", top->variant_name);
+                    emit_error(ctx, IRON_ERR_UNKNOWN_VARIANT, mc->pattern->span, msg,
+                               iron_enum_variant_help(ctx->arena, sed, top->variant_name));
+                    bind_subj = iron_type_make_primitive(IRON_TYPE_ERROR);
                 }
                 /* Recursively define all binding variables (including nested patterns) */
                 tc_define_pattern_bindings(ctx, bind_subj, mc->pattern);

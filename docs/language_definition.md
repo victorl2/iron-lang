@@ -1627,7 +1627,8 @@ Patterns:
 An arm must be a pattern of the subject's kind: a variant pattern on an
 integer subject, or an arm of any other type that is not an integer
 (`String`, `Float`, `Bool`, `null`, another enum) on an integer or enum
-subject, is a type error (`E0202`).
+subject, is a type error (`E0202`). On an enum subject a pattern written
+without its qualifier must name one of the subject's variants (`E0228`).
 
 A match on an enum or interface must cover every variant or implementor,
 or have an `else` arm (`E0224`); an arm that can never match is an error

@@ -1,0 +1,11 @@
+// #1550: an unqualified pattern on a plain enum subject names one of its variants.
+enum In { X(Int) }
+enum C { R, G }
+
+func main() {
+    val n = C.R
+    match n {
+        X(a) -> { println("x {a + 1}") }   // E0228
+        else -> { println("e") }
+    }
+}
