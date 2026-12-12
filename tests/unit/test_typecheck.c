@@ -565,6 +565,55 @@ void test_tc_adt_enum_construct_arity_error(void) {
     TEST_ASSERT_TRUE(has_error(225));
 }
 
+/* #1548: a nested pattern's binding count is checked, once, at the nested
+ * pattern; a top level pattern's count is reported once, not twice. */
+static int count_error_at(int code, uint32_t *line, uint32_t *col) {
+    int n = 0;
+    for (int i = 0; i < g_diags.count; i++) {
+        if (g_diags.items[i].code != code) continue;
+        if (n == 0 && line) *line = g_diags.items[i].span.line;
+        if (n == 0 && col)  *col  = g_diags.items[i].span.col;
+        n++;
+    }
+    return n;
+}
+
+void test_tc_nested_pattern_arity_error(void) {
+    const char *src =
+        "enum In { X(Int, Int) }\n"
+        "enum Out { A(In), B }\n"
+        "func main() {\n"
+        "  val o = Out.A(In.X(1, 2))\n"
+        "  match o {\n"
+        "    Out.A(In.X(a)) -> { println(\"x {a}\") }\n"
+        "    Out.B -> { println(\"b\") }\n"
+        "  }\n"
+        "}\n";
+    parse_and_resolve(src);
+    uint32_t line = 0, col = 0;
+    TEST_ASSERT_EQUAL_INT(1, count_error_at(IRON_ERR_PATTERN_ARITY, &line, &col));
+    TEST_ASSERT_EQUAL_UINT32(6, line);
+    TEST_ASSERT_EQUAL_UINT32(11, col);
+    TEST_ASSERT_TRUE(has_error_msg_substring("X expects 2 field(s) but pattern has 1"));
+}
+
+void test_tc_top_pattern_arity_error_once(void) {
+    const char *src =
+        "enum In { X(Int, Int), N }\n"
+        "func main() {\n"
+        "  val i = In.X(1, 2)\n"
+        "  match i {\n"
+        "    In.X(a) -> { println(\"x {a}\") }\n"
+        "    In.N -> { println(\"n\") }\n"
+        "  }\n"
+        "}\n";
+    parse_and_resolve(src);
+    uint32_t line = 0, col = 0;
+    TEST_ASSERT_EQUAL_INT(1, count_error_at(IRON_ERR_PATTERN_ARITY, &line, &col));
+    TEST_ASSERT_EQUAL_UINT32(5, line);
+    TEST_ASSERT_EQUAL_UINT32(5, col);
+}
+
 /* Test 29: Non-exhaustive match on ADT enum produces IRON_ERR_NONEXHAUSTIVE_MATCH (224) */
 void test_tc_adt_exhaustive_error(void) {
     const char *src =
@@ -3731,6 +3780,8 @@ int main(void) {
     RUN_TEST(test_int32_explicit_cast_no_error);
     RUN_TEST(test_tc_adt_enum_construct_type);
     RUN_TEST(test_tc_adt_enum_construct_arity_error);
+    RUN_TEST(test_tc_nested_pattern_arity_error);
+    RUN_TEST(test_tc_top_pattern_arity_error_once);
     RUN_TEST(test_tc_adt_exhaustive_error);
     RUN_TEST(test_tc_adt_exhaustive_with_else);
     RUN_TEST(test_tc_adt_unreachable_arm);
