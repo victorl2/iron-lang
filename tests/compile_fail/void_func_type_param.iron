@@ -1,0 +1,4 @@
+// A function type with a Void parameter (#1533).
+func g(h: func(Void) -> Int) -> Int { return 1 }     // E0388
+
+func main() {}

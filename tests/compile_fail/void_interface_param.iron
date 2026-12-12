@@ -1,0 +1,6 @@
+// An interface method with a Void parameter (#1533).
+interface I {
+    func take(x: Void)                               // E0388
+}
+
+func main() {}

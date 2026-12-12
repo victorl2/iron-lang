@@ -1,5 +1,5 @@
 // A list of Void inside a function type (#1428).
 func main() {
-    val h: func() -> [Void] = func() -> [Void] { return [] }
+    val h: func() -> [Void] = func() -> [Void] { return [] }  // E0388
     h()
 }

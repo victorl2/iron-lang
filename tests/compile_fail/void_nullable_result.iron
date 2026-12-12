@@ -1,0 +1,6 @@
+// A result of type Void? (#1533): a result is Void or a type with values.
+func g() -> Void? { return null }                    // E0388
+
+func main() {
+    g()
+}

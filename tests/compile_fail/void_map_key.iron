@@ -1,0 +1,5 @@
+// A Map with Void keys and a Set of Void.
+func g(m: Map[Void, Int]) {}                         // E0388
+func h(s: Set[Void]) {}                              // E0388
+
+func main() {}

@@ -1,0 +1,6 @@
+// A parameter of type Void? (#1533).
+func g(x: Void?) -> Int { return 1 }                 // E0388
+
+func main() {
+    println("{g(null)}")
+}

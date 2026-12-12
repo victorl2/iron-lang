@@ -1,0 +1,6 @@
+// `shared` of a call that returns nothing (#1533).
+func f() {}
+
+func main() {
+    val x = shared f()                               // E0388
+}

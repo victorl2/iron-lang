@@ -678,6 +678,9 @@ typedef struct {
     /* `f.type` in a type position inside a reflected-field loop. */
     const char   *reflected_field;
     struct Iron_Type *simd_type;  /* resolved vector shape for HIR lowering */
+    /* Written after `->` as the result of a function, method, lambda,
+     * interface method or function type: where a bare `Void` is allowed. */
+    bool          is_result;
 } Iron_TypeAnnotation;
 
 #define IRON_LAYOUT_HINT_NONE 0

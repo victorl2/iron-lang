@@ -1,0 +1,4 @@
+// A Map with Void values (#1533).
+func main() {
+    val m: Map[String, Void] = Map()                 // E0388
+}

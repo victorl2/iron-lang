@@ -1,0 +1,6 @@
+// `heap` of a call that returns nothing (#1533).
+func f() {}
+
+func main() {
+    val x = heap f()                                 // E0388
+}

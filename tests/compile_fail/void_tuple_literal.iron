@@ -1,0 +1,7 @@
+// A tuple literal with a call that returns nothing (#1533).
+func f() {}
+
+func main() {
+    val (a, b) = (f(), 1)                            // E0388
+    println("{b}")
+}

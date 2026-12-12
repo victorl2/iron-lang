@@ -358,7 +358,7 @@ Another element of a list decides it (`[Maybe.Nothing, Maybe.Just(1)]` is a
 | `Float32`, `Float64` | floats of the given width |
 | `Bool` | `true` or `false` |
 | `String` | an immutable sequence of Unicode characters, stored as UTF-8 (it may also hold arbitrary bytes, section 1.4) |
-| `Void` | the unit type for functions without a result, also used as a generic argument in types such as `Result[Void, E]` |
+| `Void` | the result type of a function that returns nothing; it has no values (section 2.1.1) |
 
 Arithmetic on the same integer type wraps on overflow (two's complement).
 Integer division truncates toward zero and division by zero panics at run
@@ -369,6 +369,70 @@ Strings are values: copying a string copies a reference to shared,
 reference-counted characters and never mutates them. `len(s)` and
 `s.len()` count characters (code points); `s.byte_len()` counts bytes.
 Iterating a string with `for` yields one-character strings.
+
+#### 2.1.1 Where `Void` is allowed
+
+`Void` has no values, so nothing can hold, pass or store one. It is
+written in three places only:
+
+- **As a result type**: of a function, a method, a lambda, an interface
+  method and a function type (`func() -> Void`, section 2.5). The result is
+  `Void` itself: `-> Void?`, `-> [Void]` and `-> (Void, Int)` are not
+  results of type `Void`.
+- **As the pointee of an opaque unchecked pointer**: `*unchecked Void`,
+  its nullable form `?*unchecked Void`, and `Ptr.cast[Void](p)`
+  (section 6.5).
+- **As a type argument of an enum**: `Result[Void, E]`. A variant whose
+  payload is that type parameter then carries nothing and is built with no
+  argument, `Result.Ok()`. In a `match` its payload is skipped with `_`
+  (`Result.Ok(_)`); it cannot be bound to a name. A type parameter can be
+  `Void` only when it is the whole payload of every variant that uses it,
+  as `T` is in `Ok(T)`: for `enum Pair[T] { Two(T, Int) }`,
+  `enum Many[T] { All([T]) }` or `enum Maybe[T] { Some(T?) }`, `Pair[Void]`,
+  `Many[Void]` and `Maybe[Void]` are errors.
+
+Every other position is `E0388`, "Void is not allowed here", reported
+where the code is written:
+
+- a written type: a parameter (of a function, method, lambda, interface
+  method, extern function or function type), a local or global binding, a
+  field, an enum payload, a tuple element, `Void?`, a list or fixed array
+  of `Void`, a checked pointer `*Void`, `shared Void` and `weak Void`, and
+  a type argument of anything that is not an enum (`Map[String, Void]`,
+  `Set[Void]`, `Channel[Void]`, `Box[Void]`, `Mutex[Void]`, `Task[Void]`,
+  `View[Void]`, `Simd[Void, 4]`, a generic object `Cell[Void]`, a generic
+  function `f[Void](...)`);
+- a call that returns nothing, used as a value: the initializer of a
+  binding (`val x = f()`), an argument, an operand (`f() == f()`), an
+  element of a list or tuple, the right side of an assignment, a
+  condition, the operand of `heap` or `shared`, a part of an interpolated
+  string. Such a call is a statement of its own;
+- a type parameter of a generic function, method or object that inference
+  would make `Void`: `apply(f)` for `func apply[U](g: func() -> U) -> U`
+  and an `f` that returns nothing, `count(r)` for
+  `func count[T](r: Result[T, Int])` and a `Result[Void, Int]`, and
+  `xs.map(log)` for a `log` that returns nothing (a list of `Void`).
+
+The lowercase word `void` is not a type: it is an ordinary identifier.
+
+```iron
+enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+func save(n: Int) -> Result[Void, String] {
+    if n < 0 { return Result.Err("negative") }
+    return Result.Ok()
+}
+
+func main() {
+    match save(3) {
+        Result.Ok(_) -> { println("saved") }
+        Result.Err(why) -> { println("failed: {why}") }
+    }
+}
+```
 
 ### 2.2 Nullable types
 
@@ -1217,8 +1281,10 @@ fixed arrays; `(a, b)` with two or more elements is a tuple literal.
 ### 3.6 Enum values
 
 `Color.Red` names a unit variant and `Shape.Circle(1.0)` constructs a
-variant with a payload. Enum values are compared with `==` and taken apart
-with `match` (section 4.7).
+variant with a payload. A variant whose payload is a type parameter that
+is `Void` is constructed with no argument: `Result.Ok()` for a
+`Result[Void, E]` (section 2.1.1). Enum values are compared with `==` and
+taken apart with `match` (section 4.7).
 
 ### 3.7 Lambdas and closures
 
@@ -1547,7 +1613,8 @@ Patterns:
   field. The `Enum.` qualifier may be omitted when the variant name is
   unambiguous. A pattern may not bind a name that already exists in scope
   (`E0227`), and the number of bindings must equal the payload arity
-  (`E0225`).
+  (`E0225`). A payload that is `Void` (`Ok` of a `Result[Void, E]`) is
+  skipped with `_`; binding it to a name is `E0388`.
 - An integer literal (or constant expression) matches that value of an
   integer subject; an `else` arm is then required (`E0224`).
 - For an interface subject, `Type(name)` matches when the value holds a
@@ -3188,11 +3255,11 @@ storage lives and stays in place. `Ptr.cast[U](p)` converts a
 `*unchecked T` to a `*unchecked U` at the same address. The caller must
 ensure that the storage is suitable for `U` before accessing it.
 
-The unit type `Void` can also serve as the pointee of an opaque unchecked
+`Void` can also serve as the pointee of an opaque unchecked
 pointer. `*unchecked Void` and its nullable form `?*unchecked Void` both
 use C `void *` in extern declarations. Cast to the concrete pointee type
 before reading, writing, accessing a field, indexing or doing pointer
-arithmetic (E0383). A checked `*Void` is also E0383. In borrow-checked
+arithmetic (E0383). A checked `*Void` is E0388 (section 2.1.1). In borrow-checked
 code, use unchecked pointers inside functions marked `//iron:noborrow`.
 
 A pointer to a collection does not expose that collection's methods or
@@ -8070,7 +8137,8 @@ codes cited in this manual:
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
-| E0383 | checked pointer to `Void`, or pointee access or arithmetic on an opaque unchecked pointer |
+| E0383 | pointee access or arithmetic on an opaque unchecked pointer |
+| E0388 | `Void` outside a result type, `*unchecked Void` and a type argument of an enum (2.1.1) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
 | E0384 | a function can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |

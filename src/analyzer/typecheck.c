@@ -67,11 +67,27 @@
 #define TUPLE_LIST_HELP "tuples return several values and are taken apart at once; " \
                         "for a list of records, declare an object with named fields"
 
-/* Void has no value to store. A list of it compiled into C that used a
- * list type the runtime does not have (#1428). */
-#define VOID_LIST_MSG  "a list cannot have the element type Void"
-#define VOID_LIST_HELP "Void has no value to store in a list; " \
-                       "give the elements a type that has values"
+/* Where Void is allowed (manual 2.1.1, #1428, #1533): as a result type, as
+ * the pointee of `*unchecked Void`, as a type argument of an enum. Every
+ * other position is E0388 with this message; the help says what the
+ * position was. */
+#define VOID_MSG        "Void is not allowed here"
+#define VOID_HELP_TYPE  "Void is the result type of a function that returns nothing " \
+                        "(`-> Void`), the pointee of `*unchecked Void`, or a type " \
+                        "argument of an enum (`Result[Void, E]`); it has no value " \
+                        "to hold, pass or store"
+#define VOID_HELP_PTR   "a pointer to Void is opaque: write `*unchecked Void`"
+#define VOID_HELP_VALUE "this call returns nothing, so it has no value to use; " \
+                        "call it as a statement of its own"
+#define VOID_HELP_INFER "the type inferred here has Void where a value is held; " \
+                        "Void is only a result type, the pointee of `*unchecked Void` " \
+                        "or a type argument of an enum"
+#define VOID_HELP_ENUM  "a type parameter of an enum can be Void only when it is " \
+                        "the whole payload of every variant that uses it, as in `Ok(T)`"
+#define VOID_HELP_GENERIC "a type parameter of a generic function or object cannot be " \
+                        "Void: its instance would hold or pass a value of it"
+#define VOID_HELP_BIND  "a variant whose payload is Void carries nothing: " \
+                        "write `_` in its place"
 
 #define LOOP_VAR_MUT_HELP \
     "the loop variable is a copy of the element; index the collection " \
@@ -248,11 +264,16 @@ typedef struct {
      * binding has the tuple list in its type and in its literal (#322). */
     const char        *tuple_list_file;
     uint32_t           tuple_list_line;
-    /* Where "a list cannot have the element type Void" was last reported:
-     * the same list type is met in the annotation, in the value and again
-     * when a signature is resolved a second time. */
-    const char        *void_list_file;
-    uint32_t           void_list_line;
+    /* The expression that is a statement of its own: the one place a call
+     * that returns nothing may stand (E0388 elsewhere). */
+    const Iron_Node   *stmt_expr;
+    /* The receiver of the method call being checked: Void there is E0220,
+     * which names the method. */
+    const Iron_Node   *void_receiver;
+    /* Set by the caller for the next annotation resolved: it is the pointee
+     * of `*unchecked`, a type argument of an enum or of `Ptr.cast`, where a
+     * bare `Void` is allowed. Read and cleared on entry. */
+    bool               void_arg_ok;
     /* Where a private interface of another file was last reported: an
      * annotation is resolved more than once (signature pre-pass, body). */
     const char        *private_iface_file;
@@ -328,55 +349,56 @@ static void report_tuple_list(TypeCtx *ctx, Iron_Span sp) {
     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, sp, TUPLE_LIST_MSG, TUPLE_LIST_HELP);
 }
 
-/* Does `t` name a list or a fixed array of Void, at any depth? */
-static bool has_void_list(const Iron_Type *t, int depth) {
+/* Does `t` have Void where a value is held, at any depth? Not the type
+ * Void itself (a result), not the result of a function type, the pointee
+ * of an unchecked pointer or a type argument of an enum. */
+static bool has_void_position(const Iron_Type *t, int depth) {
     if (!t || depth > 24) return false;
+#define VOID_AT(x) ((x) && ((x)->kind == IRON_TYPE_VOID || has_void_position((x), depth + 1)))
     switch ((int)t->kind) {
-        case IRON_TYPE_ARRAY:
-            return (t->array.elem && t->array.elem->kind == IRON_TYPE_VOID) ||
-                   has_void_list(t->array.elem, depth + 1);
-        case IRON_TYPE_NULLABLE: return has_void_list(t->nullable.inner, depth + 1);
-        case IRON_TYPE_RC:       return has_void_list(t->rc.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return has_void_list(t->weak_rc.inner, depth + 1);
-        case IRON_TYPE_PTR:      return has_void_list(t->ptr.pointee, depth + 1);
-        case IRON_TYPE_VIEW:     return has_void_list(t->view.elem, depth + 1);
+        case IRON_TYPE_ARRAY:    return VOID_AT(t->array.elem);
+        case IRON_TYPE_NULLABLE: return VOID_AT(t->nullable.inner);
+        case IRON_TYPE_RC:       return VOID_AT(t->rc.inner);
+        case IRON_TYPE_WEAK_RC:  return VOID_AT(t->weak_rc.inner);
+        case IRON_TYPE_VIEW:     return VOID_AT(t->view.elem);
+        case IRON_TYPE_SIMD:     return VOID_AT(t->simd.elem);
+        case IRON_TYPE_PTR:
+            if (t->ptr.pointee && t->ptr.pointee->kind == IRON_TYPE_VOID)
+                return !t->ptr.is_unchecked;
+            return has_void_position(t->ptr.pointee, depth + 1);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (has_void_list(t->tuple.elem_types[i], depth + 1)) return true;
+                if (VOID_AT(t->tuple.elem_types[i])) return true;
             return false;
         case IRON_TYPE_FUNC:
             for (int i = 0; i < t->func.param_count; i++)
-                if (has_void_list(t->func.param_types[i], depth + 1)) return true;
-            return has_void_list(t->func.return_type, depth + 1);
+                if (VOID_AT(t->func.param_types[i])) return true;
+            return has_void_position(t->func.return_type, depth + 1);
         case IRON_TYPE_OBJECT:
-            return has_void_list(t->object.elem, depth + 1) ||
-                   has_void_list(t->object.elem2, depth + 1);
+            return VOID_AT(t->object.elem) || VOID_AT(t->object.elem2);
         case IRON_TYPE_ENUM:
-            for (int i = 0; i < t->enu.type_arg_count; i++)
-                if (has_void_list(t->enu.type_args[i], depth + 1)) return true;
+            for (int i = 0; t->enu.type_args && i < t->enu.type_arg_count; i++)
+                if (has_void_position(t->enu.type_args[i], depth + 1)) return true;
             return false;
         default:
             return false;
     }
+#undef VOID_AT
 }
 
-/* A list of Void, written or inferred (#1428). Reported once per line; the
- * type is left as it is, so nothing else is reported about the same code. */
-static void report_void_list(TypeCtx *ctx, Iron_Span sp) {
-    if (ctx->void_list_file && sp.filename && sp.line == ctx->void_list_line &&
-        strcmp(ctx->void_list_file, sp.filename) == 0)
-        return;
-    for (int i = 0; i < ctx->diags->count; i++) {
+/* Void outside the positions it is allowed in (E0388). Once per source
+ * line: an annotation is resolved more than once (signature pre-pass,
+ * body, each round of generic instances), and the same Void is met in the
+ * annotation and again in the value written for it. */
+static void report_void(TypeCtx *ctx, Iron_Span sp, const char *help) {
+    for (int i = ctx->diags->count - 1; i >= 0; i--) {
         const Iron_Diagnostic *d = &ctx->diags->items[i];
-        if (d->code == IRON_ERR_TYPE_MISMATCH && d->span.line == sp.line &&
+        if (d->code == IRON_ERR_VOID_POSITION && d->span.line == sp.line &&
             d->span.filename && sp.filename &&
-            strcmp(d->span.filename, sp.filename) == 0 &&
-            d->message && strcmp(d->message, VOID_LIST_MSG) == 0)
+            strcmp(d->span.filename, sp.filename) == 0)
             return;
     }
-    ctx->void_list_file = sp.filename;
-    ctx->void_list_line = sp.line;
-    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, sp, VOID_LIST_MSG, VOID_LIST_HELP);
+    emit_error(ctx, IRON_ERR_VOID_POSITION, sp, VOID_MSG, help);
 }
 
 /* `guard.get()` hands out a copy of the locked value: not for a nocopy
@@ -1126,6 +1148,11 @@ static void tc_define_pattern_bindings(TypeCtx *ctx,
             /* Simple binding: define variable with payload type */
             Iron_Type *btype = (ptypes && ptypes[j]) ? ptypes[j]
                                : iron_type_make_primitive(IRON_TYPE_ERROR);
+            /* The payload of `Ok` in a Result[Void, E]: nothing to bind. */
+            if (btype->kind == IRON_TYPE_VOID) {
+                report_void(ctx, pat->span, VOID_HELP_BIND);
+                btype = iron_type_make_primitive(IRON_TYPE_ERROR);
+            }
             tc_define(ctx, bname, IRON_SYM_VARIABLE, pattern_node, pat->span,
                       /*is_mutable=*/false, btype);
         } else if (nested) {
@@ -1133,6 +1160,13 @@ static void tc_define_pattern_bindings(TypeCtx *ctx,
              * selected on the outer tag alone, so it is only sound when
              * the inner enum has a single variant (nothing to test). */
             Iron_Type *payload_type = (ptypes && ptypes[j]) ? ptypes[j] : NULL;
+            /* A Void payload has nothing to take apart either. */
+            if (payload_type && payload_type->kind == IRON_TYPE_VOID) {
+                report_void(ctx, nested->span, VOID_HELP_BIND);
+                tc_define_pattern_bindings(ctx, iron_type_make_primitive(IRON_TYPE_ERROR),
+                                           nested);
+                continue;
+            }
             if (payload_type && payload_type->kind == IRON_TYPE_ENUM &&
                 payload_type->enu.decl && payload_type->enu.decl->variant_count > 1) {
                 char msg[256];
@@ -1646,6 +1680,11 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
 
 static void emit_type_mismatch(TypeCtx *ctx, Iron_Span span,
                                 Iron_Type *expected, Iron_Type *got) {
+    /* A tuple with an element that failed to check: reported there. */
+    if (got && got->kind == IRON_TYPE_TUPLE)
+        for (int i = 0; i < got->tuple.elem_count; i++)
+            if (got->tuple.elem_types[i] && got->tuple.elem_types[i]->kind == IRON_TYPE_ERROR)
+                return;
     char msg[512];
     const char *exp_s = expected ? iron_type_to_string(expected, ctx->arena) : "unknown";
     const char *got_s = got      ? iron_type_to_string(got, ctx->arena)      : "unknown";
@@ -2813,7 +2852,95 @@ static Iron_Type *task_type(TypeCtx *ctx, Iron_Type *result) {
     return type;
 }
 
+/* The index of the type parameter of `ed` that `ann` names and nothing
+ * more (`T`, not `T?`, `[T]` or `Opt[T]`), or -1. */
+static int enum_param_named(const Iron_EnumDecl *ed, const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION) return -1;
+    const Iron_TypeAnnotation *a = (const Iron_TypeAnnotation *)n;
+    if (!a->name || a->is_array || a->is_nullable || a->is_func || a->is_tuple ||
+        a->is_pointer || a->is_rc || a->is_weak_rc || a->array_elem_ann ||
+        a->generic_arg_count != 0)
+        return -1;
+    for (int gi = 0; gi < ed->generic_param_count; gi++) {
+        const Iron_Ident *gp = (const Iron_Ident *)ed->generic_params[gi];
+        if (gp && gp->kind == IRON_NODE_IDENT && gp->name && strcmp(gp->name, a->name) == 0)
+            return gi;
+    }
+    return -1;
+}
+
+/* Does annotation `n` mention the type parameter `name` anywhere? */
+static bool annotation_mentions(const Iron_Node *n, const char *name, int depth) {
+    if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION || depth > 24) return false;
+    const Iron_TypeAnnotation *a = (const Iron_TypeAnnotation *)n;
+    if (a->name && strcmp(a->name, name) == 0 && !a->is_func && !a->is_tuple) return true;
+    for (int i = 0; i < a->generic_arg_count; i++)
+        if (annotation_mentions(a->generic_args[i], name, depth + 1)) return true;
+    for (int i = 0; i < a->func_param_count; i++)
+        if (annotation_mentions(a->func_params[i], name, depth + 1)) return true;
+    for (int i = 0; i < a->tuple_elem_count; i++)
+        if (annotation_mentions(a->tuple_elems[i], name, depth + 1)) return true;
+    return annotation_mentions(a->func_return, name, depth + 1) ||
+           annotation_mentions(a->pointer_pointee, name, depth + 1) ||
+           annotation_mentions(a->weak_rc_inner, name, depth + 1) ||
+           annotation_mentions(a->rc_inner, name, depth + 1) ||
+           annotation_mentions(a->array_elem_ann, name, depth + 1);
+}
+
+/* May the type parameter `gi` of enum `ed` be Void? Only when every
+ * variant that uses it has it as its whole payload (`Ok(T)`): that variant
+ * then carries nothing and is built as `Ok()`. A use such as `Pair(T, Int)`,
+ * `Many([T])` or `Maybe(T?)` would put Void where a value is held. */
+static bool enum_param_may_be_void(const Iron_EnumDecl *ed, int gi) {
+    const Iron_Ident *gp = (const Iron_Ident *)ed->generic_params[gi];
+    if (!gp || gp->kind != IRON_NODE_IDENT || !gp->name) return false;
+    for (int v = 0; v < ed->variant_count; v++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
+        if (!ev) continue;
+        for (int k = 0; k < ev->payload_count; k++) {
+            if (!annotation_mentions(ev->payload_type_anns[k], gp->name, 0)) continue;
+            if (ev->payload_count != 1 || enum_param_named(ed, ev->payload_type_anns[k]) != gi)
+                return false;
+        }
+    }
+    return true;
+}
+
+/* A type parameter of a generic function, method or object bound to Void
+ * by inference (`apply(f)` for `func apply[U](g: func() -> U)`, `g(r)` for
+ * `func g[T](r: Res[T, Int])` and a Res[Void, Int]): its instance would
+ * have Void parameters, locals or fields. Only an enum takes Void. */
+static bool reject_void_binding(TypeCtx *ctx, Iron_Type **bind, int n, Iron_Span span) {
+    for (int i = 0; i < n; i++) {
+        if (bind[i] && (bind[i]->kind == IRON_TYPE_VOID || has_void_position(bind[i], 0))) {
+            report_void(ctx, span, VOID_HELP_GENERIC);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Did an argument fail to check (reported already)? */
+static bool any_arg_failed(Iron_Node **args, int n) {
+    for (int i = 0; args && i < n; i++) {
+        Iron_Type *t = args[i] ? ((Iron_ExprNode *)args[i])->resolved_type : NULL;
+        if (t && t->kind == IRON_TYPE_ERROR) return true;
+    }
+    return false;
+}
+
+/* Is `n` the annotation `Void` and nothing more? */
+static bool annotation_is_bare_void(const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_TYPE_ANNOTATION) return false;
+    const Iron_TypeAnnotation *a = (const Iron_TypeAnnotation *)n;
+    return a->name && strcmp(a->name, "Void") == 0 && !a->is_array && !a->is_nullable &&
+           !a->is_func && !a->is_tuple && !a->is_pointer && !a->is_rc && !a->is_weak_rc &&
+           !a->array_elem_ann && a->generic_arg_count == 0;
+}
+
 static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
+    bool void_arg_ok = ctx->void_arg_ok;
+    ctx->void_arg_ok = false;
     if (!ann_node) return iron_type_make_primitive(IRON_TYPE_VOID);
     /* HARD-05: cancel poll at type-annotation walker entry. */
     if (iron_cancel_requested(ctx->cancel_flag)) {
@@ -2853,7 +2980,6 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             report_tuple_list(ctx, ann->span);
             return iron_type_make_primitive(IRON_TYPE_ERROR);
         }
-        if (elem->kind == IRON_TYPE_VOID) report_void_list(ctx, ann->span);
         int size = -1;
         if (ann->array_size) size = array_size_value(ctx, ann->array_size);
         Iron_Type *arr = iron_type_make_array(ctx->arena, elem, size, ann->bounded);
@@ -2928,15 +3054,17 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
 
     /* A leading question mark makes a pointer nullable. */
     if (ann->is_pointer) {
+        /* `*Void`: the pointee is opaque, so the pointer is unchecked. */
+        if (!ann->is_unchecked && annotation_is_bare_void(ann->pointer_pointee)) {
+            report_void(ctx, ann->pointer_pointee->span, VOID_HELP_PTR);
+            return iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
+        ctx->void_arg_ok = ann->is_unchecked;
         Iron_Type *pointee_t = ann->pointer_pointee
             ? resolve_type_annotation(ctx, ann->pointer_pointee)
             : iron_type_make_primitive(IRON_TYPE_ERROR);
+        ctx->void_arg_ok = false;
         if (!pointee_t) pointee_t = iron_type_make_primitive(IRON_TYPE_ERROR);
-        if (!ann->is_unchecked && pointee_t->kind == IRON_TYPE_VOID) {
-            emit_error(ctx, IRON_ERR_OPAQUE_POINTER, ann->span,
-                       "a pointer to Void must be unchecked", "use *unchecked Void");
-            return iron_type_make_primitive(IRON_TYPE_ERROR);
-        }
         Iron_Type *pt = iron_type_make_ptr(ctx->arena, pointee_t,
                                             ann->is_unchecked); /* Phase 25 PTR-02 */
         if (!pt) pt = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -3075,16 +3203,22 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     else if (strcmp(name, "Float64") == 0) base = iron_type_make_primitive(IRON_TYPE_FLOAT64);
     else if (strcmp(name, "Bool")    == 0) base = iron_type_make_primitive(IRON_TYPE_BOOL);
     else if (strcmp(name, "String")  == 0) base = iron_type_make_primitive(IRON_TYPE_STRING);
-    /* A user type named `void` (legal: only C reserves the word) wins over
-     * the lowercase spelling of Void. */
-    else if (strcmp(name, "void")    == 0 &&
-             !sym)
+    else if (strcmp(name, "Void")    == 0) {
+        /* A result (`-> Void`), the pointee of `*unchecked` or a type
+         * argument of an enum, and nothing else; never `Void?` or `[Void]`
+         * (manual 2.1.1). The type is left as it is, so nothing else is
+         * reported about the same code. */
+        if ((!ann->is_result && !void_arg_ok) || ann->is_nullable || ann->is_array)
+            report_void(ctx, ann->span, VOID_HELP_TYPE);
         base = iron_type_make_primitive(IRON_TYPE_VOID);
-    else if (strcmp(name, "Void")    == 0) base = iron_type_make_primitive(IRON_TYPE_VOID);
+    }
     else if (!sym &&
              (!strcmp(name, "Simd") || !strcmp(name, "Mask"))) {
         if (ann->generic_arg_count == 2) {
             Iron_Type *elem = resolve_type_annotation(ctx, ann->generic_args[0]);
+            /* A Void lane was reported where it is written (E0388). */
+            if (elem && elem->kind == IRON_TYPE_VOID)
+                return iron_type_make_primitive(IRON_TYPE_ERROR);
             const char *width = ((Iron_TypeAnnotation *)ann->generic_args[1])->name;
             char *end = NULL;
             long lanes = width ? strtol(width, &end, 10) : 0;
@@ -3159,9 +3293,15 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                         concrete[gi] = resolve_type_annotation(ctx, ann->generic_args[gi]);
                     }
                 }
-                check_generic_constraints(ctx, od->generic_params,
-                                          od->generic_param_count,
-                                          concrete, gc, ann_node->span);
+                /* A Void argument is E0388 where it is written: not also a
+                 * key that is not Hashable. */
+                bool void_arg = false;
+                for (int gi = 0; gi < gc; gi++)
+                    if (concrete[gi] && concrete[gi]->kind == IRON_TYPE_VOID) void_arg = true;
+                if (!void_arg)
+                    check_generic_constraints(ctx, od->generic_params,
+                                              od->generic_param_count,
+                                              concrete, gc, ann_node->span);
 
                 /* Map[K, V] / Set[T] (#193): runtime containers whose
                  * element types ride on the object type, never cloned. */
@@ -3254,7 +3394,14 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                         _Alignof(Iron_Type *));
                     if (!type_args) { /* HARD-09 REPLACE (typecheck.c:resolve_type_annotation type_args) */ return NULL; }
                     for (int i = 0; i < ann->generic_arg_count; i++) {
+                        ctx->void_arg_ok = true;
                         type_args[i] = resolve_type_annotation(ctx, ann->generic_args[i]);
+                        ctx->void_arg_ok = false;
+                        if (type_args[i] && type_args[i]->kind == IRON_TYPE_VOID &&
+                            !enum_param_may_be_void(ed, i)) {
+                            report_void(ctx, ann->generic_args[i]->span, VOID_HELP_ENUM);
+                            return iron_type_make_primitive(IRON_TYPE_ERROR);
+                        }
                     }
 
                     check_generic_constraints(ctx, ed->generic_params, ed->generic_param_count,
@@ -3400,7 +3547,6 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
 
     /* Wrap in array if needed */
     if (ann->is_array) {
-        if (base->kind == IRON_TYPE_VOID) report_void_list(ctx, ann->span);
         int size = -1;  /* dynamic by default */
         if (ann->array_size) size = array_size_value(ctx, ann->array_size);
         Iron_Type *arr = iron_type_make_array(ctx->arena, base, size, ann->bounded);
@@ -6511,6 +6657,7 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
     }
     for (int i = 0; i < ngp; i++) {
         if (!bind[i]) {
+            if (any_arg_failed(ce->args, ce->arg_count)) return false;
             char msg[256];
             snprintf(msg, sizeof(msg), "cannot infer the type arguments of '%s'",
                      bid->name);
@@ -6519,6 +6666,7 @@ static bool redirect_generic_call(TypeCtx *ctx, Iron_CallExpr *ce, Iron_Type *ex
             return false;
         }
     }
+    if (reject_void_binding(ctx, bind, ngp, ce->span)) return false;
     int errs_before = ctx->diags->error_count;
     check_generic_constraints(ctx, gps, ngp, bind, ngp, ce->span);
     if (ctx->diags->error_count != errs_before) return false;
@@ -6707,16 +6855,109 @@ static bool arg_waits_for_param(TypeCtx *ctx, Iron_Node *n) {
     return is_open_generic_construct(ctx, n);
 }
 
+/* Does `t` mention Void anywhere? */
+static bool type_mentions_void(const Iron_Type *t, int depth) {
+    if (!t || depth > 24) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_VOID:     return true;
+        case IRON_TYPE_ARRAY:    return type_mentions_void(t->array.elem, depth + 1);
+        case IRON_TYPE_NULLABLE: return type_mentions_void(t->nullable.inner, depth + 1);
+        case IRON_TYPE_RC:       return type_mentions_void(t->rc.inner, depth + 1);
+        case IRON_TYPE_WEAK_RC:  return type_mentions_void(t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_VIEW:     return type_mentions_void(t->view.elem, depth + 1);
+        case IRON_TYPE_PTR:      return type_mentions_void(t->ptr.pointee, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (type_mentions_void(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_FUNC:
+            for (int i = 0; i < t->func.param_count; i++)
+                if (type_mentions_void(t->func.param_types[i], depth + 1)) return true;
+            return type_mentions_void(t->func.return_type, depth + 1);
+        case IRON_TYPE_OBJECT:
+            return type_mentions_void(t->object.elem, depth + 1) ||
+                   type_mentions_void(t->object.elem2, depth + 1);
+        case IRON_TYPE_ENUM:
+            for (int i = 0; t->enu.type_args && i < t->enu.type_arg_count; i++)
+                if (type_mentions_void(t->enu.type_args[i], depth + 1)) return true;
+            return false;
+        default:
+            return false;
+    }
+}
+
+/* Does an argument of the call `node` have a type that mentions Void (a
+ * function that returns nothing, an enum with a Void type argument)? That
+ * is how a type parameter of the callee becomes Void. */
+static bool void_from_argument(const Iron_Node *node) {
+    Iron_Node **args = NULL;
+    int n = 0;
+    switch ((int)node->kind) {
+        case IRON_NODE_CALL:
+            args = ((const Iron_CallExpr *)node)->args;
+            n = ((const Iron_CallExpr *)node)->arg_count;
+            break;
+        case IRON_NODE_METHOD_CALL:
+            args = ((const Iron_MethodCallExpr *)node)->args;
+            n = ((const Iron_MethodCallExpr *)node)->arg_count;
+            break;
+        case IRON_NODE_CONSTRUCT:
+            args = ((const Iron_ConstructExpr *)node)->args;
+            n = ((const Iron_ConstructExpr *)node)->arg_count;
+            break;
+        case IRON_NODE_ENUM_CONSTRUCT:
+            args = ((const Iron_EnumConstruct *)node)->args;
+            n = ((const Iron_EnumConstruct *)node)->arg_count;
+            break;
+        default:
+            return false;
+    }
+    for (int i = 0; args && i < n; i++) {
+        const Iron_Type *at = args[i] ? ((const Iron_ExprNode *)args[i])->resolved_type : NULL;
+        if (type_mentions_void(at, 0)) return true;
+    }
+    return false;
+}
+
+/* The expressions that make a value no declaration gave a type to. */
+static bool is_void_source(const Iron_Node *node) {
+    switch ((int)node->kind) {
+        case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_AWAIT:
+        case IRON_NODE_ARRAY_LIT: case IRON_NODE_CONSTRUCT: case IRON_NODE_ENUM_CONSTRUCT:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
+    /* Read before the operands are checked: a lambda among them has
+     * statements of its own. */
+    bool is_stmt = node && (ctx->stmt_expr == node || ctx->void_receiver == node);
     Iron_Type *t = check_expr_impl(ctx, node);
-    /* A list of Void that no annotation names: `[f()]`, `fill(n, f())`,
-     * `m.values()` of a Map with Void values. Only where the list is made:
-     * a name or a field has it from a declaration reported already. */
-    if (node && t && t->kind != IRON_TYPE_ERROR &&
-        (node->kind == IRON_NODE_ARRAY_LIT || node->kind == IRON_NODE_CALL ||
-         node->kind == IRON_NODE_METHOD_CALL) &&
-        has_void_list(t, 0))
-        report_void_list(ctx, node->span);
+    /* Void where no annotation names it (E0388). Only where the value is
+     * made: a name or a field has its type from a declaration. */
+    if (node && t && is_void_source(node)) {
+        /* A call that returns nothing, anywhere but as a statement: an
+         * operand, an argument, an element, the value of a binding. */
+        if (t->kind == IRON_TYPE_VOID) {
+            if (!is_stmt) {
+                report_void(ctx, node->span, VOID_HELP_VALUE);
+                t = iron_type_make_primitive(IRON_TYPE_ERROR);
+                ((Iron_ExprNode *)node)->resolved_type = t;
+            }
+        }
+        /* A type with Void where a value is held, made here: the result
+         * of a generic whose type parameter an argument bound to Void
+         * (`xs.map(log)` for a `log` that returns nothing is a list of
+         * Void). A type that has it from a declaration is reported there,
+         * not at each use. */
+        else if (t->kind != IRON_TYPE_ERROR && has_void_position(t, 0) &&
+                 void_from_argument(node)) {
+            report_void(ctx, node->span, VOID_HELP_INFER);
+            t = iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
+    }
     if (node && node->kind == IRON_NODE_METHOD_CALL) {
         Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
         for (int i = 0; i < mc->arg_count; i++) {
@@ -6774,6 +7015,7 @@ static int redirect_generic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     bool all = ngp <= 16;
     for (int gi = 0; gi < ngp && all; gi++) if (!bind[gi]) all = false;
     if (all) check_generic_constraints(ctx, gmd->generic_params, ngp, bind, ngp, mc->span);
+    if (all && reject_void_binding(ctx, bind, ngp, mc->span)) return -1;
     const char *gm = all
         ? iron_generics_request((Iron_Node *)gmd, bind, ngp, ctx->arena)
         : NULL;
@@ -8253,6 +8495,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+            /* A receiver that is a call returning nothing is reported
+             * below, with the method named (E0220). */
+            ctx->void_receiver = mc->object;
             /* A method on an `rc [T]` handle is a method on its list. */
             rc_list_unwrap_expr(ctx, &mc->object);
 
@@ -8460,7 +8705,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     } else {
                         Iron_Type *arg = check_expr(ctx, mc->args[0]);
                         if (cast) {
+                            ctx->void_arg_ok = true;   /* Ptr.cast[Void] */
                             Iron_Type *target = resolve_type_annotation(ctx, mc->generic_args[0]);
+                            ctx->void_arg_ok = false;
                             if (!arg || arg->kind != IRON_TYPE_PTR || !arg->ptr.is_unchecked)
                                 emit_error(ctx, IRON_ERR_PTR_REGIME_MISMATCH, mc->span,
                                            "Ptr.cast requires an unchecked pointer", NULL);
@@ -8744,8 +8991,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
             }
+            ctx->void_receiver = mc->object;
             Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
-            if (obj_type_mc && obj_type_mc->kind != IRON_TYPE_ERROR) {
+            if (obj_type_mc && obj_type_mc->kind != IRON_TYPE_ERROR &&
+                obj_type_mc->kind != IRON_TYPE_VOID) {
                 Iron_Type *it = check_intrinsic_method(ctx, mc, obj_type_mc);
                 if (it) { result = it; break; }
             }
@@ -10332,9 +10581,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         char msg[256];
                         snprintf(msg, sizeof(msg), "cannot infer the type arguments of '%s'",
                                  ce->type_name);
-                        emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ce->span, msg,
-                                   "write them explicitly, e.g. C[Int](x)");
-                    } else {
+                        if (!any_arg_failed(ce->args, ce->arg_count))
+                            emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ce->span, msg,
+                                       "write them explicitly, e.g. C[Int](x)");
+                    } else if (!reject_void_binding(ctx, gargs, gn, ce->span)) {
                         int errs_before = ctx->diags->error_count;
                         check_generic_constraints(ctx, god->generic_params, gn, gargs, gn, ce->span);
                         if (ctx->diags->error_count == errs_before)
@@ -11255,7 +11505,24 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
                 Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[vi];
-                if (ec->arg_count != ev->payload_count) {
+                /* `Res.Ok()` for a Res[Void, E]: the variant whose whole
+                 * payload is a type parameter, built with no argument,
+                 * makes that parameter Void. Not where a Res[Int, E] is
+                 * expected: there the argument is missing. */
+                int void_param = -1;
+                if (ec->arg_count == 0 && ev->payload_count == 1) {
+                    void_param = enum_param_named(ed, ev->payload_type_anns[0]);
+                    Iron_Type *xi = ctx->enum_construct_expected;
+                    if (void_param >= 0 && xi && xi->kind == IRON_TYPE_ENUM &&
+                        xi->enu.decl == ed && xi->enu.type_args &&
+                        xi->enu.type_arg_count == ed->generic_param_count &&
+                        xi->enu.type_args[void_param] &&
+                        xi->enu.type_args[void_param]->kind != IRON_TYPE_VOID &&
+                        xi->enu.type_args[void_param]->kind != IRON_TYPE_NULL &&
+                        xi->enu.type_args[void_param]->kind != IRON_TYPE_GENERIC_PARAM)
+                        void_param = -1;
+                }
+                if (ec->arg_count != ev->payload_count && void_param < 0) {
                     char msg[256];
                     snprintf(msg, sizeof(msg), "%s.%s expects %d argument(s) but got %d",
                              ec->enum_name, ec->variant_name, ev->payload_count, ec->arg_count);
@@ -11365,6 +11632,21 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (exp_fits)
                     for (int gi = 0; gi < ed->generic_param_count; gi++)
                         inferred_args[gi] = exp_inst->enu.type_args[gi];
+                if (void_param >= 0)
+                    inferred_args[void_param] = iron_type_make_primitive(IRON_TYPE_VOID);
+                {
+                    bool bad_void = false;
+                    for (int gi = 0; gi < ed->generic_param_count; gi++)
+                        if (inferred_args[gi] && inferred_args[gi]->kind == IRON_TYPE_VOID &&
+                            !enum_param_may_be_void(ed, gi))
+                            bad_void = true;
+                    if (bad_void) {
+                        report_void(ctx, ec->span, VOID_HELP_ENUM);
+                        ec->resolved_type = NULL;
+                        result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                        break;
+                    }
+                }
 
                 check_generic_constraints(ctx, ed->generic_params, ed->generic_param_count,
                                           inferred_args, ed->generic_param_count, ec->span);
@@ -13010,6 +13292,9 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
             }
 
             if (rs->value) {
+                /* `return f()` in a function that returns nothing is E0215
+                 * below, whatever f returns. */
+                if (!ctx->current_return_type) ctx->stmt_expr = rs->value;
                 ret_type = check_expected(ctx, &rs->value, ctx->current_return_type, "the result", false);
             } else {
                 ret_type = iron_type_make_primitive(IRON_TYPE_VOID);
@@ -14212,6 +14497,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
          * used-as-statement and routed through check_expr. */
         default:
             /* Expression used as statement */
+            ctx->stmt_expr = node;
             check_expr(ctx, node);
             break;
     }

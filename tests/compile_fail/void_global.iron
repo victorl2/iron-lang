@@ -1,0 +1,6 @@
+// A global of type Void, written or inferred (#1533).
+func f() {}
+val g: Void = f()                                    // E0388
+val G = f()                                          // E0388
+
+func main() {}

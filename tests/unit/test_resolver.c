@@ -487,7 +487,7 @@ void test_resolve_import_no_error(void) {
 void test_resolve_interface_registered(void) {
     const char *src =
         "interface Drawable {\n"
-        "  func draw() -> void\n"
+        "  func draw() -> Void\n"
         "}\n";
     Iron_Program *prog = parse_program(src);
     TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);

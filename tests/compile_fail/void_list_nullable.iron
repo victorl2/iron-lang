@@ -1,0 +1,4 @@
+// A list of Void? (#1533).
+func g(xs: [Void?]) -> Int { return xs.len() }       // E0388  // E0388
+
+func main() {}

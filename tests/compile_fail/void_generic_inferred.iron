@@ -1,0 +1,19 @@
+// Void reaches a type parameter of a generic function or object without
+// being written: through a function type or an enum's type argument.
+enum Res[T, E] {
+    Ok(T),
+    Err(E),
+}
+object Cell[T] {
+    val v: Res[T, Int]
+}
+func f() {}
+func count[T](r: Res[T, Int]) -> Int { return 1 }
+func apply[U](h: func() -> U) -> U { return h() }
+
+func main() {
+    val r: Res[Void, Int] = Res.Err(1)
+    println("{count(r)}")                            // E0388
+    apply(f)                                         // E0388
+    val c = Cell(r)                                  // E0388
+}

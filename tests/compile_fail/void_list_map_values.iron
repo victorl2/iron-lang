@@ -1,6 +1,6 @@
 // values() of a Map with Void values would be a list of Void (#1428).
 func main() {
-    val m: Map[String, Void] = Map()
+    val m: Map[String, Void] = Map()  // E0388
     val vs = m.values()
     println("{vs.len()}")
 }
