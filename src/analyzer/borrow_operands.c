@@ -1435,7 +1435,7 @@ static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     if (ch->kind == IRON_OPW_ALL) return true;
     if (ch->kind == IRON_OPW_GLOBALS) return is_mutable_global(p);
     if (ch->kind == IRON_OPW_UNKNOWN)
-        return is_mutable_global(p) || is_shared_local(c, p) ||
+        return is_mutable_global(p) || is_shared_local(c, p) || p->cut ||
                (p->alias >= 0 && !is_constant_global(p));
     const Path *q = &ch->path;
     /* One declaration; `val (left, right) = ...` declares two variables. */
@@ -1447,6 +1447,11 @@ static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     /* Two references may name one value, or one a part of the other's:
      * a value of the same type somewhere along each, and the same steps
      * below it. Two bindings named directly are two values. */
+    /* Past the steps that are kept a path may cross a handle to anything:
+     * it meets every change made through a reference or to a variable
+     * that others can reach, and a cut change meets every such place. */
+    if (p->cut) return q->cut || q->indirect || q->alias >= 0;
+    if (q->cut) return p->indirect || p->alias >= 0;
     if (p->alias < 0 || q->alias < 0 || (!p->indirect && !q->indirect)) return false;
     /* An object behind a `shared` handle is on the heap: no local of this
      * function is a part of it, whoever shares the local. */
@@ -1496,9 +1501,8 @@ static void path_text(const Path *p, char *buf, size_t size) {
     size_t at = (size_t)snprintf(buf, size, "%s", root ? root : "the result of a call");
     for (int i = 0; i < p->depth && at < size; i++) {
         if (!p->steps[i]) at += (size_t)snprintf(buf + at, size - at, "[..]");
-        else if (strcmp(p->steps[i], "items") == 0 && i == p->handle && referred(p->types[i]) &&
-                 referred(p->types[i])->kind == IRON_TYPE_ARRAY)
-            continue;   /* the list behind a `shared [T]`, not a field named `items` */
+        else if (strcmp(p->steps[i], "items") == 0 && i == p->handle && builtin_recv(p->types[i]) >= 0)
+            continue;   /* what a `shared` list, map or set refers to, not a field named `items` */
         else at += (size_t)snprintf(buf + at, size - at, ".%s", p->steps[i]);
     }
 }
@@ -1871,19 +1875,21 @@ static void check_call_in(Operands *c, Iron_Node *n, CallScratch *x) {
         holds[i] = (stored[i] || kept_alive || i == kept) ? (Hold){ HELD_NOT, {0}, operands[i], false }
                                              : hold_of(c, operands[i], address[i] && !function);
         holds[i].during = true;
-        /* By address, only the receiver of a method: a `var` argument and
-         * a pointer behind a handle keep the object alive for the call
-         * (#544), an interface value in a variable or a field replaced
-         * while one of its methods runs stops at a run-time check (one
-         * that is an element of a list that is replaced does not), and an
-         * element given by address
-         * beside a change of its list is the older part of this rule. */
+        /* By address: the receiver of a method, and an element given to a
+         * `var` parameter (the older part of this rule does not follow a
+         * change of the list that is made through an interface call). A
+         * `var` argument or a receiver behind a handle keeps the object
+         * alive for the call (#544), and an interface value in a variable
+         * or a field that is replaced while one of its methods runs stops
+         * at a run-time check; one that is an element of a list that is
+         * replaced does not. */
         bool element = false;
         for (int k = 0; k < holds[i].path.depth; k++)
             if (!holds[i].path.steps[k]) element = true;
+        bool moves = element || holds[i].path.cut;
         if (holds[i].how == HELD_ADDRESS &&
-            (i >= base || !address[i] || !ot ||
-             (ot->kind == IRON_TYPE_INTERFACE && !element && !holds[i].path.cut)))
+            ((i >= base && !moves) || !address[i] || !ot ||
+             (ot->kind == IRON_TYPE_INTERFACE && !moves)))
             holds[i].how = HELD_NOT;
         if (holds[i].how != HELD_NOT) held++;
     }
@@ -1966,8 +1972,15 @@ static void check_blocks(Operands *c, Iron_Node *n) {
     if (function_named(n)) return;
     const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
     if (arrlen(blocks) == 0 || hmgeti(c->reported, n) >= 0) return;
-    Hold h = hold_of(c, n, false);
-    if (h.how == HELD_NOT) return;
+    Hold h;
+    memset(&h, 0, sizeof(h));
+    h.expr = n;
+    scan(c);
+    if (!path_of(c, c->summaries, n, &h.path)) return;
+    /* A `shared` list, map or set: the operation works on what the handle
+     * refers to, which is where a block's `put` or `push` lands. */
+    if (is_handle(h.path.type)) extend(&h.path, "items", false, NULL);
+    h.how = HELD_VALUE;
     h.during = true;
     Later l = { c, n, &h, 1, false, true };
     for (int i = 0; i < (int)arrlen(blocks) && !l.done; i++)

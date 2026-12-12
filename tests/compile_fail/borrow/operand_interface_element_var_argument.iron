@@ -1,0 +1,20 @@
+-- #1522: an element of a list of interface values given to a `var` parameter,
+-- and the method the callee calls on it replaces the list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+interface Act { func act() -> Int }
+object Small impl Act { var nm: String
+    init(nm: String) { self.nm = nm }
+    func act() -> Int { gacts = []
+        self.nm = self.nm + "x"
+        return self.nm.len() } }
+var gacts: [Act] = [Small(name(1)), Small(name(2))]
+func run(var a: Act) -> Int { return a.act() }
+//iron:borrow
+func main() {
+    println("{run(gacts[0])}")
+}

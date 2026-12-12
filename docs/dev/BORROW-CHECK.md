@@ -1784,10 +1784,26 @@ running every `drop` block of the program), and a variable named directly
 is its own storage, never a field or an element of another value
 (`self.name` beside a later operand that assigns a global `String`).
 
-Three probes found 30, 27 and 20 accepted programs that read freed memory,
-each time in forms the one before had not tried. The rule is a list of
-cases over every way a place can be read in place and every way it can be
-changed, and nothing shows that the list is complete.
+Found by a fourth probe (11 more):
+
+- A `shared` map or set under a built-in that runs blocks
+  (`operand_shared_map_remove_runs_drop`,
+  `operand_shared_set_remove_runs_drop`): the receiver that is compared is
+  what the handle refers to, also when the handle is the result of a call.
+- A path cut past eight steps against a change through another root
+  (`operand_deep_handle_by_value`, `operand_deep_var_argument_alias`): what
+  lies past the cut may be behind a handle, so a cut path meets every
+  change made through a reference or to a variable others can reach, and a
+  call of a function value.
+- An element of a list of interface values given to a `var` parameter
+  (`operand_interface_element_var_argument`): an element given by address
+  is held for the callee's own changes too; the older part of B3 does not
+  follow a change of the list that is made through an interface call.
+
+Four probes found 30, 27, 20 and 11 accepted programs that read freed
+memory, each time in forms the one before had not tried. The rule is a
+list of cases over every way a place can be read in place and every way
+it can be changed, and nothing shows that the list is complete.
 
 Two rejections are of programs that do not read freed memory but read a
 list that is no longer the list: `total(xs, clear_it(xs))` (clear() empties
