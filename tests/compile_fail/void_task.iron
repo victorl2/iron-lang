@@ -1,0 +1,5 @@
+// A Task of Void, and Void as a SIMD lane.
+func hold(t: Task[Void]) {}                          // E0388
+func lanes(v: Simd[Void, 4]) {}                      // E0388
+
+func main() {}

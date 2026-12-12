@@ -1,0 +1,13 @@
+// The Void payload of a variant cannot be bound to a name.
+enum Res[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+func main() {
+    val r: Res[Void, Int] = Res.Ok()
+    match r {
+        Res.Ok(v) -> { println("ok") }               // E0388
+        Res.Err(code) -> { println("err {code}") }
+    }
+}

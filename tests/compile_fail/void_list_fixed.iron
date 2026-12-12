@@ -1,6 +1,6 @@
 // A fixed array of Void (#1428).
 func f() {}
 func main() {
-    val xs: [Void; 2] = [f(), f()]
+    val xs: [Void; 2] = [f(), f()]  // E0388
     println("{xs.len()}")
 }

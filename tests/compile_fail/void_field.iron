@@ -1,0 +1,11 @@
+// A field of type Void (#1533).
+func f() {}
+object O {
+    val x: Void                                      // E0388
+    val n: Int
+}
+
+func main() {
+    val o = O(f(), 1)                                // E0388
+    println("{o.n}")
+}

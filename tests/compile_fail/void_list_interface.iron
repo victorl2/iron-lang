@@ -1,5 +1,5 @@
 // A list of Void in an interface method signature (#1428).
 interface I {
-    func all() -> [Void]
+    func all() -> [Void]  // E0388
 }
 func main() {}

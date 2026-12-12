@@ -1,1 +1,1 @@
-a list cannot have the element type Void
+error[E0388]: Void is not allowed here

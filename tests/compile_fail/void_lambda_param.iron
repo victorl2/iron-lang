@@ -1,0 +1,4 @@
+// A lambda parameter of type Void (#1533).
+func main() {
+    val h = func(x: Void) -> Int { return 1 }        // E0388
+}

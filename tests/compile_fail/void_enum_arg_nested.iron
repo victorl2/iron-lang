@@ -1,0 +1,10 @@
+// Only a bare Void is a type argument of an enum: not Void?, not a tuple.
+enum Res[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+func main() {
+    val a: Res[Void?, Int] = Res.Err(1)              // E0388
+    val b: Res[(Void, Int), Int] = Res.Err(1)        // E0388
+}

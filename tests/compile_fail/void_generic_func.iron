@@ -1,0 +1,7 @@
+// A generic function whose T would be Void (#1533).
+func f() {}
+func id[T](x: T) -> T { return x }
+
+func main() {
+    val y = id(f())                                  // E0388
+}

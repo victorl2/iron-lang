@@ -1,0 +1,6 @@
+// Void under `shared`, `weak` and `heap` handles and in a view.
+func a(x: shared Void) {}                            // E0388
+func b(x: View[Void]) {}                             // E0388
+func c(x: weak Void) {}                              // E0388
+
+func main() {}

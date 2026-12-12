@@ -510,7 +510,10 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_PTR_REGIME_MISMATCH     289  /* PTR-02/03 cross-regime assign/call/return (Plan 25-01) */
 /* Codes 290-293: DO NOT USE — pre-allocated (see comment above).           */
 #define IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED    294  /* an implicit address is always checked */
-#define IRON_ERR_OPAQUE_POINTER               383  /* invalid checked Void pointer or opaque pointee access */
+#define IRON_ERR_OPAQUE_POINTER               383  /* pointee access or arithmetic on an opaque unchecked pointer */
+/* Void outside a result type, `*unchecked Void` and a type argument of an
+ * enum: one diagnostic for every other position, written or inferred. */
+#define IRON_ERR_VOID_POSITION                388
 #define IRON_ERR_PTR_ARITH_CHECKED       295  /* UNCK-06 Ptr.offset/Ptr.diff require *unchecked T (Plan 25-01 reserves; Plan 25-02 emits) */
 
 /* Phase 26 — rc Policy (§4.5 + §12 step 12 — POL-06/07/10/11 + OQ-03)

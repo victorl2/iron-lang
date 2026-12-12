@@ -1,0 +1,10 @@
+// A local bound to a call that returns nothing.
+func f() {}
+
+func main() {
+    val x = f()                                      // E0388
+    var n = 1
+    n = f()                                          // E0388
+    if f() {}                                        // E0388
+    println("{n}")
+}

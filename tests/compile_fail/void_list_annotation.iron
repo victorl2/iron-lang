@@ -1,4 +1,4 @@
 // A list of Void passed checking and failed in the C compiler (#1428).
 func main() {
-    val xs: [Void] = []
+    val xs: [Void] = []  // E0388
 }

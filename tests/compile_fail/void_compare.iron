@@ -1,0 +1,6 @@
+// Two calls that return nothing have no values to compare (#1533).
+func f() {}
+
+func main() {
+    println("{f() == f()}")                          // E0388
+}

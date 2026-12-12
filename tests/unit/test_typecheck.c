@@ -347,7 +347,7 @@ void test_nullable_early_return_narrowing(void) {
 void test_interface_missing_method(void) {
     const char *src =
         "interface Drawable {\n"
-        "  func draw() -> void\n"
+        "  func draw() -> Void\n"
         "}\n"
         "object Sprite impl Drawable {\n"
         "  var x: Int\n"
@@ -474,7 +474,7 @@ void test_interface_complete_no_error(void) {
      * see. */
     const char *src =
         "interface Drawable {\n"
-        "  func draw() -> void\n"
+        "  func draw() -> Void\n"
         "}\n"
         "object Sprite impl Drawable {\n"
         "  var x: Int\n"

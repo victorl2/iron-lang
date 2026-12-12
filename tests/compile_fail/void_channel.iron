@@ -1,0 +1,4 @@
+// A Channel of Void (#1533).
+func main() {
+    val ch: Channel[Void] = Channel(4)               // E0388
+}

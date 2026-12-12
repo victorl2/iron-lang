@@ -1,0 +1,8 @@
+// A tuple with a Void element, written and built (#1533).
+func f() {}
+
+func main() {
+    val t: (Void, Int) = (f(), 1)                    // E0388
+    val (a, b) = t
+    println("{b}")
+}

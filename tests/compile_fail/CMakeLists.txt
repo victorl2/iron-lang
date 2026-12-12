@@ -12,4 +12,14 @@ if(NOT WIN32)
     )
     set_tests_properties(test_compile_fail PROPERTIES
         LABELS "integration;compile-fail" PROCESSORS 2)
+    # E0388: one diagnostic on each marked line of the void_* fixtures and
+    # nothing else.
+    add_test(
+        NAME test_void_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/void_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_void_positions PROPERTIES
+        LABELS "integration;compile-fail")
 endif()

@@ -1,0 +1,7 @@
+// An extern function with a Void parameter (#1533).
+func f() {}
+extern func foo(x: Void) -> Int                      // E0388
+
+func main() {
+    println("{foo(f())}")                            // E0388
+}

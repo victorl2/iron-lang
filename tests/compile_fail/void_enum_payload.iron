@@ -1,0 +1,10 @@
+// A payload written Void: only a type argument makes a payload Void (#1533).
+func f() {}
+enum E {
+    A(Void),                                         // E0388
+    B(Int),
+}
+
+func main() {
+    val e = E.A(f())                                 // E0388
+}

@@ -972,6 +972,16 @@ static void iron_parser_sync_member(Iron_Parser *p) {
  * decrement on every return path from _impl). Callers still invoke the
  * unsuffixed name (iron_parse_type_annotation); the _impl body is the
  * pre-HARD-08 body verbatim. */
+/* The type written after `->`: the result of a function, method, lambda,
+ * interface method or function type. The one place a bare `Void` is a
+ * type of its own (E0388 elsewhere). */
+static Iron_Node *parse_result_type(Iron_Parser *p) {
+    Iron_Node *n = iron_parse_type_annotation(p);
+    if (n && n->kind == IRON_NODE_TYPE_ANNOTATION)
+        ((Iron_TypeAnnotation *)n)->is_result = true;
+    return n;
+}
+
 static Iron_Node *iron_parse_type_annotation(Iron_Parser *p) {
     if (iron_parser_depth_exceeded(p)) {
         return iron_make_error(p);
@@ -1376,7 +1386,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
 
         /* A function type always states its result. */
         if (iron_match(p, IRON_TOK_ARROW)) {
-            ann->func_return = iron_parse_type_annotation(p);
+            ann->func_return = parse_result_type(p);
         } else if (signature_end) {
             Iron_Span end = iron_token_span(p, signature_end);
             const char *signature = tokens_text(p, (int)(start - p->tokens), p->pos);
@@ -1842,7 +1852,7 @@ static Iron_Node *iron_parse_lambda(Iron_Parser *p) {
 
     Iron_Node *ret = NULL;
     if (iron_match(p, IRON_TOK_ARROW)) {
-        ret = iron_parse_type_annotation(p);
+        ret = parse_result_type(p);
     }
 
     Iron_Node *body = iron_parse_block(p);
@@ -4698,7 +4708,7 @@ static Iron_Node *iron_parse_extern_func(Iron_Parser *p, bool is_private, bool i
     /* Optional return type */
     Iron_Node *ret = NULL;
     if (iron_match(p, IRON_TOK_ARROW)) {
-        ret = iron_parse_type_annotation(p);
+        ret = parse_result_type(p);
     }
 
     /* No body for extern funcs */
@@ -4859,7 +4869,7 @@ static Iron_Node *iron_parse_func_or_method(Iron_Parser *p, bool is_private, boo
 
         Iron_Node *recv_ret = NULL;
         if (iron_match(p, IRON_TOK_ARROW)) {
-            recv_ret = iron_parse_type_annotation(p);
+            recv_ret = parse_result_type(p);
         }
 
         Iron_Node *recv_body = iron_parse_block(p);
@@ -4984,7 +4994,7 @@ static Iron_Node *iron_parse_func_or_method(Iron_Parser *p, bool is_private, boo
 
         Iron_Node *ret = NULL;
         if (iron_match(p, IRON_TOK_ARROW)) {
-            ret = iron_parse_type_annotation(p);
+            ret = parse_result_type(p);
         }
 
         Iron_Node *body = iron_parse_block(p);
@@ -5068,7 +5078,7 @@ static Iron_Node *iron_parse_func_or_method(Iron_Parser *p, bool is_private, boo
 
     Iron_Node *ret = NULL;
     if (iron_match(p, IRON_TOK_ARROW)) {
-        ret = iron_parse_type_annotation(p);
+        ret = parse_result_type(p);
     }
 
     Iron_Node *body = iron_parse_block(p);
@@ -5588,7 +5598,7 @@ static Iron_Node *iron_parse_object_decl(Iron_Parser *p, bool is_private, bool i
             /* Optional return type */
             Iron_Node *mret = NULL;
             if (iron_match(p, IRON_TOK_ARROW)) {
-                mret = iron_parse_type_annotation(p);
+                mret = parse_result_type(p);
             }
 
             /* Body */
@@ -6732,7 +6742,7 @@ static Iron_Node *iron_parse_patch_decl(Iron_Parser *p, bool is_pub,
 
             Iron_Node *mret = NULL;
             if (iron_match(p, IRON_TOK_ARROW)) {
-                mret = iron_parse_type_annotation(p);
+                mret = parse_result_type(p);
             }
 
             Iron_Node *mbody = iron_parse_block(p);
@@ -6986,7 +6996,7 @@ static Iron_Node *iron_parse_interface_decl(Iron_Parser *p, bool is_private, boo
 
         Iron_Node *sig_ret = NULL;
         if (iron_match(p, IRON_TOK_ARROW)) {
-            sig_ret = iron_parse_type_annotation(p);
+            sig_ret = parse_result_type(p);
         }
 
         /* Phase 87 IFACE-03: accept an optional default body after the return

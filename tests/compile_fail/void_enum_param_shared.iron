@@ -1,0 +1,20 @@
+// A type parameter can be Void only when it is the whole payload of every
+// variant that uses it.
+enum Pair[T] {
+    Two(T, Int),
+    One(Int),
+}
+enum Many[T] {
+    All([T]),
+    None,
+}
+enum Maybe[T] {
+    Some(T?),
+    No,
+}
+
+func main() {
+    val p: Pair[Void] = Pair.One(1)                  // E0388
+    val m: Many[Void] = Many.None                    // E0388
+    val o: Maybe[Void] = Maybe.No                    // E0388
+}

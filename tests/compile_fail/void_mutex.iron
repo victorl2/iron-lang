@@ -1,0 +1,6 @@
+// A Mutex of Void (#1533).
+func f() {}
+
+func main() {
+    val m: Mutex[Void] = Mutex(f())                  // E0388
+}

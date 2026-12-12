@@ -1,0 +1,5 @@
+// Void? has no value either: only null (#1533).
+func main() {
+    val x: Void? = null                              // E0388
+    println("{x == null}")
+}

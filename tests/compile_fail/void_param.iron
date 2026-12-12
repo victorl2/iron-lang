@@ -1,0 +1,7 @@
+// A parameter of type Void: nothing can be passed for it (#1533).
+func f() {}
+func g(x: Void) {}                                   // E0388
+
+func main() {
+    g(f())                                           // E0388
+}

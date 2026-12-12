@@ -1,6 +1,6 @@
 // A field, with the list inside another type (#1428).
 object O {
-    val xs: [Void]?
+    val xs: [Void]?  // E0388
     val n: Int
 }
 func main() {

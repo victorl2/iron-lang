@@ -1,0 +1,90 @@
+-- The Void variant of a generic enum is built with no argument: `Res.Ok()`
+-- for a Res[Void, E] (#1428). It used to be E0225, and `Res.Ok(f())`
+-- failed in the C compiler, so the variant could not be built at all.
+enum Res[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+enum Fault {
+    NoSlot,
+    NotReady,
+}
+
+object Job {
+    val name: String
+    val last: Res[Void, Int]
+}
+
+func step() {}
+
+func run(n: Int) -> Res[Void, Int] {
+    if n > 2 { return Res.Err(n) }
+    step()
+    return Res.Ok()
+}
+
+func play(ready: Bool) -> Res[Void, Fault] {
+    if not ready { return Res.Err(Fault.NotReady) }
+    return Res.Ok()
+}
+
+func show(r: Res[Void, Int]) -> String {
+    match r {
+        Res.Ok(_) -> { return "ok" }
+        Res.Err(code) -> { return "err {code}" }
+    }
+}
+
+func main() {
+    -- as a result
+    println(show(run(1)))
+    println(show(run(7)))
+
+    -- in an annotated binding, an argument and an assignment
+    val r: Res[Void, Int] = Res.Ok()
+    println(show(r))
+    println(show(Res.Ok()))
+    var q: Res[Void, Int] = Res.Err(9)
+    println(show(q))
+    q = Res.Ok()
+    println(show(q))
+
+    -- in a list, a field, a map and a nullable
+    val all: [Res[Void, Int]] = [Res.Ok(), Res.Err(1), Res.Ok()]
+    for x in all { println(show(x)) }
+    val job = Job("build", Res.Ok())
+    println("{job.name} {show(job.last)}")
+    var m: Map[String, Res[Void, Int]] = Map()
+    m.put("a", Res.Ok())
+    m.put("b", Res.Err(4))
+    println("{show(m.get("a"))} {show(m.get("b"))}")
+    val o: Res[Void, Int]? = Res.Ok()
+    if o != null { println(show(o)) }
+
+    -- with another enum as the error
+    match play(true) {
+        Res.Ok(_) -> { println("played") }
+        Res.Err(_) -> { println("not played") }
+    }
+    match play(false) {
+        Res.Ok(_) -> { println("played") }
+        Res.Err(f) -> {
+            match f {
+                Fault.NoSlot -> { println("no slot") }
+                Fault.NotReady -> { println("not ready") }
+            }
+        }
+    }
+
+    -- compared
+    val seven: Res[Void, Int] = Res.Err(7)
+    println("{run(1) == r} {run(7) == r} {run(7) == seven}")
+
+    -- both type arguments Void
+    val both: Res[Void, Void] = Res.Err()
+    match both {
+        Res.Ok(_) -> { println("both ok") }
+        Res.Err(_) -> { println("both err") }
+    }
+}

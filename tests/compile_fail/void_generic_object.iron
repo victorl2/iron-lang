@@ -1,0 +1,10 @@
+// Void as a type argument of a generic object (#1533).
+func f() {}
+object Cell[T] {
+    val v: T
+    val n: Int
+}
+
+func main() {
+    val c: Cell[Void] = Cell(f(), 1)                 // E0388
+}

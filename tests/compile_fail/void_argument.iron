@@ -1,0 +1,10 @@
+// A call that returns nothing as an argument, an operand, an element.
+func f() {}
+func take(n: Int) {}
+
+func main() {
+    take(f())                                        // E0388
+    val n = 1 + f()                                  // E0388
+    val s = "{f()}"                                  // E0388
+    println("{n}{s}")
+}

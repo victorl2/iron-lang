@@ -1,0 +1,10 @@
+// The Void variant of a generic enum is built with no argument (#1533).
+func f() {}
+enum Res[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+func main() {
+    val r: Res[Void, Int] = Res.Ok(f())              // E0388
+}
