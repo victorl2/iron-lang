@@ -1,0 +1,9 @@
+// A function is not a type: naming one in an impl list is an unknown type,
+// as in a type annotation (#1536).
+func helper() -> Int { return 1 }
+
+object O impl helper { }
+
+func main() {
+    println("{helper()}")
+}

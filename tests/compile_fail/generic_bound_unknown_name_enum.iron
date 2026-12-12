@@ -1,0 +1,10 @@
+// The bound of an enum's type parameter names an interface (#1536).
+enum E[T: Zzz] {
+    None,
+    Some(T),
+}
+
+func main() {
+    val e: E[Int] = E.Some(1)
+    println("1")
+}

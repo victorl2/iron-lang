@@ -1,0 +1,10 @@
+// The impl list of a patch names interfaces that exist (#1536).
+object O { }
+
+patch object O impl Zzz {
+    readonly func f() -> Int { return 1 }
+}
+
+func main() {
+    println("{O().f()}")
+}

@@ -1453,6 +1453,14 @@ static void report_private_interface(TypeCtx *ctx, Iron_Symbol *sym, Iron_Span u
     }
 }
 
+/* A name in a type position that names no type, enum or interface: a
+ * type annotation, an `impl` list or a generic bound (#1536). */
+static void report_unknown_type(TypeCtx *ctx, const char *name, Iron_Span span) {
+    char msg[256];
+    snprintf(msg, sizeof(msg), "unknown type '%s'", name);
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, NULL);
+}
+
 /* A method that implements an interface method is as visible as the
  * interface: callers reach it through the interface anyway. */
 static bool method_implements_interface(TypeCtx *ctx, const char *type_name,
@@ -3594,9 +3602,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                 }
             }
         } else {
-            char msg[256];
-            snprintf(msg, sizeof(msg), "unknown type '%s'", name);
-            emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ann_node->span, msg, NULL);
+            report_unknown_type(ctx, name, ann_node->span);
             base = iron_type_make_primitive(IRON_TYPE_ERROR);
         }
     }
@@ -5215,7 +5221,7 @@ static bool tpl_static_visit(Iron_Visitor *v, Iron_Node *node) {
             cs->decl_node->kind == IRON_NODE_INTERFACE_DECL)
             iface = (Iron_InterfaceDecl *)cs->decl_node;
         else
-            return true;   /* not an interface: reported elsewhere */
+            return true;   /* an unknown name is E0202 at the bound (check_interface_names) */
     }
     Iron_FuncDecl *sig = NULL;
     for (int i = 0; iface && i < iface->method_count; i++) {
@@ -15508,16 +15514,49 @@ static void check_method_decl_inner(TypeCtx *ctx, Iron_MethodDecl *md) {
 
 /* ── Interface completeness check ────────────────────────────────────────── */
 
-/* The interfaces a declaration names outside type annotations: an object's
- * or patch's `impl` list and the bounds of generic parameters. One that is
- * private to another file is E0320 (#842). */
-static void check_generic_bound_visibility(TypeCtx *ctx, Iron_Node **params, int count) {
+/* The types resolve_type_annotation knows by name without a declaration. */
+static bool is_builtin_type_name(const char *name) {
+    static const char *const names[] = {
+        "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16",
+        "UInt32", "UInt64", "Float", "Float32", "Float64", "Bool", "String",
+        "Void", "Simd", "Mask", "Task", "View", "ViewMut", "Bytes", "Self",
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strcmp(name, names[i]) == 0) return true;
+    return false;
+}
+
+/* An interface a declaration names outside type annotations: in an
+ * object's or patch's `impl` list or as the bound of a generic parameter.
+ * A name that is no type, enum or interface is E0202, as in a type
+ * annotation (#1536); one private to another file is E0320 (#842).
+ * `ThreadSafe` is a bound with no declaration; `impl ThreadSafe` is
+ * E0840 from the thread check. */
+static void check_interface_name(TypeCtx *ctx, const char *name, Iron_Span span) {
+    if (!name || strcmp(name, "ThreadSafe") == 0) return;
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+    if (sym && sym->sym_kind != IRON_SYM_TYPE && sym->sym_kind != IRON_SYM_ENUM &&
+        sym->sym_kind != IRON_SYM_INTERFACE)
+        sym = NULL;
+    if (!sym) {
+        if (!is_builtin_type_name(name)) report_unknown_type(ctx, name, span);
+        return;
+    }
+    report_private_interface(ctx, sym, span);
+}
+
+static void check_generic_bound_names(TypeCtx *ctx, Iron_Node **params, int count) {
     for (int i = 0; i < count; i++) {
         if (!params || !params[i] || params[i]->kind != IRON_NODE_IDENT) continue;
         Iron_Ident *gp = (Iron_Ident *)params[i];
         if (!gp->constraint_name) continue;
-        report_private_interface(ctx,
-            iron_scope_lookup(ctx->global_scope, gp->constraint_name), gp->span);
+        Iron_Span span = gp->span;
+        if (gp->constraint_col) {
+            uint32_t len = (uint32_t)strlen(gp->constraint_name);
+            span = iron_span_make(gp->span.filename, gp->span.line, gp->constraint_col,
+                                  gp->span.line, gp->constraint_col + (len ? len - 1 : 0));
+        }
+        check_interface_name(ctx, gp->constraint_name, span);
     }
 }
 
@@ -15556,51 +15595,36 @@ done:
     iron_strbuf_free(&params);
 }
 
-static void check_interface_visibility(TypeCtx *ctx, Iron_Program *program) {
+static void check_interface_names(TypeCtx *ctx, Iron_Program *program) {
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl) continue;
         if (decl->kind == IRON_NODE_FUNC_DECL) {
             Iron_FuncDecl *fd = (Iron_FuncDecl *)decl;
-            check_generic_bound_visibility(ctx, fd->generic_params, fd->generic_param_count);
+            check_generic_bound_names(ctx, fd->generic_params, fd->generic_param_count);
             continue;
         }
         if (decl->kind == IRON_NODE_METHOD_DECL) {
             Iron_MethodDecl *md = (Iron_MethodDecl *)decl;
-            check_generic_bound_visibility(ctx, md->generic_params, md->generic_param_count);
+            check_generic_bound_names(ctx, md->generic_params, md->generic_param_count);
             continue;
         }
         if (decl->kind == IRON_NODE_ENUM_DECL) {
             Iron_EnumDecl *ed = (Iron_EnumDecl *)decl;
-            check_generic_bound_visibility(ctx, ed->generic_params, ed->generic_param_count);
+            check_generic_bound_names(ctx, ed->generic_params, ed->generic_param_count);
             continue;
         }
         if (decl->kind != IRON_NODE_OBJECT_DECL) continue;
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)decl;
-        check_generic_bound_visibility(ctx, od->generic_params, od->generic_param_count);
-        if (od->is_patch) {
-            /* Written in the patch's `impl` list (merged into the target). */
-            for (int j = 0; j < od->patch_implements_count; j++)
-                report_private_interface(ctx,
-                    iron_scope_lookup(ctx->global_scope, od->implements_names[j]), od->span);
-            continue;
-        }
-        for (int j = 0; j < od->implements_count; j++) {
-            const char *nm = od->implements_names[j];
-            if (!nm) continue;
-            /* A name a patch added is checked where the patch wrote it. */
-            bool from_patch = false;
-            int pn = 0;
-            Iron_ObjectDecl **patches = iron_method_index_patches(tc_methods(ctx), od->name, &pn);
-            for (int k = 0; k < pn && !from_patch; k++) {
-                Iron_ObjectDecl *patch = patches[k];
-                if (!patch->target_type_name) continue;
-                for (int t = 0; t < patch->patch_implements_count; t++)
-                    if (patch->implements_names[t] &&
-                        strcmp(patch->implements_names[t], nm) == 0) { from_patch = true; break; }
-            }
-            if (from_patch) continue;
-            report_private_interface(ctx, iron_scope_lookup(ctx->global_scope, nm), od->span);
+        check_generic_bound_names(ctx, od->generic_params, od->generic_param_count);
+        /* The names as written in this declaration. The merge of patch
+         * conformance moves a patch's names into its target (past the
+         * target's own count) and empties the patch's implements_count;
+         * each name is checked where it was written. */
+        for (int j = 0; j < od->own_implements_count; j++) {
+            if (!od->implements_names || !od->implements_names[j]) continue;
+            Iron_Span span = od->implements_spans ? od->implements_spans[j] : od->span;
+            check_interface_name(ctx, od->implements_names[j], span);
         }
     }
 }
@@ -16613,7 +16637,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     iron_type_patch_registry_free(patch_registry);
 
     /* Interface completeness */
-    check_interface_visibility(&ctx, program);
+    check_interface_names(&ctx, program);
     check_interface_completeness(&ctx, program);
 
     /* Phase 87 IFACE-02: tier-strengthening scan. Runs after method bodies

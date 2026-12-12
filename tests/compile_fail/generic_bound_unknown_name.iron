@@ -1,0 +1,6 @@
+// A bound that names nothing would constrain nothing (#1536).
+func g[T: Zzz](x: T) -> Int { return 1 }
+
+func main() {
+    println("{g(1)}")
+}

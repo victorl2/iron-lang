@@ -359,6 +359,12 @@ typedef struct Iron_ObjectDecl {
      * fields hold), as the effects pass inferred them: for the stub. */
     uint8_t       block_caps;
     bool          block_caps_known;
+    /* Where each name of the `impl` list was written, and how many there
+     * are. The merge of patch conformance appends names to the target's
+     * implements_names past own_implements_count; those have no span here
+     * (the patch holds it). */
+    Iron_Span    *implements_spans;
+    int           own_implements_count;
 } Iron_ObjectDecl;
 
 typedef struct Iron_InterfaceDecl {
@@ -955,6 +961,8 @@ typedef struct {
     /* The type checker resolved this use to an integer parameter. */
     bool                integer_value_arg;
     bool                integer_writeback_arg;
+    /* Column of constraint_name, which is on the line of span (0 if none). */
+    uint32_t            constraint_col;
 } Iron_Ident;
 
 typedef struct {

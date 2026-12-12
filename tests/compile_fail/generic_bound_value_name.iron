@@ -1,0 +1,9 @@
+// A value is not a type: naming one as a bound is an unknown type, as in a
+// type annotation (#1536).
+val K = 3
+
+func g[T: K](x: T) -> Int { return 1 }
+
+func main() {
+    println("{g(K)}")
+}

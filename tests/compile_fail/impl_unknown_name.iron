@@ -1,0 +1,8 @@
+// A name in an impl list that names nothing is an unknown type, as in a
+// type annotation (#1536).
+object O impl Zzz { }
+
+func main() {
+    val o = O()
+    println("1")
+}
