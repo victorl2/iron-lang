@@ -95,8 +95,10 @@ typedef struct {
 } Operands;
 
 static bool shared_has(const Operands *c, const Iron_Symbol *sym) {
+    /* A lookup in a map that was never written allocates one: no map, no
+     * entry. */
     SymSet *set = c->shared_locals;
-    return hmgeti(set, sym) >= 0;
+    return set && hmgeti(set, sym) >= 0;
 }
 
 /* ── Types ───────────────────────────────────────────────────────────────── */
