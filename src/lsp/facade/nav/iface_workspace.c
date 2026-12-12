@@ -257,7 +257,21 @@ void ilsp_iface_ws_populate_for_entry(IronLsp_IfaceWorkspace *iws,
      * this entry's lifetime (the registry keys are freed on arena
      * free; we copy the relevant data into iws->arena for long-
      * lived storage). */
-    Iron_IfaceRegistry reg = iron_iface_collect(p, entry->arena);
+    /* The navigation view keeps sibling package declarations after the
+     * current source's declarations. Their interfaces participate in
+     * nominal conformance just as they did during type checking. */
+    bool has_implementor = false;
+    for (int i = 0; i < p->decl_count; i++) {
+        Iron_Node *decl = p->decls[i];
+        if (decl->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)decl)->implements_count) {
+            has_implementor = true;
+            break;
+        }
+    }
+    if (!has_implementor) return;
+    Iron_Program package = *p;
+    package.decl_count += p->prelude_decl_count;
+    Iron_IfaceRegistry reg = iron_iface_collect(&package, entry->arena);
 
     /* Need contrib map slot for this entry regardless of registry
      * size (an empty file still gets a zero-length contribution
@@ -268,13 +282,13 @@ void ilsp_iface_ws_populate_for_entry(IronLsp_IfaceWorkspace *iws,
     ptrdiff_t nifc = shlen(reg.map);
     for (ptrdiff_t i = 0; i < nifc; i++) {
         Iron_IfaceEntry *ie = &reg.map[i].value;
-        if (!ie->iface_name || !ie->iface_decl) continue;
+        if (!ie->impl_count || !ie->iface_name || !ie->iface_decl) continue;
 
-        /* Derive the iface triple.  The interface's canonical_path
-         * is the ENTRY's canonical_path -- Iron interfaces are
-         * defined in exactly one file. */
+        /* A compiled package includes sibling sources. Key the interface
+         * by its declaration and contribute only this file's objects. */
+        const char *path = ie->iface_decl->span.filename;
         IronLsp_SymbolId ifc_triple = triple_for_decl(
-            entry->canonical_path, ie->iface_name,
+            path ? path : entry->canonical_path, ie->iface_name,
             IRON_SYM_TYPE, iws->arena);
 
         IfaceMapEntry *we = ws_get_or_create(iws, ifc_triple.hash);
@@ -294,7 +308,8 @@ void ilsp_iface_ws_populate_for_entry(IronLsp_IfaceWorkspace *iws,
         for (int j = 0; j < ie->impl_count; j++) {
             Iron_IfaceImpl *impl = &ie->impls[j];
             Iron_ObjectDecl *od = impl->decl;
-            if (!od) continue;
+            if (!od || (od->span.filename && strcmp(od->span.filename, entry->canonical_path)))
+                continue;
 
             IronLsp_ImplEntry ne = {0};
             ne.canonical_path = entry->canonical_path;

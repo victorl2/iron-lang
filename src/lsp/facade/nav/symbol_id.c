@@ -281,13 +281,16 @@ IronLsp_SymbolId ilsp_symbol_id_derive(const Iron_Symbol         *sym,
         : "";
     if (!cp_interned) cp_interned = "";
 
-    id.canonical_path = cp_interned;
-    id.name_path      = name_path;
-    id.kind           = sym->sym_kind;
+    return ilsp_symbol_id_from_parts(cp_interned, name_path, sym->sym_kind);
+}
+
+IronLsp_SymbolId ilsp_symbol_id_from_parts(const char *path, const char *name_path,
+                                           Iron_SymbolKind kind) {
+    IronLsp_SymbolId id = { .canonical_path = path, .name_path = name_path, .kind = kind };
 
     /* FNV-1a over canonical_path + \0 + name_path + \0 + kind-byte. */
     uint64_t h = FNV_OFFSET_BASIS;
-    h = fnv1a_update(h, cp_interned, strlen(cp_interned));
+    h = fnv1a_update(h, path, strlen(path));
     uint8_t sep = 0;
     h = fnv1a_update(h, &sep, 1);
     h = fnv1a_update(h, name_path, strlen(name_path));

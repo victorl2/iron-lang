@@ -130,7 +130,7 @@ static bool find_decl_by_name(const Iron_Program   *program,
     if (out_obj) *out_obj = NULL;
     if (out_ifc) *out_ifc = NULL;
     if (!program || !name || !*name) return false;
-    for (int i = 0; i < program->decl_count; i++) {
+    for (int i = 0; i < program->decl_count + program->prelude_decl_count; i++) {
         Iron_Node *d = program->decls[i];
         if (!d) continue;
         if (d->kind == IRON_NODE_OBJECT_DECL) {
@@ -182,9 +182,25 @@ void ilsp_facade_nav_prepare_type_hierarchy(
     if (cancel && atomic_load(cancel)) goto done;
 
     Iron_Node *node = ilsp_nav_node_at(doc, program, pos, enc);
+    /* A synthesized member can share the name span of an empty object.
+     * Prefer the written type declaration when the caret is on its name. */
+    if (!node || (node->kind != IRON_NODE_OBJECT_DECL && node->kind != IRON_NODE_INTERFACE_DECL)) {
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *decl = program->decls[i];
+            if (!decl || !(decl->kind == IRON_NODE_OBJECT_DECL || decl->kind == IRON_NODE_INTERFACE_DECL) ||
+                decl->span.line != pos.line + 1) continue;
+            Iron_Span name = ilsp_nav_decl_name_span(decl, doc->text, doc->text_len);
+            IronLsp_Range range = ilsp_span_to_lsp_range(name, doc, enc);
+            if (range.start.line == range.end.line && pos.character >= range.start.character &&
+                pos.character < range.end.character) {
+                node = decl;
+                break;
+            }
+        }
+    }
     if (!node) goto done;
 
-    const char *doc_key = doc->uri ? doc->uri : "";
+    const char *doc_key = ilsp_nav_uri_to_path(doc->uri ? doc->uri : "", arena);
 
     IronLsp_TypeHierarchyItem *arr =
         (IronLsp_TypeHierarchyItem *)iron_arena_alloc(
@@ -284,11 +300,11 @@ void ilsp_facade_nav_type_hierarchy_supertypes(
         if (find_decl_by_name(entry->program, od->extends_name, &pod, &pifc)) {
             if (pod) {
                 IronLsp_TypeHierarchyItem it = item_from_object(
-                    pod, item_triple.canonical_path, NULL, wi, enc, arena);
+                    pod, pod->span.filename ? pod->span.filename : item_triple.canonical_path, NULL, wi, enc, arena);
                 arrput(buf, it);
             } else if (pifc) {
                 IronLsp_TypeHierarchyItem it = item_from_interface(
-                    pifc, item_triple.canonical_path, NULL, wi, enc, arena);
+                    pifc, pifc->span.filename ? pifc->span.filename : item_triple.canonical_path, NULL, wi, enc, arena);
                 arrput(buf, it);
             }
         }
@@ -303,11 +319,11 @@ void ilsp_facade_nav_type_hierarchy_supertypes(
         if (find_decl_by_name(entry->program, name, &pod, &pifc)) {
             if (pifc) {
                 IronLsp_TypeHierarchyItem it = item_from_interface(
-                    pifc, item_triple.canonical_path, NULL, wi, enc, arena);
+                    pifc, pifc->span.filename ? pifc->span.filename : item_triple.canonical_path, NULL, wi, enc, arena);
                 arrput(buf, it);
             } else if (pod) {
                 IronLsp_TypeHierarchyItem it = item_from_object(
-                    pod, item_triple.canonical_path, NULL, wi, enc, arena);
+                    pod, pod->span.filename ? pod->span.filename : item_triple.canonical_path, NULL, wi, enc, arena);
                 arrput(buf, it);
             }
         }
@@ -464,7 +480,19 @@ void ilsp_facade_nav_type_hierarchy_subtypes(
     IronLsp_TypeHierarchyItem *buf = NULL;   /* stb_ds dynamic */
 
     if (ifc) {
-        /* Interface path: query iface_workspace for implementors. */
+        /* Parse-only entries do not yet contribute to the registry.
+         * A file declaring an implementor must contain the interface name. */
+        size_t count = 0;
+        char **paths = ilsp_workspace_index_snapshot_paths(wi, &count);
+        for (size_t i = 0; i < count; i++) {
+            if (!(cancel && atomic_load(cancel))) {
+                IronLsp_IndexEntry *candidate = ilsp_workspace_index_lookup(wi, paths[i]);
+                if (candidate && !candidate->analyzed && strstr(candidate->source_bytes, simple_name))
+                    ilsp_workspace_index_analyze_lazy(wi, candidate, cancel);
+            }
+            free(paths[i]);
+        }
+        free(paths);
         IronLsp_IfaceWorkspace *iws = ilsp_workspace_index_iface_ws(wi);
         if (!iws) return;
         IronLsp_ImplEntry *impls = NULL;
