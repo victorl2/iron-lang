@@ -32,7 +32,10 @@ analysis' output, which 1 and 2 check. Then:
      whole library, as before;
   6. a method of a library object called only through a value of an
      interface it implements (MlLinear.forward through MlLayer) is kept,
-     or the analysis falls back: dynamic dispatch reaches it.
+     or the analysis falls back: dynamic dispatch reaches it;
+  7. the same for an interface of the program's own that a library type
+     implements through the program's `patch object T impl I`
+     (Duration.to_ms through Millis, #1448).
 """
 import argparse
 import concurrent.futures
@@ -65,6 +68,25 @@ func main() {
         }
         MlResult.Err(e) -> println(e.to_string())
     }
+}
+"""
+
+# A library type made to implement the program's interface by the
+# program's own patch; its method is called only through that interface.
+PATCH = """import time
+
+interface Millis {
+    readonly func to_ms() -> Int
+}
+
+patch object Duration impl Millis {}
+
+func total(m: Millis) -> Int {
+    return m.to_ms()
+}
+
+func main() {
+    println("{total(Duration.seconds(2))}")
 }
 """
 
@@ -240,6 +262,37 @@ def main():
         if fb == 0 and stamps.get("MlConv2d.new") not in (None, "foreign"):
             print("FAIL MlConv2d.new, which nothing calls, was kept (stamp %r)" %
                   stamps.get("MlConv2d.new"))
+            fails += 1
+
+        # 7. The same through a program's patch of a library type.
+        prog = os.path.join(cwd, "patch_impl.iron")
+        with open(prog, "w") as f:
+            f.write(PATCH)
+        rc, out, err = run(ironc, ["--borrow-check=on", "--report-borrow=json"], prog,
+                           {"IRON_STDLIB_TRACE": "1", "IRON_STDLIB_ELIDE_REPORT": "1"}, cwd)
+        err_kept, fb = strip_trace(err)
+        try:
+            report = json.loads(out)
+            stamps = {f.get("name"): f.get("stamp") for f in report["functions"]}
+        except (ValueError, KeyError):
+            report, stamps = None, {}
+        if rc != 0 or report is None:
+            print("FAIL the patch program does not check (exit %d): %s" %
+                  (rc, err_kept.decode(errors="replace")[:400]))
+            fails += 1
+        elif fb == 0 and stamps.get("Duration.to_ms") in (None, "foreign"):
+            print("FAIL Duration.to_ms, called through the program's Millis, was left out "
+                  "(stamp %r) and the analysis did not fall back" % stamps.get("Duration.to_ms"))
+            fails += 1
+        if report is not None and fb == 0 and stamps.get("Duration.minutes") not in (None, "foreign"):
+            print("FAIL Duration.minutes, which nothing calls, was kept (stamp %r)" %
+                  stamps.get("Duration.minutes"))
+            fails += 1
+        # The two ways agree on it as on every program.
+        whole = run(ironc, ["--borrow-check=on"], prog, {"IRON_STDLIB_WHOLE": "1"}, cwd)
+        elided = run(ironc, ["--borrow-check=on"], prog, {}, cwd)
+        if whole[0] != elided[0] or whole[1] != elided[1] or strip_trace(whole[2])[0] != strip_trace(elided[2])[0]:
+            print("FAIL the patch program checks differently with bodies left out")
             fails += 1
 
     print("%d programs, %d analyzed again whole after reaching a left-out body%s" %
