@@ -113,7 +113,7 @@ func layers() {
     val bce = must(MlBCEWithLogitsLoss.new())
     val x4 = input(104, [4, 3])
     check("bce_with_logits mean", bce.module(), x4, must(bce.forward(x4, target(114, [4, 3]))))
-    val bce_sum = must(MlBCEWithLogitsLoss.new_with(MlBCEWithLogitsLossOptions(MlReduction.Sum)))
+    val bce_sum = must(MlBCEWithLogitsLoss.new_with(MlBCEWithLogitsLossOptions(MlReduction.Sum, null, null)))
     val x4b = input(124, [4, 3])
     check("bce_with_logits sum", bce_sum.module(), x4b, must(bce_sum.forward(x4b, target(134, [4, 3]))))
 
@@ -160,7 +160,7 @@ func layers() {
 
     // ignore_index 1: the rows labelled 1 count for nothing.
     Ml.manual_seed(12)
-    val nll = must(MlNLLLoss.new_with(MlNLLLossOptions(MlReduction.Mean, 1)))
+    val nll = must(MlNLLLoss.new_with(MlNLLLossOptions(MlReduction.Mean, 1, null)))
     val x12 = input(121, [4, 3])
     val labels = must(Ml.from_ints([0, 1, 2, 1], [4], MlDevice.cpu()))
     check("nll", nll.module(), x12, must(nll.forward(must(x12.log_softmax_int(1)), labels)))

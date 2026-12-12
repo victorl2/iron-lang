@@ -19,13 +19,21 @@ struct Pack {
     int64_t n_ints;
     const double *floats;
     int64_t n_floats;
-    int64_t ii = 0, fi = 0;
+    IronMlTensor *const *tensors;
+    int64_t n_tensors;
+    int64_t ii = 0, fi = 0, ti = 0;
 
     int64_t i() {
         if (ii >= n_ints) throw ArgumentError{"the layer options are short of integers"};
         return ints[ii++];
     }
     bool b() { return i() != 0; }
+    // An optional tensor (a weight): undefined when absent.
+    torch::Tensor t() {
+        if (ti >= n_tensors) throw ArgumentError{"the layer options are short of tensors"};
+        IronMlTensor *h = tensors[ti++];
+        return h ? h->tensor : torch::Tensor();
+    }
     double f() {
         if (fi >= n_floats) throw ArgumentError{"the layer options are short of numbers"};
         return floats[fi++];
@@ -48,7 +56,8 @@ struct Pack {
         return torch::ExpandingArray<N>(v);
     }
     void done() const {
-        if (ii != n_ints || fi != n_floats) throw ArgumentError{"the layer options are too long"};
+        if (ii != n_ints || fi != n_floats || ti != n_tensors)
+            throw ArgumentError{"the layer options are too long"};
     }
 };
 
@@ -227,6 +236,7 @@ std::shared_ptr<torch::nn::Module> make_layer(int32_t kind, Pack &p) {
             o.reduction(reduction_of<nn::CrossEntropyLossOptions::reduction_t>(p.i()));
             o.ignore_index(p.i());
             o.label_smoothing(p.f());
+            o.weight(p.t());
             m = nn::CrossEntropyLoss(o).ptr();
             break;
         }
@@ -234,14 +244,18 @@ std::shared_ptr<torch::nn::Module> make_layer(int32_t kind, Pack &p) {
             nn::NLLLossOptions o;
             o.reduction(reduction_of<nn::NLLLossOptions::reduction_t>(p.i()));
             o.ignore_index(p.i());
+            o.weight(p.t());
             m = nn::NLLLoss(o).ptr();
             break;
         }
-        case IRON_ML_LAYER_BCE_WITH_LOGITS_LOSS:
-            m = nn::BCEWithLogitsLoss(nn::BCEWithLogitsLossOptions().reduction(
-                                          reduction_of<nn::BCEWithLogitsLossOptions::reduction_t>(p.i())))
-                    .ptr();
+        case IRON_ML_LAYER_BCE_WITH_LOGITS_LOSS: {
+            nn::BCEWithLogitsLossOptions o;
+            o.reduction(reduction_of<nn::BCEWithLogitsLossOptions::reduction_t>(p.i()));
+            o.weight(p.t());
+            o.pos_weight(p.t());
+            m = nn::BCEWithLogitsLoss(o).ptr();
             break;
+        }
         default: throw ArgumentError{"unknown layer kind " + std::to_string(kind)};
     }
     p.done();
@@ -319,7 +333,8 @@ std::vector<at::Tensor> run_layer(torch::nn::Module *m, const std::vector<at::Te
 extern "C" {
 
 IronMlStatus iron_ml_layer_new(int32_t kind, const int64_t *ints, int64_t n_ints,
-                               const double *floats, int64_t n_floats, IronMlModule **out,
+                               const double *floats, int64_t n_floats,
+                               IronMlTensor *const *tensors, int64_t n_tensors, IronMlModule **out,
                                char **message) {
     if (out) *out = nullptr;
     std::unique_ptr<IronMlModule> made;
@@ -327,7 +342,8 @@ IronMlStatus iron_ml_layer_new(int32_t kind, const int64_t *ints, int64_t n_ints
         if (!out) throw ArgumentError{"no output slot"};
         check_buffer(ints, n_ints);
         check_buffer(floats, n_floats);
-        Pack p{ints, n_ints, floats, n_floats};
+        check_buffer(tensors, n_tensors);
+        Pack p{ints, n_ints, floats, n_floats, tensors, n_tensors};
         made.reset(new_module(make_layer(kind, p)));
     });
     if (st == IRON_ML_OK) *out = made.release();

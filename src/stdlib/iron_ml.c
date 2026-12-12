@@ -901,11 +901,12 @@ Iron_MlStatusResult Iron_mlnative_module_load(int64_t m, int64_t a) {
     return status_result(st, message);
 }
 
-Iron_MlHandleResult Iron_mlnative_layer_new(int64_t kind, Iron_List_int64_t ints, Iron_List_double floats) {
+Iron_MlHandleResult Iron_mlnative_layer_new(int64_t kind, Iron_List_int64_t ints, Iron_List_double floats,
+                                            Iron_List_int64_t tensors) {
     char *message = NULL;
     IronMlModule *m = NULL;
     IronMlStatus st = iron_ml_layer_new((int32_t)kind, ints.items, ints.count, floats.items, floats.count,
-                                        &m, &message);
+                                        (IronMlTensor *const *)tensors.items, tensors.count, &m, &message);
     Iron_MlHandleResult r;
     r.v0 = st == IRON_ML_OK ? HANDLE(m) : 0;
     r.v1 = st;

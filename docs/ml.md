@@ -592,6 +592,28 @@ final states (`forward_from` takes initial ones); and the losses
 The other upstream modules are listed as missing in the frontend
 inventory; their functional forms are operators.
 
+The loss weights are optional fields of the options, `null` by default
+as upstream. The module keeps them as buffers, so `to` moves them with it.
+- `MlCrossEntropyLossOptions.weight` and `MlNLLLossOptions.weight`: one
+  weight per class. With mean reduction, the loss is divided by the sum of
+  the targets' weights.
+- `MlBCEWithLogitsLossOptions.weight`: a weight on each element's loss,
+  broadcast against the input.
+- `MlBCEWithLogitsLossOptions.pos_weight`: a weight on the positive term
+  of each class, broadcast along the last dimension. For a class with few
+  positives, set it to negatives / positives.
+
+```iron
+val pos_weight = must(Ml.from_floats([9.0], [1], MlDevice.cpu()))
+val loss = MlBCEWithLogitsLoss.new_with(
+    MlBCEWithLogitsLossOptions(MlReduction.Mean, null, pos_weight))
+```
+
+Three other upstream losses take a weight, and none of them has a module here:
+- `BCELoss` and `MultiMarginLoss`: their operators take it in their
+  options (`Ml.binary_cross_entropy_with`, `Ml.multi_margin_loss_with`).
+- `MultiLabelSoftMarginLoss`: it has no single operator.
+
 `MlInit` has upstream's `torch::nn::init` functions (`xavier_uniform`,
 `kaiming_normal`, ..., `calculate_gain`), which fill a tensor in place
 without recording it for autograd. `Ml.clip_grad_norm`,

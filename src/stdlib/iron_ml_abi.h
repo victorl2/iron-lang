@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-#define IRON_ML_ABI_VERSION 9
+#define IRON_ML_ABI_VERSION 10
 
 #if defined(_WIN32)
 #  if defined(IRON_ML_BRIDGE_BUILD)
@@ -623,8 +623,9 @@ enum {
     IRON_ML_LAYER_BCE_WITH_LOGITS_LOSS = 29
 };
 IRON_ML_API IronMlStatus iron_ml_layer_new(int32_t kind, const int64_t *ints, int64_t n_ints,
-                                           const double *floats, int64_t n_floats, IronMlModule **out,
-                                           char **message);
+                                           const double *floats, int64_t n_floats,
+                                           IronMlTensor *const *tensors, int64_t n_tensors,
+                                           IronMlModule **out, char **message);
 IRON_ML_API IronMlStatus iron_ml_layer_forward(IronMlModule *m, IronMlTensor *const *inputs, int64_t n,
                                                IronMlTensor ***out, int64_t *count, char **message);
 
