@@ -99,6 +99,9 @@ static void test_refresh_emits_method(void) {
     fx_t f; fx_init(&f);
 
     ilsp_send_workspace_diagnostic_refresh(&f.server);
+    TEST_ASSERT_FALSE(ilsp_writer_drain_one(f.writer));
+    f.server.client_supports_diagnostic_refresh = true;
+    ilsp_send_workspace_diagnostic_refresh(&f.server);
 
     /* Drain the writer so the body lands in sink_buf. The drain poll
      * is non-blocking; if the producer thread hasn't enqueued the

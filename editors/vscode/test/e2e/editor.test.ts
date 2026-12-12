@@ -60,6 +60,28 @@ suite('Iron editor providers', () => {
     assert.ok(edits.get(uri).length >= 2);
   });
 
+  test('indexes workspace folders and applies the owning folder formatting options', async () => {
+    const second = vscode.workspace.workspaceFolders![1];
+    const find = () => command<vscode.SymbolInformation[]>('vscode.executeWorkspaceSymbolProvider', 'second_folder_symbol');
+    const [symbol] = await until('symbol in second folder', find, items => items.length === 1);
+    const other = vscode.Uri.joinPath(second.uri, 'another.iron');
+    assert.equal(symbol.location.uri.toString(), other.toString());
+    const secondDoc = await vscode.workspace.openTextDocument(other);
+    const edits = await command<vscode.TextEdit[]>('vscode.executeFormatDocumentProvider', other,
+      { insertSpaces: true, tabSize: 4 });
+    const formatted = new vscode.WorkspaceEdit();
+    formatted.set(other, edits);
+    assert.ok(await vscode.workspace.applyEdit(formatted));
+    assert.equal(secondDoc.lineAt(1).text, '  println(2)');
+    assert.ok(vscode.workspace.updateWorkspaceFolders(1, 1));
+    try {
+      await until('removed folder leaves workspace symbols', find, items => items.length === 0);
+    } finally {
+      assert.ok(vscode.workspace.updateWorkspaceFolders(1, 0, { uri: second.uri, name: second.name }));
+      await until('added folder returns to workspace symbols', find, items => items.length === 1);
+    }
+  });
+
   test('hover, signature help and completion resolve', async () => {
     const hover = await command<vscode.Hover[]>('vscode.executeHoverProvider', uri, pos(8, 'twice'));
     assert.ok(hover.some(h => h.contents.some(c => typeof c === 'string' ? c.includes('twice') : c.value.includes('twice'))));
@@ -274,11 +296,15 @@ suite('Iron editor providers', () => {
 
   test('build, check and test tasks, compiler error in Problems', async () => {
     const tasks = await vscode.tasks.fetchTasks({ type: 'iron' });
-    assert.deepEqual(tasks.map(t => t.definition.command).sort(), ['build', 'check', 'test']);
+    const folderTasks = (folder: vscode.WorkspaceFolder) => tasks.filter(t =>
+      t.scope && typeof t.scope !== 'number' && t.scope.uri.toString() === folder.uri.toString());
+    for (const folder of vscode.workspace.workspaceFolders!) {
+      assert.deepEqual(folderTasks(folder).map(t => t.definition.command).sort(), ['build', 'check', 'test']);
+    }
     const file = vscode.Uri.file(path.join(dir, 'task.iron'));
     await fs.writeFile(file.fsPath, 'func task_error() {\n  println(not_declared)\n}\n');
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
-    const check = tasks.find(t => t.definition.command === 'check')!;
+    const check = folderTasks(vscode.workspace.getWorkspaceFolder(file)!).find(t => t.definition.command === 'check')!;
     await vscode.tasks.executeTask(check);
     const diags = await until('task problem matcher', async () => vscode.languages.getDiagnostics(file),
       ds => ds.some(d => d.source === 'iron task'));

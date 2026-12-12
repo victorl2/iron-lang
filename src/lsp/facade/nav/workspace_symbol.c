@@ -296,18 +296,7 @@ static bool paths_equal(const char *a, const char *b) {
     return *a == '\0' && *b == '\0';
 }
 
-static bool path_is_in_workspace(const char *path, const char *root) {
-    if (!path || !root) return false;
-    size_t i = 0;
-    while (root[i] && path[i] && path_char_equal(root[i], path[i])) i++;
-    if (root[i] != '\0') return false;
-    if (path[i] == '\0') return true;
-    if (i > 0 && (root[i - 1] == '/' || root[i - 1] == '\\')) return true;
-    return path[i] == '/' || path[i] == '\\';
-}
-
 static open_source_t *snapshot_open_sources(IronLsp_Server *server,
-                                             const char *workspace_root,
                                              Iron_Arena *arena) {
     open_source_t *sources = NULL;
     if (!server || !server->documents) return NULL;
@@ -317,7 +306,15 @@ static open_source_t *snapshot_open_sources(IronLsp_Server *server,
         const char *path = ilsp_nav_uri_to_path(doc->uri, arena);
         if (!path) continue;
 
-        if (!path_is_in_workspace(path, workspace_root)) continue;
+        if (!ilsp_workspace_folder_for(server->workspace_index, path)) continue;
+        IronLsp_IndexEntry *indexed = ilsp_workspace_index_lookup(server->workspace_index, path);
+        if (indexed && indexed->source_program) {
+            IRON_MUTEX_LOCK(doc->text_lock);
+            bool current = indexed->source_len == doc->text_len &&
+                           memcmp(indexed->source_bytes, doc->text, doc->text_len) == 0;
+            IRON_MUTEX_UNLOCK(doc->text_lock);
+            if (current) continue;
+        }
         open_source_t source = {
             .document = doc,
             .path = path,
@@ -358,23 +355,23 @@ void ilsp_facade_nav_workspace_symbol(IronLsp_Server         *server,
     IronLsp_WorkspaceIndex *wi = server->workspace_index;
     candidate_t *cands = NULL;
     open_source_t *open_sources = snapshot_open_sources(
-        server, wi->workspace_root, arena);
+        server, arena);
 
-    /* Iterate workspace_index entries. Coarse read -- the workspace
-     * index owns its own mutex, but we take a snapshot under our own
-     * discipline by reading the entries array once. */
-    size_t n_entries = (size_t)hmlenu(wi->entries);
+    size_t n_entries = 0;
+    char **paths = ilsp_workspace_index_snapshot_paths(wi, &n_entries);
     for (size_t i = 0; i < n_entries; i++) {
         if (cancel && atomic_load(cancel)) break;
-        IronLsp_IndexEntry *entry = wi->entries[i].value;
-        if (!entry || !entry->program) continue;
-        /* The workspace index describes the saved file. Unsaved edits can
-         * make both its declarations and their spans stale, so open files
-         * are parsed from the current document snapshot below. */
+        IronLsp_IndexEntry *entry = ilsp_workspace_index_lookup(wi, paths[i]);
+        if (!entry || !entry->program || !ilsp_workspace_folder_for(wi, entry->canonical_path)) continue;
+        /* Open overlays missing from the index are parsed below. */
         if (has_open_source(open_sources, entry->canonical_path)) continue;
-        score_program(server, entry, entry->program, rest,
+        Iron_Program *source = entry->source_program ? entry->source_program : entry->program;
+        score_program(server, entry, source, rest,
                        prefix, prefix_len, arena, &cands);
     }
+
+    for (size_t i = 0; i < n_entries; i++) free(paths[i]);
+    free(paths);
 
     for (ptrdiff_t i = 0; i < arrlen(open_sources); i++) {
         if (cancel && atomic_load(cancel)) break;

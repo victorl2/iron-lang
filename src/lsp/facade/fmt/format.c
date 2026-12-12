@@ -35,7 +35,6 @@
 #include "lsp/facade/types.h"
 #include "lsp/store/document.h"
 #include "lsp/store/utf.h"
-#include "lsp/store/workspace_index.h"
 #include "util/arena.h"
 #include "vendor/stb_ds.h"
 
@@ -143,7 +142,6 @@ static IronLsp_Position end_position(const struct IronLsp_Document *doc,
 
 IronLsp_TextEditList ilsp_facade_format_full(
     const struct IronLsp_Document       *doc,
-    const struct IronLsp_WorkspaceIndex *ws,
     const IronFmtOptions                *opts_in,
     Iron_Arena                          *arena,
     const _Atomic bool                  *cancel,
@@ -155,10 +153,7 @@ IronLsp_TextEditList ilsp_facade_format_full(
     if (cancel && atomic_load(cancel)) return empty;
     if (!doc || !doc->text || !arena) return empty;
 
-    /* Resolve opts: explicit > workspace cache > defaults. */
-    IronFmtOptions opts = iron_fmt_options_default();
-    if (opts_in)      opts = *opts_in;
-    else if (ws)      opts = ws->fmt_opts;
+    IronFmtOptions opts = opts_in ? *opts_in : iron_fmt_options_default();
 
     Iron_DiagList diags = iron_diaglist_create();
 

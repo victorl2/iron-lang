@@ -30,12 +30,15 @@ async function main(): Promise<void> {
   fs.writeFileSync(path.join(workspace, 'meter.iron'), source);
   fs.writeFileSync(path.join(workspace, 'obsolete.iron'), 'pub func obsolete_name() {}\n');
   fs.writeFileSync(path.join(workspace, 'closed.iron'), 'func check_closed() { println(undefined_symbol) }\n');
-  if (process.env.IRONLS_PATH && !process.env.IRON_VSCODE_EXTENSION_PATH) {
-    fs.mkdirSync(path.join(workspace, '.vscode'));
-    fs.writeFileSync(path.join(workspace, '.vscode', 'settings.json'),
-      JSON.stringify({ 'iron.languageServer.path': process.env.IRONLS_PATH }));
-  }
-  const launchArgs = [workspace, '--disable-extensions', '--disable-workspace-trust'];
+  const second = path.join(root, 'second');
+  fs.mkdirSync(second);
+  fs.writeFileSync(path.join(second, 'another.iron'), 'pub func second_folder_symbol() {\nprintln(2)\n}\n');
+  fs.writeFileSync(path.join(second, 'iron.toml'), '[package]\nname = "second"\nversion = "0.1.0"\n[fmt]\nindent_width = 2\n');
+  const workspaceFile = path.join(root, 'editor.code-workspace');
+  const settings = process.env.IRONLS_PATH && !process.env.IRON_VSCODE_EXTENSION_PATH
+    ? { 'iron.languageServer.path': process.env.IRONLS_PATH } : {};
+  fs.writeFileSync(workspaceFile, JSON.stringify({ folders: [{ path: workspace }, { path: second }], settings }));
+  const launchArgs = [workspaceFile, '--disable-extensions', '--disable-workspace-trust'];
   if (process.platform === 'darwin' && process.arch === 'arm64') {
     // PITFALLS §7: macOS arm64 runners otherwise hang on GPU init.
     launchArgs.push('--disable-gpu-sandbox');

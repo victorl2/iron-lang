@@ -2,6 +2,7 @@
 #include "lsp/facade/nav/nav_common.h"
 #include "lsp/store/document.h"
 #include "lsp/store/workspace.h"
+#include "lsp/store/workspace_index.h"
 #include "vendor/stb_ds.h"
 
 #include <stdlib.h>
@@ -36,19 +37,21 @@ const char *ilsp_editor_uri(IronLsp_Server *server, const char *uri, Iron_Arena 
         if (i >= 0 && server->documents[i].value->editor_uri)
             return server->documents[i].value->editor_uri;
     }
-    if (!server->workspace_uri || !server->workspace_root ||
-        strncmp(uri, "file://", 7) != 0) return uri;
-    const char *root = ilsp_nav_path_to_uri(server->workspace_root, arena);
+    if (strncmp(uri, "file://", 7) != 0) return uri;
+    const char *path = ilsp_nav_uri_to_path(uri, arena);
+    const IronLsp_WorkspaceFolder *folder = ilsp_workspace_folder_for(server->workspace_index, path);
+    if (!folder || !folder->uri) return uri;
+    const char *root = ilsp_nav_path_to_uri(folder->path, arena);
     if (!root) return uri;
     size_t n = strlen(root);
     while (n > 7 && root[n - 1] == '/') n--;
     if (strncmp(uri, root, n) != 0 || (uri[n] && uri[n] != '/')) return uri;
 
-    size_t prefix = strlen(server->workspace_uri);
-    while (prefix > 7 && server->workspace_uri[prefix - 1] == '/') prefix--;
+    size_t prefix = strlen(folder->uri);
+    while (prefix > 7 && folder->uri[prefix - 1] == '/') prefix--;
     char *out = iron_arena_alloc(arena, prefix + strlen(uri + n) + 1, 1);
     if (!out) return uri;
-    memcpy(out, server->workspace_uri, prefix);
+    memcpy(out, folder->uri, prefix);
     strcpy(out + prefix, uri + n);
     return out;
 }

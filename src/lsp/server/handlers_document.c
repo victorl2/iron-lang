@@ -340,7 +340,10 @@ void ilsp_handle_didClose(IronLsp_Server *s, struct yyjson_doc *doc,
     if (s->workspace_index) {
         char *path = ilsp_workspace_path_from_uri(d->uri);
         if (path) {
-            ilsp_workspace_index_refresh_path(s->workspace_index, path);
+            if (ilsp_workspace_folder_for(s->workspace_index, path))
+                ilsp_workspace_index_refresh_path(s->workspace_index, path);
+            else
+                ilsp_workspace_index_invalidate_path(s->workspace_index, path);
             free(path);
         }
     }
@@ -443,7 +446,7 @@ void ilsp_handle_didChangeWatchedFiles(IronLsp_Server *s,
         switch (kind) {
             case ILSP_WATCHED_SOURCE: {
                 char *path = ilsp_workspace_path_from_uri(uri);
-                if (path && s->workspace_index && !open_doc) {
+                if (path && !open_doc && ilsp_workspace_folder_for(s->workspace_index, path)) {
                     int change_type = yyjson_get_int(yyjson_obj_get(ev, "type"));
                     if (change_type == 3)
                         ilsp_workspace_index_invalidate_path(s->workspace_index, path);
@@ -470,14 +473,10 @@ void ilsp_handle_didChangeWatchedFiles(IronLsp_Server *s,
                 break; }
             case ILSP_WATCHED_MANIFEST:
                 reanalyze_open_documents(s, NULL);
-                /* Phase 3 Plan 02: invalidate ALL user-workspace entries. */
-                if (s->workspace_index) {
-                    ilsp_workspace_index_invalidate_dep(
-                        s->workspace_index, NULL);
-                    /* Phase 5 Plan 05-02 (D-13): iron.toml change ->
-                     * reload cached [fmt] options. Subsequent
-                     * textDocument/formatting picks up the new options. */
-                    ilsp_workspace_fmt_opts_reload(s->workspace_index);
+                {
+                    char *path = ilsp_workspace_path_from_uri(uri);
+                    ilsp_workspace_reload_manifest(s->workspace_index, path);
+                    free(path);
                 }
                 fprintf(stderr,
                         "ironls: workspace-reindex-pending (iron.toml) %s\n",

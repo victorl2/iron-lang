@@ -108,6 +108,14 @@ static void caps_add(yyjson_mut_doc *d, yyjson_mut_val *caps,
         return;
     }
 
+    if (strcmp(name, "workspace") == 0) {
+        yyjson_mut_val *ws = yyjson_mut_obj_add_obj(d, caps, name);
+        yyjson_mut_val *folders = yyjson_mut_obj_add_obj(d, ws, "workspaceFolders");
+        yyjson_mut_obj_add_bool(d, folders, "supported", true);
+        yyjson_mut_obj_add_bool(d, folders, "changeNotifications", true);
+        return;
+    }
+
     /* #1129: the borrow checker's explanations, as commands. */
     if (strcmp(name, "executeCommandProvider") == 0) {
         yyjson_mut_val *cap = yyjson_mut_obj(d);

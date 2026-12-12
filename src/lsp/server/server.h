@@ -60,13 +60,7 @@ typedef struct IronLsp_Server {
      * lock discipline. */
     struct { char *key; IronLsp_Document *value; } *documents;
 
-    /* Plan 04: discovered workspace root (malloc'd path to the directory
-     * containing iron.toml). NULL if not yet discovered (no
-     * workspaceFolders in the initialize params, or no iron.toml found
-     * up the tree). */
-    char                     *workspace_root;
     uint32_t                  next_document_generation;
-    char                     *workspace_uri;  /* original editor URI */
 
     /* Plan 05: optional per-document worker pool abstraction. main.c may
      * manage per-doc workers directly via the `documents` map's
@@ -123,6 +117,7 @@ typedef struct IronLsp_Server {
     /* workspace.inlayHint.refreshSupport: the server may ask the client
      * to request hints again after a settings change. */
     bool                      client_supports_inlay_refresh;
+    bool                      client_supports_diagnostic_refresh;
     /* textDocument.diagnostic present: the client pulls diagnostics
      * (textDocument/diagnostic) on open and change. The server then does
      * not push publishDiagnostics for open documents, or the client would

@@ -270,7 +270,6 @@ int main(int argc, char **argv) {
     g_server.dyn_reg           = ilsp_dyn_register_create();
     g_server.position_encoding = ILSP_ENC_UTF16;   /* re-negotiated by initialize */
     g_server.documents         = NULL;              /* lazy sh_new_strdup on didOpen */
-    g_server.workspace_root    = NULL;
     g_server.workers           = NULL;
     g_server.workspace_index   = NULL;              /* created in `initialize` handler */
     /* Plan 06 (NAV-12, D-12): workspace/diagnostic per-file cache.
@@ -352,11 +351,6 @@ int main(int argc, char **argv) {
     g_server.cancels = NULL;
     ilsp_dyn_register_destroy(g_server.dyn_reg);
     g_server.dyn_reg = NULL;
-    if (g_server.workspace_root) {
-        free(g_server.workspace_uri);
-        free(g_server.workspace_root);
-        g_server.workspace_root = NULL;
-    }
     ilsp_facade_invalidate_checked(&g_server);
     if (g_server.workspace_index) {
         ilsp_workspace_index_destroy(g_server.workspace_index);

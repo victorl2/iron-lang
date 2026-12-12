@@ -151,7 +151,9 @@ void ilsp_handle_workspace_diagnostic(struct IronLsp_Server *s,
      * file in the workspace was deleted. An absent resultId ends the cycle. */
     yyjson_arr_foreach(prior, idx, count, item) {
         const char *uri = yyjson_get_str(yyjson_obj_get(item, "uri"));
-        if (!uri || ilsp_workspace_index_lookup(s->workspace_index, uri)) continue;
+        if (!uri) continue;
+        IronLsp_IndexEntry *entry = ilsp_workspace_index_lookup(s->workspace_index, uri);
+        if (entry && ilsp_workspace_folder_for(s->workspace_index, entry->canonical_path)) continue;
         yyjson_mut_val *removed = yyjson_mut_obj(rd);
         yyjson_mut_obj_add_strcpy(rd, removed, "uri", uri);
         yyjson_mut_obj_add_strcpy(rd, removed, "kind", "full");
@@ -177,7 +179,7 @@ void ilsp_handle_workspace_diagnostic(struct IronLsp_Server *s,
 /* ── Push emitter: workspace/diagnostic/refresh ─────────────────── */
 
 void ilsp_send_workspace_diagnostic_refresh(struct IronLsp_Server *s) {
-    if (!s || !s->writer) return;
+    if (!s || !s->writer || !s->client_supports_diagnostic_refresh) return;
 
     /* LSP 3.17 classifies `workspace/diagnostic/refresh` as a
      * server-initiated REQUEST (not a pure notification): the server

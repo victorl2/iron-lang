@@ -143,8 +143,9 @@ void ilsp_handle_text_document_formatting(IronLsp_Server    *s,
      * formatted bytes + TextEdit array until we serialize them into rd. */
     Iron_Arena work_arena = iron_arena_create(64 * 1024);
 
+    IronFmtOptions options = ilsp_workspace_format_options(s->workspace_index, d->uri);
     IronLsp_TextEditList result = ilsp_facade_format_full(
-        d, s->workspace_index, /* opts */ NULL, &work_arena, cancel,
+        d, &options, &work_arena, cancel,
         s->position_encoding);
 
     if (cancel && atomic_load(cancel)) {
@@ -240,8 +241,9 @@ void ilsp_handle_text_document_range_formatting(IronLsp_Server    *s,
     /* Per-request 64 KB work arena (D-12, HARD-06). */
     Iron_Arena work_arena = iron_arena_create(64 * 1024);
 
+    IronFmtOptions options = ilsp_workspace_format_options(s->workspace_index, d->uri);
     IronLsp_TextEditList result = ilsp_facade_format_range(
-        d, s->workspace_index, req_range, /* opts */ NULL,
+        d, req_range, &options,
         &work_arena, cancel, s->position_encoding);
 
     if (cancel && atomic_load(cancel)) {
@@ -312,8 +314,9 @@ void ilsp_handle_text_document_on_type_formatting(IronLsp_Server    *s,
     /* Per-request 64 KB work arena (D-12, HARD-06). */
     Iron_Arena work_arena = iron_arena_create(64 * 1024);
 
+    IronFmtOptions options = ilsp_workspace_format_options(s->workspace_index, d->uri);
     IronLsp_TextEditList result = ilsp_facade_format_on_type(
-        d, s->workspace_index, position, trigger, /* opts */ NULL,
+        d, position, trigger, &options,
         &work_arena, cancel);
 
     if (cancel && atomic_load(cancel)) {
