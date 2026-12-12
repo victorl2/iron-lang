@@ -1,0 +1,6 @@
+// fill(n, v) is a list of n copies of v: not of a Void call (#1428).
+func f() {}
+func main() {
+    val xs = fill(3, f())
+    println("{xs.len()}")
+}
