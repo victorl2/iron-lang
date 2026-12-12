@@ -687,6 +687,10 @@ typedef struct {
     /* Written after `->` as the result of a function, method, lambda,
      * interface method or function type: where a bare `Void` is allowed. */
     bool          is_result;
+    /* Cloned from the body of a reflection loop (see Iron_Ident). An
+     * annotation substituted for `f.type` is the field's own and is not
+     * marked. */
+    bool               in_reflection_body;
 } Iron_TypeAnnotation;
 
 #define IRON_LAYOUT_HINT_NONE 0
@@ -961,6 +965,10 @@ typedef struct {
     /* The type checker resolved this use to an integer parameter. */
     bool                integer_value_arg;
     bool                integer_writeback_arg;
+    /* Cloned from the body of a reflection loop (expand.c): the span is the
+     * reflected field's, which may be in another file than the code. What
+     * is visible is decided by the file of the enclosing function (#1539). */
+    bool                in_reflection_body;
     /* Column of constraint_name, which is on the line of span (0 if none). */
     uint32_t            constraint_col;
 } Iron_Ident;

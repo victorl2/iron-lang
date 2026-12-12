@@ -37,6 +37,8 @@ typedef struct {
     BuilderState   **builders;
     bool             defer_unresolved;
     bool             allow_fields_builder;
+    /* The body is an interface default copied into an implementor. */
+    bool             generated_body;
     int              changed;
 } ExpandCtx;
 
@@ -503,14 +505,28 @@ bad:
     return NULL;
 }
 
-typedef struct { Iron_Span span; } SpanCtx;
+/* Every node of a cloned body takes one span. In a loop over fields that
+ * is the span of the field, so a diagnostic names the field the iteration
+ * is for; the field may be declared in another file than the loop, so the
+ * names and type annotations are marked: visibility is decided by where
+ * the code is written, not by the span (#1539). */
+typedef struct { Iron_Span span; bool in_field_loop; } SpanCtx;
 static bool set_span_visit(Iron_Visitor *v, Iron_Node *n) {
-    n->span = ((SpanCtx *)v->ctx)->span;
+    SpanCtx *sc = (SpanCtx *)v->ctx;
+    n->span = sc->span;
+    if (sc->in_field_loop) {
+        if (n->kind == IRON_NODE_IDENT)
+            ((Iron_Ident *)n)->in_reflection_body = true;
+        else if (n->kind == IRON_NODE_TYPE_ANNOTATION)
+            ((Iron_TypeAnnotation *)n)->in_reflection_body = true;
+    }
     return true;
 }
 
+/* `in_field_loop`: the clone is (part of) an iteration of a loop over
+ * fields, so `span` is a field's. */
 static Iron_Node *clone_block(ExpandCtx *ctx, Iron_Node *body,
-                              Iron_Span span) {
+                              Iron_Span span, bool in_field_loop) {
     char *printed = iron_print_ast(body, NULL, ctx->arena);
     if (!printed) return NULL;
     Iron_StrBuf sb = iron_strbuf_create(strlen(printed) + 64);
@@ -525,7 +541,11 @@ static Iron_Node *clone_block(ExpandCtx *ctx, Iron_Node *body,
                                             span.filename ? span.filename :
                                             "<reflection>", ctx->arena,
                                             ctx->diags);
-    parser.generated = true;
+    /* Only the body of an interface default copied into an implementor is
+     * generated code. In any other function the loop body is the
+     * program's own: a field access written in it is checked as outside
+     * the loop, and only `x.(f)` reaches a private field (manual 8.1). */
+    parser.generated = ctx->generated_body;
     Iron_Node *root = iron_parse(&parser);
     arrfree(tokens);
     if (!root || root->kind != IRON_NODE_PROGRAM) return NULL;
@@ -538,7 +558,7 @@ static Iron_Node *clone_block(ExpandCtx *ctx, Iron_Node *body,
         }
     }
     if (out) {
-        SpanCtx sc = { span };
+        SpanCtx sc = { span, in_field_loop };
         Iron_Visitor v = { .ctx = &sc, .visit_node = set_span_visit,
                            .post_visit = NULL };
         iron_ast_walk(out, &v);
@@ -956,7 +976,8 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
         for (int i = 0; i < od->field_count; i++) {
             Iron_Field *field = (Iron_Field *)od->fields[i];
             Iron_Node *copy = clone_block(ctx, f->body,
-                                          field ? field->span : stmt->span);
+                                          field ? field->span : stmt->span,
+                                          true);
             if (!copy) continue;
             ExpandCtx inner = *ctx;
             inner.field_var = f->var_name;
@@ -997,7 +1018,8 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
         if (!chosen && !take) chosen = s->else_body;
         if (chosen) {
             Iron_Node *copy = clone_block(ctx, chosen,
-                                          ctx->field ? ctx->field->span : s->span);
+                                          ctx->field ? ctx->field->span : s->span,
+                                          ctx->field != NULL);
             expand_block(ctx, copy);
             if (copy) arrput(*out, copy);
         }
@@ -1028,7 +1050,8 @@ static void expand_stmt(ExpandCtx *ctx, Iron_Node *stmt, Iron_Node ***out) {
             return;
         }
         Iron_Node *copy = clone_block(ctx, chosen,
-                                      ctx->field ? ctx->field->span : m->span);
+                                      ctx->field ? ctx->field->span : m->span,
+                                      ctx->field != NULL);
         int old_count = ctx->binding_count;
         TypeBinding *old = ctx->bindings;
         if (picked) {
@@ -1285,6 +1308,7 @@ int iron_expand_reflection(Iron_Program *program, Iron_Arena *arena,
         ctx.defer_unresolved = iron_generics_is_template(index, d);
         ctx.allow_fields_builder = d->kind == IRON_NODE_METHOD_DECL &&
             ((Iron_MethodDecl *)d)->is_iface_default;
+        ctx.generated_body = ctx.allow_fields_builder;
         BuilderState *builders = NULL;
         ctx.builders = &builders;
         expand_block(&ctx, body);

@@ -1387,21 +1387,35 @@ static Iron_Type *type_bounded_vector_literal(TypeCtx *ctx, Iron_Type *decl_type
     return decl_type;
 }
 
-/* Visibility: a member (field, method, init) without `pub` is private to
- * the file that declares it.  Reports E0320 and returns true when the use
- * site is in another user file.  Stdlib declarations are exempt, and
- * nothing is enforced when the declaring file's origin is unknown. */
+/* Visibility: a declaration without `pub` is private to the file that
+ * declares it.  Reports E0320 and returns true when the use is written in
+ * another user file.  Stdlib declarations are exempt, and nothing is
+ * enforced when the declaring file's origin is unknown.
+ *
+ * `in_body`: the use is an expression of the function or method being
+ * checked, or was cloned from the body of a reflection loop in it.  It is
+ * then written in the file of that function: the nodes of a reflection
+ * loop's expansion carry the span of the reflected field, which may be
+ * declared in another file (#1539).  A type annotation that was not
+ * cloned is resolved wherever its type is needed, so its own span says
+ * where it is written. */
 static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span,
-                                  Iron_Span use_span, const char *what) {
+                                  Iron_Span use_span, bool in_body, const char *what) {
     if (is_pub || ctx->in_iface_default) return false;
-    if (!decl_span.filename || !use_span.filename) return false;
-    if (strcmp(decl_span.filename, use_span.filename) == 0) return false;
+    const char *use_file = in_body && ctx->body_file ? ctx->body_file : use_span.filename;
+    if (!decl_span.filename || !use_file) return false;
+    if (strcmp(decl_span.filename, use_file) == 0) return false;
     if (iron_stdlib_origin_classify(decl_span.filename) != 0) return false;
-    if (iron_stdlib_origin_classify(use_span.filename) != 0) return false;
+    if (iron_stdlib_origin_classify(use_file) != 0) return false;
+    /* Report a use in the expansion of a reflection loop at the function
+     * that holds the loop, not at the reflected field. */
+    bool expanded = use_file == ctx->body_file &&
+                    (!use_span.filename || strcmp(use_span.filename, use_file) != 0);
     char msg[512];
-    snprintf(msg, sizeof(msg), "%s is private to %s and not visible from %s",
-             what, decl_span.filename, use_span.filename);
-    emit_error(ctx, IRON_ERR_CROSS_MODULE_PRIVATE, use_span, msg,
+    snprintf(msg, sizeof(msg), "%s is private to %s and not visible from %s%s",
+             what, decl_span.filename, use_file,
+             expanded ? ": a reflection loop of this function uses it" : "");
+    emit_error(ctx, IRON_ERR_CROSS_MODULE_PRIVATE, expanded ? ctx->body_span : use_span, msg,
                "mark it `pub` to use it from other files");
     return true;
 }
@@ -1437,7 +1451,8 @@ static bool report_library_private_field(TypeCtx *ctx, Iron_ObjectDecl *od, Iron
  * every other top-level declaration (#842). An interface is named in type
  * annotations, `impl` lists and generic bounds, which the resolver's check
  * of identifiers in expressions does not see. */
-static void report_private_interface(TypeCtx *ctx, Iron_Symbol *sym, Iron_Span use_span) {
+static void report_private_interface(TypeCtx *ctx, Iron_Symbol *sym, Iron_Span use_span,
+                                     bool in_reflection_body) {
     if (!sym || sym->sym_kind != IRON_SYM_INTERFACE || sym->is_pub || !sym->name) return;
     if (ctx->private_iface_file && use_span.filename &&
         use_span.line == ctx->private_iface_line &&
@@ -1446,7 +1461,7 @@ static void report_private_interface(TypeCtx *ctx, Iron_Symbol *sym, Iron_Span u
         return;
     char what[256];
     snprintf(what, sizeof(what), "interface '%s'", sym->name);
-    if (report_private_member(ctx, false, sym->span, use_span, what)) {
+    if (report_private_member(ctx, false, sym->span, use_span, in_reflection_body, what)) {
         ctx->private_iface_file = use_span.filename;
         ctx->private_iface_line = use_span.line;
         ctx->private_iface_col  = use_span.col;
@@ -1505,7 +1520,7 @@ static void report_private_field_construction(TypeCtx *ctx, Iron_ObjectDecl *od,
         char what[256];
         snprintf(what, sizeof(what), "field '%s' of '%s' (set by its field-wise constructor)",
                  f->name ? f->name : "?", od->name ? od->name : "?");
-        if (report_private_member(ctx, false, od->span, use_span, what)) return;
+        if (report_private_member(ctx, false, od->span, use_span, true, what)) return;
     }
 }
 
@@ -3342,7 +3357,8 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             base = sym->type;
             if (base && base->kind == IRON_TYPE_SIMD && ann->generic_arg_count)
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ann->span, "SIMD alias takes no type arguments", NULL);
-            report_private_interface(ctx, sym, ann->span);
+            if (sym->sym_kind == IRON_SYM_INTERFACE && !sym->is_pub)
+                report_private_interface(ctx, sym, ann->span, ann->in_reflection_body);
             /* Phase 33 OQ-01 (Plan 33-02): enforce generic-object constraints
              * at the TYPE-ANNOTATION site. `Map[K: Hashable, V]` /
              * `Set[T: Hashable]` are generic OBJECTs; a binding like
@@ -8123,7 +8139,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         snprintf(what_init, sizeof(what_init), "init of '%s'",
                                  callee_id->name);
                         report_private_member(ctx, anon_init->is_pub, anon_init->span,
-                                              ce->span, what_init);
+                                              ce->span, true, what_init);
                         int init_param_count = anon_init->param_count > 0
                             ? anon_init->param_count - 1 : 0;
                         if (ce->arg_count != init_param_count) {
@@ -9654,7 +9670,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         snprintf(what_ni, sizeof(what_ni), "init '%s.%s'",
                                  obj_id_ni->name, mc->method);
                         report_private_member(ctx, named_init->is_pub,
-                                              named_init->span, mc->span, what_ni);
+                                              named_init->span, mc->span, true, what_ni);
                         int init_param_count = named_init->param_count > 0
                             ? named_init->param_count - 1 : 0;
                         if (mc->arg_count != init_param_count) {
@@ -9895,7 +9911,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                     md->is_pub ||
                                         method_implements_interface(
                                             ctx, md->type_name, md->method_name),
-                                    md->span, mc->span, what_m);
+                                    md->span, mc->span, true, what_m);
                             }
                             check_method_call_args(
                                 ctx, mc, md,
@@ -10546,7 +10562,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 snprintf(what_f, sizeof(what_f), "field '%s' of '%s'",
                          matched_field->name, od->name ? od->name : "?");
                 report_private_member(ctx, matched_field->is_pub,
-                                      matched_field->span, fa->span, what_f);
+                                      matched_field->span, fa->span, true, what_f);
             }
             if (!field_type && od && type_name_declared_twice(ctx, od->name)) {
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -15542,7 +15558,7 @@ static void check_interface_name(TypeCtx *ctx, const char *name, Iron_Span span)
         if (!is_builtin_type_name(name)) report_unknown_type(ctx, name, span);
         return;
     }
-    report_private_interface(ctx, sym, span);
+    report_private_interface(ctx, sym, span, false);
 }
 
 static void check_generic_bound_names(TypeCtx *ctx, Iron_Node **params, int count) {

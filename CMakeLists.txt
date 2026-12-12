@@ -2262,6 +2262,14 @@ if(Python3_FOUND)
                      $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
     set_tests_properties(test_stdlib_private PROPERTIES
         LABELS "integration" TIMEOUT 600)
+    # The body of a reflection loop is the code of the file it is written
+    # in, whatever file declares the reflected type (#1539).
+    add_test(NAME test_reflection_visibility
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/reflection_visibility.py
+                     $<TARGET_FILE:iron>)
+    set_tests_properties(test_reflection_visibility PROPERTIES
+        LABELS "integration" TIMEOUT 600)
 
     # The standard library bodies a program cannot reach are left out of
     # `ironc check` and the language server (#1288, stdlib_reach.h): over

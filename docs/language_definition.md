@@ -6885,6 +6885,9 @@ side of assignment when the field and value are writable. A default method
 in an interface may read private fields after an object opts in with `impl`.
 The fields the standard library keeps to itself are the exception: a
 program's reflection loop that reaches one is `E0320` (section 5.10).
+The body of a reflection loop is code of the file the loop is written in,
+whatever file declares the reflected type: a name or a member written in it
+is visible or `E0320` exactly as outside the loop (section 5.10).
 
 ```iron
 interface Describe {
