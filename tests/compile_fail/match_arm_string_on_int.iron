@@ -1,0 +1,10 @@
+// #1550: a String arm is not an arm of an integer subject.
+
+
+func main() {
+    val n = 5
+    match n {
+        "a" -> { println("a") }   // E0202
+        else -> { println("e") }
+    }
+}

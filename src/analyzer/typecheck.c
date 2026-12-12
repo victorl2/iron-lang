@@ -14449,8 +14449,31 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->pattern->span,
                                msg, "use a variant of the subject's enum");
                 }
+                /* A variant pattern is never an arm of an integer subject
+                 * (#1550).  Its bindings take the error type, so a body
+                 * that uses them reports nothing more. */
+                Iron_Type *bind_subj = ctx->match_subject_type;
+                if (subj && iron_type_is_integer(subj)) {
+                    const char *want = iron_type_to_string(subj, ctx->arena);
+                    char msg[512];
+                    if (top->enum_name) {
+                        snprintf(msg, sizeof(msg),
+                                 "match arm pattern is a variant of '%s' but the"
+                                 " subject has type '%s'",
+                                 top->enum_name, want ? want : "?");
+                    } else {
+                        snprintf(msg, sizeof(msg),
+                                 "match arm pattern '%s' is an enum variant but the"
+                                 " subject has type '%s'",
+                                 top->variant_name ? top->variant_name : "?",
+                                 want ? want : "?");
+                    }
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->pattern->span,
+                               msg, "an integer subject takes integer constants as arms");
+                    bind_subj = iron_type_make_primitive(IRON_TYPE_ERROR);
+                }
                 /* Recursively define all binding variables (including nested patterns) */
-                tc_define_pattern_bindings(ctx, ctx->match_subject_type, mc->pattern);
+                tc_define_pattern_bindings(ctx, bind_subj, mc->pattern);
             } else if (mc->pattern) {
                 Iron_Type *subj = ctx->match_subject_type;
                 bool subj_enum = subj && subj->kind == IRON_TYPE_ENUM && subj->enu.decl;
@@ -14500,6 +14523,33 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                              got ? got : "?", want ? want : "?");
                     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->pattern->span,
                                msg, "use a variant of the subject's enum");
+                } else if (pt && pt->kind != IRON_TYPE_ERROR &&
+                           !iron_type_is_integer(pt) &&
+                           ((subj && iron_type_is_integer(subj)) ||
+                            (subj_enum && pt->kind != IRON_TYPE_ENUM))) {
+                    /* An arm of a type the subject can never have is dead
+                     * (#1550).  Integer arms are left alone here: a literal
+                     * is Int while the subject may be UInt8. */
+                    const char *want = iron_type_to_string(subj, ctx->arena);
+                    const char *got  = iron_type_to_string(pt, ctx->arena);
+                    char msg[512];
+                    if (pt->kind == IRON_TYPE_ENUM) {
+                        snprintf(msg, sizeof(msg),
+                                 "match arm pattern is a variant of '%s' but the"
+                                 " subject has type '%s'",
+                                 pt->enu.decl && pt->enu.decl->name
+                                     ? pt->enu.decl->name : (got ? got : "?"),
+                                 want ? want : "?");
+                    } else {
+                        snprintf(msg, sizeof(msg),
+                                 "match arm pattern has type '%s' but the"
+                                 " subject has type '%s'",
+                                 got ? got : "?", want ? want : "?");
+                    }
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, mc->pattern->span,
+                               msg, subj_enum
+                                   ? "use a variant of the subject's enum"
+                                   : "an integer subject takes integer constants as arms");
                 }
             }
             if (mc->body) check_stmt(ctx, mc->body);
