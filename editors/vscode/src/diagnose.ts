@@ -4,6 +4,10 @@ import * as path from 'node:path';
 import type { LanguageClient } from 'vscode-languageclient/node';
 
 export interface DiagnoseArgs {
+  channel: string;
+  cliPath?: string;
+  cliVersion?: string;
+  commits: string;
   extensionVersion: string;
   ironlsPath: string;
   ironlsVersion: string | null;
@@ -30,6 +34,11 @@ export async function runDiagnose(a: DiagnoseArgs): Promise<void> {
     `Extension version:   ${a.extensionVersion}`,
     `Editor:              VSCode ${vscode.version}`,
     `Platform:            ${process.platform}-${process.arch}`,
+    '',
+    `Channel:             ${a.channel}`,
+    `Toolchain path:      ${a.cliPath ?? 'NOT FOUND'}`,
+    `Toolchain version:   ${a.cliVersion ?? 'UNAVAILABLE'}`,
+    ...(a.commits ? ['WARNING: server and toolchain commits differ: ' + a.commits] : []),
     '',
     'ironls binary',
     '-------------',

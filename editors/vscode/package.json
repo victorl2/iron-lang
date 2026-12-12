@@ -317,6 +317,22 @@
     "configuration": {
       "title": "Iron LSP",
       "properties": {
+        "iron.channel": {
+          "type": "string", "enum": ["release", "dev"], "default": "release", "scope": "machine",
+          "description": "Select the rolling development build or keep the installed release."
+        },
+        "iron.autoUpdate": {
+          "type": "boolean", "default": false, "scope": "machine",
+          "description": "Install verified development VSIX updates without prompting."
+        },
+        "iron.manageToolchain": {
+          "type": "boolean", "default": false, "scope": "machine",
+          "description": "Install the matching development compiler and runtime for Iron commands, tasks and debugging."
+        },
+        "iron.developmentManifestUrl": {
+          "type": "string", "default": "", "scope": "machine",
+          "description": "Loopback manifest URL for local updater tests. Leave empty to use the official GitHub dev release."
+        },
         "iron.languageServer.path": {
           "type": "string",
           "default": "",
@@ -363,6 +379,8 @@
       }
     },
     "commands": [
+      {"command": "iron.installOlderDevelopmentBuild", "title": "Install Older Development Build", "category": "Iron"},
+      {"command": "iron.checkForUpdates", "title": "Check for Updates", "category": "Iron"},
       {"command": "iron-lsp.restartServer", "title": "Restart Language Server", "category": "Iron"},
       {"command": "iron-lsp.showOutput", "title": "Show Language Server Output", "category": "Iron"},
       {"command": "iron-lsp.explainBorrow", "title": "Explain Borrow at Cursor", "category": "Iron"},
@@ -440,11 +458,15 @@
     "test:e2e": "npm run prepackage && npm run bundle && node ./out/test/runTest.js"
   },
   "dependencies": {
+    "proper-lockfile": "^4.1.2",
+    "semver": "^7.8.6",
     "vscode-languageclient": "9.0.1"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.0",
     "@types/node": "^20.0.0",
+    "@types/proper-lockfile": "^4.1.4",
+    "@types/semver": "^7.8.0",
     "@types/vscode": "1.92.0",
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^4.0.0",

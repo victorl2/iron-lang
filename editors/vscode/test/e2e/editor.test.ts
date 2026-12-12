@@ -179,7 +179,7 @@ suite('Iron editor providers', () => {
     await command('iron-lsp.diagnose');
     const report = vscode.window.activeTextEditor!.document.getText();
     assert.match(report, /Status:\s+running/);
-    assert.match(report, /Status bar:\s+Iron [\w.-]+: Running/);
+    assert.match(report, /Status bar:\s+Iron [\w.+-]+: Running/);
     if (process.env.IRON_VSCODE_EXTENSION_PATH) {
       assert.ok(report.includes(path.join(process.env.IRON_VSCODE_EXTENSION_PATH, 'server', 'bin', 'ironls')));
     }
@@ -219,7 +219,7 @@ suite('Iron editor providers', () => {
       await cfg.update(cli, previousCli, vscode.ConfigurationTarget.Workspace);
       await cfg.update(setting, previousServer, vscode.ConfigurationTarget.Workspace);
     }
-    await until('server recovered', report, text => /Status bar:\s+Iron [\w.-]+: Running/.test(text));
+    await until('server recovered', report, text => /Status bar:\s+Iron [\w.+-]+: Running/.test(text));
   });
 
   test('build, check and test tasks, compiler error in Problems', async () => {

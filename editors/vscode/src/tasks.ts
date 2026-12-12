@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { ironCli } from './server';
+import { ironCli, managedEnvironment } from './server';
 
 const commands = ['build', 'check', 'test'] as const;
 type Command = typeof commands[number];
@@ -8,7 +8,7 @@ function task(folder: vscode.WorkspaceFolder, definition: vscode.TaskDefinition,
   const command: Command = definition.command;
   const target = definition.file ?? (command === 'check' ? '${file}' : undefined);
   const execution = new vscode.ProcessExecution(file, target ? [command, target] : [command], {
-    cwd: folder.uri.fsPath, env: { NO_COLOR: '1' },
+    cwd: folder.uri.fsPath, env: { ...managedEnvironment(file), NO_COLOR: '1' },
   });
   const result = new vscode.Task(definition, folder, command, 'iron', execution, '$iron');
   if (command === 'build') result.group = vscode.TaskGroup.Build;

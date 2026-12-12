@@ -19,7 +19,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ironCli } from './server';
+import { ironCli, managedEnvironment } from './server';
 import { IRON_SESSION, registerPanicFocus } from './panicFocus';
 
 const TYPE = 'iron';
@@ -33,7 +33,7 @@ export function registerDebugger(context: vscode.ExtensionContext, output: vscod
     vscode.debug.registerDebugAdapterDescriptorFactory(TYPE, {
       createDebugAdapterDescriptor: () => {
         const cli = ironCli();
-        return cli ? new vscode.DebugAdapterExecutable(cli, ['dap']) : undefined;
+        return cli ? new vscode.DebugAdapterExecutable(cli, ['dap'], { env: managedEnvironment(cli) }) : undefined;
       },
     }),
     // Run / Debug in the editor title of a .iron file, and on each test block.
@@ -70,6 +70,11 @@ function targetFile(uri?: vscode.Uri): string | undefined {
 function runInTerminal(args: string[], cwd: string): void {
   const cli = ironCli();
   if (!cli) return;
+  const env = managedEnvironment(cli);
+  if (env) {
+    vscode.window.createTerminal({ name: 'Iron', cwd, shellPath: cli, shellArgs: args, env, isTransient: true }).show(true);
+    return;
+  }
   const term = vscode.window.terminals.find((t) => t.name === 'Iron') ??
     vscode.window.createTerminal({ name: 'Iron', cwd });
   term.show(true);
@@ -130,7 +135,7 @@ export function defaultConfiguration(): vscode.DebugConfiguration {
 export function windowsDebugger(output: vscode.OutputChannel, cli: string): 'iron-dap' | 'cppvsdbg' {
   const setting = vscode.workspace.getConfiguration('iron.debug').get<string>('windowsDebugger') ?? 'auto';
   if (setting === 'iron-dap' || setting === 'cppvsdbg') return setting;
-  const check = spawnSync(cli, ['dap', '--check'], { encoding: 'utf8', timeout: 30000 });
+  const check = spawnSync(cli, ['dap', '--check'], { encoding: 'utf8', timeout: 30000, env: { ...process.env, ...managedEnvironment(cli) } });
   if (/^iron dap: ready/m.test(check.stdout ?? '')) return 'iron-dap';
   output.appendLine('Iron: iron dap is not ready here (`iron debug --check` says why); ' +
     'debugging with the C/C++ extension instead (setting iron.debug.windowsDebugger).');
@@ -219,7 +224,7 @@ async function buildForWindows(iron: string, program: string, output: vscode.Out
   }
   output.appendLine(`$ ${iron} ${args.join(' ')}`);
   const code = await new Promise<number>((resolve) => {
-    const p = spawn(iron, args, { cwd });
+    const p = spawn(iron, args, { cwd, env: { ...process.env, ...managedEnvironment(iron) } });
     p.stdout.on('data', (d) => output.append(d.toString()));
     p.stderr.on('data', (d) => output.append(d.toString()));
     p.on('error', (e) => { output.appendLine(`cannot run ${iron}: ${e.message}`); resolve(-1); });

@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { source } from './workspace';
+import { testChannel } from './channel/fixture';
 import { runTests } from '@vscode/test-electron';
 
 // VS Code 1.110+ renamed the macOS bundle executable from Electron to Code,
@@ -54,15 +55,21 @@ async function main(): Promise<void> {
     launchArgs,
     extensionTestsEnv: { IRON_E2E_STARTED_MARKER: marker },
   };
+  async function runEditorTests(): Promise<void> {
+    try {
+      await runTests(options);
+    } catch (err) {
+      if (fs.existsSync(marker)) throw err;
+      // Shown as a warning on the job, so a rising rate is visible.
+      const note = 'VS Code exited before the e2e tests started; retrying once';
+      console.error(process.env.GITHUB_ACTIONS ? `::warning title=vscode-e2e retry::${note}` : `vscode-e2e: ${note}`);
+      console.error('first attempt:', err);
+      await runTests(options);
+    }
+  }
   try {
-    await runTests(options);
-  } catch (err) {
-    if (fs.existsSync(marker)) throw err;
-    // Shown as a warning on the job, so a rising rate is visible.
-    const note = 'VS Code exited before the e2e tests started; retrying once';
-    console.error(process.env.GITHUB_ACTIONS ? `::warning title=vscode-e2e retry::${note}` : `vscode-e2e: ${note}`);
-    console.error('first attempt:', err);
-    await runTests(options);
+    await runEditorTests();
+    await testChannel(root, extensionDevelopmentPath, options);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
