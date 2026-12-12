@@ -2230,6 +2230,12 @@ if(Python3_FOUND)
                      $<TARGET_FILE:ironc>)
     set_tests_properties(test_stdlib_scope PROPERTIES
         LABELS "integration" TIMEOUT 600)
+    add_test(NAME test_stdlib_imports
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/stdlib_imports.py
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
+    set_tests_properties(test_stdlib_imports PROPERTIES
+        LABELS "integration" TIMEOUT 600)
 
     # The standard library bodies a program cannot reach are left out of
     # `ironc check` and the language server (#1288, stdlib_reach.h): over
