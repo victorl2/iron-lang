@@ -1,0 +1,24 @@
+-- A pointer runs no block of what it points to, but a field read out
+-- through it is copied: here a `copy` that prints (#1445).
+object Noisy {
+    val id: Int
+    copy {
+        println("copied {self.id}")
+    }
+}
+
+object Pair {
+    val first: Noisy
+    val n: Int
+}
+
+//iron:caps none
+func first_id(p: *Pair) -> Int {
+    val first = p.first
+    return first.id
+}
+
+func main() {
+    val pair = Pair(Noisy(1), 2)
+    println("{first_id(pair)}")
+}

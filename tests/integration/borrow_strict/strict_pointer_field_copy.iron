@@ -1,0 +1,38 @@
+-- Strict: a field read out through a pointer is copied, and its `copy`
+-- block is a call, though the pointer itself runs nothing (#1445).
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub object Tag {
+    pub val id: Int
+    copy {
+        println("{bad_read()}")
+    }
+}
+
+pub object Pair {
+    pub val tag: Tag
+    pub val n: Int
+}
+
+-- @file: src/main.iron
+func tag_of(p: ?*Pair) -> Int {
+    if p != null {
+        val t = p.tag
+        return t.id
+    }
+    return 0
+}
+
+func main() {
+    println("{tag_of(null)}")
+}

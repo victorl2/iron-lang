@@ -1,0 +1,101 @@
+-- Accepted under strict (#1445): a pointer does not run the blocks of what
+-- it points to. Holding, passing, storing and capturing a
+-- pointer to a value whose `drop` reaches unverified code, and reading
+-- its plain fields, run none of that code.
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub object Res {
+    pub val id: Int
+    drop {
+        println("{bad_read()}")
+    }
+}
+
+pub object Tag {
+    pub val id: Int
+    copy {
+        println("{bad_read()}")
+    }
+}
+
+pub object Pair {
+    pub val tag: Tag
+    pub val n: Int
+}
+
+-- @file: src/main.iron
+object Keep {
+    val link: ?*Res
+    val n: Int
+    init(link: ?*Res, n: Int) {
+        self.link = link
+        self.n = n
+    }
+}
+
+enum Link {
+    None,
+    To(?*Res),
+}
+
+func id_of(p: ?*Res) -> Int {
+    if p != null {
+        return p.id
+    }
+    return 0
+}
+
+func size_of(p: ?*Pair) -> Int {
+    if p != null {
+        return p.n
+    }
+    return 0
+}
+
+func stored(p: ?*Res) -> Int {
+    var xs: [*Res] = []
+    var by_id = Map[Int, *Res]()
+    if p != null {
+        xs.push(p)
+        by_id.put(1, p)
+    }
+    by_id.remove(1)
+    xs.clear()
+    return xs.len() + by_id.len()
+}
+
+func later(p: ?*Res) -> Int {
+    val f = func() -> Int {
+        return id_of(p)
+    }
+    return f()
+}
+
+func linked(p: ?*Res) -> Int {
+    val l = Link.To(p)
+    match l {
+        Link.To(q) -> {
+            return id_of(q)
+        }
+        Link.None -> {
+            return 0
+        }
+    }
+}
+
+func main() {
+    val k = Keep(null, 1)
+    val s = shared Keep(null, 2)
+    println("{k.n} {s.n} {id_of(k.link)} {size_of(null)}")
+    println("{stored(null)} {later(null)} {linked(null)}")
+}

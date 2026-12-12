@@ -314,6 +314,34 @@ void test_inserted_calls_count_for_fully_verified(void) {
     TEST_ASSERT_TRUE(find(res, "Calm.drop")->fully_verified);
 }
 
+/* A pointer runs no block of what it points to (#1445): holding, passing
+ * and storing one, and reading a plain field through it, reach nothing.
+ * A field read out through it is a value of the field's type. */
+void test_a_pointer_runs_no_block_of_its_pointee(void) {
+    Iron_BorrowResult *res = analyze_mode(
+        BLOCKS
+        "object Keep {\n    val link: ?*Res\n    val tag: ?*Tag\n    val n: Int\n}\n"
+        "func through(p: *Res) -> Int {\n    return p.id\n}\n"
+        "func plain_field(p: *Holder) -> Int {\n    return p.n\n}\n"
+        "func kept() -> Int {\n    val k = Keep(null, null, 1)\n    return k.n\n}\n"
+        "func stored(p: *Res) -> Int {\n    var xs: [*Res] = []\n    xs.push(p)\n"
+        "    return xs.len()\n}\n"
+        "func handle(k: shared Keep) -> Int {\n    return k.n\n}\n"
+        "func read_out(p: *Holder) -> Int {\n    val r = p.res\n    return r.id\n}\n"
+        "func by_value(h: Holder) -> Int {\n    return h.n\n}\n",
+        IRON_BORROW_OFF);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_TRUE(find(res, "through")->fully_verified);
+    TEST_ASSERT_TRUE(find(res, "plain_field")->fully_verified);
+    TEST_ASSERT_TRUE(find(res, "kept")->fully_verified);
+    TEST_ASSERT_TRUE(find(res, "stored")->fully_verified);
+    TEST_ASSERT_TRUE(find(res, "handle")->fully_verified);
+    TEST_ASSERT_EQUAL_STRING("Res.drop -> bad_read (E0375 at dep/lib.iron:8)",
+                             find(res, "read_out")->unverified_path);
+    TEST_ASSERT_EQUAL_STRING("Res.drop -> bad_read (E0375 at dep/lib.iron:8)",
+                             find(res, "by_value")->unverified_path);
+}
+
 void test_strict_reports_an_inserted_call_once(void) {
     analyze_mode(
         BLOCKS
@@ -438,6 +466,7 @@ int main(void) {
     RUN_TEST(test_strict_does_not_repeat_an_enforced_failure);
     RUN_TEST(test_strict_through_an_interface_and_a_value);
     RUN_TEST(test_inserted_calls_count_for_fully_verified);
+    RUN_TEST(test_a_pointer_runs_no_block_of_its_pointee);
     RUN_TEST(test_strict_reports_an_inserted_call_once);
     RUN_TEST(test_vouched_caller_is_not_checked);
     RUN_TEST(test_report);

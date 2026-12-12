@@ -2703,7 +2703,8 @@ capabilities of the standard library functions it calls, and of every
 function it calls. Calls are counted as the borrow checker resolves them
 (section 6.9): a call through an interface counts every implementation;
 the blocks the compiler runs for a value used in the function (`drop`,
-`copy`, `hash`, `equals`) count as calls. A function value belongs to the
+`copy`, `hash`, `equals`) count as calls, and a pointer to a value runs
+none of them (6.9.10). A function value belongs to the
 code that makes it: naming a function as a value, or writing a lambda, gives
 the enclosing function the capabilities of that function or lambda body,
 and a call through a function value adds none. So a function that only
@@ -5509,8 +5510,12 @@ ends or that is overwritten, the `copy` block of a value that is copied,
 and `hash` and `equals` of the key of a `Map` or a `Set`. For the last
 three there is no call in the source, so a function is taken to reach the
 blocks of every type one of its expressions has, looking through fields,
-elements, payloads and handles. That may be more than what runs, never
-less. The error is reported at the first such expression:
+elements, payloads and `shared` and `weak` handles. That may be more than
+what runs, never less. A pointer is not looked through: a `*T` or a
+`*unchecked T`, alone or held in a field, an element or a payload, runs no
+block of the `T` it points to. What is read out or overwritten through the
+pointer is an expression with a type of its own, and counts as such. The
+error is reported at the first such expression:
 
 ```text
 error[E0381]: the compiler runs `Res.drop` for a value used here, and it can reach `bad_read`, which is not verified
@@ -5566,7 +5571,8 @@ Above a public object stands one such line for each block the compiler
 may run for a value of the type, named first: `drop`, `copy`, and `hash`
 and `equals` when they are not public. The stamp of `drop` and of `copy`
 speaks also for the blocks of the library's own types that the object
-holds in its fields and that the stub does not list.
+holds in its fields and that the stub does not list; a type the object
+only points to is not held.
 
 ```text
 //iron:stamp drop verified full
