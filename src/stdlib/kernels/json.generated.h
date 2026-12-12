@@ -114,16 +114,17 @@ struct Iron_JsonNumberToken {
 #define IRON_TAG_Iron_JsonNumberToken 1
 
 /* Phase 50: Arena-tracked allocation helpers for split collections */
-static inline void *_iron_sl_track(void ***tracked_arr, int *count, int *cap, void *ptr) {
+static inline void *_iron_sl_track(void ***tracked_arr, int *count, int *cap, int slots, void *ptr) {
     if (!ptr) return NULL;
     if (*count >= *cap) {
-        *cap = *cap ? *cap * 2 : 8;
+        *cap = *cap ? *cap * 2 : slots > 8 ? slots : 8;
         *tracked_arr = (void **)iron_mem_realloc(*tracked_arr, (size_t)*cap * sizeof(void *));
     }
     (*tracked_arr)[(*count)++] = ptr;
     return ptr;
 }
-static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, int *cap, size_t align, size_t old_bytes, void *old, size_t sz) {
+static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, int *cap, int slots, size_t align, size_t old_bytes, void *old, size_t sz) {
+    if (old) IRON_LIST_PIN_CHECK(*tracked_arr);
     void *p = iron_list_grow_bytes(old, old_bytes, sz, align);
     if (!p) return NULL;
     if (old) {
@@ -131,9 +132,9 @@ static inline void *_iron_sl_realloc_tracked(void ***tracked_arr, int *count, in
             if ((*tracked_arr)[i] == old) { (*tracked_arr)[i] = p; return p; }
         }
     }
-    return _iron_sl_track(tracked_arr, count, cap, p);
+    return _iron_sl_track(tracked_arr, count, cap, slots, p);
 }
-#define _iron_sl_grow(sl, old_cap, p, bytes) _iron_sl_realloc_tracked(&(sl)->_tracked, &(sl)->_tracked_count, &(sl)->_tracked_cap, (sl)->storage_align, (size_t)(old_cap) * sizeof(*(p)), (p), (bytes))
+#define _iron_sl_grow(sl, slots, old_cap, p, bytes) _iron_sl_realloc_tracked(&(sl)->_tracked, &(sl)->_tracked_count, &(sl)->_tracked_cap, (slots), (sl)->storage_align, (size_t)(old_cap) * sizeof(*(p)), (p), (bytes))
 static inline void _iron_sl_free_all(void **tracked, int count, size_t align) {
     for (int i = 0; i < count; i++) iron_list_free_bytes(tracked[i], align);
     iron_mem_free(tracked);

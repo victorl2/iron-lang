@@ -1,0 +1,29 @@
+-- @expect-panic: list changed
+-- An element removed inside a loop over the list (#1562).
+interface Show {
+    readonly func show() -> String
+}
+object Loud impl Show {
+    val name: String
+    readonly func show() -> String { return self.name }
+}
+object Quiet impl Show {
+    val name: String
+    readonly func show() -> String { return "({self.name})" }
+}
+func loud(i: Int) -> Loud { return Loud("loud number {i}, long enough for the heap") }
+func quiet(i: Int) -> Quiet { return Quiet("quiet number {i}, long enough for the heap") }
+object Bag {
+    var xs: [Show]
+    init() {
+        self.xs = [loud(1), quiet(2), loud(3)]
+    }
+}
+func main() {
+    var b = Bag()
+    for s in b.xs {
+        val first = b.xs.remove(0)
+        println(s.show())
+        println(first.show())
+    }
+}

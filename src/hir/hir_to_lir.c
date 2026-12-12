@@ -5655,14 +5655,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * loop whose body provably changes no list is removed again
          * (iron_lir_prune_stack_scopes); a temporary list is the loop's
          * own. The unpin sits on a scope around the loop so that it runs
-         * on every way out (the exit block below, a return). */
+         * on every way out (the exit block below, a return). A list of
+         * interface values, split by implementor, is pinned by the
+         * registry of its buffers (emit_c.c, emit_split.c, #1562). */
         int pin_scope_depth = 0;
         {
             Iron_Type *it = source ? source->type : NULL;
             if (iter_scope_depth == 0 && arrlen(iter_temps) == 0 && it &&
                 it->kind == IRON_TYPE_ARRAY && it->array.size < 0 && !it->array.is_bounded &&
-                /* (an interface list is split by implementor: no one buffer) */
-                !(it->array.elem && it->array.elem->kind == IRON_TYPE_INTERFACE) &&
                 iterable_val != IRON_LIR_VALUE_INVALID &&
                 ctx->current_block && !block_is_terminated(ctx->current_block)) {
                 IronLIR_Instr *pref = iron_lir_func_ref(ctx->current_func, ctx->current_block,

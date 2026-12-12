@@ -1,0 +1,27 @@
+-- @expect-panic: list changed
+-- A function the body calls grows the list past its capacity (#1562).
+interface Show {
+    readonly func show() -> String
+}
+object Loud impl Show {
+    val name: String
+    readonly func show() -> String { return self.name }
+}
+object Quiet impl Show {
+    val name: String
+    readonly func show() -> String { return "({self.name})" }
+}
+func loud(i: Int) -> Loud { return Loud("loud number {i}, long enough for the heap") }
+func quiet(i: Int) -> Quiet { return Quiet("quiet number {i}, long enough for the heap") }
+var xs: [Show] = [loud(1), quiet(2)]
+func grow() {
+    for i in range(2000) {
+        xs.push(loud(i))
+    }
+}
+func main() {
+    for s in xs {
+        grow()
+        println(s.show())
+    }
+}

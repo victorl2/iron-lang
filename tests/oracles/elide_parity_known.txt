@@ -1,3 +1,6 @@
 tests/integration/v4/regressions/ptr_cell_kept_in_list_pushed_in_if.iron | B1: a captured cell whose closure a local list keeps, grown under a condition (the list has no places; gap table, "A captured cell whose closure is kept in aggregate storage")
 tests/integration/v4/regressions/interface_replaced_by_own_method.iron | B3: an interface variable replaced by its own method (gap table; the must-fact was measured and not carried)
 tests/integration/v4/regressions/interface_replaced_by_own_method_callee.iron | B3: an interface variable replaced by its own method through a callee (gap table)
+tests/integration/v4/regressions/for_iface_list_nested_cleared.iron | B3: a loop over a list that is an element of another list, which the body clears (#1562; the loop holds the element, not the outer list)
+tests/integration/v4/regressions/for_iface_list_get_cleared.iron | B3: a loop over a list that `get` reads out of another list, which the body clears (#1562)
+tests/integration/v4/regressions/for_iface_list_element_grows_array.iron | B3: an element assignment in a loop over a list of interface values changes the implementor and grows its array (#1562; writing an element is not a change of the list for the rule, #1538)
