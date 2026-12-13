@@ -1991,17 +1991,18 @@ set_tests_properties(test_container_drop PROPERTIES
 
 # ── Detector-probe tests vs sanitizer builds ─────────────────────────────────
 # These rows validate Iron's OWN memory-error machinery: they deliberately
-# double-free, leak, dereference stale pointers, and exhaust allocators to
+# double-free, leak, dereference stale pointers, or bound resident memory to
 # prove the runtime's detectors fire. Under a global ASan/UBSan build the
 # sanitizer's interposed allocator sees those same operations first (aborting,
 # reporting leaks, or defeating the runtime's header heuristics), so the rows
 # fail or hang by construction, not by regression. They remain fully exercised
-# by every uninstrumented job; skip them when sanitizers are on.
+# by every uninstrumented job; skip them when sanitizers are on. Out of memory
+# probes do not belong here: a probe that needs malloc to return NULL sets
+# allocator_may_return_null in its own __asan_default_options and
+# __tsan_default_options, as test_runtime_hash does (#1527).
 if(IRON_ENABLE_SANITIZERS)
     set_tests_properties(
         test_arena_scoping_stress
-        test_alloc_list_push_oom
-        test_runtime_hash
         test_runtime_heap_free
         test_runtime_panic_stale
         test_runtime_panic_stale_release
