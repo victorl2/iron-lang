@@ -118,17 +118,20 @@ static void enqueue(Infer *x, int **queue, int node) {
 /* The method's summary joins the one of each interface signature it
  * implements; whoever calls through the interface is analyzed again when
  * that changes. */
-static void join_sigs(Infer *x, int node, Iron_Arena *arena, int **queue) {
+static bool join_sigs(Infer *x, int node, Iron_Arena *arena, int **queue) {
+    bool joined = false;
     InferNode *n = &x->nodes[node];
     const Iron_BorrowSummary *own = iron_borrow_summary_of(x->table, n->decl);
     for (int i = 0; own && i < (int)arrlen(n->sigs); i++) {
         Iron_BorrowSummary *sig = iron_borrow_summary_mut(x->table, n->sigs[i]);
         if (!sig || !iron_borrow_summary_join(sig, own, arena)) continue;
+        joined = true;
         int at = node_of(x, n->sigs[i]);
         if (at < 0 || !queue) continue;
         for (int k = 0; k < (int)arrlen(x->nodes[at].callers); k++)
             enqueue(x, queue, x->nodes[at].callers[k]);
     }
+    return joined;
 }
 
 void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
@@ -228,7 +231,10 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
 
     /* When each function calls the functions it is given: read off the
      * body and off the summaries of the callees it hands them to, callees
-     * first, until no fact is added (the facts only grow). */
+     * first, until no fact is added (the facts only grow). A function
+     * that hands its parameter to a method of an interface reads the
+     * signature, which states what its implementations do once they are
+     * joined into it: joined here, in the same loop. */
     for (bool changed = true; changed;) {
         changed = false;
         for (int k = 0; k < (int)arrlen(order); k++) {
@@ -238,6 +244,8 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
                 iron_borrow_call_order_infer(x.nodes[i].decl,
                                              iron_borrow_summary_mut(table, x.nodes[i].decl), table))
                 changed = true;
+            iron_borrow_summaries_set_caller(table, NULL);
+            if (join_sigs(&x, i, arena, NULL)) changed = true;
         }
     }
 

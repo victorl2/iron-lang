@@ -25,7 +25,17 @@ call the interface. The consumer's functions call these too. These come
 from a random stream of their own, so the programs without `--far` are
 the ones they were.
 
-Usage: stub_changes_fuzz.py IRON_BIN WORK_DIR FIRST_SEED LAST_SEED [--far]
+With `--loops` (#1723) the library has functions and methods that take a
+function and call it, hand it on, keep it, do both, or leave it alone,
+and the consumer's functions call them in a `for` loop over a list of the
+program, giving a lambda or a named function that changes that list or
+does not. The loop rule must take the function to run during the call
+exactly when the library function may call it, which the stub states
+(`calls(f)`) and the source shows. Besides the two builds agreeing, each
+verdict is the one the generator worked out. These programs come from a
+random stream of their own and replace the consumer's other functions.
+
+Usage: stub_changes_fuzz.py IRON_BIN WORK_DIR FIRST_SEED LAST_SEED [--far | --loops]
 """
 import os
 import random
@@ -159,10 +169,33 @@ func end_poker(var p: Poker?) -> Int {
 '''
 
 
+LOOP_LIB = '''
+var held: func() -> Int = func() -> Int { return 0 }
+pub interface Goer { readonly func go(f: func() -> Int) -> Int }
+pub object Straight impl Goer {
+    pub val n: Int
+    pub readonly func go(f: func() -> Int) -> Int { return f() + self.n }
+}
+pub object Idle impl Goer {
+    pub val n: Int
+    pub readonly func go(f: func() -> Int) -> Int { return self.n }
+}
+pub interface Sitter { readonly func sit(f: func() -> Int) -> Int }
+pub object Still impl Sitter {
+    pub val n: Int
+    pub readonly func sit(f: func() -> Int) -> Int { return self.n }
+}
+'''
+
+
 class Gen:
-    def __init__(self, seed, far=False):
+    def __init__(self, seed, far=False, loops=False):
         self.r = random.Random(seed * 7919 + 1635)
         self.far = far
+        self.loops = loops
+        self.r3 = random.Random(seed * 15485863 + 1723)
+        self.runners = []   # (call text with %F%, may it call the function)
+        self.expected = {}  # test index -> rejected
         self.r2 = random.Random(seed * 104729 + 16350)
         self.direct = self.r2.random() < 0.5
         self.lits = 0
@@ -256,7 +289,104 @@ class Gen:
         drop = r.choice([f'self.c.xs = [{self.lit()}]', f'self.c.s = {self.lit()}',
                          'count = count + 1', f'self.c.inner.t = {self.lit()}'])
         head = LIB_HEAD.replace('%METHODS%', '\n'.join(methods)).replace('%DROP%', drop)
-        return head + '\n' + '\n'.join(text) + self.far_library()
+        return head + '\n' + '\n'.join(text) + self.far_library() + self.loop_library()
+
+    def loop_library(self):
+        """Functions that take a function, and whether each may call it."""
+        if not self.loops:
+            return ''
+        r = self.r3
+        text = [LOOP_LIB]
+        funcs = []   # (name, calls)
+        for i in range(r.randint(4, 8)):
+            name = f'run{i}'
+            shape = r.choice(['direct', 'direct', 'path', 'loop', 'keep', 'both', 'none', 'later',
+                              'hand', 'hand', 'goer', 'sitter'])
+            if shape == 'hand' and not funcs:
+                shape = 'direct'
+            calls = shape in ('direct', 'path', 'loop', 'both', 'goer')
+            body = {
+                'direct': 'return f() + 1',
+                'path': 'if count >= 0 { return f() }\n    return 0',
+                'loop': 'for q in store { count = count + f() }\n    return count',
+                'keep': 'held = f\n    return 1',
+                'both': r.choice(['held = f\n    return f()', 'val n = f()\n    held = f\n    return n']),
+                'none': 'return count',
+                'later': 'held = func() -> Int { return f() + 1 }\n    return 1',
+                'goer': 'return g.go(f)',
+                'sitter': 'return g.sit(f)',
+            }.get(shape)
+            params = 'f: func() -> Int'
+            call = f'{name}(%F%)'
+            if shape == 'hand':
+                other, calls = r.choice(funcs)
+                body = f'return {other}(f) + 1'
+            if shape == 'goer':
+                params = 'g: Goer, f: func() -> Int'
+                call = f'{name}({r.choice(["Straight(1)", "Idle(1)"])}, %F%)'
+            if shape == 'sitter':
+                params = 'g: Sitter, f: func() -> Int'
+                call = f'{name}(Still(1), %F%)'
+            text.append(f'pub func {name}({params}) -> Int {{\n    {body}\n}}\n')
+            if shape not in ('goer', 'sitter'):
+                funcs.append((name, calls))
+            self.runners.append((call, calls))
+        # Methods of a library object, and the interface called directly.
+        text.append('pub object Desk {\n    pub val n: Int')
+        for i in range(r.randint(1, 3)):
+            calls = r.random() < 0.6
+            body = 'return f() + self.n' if calls else 'return self.n'
+            text.append(f'    pub func work{i}(f: func() -> Int) -> Int {{ {body} }}')
+            self.runners.append((f'Desk(1).work{i}(%F%)', calls))
+            self.runners.append((f'desk.work{i}(%F%)', calls))
+        text.append('}\n')
+        self.runners.append(('goer.go(%F%)', True))
+        self.runners.append(('sitter.sit(%F%)', False))
+        return '\n'.join(text)
+
+    def loop_consumer(self, tests):
+        r = self.r3
+        out = [APP_HEAD]
+        for i in range(tests):
+            call, calls = r.choice(self.runners)
+            changes = r.random() < 0.6
+            named = r.choice(['clear_mine', 'grow_mine']) if changes else 'calm'
+            form = r.random()
+            if form < 0.4:
+                given = named
+            elif form < 0.8 or not call.startswith(('run', 'Desk')):
+                # (A receiver that is a local is lent to the call, and a
+                # library function that keeps what it is given may change
+                # anything by its stub: the operand rule's, #1657.)
+                given = f'func() -> Int {{ return {named}() }}'
+            else:
+                # A lambda that gives the function to the library in turn.
+                # (One that names no local: a lambda may not capture those.)
+                inner, inner_calls = r.choice([x for x in self.runners
+                                               if x[0].startswith(('run', 'Desk'))])
+                given = f'func() -> Int {{ return {inner.replace("%F%", named)} }}'
+                changes = changes and inner_calls
+            expr = call.replace('%F%', given)
+            where = r.random()
+            if where < 0.75:
+                stmts = f'    for m in mine {{\n        println(m)\n        println("{{{expr}}} t{i}")\n    }}'
+                rejected = calls and changes
+            else:
+                # No loop is running.
+                stmts = f'    for m in mine {{\n        println(m)\n    }}\n    println("{{{expr}}} t{i}")'
+                rejected = False
+            self.expected[i] = rejected
+            out.append(f'''//iron:borrow
+func t{i}() {{
+    var desk = Desk(2)
+    val goer: Goer = {r.choice(["Straight(3)", "Idle(3)"])}
+    val sitter: Sitter = Still(3)
+    mine.push(name(10))
+{stmts}
+}}
+''')
+        out.append('func main() {\n' + '\n'.join(f'    t{i}()' for i in range(tests)) + '\n}\n')
+        return '\n'.join(out)
 
     def far_effect(self, c):
         # The same statements, picked by the stream of the far shapes. A
@@ -301,6 +431,8 @@ class Gen:
                 return decls, call
 
     def consumer(self, tests):
+        if self.loops:
+            return self.loop_consumer(tests)
         r = self.r
         out = [APP_HEAD]
         if self.far:
@@ -367,11 +499,11 @@ def run(cmd, cwd):
     return p.returncode, p.stdout + p.stderr
 
 
-def one(iron, ironc, work, seed, far=False, tests=14):
+def one(iron, ironc, work, seed, far=False, tests=14, loops=False):
     d = os.path.join(work, f'seed{seed}')
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'lib', 'src'))
-    g = Gen(seed, far)
+    g = Gen(seed, far, loops)
     lib = g.library()
     app = g.consumer(tests)
     with open(os.path.join(d, 'lib', 'iron.toml'), 'w') as f:
@@ -406,6 +538,13 @@ def one(iron, ironc, work, seed, far=False, tests=14):
                 lines.append(f'  t{t}: stub {"rejects" if t in a else "accepts"}, '
                              f'source {"rejects" if t in b else "accepts"}')
         return '\n'.join(lines)
+    # What the generator worked out: rejected exactly when the library
+    # function may call the function and the function changes the list.
+    wrong = [t for t, rejected in sorted(g.expected.items()) if rejected != (t in b)]
+    if wrong:
+        return (f'seed {seed}: both builds give a verdict the generator does not (kept in {d})\n'
+                + '\n'.join(f'  t{t}: {"rejected" if t in b else "accepted"}, expected '
+                            f'{"rejected" if g.expected[t] else "accepted"}' for t in wrong))
     shutil.rmtree(d, ignore_errors=True)
     return (len(a), tests - len(a))
 
@@ -413,13 +552,14 @@ def one(iron, ironc, work, seed, far=False, tests=14):
 def main():
     iron, work, first, last = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
     far = '--far' in sys.argv[5:]
+    loops = '--loops' in sys.argv[5:]
     iron = os.path.abspath(iron)
     ironc = os.path.join(os.path.dirname(iron), 'ironc')
     os.makedirs(work, exist_ok=True)
     rejected = accepted = 0
     failures = []
     for seed in range(first, last + 1):
-        res = one(iron, ironc, work, seed, far)
+        res = one(iron, ironc, work, seed, far, loops=loops)
         if isinstance(res, str):
             failures.append(res)
             print(res)
@@ -429,7 +569,7 @@ def main():
     if failures:
         print(f'FAIL: {len(failures)} of {last - first + 1} seeds')
         return 1
-    print(f'stub_changes_fuzz OK: seeds {first}-{last}{" --far" if far else ""}, {rejected} functions rejected and '
+    print(f'stub_changes_fuzz OK: seeds {first}-{last}{" --far" if far else ""}{" --loops" if loops else ""}, {rejected} functions rejected and '
           f'{accepted} accepted, the same with the stub and with the source')
     return 0
 

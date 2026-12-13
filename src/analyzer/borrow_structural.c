@@ -19,8 +19,8 @@
  *     (`for x in self.items { self.items.push(x) }`). A list named by a
  *     plain binding is E0346 already, on every build, and is left to it;
  *   - in a lambda written as an argument of a call in the loop body, or of
- *     the call that holds the element, when the callee does nothing with
- *     that parameter but call it;
+ *     the call that holds the element, when the callee may call that
+ *     parameter before it returns (its summary's `calls`);
  *   - in a function or method called while the list is held, when its body
  *     (or one it calls in turn) changes a list it reaches from a parameter
  *     passed by reference, from its receiver or from a global, and that
@@ -393,21 +393,8 @@ static const Iron_Node *callee_decl(Structural *c, const Iron_Node *call, Iron_N
     return (const Iron_Node *)md;
 }
 
-typedef struct {
-    const Iron_BorrowSummaries *table; /* to follow a callback handed on to a method */
-    const Iron_Node *param;
-    NodeSet         *callees;   /* identifiers that are the callee of a call */
-    int              nested;    /* lambdas and spawns entered */
-    int              depth;     /* relays followed to get here */
-    bool             other_use;
-    bool             called;    /* called at least once, in the body itself */
-} OnlyCalled;
-
-static bool only_called_at(const Iron_BorrowSummaries *table, const Iron_Node *decl,
-                           const Iron_Node *param, int depth);
-
-/* The function a call names directly, with a body: where a parameter
- * handed on as an argument can be followed. */
+/* The function a call names directly: where a parameter handed on as an
+ * argument can be followed. */
 static const Iron_FuncDecl *direct_callee(const Iron_CallExpr *ce) {
     if (ce->desugared || !ce->callee || ce->callee->kind != IRON_NODE_IDENT) return NULL;
     const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
@@ -418,81 +405,22 @@ static const Iron_FuncDecl *direct_callee(const Iron_CallExpr *ce) {
     return fd->body && fd->param_count == ce->arg_count ? fd : NULL;
 }
 
-static bool only_called_visit(Iron_Visitor *v, Iron_Node *n) {
-    OnlyCalled *x = (OnlyCalled *)v->ctx;
-    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested++;
-    if (n->kind == IRON_NODE_CALL) {
-        const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
-        if (ce->callee && ce->callee->kind == IRON_NODE_IDENT)
-            hmput(x->callees, (const Iron_Node *)ce->callee, 1);
-        /* Handed on to a function that does nothing with it but call it
-         * (`apply(f)` in `apply2`): called during this call too. */
-        const Iron_FuncDecl *fd = x->nested == 0 && x->depth < 8 ? direct_callee(ce) : NULL;
-        for (int i = 0; fd && i < ce->arg_count; i++) {
-            const Iron_Node *a = ce->args[i];
-            if (!a || a->kind != IRON_NODE_IDENT ||
-                ((const Iron_Ident *)a)->resolved_sym == NULL ||
-                ((const Iron_Ident *)a)->resolved_sym->decl_node != x->param)
-                continue;
-            if (only_called_at(x->table, (const Iron_Node *)fd, fd->params[i], x->depth + 1))
-                hmput(x->callees, a, 1);
-        }
-    } else if (n->kind == IRON_NODE_METHOD_CALL && x->nested == 0 && x->depth < 8 && x->table) {
-        /* Handed on to a method that does nothing with it but call it. */
-        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
-        const Iron_Node *md = iron_borrow_callee_of(x->table, n);
-        int first = md && md->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)md)->body
-                        ? ((const Iron_MethodDecl *)md)->param_count - mc->arg_count : -1;
-        for (int i = 0; first >= 0 && i < mc->arg_count; i++) {
-            const Iron_Node *a = mc->args[i];
-            if (!a || a->kind != IRON_NODE_IDENT ||
-                ((const Iron_Ident *)a)->resolved_sym == NULL ||
-                ((const Iron_Ident *)a)->resolved_sym->decl_node != x->param)
-                continue;
-            if (only_called_at(x->table, md, ((const Iron_MethodDecl *)md)->params[first + i],
-                               x->depth + 1))
-                hmput(x->callees, a, 1);
-        }
-    } else if (n->kind == IRON_NODE_IDENT) {
-        const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
-        if (sym && sym->decl_node == x->param) {
-            if (x->nested > 0 || hmgeti(x->callees, (const Iron_Node *)n) < 0)
-                x->other_use = true;
-            else
-                x->called = true;
-        }
-    }
-    return !x->other_use;
-}
-
-static void only_called_leave(Iron_Visitor *v, Iron_Node *n) {
-    OnlyCalled *x = (OnlyCalled *)v->ctx;
-    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) x->nested--;
-}
-
-/* Does the callee call this parameter, in its own body or through a
- * function it hands it to that does the same, and do nothing else with
- * it? Then a lambda passed for it runs during the call and not after. A
- * parameter the callee never mentions is not called at all: the
- * lambda does not run, and nothing in it happens during the call. */
-bool iron_borrow_param_only_called(const Iron_BorrowSummaries *table, const Iron_Node *decl,
-                                   const Iron_Node *param) {
-    return only_called_at(table, decl, param, 0);
-}
-
-static bool only_called_at(const Iron_BorrowSummaries *table, const Iron_Node *decl,
-                           const Iron_Node *param, int depth) {
-    Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
-                                                        : ((const Iron_MethodDecl *)decl)->body;
-    if (!body || !param || param->kind != IRON_NODE_PARAM) return false;
-    OnlyCalled x = { table, param, NULL, 0, depth, false, false };
-    Iron_Visitor v = { &x, only_called_visit, only_called_leave };
-    iron_ast_walk(body, &v);
-    hmfree(x.callees);
-    return !x.other_use && x.called;
+/* May `decl` call the function it is given for params[index] (the receiver
+ * counted) before it returns, itself or through a callee it hands it to?
+ * Then a function passed for it runs during the call, whatever else the
+ * callee does with it. The fact is the summary's `calls`
+ * (borrow_callorder.c), and not a reading of the callee's body: a function
+ * of a library stub has no body and states the fact above its declaration
+ * (#1723), and a callee that keeps the function it calls calls it all the
+ * same. A parameter the callee never calls does not run during the call. */
+static bool param_called(const Iron_BorrowSummaries *table, const Iron_Node *decl, int index) {
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(table, decl);
+    if (!s) return false;
+    return iron_borrow_summary_param(s, iron_borrow_summary_slot(s, decl, index))->calls;
 }
 
 typedef struct {
+    const Iron_BorrowSummaries *table;
     const Iron_Node  *decl;
     const Iron_Node  *fparam;
     int               depth;
@@ -511,7 +439,8 @@ static bool is_self_field(const Iron_Node *decl, const Iron_Node *e) {
            strcmp(((const Iron_Ident *)o)->name, "self") == 0;
 }
 
-static uint64_t iterated_during_at(const Iron_Node *decl, const Iron_Node *fparam, int depth);
+static uint64_t iterated_during_at(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                   const Iron_Node *fparam, int depth);
 
 static int param_index(const Iron_Node *decl, const Iron_Node *ident) {
     /* A `shared` list is iterated as `xs.items`, the list in its handle. */
@@ -573,9 +502,9 @@ static bool iter_during_visit(Iron_Visitor *v, Iron_Node *n) {
         if (!a || a->kind != IRON_NODE_IDENT || !((const Iron_Ident *)a)->resolved_sym ||
             ((const Iron_Ident *)a)->resolved_sym->decl_node != x->fparam)
             continue;
-        if (!only_called_at(NULL, (const Iron_Node *)fd, fd->params[i], x->depth + 1)) continue;
+        if (!param_called(x->table, (const Iron_Node *)fd, i)) continue;
         x->mask |= active_loops(x);
-        uint64_t theirs = iterated_during_at((const Iron_Node *)fd, fd->params[i], x->depth + 1);
+        uint64_t theirs = iterated_during_at(x->table, (const Iron_Node *)fd, fd->params[i], x->depth + 1);
         for (int j = 0; j < ce->arg_count && j < 64; j++) {
             int mine = (theirs >> j) & 1u ? param_index(x->decl, ce->args[j]) : -1;
             if (mine >= 0) x->mask |= (uint64_t)1 << mine;
@@ -593,12 +522,13 @@ static void iter_during_leave(Iron_Visitor *v, Iron_Node *n) {
     }
 }
 
-static uint64_t iterated_during_at(const Iron_Node *decl, const Iron_Node *fparam, int depth) {
+static uint64_t iterated_during_at(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                   const Iron_Node *fparam, int depth) {
     Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
                     : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body
                                                           : NULL;
     if (!body || !fparam) return 0;
-    IterDuring x = { decl, fparam, depth, 0, NULL, NULL, 0, NULL };
+    IterDuring x = { table, decl, fparam, depth, 0, NULL, NULL, 0, NULL };
     Iron_Visitor v = { &x, iter_during_visit, iter_during_leave };
     iron_ast_walk(body, &v);
     arrfree(x.loops);
@@ -608,10 +538,11 @@ static uint64_t iterated_during_at(const Iron_Node *decl, const Iron_Node *fpara
 
 /* `self.f` when the method runs a `for` loop over that field of its own
  * receiver and calls `fparam` in the loop's body; NULL otherwise. */
-static const Iron_Node *self_iterated_during(const Iron_Node *decl, const Iron_Node *fparam) {
+static const Iron_Node *self_iterated_during(const Iron_BorrowSummaries *table,
+                                             const Iron_Node *decl, const Iron_Node *fparam) {
     if (!decl || decl->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)decl)->body)
         return NULL;
-    IterDuring x = { decl, fparam, 0, 0, NULL, NULL, 0, NULL };
+    IterDuring x = { table, decl, fparam, 0, 0, NULL, NULL, 0, NULL };
     Iron_Visitor v = { &x, iter_during_visit, iter_during_leave };
     iron_ast_walk(((const Iron_MethodDecl *)decl)->body, &v);
     arrfree(x.loops);
@@ -623,14 +554,14 @@ static const Iron_Node *self_iterated_during(const Iron_Node *decl, const Iron_N
  * and calls the function parameter `fparam` in the loop's body, itself or
  * through a function it hands both to. A lambda given for `fparam` then
  * runs while that list is iterated. */
-uint64_t iron_borrow_param_iterated_during(const Iron_Node *decl, const Iron_Node *fparam) {
-    return decl ? iterated_during_at(decl, fparam, 0) : 0;
+uint64_t iron_borrow_param_iterated_during(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                           const Iron_Node *fparam) {
+    return decl ? iterated_during_at(table, decl, fparam, 0) : 0;
 }
 
-static const Iron_Node *self_iterated_during(const Iron_Node *decl, const Iron_Node *fparam);
-
-bool iron_borrow_param_self_iterated_during(const Iron_Node *decl, const Iron_Node *fparam) {
-    return self_iterated_during(decl, fparam) != NULL;
+bool iron_borrow_param_self_iterated_during(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                            const Iron_Node *fparam) {
+    return self_iterated_during(table, decl, fparam) != NULL;
 }
 
 /* ── What a callee changes ───────────────────────────────────────────────── */
@@ -1548,12 +1479,12 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
     return false;
 }
 
-/* `apply(mutate)`: a named function given for a parameter the callee only
+/* `apply(mutate)`: a named function given for a parameter the callee
  * calls runs during the call, so the globals it changes are changed while
  * the holds of the call are in force (its parameters are the callee's to
  * fill, and are not followed). */
 static void function_value_restructures(Structural *c, const Iron_Node *call, const Iron_Node *decl,
-                                        Iron_Node **params, int param_count, int i,
+                                        Iron_Node **params, int first, int i,
                                         const Hold *own, int own_count) {
     const Iron_Symbol *sym = ((const Iron_Ident *)(call->kind == IRON_NODE_CALL
                                                        ? ((const Iron_CallExpr *)call)->args[i]
@@ -1562,18 +1493,12 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
     if (!sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node ||
         sym->decl_node->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)sym->decl_node)->body)
         return;
-    const Iron_BorrowSummary *summary = iron_borrow_summary_of(c->summaries, decl);
-    int first = decl->kind == IRON_NODE_METHOD_DECL
-                    ? ((const Iron_MethodDecl *)decl)->param_count - param_count : 0;
-    int slot = iron_borrow_summary_slot(summary, decl, first + i);
-    if (!iron_borrow_summary_param(summary, slot)->calls ||
-        !iron_borrow_param_only_called(c->summaries, decl, params[i]))
-        return;
+    if (!param_called(c->summaries, decl, first + i)) return;
     /* The lists the callee iterates while it calls it, besides the
      * elements the call borrows. */
     Hold *held = NULL;
     for (int k = 0; k < own_count; k++) arrput(held, own[k]);
-    uint64_t iterated = iron_borrow_param_iterated_during(decl, params[i]);
+    uint64_t iterated = params ? iron_borrow_param_iterated_during(c->summaries, decl, params[i]) : 0;
     Iron_Node **args;
     int arg_count;
     const Iron_Node *receiver;
@@ -1712,9 +1637,31 @@ static void start_call(Structural *c, Iron_Node *call) {
     }
     call_restructures(c, call, elements, (int)arrlen(elements));
     check_kept_body(c, call, iron_borrow_summary_of(c->summaries, decl), elements);
-    for (int i = 0; decl && i < arg_count; i++)
+
+    /* The callee that says whether it calls a function it is given: the
+     * one above, or the declaration the call's summary is read from (the
+     * signature of an interface method, which joins its implementations; a
+     * method the name alone does not single out). Its body is not read
+     * then, only its summary. */
+    const Iron_Node *runner = decl;
+    int first = decl && decl->kind == IRON_NODE_METHOD_DECL
+                    ? ((const Iron_MethodDecl *)decl)->param_count - param_count : 0;
+    if (!runner) {
+        runner = iron_borrow_callee_of(c->summaries, call);
+        if (runner && runner->kind == IRON_NODE_FUNC_DECL) {
+            first = 0;
+            if (((const Iron_FuncDecl *)runner)->param_count != arg_count) runner = NULL;
+        } else if (runner && runner->kind == IRON_NODE_METHOD_DECL) {
+            const Iron_MethodDecl *md = (const Iron_MethodDecl *)runner;
+            first = iron_method_recv_count(md);
+            if (md->param_count - first != arg_count) runner = NULL;
+        } else {
+            runner = NULL;
+        }
+    }
+    for (int i = 0; runner && i < arg_count; i++)
         if (args[i] && args[i]->kind == IRON_NODE_IDENT)
-            function_value_restructures(c, call, decl, params, param_count, i, elements,
+            function_value_restructures(c, call, runner, decl ? params : NULL, first, i, elements,
                                         (int)arrlen(elements));
 
     /* A method of a global interface variable, given a lambda it calls. */
@@ -1730,22 +1677,17 @@ static void start_call(Structural *c, Iron_Node *call) {
             global_receiver_replaced(c, call, receiver, sig, args[i]);
     }
 
-    for (int i = 0; decl && i < arg_count; i++) {
+    for (int i = 0; runner && i < arg_count; i++) {
         if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
-        /* Only a reachable call can execute the callback while the hold
-         * is live. Its other uses must also rule out escape. */
-        const Iron_BorrowSummary *summary = iron_borrow_summary_of(c->summaries, decl);
-        int first = decl->kind == IRON_NODE_METHOD_DECL
-                        ? ((const Iron_MethodDecl *)decl)->param_count - param_count : 0;
-        int slot = iron_borrow_summary_slot(summary, decl, first + i);
-        if (!iron_borrow_summary_param(summary, slot)->calls ||
-            !iron_borrow_param_only_called(c->summaries, decl, params[i])) continue;
+        /* Only a call the callee can reach runs the function while the
+         * hold is live. */
+        if (!param_called(c->summaries, runner, first + i)) continue;
         Hold *given = NULL;
         Iron_Node *body = ((Iron_LambdaExpr *)args[i])->body;
         for (int k = 0; k < (int)arrlen(elements); k++)
             if (body && root_is_stable(&elements[k].place, body)) arrput(given, elements[k]);
         /* A list the callee iterates while it runs the lambda. */
-        uint64_t iterated = iron_borrow_param_iterated_during(decl, params[i]);
+        uint64_t iterated = decl ? iron_borrow_param_iterated_during(c->summaries, decl, params[i]) : 0;
         for (int j = 0; iterated && j < arg_count && j < 64; j++) {
             if (!((iterated >> j) & 1u) || !args[j]) continue;
             const Iron_Type *t = expr_type(args[j]);
@@ -1773,7 +1715,7 @@ static void start_call(Structural *c, Iron_Node *call) {
             arrput(given, it);
         }
         /* A list field of the receiver the method iterates meanwhile. */
-        const Iron_Node *own = receiver ? self_iterated_during(decl, params[i]) : NULL;
+        const Iron_Node *own = receiver && decl ? self_iterated_during(c->summaries, decl, params[i]) : NULL;
         Hold it;
         memset(&it, 0, sizeof(it));
         if (own && place_of(receiver, &it.place) && it.place.depth < PLACE_MAX &&
