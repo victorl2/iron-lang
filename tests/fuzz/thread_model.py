@@ -119,6 +119,10 @@ func write_global_cell() {
     p.v = 7
 }
 """,
+    'run_fn': '''func run_fn(f: func() -> Void) {
+    f()
+}
+''',
     'touch': '''func touch(c: shared Cell) {
     c.v = c.v + 1
 }
@@ -327,6 +331,16 @@ func kglobal_hit() -> Int {
 #                                         Not a write of the global as the
 #                                         rule counts them (#1731): only the
 #                                         stored cases have it
+#   ('acc', 'g:drop', global, rw)         a value whose `drop` block does it ends
+#                                         where the statement is (#1755)
+#   ('acc', 'g:copy', global, rw)         a value whose `copy` block does it is
+#                                         copied there
+#   ('acc', 'g:init', global, rw)         a value whose `init` does it is made
+#   ('acc', 'g:dropfn', global, rw)       a function ends a value whose `drop`
+#                                         block does it
+#   ('acc', 'g:late', global, rw)         a function gives a function that does
+#                                         it, declared after it, to one that
+#                                         calls what it is given (#1756)
 #   ('acc', 'g:int', global, 'r')         an `Int` global: `eat(g)`
 #   ('acc', 'g:intfn', global, 'r')       `eat(g_get())`
 #   ('acc', 'g:guard', global, rw)        a lock global, under its guard
@@ -404,6 +418,18 @@ def _acc_lines(form, name, rw, uid):
             return [f'{name}_set{tail}()'] if w else [f'eat({name}_get{tail}())']
         if how == 'arg':
             return [f'{name}_hand()']
+        if how in ('drop', 'copy', 'init'):
+            ty = f'{how.capitalize()}{rw.upper()}{name}'
+            a, b = f'made{uid}', f'copy{uid}'
+            if how == 'init':
+                return [f'eat({ty}().k)']
+            if how == 'drop':
+                return ['{', f'    val {a} = {ty}(1)', f'    eat({a}.k)', '}']
+            return ['{', f'    val {a} = {ty}(1)', f'    val {b} = {a}', f'    eat({b}.k)', '}']
+        if how == 'dropfn':
+            return [f'{name}_ends_{rw}()']
+        if how == 'late':
+            return [f'{name}_via_{rw}()']
         if how == 'int':
             return [f'eat({name})']
         if how == 'intfn':
@@ -557,7 +583,23 @@ def _global_lines(prog):
             out += [f'val {n} = {init[k]}' for n, k in group]
     used = {(s[1][2:], s[2], s[3]) for s in _walk(prog.body) if s[0] == 'acc' and s[1].startswith('g:')}
     used |= {('fn', n, rw) for how, n, rw in used if how == 'fn2'}
+    used |= {('drop', n, rw) for how, n, rw in used if how == 'dropfn'}
     for how, n, rw in sorted(used):
+        does = [f'{n}.v = {n}.v + 1'] if rw == 'w' else [f'eat({n}.v)']
+        ty = f'{how.capitalize()}{rw.upper()}{n}'
+        if how in ('drop', 'copy'):
+            out += [f'object {ty} {{', '    val k: Int', f'    {how} {{'] + \
+                   ['        ' + x for x in does] + ['    }', '}']
+        elif how == 'init':
+            out += [f'object {ty} {{', '    var k: Int', '    init() {', '        self.k = 1'] + \
+                   ['        ' + x for x in does] + ['    }', '}']
+        elif how == 'dropfn':
+            out += [f'func {n}_ends_{rw}() {{', f'    val made = Drop{rw.upper()}{n}(1)',
+                    '    eat(made.k)', '}']
+        elif how == 'late':
+            # the function that does it comes after the one that names it
+            out += [f'func {n}_via_{rw}() {{', f'    run_fn({n}_late_{rw})', '}',
+                    f'func {n}_late_{rw}() {{'] + ['    ' + x for x in does] + ['}']
         if how == 'fn':
             out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if rw == 'w' else
                     [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
@@ -668,6 +710,8 @@ def render(prog):
                 yield 'counter'
             if s[0] == 'acc' and s[1] in HELPERS:
                 yield s[1]
+            elif s[0] == 'acc' and s[1] == 'g:late':
+                yield 'run_fn'
             elif s[0] == 'acc' and s[1] == 'g:arg':
                 yield 'touch'
             elif s[0] == 'decl' and s[1] in ('global', 'parcel'):

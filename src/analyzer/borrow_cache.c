@@ -3,6 +3,7 @@
 #include "analyzer/borrow_cache.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_operands.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "cli/version.h"
@@ -1006,6 +1007,17 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
             h = mix(h, iron_borrow_param_iterated_during(k->summaries, d, pn));
             h = mix(h, iron_borrow_param_self_iterated_during(k->summaries, d, pn) ? 0x5e1fu : 0u);
         }
+        /* And the global lists it iterates meanwhile, itself or through
+         * what it hands the function to; for the signature of an interface
+         * method, those of its implementations. */
+        for (int i = 0; i < count; i++) {
+            const Iron_Node *pn = params[i];
+            if (!pn || pn->kind != IRON_NODE_PARAM) continue;
+            const Iron_Type *pt = ((const Iron_Param *)pn)->resolved_type;
+            if (pt && pt->kind == IRON_TYPE_NULLABLE) pt = pt->nullable.inner;
+            if (pt && pt->kind == IRON_TYPE_FUNC)
+                h = mix(h, iron_borrow_param_global_loops_hash(k->summaries, d, i));
+        }
     }
     /* B3 also reads which lists a callee changes, through what it calls. */
     if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL)
@@ -1086,6 +1098,14 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
     Iron_BorrowKeys *k = (Iron_BorrowKeys *)v->ctx;
     if (is_typed_expr(node->kind))
         k->h = mix(k->h, type_sig(k, ((const Iron_ExprNode *)node)->resolved_type, 0));
+    /* The `drop` and `copy` blocks its value may run are calls made here:
+     * B3 and the thread rule read what they change and touch. */
+    if (node->kind >= IRON_NODE_INT_LIT && node->kind <= IRON_NODE_AWAIT) {
+        const Iron_Node **blocks =
+            iron_borrow_operand_blocks_of(((const Iron_ExprNode *)node)->resolved_type);
+        for (int i = 0; i < (int)arrlen(blocks); i++)
+            if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, blocks[i]));
+    }
 
     switch ((int)node->kind) {
         case IRON_NODE_PARAM:

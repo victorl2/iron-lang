@@ -272,6 +272,11 @@ uint64_t iron_borrow_param_iterated_during(const struct Iron_BorrowSummaries *ta
  * `fparam` in it. */
 bool iron_borrow_param_self_iterated_during(const struct Iron_BorrowSummaries *table,
                                             const Iron_Node *decl, const Iron_Node *fparam);
+/* A hash of the global lists, maps and sets `decl` iterates while it calls
+ * the function given for params[index], itself or through what it hands
+ * it to (borrow_structural.c): what B3 reads of such a callee. */
+uint64_t iron_borrow_param_global_loops_hash(const struct Iron_BorrowSummaries *table,
+                                             const Iron_Node *decl, int index);
 /* B3 reads the bodies of the functions a call can reach for the lists they
  * change. Starts the table of what was read for one check of a program;
  * call it before the keys are built and before the rule runs. */

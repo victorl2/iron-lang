@@ -949,6 +949,9 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
             res['status'] = 'clean'
         return res
     msg = next((l for l in err4.splitlines() if l.startswith('iron:') or l.startswith('panic:')), '')
+    if msg.startswith('iron: destructor panicked'):
+        # a check that fired inside a `drop` block is reported as the cause
+        msg = next((l for l in err4.splitlines() if l.startswith('  cause:')), msg)
     kind = next((p for p in PANICS if p in msg), None)
     if kind is None:
         res.update(status='other_exit', detail=f'rc={rc4} {msg or err4[-300:]}')

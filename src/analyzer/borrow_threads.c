@@ -50,6 +50,7 @@
  * (lists, `nocopy` values: E0328, E0286) stays with the passes that already
  * check it. The flow engine follows the window from the spawn to its await. */
 
+#include "analyzer/borrow_operands.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_loans.h"
@@ -121,12 +122,15 @@ typedef struct {
     LockGlobal *lock_globals;
     bool       lock_globals_built;
     int        read_depth;     /* iron_borrow_param_only_read in progress */
+    bool       blocks;         /* the program has `drop` or `copy` blocks */
+    Iron_BlockReads *block_reads; /* expressions that only look into a value */
     const void *holder_hit;    /* the HolderUse a holder window matched */
     const char *holder_starter; /* how the starter reached it, when that is the unknown side */
 } Ctx;
 
 /* Everything a context may have built, lazily or not. */
 static void ctx_release(Ctx *c) {
+    hmfree(c->block_reads);
     hmfree(c->written);
     hmfree(c->seen_idents);
     hmfree(c->reported);
@@ -3847,16 +3851,53 @@ static const char *callee_label(const Iron_Node *d, char *buf, size_t n) {
  * they are ever written. A global a library's stub names has no
  * declaration and no body in the program: a read of it is reported as
  * one of a written global. */
+static bool is_task(const Iron_Node *n);
+static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
+                                 bool block);
+
 static void check_call_globals(Ctx *c, const Iron_Node *call) {
-    const Iron_Node *callee = iron_borrow_call_target(c->summaries, call);
+    check_callee_globals(c, call, iron_borrow_call_target(c->summaries, call), false);
+}
+
+/* The `drop` and `copy` blocks a value may run where the task copies,
+ * replaces or ends it, and those of what the task captures (copied where
+ * it is started, ended by the task): calls the compiler inserts, which the
+ * task makes (#1755). */
+static void check_block_globals(Ctx *c, const Iron_Node *node) {
+    const Iron_Node **blocks = NULL;
+    iron_borrow_blocks_at(node, c->block_reads, &blocks);
+    for (int i = 0; i < (int)arrlen(blocks); i++) {
+        bool again = false;
+        for (int k = 0; k < i && !again; k++) again = blocks[k] == blocks[i];
+        if (!again && blocks[i] != c->fn->decl) check_callee_globals(c, node, blocks[i], true);
+    }
+    arrfree(blocks);
+}
+
+/* `block`: `callee` is a `drop` or `copy` block that a value at `call` may
+ * run, not a function the task calls there. */
+static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
+                                 bool block) {
     const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(c->summaries, callee) : NULL;
     if (!s) return;
     const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
-    char who[160], name[200], in[240], msg[640], related[240];
+    char who[160], name[200], act[280], in[240], msg[640], related[240];
     Iron_Span none;
     memset(&none, 0, sizeof(none));
     task_name(task, who, sizeof(who));
     callee_label(callee, name, sizeof(name));
+    const char *here = !block ? "called by the task here"
+                       : is_task(call) ? "a value the task captures runs it: the task has its own copy, and ends it"
+                                       : "a value that runs it is copied, replaced or ended by the task here";
+    if (block && callee->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)callee;
+        snprintf(act, sizeof(act), "runs the `%s` block of `%s`", md->is_copy ? "copy" : "drop",
+                 md->type_name ? md->type_name : "?");
+    } else if (block) {
+        snprintf(act, sizeof(act), "runs a `drop` or `copy` block of a library");
+    } else {
+        snprintf(act, sizeof(act), "calls `%s`", name);
+    }
 
     /* A function that must run on the main thread: a task never is it. A
      * lambda the task builds may be run by the main thread later. */
@@ -3865,11 +3906,10 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
         in[0] = '\0';
         if (strcmp(s->main_thread, name) != 0)
             snprintf(in, sizeof(in), " (it calls `%s`)", s->main_thread);
-        snprintf(msg, sizeof(msg), "%s calls `%s`, which must run on the main thread%s", who,
-                 name, in);
+        snprintf(msg, sizeof(msg), "%s %s, which must run on the main thread%s", who, act, in);
         iron_borrow_violation_labeled(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg,
-            "called by the task here", s->declared ? s->hint_span : none,
+            here, s->declared ? s->hint_span : none,
             s->declared ? "its summary says so" : NULL,
             "make the call from the main thread, and give the task only the work that does "
             "not need it");
@@ -3891,7 +3931,7 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
             }
             if (!is_write && g->decl) {
                 char via[280], why[8];
-                snprintf(via, sizeof(via), "calls `%s`, which reads", name);
+                snprintf(via, sizeof(via), "%s, which reads", act);
                 if (global_hides(c, g->decl, g->name, why, sizeof(why))) {
                     if (report_once(c, key))
                         report_hidden_global(c, g->decl, g->name, call->span, who, via);
@@ -3912,7 +3952,7 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
             in[0] = '\0';
             if (g->in && strcmp(g->in, name) != 0)
                 snprintf(in, sizeof(in), " (in `%s`)", g->in);
-            snprintf(msg, sizeof(msg), "%s calls `%s`, which %s the global `%s`%s%s", who, name,
+            snprintf(msg, sizeof(msg), "%s %s, which %s the global `%s`%s%s", who, act,
                      is_write ? "writes" : "reads", g->name, in,
                      is_write ? " without a lock"
                      : w ? ", which is written without a lock"
@@ -3923,7 +3963,7 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
                          w->writer ? "`" : "");
             iron_borrow_violation_labeled(
                 c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg,
-                "called by the task here", w ? w->span : none, w ? related : NULL,
+                here, w ? w->span : none, w ? related : NULL,
                 is_write ? "keep it in a `Mutex` or an atomic, or send the value on a `Channel`"
                          : "keep it in a `Mutex` or an atomic, or pass the task the value it "
                            "needs");
@@ -3931,8 +3971,7 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
     }
 
     if (!s->writes_globals || !report_once(c, callee)) return;
-    snprintf(msg, sizeof(msg), "%s calls `%s`, which writes mutable globals without a lock", who,
-             name);
+    snprintf(msg, sizeof(msg), "%s %s, which writes mutable globals without a lock", who, act);
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg, NULL,
         s->hint_span, s->declared ? "its summary says so" : NULL,
@@ -3950,6 +3989,10 @@ static bool is_task(const Iron_Node *n) {
 static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
     Ctx *c = (Ctx *)v->ctx;
     bool in_task = arrlen(c->tasks) > 0;
+    if (c->blocks) {
+        iron_borrow_blocks_note(c->summaries, node, &c->block_reads);
+        if (in_task && !is_task(node)) check_block_globals(c, node);
+    }
     switch ((int)node->kind) {
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *s = (Iron_SpawnStmt *)node;
@@ -3997,6 +4040,8 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
     if (is_task(node)) {
         arrput(c->tasks, node);
         arrput(c->task_lambdas, c->lambdas);
+        /* What the task captures is copied for it and ended by it. */
+        if (c->blocks) check_block_globals(c, node);
     }
     if (node->kind == IRON_NODE_LAMBDA) c->lambdas++;
     if (is_thread_scope(node)) arrput(c->scopes, node);
@@ -4459,6 +4504,7 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     c.arena = arena;
     c.diags = diags;
     c.cancel = cancel_flag;
+    c.blocks = iron_borrow_operand_any_blocks();
     hidden_build(program);
     iron_thread_hidden_build(program, arena);
     /* Where each local is declared, before any task is checked: a task's

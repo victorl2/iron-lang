@@ -1,0 +1,17 @@
+-- B7 (#1755): a value ends in a task, and its `drop` block writes a global the
+-- main thread writes too.
+var counter: Int = 0
+object Res {
+    val k: Int
+    drop { counter = counter + 1 }
+}
+//iron:borrow
+func main() {
+    val workers = Pool("p", 2)
+    val h = spawn("w", workers) {
+        val r = Res(1)
+        return r.k
+    }
+    counter = counter + 1
+    println("{await h}")
+}

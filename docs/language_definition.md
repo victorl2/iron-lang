@@ -4487,7 +4487,14 @@ named by a field path, a change made in a lambda written as an argument of
 a call in the loop body or of the call that holds the element (when the
 callee may call that parameter before it returns, whatever else it does
 with it; a function of a library says so in its stub), and a change made by
-a function that is called.
+a function that is called. Code the compiler runs for a value counts as
+called where it runs: the `init` of a value made in the loop, and the `copy`
+and `drop` blocks of a value that is copied, replaced or ends there (section
+6.7). A value that is only read, indexed, called a method on or lent to a
+function is neither copied nor ended. A function that runs the function it is
+given inside its own `for` loop over a global list holds that list while the
+given function runs, as it holds a list it is given or a field of its
+receiver.
 
 <!-- doctest-expect-error: E0377 -->
 ```iron
@@ -5270,7 +5277,9 @@ initializer writes is free to read.
 A call from a task counts as what the called function does. Its summary
 (6.9.9) lists the globals it may write and may read, itself or through the
 functions it calls, and the call is reported as the write or the read
-would be, with the function that touches the global:
+would be, with the function that touches the global. The `copy` and `drop`
+blocks of a value the task copies or ends, and of what it captures, count as
+functions it calls:
 
 <!-- doctest-expect-error: E0380 -->
 ```iron

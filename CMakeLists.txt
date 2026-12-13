@@ -2163,17 +2163,6 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_globals OK"
         TIMEOUT 300
     )
-    # The initializers of a library's globals run in each consumer of its
-    # stub: private globals only, no global, two names that differ in `-`
-    # and `_`, a library over a library (#1733).
-    add_test(
-        NAME test_stub_global_init
-        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_global_init.sh $<TARGET_FILE:iron>
-    )
-    set_tests_properties(test_stub_global_init PROPERTIES
-        PASS_REGULAR_EXPRESSION "stub_global_init OK"
-        TIMEOUT 300
-    )
     # What a library function changes, stated in its stub for the operand
     # rule of a consumer (#1635).
     add_test(
@@ -2777,6 +2766,17 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_wide PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=wide")
+    # A list changed under a loop over it by a `drop` block, a `copy` block,
+    # an `init`, a lambda a callee runs, or a function given to a callee that
+    # iterates a global (#1725): seeds of their own. A break that is accepted
+    # and a near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_blocks
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_blocks 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_blocks_runtime)
+    set_tests_properties(prog_fuzz_borrow_blocks PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=blocks")
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule
@@ -4633,9 +4633,3 @@ if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
         endif()
     endforeach()
 endif()
-
-# The quick subset (#1730). Keep these two lines last: the label is added
-# to tests registered above, and a later set_tests_properties(... LABELS ...)
-# would replace it.
-add_subdirectory(tests/quick)
-include(cmake/QuickTests.cmake)

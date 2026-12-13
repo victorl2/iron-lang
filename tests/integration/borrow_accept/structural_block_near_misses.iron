@@ -1,0 +1,106 @@
+-- B3 (#1725): near misses of the rule for `drop`, `copy` and `init` blocks and
+-- for a callee that runs what it is given in its own loop over a global.
+object Item {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+}
+
+var items: [Item] = [Item(1), Item(2)]
+var others: [Item] = [Item(7)]
+
+object Res {
+    var k: Int
+    init(k: Int) {
+        self.k = k
+    }
+    drop {
+        items = []
+    }
+}
+
+object Maker {
+    var k: Int
+    init() {
+        self.k = 1
+        others.push(Item(3))
+    }
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+func each(f: func(Item) -> Void) {
+    for it in items {
+        f(it)
+    }
+}
+
+func after(f: func() -> Void) {
+    var sum = 0
+    for it in items {
+        sum = sum + it.n
+    }
+    println("sum {sum}")
+    f()
+}
+
+func never(f: func() -> Void) {
+    for it in items {
+        println("never {it.n}")
+    }
+}
+
+-- The value ends under a loop over another list.
+//iron:borrow
+func other_list() {
+    for x in others {
+        val r = Res(1)
+        println("other {x.n} {r.k}")
+    }
+}
+
+-- The `init` grows another list.
+//iron:borrow
+func other_init() {
+    for x in items {
+        val m = Maker()
+        println("init {x.n} {m.k}")
+    }
+}
+
+-- The lambda the callee runs in its loop changes another list, or nothing.
+//iron:borrow
+func other_lambda() {
+    each(func(it: Item) {
+        others.push(Item(it.n))
+    })
+    for x in items {
+        run(func() {
+            println("run {x.n}")
+        })
+    }
+}
+
+-- The callee calls what it is given after its loop, or never.
+//iron:borrow
+func outside_loop() {
+    after(func() {
+        items.push(Item(5))
+    })
+    never(func() {
+        items.clear()
+    })
+    println("len {items.len()}")
+}
+
+func main() {
+    items = [Item(1), Item(2)]
+    other_init()
+    other_lambda()
+    outside_loop()
+    other_list()
+    println("end {items.len()} {others.len()}")
+}

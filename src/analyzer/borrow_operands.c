@@ -378,6 +378,15 @@ static const Iron_Node **blocks_of(const Iron_Type *t) {
     return g_type_blocks[at].value;
 }
 
+const Iron_Node **iron_borrow_operand_blocks_of(const Iron_Type *t) {
+    return blocks_of(t);
+}
+
+bool iron_borrow_operand_any_blocks(void) {
+    read_blocks();
+    return g_blocks != NULL;
+}
+
 static bool is_expression(const Iron_Node *n) {
     return n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT;
 }
@@ -968,6 +977,121 @@ static void value_call_arguments(const Operands *c, const Iron_BorrowSummaries *
         ch.given = true;
         sink(ctx, &ch);
     }
+}
+
+/* ── Where a block may run ───────────────────────────────────────────────── */
+
+/* A value that is only looked into runs no block: the object of a field
+ * read or write (`r.k`, `r.k = 1`), of an index (`rs[0]`), the receiver of
+ * a method that has a body (`r.get()`, which takes it by reference), a
+ * function value that is called, and an argument of a function, a method
+ * or an `init` that has a body (`use(r)`: a parameter is lent its
+ * argument, which is neither copied at the call nor ended where the
+ * callee returns), when it is a name or such a path itself. Nothing is
+ * copied and nothing ends there
+ * (tests/integration/borrow_accept/blocks_not_run_by_reads.iron holds the
+ * compiler to that). Not the receiver or an argument of a built-in method
+ * or of a function without a body: `rs.clear()` ends the elements and
+ * `rs.push(r)` copies `r`. Marks what `n` only looks into. */
+static void mark_read_in_place(const Iron_Node *e, Iron_BlockReads **set) {
+    if (e && e->kind == IRON_NODE_UNARY &&
+        ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+        e = ((const Iron_UnaryExpr *)e)->operand;
+    if (e && (e->kind == IRON_NODE_IDENT || e->kind == IRON_NODE_FIELD_ACCESS ||
+              e->kind == IRON_NODE_INDEX))
+        hmput(*set, e, 1);
+}
+
+void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node *n,
+                             Iron_BlockReads **set) {
+    if (n->kind == IRON_NODE_FIELD_ACCESS) {
+        mark_read_in_place(((const Iron_FieldAccess *)n)->object, set);
+        return;
+    }
+    if (n->kind == IRON_NODE_INDEX) {
+        mark_read_in_place(((const Iron_IndexExpr *)n)->object, set);
+        return;
+    }
+    /* `for q in rs` walks the list where it is: neither the list nor an
+     * element is copied, and `q` is the element itself. */
+    if (n->kind == IRON_NODE_FOR) {
+        const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
+        const Iron_Type *t = fs->iterable ? ((const Iron_ExprNode *)fs->iterable)->resolved_type : NULL;
+        if (!fs->is_parallel && !fs->is_comptime && t && t->kind == IRON_TYPE_ARRAY)
+            mark_read_in_place(fs->iterable, set);
+        return;
+    }
+    if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL &&
+        n->kind != IRON_NODE_CONSTRUCT)
+        return;
+    if (n->kind == IRON_NODE_CALL) mark_read_in_place(((const Iron_CallExpr *)n)->callee, set);
+    const Iron_Node *callee = iron_borrow_call_target(table, n);
+    Iron_Node *body = !callee ? NULL
+                    : callee->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)callee)->body
+                    : callee->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)callee)->body
+                                                            : NULL;
+    if (!body || iron_borrow_decl_is_foreign(callee) || iron_borrow_operand_is_signature(callee))
+        return;
+    Iron_Node **args;
+    int arg_count;
+    const Iron_Node *receiver;
+    call_parts(n, &receiver, &args, &arg_count);
+    mark_read_in_place(receiver, set);
+    for (int i = 0; i < arg_count; i++) mark_read_in_place(args[i], set);
+}
+
+/* May the value of `n` run a block where it is written? Not a value that
+ * is only looked into, and not the name of a function or of a type, which
+ * is no value that is copied or ends (a function value held by a binding
+ * is one: it may be a closure that holds anything). */
+static bool may_run_blocks(const Iron_Node *n, Iron_BlockReads *read_in_place) {
+    if (!is_expression(n)) return false;
+    /* stb_ds allocates on a lookup in an empty map; the set is the caller's. */
+    if (read_in_place && hmgeti(read_in_place, n) >= 0) return false;
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+        if (sym && (sym->sym_kind == IRON_SYM_FUNCTION || sym->sym_kind == IRON_SYM_TYPE))
+            return false;
+    }
+    return true;
+}
+
+/* What a lambda or a task written at `n` captures; false for any other
+ * node. The closure holds a copy of each value, or the cell of a `var`:
+ * the copies are made where it is written and end with it. A capture it
+ * only borrows is left with its owner. */
+static bool captures_of(const Iron_Node *n, const Iron_CaptureEntry **caps, int *count) {
+    if (n->kind == IRON_NODE_LAMBDA) {
+        *caps = ((const Iron_LambdaExpr *)n)->captures;
+        *count = ((const Iron_LambdaExpr *)n)->capture_count;
+    } else if (n->kind == IRON_NODE_SPAWN) {
+        *caps = ((const Iron_SpawnStmt *)n)->captures;
+        *count = ((const Iron_SpawnStmt *)n)->capture_count;
+    } else if (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel) {
+        *caps = ((const Iron_ForStmt *)n)->pfor_captures;
+        *count = ((const Iron_ForStmt *)n)->pfor_capture_count;
+    } else {
+        return false;
+    }
+    if (!*caps) *count = 0;
+    return true;
+}
+
+void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *read_in_place,
+                           const Iron_Node ***out) {
+    const Iron_CaptureEntry *caps;
+    int count;
+    if (captures_of(n, &caps, &count)) {
+        for (int i = 0; i < count; i++) {
+            if (caps[i].is_borrowed) continue;
+            const Iron_Node **blocks = blocks_of(caps[i].type);
+            for (int k = 0; k < (int)arrlen(blocks); k++) arrput(*out, blocks[k]);
+        }
+        return;
+    }
+    if (!may_run_blocks(n, read_in_place)) return;
+    const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
+    for (int k = 0; k < (int)arrlen(blocks); k++) arrput(*out, blocks[k]);
 }
 
 /* The lambda a `val` was declared with, when `x` names such a `val`. */

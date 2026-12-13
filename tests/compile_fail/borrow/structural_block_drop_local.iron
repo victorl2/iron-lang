@@ -1,0 +1,18 @@
+-- B3 (#1725): a value with a `drop` block that replaces a global list ends in a
+-- loop over that list.
+object Item {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var items: [Item] = [Item(1), Item(2)]
+object Res {
+    val k: Int
+    drop { items = [] }
+}
+//iron:borrow
+func main() {
+    for x in items {
+        val r = Res(1)
+        println("{x.n} {r.k}")
+    }
+}

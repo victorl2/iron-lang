@@ -298,6 +298,11 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     result->summaries = iron_borrow_summaries_build(program, arena, diags);
     iron_borrow_contracts_load(program, result->summaries, arena, diags);
     clock_t infer_started = trace ? clock() : 0;
+    /* The inference reads the `drop` and `copy` blocks of the program
+     * (borrow_operands.c), which are found through the program. What the
+     * rules compute from the finished summaries starts again after it. */
+    iron_borrow_structural_begin(result->summaries);
+    iron_borrow_structural_set_program(program);
     iron_borrow_summaries_infer(program, result->summaries, arena, cancel_flag);
     iron_borrow_structural_begin(result->summaries);
     iron_borrow_structural_set_program(program);
