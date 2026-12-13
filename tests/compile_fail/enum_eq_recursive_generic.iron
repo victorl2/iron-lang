@@ -1,0 +1,13 @@
+// A recursive generic enum holding another instance of itself: the
+// payload L[Pt] of L[L[Pt]] is not the recursive payload and has no
+// equality (#1682).
+object Pt { val x: Int }
+enum L[T] { Nil, Cons(T, L[T]) }
+
+func main() {
+    val x: L[Pt] = L.Cons(Pt(1), L.Nil)
+    val y: L[Pt] = L.Cons(Pt(2), L.Nil)
+    val p: L[L[Pt]] = L.Cons(x, L.Nil)
+    val q: L[L[Pt]] = L.Cons(y, L.Nil)
+    println("{p == q}")                              // E0202
+}

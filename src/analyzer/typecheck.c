@@ -2841,32 +2841,6 @@ static bool is_unit_variant(const Iron_Node *n) {
            ((const Iron_EnumConstruct *)n)->arg_count == 0;
 }
 
-/* Whether an enum value compares with `==`: every payload is a number, a
- * Bool, a String or an enum that compares (the emitter generates
- * <Enum>_eq for those). A payload of the enum's own type is recursion and
- * is skipped; another instance of the same generic enum is not
- * (Opt[Opt[Pt]] carries Opt[Pt], which has no `==`, #1682). */
-static bool enum_is_equatable(const Iron_Type *t, int depth) {
-    if (depth > 16) return true;
-    const Iron_EnumDecl *ed = t->enu.decl;
-    if (!ed || !t->enu.variant_payload_types) return true;
-    for (int j = 0; j < ed->variant_count; j++) {
-        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
-        if (!ev || !t->enu.variant_payload_types[j]) continue;
-        for (int k = 0; k < ev->payload_count; k++) {
-            const Iron_Type *pt = t->enu.variant_payload_types[j][k];
-            if (!pt || pt == t || pt->kind == IRON_TYPE_VOID) continue;
-            if (pt->kind != IRON_TYPE_ENUM && pt->kind != IRON_TYPE_STRING &&
-                pt->kind != IRON_TYPE_BOOL && !iron_type_is_numeric(pt))
-                return false;
-            if (pt->kind == IRON_TYPE_ENUM && !iron_type_equals(pt, t) &&
-                !enum_is_equatable(pt, depth + 1))
-                return false;
-        }
-    }
-    return true;
-}
-
 /* The part of t that has no `==`, or NULL when values of t compare.
  * An operand of `==` compares when it is a number, a Bool, a String, an
  * enum whose payloads compare, a pointer, a shared or weak handle, a
@@ -2890,7 +2864,7 @@ static const Iron_Type *type_unequatable_part(const Iron_Type *t, bool tuple_ele
         case IRON_TYPE_ENUM:
             if (tuple_elem)
                 return (t->enu.decl && t->enu.decl->has_payloads) ? t : NULL;
-            return enum_is_equatable(t, depth) ? NULL : t;
+            return iron_type_enum_has_equality(t) ? NULL : t;
         case IRON_TYPE_PTR:
             /* #1667, undecided: whether a tuple holding a checked *T compares
              * waits for the owner; until then it is rejected (its C did not
