@@ -1306,6 +1306,27 @@ add_test(NAME diag_issue_322
         -DFORBIDDEN=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/issue_322.forbidden
         -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
 
+# #1592: a type name declared twice silences the missing fields and methods
+# of that type, of an object named like an enum, an interface or a library
+# type, and of nothing else.
+add_test(NAME diag_issue_1592_duplicates
+    COMMAND ${CMAKE_COMMAND}
+        -DIRONC=$<TARGET_FILE:ironc>
+        -DSOURCE=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/issue_1592_duplicates.iron
+        -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/issue_1592_duplicates.expected_help
+        -DFORBIDDEN=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/issue_1592_duplicates.forbidden
+        -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
+
+# #1592: a patch is not a second declaration: the patched object still gets
+# "no field" and "no method", and a library private field stays private.
+add_test(NAME diag_issue_1592_patch
+    COMMAND ${CMAKE_COMMAND}
+        -DIRONC=$<TARGET_FILE:ironc>
+        -DSOURCE=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/issue_1592_patch.iron
+        -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/issue_1592_patch.expected_help
+        -DFORBIDDEN=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/issue_1592_patch.forbidden
+        -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
+
 # Generic instances are named as written in diagnostics.
 add_test(NAME diag_generic_names
     COMMAND ${CMAKE_COMMAND}
@@ -2427,6 +2448,17 @@ if(UNIX)
                        $<TARGET_FILE:ironc>)
         set_tests_properties(test_diagnostic_budget PROPERTIES
             LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endif()
+
+    # The cost of `ironc check` grows about linearly with the field accesses
+    # of a program (#1592): a ratio of instruction counts, not a time.
+    if(NOT IRON_ENABLE_SANITIZERS AND UNIX)
+        add_test(NAME test_check_field_scaling
+            COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/check_field_scaling.sh
+                       $<TARGET_FILE:ironc>)
+        set_tests_properties(test_check_field_scaling PROPERTIES
+            LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "check_field_scaling OK")
     endif()
 
     # The cost of `ironc check` itself on programs that import every module

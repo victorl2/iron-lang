@@ -1,0 +1,21 @@
+-- #1592: a patch of an object is not a second declaration of its name. A
+-- missing field or method of the patched object is reported, and a private
+-- field of a standard library type stays private to user code.
+object Acct {
+    val bal: Int
+}
+
+patch object Acct {
+    readonly func twice() -> Int {
+        return self.bal * 2
+    }
+}
+
+func main() {
+    val a = Acct(1)
+    println("{a.twice()}")
+    println("{a.zzz}")
+    a.nothing()
+    val s = Set[Int]()
+    println("{s.inner}")
+}
