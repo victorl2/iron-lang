@@ -331,11 +331,27 @@ static bool has_statements(const Iron_Node *body) {
     return body && body->kind == IRON_NODE_BLOCK && ((const Iron_Block *)body)->stmt_count > 0;
 }
 
+static _Thread_local const char *g_last_file;
+static _Thread_local bool        g_last_stub;
+
 static bool is_stdlib(const Iron_Node *d) {
-    return iron_stdlib_origin_classify(d->span.filename) == 1;
+    /* A library's stub is not the standard library: what its functions
+     * call is in the library's archive, where this closure cannot look, so
+     * a body the stub does carry (a generic type's method, an interface's
+     * default) may be reached from there and is kept (#1635). */
+    const char *file = d->span.filename;
+    /* Asked for every declaration, several times: the declarations of a
+     * file share its name, so the answer for the last name is kept (for
+     * one program: iron_stdlib_elide_unreached forgets it). */
+    if (file != g_last_file) {
+        g_last_file = file;
+        g_last_stub = iron_origin_is_library_stub(file);
+    }
+    return !g_last_stub && iron_stdlib_origin_classify(file) == 1;
 }
 
 int iron_stdlib_elide_unreached(Iron_Program *program, Iron_Arena *arena) {
+    g_last_file = NULL;   /* a name of another program may have the same address */
     if (!g_requested || !program || env_on("IRON_STDLIB_WHOLE")) return 0;
     bool all = env_on("IRON_STDLIB_ELIDE_ALL");
     int n = program->decl_count;

@@ -1563,6 +1563,7 @@ static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
     if (md->is_drop || md->is_copy) {
         /* The block has no signature to state, and its stamp and
          * capabilities stand above the object. */
+        stub_emit_borrow(out, "    ", (const Iron_Node *)md);
         fprintf(out, "    %s {\n    }\n", md->is_drop ? "drop" : "copy");
         return;
     }
@@ -1847,7 +1848,11 @@ static void stub_private_scan(StubPrivates *ps, const char *text, size_t len) {
         if (!t->value) continue;
         if (t->kind == IRON_TOK_IDENTIFIER) {
             stub_private_take(ps, t->value, strlen(t->value));
-        } else if (t->kind == IRON_TOK_STRING || t->kind == IRON_TOK_INTERP_STRING) {
+        } else if (t->kind == IRON_TOK_STRING || t->kind == IRON_TOK_INTERP_STRING ||
+                   /* `//iron:changes` names the types of the places a
+                    * function changes: a consumer resolves them (#1635). */
+                   ((t->comment & IRON_COMMENT_DIRECTIVE) &&
+                    strncmp(t->value, "iron:changes ", 13) == 0)) {
             size_t n = t->value_len ? t->value_len : strlen(t->value);
             for (size_t k = 0; k < n;) {
                 if (!stub_word_start(t->value[k]) || (k > 0 && stub_word_char(t->value[k - 1]))) {
@@ -1894,6 +1899,9 @@ int iron_print_pub_stubs(Iron_Program *prog, FILE *out,
     return iron_print_pub_stubs_borrow(prog, out, pkg_name, pkg_version, NULL);
 }
 
+/* The package the stub being written is of (for the borrow hints). */
+static const char *g_stub_package;
+
 static int stub_print(Iron_Program *prog, FILE *out);
 
 int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
@@ -1906,8 +1914,11 @@ int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
     if (borrow) fprintf(out, "-- iron-stub-borrow: %d\n", borrow->version);
     fprintf(out, "\n");
     g_stub_borrow = borrow;
+    g_stub_package = pkg_name;
     int emitted = stub_print(prog, out);
     g_stub_borrow = NULL;
+    g_stub_package = NULL;
+    if (borrow && borrow->finish) borrow->finish(borrow->ctx, out, pkg_name);
     return emitted;
 }
 
@@ -1975,6 +1986,8 @@ static int stub_print(Iron_Program *prog, FILE *out) {
 }
 
 static int stub_print_public(Iron_Program *prog, FILE *out) {
+    if (g_stub_borrow && g_stub_borrow->begin)
+        g_stub_borrow->begin(g_stub_borrow->ctx, out, g_stub_package);
     /* 1. Bucket pub top-level decls by kind. is_patch objects are excluded
      *    (Pitfall 4 lock); their grouped methods are implicitly excluded
      *    because the per-object method walk only fires for collected pub

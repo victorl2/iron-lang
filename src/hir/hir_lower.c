@@ -3297,6 +3297,8 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
 
         case IRON_NODE_FUNC_DECL: {
             Iron_FuncDecl *fd   = (Iron_FuncDecl *)decl;
+            /* Declared for the types of its parameters only. */
+            if (iron_origin_is_stub_changes_types(fd->span.filename, fd->name)) break;
             IronHIR_Param *params = build_hir_params_named(ctx, fd->params,
                                                             fd->param_count,
                                                             fd->name);
@@ -3852,6 +3854,8 @@ static void lower_func_bodies_hir(IronHIR_LowerCtx *ctx) {
     for (int i = 0; i < ctx->program->decl_count; i++) {
         Iron_Node *decl = ctx->program->decls[i];
         if (decl->kind == IRON_NODE_FUNC_DECL) {
+            if (iron_origin_is_stub_changes_types(decl->span.filename, ((Iron_FuncDecl *)decl)->name))
+                continue;
             lower_func_body_hir(ctx, (Iron_FuncDecl *)decl);
         } else if (decl->kind == IRON_NODE_METHOD_DECL) {
             lower_method_body_hir(ctx, (Iron_MethodDecl *)decl);

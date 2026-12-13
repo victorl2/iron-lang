@@ -83,6 +83,11 @@ static bool decl_is_unit(const Iron_Node *d) {
      * the reach pass makes a unit of each (borrow_reach.c): the declaration
      * states nothing of its own. */
     if (iron_borrow_decl_is_library_block(d)) return false;
+    /* Nor does the function a stub lists the types of its `//iron:changes`
+     * lines with: it is no function of the library. */
+    if (d->kind == IRON_NODE_FUNC_DECL &&
+        iron_origin_is_stub_changes_types(d->span.filename, ((const Iron_FuncDecl *)d)->name))
+        return false;
     switch ((int)d->kind) {
         case IRON_NODE_FUNC_DECL:
         case IRON_NODE_METHOD_DECL:

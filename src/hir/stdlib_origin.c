@@ -94,6 +94,13 @@ bool iron_origin_is_library_stub(const char *filename) {
     return n >= sizeof(suffix) - 1 && strcmp(filename + n - (sizeof(suffix) - 1), suffix) == 0;
 }
 
+bool iron_origin_is_stub_changes_types(const char *filename, const char *func_name) {
+    /* The name first: nearly every function fails at its first letter. */
+    return func_name &&
+           strncmp(func_name, IRON_STUB_CHANGES_PREFIX, sizeof(IRON_STUB_CHANGES_PREFIX) - 1) == 0 &&
+           iron_origin_is_library_stub(filename);
+}
+
 bool iron_stdlib_origin_is_stub_file(const char *filename) {
     if (g_unknown) return true;
     if (!filename) return false;

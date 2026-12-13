@@ -131,6 +131,7 @@ is language syntax instead. The hints are:
 | `//iron:summary ITEMS` | a runtime function or method of the standard library, or a function or method of a library stub; anywhere else it is an error (`E0382`) | what the function may do with the pointers it is given, for the borrow check of its callers (section 6.9.9) |
 | `//iron:caps LIST` | a function, a method or an object; above an `extern func` it is an error (`E0385`) | the capabilities (`io`, `net`, `spawn`, `time`, `random`, `ffi`, `panic`, or `none`) the function, or each method of the object, may use; checked against what it calls (section 5.11) |
 | `//iron:stamp STAMP` | a function, a method or an object of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified; above an object, the name of a block (`drop`, `copy`, `hash`, `equals`) comes first (section 6.9.11) |
+| `//iron:changes ITEMS` | a function or a method of a library stub, written by the compiler; anywhere else it is an error (`E0382`) | the places the function changes, for the rule on operands in use: `none`, `all`, or the items of section 6.9.11 |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
 methods written in its body; a method's own hint comes first, and the
@@ -5571,10 +5572,11 @@ function of the standard library is unverified, so calls into it pass.
 
 A `type = "lib"` package (section 10.2) is used through its `.iron-stub`,
 which has no bodies, so the library's build writes there what the checker
-found. The second line of the stub is `-- iron-stub-borrow: 6`, the version
+found. The second line of the stub is `-- iron-stub-borrow: 7`, the version
 of this format (a stub of format 2, which lacks only the items `writes`,
 `result>a` and `replaces`, is still read, and so is one of format 4,
-which lacks only the capabilities). Above each public function and method stands
+which lacks only the capabilities, and one of format 6, which lacks only
+the lists of changes described below). Above each public function and method stands
 `//iron:stamp verified`, `//iron:stamp vouched` or
 `//iron:stamp unverified`, and the `//iron:summary` that was inferred when
 it is not the default. ` full` follows `verified` or `vouched` when the
@@ -5605,9 +5607,60 @@ library's `init`, and a value of the type runs the library's `drop` and
 library's source in the build. An `init` without `pub` is declared so that
 `Name(args)` is not taken for a field-wise construction; calling it from
 the program is `E0320`, as from another file of the library's package
-(section 5.10). The borrow checker reads no body for these blocks, so in
-the program a `drop` or `copy` of a library type counts as changing
-anything it could reach (`E0377`, section 6.9.7).
+(section 5.10).
+
+A summary states where borrows flow, not which places a function changes,
+and the rule for operands in use (`E0377`, section 6.9.7) needs the second:
+it reads it from a function's body, and a stub has none. So above each
+function, method, `init`, `drop` and `copy` block and interface method of
+the stub stands `//iron:changes`, with what the library's build found the
+function to change, itself or through what it calls:
+
+```text
+//iron:stamp verified full
+//iron:changes handle{Cell}{shared Cell}.s
+pub func wipe(c: shared Cell) -> Int {
+}
+```
+
+The line is `none`, `all`, or items separated by spaces:
+
+| Item | The function changes |
+|---|---|
+| `self PATH` | a place under its receiver |
+| `param(N) PATH` | a place under the argument of its parameter `N`, counted from 0 with the receiver |
+| `global(NAME) PATH` | a place under a global of the library (`_` for a global of a library it uses) |
+| `handle{T} PATH` | a place under some value of type `T` that a pointer or a handle refers to |
+| `globals` | a global that has no name there |
+| `runs(N)`, `runs` | whatever the function given for parameter `N`, or a function it keeps, changes |
+| `calls(I.m)` | whatever the method `m` of the library's interface `I` changes in the types of the program that implement it |
+| `blocks` | whatever a `drop` or `copy` block of the program changes: the function copies or ends a value of an interface, a function type or a type parameter |
+
+`PATH` is the steps from there to the place, each after the type of the
+value it is taken from: `{T}.field`, `{T}[]` for an element; a place that
+is reached with no step is written `{T}`, its own type. The types these
+lines name are the parameters of a function without `pub` at the end of the
+stub, `__iron_changes_types_<package>`, which the program's build resolves
+like any declaration; nothing calls it and no code is made for it. A
+private type named only there is declared in the stub like the others.
+
+What the `drop` and `copy` blocks of the library change, those of its
+private types included, is stated once more at the start of the stub, above
+a function without `pub` named `__iron_changes_blocks_<package>`: a program
+may hold a value of a private type behind an interface or inside a function
+value, and end it. Nothing calls that function either.
+
+A program that uses the stub is then rejected where the same program with
+the library's source in its build is. A function or block of a stub with no
+such line, or one that cannot be read, or one whose list the library's
+build could not write in this form (`all`: more than 64 places, or a type
+the stub cannot name, such as a type of another package or an instance of a
+generic type), counts as changing anything: every operand in use across a
+call of it is `E0377`. This is so for every function of a stub older than
+format 7; building the library again writes the lines. For `calls(I.m)`,
+an implementation in the program that changes its receiver or a `var`
+parameter also counts as changing anything, since the stub does not say
+which value the library calls it on.
 
 The stub also declares, without `pub`, each private object, enum and
 interface of the library that what it prints names: the type of a field
@@ -5645,15 +5698,17 @@ use a capability has `//iron:caps blocks LIST`; `blocks` is accepted only in
 a stub. A stub of an earlier format states no capabilities: each of its
 functions and types has them all.
 
-The compiler writes `//iron:stamp`; anywhere but above a function, a
-method or an object of a stub, or with another value, it is an error
-(`E0382`).
+The compiler writes `//iron:stamp` and `//iron:changes`; `//iron:stamp`
+anywhere but above a function, a method or an object of a stub, or with
+another value, and `//iron:changes` anywhere but above a function or a
+method of a stub, is an error (`E0382`).
 
-A change to a public function's stamp or summary changes the stub, so it is
-a change to the library's interface: code that the old stub let through may
-be rejected against the new one. A library that keeps `iron.borrow` (6.9.17) sees
-such a change in the diff of that file, which states the same stamps and
-summaries as its stub.
+A change to a public function's stamp, summary or list of changes changes
+the stub, so it is a change to the library's interface: code that the old
+stub let through may be rejected against the new one. A library that keeps
+`iron.borrow` (6.9.17) sees a change of stamp or summary in the diff of
+that file, which states the same stamps and summaries as its stub; it does
+not state the lists of changes.
 
 #### 6.9.12 What the checker does not follow
 
@@ -6191,7 +6246,7 @@ and the file is committed with the code. Nobody writes it by hand.
 ```text
 # Borrow-check contracts of the public functions of this package (manual 6.9.17).
 # Written by `iron check --update-contracts`: commit it with the code, do not edit it.
-format 6
+format 7
 rules 95
 
 Slot.init() verified full
@@ -8370,7 +8425,7 @@ codes cited in this manual:
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
-| E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub |
+| E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |
 | E0388 | `Void` outside a result type, `*unchecked Void` and a type argument of an enum (2.1.1) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |

@@ -37,19 +37,30 @@
  * public function and method, `none` included, and
  * `//iron:caps blocks <list>` above a public object whose blocks have any.
  * Before format 5 a function has every capability. Format 6 requires the
- * return type in each function type printed in the stub. */
+ * return type in each function type printed in the stub. Format 7 adds
+ * `//iron:changes` above every function, method, `init`, `drop` and `copy`
+ * block and interface method: the places the function changes, which the
+ * operand rule reads (borrow_operands.c, #1635), and after the last
+ * declaration the function `__iron_changes_types_<package>`, whose parameters are
+ * the types those lines name, and before the first declaration the
+ * function `__iron_changes_blocks_<package>` under the line of what the
+ * library's `drop` and `copy` blocks change (those of types the stub does
+ * not declare included; absent when that is nothing). A declaration
+ * without the line, in a stub of any format, may change anything. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
 #include "analyzer/borrow.h"
 #include "parser/printer.h"
+#include "hir/stdlib_origin.h"
 
 /* The format this compiler writes and the newest it reads. A stub that
  * states a newer one is read as if it had no stamps and no summaries, with
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 6
+#define IRON_STUB_BORROW_VERSION 7
+
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
  * read (a newer format). */
@@ -81,8 +92,10 @@ typedef struct {
 int iron_borrow_stub_blocks(const Iron_Node *object_decl,
                             Iron_BorrowStubBlock out[IRON_BORROW_STUB_BLOCKS]);
 
-/* For the printer: the hint lines of the functions in `result`. The value
- * points at `result`, which must outlive the printing. */
-Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result);
+/* For the printer: the hint lines of the functions in `result`, the check
+ * of `program`. Both must outlive the printing, which ends with the
+ * writer's `finish` (it is called by iron_print_pub_stubs_borrow). */
+Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result,
+                                        const Iron_Program *program);
 
 #endif /* IRON_BORROW_STUB_H */

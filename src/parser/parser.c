@@ -597,6 +597,25 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "the compiler writes it in the `.iron-stub` of a library");
             continue;
         }
+        if (vl >= 7 && memcmp(v, "changes", 7) == 0 &&
+            (vl == 7 || v[7] == ' ' || v[7] == '\t')) {
+            /* What a function of a library changes, written by the
+             * library's build in its stub (analyzer/borrow_stub.h); the
+             * operand rule reads it from the directives. */
+            if (!dirs[i].trailing && iron_origin_is_library_stub(sp.filename) &&
+                (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL))
+                continue;
+            if (p->quiet_hints) continue;
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
+                           !iron_origin_is_library_stub(sp.filename)
+                               ? "`//iron:changes` outside a library stub"
+                               : dirs[i].trailing
+                                     ? "`//iron:changes` must be above the function it describes"
+                                     : "`//iron:changes` applies to a function or a method of a library stub",
+                           "the compiler writes it in the `.iron-stub` of a library; what a "
+                           "function changes is read from its body");
+            continue;
+        }
         if (vl > 6 && memcmp(v, "align=", 6) == 0) {
             const char *av = v + 6;
             size_t al = vl - 6;

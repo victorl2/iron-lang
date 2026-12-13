@@ -1,6 +1,7 @@
 /* borrow_cache.c — keys, table and storage of the borrow checker's result
  * cache (#959). See borrow_cache.h for what a key covers and why. */
 #include "analyzer/borrow_cache.h"
+#include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -629,6 +630,10 @@ struct Iron_BorrowKeys {
     NameSlot   *by_method;    /* method name -> the last unit with it */
     int        *same_method;  /* per unit: the one before it with its name, or -1 */
     NameSlot   *drop_types;   /* object names with a `drop` block */
+    /* What the blocks of the library stubs of the program change, as their
+     * stubs state it: a function that holds a value runs them without
+     * naming them, so every key has it (#1635). */
+    uint64_t    library_blocks;
     MemoSlot   *type_memo;    /* Iron_Type -> its hash */
     MemoSlot   *decl_memo;    /* object, enum, function declaration -> its hash */
 
@@ -1318,6 +1323,14 @@ Iron_BorrowKeys *iron_borrow_keys_build(Iron_Program *program, Iron_BorrowFunc *
         iron_borrow_keys_free(k);
         return NULL;
     }
+    for (int i = 0; i < program->decl_count + program->prelude_decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        bool block = iron_borrow_decl_is_library_block(d) ||
+                     (d->kind == IRON_NODE_FUNC_DECL &&
+                      iron_origin_is_stub_changes_types(d->span.filename, ((const Iron_FuncDecl *)d)->name));
+        if (block) k->library_blocks = mix(mix(k->library_blocks, 0xb10c), iron_borrow_structural_effects_hash(d));
+    }
     for (int u = 0; u < count; u++) {
         const Iron_Node *d = funcs[u].decl;
         hmput(k->unit_of, d, u);
@@ -1414,6 +1427,7 @@ uint64_t iron_borrow_key(const Iron_BorrowKeys *k, int u) {
         int n;
         const int *members = iron_borrow_keys_group(k, g, &n);
         uint64_t h = mix(0x6b6579, (uint64_t)n);
+        h = mix(h, k->library_blocks);
         for (int i = 0; i < n; i++) {
             int m = members[i];
             h = mix(h, k->local[m]);
