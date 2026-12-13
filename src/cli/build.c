@@ -2732,6 +2732,7 @@ int iron_build(const char *source_path, const char *output_path,
     /* --debug keeps every function and binding where the source has it. */
     bool no_optimize = opts.no_optimize || opts.debug_info;
     iron_lir_set_function_inlining(!(opts.debug_info && !opts.release));
+    iron_lir_set_archive_abi(opts.emit_archive);
     if (!elide_off)
         iron_lir_set_verified_elision(true, analysis.borrow, opts.report_elided ? stderr : NULL);
     else if (opts.report_elided)

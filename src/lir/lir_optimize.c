@@ -300,6 +300,15 @@ static IronLIR_Func *find_ir_func(IronLIR_Module *module, const char *ir_name) {
     return NULL;
 }
 
+/* A library archive is called by programs built later, from the signatures
+ * in its stub alone: every function of it keeps the signature its
+ * declaration gives it (#1616). */
+static bool g_archive_abi = false;
+
+void iron_lir_set_archive_abi(bool on) {
+    g_archive_abi = on;
+}
+
 /* Analyze all functions and determine which array parameters can be passed
  * as pointer+length instead of Iron_List_T.
  *
@@ -317,6 +326,7 @@ static IronLIR_Func *find_ir_func(IronLIR_Module *module, const char *ir_name) {
 static void analyze_array_param_modes(IronLIR_Module *module,
                                        IronLIR_OptimizeInfo *info,
                                        Iron_Arena *arena) {
+    if (g_archive_abi) return;
     /* Iterate until convergence: if a callee's array param already has
      * pointer mode, passing an array to it shouldn't disqualify the caller.
      * First pass resolves leaf functions; subsequent passes propagate. */

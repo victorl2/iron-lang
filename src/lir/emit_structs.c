@@ -2800,6 +2800,11 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (!fn || !fn->is_extern || fn->extern_c_name) continue;
+        if (fn->is_library_decl) {
+            /* The library's build declared it with this same function. */
+            emit_func_signature(&ctx->prototypes, fn, ctx, true);
+            continue;
+        }
         const char *mangled = emit_mangle_func_name(fn->name, ctx->arena);
         if (!mangled) continue;
         if (strncmp(mangled, "Iron_", 5) != 0) continue;

@@ -2099,6 +2099,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_stub OK"
         TIMEOUT 300
     )
+    # Calls into a library through its stub use the library's signatures (#1616).
+    add_test(
+        NAME test_stub_abi
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_abi.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_abi PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_abi OK"
+        TIMEOUT 300
+    )
     add_test(
         NAME test_stub_private_types
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_private_types.sh $<TARGET_FILE:iron>
