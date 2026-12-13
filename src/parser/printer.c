@@ -1664,7 +1664,9 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
             !md->is_init && !md->is_drop && !md->is_copy)
             continue;
         if (md->is_array_extension) continue;
-        if (md->is_patch_member) continue;  /* Pitfall 4: drop patch-sourced methods */
+        /* Pitfall 4: drop patch-sourced methods. A `drop` or `copy` block
+         * a patch gives the object is the object's block all the same. */
+        if (md->is_patch_member && !md->is_drop && !md->is_copy) continue;
         if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
         if (mc == mcap) {
             mcap = mcap ? mcap * 2 : 4;

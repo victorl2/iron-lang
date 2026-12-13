@@ -149,6 +149,15 @@ pub object Wiper {
     drop { self.c.xs = ["another string that is long enough for the heap"] }
 }
 
+-- Its drop block is given by a patch.
+pub object Late {
+    pub val n: Int
+}
+
+patch object Late {
+    drop { println("drop Late {self.n}") }
+}
+
 pub func make_q(n: Int) -> Q { return Q(n) }
 pub func take_q(q: Q) -> Int { return q.hp }
 pub func live_count() -> Int { return live }
@@ -178,7 +187,7 @@ for mode in dev release; do
     grep -q '^    pub init twice(hp: Int) {$' "${STUB}" || fail "${mode}: the stub lacks \`pub init twice(hp: Int)\`"
     grep -q '^    init(a: Int) {$' "${STUB}" || fail "${mode}: the stub lacks the private init of Priv"
     grep -q '^    init other(a: Int) {$' "${STUB}" || fail "${mode}: the stub lacks the private named init of Priv"
-    [ "$(grep -c '^    drop {$' "${STUB}")" = 7 ] || fail "${mode}: the stub declares $(grep -c '^    drop {$' "${STUB}") drop blocks, not 7"
+    [ "$(grep -c '^    drop {$' "${STUB}")" = 8 ] || fail "${mode}: the stub declares $(grep -c '^    drop {$' "${STUB}") drop blocks, not 8"
     [ "$(grep -c '^    copy {$' "${STUB}")" = 4 ] || fail "${mode}: the stub declares $(grep -c '^    copy {$' "${STUB}") copy blocks, not 4"
     awk '/^object Hidden/{f=1} f&&/^    drop \{$/{ok=1} /^}/{f=0} END{exit !ok}' "${STUB}" ||
         fail "${mode}: the private type Hidden has no drop block in the stub"
@@ -275,8 +284,9 @@ func main() {
         val inner = Q(24)
         println("inner {inner.hp}")
     }
+    val late = Late(32)
     kept = Q(31)
-    println("end {live_count()} {m2.n} {c.hp} {b.hp} {first.hp} {tk.id} {kept.hp}")
+    println("end {live_count()} {m2.n} {c.hp} {b.hp} {first.hp} {tk.id} {kept.hp} {late.n}")
 }
 IRON
     [ "$(grep -c '^drop ' <<< "${want}")" -ge 25 ] || fail "${mode} places: only $(grep -c '^drop ' <<< "${want}") drops ran"
