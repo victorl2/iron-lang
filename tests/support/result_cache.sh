@@ -83,11 +83,12 @@ iron_rc_prune() {
 }
 
 # What the host contributes to a run and is in no build key: the kernel,
-# the machine and the C library programs load at run time.
+# the machine, the C library programs load at run time, and the processor
+# (the runtime picks SIMD code by what it supports).
 iron_rc_host() {
     if [ -z "${IRON_RC_HOST:-}" ]; then
         IRON_RC_HOST="$(uname -srm 2>/dev/null) $(getconf GNU_LIBC_VERSION 2>/dev/null ||
-            sw_vers -productVersion 2>/dev/null || echo unknown-libc)"
+            sw_vers -productVersion 2>/dev/null || echo unknown-libc) $(iron_rc_cpu | head -1)"
         export IRON_RC_HOST
     fi
     printf '%s\n' "${IRON_RC_HOST}"

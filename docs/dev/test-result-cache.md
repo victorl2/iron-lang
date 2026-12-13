@@ -58,7 +58,7 @@ and names everything else the verdict depends on:
   `MALLOC_*`, `LD_*`, `DYLD_*`, `OMP_*`, locale, `TZ`, `CC`/`CXX` and
   flags variable, without the ones that only name a run's scratch files and
   scheduling;
-- the host: kernel, machine and C library version.
+- the host: kernel, machine, C library version and processor model.
 
 ## Which tests
 
