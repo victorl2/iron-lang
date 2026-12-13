@@ -3,7 +3,7 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
-## v7.0.0-alpha: Explicit Interface Copies, Checked Lock Guards, and Training in ml (2026-12-12)
+## v7.0.0-alpha: Explicit Interface Copies, Checked Lock Guards, and Training in ml (2026-12-13)
 
 - **Breaking, for every program:** a function type states its return type
   (E0177); an interface value is never copied implicitly, also out of
