@@ -166,8 +166,13 @@ class Gen:
         if k == 'slist':
             return ('SList', self.rand_type(depth + 1, no_tup=True))
         if k == 'opt':
-            # (no `T??`, no optional tuple, no optional function: `(func() -> Void)?`
-            # does not parse, E0101)
+            # An optional tuple where a tuple may stand (#1479; no list,
+            # map or vector holds one, E0202). No `T??` (#1644) and no
+            # optional function: `(func() -> Void)?` does not parse (#1643).
+            if not no_tup and self.chance(0.3):
+                n = 3 if r.random() < 0.2 else 2
+                return ('Opt', ('Tup',) + tuple(
+                    self.tuple_part(depth + 2, allow_iface=not listless) for _ in range(n)))
             inner = self.rand_type(depth + 1, no_tup=True, no_opt=True, no_fn=True,
                                    listless=listless)
             if inner[0] == 'Weak':

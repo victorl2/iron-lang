@@ -1,0 +1,186 @@
+-- Regression (#1479): a nullable tuple type `(A, B)?`.
+--
+-- The parser stopped at the `?` after a tuple type, and a generic `T?`
+-- instantiated with a tuple failed when its specialization was parsed
+-- again. Every position a type is written in, narrowed by a null check.
+
+func pick[T](x: T, ok: Bool) -> T? {
+    if ok {
+        return x
+    }
+    return null
+}
+
+func show(t: (Int, Int)?) -> String {
+    if t != null {
+        val (a, b) = t
+        return "{a}+{b}"
+    }
+    return "none"
+}
+
+func half(n: Int) -> (Int, Int)? {
+    if n % 2 != 0 {
+        return null
+    }
+    return (n / 2, n / 2)
+}
+
+func early(t: (Int, String)?) -> String {
+    if t == null {
+        return "early"
+    }
+    val (n, s) = t
+    return "{s}{n}"
+}
+
+object Holder {
+    val fixed: (Int, Int)?
+    var slot: (String, Int)?
+    init(fixed: (Int, Int)?) {
+        self.fixed = fixed
+        self.slot = null
+    }
+}
+
+enum Msg {
+    Point((Int, Int)?),
+    Empty,
+}
+
+interface Source {
+    readonly func next() -> (Int, Int)?
+}
+
+object Counter impl Source {
+    val n: Int
+    readonly func next() -> (Int, Int)? {
+        if self.n > 0 {
+            return (self.n, self.n * 10)
+        }
+        return null
+    }
+}
+
+object Cell[T] {
+    var v: T?
+    init() {
+        self.v = null
+    }
+}
+
+func describe(m: Msg) -> String {
+    match m {
+        Msg.Point(p) -> return "point {show(p)}"
+        Msg.Empty -> return "empty"
+    }
+}
+
+func main() {
+    -- the two programs of the issue
+    val t: (Int, Int)? = (1, 2)
+    if t != null {
+        val (a, b) = t
+        println("{a} {b}")
+    }
+    val g = pick((1, 2), true)
+    if g != null {
+        val (a, b) = g
+        println("{a} {b}")
+    }
+    println("pick false {show(pick((3, 4), false))}")
+
+    -- var reassigned
+    var v: (Int, Int)? = (5, 6)
+    println("var {show(v)}")
+    v = (7, 8)
+    println("var {show(v)}")
+    v = null
+    println("var {show(v)}")
+
+    -- return type, parameter
+    println("half {show(half(10))} {show(half(3))}")
+    println("param {show((9, 9))} {show(null)}")
+    println("early {early((1, "x"))} {early(null)}")
+
+    -- fields
+    var h = Holder((2, 3))
+    println("field {show(h.fixed)}")
+    h.slot = ("s", 4)
+    val sl = h.slot
+    if sl != null {
+        val (s, n) = sl
+        println("slot {s} {n}")
+    }
+
+    -- enum payload
+    println(describe(Msg.Point((4, 5))))
+    println(describe(Msg.Point(null)))
+    println(describe(Msg.Empty))
+
+    -- tuple component
+    val c: ((Int, Int)?, Int) = ((1, 1), 2)
+    val (inner, k) = c
+    println("component {show(inner)} {k}")
+
+    -- interface method result
+    val src: Source = Counter(3)
+    println("iface {show(src.next())}")
+    val none: Source = Counter(0)
+    println("iface {show(none.next())}")
+
+    -- type arguments in expression position
+    var m = Map[String, (Int, Int)?]()
+    m.put("a", (1, 9))
+    m.put("b", null)
+    println("map {show(m.get("a"))} {show(m.get("b"))}")
+    val ch = Channel[(Int, String)?](2)
+    ch.send((3, "c"))
+    ch.send(null)
+    println("chan {early(ch.recv())} {early(ch.recv())}")
+    var cell = Cell[(Int, Int)]()
+    println("cell {show(cell.v)}")
+    cell.v = (6, 7)
+    println("cell {show(cell.v)}")
+
+    -- a function type returning an optional tuple
+    val f: func(Int) -> (Int, Int)? = half
+    println("func {show(f(4))} {show(f(5))}")
+
+    -- copy
+    val orig: (Int, Int)? = (8, 1)
+    val dup = orig.copy()
+    println("copy {show(dup)}")
+
+    -- narrowing inside a while
+    var i = 0
+    var sum = 0
+    while i < 6 {
+        val hv = half(i)
+        if hv != null {
+            val (x, y) = hv
+            sum += x + y
+        }
+        i += 1
+    }
+    println("while {sum}")
+
+    -- a closure created under the null check captures the narrowed tuple (#1414)
+    val ct: (Int, Int)? = (2, 5)
+    if ct != null {
+        val add = func() -> Int {
+            val (x, y) = ct
+            return x + y
+        }
+        println("closure {add()}")
+    }
+    val owned: (String, [Int])? = ("list", [1, 2, 3])
+    if owned != null {
+        val oc = owned.copy()
+        val lenf = func() -> String {
+            val (s, xs) = oc.copy()
+            return "{s} {xs.len()}"
+        }
+        println("closure {lenf()}")
+    }
+}

@@ -438,7 +438,7 @@ func main() {
 
 `T?` is a type whose values are either a `T` or `null`. A nullable type can
 be written for any non-pointer type (`Int?`, `String?`, `Node?`,
-`Result[Int, String]?`, `[Int]?` for a list that may be absent). A plain `T` converts to `T?` implicitly, so a
+`Result[Int, String]?`, `(Int, String)?`, `[Int]?` for a list that may be absent). A plain `T` converts to `T?` implicitly, so a
 function declared `-> Int?` may `return i` or `return null`. Reading a
 field or calling a method through a nullable value without checking it
 first is an error (`E0204`); compare with `null` first. `x != null`
@@ -827,7 +827,10 @@ literals and generic constructions with written type arguments included
 are taken apart with a destructuring `val` (section 4.2); `t.copy()` is the
 only other operation (there is no positional access). A list cannot hold tuples
 (`E0202`), wherever the list comes from: an annotation, a literal, `map`,
-`fill(n, v)` and the `keys()` / `values()` of a table (section 9.10) alike. A tuple owns its elements like
+`fill(n, v)` and the `keys()` / `values()` of a table (section 9.10) alike,
+and an optional tuple is no more an element than a tuple is. An optional
+tuple `(T1, T2)?` (section 2.2) is compared with `null` first and, once
+narrowed, taken apart like a tuple binding. A tuple owns its elements like
 an object its fields: a tuple binding releases them when it goes out of
 scope, destructuring a tuple literal or a call's result moves the elements
 into the new bindings, and destructuring a tuple binding copies them, so the
@@ -8561,7 +8564,7 @@ non_func_type  ::= 'weak' type
                  | named_type
 reflected_type ::= IDENT '.' 'type'
 ptr_type       ::= '*' [ 'unchecked' ] type
-tuple_type     ::= '(' type ',' type { ',' type } ')'
+tuple_type     ::= '(' type ',' type { ',' type } ')' [ '?' ]
 list_type      ::= '[' elem_type { ',' list_attr } [ ';' [ '<=' ] expr ] ']' [ '?' ]
 elem_type      ::= func_type | 'shared' type | 'weak' type | list_type | ptr_type | tuple_type | named_type
 list_attr      ::= 'layout' ':' ( 'soa' | 'aos' ) | 'unordered' | 'align' ':' ( INT | 'cacheline' )

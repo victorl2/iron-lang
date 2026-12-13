@@ -1,0 +1,8 @@
+// fill() of an optional tuple would be a list of them (#1479).
+func mk() -> (Int, Int)? {
+    return (1, 2)
+}
+func main() {
+    val xs = fill(2, mk())
+    println("{xs.len()}")
+}

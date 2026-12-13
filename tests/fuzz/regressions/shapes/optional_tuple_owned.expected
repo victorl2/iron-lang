@@ -1,0 +1,24 @@
+local list
+made true false
+arg 5 0
+bag 2 b5
+shared 2 1
+local res
+copy 2
+narrowed 2 2
+drop 2
+copy 3
+copied true
+drop 4
+reassigned true
+drop 6
+field set
+drop 8
+discarded
+drop 7
+drop 5
+drop 3
+drop 3
+drop 2
+drop 1
+end

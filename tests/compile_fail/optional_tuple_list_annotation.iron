@@ -1,0 +1,5 @@
+// A list cannot hold an optional tuple either (#1479).
+func main() {
+    val xs: [(Int, Int)?] = []
+    println("{xs.len()}")
+}
