@@ -298,6 +298,12 @@ typedef struct {
      * standard library keeps private is decided by where the code is. */
     const char        *body_file;
     Iron_Span          body_span;
+    /* How many objects (patches aside), enums and interfaces of the program
+     * have each name (type_name_declared_twice): counted once, then again
+     * only for the declarations added since. Keys are the declarations' own
+     * names, not copies. */
+    struct { const char *key; int value; } *type_name_counts;
+    int                type_names_counted;   /* decls[0..n) are counted */
 } TypeCtx;
 
 /* The method index of ctx->program, current with its declarations. */
@@ -468,8 +474,14 @@ static const char *names_help(TypeCtx *ctx, const char *what, const char *owner,
  * followed at each use (#322). */
 static bool type_name_declared_twice(TypeCtx *ctx, const char *name) {
     if (!ctx->program || !name) return false;
-    int n = 0;
-    for (int i = 0; i < ctx->program->decl_count; i++) {
+    /* Called for every field access, so the declarations are counted once
+     * rather than walked per call (#1592). */
+    int count = ctx->program->decl_count;
+    if (count < ctx->type_names_counted) {
+        shfree(ctx->type_name_counts);
+        ctx->type_names_counted = 0;
+    }
+    for (int i = ctx->type_names_counted; i < count; i++) {
         Iron_Node *d = ctx->program->decls[i];
         const char *dn = NULL;
         if (!d) continue;
@@ -477,9 +489,14 @@ static bool type_name_declared_twice(TypeCtx *ctx, const char *name) {
             dn = ((Iron_ObjectDecl *)d)->name;
         else if (d->kind == IRON_NODE_ENUM_DECL) dn = ((Iron_EnumDecl *)d)->name;
         else if (d->kind == IRON_NODE_INTERFACE_DECL) dn = ((Iron_InterfaceDecl *)d)->name;
-        if (dn && strcmp(dn, name) == 0 && ++n > 1) return true;
+        if (!dn) continue;
+        ptrdiff_t at = shgeti(ctx->type_name_counts, dn);
+        if (at >= 0) ctx->type_name_counts[at].value++;
+        else shput(ctx->type_name_counts, dn, 1);
     }
-    return false;
+    ctx->type_names_counted = count;
+    ptrdiff_t at = shgeti(ctx->type_name_counts, name);
+    return at >= 0 && ctx->type_name_counts[at].value > 1;
 }
 
 static bool help_name_skipped(const char *name) {
@@ -16888,4 +16905,5 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
     }
     iron_method_index_free(ctx.methods);
     iron_object_index_free(ctx.objects);
+    shfree(ctx.type_name_counts);
 }
