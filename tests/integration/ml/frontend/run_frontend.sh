@@ -56,6 +56,10 @@ if [ $ASAN = 1 ]; then
 fi
 OMP_NUM_THREADS=1
 export OMP_NUM_THREADS
+# Each native side depends on its source, the C++ compiler and the package,
+# and is kept once built (#1560, tests/support/result_cache.sh). Both
+# sides still run every time.
+. "$SRC/tests/support/result_cache.sh"
 
 for src in "$HERE"/*.iron; do
     name=$(basename "$src" .iron)
@@ -70,7 +74,13 @@ for src in "$HERE"/*.iron; do
         fails=$((fails + 1))
         continue
     fi
-    if ! "${CXX:-c++}" -std=c++20 -O1 -w -I"$L/include" -I"$L/include/torch/csrc/api/include" \
+    ref_digest=
+    if iron_rc_enabled; then
+        ref_digest=$(iron_rc_inputs "ml frontend native side" "file:$HERE/${name}_ref.cpp" \
+            "file:$root/manifest.txt" "text:$root" "text:$(iron_rc_cxx)" "text:-std=c++20 -O1") || ref_digest=
+    fi
+    if ! iron_rc_artifact "$ref_digest" "$WORK/${name}_ref" \
+            "${CXX:-c++}" -std=c++20 -O1 -w -I"$L/include" -I"$L/include/torch/csrc/api/include" \
             "$HERE/${name}_ref.cpp" -o "$WORK/${name}_ref" -L"$L/lib" $asneeded $libs \
             -Wl,-rpath,"$L/lib" >"$WORK/$name.ref.build" 2>&1; then
         echo "FAIL $name: the native side does not build"

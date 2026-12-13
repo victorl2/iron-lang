@@ -1,0 +1,219 @@
+# result_cache.sh -- skip a test whose inputs are unchanged since it last
+# passed (#1560). Sourced by the test runners; POSIX sh.
+#
+# A test that builds a program and judges its run depends on two things:
+# the binary, and what the runner does with it. `iron build` names the
+# first with a build key (src/cli/cc_cache.h, "Build key"): the generated
+# C, the runtime and every header by content, the C compiler, the flags and
+# the libraries. The runner names the second with an inputs digest: its own
+# script, the fixture and its expected output, the mode it runs in, the
+# environment and the host. A pass is recorded as
+#
+#     <root>/<inputs digest>/<build key>.pass
+#
+# and a later build that reaches the same key in the same directory stops
+# before compiling and linking; the runner then reports the test as
+# unchanged instead of running it. Only passes are recorded: a failure
+# always runs again. docs/dev/test-result-cache.md has the whole contract.
+#
+#   iron_rc_enabled                 0 when results may be reused and recorded
+#   iron_rc_inputs LABEL ARG...     prints the inputs digest; ARG is
+#                                   file:PATH (content), text:STRING
+#   iron_rc_dir DIGEST              prints (and creates) the directory to
+#                                   export as IRON_BUILD_KEY_DIR
+#   iron_rc_unlinked KEY_FILE       0 when the build stopped at a recorded pass
+#   iron_rc_key KEY_FILE            prints the build key, or nothing
+#   iron_rc_record DIR KEY_FILE     records a pass (no-op without a key)
+#   iron_rc_deterministic FIXTURE   0 when a pass of this .iron file may be
+#                                   reused (see below)
+#
+# Switches: IRON_TEST_NO_RESULT_CACHE=1 runs everything and records nothing
+# (the release run and the scheduled full run set it); IRON_TEST_RESULT_DIR
+# moves the records (default $IRON_CACHE_DIR/test-results, else
+# ~/.iron/cache/test-results).
+
+iron_rc_root() {
+    if [ -n "${IRON_TEST_RESULT_DIR:-}" ]; then
+        printf '%s\n' "${IRON_TEST_RESULT_DIR}"
+    elif [ -n "${IRON_CACHE_DIR:-}" ]; then
+        printf '%s\n' "${IRON_CACHE_DIR}/test-results"
+    elif [ -n "${HOME:-}" ]; then
+        printf '%s\n' "${HOME}/.iron/cache/test-results"
+    fi
+}
+
+iron_rc_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | cut -c1-64
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | cut -c1-64
+    else
+        return 1
+    fi
+}
+
+# The switches are read on every call; whether the record directory can be
+# used is found out once per process tree, and workers inherit the answer.
+iron_rc_enabled() {
+    case "${IRON_TEST_NO_RESULT_CACHE:-}" in ""|0) ;; *) return 1 ;; esac
+    # The object cache supplies what each compilation read; without it a
+    # build has no key.
+    case "${IRON_NO_C_CACHE:-}" in ""|0) ;; *) return 1 ;; esac
+    if [ -z "${IRON_RC_STATE:-}" ]; then
+        IRON_RC_STATE=off
+        _iron_rc_root=$(iron_rc_root)
+        if [ -n "${_iron_rc_root}" ] && mkdir -p "${_iron_rc_root}" 2>/dev/null &&
+                [ -w "${_iron_rc_root}" ] && printf x | iron_rc_sha256 >/dev/null 2>&1; then
+            IRON_RC_STATE=on
+            iron_rc_prune "${_iron_rc_root}"
+        fi
+        export IRON_RC_STATE
+    fi
+    [ "${IRON_RC_STATE}" = on ]
+}
+
+# Records unused for two weeks are removed, at most once a day.
+iron_rc_prune() {
+    if [ -z "$(find "$1/.last-prune" -mtime -1 2>/dev/null)" ]; then
+        : > "$1/.last-prune" 2>/dev/null || return 0
+        find "$1" -mindepth 2 -type f -mtime +14 -delete 2>/dev/null
+        find "$1" -mindepth 1 -type d -empty -delete 2>/dev/null
+    fi
+    return 0
+}
+
+# What the host contributes to a run and is in no build key: the kernel,
+# the machine and the C library programs load at run time.
+iron_rc_host() {
+    if [ -z "${IRON_RC_HOST:-}" ]; then
+        IRON_RC_HOST="$(uname -srm 2>/dev/null) $(getconf GNU_LIBC_VERSION 2>/dev/null ||
+            sw_vers -productVersion 2>/dev/null || echo unknown-libc)"
+        export IRON_RC_HOST
+    fi
+    printf '%s\n' "${IRON_RC_HOST}"
+}
+
+# The environment a build or a run can see, without the variables that name
+# this run's own scratch files and scheduling.
+iron_rc_env() {
+    env | LC_ALL=C grep -E '^(IRON_|ASAN_|UBSAN_|TSAN_|LSAN_|MSAN_|MALLOC_|LD_|DYLD_|OMP_|TZ=|LANG=|LC_|CC=|CXX=|CFLAGS=|CXXFLAGS=|LDFLAGS=)' |
+        LC_ALL=C grep -vE '^(IRON_RC_|IRON_BUILD_KEY_|IRON_TEST_ONE=|IRON_TEST_RESULTS=|IRON_TEST_SHARD=|IRON_TEST_JOBS=|IRON_TEST_BIN=|IRON_TEST_CATEGORY=|IRON_TEST_LIST_ONLY=|IRON_TEST_TIMEOUT_SCALE=|IRON_TEST_RESULT_DIR=|IRON_CACHE_DIR=)' |
+        LC_ALL=C sort
+}
+
+iron_rc_inputs() {
+    {
+        printf 'iron-test-result 1\n%s\n' "$1"
+        shift
+        iron_rc_host
+        iron_rc_env
+        for _iron_rc_arg in "$@"; do
+            case "${_iron_rc_arg}" in
+                file:*)
+                    if [ -f "${_iron_rc_arg#file:}" ]; then
+                        printf 'file %s\n' "$(iron_rc_sha256 < "${_iron_rc_arg#file:}")"
+                    else
+                        printf 'file (absent)\n'
+                    fi ;;
+                text:*) printf 'text %s\n' "${_iron_rc_arg#text:}" ;;
+                *) echo "iron_rc_inputs: bad argument ${_iron_rc_arg}" >&2; return 2 ;;
+            esac
+        done
+    } | iron_rc_sha256
+}
+
+iron_rc_dir() {
+    _iron_rc_dir="$(iron_rc_root)/$1"
+    mkdir -p "${_iron_rc_dir}" 2>/dev/null || return 1
+    printf '%s\n' "${_iron_rc_dir}"
+}
+
+iron_rc_key() {
+    [ -f "$1" ] || return 0
+    sed -n '1s/^\([0-9a-f]\{32\}\).*/\1/p' "$1"
+}
+
+iron_rc_unlinked() {
+    [ -f "$1" ] && grep -qE '^[0-9a-f]{32} unlinked$' "$1"
+}
+
+iron_rc_record() {
+    _iron_rc_key=$(iron_rc_key "$2")
+    [ -n "${_iron_rc_key}" ] && [ -d "$1" ] || return 0
+    : > "$1/${_iron_rc_key}.pass" 2>/dev/null
+    return 0
+}
+
+# Keeps a reused record from expiring.
+iron_rc_touch() {
+    _iron_rc_key=$(iron_rc_key "$2")
+    [ -n "${_iron_rc_key}" ] && touch "$1/${_iron_rc_key}.pass" "$1"/*.deps 2>/dev/null
+    return 0
+}
+
+# A pass may be reused only for a program whose run depends on nothing but
+# its binary: no thread, task or pool, no clock, network, file, process,
+# environment, random source or foreign code. Decided from the source text,
+# on the side of running the test: every import must be on the list of
+# pure modules, and none of the words below may appear anywhere.
+iron_rc_deterministic() {
+    if LC_ALL=C grep -E '^[[:space:]]*import[[:space:]]' "$1" |
+            LC_ALL=C grep -qvE '^[[:space:]]*import[[:space:]]+(math|json|encoding|crypto|url|simd|hint)[[:space:]]*$'; then
+        return 1
+    fi
+    if LC_ALL=C grep -qwE 'spawn|await|parallel|pool|shared|threadsafe|extern|random|Random|rand|time|Time|now|sleep|env|argv|args|stdin|read_line' "$1"; then
+        return 1
+    fi
+    return 0
+}
+
+# iron_rc_artifact DIGEST OUT COMMAND...: a file that takes long to build
+# and depends on nothing but what DIGEST (from iron_rc_inputs) names, such
+# as the native C++ side of an ml parity test. Copies the file kept under
+# DIGEST to OUT when there is one; otherwise runs COMMAND, which must write
+# OUT, and keeps the result. Returns COMMAND's status.
+iron_rc_artifact() {
+    _iron_rc_digest=$1
+    _iron_rc_out=$2
+    shift 2
+    _iron_rc_kept=
+    if iron_rc_enabled && [ -n "${_iron_rc_digest}" ]; then
+        _iron_rc_kept="$(iron_rc_root)/artifacts/${_iron_rc_digest}"
+        if [ -f "${_iron_rc_kept}" ] && cp -p "${_iron_rc_kept}" "${_iron_rc_out}" 2>/dev/null; then
+            touch "${_iron_rc_kept}" 2>/dev/null
+            return 0
+        fi
+    fi
+    "$@" || return $?
+    if [ -n "${_iron_rc_kept}" ] && [ -f "${_iron_rc_out}" ] &&
+            mkdir -p "$(dirname "${_iron_rc_kept}")" 2>/dev/null; then
+        cp -p "${_iron_rc_out}" "${_iron_rc_kept}.tmp.$$" 2>/dev/null &&
+            mv -f "${_iron_rc_kept}.tmp.$$" "${_iron_rc_kept}" 2>/dev/null ||
+            rm -f "${_iron_rc_kept}.tmp.$$"
+    fi
+    return 0
+}
+
+# The processor, for tests whose expected bits depend on it.
+iron_rc_cpu() {
+    sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -1
+    sysctl -n machdep.cpu.brand_string 2>/dev/null || true
+}
+
+# The C++ compiler as a test would call it: its path and what it says it is.
+iron_rc_cxx() {
+    printf '%s %s\n' "$(command -v "${CXX:-c++}")" "$("${CXX:-c++}" --version 2>/dev/null | head -1)"
+}
+
+# A test of two binaries (the same program built two ways) passes as a
+# pair. Each build's own .pass only says the binary was part of some pair
+# that passed, which lets both builds stop early; the pair itself is
+# recorded by name: iron_rc_mark DIR NAME, asked with iron_rc_marked.
+iron_rc_mark() {
+    [ -d "$1" ] && : > "$1/$2.pass" 2>/dev/null
+    return 0
+}
+
+iron_rc_marked() {
+    [ -f "$1/$2.pass" ] && touch "$1/$2.pass" 2>/dev/null
+}

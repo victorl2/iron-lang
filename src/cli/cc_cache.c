@@ -50,6 +50,27 @@ int iron_cc_cache_objects(const char *clang, const char *const *flags, int nflag
 
 void iron_cc_cache_done(IronCcUnit *units, int n) { (void)units; (void)n; }
 
+bool iron_cc_build_key_known(const char *key_dir, const char *clang, const char *const *argv,
+                             int argc, const char *output, const IronCcUnit *units, int n,
+                             char key[33]) {
+    (void)key_dir; (void)clang; (void)argv; (void)argc; (void)output; (void)units; (void)n;
+    (void)key;
+    return false;
+}
+
+bool iron_cc_build_key_record(const char *key_dir, const char *clang, const char *const *argv,
+                              int argc, const char *output, const IronCcUnit *units, int n,
+                              char key[33]) {
+    (void)key_dir; (void)clang; (void)argv; (void)argc; (void)output; (void)units; (void)n;
+    (void)key;
+    return false;
+}
+
+bool iron_cc_build_key_passed(const char *key_dir, const char *key) {
+    (void)key_dir; (void)key;
+    return false;
+}
+
 #else
 
 #include "cli/toolchain.h"
@@ -687,6 +708,267 @@ void iron_cc_cache_done(IronCcUnit *units, int n) {
         units[i].obj[0] = units[i].err[0] = '\0';
         units[i].temporary = false;
     }
+}
+
+/* ── Build key (cc_cache.h) ───────────────────────────────────────────── */
+
+#define CC_KEY_MAGIC "iron-build-key 1"
+/* Files larger than this (the shared libraries of an ml backend) are
+ * identified by size and modification time instead of content. */
+#define CC_KEY_CONTENT_MAX (32LL << 20)
+
+/* Environment variables that change what a link produces or finds. */
+static const char *const k_link_env[] = { "LIBRARY_PATH", "LD_RUN_PATH", NULL };
+
+/* Adds a file's path and identity; false when it is not a readable file. */
+static bool h_file(IlspSha256Ctx *c, const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    h_str(c, path);
+    if ((long long)st.st_size <= CC_KEY_CONTENT_MAX) {
+        uint8_t d[32];
+        if (!file_digest(path, d)) return false;
+        h_str(c, "content");
+        ilsp_sha256_update(c, d, 32);
+    } else {
+        h_str(c, "stat");
+        h_i64(c, (long long)st.st_size);
+        h_i64(c, (long long)st.st_mtime);
+        h_i64(c, CC_MTIME_NS(st));
+    }
+    return true;
+}
+
+static const IronCcUnit *key_program(const IronCcUnit *units, int n) {
+    for (int i = 0; i < n; i++)
+        if (units[i].program) return &units[i];
+    return NULL;
+}
+
+static bool is_regular(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+/* The command: compiler, host, environment and every argument, with the
+ * output's name left out and the program's C taken by content. */
+static bool command_key(const char *clang, const char *const *argv, int argc,
+                        const char *output, const IronCcUnit *program, char out[33]) {
+    IlspSha256Ctx c;
+    ilsp_sha256_init(&c);
+    h_str(&c, CC_KEY_MAGIC);
+    h_str(&c, IRON_TOOLCHAIN_VERSION);
+    h_str(&c, iron_toolchain_host());
+    h_str(&c, clang);
+    struct stat st;
+    if (stat(clang, &st) != 0) return false;
+    h_i64(&c, (long long)st.st_size);
+    h_i64(&c, (long long)st.st_mtime);
+    h_i64(&c, CC_MTIME_NS(st));
+    h_i64(&c, (long long)st.st_ino);
+    h_str(&c, "--argv--");
+    for (int i = 1; i < argc; i++) {
+        if (argv[i] == output || strcmp(argv[i], output) == 0) {
+            h_str(&c, "\x01(output)");
+        } else if (program && strcmp(argv[i], program->src) == 0) {
+            uint8_t d[32];
+            if (!file_digest(program->src, d)) return false;
+            h_str(&c, "\x01(program)");
+            ilsp_sha256_update(&c, d, 32);
+            h_str(&c, program->key_path ? program->src : "");
+        } else {
+            h_str(&c, argv[i]);
+        }
+    }
+    h_str(&c, "--env--");
+    for (int i = 0; k_env[i]; i++) {
+        h_str(&c, k_env[i]);
+        h_str(&c, getenv(k_env[i]));
+    }
+    for (int i = 0; k_link_env[i]; i++) {
+        h_str(&c, k_link_env[i]);
+        h_str(&c, getenv(k_link_env[i]));
+    }
+    uint8_t d[32];
+    ilsp_sha256_final(&c, d);
+    hex32(d, out);
+    return true;
+}
+
+/* The key: the command, every file the command names (sources, objects,
+ * archives), every -l library found in a -L directory of the command, and
+ * every file the compilations read. False when one of them is unreadable. */
+static bool final_key(const char *ckey, const char *const *argv, int argc, const char *output,
+                      const IronCcUnit *program, char **deps, char out[33]) {
+    IlspSha256Ctx c;
+    ilsp_sha256_init(&c);
+    h_str(&c, ckey);
+    const char **ldirs = NULL;
+    bool ok = true;
+    h_str(&c, "--files--");
+    for (int i = 1; i < argc && ok; i++) {
+        const char *a = argv[i];
+        if (strcmp(a, "-o") == 0) { i++; continue; }
+        if (strcmp(a, "-L") == 0 && i + 1 < argc) { arrput(ldirs, argv[++i]); continue; }
+        if (strncmp(a, "-L", 2) == 0) { arrput(ldirs, a + 2); continue; }
+        if (a[0] == '-' || a == output || strcmp(a, output) == 0) continue;
+        if (program && strcmp(a, program->src) == 0) continue;
+        if (is_regular(a)) ok = h_file(&c, a);
+    }
+    h_str(&c, "--libs--");
+    for (int i = 1; i < argc && ok; i++) {
+        const char *a = argv[i];
+        if (strncmp(a, "-l", 2) != 0 || !a[2]) continue;
+        static const char *const ext[] = { "so", "dylib", "a", NULL };
+        bool found = false;
+        for (ptrdiff_t d = 0; d < arrlen(ldirs) && !found; d++) {
+            for (int e = 0; ext[e] && !found; e++) {
+                char path[CC_PATH];
+                if (snprintf(path, sizeof(path), "%s/lib%s.%s", ldirs[d], a + 2, ext[e])
+                        >= (int)sizeof(path)) continue;
+                if (!is_regular(path)) continue;
+                found = true;
+                ok = h_file(&c, path);
+            }
+        }
+        /* Not in a -L directory: a library of the system, which the
+         * toolchain and host in the command key stand for. */
+        if (!found) h_str(&c, a);
+    }
+    arrfree(ldirs);
+    h_str(&c, "--deps--");
+    for (ptrdiff_t i = 0; i < arrlen(deps) && ok; i++) ok = h_file(&c, deps[i]);
+    if (!ok) return false;
+    uint8_t d[32];
+    ilsp_sha256_final(&c, d);
+    hex32(d, out);
+    return true;
+}
+
+static bool read_key_manifest(const char *path, char ***deps_out) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t len;
+    bool ok = false, ended = false;
+    char **deps = NULL;
+    int lineno = 0;
+    while ((len = getline(&line, &cap, f)) > 0) {
+        if (line[len - 1] == '\n') line[--len] = '\0';
+        if (lineno++ == 0) {
+            if (strcmp(line, CC_KEY_MAGIC) != 0) break;
+            ok = true;
+        } else if (strcmp(line, "end") == 0) {
+            ended = true;
+        } else if (strncmp(line, "dep ", 4) == 0 && !ended) {
+            arrput(deps, strdup(line + 4));
+        } else {
+            ok = false;
+            break;
+        }
+    }
+    free(line);
+    fclose(f);
+    if (!ok || !ended) {
+        free_list(deps);
+        return false;
+    }
+    *deps_out = deps;
+    return true;
+}
+
+static int cmp_str(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void memo_begin(void) {
+    shfree(s_memo);
+    sh_new_strdup(s_memo);
+}
+
+static void memo_end(void) {
+    shfree(s_memo);
+    s_memo = NULL;
+}
+
+bool iron_cc_build_key_known(const char *key_dir, const char *clang, const char *const *argv,
+                             int argc, const char *output, const IronCcUnit *units, int n,
+                             char key[33]) {
+    const IronCcUnit *program = key_program(units, n);
+    char ckey[33], mpath[CC_PATH];
+    char **deps = NULL;
+    memo_begin();
+    bool ok = command_key(clang, argv, argc, output, program, ckey) &&
+              snprintf(mpath, sizeof(mpath), "%s/%s.deps", key_dir, ckey) < (int)sizeof(mpath) &&
+              read_key_manifest(mpath, &deps);
+    if (ok) ok = final_key(ckey, argv, argc, output, program, deps, key);
+    free_list(deps);
+    memo_end();
+    return ok;
+}
+
+bool iron_cc_build_key_record(const char *key_dir, const char *clang, const char *const *argv,
+                              int argc, const char *output, const IronCcUnit *units, int n,
+                              char key[33]) {
+    const IronCcUnit *program = key_program(units, n);
+    char ckey[33];
+    char **deps = NULL;
+    memo_begin();
+    bool ok = command_key(clang, argv, argc, output, program, ckey);
+    /* What each compilation read: the manifest beside the unit's object,
+     * taken only when it still describes that object. */
+    for (int i = 0; i < n && ok; i++) {
+        char mpath[CC_PATH], recorded[33], dkey[33];
+        char **unit_deps = NULL;
+        const char *dash = strrchr(units[i].obj, '-');
+        size_t stem = dash ? (size_t)(dash - units[i].obj) : 0;
+        ok = !units[i].temporary && dash && strlen(dash) == 1 + 32 + 2 &&
+             snprintf(mpath, sizeof(mpath), "%.*s.m", (int)stem, units[i].obj) < (int)sizeof(mpath) &&
+             read_manifest(mpath, recorded, &unit_deps);
+        if (ok) ok = deps_key(unit_deps, dkey) && strncmp(dkey, dash + 1, 32) == 0;
+        if (ok) {
+            for (ptrdiff_t k = 0; k < arrlen(unit_deps); k++) arrput(deps, unit_deps[k]);
+            arrfree(unit_deps);
+        } else {
+            free_list(unit_deps);
+        }
+    }
+    if (ok && arrlen(deps) > 1) qsort(deps, (size_t)arrlen(deps), sizeof(*deps), cmp_str);
+    if (ok) {
+        ptrdiff_t w = 0;
+        for (ptrdiff_t i = 0; i < arrlen(deps); i++) {
+            if (w > 0 && strcmp(deps[w - 1], deps[i]) == 0) free(deps[i]);
+            else deps[w++] = deps[i];
+        }
+        if (deps) arrsetlen(deps, w);
+        ok = final_key(ckey, argv, argc, output, program, deps, key);
+    }
+    if (ok) {
+        char tmp[CC_PATH], path[CC_PATH];
+        ok = mkdir_p(key_dir) == 0 &&
+             snprintf(tmp, sizeof(tmp), "%s/tmp-%ld-%s.deps", key_dir, (long)getpid(), ckey)
+                 < (int)sizeof(tmp) &&
+             snprintf(path, sizeof(path), "%s/%s.deps", key_dir, ckey) < (int)sizeof(path);
+        FILE *f = ok ? fopen(tmp, "w") : NULL;
+        if (!f) ok = false;
+        if (ok) {
+            fprintf(f, "%s\n", CC_KEY_MAGIC);
+            for (ptrdiff_t i = 0; i < arrlen(deps); i++) fprintf(f, "dep %s\n", deps[i]);
+            fprintf(f, "end\n");
+            ok = fclose(f) == 0 && rename(tmp, path) == 0;
+            if (!ok) unlink(tmp);
+        }
+    }
+    free_list(deps);
+    memo_end();
+    return ok;
+}
+
+bool iron_cc_build_key_passed(const char *key_dir, const char *key) {
+    char path[CC_PATH];
+    if (snprintf(path, sizeof(path), "%s/%s.pass", key_dir, key) >= (int)sizeof(path)) return false;
+    return is_regular(path);
 }
 
 #endif /* !_WIN32 */

@@ -8,6 +8,8 @@ trap 'rm -rf "${WORK}"' EXIT
 
 mkdir -p "${WORK}/tests/integration/v4" "${WORK}/bin"
 cp "${ROOT}/tests/run_tests.sh" "${ROOT}/tests/current_phase.txt" "${WORK}/tests/"
+mkdir -p "${WORK}/tests/support"
+cp "${ROOT}/tests/support/result_cache.sh" "${WORK}/tests/support/"
 printf '%s\n' '-- @expect-panic: dash panic' 'func main() {}' \
     > "${WORK}/tests/integration/v4/dash.iron"
 printf '%s\n' '// @expect-panic: slash panic' 'func main() {}' \

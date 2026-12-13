@@ -245,6 +245,12 @@ flags and a program built again by another test only links. Set
 compile every source on every build; `tests/integration/c_cache_smoke.sh`
 checks both paths.
 
+A fixture that passed is not run again while its generated C, the runtime,
+the compiler flags, the toolchain, its expected output and its runner are
+all unchanged: it is reported as `[SAME]` and counted as `UNCHANGED`, never
+as a pass. `IRON_TEST_NO_RESULT_CACHE=1` runs every test; a release does.
+See [docs/dev/test-result-cache.md](docs/dev/test-result-cache.md).
+
 ## Build Options
 
 | Option | Default | Description |

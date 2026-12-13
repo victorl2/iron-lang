@@ -95,12 +95,15 @@ Also verify locally:
 ```
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DIRON_BUILD_LSP=ON
 cmake --build build -j4
+export IRON_TEST_NO_RESULT_CACHE=1   # a release runs every test (docs/dev/test-result-cache.md)
 ctest --test-dir build -L phase-m6-invariant --output-on-failure
 ctest --test-dir build -R 'test_parity_ironc_lsp(_fmt)?$' --output-on-failure
 bash tests/lsp/invariant/test_phase7_audit.sh
 ```
 
-All must pass.
+All must pass. `IRON_TEST_NO_RESULT_CACHE=1` stays set for every test run
+of the release: no test is skipped because it passed before with the same
+inputs.
 
 ### 2. Set the archive fallback
 

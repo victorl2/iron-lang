@@ -60,4 +60,41 @@ int iron_cc_cache_objects(const char *clang, const char *const *flags, int nflag
 /* After the link: removes the units' temporary files. */
 void iron_cc_cache_done(IronCcUnit *units, int n);
 
+/* ── Build key ──────────────────────────────────────────────────────────
+ *
+ * The key of a native build names everything its binary is made from: the
+ * compiler (as in the object cache, without Iron's own version), the host,
+ * the environment clang and the linker read, every argument of the command
+ * in order (the output's name left out, the program's generated C by
+ * content), every file the command names, every `-l` library found in a
+ * `-L` directory of the command, and every file the compilations read
+ * (their sources and headers, system headers included). Two builds with
+ * the same key link the same binary, whichever commit of the compiler ran
+ * them. Files over 32 MB are taken by size and modification time.
+ *
+ * The files the compilations read are only known after compiling, so a
+ * build records them in <key_dir>/<command>.deps, and a later build of the
+ * same command finds its key from that list before compiling anything.
+ * The test runners use this to skip a test that passed with the same key
+ * (tests/support/result_cache.sh, docs/dev/test-result-cache.md): they
+ * leave <key_dir>/<key>.pass, and a build that finds it stops there.
+ *
+ * `argv` is the single clang command (sources, not cached objects) and
+ * `units` the sources handed to the object cache. Both return false when
+ * no key can be given (a file is unreadable, or the directory is). */
+
+/* Before compiling: the key, when this command was recorded in key_dir. */
+bool iron_cc_build_key_known(const char *key_dir, const char *clang, const char *const *argv,
+                             int argc, const char *output, const IronCcUnit *units, int n,
+                             char key[33]);
+
+/* After iron_cc_cache_objects succeeded on `units`: records what the
+ * compilations read under key_dir and gives the key. */
+bool iron_cc_build_key_record(const char *key_dir, const char *clang, const char *const *argv,
+                              int argc, const char *output, const IronCcUnit *units, int n,
+                              char key[33]);
+
+/* True when key_dir holds <key>.pass. */
+bool iron_cc_build_key_passed(const char *key_dir, const char *key);
+
 #endif /* IRON_CLI_CC_CACHE_H */

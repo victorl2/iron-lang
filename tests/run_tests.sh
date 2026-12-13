@@ -152,9 +152,17 @@ if [ ! -d "${TEST_DIR}" ]; then
     exit 1
 fi
 
+# Skips a fixture whose inputs are unchanged since it last passed (#1560).
+# shellcheck source=tests/support/result_cache.sh
+. "${SCRIPT_DIR}/support/result_cache.sh"
+# Decided here once, so the workers inherit the answer and the host's name.
+iron_rc_enabled || true
+iron_rc_host > /dev/null
+
 PASS=0
 FAIL=0
 XFAIL=0
+UNCHANGED=0
 TOTAL=0
 
 if [ -z "${IRON_TEST_ONE:-}" ]; then
@@ -321,7 +329,11 @@ fi
 # the expected output when built with --no-optimize: several miscompiles
 # showed up in only one of the two pipelines. A fixture opts out with
 # `-- @skip-no-optimize: #<issue>` naming the open issue that blocks it.
-# Prints the failure line itself and returns 1 on mismatch.
+# Prints the failure line itself and returns 1 on mismatch. Sets NOOPT_RAN=1
+# when it ran the program (it does not when the fixture is not a regression
+# fixture, or its --no-optimize build is unchanged since it last passed;
+# the fourth argument is the fixture's inputs digest, empty for no reuse).
+NOOPT_RAN=0
 noopt_parity_check() {
     local file="$1" name="$2" want="$3"
     case "${file}" in */regressions/*) ;; *) return 0 ;; esac
@@ -330,13 +342,24 @@ noopt_parity_check() {
     fi
     local dir="${WORK_DIR}/${name}_noopt"
     mkdir -p "${dir}"
+    # The --no-optimize binary is a second program with its own record.
+    local inputs="$4" rc_dir="" key_file="${WORK_DIR}/${name}_noopt.key"
+    if [ -n "${inputs}" ]; then
+        rc_dir=$(iron_rc_dir "$(printf '%s --no-optimize' "${inputs}" | iron_rc_sha256)") || rc_dir=""
+    fi
     # shellcheck disable=SC2086
-    if ! (cd "${dir}" && "${IRON_BIN}" build --no-optimize ${IRON_TEST_BUILD_FLAGS:-} "${file}") \
+    if ! (cd "${dir}" && IRON_BUILD_KEY_FILE="${key_file}" IRON_BUILD_KEY_DIR="${rc_dir}" \
+            "${IRON_BIN}" build --no-optimize ${IRON_TEST_BUILD_FLAGS:-} "${file}") \
             2>"${WORK_DIR}/${name}_noopt.err" >/dev/null; then
         echo "[FAIL] (--no-optimize build failed)"
         cat "${WORK_DIR}/${name}_noopt.err" >&2
         return 1
     fi
+    if [ -n "${rc_dir}" ] && iron_rc_unlinked "${key_file}"; then
+        iron_rc_touch "${rc_dir}" "${key_file}"
+        return 0
+    fi
+    NOOPT_RAN=1
     local got
     got=$("${dir}/${name}" 2>&1) || true
     if [ "${got}" != "${want}" ]; then
@@ -345,6 +368,7 @@ noopt_parity_check() {
         echo "  Actual:   $(echo "${got}" | head -5)"
         return 1
     fi
+    [ -n "${rc_dir}" ] && iron_rc_record "${rc_dir}" "${key_file}"
     return 0
 }
 
@@ -446,6 +470,23 @@ run_one_fixture() {
     mkdir -p "${build_dir}"
     build_stderr="${WORK_DIR}/${test_name}_build.err"
 
+    # Result reuse (tests/support/result_cache.sh): the build below reports
+    # its key, and stops before compiling and linking when this fixture
+    # already passed with that key and these inputs. Never for a fixture
+    # parked behind @expected-pass-after, and only for a program whose run
+    # depends on nothing but its binary.
+    local rc_inputs="" rc_dir="" key_file="${WORK_DIR}/${test_name}.key"
+    if [ -z "${expected_pass_after}" ] && iron_rc_enabled && iron_rc_deterministic "${test_file}"; then
+        rc_inputs=$(iron_rc_inputs "run_tests.sh fixture ${CATEGORY}" \
+            "file:${BASH_SOURCE[0]}" "file:${SCRIPT_DIR}/support/result_cache.sh" \
+            "file:${test_file}" "file:${expected_file}" \
+            "text:phase ${IRON_CURRENT_PHASE}") || rc_inputs=""
+        if [ -n "${rc_inputs}" ]; then
+            rc_dir=$(iron_rc_dir "${rc_inputs}") || rc_dir=""
+        fi
+        [ -n "${rc_dir}" ] || rc_inputs=""
+    fi
+
     # iron build derives the output name from the source file (without .iron)
     # and places it in the current directory, so we cd into build_dir first
     # IRON_TEST_BUILD_FLAGS: extra flags for every fixture build (the cross
@@ -463,10 +504,35 @@ run_one_fixture() {
         done
     fi
     # shellcheck disable=SC2086
-    if ! (cd "${build_dir}" && "${IRON_BIN}" build ${IRON_TEST_BUILD_FLAGS:-} "${test_file}") 2>"${build_stderr}"; then
+    if ! (cd "${build_dir}" && IRON_BUILD_KEY_FILE="${key_file}" IRON_BUILD_KEY_DIR="${rc_dir}" \
+            "${IRON_BIN}" build ${IRON_TEST_BUILD_FLAGS:-} "${test_file}") 2>"${build_stderr}"; then
         echo "[FAIL] (build failed)"
         cat "${build_stderr}" >&2
         echo FAIL > "${RESULT_FILE}"
+        return 0
+    fi
+
+    # The build stopped at a recorded pass: this binary already gave the
+    # expected result. What is left is the --no-optimize build of a
+    # regression fixture, which has its own record.
+    if [ -n "${rc_dir}" ] && iron_rc_unlinked "${key_file}"; then
+        iron_rc_touch "${rc_dir}" "${key_file}"
+        NOOPT_RAN=0
+        if [ "${compile_only}" -eq 0 ] && [ -z "${expect_panic_substr}" ]; then
+            expected=$(cat "${expected_file}")
+            expected="${expected%$'\n'}"
+            if ! noopt_parity_check "${test_file}" "${test_name}" "${expected}" "${rc_inputs}"; then
+                echo FAIL > "${RESULT_FILE}"
+                return 0
+            fi
+        fi
+        if [ "${NOOPT_RAN}" -eq 1 ]; then
+            echo "[PASS] (unchanged since it last passed; --no-optimize ran)"
+            echo PASS > "${RESULT_FILE}"
+        else
+            echo "[SAME] (unchanged since it last passed; not run)"
+            echo SAME > "${RESULT_FILE}"
+        fi
         return 0
     fi
 
@@ -482,6 +548,7 @@ run_one_fixture() {
     if [ "${compile_only}" -eq 1 ]; then
         echo "[PASS] (compile-only)"
         echo PASS > "${RESULT_FILE}"
+        iron_rc_record "${rc_dir}" "${key_file}"
         return 0
     fi
 
@@ -519,6 +586,7 @@ run_one_fixture() {
             else
                 echo "[PASS] (@expect-panic)"
                 echo PASS > "${RESULT_FILE}"
+                iron_rc_record "${rc_dir}" "${key_file}"
             fi
         fi
         return 0
@@ -539,11 +607,12 @@ run_one_fixture() {
             # A fixed gap must not stay parked behind its marker.
             echo "[FAIL] (stale XFAIL: build and output are correct; remove @expected-pass-after: phase-${expected_pass_after})"
             echo FAIL > "${RESULT_FILE}"
-        elif ! noopt_parity_check "${test_file}" "${test_name}" "${expected}"; then
+        elif ! noopt_parity_check "${test_file}" "${test_name}" "${expected}" "${rc_inputs}"; then
             echo FAIL > "${RESULT_FILE}"
         else
             echo "[PASS]"
             echo PASS > "${RESULT_FILE}"
+            iron_rc_record "${rc_dir}" "${key_file}"
         fi
     else
         if [ -n "${expected_pass_after}" ] && classify_xfail "${expected_pass_after}"; then
@@ -634,6 +703,7 @@ for test_file in ${_ordered_files}; do
     fi
     case "$(cat "${RESULT_FILE}" 2>/dev/null)" in
         PASS)  PASS=$((PASS + 1)) ;;
+        SAME)  UNCHANGED=$((UNCHANGED + 1)) ;;   # passed before with the same inputs; not run
         XFAIL) XFAIL=$((XFAIL + 1)) ;;
         SKIP)  XFAIL=$((XFAIL + 1)) ;;   # skipped on request (IRON_TEST_SKIP_IMPORTS)
         *)     [ -f "${RESULT_FILE}" ] || echo "[FAIL] $(basename "${test_file}" .iron) (worker produced no verdict)"
@@ -1001,6 +1071,10 @@ fi
 echo ""
 echo "=== Summary ==="
 echo "PASS=${PASS} FAIL=${FAIL} XFAIL=${XFAIL} TOTAL=${TOTAL}"
+# Fixtures skipped as unchanged are in TOTAL and in no other count.
+if [ "${UNCHANGED}" -gt 0 ]; then
+    echo "UNCHANGED=${UNCHANGED} (passed before with the same generated C and inputs; not run. IRON_TEST_NO_RESULT_CACHE=1 runs them)"
+fi
 if [ "${FAIL}" -gt 0 ]; then
     exit 1
 fi
