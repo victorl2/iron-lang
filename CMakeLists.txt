@@ -2153,6 +2153,16 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_blocks OK"
         TIMEOUT 300
     )
+    # A consumer of a stub reads and writes the library's pub globals, and
+    # the library's globals are initialized in it (#1612).
+    add_test(
+        NAME test_stub_globals
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_globals.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_globals PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_globals OK"
+        TIMEOUT 300
+    )
     # What a library function changes, stated in its stub for the operand
     # rule of a consumer (#1635).
     add_test(
@@ -2803,6 +2813,13 @@ if(Python3_EXECUTABLE)
     set_tests_properties(stub_thread_fuzz_same_name PROPERTIES
         LABELS "borrow" TIMEOUT 600
         PASS_REGULAR_EXPRESSION "stub_thread_fuzz OK")
+    # The same with pub globals of the library that the consumer names (#1612).
+    add_test(NAME stub_changes_fuzz_globals
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_changes_fuzz.py
+            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_changes_fuzz_globals 1 400 --globals)
+    set_tests_properties(stub_changes_fuzz_globals PROPERTIES
+        LABELS "borrow" TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
     # Library functions that call, hand on, keep or ignore the function
     # they are given, called in a loop over a list that function changes
     # (#1723): the stub, the source and the generator agree on each.

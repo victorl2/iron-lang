@@ -7328,7 +7328,7 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     if (!hir->globals || hir->global_count == 0) return;
     bool need = false;
     for (int i = 0; i < hir->global_count; i++) {
-        if (!hir->globals[i].const_init &&
+        if (!hir->globals[i].const_init && !hir->globals[i].is_library_decl &&
             global_needs_cleanup(ctx, hir->globals[i].type)) { need = true; break; }
     }
     if (!need) return;
@@ -7351,8 +7351,9 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     Iron_Span span0 = {0};
     for (int i = 0; i < hir->global_count; i++) {
         IronHIR_Global *g = &hir->globals[i];
-        /* Constant data is static: nothing was allocated, nothing to drop. */
-        if (g->const_init || !global_needs_cleanup(ctx, g->type)) continue;
+        /* Constant data is static: nothing was allocated, nothing to drop.
+         * A global of a library is dropped by the library. */
+        if (g->const_init || g->is_library_decl || !global_needs_cleanup(ctx, g->type)) continue;
         IronLIR_ValueId slot = get_global_slot(ctx, g);
         IronLIR_DropEntry de = { slot, g->type, false, false, NULL, false, 0 };
         arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
@@ -7411,11 +7412,22 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
             lg[gi].name       = hir->globals[gi].name;
             lg[gi].type       = hir->globals[gi].type;
             lg[gi].is_mutable = hir->globals[gi].is_mutable;
+            lg[gi].is_library_decl = hir->globals[gi].is_library_decl;
+            lg[gi].is_pub     = hir->globals[gi].is_pub;
             global_const_to_lir(&ctx, &hir->globals[gi], &lg[gi]);
         }
         lir_module->globals      = lg;
         lir_module->global_count = hir->global_count;
         synthesize_module_deinit(&ctx);
+    }
+
+    if (hir->library_init_count > 0) {
+        size_t n = (size_t)hir->library_init_count;
+        lir_module->library_inits = (const char **)iron_arena_alloc(
+            lir_arena, n * sizeof(const char *), _Alignof(const char *));
+        if (!lir_module->library_inits) iron_oom_abort("hir_to_lir.c:iron_hir_to_lir library_inits");
+        memcpy(lir_module->library_inits, hir->library_inits, n * sizeof(const char *));
+        lir_module->library_init_count = (int)n;
     }
 
     /* ── Pass 2: SSA construction for each function ── */

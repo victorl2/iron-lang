@@ -309,6 +309,10 @@ void iron_lir_set_archive_abi(bool on) {
     g_archive_abi = on;
 }
 
+bool iron_lir_archive_abi(void) {
+    return g_archive_abi;
+}
+
 /* Analyze all functions and determine which array parameters can be passed
  * as pointer+length instead of Iron_List_T.
  *

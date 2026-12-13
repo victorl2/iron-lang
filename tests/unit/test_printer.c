@@ -564,6 +564,45 @@ void test_v94_pub_stubs_header_format(void) {
     free(out);
 }
 
+/* #1612: a stub declares the pub globals that state their type, without
+ * the initializer (the value of an integer constant stays), no private
+ * global, and the library's initialization under the package's name. */
+void test_stub_declares_pub_globals(void) {
+    const char *src =
+        "pub val limit: Int = 4 * 2\n"
+        "pub var counter: Int = start()\n"
+        "pub var names: [String] = []\n"
+        "var hidden: Int = 40\n"
+        "pub var bare: Int\n"
+        "func start() -> Int { return 5 }\n";
+    int n = -1;
+    char *out = capture_stub(src, "my-lib", "0.1.0", &n);
+    TEST_ASSERT_NOT_NULL(out);
+    TEST_ASSERT_EQUAL_INT(4, n);
+    TEST_ASSERT_NOT_NULL(strstr(out, "pub val limit: Int = 8\n"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "pub var counter: Int\n"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "pub var names: [String]\n"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "pub var bare: Int\n"));
+    TEST_ASSERT_NULL_MESSAGE(strstr(out, "hidden"), "a private global is not declared");
+    TEST_ASSERT_NULL_MESSAGE(strstr(out, "start"), "no initializer is written");
+    TEST_ASSERT_NOT_NULL(strstr(out, "func __iron_library_init_my_lib() {\n}\n"));
+    /* Sorted by name. */
+    TEST_ASSERT_TRUE(strstr(out, "pub var bare") < strstr(out, "pub var counter"));
+    TEST_ASSERT_TRUE(strstr(out, "pub var counter") < strstr(out, "pub val limit"));
+    free(out);
+}
+
+/* A global with no type written and none known (the program was not
+ * type-checked) cannot be declared. */
+void test_stub_skips_global_of_unknown_type(void) {
+    int n = -1;
+    char *out = capture_stub("pub val guess = make()\n", "mylib", "0.1.0", &n);
+    TEST_ASSERT_NOT_NULL(out);
+    TEST_ASSERT_EQUAL_INT(0, n);
+    TEST_ASSERT_NULL(strstr(out, "guess"));
+    free(out);
+}
+
 /* ── Main ────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -586,6 +625,8 @@ int main(void) {
     RUN_TEST(test_v94_pub_stubs_round_trip);
     RUN_TEST(test_v94_pub_stubs_strips_method_body);
     RUN_TEST(test_v94_pub_stubs_header_format);
+    RUN_TEST(test_stub_declares_pub_globals);
+    RUN_TEST(test_stub_skips_global_of_unknown_type);
     RUN_TEST(test_stub_private_field_type_is_declared);
     RUN_TEST(test_stub_private_types_in_every_position);
     RUN_TEST(test_stub_private_types_transitive_and_cyclic);

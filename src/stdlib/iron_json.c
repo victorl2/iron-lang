@@ -3160,6 +3160,9 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
     return Iron_json_kernel_marks(data, base, escape, string_mask, atom, special, special_quotes);
 }
 
+/* The kernel's initialization stays in this file (iron_runtime.h). */
+#undef IRON_LIBRARY_INIT_LINKAGE
+#define IRON_LIBRARY_INIT_LINKAGE static __attribute__((unused))
 #include "kernels/json.generated.h"
 
 #include "iron_json_object_sequence.h"

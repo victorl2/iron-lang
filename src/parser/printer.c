@@ -2,6 +2,9 @@
 #include "parser/ast.h"
 #include "util/strbuf.h"
 #include "util/arena.h"
+#include "analyzer/types.h"     /* the type of a global with none written */
+#include "analyzer/typecheck.h" /* iron_constant_int_value */
+#include "hir/stdlib_origin.h"  /* IRON_STUB_LIBRARY_INIT */
 #include "fmt/options.h"   /* IronFmtOptions */
 #include "lexer/lexer.h"   /* Iron_TokenKind for operator names */
 #include "vendor/stb_ds.h" /* Phase 9 Plan 09-02: shput/shget/arrput for the
@@ -1551,6 +1554,59 @@ static void stub_emit_func(FILE *out, Iron_FuncDecl *fd) {
     fprintf(out, "\n}\n\n");
 }
 
+/* One name of a global declaration (a destructuring `val (a, b) = e`
+ * has several): the stub declares each `pub` global of the library by
+ * its name and type, `pub val limit: Int` (#1612). The global is the one
+ * of the library's archive, which initializes it, so no initializer is
+ * written; only an integer constant keeps its value, since a program may
+ * name such a `val` as the size of a fixed array (manual 2.3). */
+typedef struct {
+    Iron_Node  *decl;   /* Iron_ValDecl or Iron_VarDecl */
+    const char *name;
+    int         index;  /* of the name in a destructuring; -1 otherwise */
+} StubGlobal;
+
+static int stub_cmp_global(const void *a, const void *b) {
+    return strcmp(((const StubGlobal *)a)->name, ((const StubGlobal *)b)->name);
+}
+
+/* Returns false, and writes nothing, for a global whose type is neither
+ * written nor known (a program that was not type-checked). */
+static bool stub_emit_global(FILE *out, const StubGlobal *g) {
+    /* Iron_ValDecl and Iron_VarDecl begin alike, up to declared_type. */
+    Iron_ValDecl *vd = (Iron_ValDecl *)g->decl;
+    bool is_var = g->decl->kind == IRON_NODE_VAR_DECL;
+    Iron_Node *ann = g->index < 0 ? vd->type_ann : NULL;
+    const Iron_Type *type = vd->declared_type;
+    if (g->index >= 0)
+        type = type && type->kind == IRON_TYPE_TUPLE && g->index < type->tuple.elem_count
+                   ? type->tuple.elem_types[g->index] : NULL;
+    if (!(ann && ann->kind == IRON_NODE_TYPE_ANNOTATION) &&
+        (!type || type->kind == IRON_TYPE_ERROR))
+        return false;
+    if (is_var) {
+        Iron_VarDecl *var = (Iron_VarDecl *)g->decl;
+        stub_emit_leading(out, "", var->doc_comment, var->directives, var->directive_count);
+    } else {
+        stub_emit_leading(out, "", vd->doc_comment, vd->directives, vd->directive_count);
+    }
+    fprintf(out, "pub %s %s: ", is_var ? "var" : "val", g->name);
+    if (ann && ann->kind == IRON_NODE_TYPE_ANNOTATION) {
+        stub_emit_type_ann(out, ann);
+    } else {
+        Iron_Arena scratch = iron_arena_create(256);
+        fputs(iron_type_to_string(type, &scratch), out);
+        iron_arena_free(&scratch);
+    }
+    /* (Of an integer type: a `Float` may be initialized with one too.) */
+    long long value;
+    if (!is_var && g->index < 0 && vd->init && (!type || iron_type_is_integer(type)) &&
+        iron_constant_int_value(vd->init, &value))
+        fprintf(out, " = %lld", value);
+    fprintf(out, "\n\n");
+    return true;
+}
+
 /* Emit a method nested inside an object stub. Indented four spaces.
  * Init methods print as `pub init(...) {}` (`pub init <name>(...) {}` for
  * a named init, and without `pub` for one the library keeps to itself);
@@ -2053,6 +2109,11 @@ int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
     int emitted = stub_print(prog, out);
     g_stub_borrow = NULL;
     g_stub_package = NULL;
+    /* The initialization of the library, which a program that uses the
+     * stub runs before its own (hir/stdlib_origin.h). */
+    char word[256];
+    iron_origin_package_word(pkg_name, word, sizeof(word));
+    fprintf(out, "func %s%s() {\n}\n\n", IRON_STUB_LIBRARY_INIT, word);
     if (borrow && borrow->finish) borrow->finish(borrow->ctx, out, pkg_name);
     return emitted;
 }
@@ -2243,6 +2304,7 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
     Iron_Node **pub_funcs   = NULL; size_t fc = 0, fcap = 0;
     Iron_Node **pub_objects = NULL; size_t oc = 0, ocap = 0;
     Iron_Node **pub_enums   = NULL; size_t ec = 0, ecap = 0;
+    StubGlobal *pub_globals = NULL; /* stb_ds array */
 
     for (int i = 0; i < prog->decl_count; i++) {
         Iron_Node *d = prog->decls[i];
@@ -2281,6 +2343,30 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
                         pub_enums = (Iron_Node **)realloc(pub_enums, ecap * sizeof(*pub_enums));
                     }
                     pub_enums[ec++] = d;
+                }
+                break;
+            }
+            case IRON_NODE_VAL_DECL: {
+                Iron_ValDecl *vd = (Iron_ValDecl *)d;
+                if (!vd->is_pub) break;
+                /* Each name of a destructuring `pub val (a, b) = e` is a
+                 * global of its own, declared by itself. */
+                for (int b = 0; b < vd->binding_count; b++) {
+                    if (!vd->binding_names[b]) continue;
+                    StubGlobal g = { d, vd->binding_names[b], b };
+                    arrput(pub_globals, g);
+                }
+                if (vd->binding_count == 0 && vd->name) {
+                    StubGlobal g = { d, vd->name, -1 };
+                    arrput(pub_globals, g);
+                }
+                break;
+            }
+            case IRON_NODE_VAR_DECL: {
+                Iron_VarDecl *vd = (Iron_VarDecl *)d;
+                if (vd->is_pub && vd->name) {
+                    StubGlobal g = { d, vd->name, -1 };
+                    arrput(pub_globals, g);
                 }
                 break;
             }
@@ -2331,6 +2417,13 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
         fputs("\n\n", out);
         emitted++;
     }
+    /* The globals, after the types theirs may name. */
+    if (arrlen(pub_globals) > 1)
+        qsort(pub_globals, (size_t)arrlen(pub_globals), sizeof(*pub_globals), stub_cmp_global);
+    for (ptrdiff_t i = 0; i < arrlen(pub_globals); i++)
+        if (stub_emit_global(out, &pub_globals[i])) emitted++;
+    arrfree(pub_globals);
+
     /* 5. Emit free funcs (no enclosing object). */
     for (size_t i = 0; i < fc; i++) {
         stub_emit_func(out, (Iron_FuncDecl *)pub_funcs[i]);

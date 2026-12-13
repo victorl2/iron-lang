@@ -38,6 +38,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -610,6 +611,8 @@ typedef struct {
 static _Thread_local EffectSlot                 *g_effects;
 static _Thread_local const Iron_BorrowSummaries *g_effect_summaries;
 static _Thread_local const Iron_Program         *g_effect_program;
+/* The roots of the effects on a library's globals (library_global_symbol). */
+static _Thread_local Iron_Symbol **g_library_globals; /* stb_ds, each malloc'd */
 static _Thread_local int                         g_generation;
 static _Thread_local bool                        g_grew;
 static _Thread_local bool                        g_cycle;
@@ -620,6 +623,9 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
         arrfree(g_effects[i].writes);
     }
     hmfree(g_effects);
+    for (int i = 0; i < (int)arrlen(g_library_globals); i++) free(g_library_globals[i]);
+    arrfree(g_library_globals);
+    g_library_globals = NULL;
     iron_borrow_operand_forget();
     g_effect_program = NULL;
     g_effects = NULL;
@@ -1003,12 +1009,77 @@ static void effect_leave(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) w->nested--;
 }
 
+/* A global a library stub declares, as the root of an effect: the stub
+ * has no body that names it, so there is no symbol to take from one. Two
+ * places are one when their roots have one declaration and one name
+ * (same_root). The symbols live until the next program. */
+
+static const Iron_Symbol *library_global_symbol(const Iron_Node *decl, const char *name) {
+    for (int i = 0; i < (int)arrlen(g_library_globals); i++)
+        if (g_library_globals[i]->decl_node == decl && strcmp(g_library_globals[i]->name, name) == 0)
+            return g_library_globals[i];
+    Iron_Symbol *sym = (Iron_Symbol *)calloc(1, sizeof(*sym));
+    if (!sym) return NULL;
+    sym->name = name;
+    sym->decl_node = (Iron_Node *)decl;
+    sym->span = decl->span;
+    sym->is_mutable = decl->kind == IRON_NODE_VAR_DECL;
+    arrput(g_library_globals, sym);
+    return sym;
+}
+
+static void library_global_effect(EffectSet *found, const Iron_Node *global, const char *name) {
+    /* A number, a flag or a text holds no list and no handle to one: no
+     * hold is under it, and a function may write many of them. */
+    const Iron_Type *t = ((const Iron_ValDecl *)global)->declared_type;
+    if (t && (int)t->kind >= (int)IRON_TYPE_INT && (int)t->kind <= (int)IRON_TYPE_STRING) return;
+    const Iron_Symbol *sym = name ? library_global_symbol(global, name) : NULL;
+    if (!sym) return;
+    Effect e;
+    memset(&e, 0, sizeof(e));
+    e.root = ROOT_GLOBAL;
+    e.global = sym;
+    e.replaced = true;
+    add_effect(found, &e);
+}
+
+/* The globals of its library a function of a stub writes (#1612). A
+ * program names the `pub` ones, so it may loop over one, or point into
+ * one, while it calls the function. The stub says which globals the
+ * function writes and not what it does to each: every one it names is
+ * taken to be replaced, and `globals(w)`, which names none, stands for
+ * every global its stub declares. */
+static void library_global_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
+                                   EffectSet *found) {
+    if (!decl->span.filename || !iron_borrow_is_library_stub(decl->span.filename)) return;
+    for (int i = 0; i < s->written_global_count; i++) {
+        const Iron_Node *g = s->written_globals[i].decl;
+        if (!g || (g->kind != IRON_NODE_VAL_DECL && g->kind != IRON_NODE_VAR_DECL)) continue;
+        if (!g->span.filename || !iron_borrow_is_library_stub(g->span.filename)) continue;
+        library_global_effect(found, g, s->written_globals[i].name);
+    }
+    if (!s->writes_globals || !g_effect_program) return;
+    for (int i = 0; i < g_effect_program->decl_count; i++) {
+        const Iron_Node *g = g_effect_program->decls[i];
+        if (!g || !g->span.filename || strcmp(g->span.filename, decl->span.filename) != 0) continue;
+        if (g->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)g)->is_global) {
+            library_global_effect(found, g, ((const Iron_VarDecl *)g)->name);
+        } else if (g->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)g)->is_global) {
+            const Iron_ValDecl *vd = (const Iron_ValDecl *)g;
+            for (int b = 0; b < vd->binding_count; b++)
+                library_global_effect(found, g, vd->binding_names[b]);
+            if (vd->binding_count == 0) library_global_effect(found, g, vd->name);
+        }
+    }
+}
+
 /* A function without an Iron body: its summary says which parameters it
  * restructures, and the argument itself is taken to be the list. */
 static Effect *summary_effects(const Iron_Node *decl) {
     EffectSet found = { NULL, NULL, NULL };
     const Iron_BorrowSummary *s = iron_borrow_summary_of(g_effect_summaries, decl);
     if (!s) return NULL;
+    library_global_effects(decl, s, &found);
     Iron_Node **params, *body;
     int count, recv;
     decl_params(decl, &params, &count, &recv, &body);

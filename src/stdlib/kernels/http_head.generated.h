@@ -3236,3 +3236,10 @@ int64_t Iron_http_kernel_headers(Iron_View_uint8_t _v1, bool _v2, int64_t *_v3) 
     return __iron_simd_f(_v1, _v2, _v3);
 }
 #endif
+IRON_LIBRARY_INIT_LINKAGE void iron_library_init_http_head(void);
+IRON_LIBRARY_INIT_LINKAGE void iron_library_init_http_head(void) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    __iron_module_init();
+}

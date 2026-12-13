@@ -281,6 +281,7 @@ static void ew_emit_main_wrapper(EmitCtx *ctx, IronLIR_Func *fn, int header_bi) 
     /* Module-global initializers run before any user code, mirroring the
      * native wrapper. No deinit call: the emscripten main loop never
      * returns, so module-exit drops are unreachable on the web target. */
+    if (ctx->module) emit_library_init_calls(&ctx->main_wrapper, ctx->module);
     if (ctx->module && ctx->module->global_count > 0) {
         iron_strbuf_appendf(&ctx->main_wrapper,
             "    __iron_module_init();\n");
@@ -430,6 +431,7 @@ const char *emit_web_module(IronLIR_Module *module, Iron_Arena *arena,
      * declaration errors on any .iron file that exercises the namespaced
      * raylib surface — the native emit_c path has called this since Phase 61. */
     emit_foreign_method_prototypes(&ctx);
+    emit_library_init_prototypes(&ctx);
     emit_interface_dispatchers(&ctx);
 
     /* Module-global statics (2026-07 remediation): mirror the native

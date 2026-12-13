@@ -92,6 +92,7 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
  * on its body (a list parameter as a pointer and a length), since the
  * programs that call it see only its declaration in the stub. */
 void iron_lir_set_archive_abi(bool on);
+bool iron_lir_archive_abi(void);
 
 void iron_lir_optimize_info_free(IronLIR_OptimizeInfo *info);
 

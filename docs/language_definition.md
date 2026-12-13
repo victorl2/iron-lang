@@ -2472,6 +2472,12 @@ compiles its files (section 10.2). A global whose initializer depends on
 the global itself, such as `val a = b + 1` and `val b = a`, or `val a = f()`
 with `f` reading `a`, is an initialization cycle (`E0345`).
 
+The globals of a library (section 10.2) are initialized once, before the
+globals of the program that uses it, as when the library's files are
+compiled with the program; a `pub` global of the library is read and
+written by the program under its name (section 6.9.11). They are dropped
+after the program's own.
+
 ```iron
 val AREA = WIDTH * HEIGHT
 val WIDTH = 4
@@ -5684,6 +5690,29 @@ format 7; building the library again writes the lines. For `calls(I.m)`,
 an implementation in the program that changes its receiver or a `var`
 parameter also counts as changing anything, since the stub does not say
 which value the library calls it on.
+
+The stub declares each `pub` global of the library with its type and
+without its initializer, `pub val limit: Int` or `pub var counter: Int`:
+it is the global of the library's archive, which a program that uses the
+stub reads and, for a `var`, writes. Only a `val` whose initializer is an
+integer constant keeps its value (`pub val N: Int = 4`), so that the
+program can name it as the size of a fixed array (section 2.3). Each name
+of a destructuring `pub val (a, b) = expr` is declared by itself. A private
+global is not declared, and naming it is `E0200`. The stub ends with
+`func __iron_library_init_<package>() {}`, which nothing calls by that
+name: a program that uses the stub runs the library's initialization
+before its own globals are initialized, and that runs the initializers of
+all the library's globals, the private ones included, once (section 5.7).
+
+For the checker a global of a stub is a global like the program's own. The
+stub says which globals a function writes and not what it does to each, so
+a function that writes a global the stub declares counts as replacing it:
+calling it in a `for` loop over that global, or over a list inside it, is
+`E0377`, also when the function only writes an element, which the same
+program with the library's source accepts. A `pub var` of a library counts
+as written without a lock whatever the program does with it, so a task
+that reads it is `E0380`; so does a `pub val` that holds a handle, a
+pointer, a function or an interface value at any depth.
 
 The stub also declares, without `pub`, each private object, enum and
 interface of the library that what it prints names: the type of a field

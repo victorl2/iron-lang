@@ -1014,6 +1014,19 @@ static const Iron_Node *program_global(Iron_Program *program, const char *name, 
     return NULL;
 }
 
+/* The global of that name declared in one file. */
+static const Iron_Node *file_global(Iron_Program *program, const char *name, size_t len,
+                                    const char *filename) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (global_decl_names(d, name, len) && d->span.filename &&
+            strcmp(d->span.filename, filename) == 0)
+            return d;
+    }
+    return NULL;
+}
+
 /* `globals(r: a b)`, `globals(w: a b)`: the globals by name. A library's
  * stub names the library's own, which the program does not declare: such a
  * name is kept as it is, with no declaration. A global the program itself
@@ -1050,9 +1063,30 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
         bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
         if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) decl = NULL;
+        /* A stub declares the `pub` globals of its library (#1612), so the
+         * name may be one of this function's own stub. One that only the
+         * stub of another library declares is that library's `pub` global
+         * or a private one of this library with the same name, and the
+         * stub does not say which: it is taken to be both. */
+        bool either = false;
+        if (decl && of_stub && iron_origin_is_library_stub(decl->span.filename) &&
+            strcmp(decl->span.filename, h->decl->span.filename) != 0) {
+            const Iron_Node *own = file_global(h->program, start, (size_t)(p - start),
+                                               h->decl->span.filename);
+            if (own) decl = own;
+            else either = true;
+        }
+        /* A global the library's stub declares (#1612): the stub does not
+         * say whether the function assigns it as a whole, so it may. */
+        bool library = decl && decl->span.filename && iron_borrow_is_library_stub(decl->span.filename);
         Iron_BorrowGlobal g = { summary_string(h->arena, start, (size_t)(p - start)), decl,
-                                NULL, false };
-        if (decl && iron_borrow_global_is_guarded(decl, g.name)) continue;
+                                NULL, write && library };
+        if (decl && iron_borrow_global_is_guarded(decl, g.name)) {
+            if (!either) continue;
+            g.decl = NULL;
+            g.assigned = false;
+            either = false;
+        }
         /* The function of the library a report can name: the body that
          * touches the global is not in the program. */
         if (of_stub && h->shape.name) {
@@ -1063,6 +1097,12 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         Iron_BorrowSummary *sum = h->summary;
         if (write) add_global(&sum->written_globals, &sum->written_global_count, g, h->arena);
         else add_global(&sum->read_globals, &sum->read_global_count, g, h->arena);
+        if (either) {
+            g.decl = NULL;
+            g.assigned = false;
+            if (write) add_global(&sum->written_globals, &sum->written_global_count, g, h->arena);
+            else add_global(&sum->read_globals, &sum->read_global_count, g, h->arena);
+        }
     }
     if (names == 0)
         hint_error(h, "use globals(r: g h) or globals(w: g h)",

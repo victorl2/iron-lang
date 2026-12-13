@@ -13961,3 +13961,10 @@ void Iron_json_stream_string_stops(Iron_View_uint8_t _v1, Iron_View_uint64_t _v2
     __iron_simd_f(_v1, _v2);
 }
 #endif
+IRON_LIBRARY_INIT_LINKAGE void iron_library_init_json(void);
+IRON_LIBRARY_INIT_LINKAGE void iron_library_init_json(void) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    __iron_module_init();
+}

@@ -822,6 +822,10 @@ typedef struct {
     bool            is_const;
     IronLIR_GConst *const_vals;
     int             const_count;
+    /* Mirrors of IronHIR_Global: a global of a library's stub is declared
+     * `extern`; a `pub` global of a library archive has external linkage. */
+    bool            is_library_decl;
+    bool            is_pub;
 } IronLIR_Global;
 
 /* ── Module ───────────────────────────────────────────────────────────────── */
@@ -843,6 +847,9 @@ struct IronLIR_Module {
      * memsets the struct, so builds without globals are byte-identical). */
     IronLIR_Global    *globals;
     int                global_count;
+    /* Mirror of IronHIR_Module.library_inits (arena-owned). */
+    const char       **library_inits;
+    int                library_init_count;
 
     /* Monomorphization registry: maps mangled name -> seen */
     struct { char *key; bool value; } *mono_registry; /* stb_ds string map */
