@@ -2280,20 +2280,6 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
      * the previously-undocumented AoS+dead-fields case.
      */
     {
-        /* Build iface_collection_vids once for all impls of this iface,
-         * mirroring emit_split.c:125-133. */
-        IronLIR_ValueId *iface_collection_vids57 = NULL; /* stb_ds */
-        if (ctx->split_collection_ids) {
-            for (ptrdiff_t si = 0;
-                 si < hmlen(ctx->split_collection_ids); si++) {
-                if (strcmp(ctx->split_collection_ids[si].value,
-                           iface_mangled) == 0) {
-                    arrput(iface_collection_vids57,
-                           ctx->split_collection_ids[si].key);
-                }
-            }
-        }
-
         for (int j57 = 0; j57 < entry->impl_count; j57++) {
             Iron_IfaceImpl *impl57 = &entry->impls[j57];
             if (!impl57->is_alive) continue;
@@ -2318,10 +2304,8 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
              * dead-field elimination triggered reduced storage
              * (reduced_storage_types set). reduced_storage_types is
              * a SUPERSET of the soa_types case. */
-            bool is_reduced57 =
-                (ctx->reduced_storage_types &&
-                 shgeti(ctx->reduced_storage_types,
-                        impl57->type_name) >= 0);
+            bool is_reduced57 = emit_split_impl_is_reduced(
+                ctx, iface_mangled, impl57->type_name);
             if (!is_reduced57) continue;
 
             Iron_ObjectDecl *od57 = impl57->decl;
@@ -2343,22 +2327,10 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
                 assert(od57->fields[fi] != NULL);
                 Iron_Field *f57 = (Iron_Field *)od57->fields[fi];
 
-                /* Alive = any collection vid of this iface uses this field */
-                bool any_used57 = false;
-                if (arrlen(iface_collection_vids57) > 0) {
-                    for (int ci = 0;
-                         ci < (int)arrlen(iface_collection_vids57);
-                         ci++) {
-                        if (iron_layout_is_field_used(&ctx->layout,
-                                iface_collection_vids57[ci], f57->name)) {
-                            any_used57 = true;
-                            break;
-                        }
-                    }
-                } else {
-                    /* No collections recorded: defensive -- treat as alive */
-                    any_used57 = true;
-                }
+                /* Alive = the list stores this field (the answer the
+                 * reduced struct was declared with) */
+                bool any_used57 = iron_layout_is_field_used(&ctx->layout,
+                        impl57->type_name, f57->name);
 
                 if (any_used57) {
                     /* Phase 50: widen VRC-compressed fields on copy */
@@ -2391,7 +2363,6 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
                 "}\n\n");
         }
 
-        arrfree(iface_collection_vids57);
     }
 
     /* The table functions an implementor's Map[K, I] field waited for. */

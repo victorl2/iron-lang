@@ -1,8 +1,10 @@
 /* layout_analysis.h -- Phase 48: Field access analysis for layout optimization.
  *
- * Scans LIR GET_FIELD/SET_FIELD instructions across all functions to build
- * per-collection used-field sets.  The query function iron_layout_is_field_used()
- * lets the C emitter skip unused fields in split collection storage structs.
+ * Scans the whole module to decide, per (implementor, field), whether a
+ * list of interface values has to store the field. The query function
+ * iron_layout_is_field_used() lets the C emitter leave a field nothing can
+ * read out of split collection storage structs; the answer is the same for
+ * every list, function and instruction of the module.
  *
  * Phase 48 Plan 02: SoA/AoS layout selection based on field access ratios
  * and common field factoring across interface implementors.
@@ -40,8 +42,10 @@ typedef struct {
 /* ── Layout Analysis Context ─────────────────────────────────────────────── */
 
 typedef struct {
-    /* stb_ds string-keyed hash map: key = "collectionVid:fieldName" -> used */
+    /* stb_ds string-keyed hash map: key = "TypeName:fieldName" -> used */
     struct { char *key; bool value; } *field_used;
+    /* A key did not fit its buffer: every query answers "used". */
+    bool key_overflow;
 
     /* Phase 48-02: SoA/AoS layout decisions per (iface_mangled, type_name) */
     struct { char *key; IronLayoutKind value; } *layout_decisions;
@@ -52,27 +56,26 @@ typedef struct {
     Iron_Arena *arena;
 } LayoutAnalysis;
 
-/* Analyze all functions in the module for field accesses on split collections.
- * Populates la->field_used with entries for every accessed field.
+/* Decide which fields of the implementors in `iface_reg` can be read by
+ * anything in the program. Populates la->field_used.
  *
- * @param la                 Layout analysis context (caller-allocated, zeroed)
- * @param module             LIR module to scan
- * @param split_collection_ids  stb_ds hash map: ValueId -> interface name
- * @param iface_reg          Interface registry (for implementor info)
+ * @param la         Layout analysis context (caller-allocated, zeroed)
+ * @param module     LIR module to scan (every function of the program)
+ * @param iface_reg  Interface registry (for implementor info)
  */
 void iron_layout_analyze(LayoutAnalysis *la,
                          IronLIR_Module *module,
-                         Iron_SplitCollectionId *split_collection_ids,
                          Iron_IfaceRegistry *iface_reg);
 
-/* Query whether a specific field is used on a given split collection.
+/* Query whether a list of interface values stores a field of an
+ * implementor (`type_name` is Iron_IfaceImpl.type_name).
  *
- * Returns true  if the field was accessed (GET_FIELD or SET_FIELD).
+ * Returns true  if the field can be read (see iron_layout_analyze).
  * Returns true  if no analysis was performed (conservative fallback).
- * Returns false if analysis ran and the field was NOT accessed (dead field).
+ * Returns false if analysis ran and nothing in the program reads the field.
  */
 bool iron_layout_is_field_used(LayoutAnalysis *la,
-                               IronLIR_ValueId collection_vid,
+                               const char *type_name,
                                const char *field_name);
 
 /* Analyze per-loop access patterns and determine SoA vs AoS per (interface, type).

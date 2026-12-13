@@ -1,0 +1,81 @@
+-- An object that implements two interfaces, in a list of each. The list of
+-- one stores a reduced struct (a field nothing reads is left out), the
+-- list of the other stores whole objects (an element is assigned): the
+-- emitter asked "is this type reduced" without saying in which list, and
+-- the C did not compile. Found with #1692.
+interface Body {
+    readonly func ident() -> Int
+}
+interface Named {
+    readonly func tag() -> Int
+}
+object Ball impl Body, Named {
+    val id: Int
+    val m: Int
+    val unread: Int
+    readonly func ident() -> Int { return self.id }
+    readonly func tag() -> Int { return self.m }
+}
+object Cube impl Body, Named {
+    val id: Int
+    val m: Int
+    val e: Int
+    val unread: Int
+    readonly func ident() -> Int { return self.id }
+    readonly func tag() -> Int { return self.e }
+}
+func tags(xs: [Named]) -> Int {
+    var n = 0
+    for b in xs { n = n + b.tag() }
+    return n
+}
+func idents(xs: [Body]) -> Int {
+    var n = 0
+    for b in xs { n = n + b.ident() }
+    return n
+}
+-- Two interfaces whose lists both store the reduced struct: it is declared
+-- once.
+interface Wide {
+    readonly func w() -> Int
+}
+interface Tall {
+    readonly func h() -> Int
+}
+object Pin impl Wide, Tall {
+    val a: Int
+    val b: Int
+    val unread: Int
+    readonly func w() -> Int { return self.a }
+    readonly func h() -> Int { return self.b }
+}
+object Peg impl Wide, Tall {
+    val a: Int
+    val b: Int
+    val c: Int
+    val unread: Int
+    readonly func w() -> Int { return self.a + self.c }
+    readonly func h() -> Int { return self.b }
+}
+func widths(xs: [Wide]) -> Int {
+    var n = 0
+    for x in xs { n = n + x.w() }
+    return n
+}
+func heights(xs: [Tall]) -> Int {
+    var n = 0
+    for x in xs { n = n + x.h() }
+    return n
+}
+func main() {
+    val xs: [Body] = [Ball(1, 2, 0), Cube(7, 8, 9, 0)]
+    var ys: [Named] = []
+    ys.push(Ball(1, 2, 0))
+    ys.push(Cube(7, 8, 9, 0))
+    println("{idents(xs)} {tags(ys)}")
+    ys[0] = Cube(1, 1, 100, 0)
+    println("{tags(ys)} {ys.len()}")
+    val ws: [Wide] = [Pin(1, 2, 0), Peg(3, 4, 5, 0)]
+    val ts: [Tall] = [Pin(1, 2, 0), Peg(3, 4, 5, 0), Pin(6, 7, 0)]
+    println("{widths(ws)} {heights(ts)} {ws[1].w()} {ts[2].h()}")
+}

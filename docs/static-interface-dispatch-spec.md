@@ -402,18 +402,25 @@ for i in 0..n {
 
 ### 8.2 Dead Field Elimination
 
-If a field of a concrete type is never accessed through any interface path in the entire program, the compiler can exclude it from the collection's storage entirely.
+If a field of a concrete type is never read anywhere in the entire program, the compiler can exclude it from the collection's storage entirely.
+
+An element read from the collection is rebuilt with the excluded fields zero, and it is an ordinary value of the interface: it can be passed to any function, narrowed by a type test and copied into another object. "Never accessed through an interface method" is therefore not enough. The rule the compiler implements (`src/lir/layout_analysis.c`) is one answer per (implementor, field) for the whole program, shared by the storage struct and by every function that fills or reads a collection. A field is stored when any of these holds:
+
+1. some field read or write anywhere in the program names it (by name, on a value of any type);
+2. it is not a plain integer, float or Bool (a zero is not a value of the other types, and the field's destructor would be lost);
+3. its type has a user `drop`;
+4. its type can be read by code the compiler does not see in this build: it comes from a library stub, a function without a body receives or returns it (or its interface), or the program holds an unchecked pointer to it.
 
 ```
 // Source types:
-struct Circle { radius: f64, color: Color, debug_name: String }
+struct Circle { radius: f64, color: Color, debug_id: i64 }
 
-// If debug_name is never accessed through any List<Shape> operation:
+// If debug_id is never read anywhere in the program:
 // Generated C struct for collection storage omits it:
 typedef struct {
     double radius;
     Color color;
-    // debug_name excluded — never accessed via interface
+    // debug_id excluded: nothing in the program reads it
 } Circle_CollectionData;
 ```
 
