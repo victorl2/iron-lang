@@ -23,6 +23,16 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* The rehash out of memory cases need malloc to return NULL for an
+ * impossible size. A sanitizer's allocator reports and kills the process
+ * instead unless allocator_may_return_null is set (#1527). The sanitizer
+ * runtime reads these hooks at startup; a plain build never calls them. An
+ * explicit setting in ASAN_OPTIONS or TSAN_OPTIONS still wins. */
+const char *__asan_default_options(void);
+const char *__asan_default_options(void) { return "allocator_may_return_null=1"; }
+const char *__tsan_default_options(void);
+const char *__tsan_default_options(void) { return "allocator_may_return_null=1"; }
+
 static Iron_String S(const char *cstr) {
     return iron_string_from_cstr(cstr, strlen(cstr));
 }
@@ -368,6 +378,10 @@ static int run_child_capture(void (*body)(void), char *buf, size_t buflen) {
         if ((size_t)total >= buflen - 1) break;
     }
     buf[total] = '\0';
+    /* Drain to EOF: closing the read end while the child still writes (a
+     * sanitizer adds its own lines) would kill it with SIGPIPE, not SIGABRT. */
+    char scratch[256];
+    while (read(stderr_pipe[0], scratch, sizeof scratch) > 0) {}
     close(stderr_pipe[0]);
     int status = 0;
     waitpid(child, &status, 0);
@@ -381,7 +395,7 @@ static void child_get_missing(void) {
 }
 
 void test_map_get_missing_key_panics(void) {
-    char buf[512] = {0};
+    char buf[4096] = {0};
     int status = run_child_capture(child_get_missing, buf, sizeof buf);
     TEST_ASSERT_TRUE_MESSAGE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT,
                              "get on a missing key must abort");
@@ -398,12 +412,28 @@ static void child_rehash_oom(void) {
 }
 
 void test_map_rehash_oom_aborts(void) {
-    char buf[512] = {0};
+    char buf[4096] = {0};
     int status = run_child_capture(child_rehash_oom, buf, sizeof buf);
     TEST_ASSERT_TRUE_MESSAGE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT,
                              "an impossible rehash must abort through iron_oom_abort");
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, "iron: out of memory at"), buf);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, "Iron_Map_int64_t_int64_t_rehash"), buf);
+}
+
+static void child_set_rehash_oom(void) {
+    Iron_Set_int64_t s = Iron_Set_int64_t_create();
+    /* volatile: see child_rehash_oom. */
+    volatile int64_t huge = INT64_C(1) << 60;
+    Iron_Set_int64_t_rehash(&s, huge);
+}
+
+void test_set_rehash_oom_aborts(void) {
+    char buf[4096] = {0};
+    int status = run_child_capture(child_set_rehash_oom, buf, sizeof buf);
+    TEST_ASSERT_TRUE_MESSAGE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT,
+                             "an impossible set rehash must abort through iron_oom_abort");
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, "iron: out of memory at"), buf);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, "Iron_Set_int64_t_rehash"), buf);
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -502,6 +532,7 @@ int main(void) {
     RUN_TEST(test_set_lookup_borrows_key);
     RUN_TEST(test_map_get_missing_key_panics);
     RUN_TEST(test_map_rehash_oom_aborts);
+    RUN_TEST(test_set_rehash_oom_aborts);
     RUN_TEST(test_hash_helpers);
     return UNITY_END();
 }
