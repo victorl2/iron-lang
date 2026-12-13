@@ -1,0 +1,11 @@
+-- Undecided, #1667: an enum with payloads inside a tuple is rejected until
+-- the owner answers whether a tuple compares element by element. It
+-- emitted C that did not compile, also against a unit variant.
+enum Sh {
+    Empty,
+    Circle(Int)
+}
+func main() {
+    val s = Sh.Circle(1)
+    println("{(s, 1) == (Sh.Empty, 1)}")
+}

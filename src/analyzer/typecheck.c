@@ -2841,40 +2841,87 @@ static bool is_unit_variant(const Iron_Node *n) {
            ((const Iron_EnumConstruct *)n)->arg_count == 0;
 }
 
-/* Whether `==` is defined on values of type t: numbers, booleans,
- * strings, and enums whose payloads all are (the emitter generates
- * <Enum>_eq for those). Other types, including what `==` accepted before
- * without emitting valid C (objects, lists), are rejected; pointers, rc
- * handles, interfaces, nullables and function values keep their old
- * behaviour. */
-static bool type_is_equatable(const Iron_Type *t, int depth) {
-    if (!t || depth > 16) return true;
-    switch ((int)t->kind) {
-        case IRON_TYPE_OBJECT:
-            return false;
-        case IRON_TYPE_ARRAY:
-            return false;
-        case IRON_TYPE_ENUM: {
-            const Iron_EnumDecl *ed = t->enu.decl;
-            if (!ed || !t->enu.variant_payload_types) return true;
-            for (int j = 0; j < ed->variant_count; j++) {
-                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
-                if (!ev || !t->enu.variant_payload_types[j]) continue;
-                for (int k = 0; k < ev->payload_count; k++) {
-                    const Iron_Type *pt = t->enu.variant_payload_types[j][k];
-                    if (!pt || pt == t || pt->kind == IRON_TYPE_VOID) continue;
-                    if (pt->kind != IRON_TYPE_ENUM && pt->kind != IRON_TYPE_STRING &&
-                        pt->kind != IRON_TYPE_BOOL && !iron_type_is_numeric(pt))
-                        return false;
-                    if (pt->kind == IRON_TYPE_ENUM && pt->enu.decl != ed &&
-                        !type_is_equatable(pt, depth + 1))
-                        return false;
-                }
-            }
-            return true;
+/* Whether an enum value compares with `==`: every payload is a number, a
+ * Bool, a String or an enum that compares (the emitter generates
+ * <Enum>_eq for those). A payload of the enum's own type is recursion and
+ * is skipped; another instance of the same generic enum is not
+ * (Opt[Opt[Pt]] carries Opt[Pt], which has no `==`, #1682). */
+static bool enum_is_equatable(const Iron_Type *t, int depth) {
+    if (depth > 16) return true;
+    const Iron_EnumDecl *ed = t->enu.decl;
+    if (!ed || !t->enu.variant_payload_types) return true;
+    for (int j = 0; j < ed->variant_count; j++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+        if (!ev || !t->enu.variant_payload_types[j]) continue;
+        for (int k = 0; k < ev->payload_count; k++) {
+            const Iron_Type *pt = t->enu.variant_payload_types[j][k];
+            if (!pt || pt == t || pt->kind == IRON_TYPE_VOID) continue;
+            if (pt->kind != IRON_TYPE_ENUM && pt->kind != IRON_TYPE_STRING &&
+                pt->kind != IRON_TYPE_BOOL && !iron_type_is_numeric(pt))
+                return false;
+            if (pt->kind == IRON_TYPE_ENUM && !iron_type_equals(pt, t) &&
+                !enum_is_equatable(pt, depth + 1))
+                return false;
         }
+    }
+    return true;
+}
+
+/* The part of t that has no `==`, or NULL when values of t compare.
+ * An operand of `==` compares when it is a number, a Bool, a String, an
+ * enum whose payloads compare, a pointer, a shared or weak handle, a
+ * nullable pointer or handle, or a tuple whose elements compare as tuple
+ * elements. Inside a tuple (tuple_elem) the emitter compares an element
+ * with C `==` unless it is a String, so only numbers, Bool, String, enums
+ * without payloads, unchecked pointers and shared or weak handles compare
+ * there. Every other kind (objects, lists, views, function and interface
+ * values, ...) has no `==`. A generic parameter compares here: the body is
+ * checked again for each instance. */
+static const Iron_Type *type_unequatable_part(const Iron_Type *t, bool tuple_elem,
+                                              int depth) {
+    if (!t || depth > 16) return NULL;
+    if (iron_type_is_numeric(t)) return NULL;
+    switch ((int)t->kind) {
+        case IRON_TYPE_ERROR:
+        case IRON_TYPE_GENERIC_PARAM:
+        case IRON_TYPE_BOOL:
+        case IRON_TYPE_STRING:
+            return NULL;
+        case IRON_TYPE_ENUM:
+            if (tuple_elem)
+                return (t->enu.decl && t->enu.decl->has_payloads) ? t : NULL;
+            return enum_is_equatable(t, depth) ? NULL : t;
+        case IRON_TYPE_PTR:
+            /* #1667, undecided: whether a tuple holding a checked *T compares
+             * waits for the owner; until then it is rejected (its C did not
+             * compile). */
+            if (tuple_elem && !t->ptr.is_unchecked) return t;
+            return NULL;
+        case IRON_TYPE_RC:
+        case IRON_TYPE_WEAK_RC:
+            return NULL;
+        case IRON_TYPE_NULLABLE: {
+            const Iron_Type *in = t->nullable.inner;
+            if (tuple_elem || !in) return t;
+            return (in->kind == IRON_TYPE_PTR || in->kind == IRON_TYPE_RC ||
+                    in->kind == IRON_TYPE_WEAK_RC) ? NULL : t;
+        }
+        case IRON_TYPE_TUPLE:
+            if (tuple_elem) return t;
+            for (int i = 0; i < t->tuple.elem_count; i++) {
+                const Iron_Type *bad =
+                    type_unequatable_part(t->tuple.elem_types[i], true, depth + 1);
+                if (bad) return bad;
+            }
+            return NULL;
+        case IRON_TYPE_NULL:
+        case IRON_TYPE_VOID:
+        case IRON_TYPE_SIMD:
+            /* null is handled by the caller, Void is E0388 and SIMD
+             * operands have their own check before this one. */
+            return tuple_elem ? t : NULL;
         default:
-            return true;
+            return t;
     }
 }
 
@@ -7561,13 +7608,30 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         emit_error(ctx, IRON_ERR_TYPE_MISMATCH, be->span,
                                    "tuple equality requires matching arity", NULL);
                     } else {
-                        for (int i = 0; i < lt->tuple.elem_count; i++) {
+                        int i = 0;
+                        for (; i < lt->tuple.elem_count; i++) {
                             if (!iron_type_equals(lt->tuple.elem_types[i],
                                                    rt->tuple.elem_types[i])) {
                                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, be->span,
                                            "tuple equality requires matching element types", NULL);
                                 break;
                             }
+                        }
+                        const Iron_Type *bad =
+                            i == lt->tuple.elem_count ? type_unequatable_part(lt, false, 0) : NULL;
+                        if (bad) {
+                            /* The emitter compares tuple elements with C `==`
+                             * (iron_string_equals for a String); any other
+                             * element emitted C that did not compile. (#1667) */
+                            char msg[512];
+                            snprintf(msg, sizeof(msg),
+                                     "values of type '%s' cannot be compared with '%s': "
+                                     "the element of type '%s' has no '==' in a tuple",
+                                     iron_type_to_string(lt, ctx->arena),
+                                     op == IRON_TOK_EQUALS ? "==" : "!=",
+                                     iron_type_to_string(bad, ctx->arena));
+                            emit_error(ctx, IRON_ERR_TYPE_MISMATCH, be->span, msg,
+                                       "compare the elements after taking the tuple apart");
                         }
                     }
                     result = iron_type_make_primitive(IRON_TYPE_BOOL);
@@ -7640,22 +7704,33 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                    "comparison operands must have compatible types");
                     } else if ((op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS) &&
                                lt->kind != IRON_TYPE_NULL && rt->kind != IRON_TYPE_NULL &&
-                               !type_is_equatable(lt, 0) &&
-                               !is_unit_variant(be->left) && !is_unit_variant(be->right)) {
-                        /* `==` compares numbers, booleans, strings and enum
-                         * values; an object or a list has no equality, and
-                         * comparing one emitted C that does not compile. */
+                               !is_unit_variant(be->left) && !is_unit_variant(be->right) &&
+                               (type_unequatable_part(lt, false, 0) ||
+                                type_unequatable_part(rt, false, 0))) {
+                        /* `==` compares numbers, booleans, strings, enum
+                         * values, pointers and handles; anything else has no
+                         * equality, and comparing it emitted C that does not
+                         * compile. Both sides are tested: `S == A` with S an
+                         * interface passed when only the left one was. */
+                        const Iron_Type *bad = type_unequatable_part(lt, false, 0)
+                                                   ? lt : rt;
                         char msg[512];
                         snprintf(msg, sizeof(msg),
                                  "values of type '%s' cannot be compared with '%s'",
-                                 iron_type_to_string(lt, ctx->arena),
+                                 iron_type_to_string(bad, ctx->arena),
                                  op == IRON_TOK_EQUALS ? "==" : "!=");
                         emit_error(ctx, IRON_ERR_TYPE_MISMATCH, be->span, msg,
-                                   lt->kind == IRON_TYPE_ARRAY
+                                   bad->kind == IRON_TYPE_ARRAY || bad->kind == IRON_TYPE_VIEW
                                        ? "compare the elements"
-                                       : lt->kind == IRON_TYPE_ENUM
-                                           ? "an enum compares with == only when its payloads do"
-                                           : "compare their fields");
+                                   : bad->kind == IRON_TYPE_ENUM
+                                       ? "an enum compares with == only when its payloads do"
+                                   : bad->kind == IRON_TYPE_FUNC
+                                       ? "function values have no =="
+                                   : bad->kind == IRON_TYPE_INTERFACE
+                                       ? "interface values have no ==: compare what their methods return"
+                                   : bad->kind == IRON_TYPE_TUPLE
+                                       ? "compare the elements after taking the tuple apart"
+                                       : "compare their fields");
                     }
                     if ((op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS) &&
                         (lt->kind == IRON_TYPE_NULL) != (rt->kind == IRON_TYPE_NULL)) {

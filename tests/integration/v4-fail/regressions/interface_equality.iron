@@ -1,0 +1,16 @@
+-- Interface values have no ==; comparing two emitted C that did not
+-- compile. (#1667)
+interface S {
+    func n() -> Int
+}
+object A impl S {
+    val x: Int
+    func n() -> Int { return self.x }
+}
+func same(a: S, b: S) -> Bool {
+    return a == b
+}
+func main() {
+    val a = A(1)
+    println("{same(a, a)}")
+}

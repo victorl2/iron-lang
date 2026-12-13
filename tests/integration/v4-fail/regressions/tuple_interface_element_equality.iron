@@ -1,0 +1,15 @@
+-- An interface value has no ==, so a tuple holding one has none either;
+-- comparing two emitted C that did not compile. (#1667)
+interface S {
+    func n() -> Int
+}
+object A impl S {
+    val x: Int
+    func n() -> Int { return self.x }
+}
+func make(x: Int) -> S {
+    return A(x)
+}
+func main() {
+    println("{(make(1), 1) == (make(1), 1)}")
+}

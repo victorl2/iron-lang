@@ -1,0 +1,10 @@
+-- Undecided, #1667: rejected until the owner answers; if tuples compare
+-- element by element this moves to v4/regressions with output `true`.
+object P {
+    val id: Int
+}
+func main() {
+    val a = P(1)
+    val p: *P = a
+    println("{(p, 1) == (p, 1)}")
+}
