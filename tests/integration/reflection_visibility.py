@@ -55,6 +55,10 @@ enum HidE { A, B(Int) }
 pub enum OpenE { P, Q(Int) }
 pub func hid_e() -> HidE { return HidE.A }
 pub func hid_b() -> HidE { return HidE.B(1) }
+object HidS {
+    val n: Int
+    pub static func Make() -> Int { return 1 }
+}
 """
 
 # One statement per kind of use: (statement, the E0320 messages it gets
@@ -82,6 +86,8 @@ USES = {
     "method in a lambda": ("val g = func() -> Int { return r.priv_m() }",
                            [f"method 'Rec.priv_m' {PRIVATE}"]),
     "function in a nested block": ("if n == 0 { n += secret() }", [symbol("secret")]),
+    # `Type.Name(...)` is parsed as an enum construction (#1707).
+    "object through an uppercase static call": ("n += HidS.Make()", [symbol("HidS")]),
     "enum unit variant": ("val e = HidE.A", [ENUM]),
     "enum payload variant": ("val e = HidE.B(1)", [ENUM]),
     "enum qualified arm": ("match hid_e() { HidE.A -> { n += 1 }\n else -> { } }", [ENUM]),
@@ -92,6 +98,7 @@ USES = {
     "pub enum": ("match OpenE.Q(2) { OpenE.P -> { }\n Q(x) -> { n += x } }", []),
     "own private function": ("n += mine()", []),
     "own private object": ("n += Mine(1).v", []),
+    "own private object, uppercase static call": ("n += Mine.Make()", []),
     "pub function": ("n += open()", []),
     "pub global": ("n += OPEN_G", []),
     "pub method": ("n += r.pub_m()", []),
@@ -100,7 +107,10 @@ USES = {
 
 MAIN = """import other
 func mine() -> Int {{ return 3 }}
-object Mine {{ val v: Int }}
+object Mine {{
+    val v: Int
+    static func Make() -> Int {{ return 1 }}
+}}
 enum MineE {{ A, C(Int) }}
 func main() {{
     var n = 0
@@ -252,6 +262,33 @@ func main() {
             "src/lib.iron"])
     expect("generic: reported in the file of the function",
            [a for a in at if not a.startswith("src/lib.iron")], [])
+    # The same for `Type.Name(...)` and `Type.name(...)` of a private
+    # object of the function's file (#1707).
+    lib2 = """object Mine2 {
+    val n: Int
+    static func Make() -> Int { return 1 }
+    static func make() -> Int { return 2 }
+}
+pub func walk[T](x: T) -> Int {
+    var n = 0
+    comptime for f in fields(T) {
+        n += Mine2.Make() + Mine2.make()
+    }
+    return n
+}
+"""
+    main2 = """import lib
+pub object M2 {
+    pub val a: Int
+    pub val b: Int
+}
+func main() {
+    println("{walk(M2(1, 2))}")
+}
+"""
+    rc, errors, _, out = check({"lib.iron": lib2, "main.iron": main2}, "run")
+    expect("generic: an uppercase static call of the function's file", errors, [])
+    expect("generic: uppercase static call: output", out.strip().splitlines()[-1:], ["6"])
 
 
 def interface_default():
@@ -504,7 +541,31 @@ object Hidden { val n: Int }
     expect("the program of #1539: exit status", rc != 0, True)
 
 
+def issue_1707():
+    # A loop in other.iron over a type of main.iron calls other.iron's own
+    # private object through `Type.Name(...)`.
+    other = """object Mine2 {
+    val n: Int
+    static func Make() -> Int { return 1 }
+}
+pub func walk() -> Int {
+    var n = 0
+    comptime for f in fields(M) {
+        n += Mine2.Make()
+    }
+    return n
+}
+"""
+    main = """pub object M { pub val a: Int }
+func main() { println("{walk()}") }
+"""
+    rc, errors, _, out = check({"other.iron": other, "main.iron": main}, "run")
+    expect("the second program of #1707", errors, [])
+    expect("the second program of #1707: output", out.strip().splitlines()[-1:], ["1"])
+
+
 matrix()
+issue_1707()
 reflective_access()
 generated_forms()
 generic_function()
