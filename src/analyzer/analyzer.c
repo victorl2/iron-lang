@@ -157,6 +157,28 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
                                               const _Atomic bool *cancel_flag,
                                               Iron_AnalyzeResult result);
 
+/* The analysis whose generic instances and interface answers this thread
+ * holds: a byte of its arena, compared and never read. Both tables point
+ * into that arena, so they live as long as it does and are released when
+ * it is freed (#1526). An arena freed on another thread, or after a later
+ * analysis started on this one, finds another token and leaves the state
+ * alone: its owner releases it at its next analysis or with
+ * iron_analysis_thread_release(). */
+static _Thread_local const void *g_analysis_token;
+
+static void analysis_state_release(void *token) {
+    if (g_analysis_token != token) return;
+    g_analysis_token = NULL;
+    iron_generics_reset();
+    iron_type_set_program(NULL);
+}
+
+void iron_analysis_thread_release(void) {
+    g_analysis_token = NULL;
+    iron_generics_reset();
+    iron_type_set_program(NULL);
+}
+
 Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
                                            IronAnalysisMode mode,
                                            Iron_Arena *arena,
@@ -198,6 +220,12 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
     /* Which objects implement an interface decides whether its values can
      * be copied (#1341). */
     iron_type_set_program(program);
+    {
+        void *token = iron_arena_alloc(arena, 1, 1);
+        if (!token || !iron_arena_on_free(arena, analysis_state_release, token))
+            iron_oom_abort("analysis state");
+        g_analysis_token = token;
+    }
     int diag_mark = diags->count;
     for (int round = 0; ; round++) {
         /* Reflection is source expansion. Run it before each resolve round so

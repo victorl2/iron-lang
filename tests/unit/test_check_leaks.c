@@ -1,6 +1,7 @@
 /* What one check leaves behind on its thread (#1466): the method index and
  * effect table of the structural rule, the registered prelude files and
- * the file markers the lexer recorded. Each is released by its owner, so a
+ * the file markers the lexer recorded; the generic instances and the
+ * interface answers of the analysis (#1526). Each is released by its owner, so a
  * process that checks many programs (the language server) does not keep
  * the last one of each thread, and `ironc check` exits with nothing held.
  * Leak detection is on for this test in Linux sanitizer builds. The state
@@ -132,9 +133,178 @@ void test_prelude_release_forgets_the_prelude(void) {
     TEST_ASSERT_FALSE(g_marker_after);
 }
 
+/* A user generic used at a type argument: the analysis records the
+ * instance in its table of the thread. */
+static const char *GENERIC_USE =
+    "object Bag[T] {\n"
+    "    var xs: [T]\n"
+    "    init() {\n"
+    "        self.xs = []\n"
+    "    }\n"
+    "    func add(x: T) {\n"
+    "        self.xs.push(x)\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "func main() {\n"
+    "    var b = Bag[Int]()\n"
+    "    b.add(3)\n"
+    "    println(\"{b.xs.len()}\")\n"
+    "}\n";
+
+/* An interface value copied, with an implementor whose field is a `nocopy`
+ * object or not: whether the interface is nocopy is answered from the
+ * thread's cache. The two differ only in the field's type, so the two
+ * programs have the same layout and the same number of declarations. */
+static const char *IFACE_COPY_PLAIN =
+    "object Tokena {\n"
+    "    var n: Int\n"
+    "    init(n: Int) {\n"
+    "        self.n = n\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "nocopy object Tokenb {\n"
+    "    var n: Int\n"
+    "    init(n: Int) {\n"
+    "        self.n = n\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "interface Work {\n"
+    "    func run() -> Int\n"
+    "}\n"
+    "\n"
+    "object Job impl Work {\n"
+    "    var t: Tokena\n"
+    "    init(n: Int) {\n"
+    "        self.t = Tokena(n)\n"
+    "    }\n"
+    "    func run() -> Int {\n"
+    "        return self.t.n\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "func main() {\n"
+    "    var a: Work = Job(1)\n"
+    "    var b = a.copy()\n"
+    "    println(\"{a.run()} {b.run()}\")\n"
+    "}\n";
+
+static char *iface_copy_nocopy(void) {
+    /* IFACE_COPY_PLAIN with `Tokenb`, the nocopy object, as the field. */
+    size_t n = strlen(IFACE_COPY_PLAIN);
+    char *s = (char *)malloc(n + 1);
+    if (!s) return NULL;
+    memcpy(s, IFACE_COPY_PLAIN, n + 1);
+    const char *marks[] = { "var t: Tokena", "self.t = Tokena(n)" };
+    for (int i = 0; i < 2; i++) {
+        char *at = strstr(s, marks[i]);
+        if (!at) { free(s); return NULL; }
+        at[strlen(marks[i]) - (i == 0 ? 1 : 4)] = 'b';
+    }
+    return s;
+}
+
+/* One analysis of `src`, its arena freed: the number of errors, and of
+ * E0286 among them. */
+static int analyze_once(const char *src, int *copies) {
+    Iron_Arena    arena = iron_arena_create(131072);
+    Iron_DiagList diags = iron_diaglist_create();
+    (void)iron_analyze_buffer(src, strlen(src), "src/main.iron", IRON_ANALYSIS_MODE_CLI, &arena,
+                              &diags, NULL, 0);
+    int errors = diags.error_count;
+    if (copies) {
+        *copies = 0;
+        for (int i = 0; i < diags.count; i++)
+            if (diags.items[i].level == IRON_DIAG_ERROR &&
+                diags.items[i].code == IRON_ERR_COPY_OF_NOCOPY_TYPE)
+                (*copies)++;
+    }
+    iron_diaglist_free(&diags);
+    iron_arena_free(&arena);
+    return errors;
+}
+
+static void *generic_check(void *arg) {
+    (void)arg;
+    g_errors = analyze_once(GENERIC_USE, NULL);
+    /* The instance's clone is lexed with file markers, whose owner is the
+     * prelude release, as at the end of `ironc check`. */
+    iron_stdlib_prelude_release();
+    return NULL;
+}
+
+/* The instance table goes with the arena of its analysis (LeakSanitizer
+ * reports it otherwise: the thread has ended). */
+void test_generic_instances_go_with_the_analysis(void) {
+    g_errors = -1;
+    on_a_thread(generic_check);
+    TEST_ASSERT_EQUAL_INT(0, g_errors);
+}
+
+static void *iface_check(void *arg) {
+    (void)arg;
+    g_errors = analyze_once(IFACE_COPY_PLAIN, NULL);
+    return NULL;
+}
+
+/* The same for the interface cache. */
+void test_interface_answers_go_with_the_analysis(void) {
+    g_errors = -1;
+    on_a_thread(iface_check);
+    TEST_ASSERT_EQUAL_INT(0, g_errors);
+}
+
+/* Three analyses on one thread, each freed before the next: plain, nocopy,
+ * plain, or the other way round. The cache was kept while the program had
+ * the same address and the same number of declarations, so a program
+ * allocated where the one before it was freed was answered from that
+ * one's entries: E0286 missed or invented. Whether the address repeats
+ * depends on the allocator (it does in the unsanitized build;
+ * AddressSanitizer's quarantine keeps it from repeating), so this fails
+ * without the fix only where memory is reused at once. */
+static int g_runs[3], g_copies[3];
+static bool g_nocopy_first;
+
+static void *alternating_checks(void *arg) {
+    (void)arg;
+    char *nocopy = iface_copy_nocopy();
+    if (!nocopy) return NULL;
+    for (int i = 0; i < 3; i++) {
+        bool is_nocopy = (i % 2 == 0) == g_nocopy_first;
+        g_runs[i] = analyze_once(is_nocopy ? nocopy : IFACE_COPY_PLAIN, &g_copies[i]);
+    }
+    free(nocopy);
+    return NULL;
+}
+
+static void expect_alternating(bool nocopy_first) {
+    g_nocopy_first = nocopy_first;
+    for (int i = 0; i < 3; i++) g_runs[i] = g_copies[i] = -1;
+    on_a_thread(alternating_checks);
+    for (int i = 0; i < 3; i++) {
+        bool is_nocopy = (i % 2 == 0) == nocopy_first;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(is_nocopy ? 1 : 0, g_copies[i], is_nocopy ? "nocopy" : "plain");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(is_nocopy ? 1 : 0, g_runs[i], is_nocopy ? "nocopy" : "plain");
+    }
+}
+
+void test_interface_answers_of_one_program_are_not_another_s_plain_first(void) {
+    expect_alternating(false);
+}
+
+void test_interface_answers_of_one_program_are_not_another_s_nocopy_first(void) {
+    expect_alternating(true);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_structural_rule_holds_nothing_after_a_check);
     RUN_TEST(test_prelude_release_forgets_the_prelude);
+    RUN_TEST(test_generic_instances_go_with_the_analysis);
+    RUN_TEST(test_interface_answers_go_with_the_analysis);
+    RUN_TEST(test_interface_answers_of_one_program_are_not_another_s_plain_first);
+    RUN_TEST(test_interface_answers_of_one_program_are_not_another_s_nocopy_first);
     return UNITY_END();
 }

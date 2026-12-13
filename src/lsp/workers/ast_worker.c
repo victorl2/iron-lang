@@ -36,6 +36,7 @@
 #include "lsp/server/server.h"
 #include "lsp/server/notifications.h"
 #include "lsp/facade/compile.h"
+#include "analyzer/analyzer.h"
 #include "analyzer/stdlib_prepend.h"
 #include "runtime/iron_runtime.h"   /* IRON_THREAD_* + iron_cond_timedwait_ms */
 
@@ -100,9 +101,11 @@ static void worker_pull(IronLsp_Server *server, IronLsp_Document *doc,
 }
 
 /* The worker is ending (its document closed, or the server is shutting
- * down): what its last analysis registered on this thread goes with it. */
+ * down): what its last analysis registered on this thread goes with it,
+ * also when that analysis's arena was freed on another thread. */
 static void worker_exit(IronLsp_AstWorkerCtx *ctx) {
     iron_stdlib_prelude_release();
+    iron_analysis_thread_release();
     free(ctx);
 }
 

@@ -809,8 +809,11 @@ bool iron_type_is_shared_handle(const Iron_Type *t) {
  * interface. Per thread: the language server analyzes on several. */
 static _Thread_local const Iron_Program *g_impl_program;
 
+static void iface_cache_forget(void);
+
 void iron_type_set_program(const void *program) {
     g_impl_program = (const Iron_Program *)program;
+    iface_cache_forget();
 }
 
 static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, int depth,
@@ -870,6 +873,16 @@ static _Thread_local IfaceNocopyEntry *g_iface_cache;
 static _Thread_local size_t g_iface_cache_n, g_iface_cache_cap;
 static _Thread_local const Iron_Program *g_iface_cache_program;
 static _Thread_local int g_iface_cache_decls;
+
+/* An entry answers for one analysis only: a later program may be allocated
+ * where this one was, with as many declarations (#1526). */
+static void iface_cache_forget(void) {
+    free(g_iface_cache);
+    g_iface_cache = NULL;
+    g_iface_cache_n = g_iface_cache_cap = 0;
+    g_iface_cache_program = NULL;
+    g_iface_cache_decls = 0;
+}
 
 static const Iron_ObjectDecl *iface_nocopy_cached(const Iron_InterfaceDecl *iface,
                                                   const Iron_Type **path, int depth) {

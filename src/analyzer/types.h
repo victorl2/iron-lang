@@ -313,7 +313,8 @@ const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t);
  * implementors is or holds a nocopy object (#1341): adding such an
  * implementor makes the interface's values move-only program-wide. The
  * declarations are read from the program set here (per thread; the
- * analyzer sets it before resolving). */
+ * analyzer sets it before resolving, and to NULL when the analysis's arena
+ * is freed). Setting it forgets every answer given for the program before. */
 void iron_type_set_program(const void *program);   /* an Iron_Program */
 /* The implementor that makes interface type `iface` nocopy, or NULL. */
 const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface);

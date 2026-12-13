@@ -23,11 +23,13 @@
 
 #include <stdbool.h>
 
-/* Forget every instance (start of an analysis). The table is per thread and
- * its names and type arguments live in the analysis arena, so anything that
- * runs resolve and typecheck itself, outside iron_analyze, calls this before
- * each analysis too: an entry left by an analysis whose arena was freed is
- * read by the next lookup. */
+/* Forget every instance. The table is per thread and its names and type
+ * arguments live in the analysis arena: iron_analyze_with_mode calls this
+ * at the start of an analysis and again when the analysis's arena is freed
+ * (or iron_analysis_thread_release does). Anything that runs resolve and
+ * typecheck itself, outside iron_analyze, calls it before each analysis
+ * too: an entry left by an analysis whose arena was freed is read by the
+ * next lookup. */
 struct Iron_Scope;
 void iron_generics_reset(void);
 
