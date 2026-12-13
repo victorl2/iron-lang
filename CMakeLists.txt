@@ -2191,6 +2191,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_private_types OK"
         TIMEOUT 300
     )
+    # What a generic body of a stub calls is declared in the stub (#1614).
+    add_test(
+        NAME test_stub_private_funcs
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_private_funcs.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_private_funcs PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_private_funcs OK"
+        TIMEOUT 300
+    )
     add_test(
         NAME test_borrow_contracts
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_contracts.sh $<TARGET_FILE:iron>

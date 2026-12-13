@@ -1533,10 +1533,13 @@ static void stub_emit_borrow(FILE *out, const char *indent, const Iron_Node *dec
         g_stub_borrow->emit(g_stub_borrow->ctx, decl, indent, out);
 }
 
+/* A function of the library, defined in its archive: the signature and an
+ * empty body. A private one (one a generic body the stub prints names) is
+ * written without `pub`. */
 static void stub_emit_func(FILE *out, Iron_FuncDecl *fd) {
     stub_emit_leading(out, "", fd->doc_comment, fd->directives, fd->directive_count);
     stub_emit_borrow(out, "", (const Iron_Node *)fd);
-    fprintf(out, "pub func %s", fd->name ? fd->name : "?");
+    fprintf(out, "%sfunc %s", fd->is_pub ? "pub " : "", fd->name ? fd->name : "?");
     stub_emit_generic_params(out, fd->generic_params, fd->generic_param_count);
     stub_emit_params(out, fd->params, fd->param_count);
     if (fd->return_type) {
@@ -1634,6 +1637,65 @@ static bool stub_method_implements(Iron_ObjectDecl *od, Iron_Program *prog, cons
     return false;
 }
 
+/* ── Private methods a stub names (#1614) ────────────────────────────────
+ *
+ * The body of a generic function or method is printed whole, and it may
+ * call a private method of a library object that is not generic. Such a
+ * method is declared in its object, without `pub`, once anything the stub
+ * prints names it (see StubPrivate). The methods of one name are taken
+ * together, whichever object they are of: the text does not say. */
+typedef struct {
+    Iron_MethodDecl *md;
+    bool             taken;
+} StubMethod;
+
+static StubMethod *g_stub_methods;      /* sorted by method name */
+static size_t      g_stub_method_count;
+
+static int stub_cmp_private_method(const void *a, const void *b) {
+    const StubMethod *x = (const StubMethod *)a, *y = (const StubMethod *)b;
+    return strcmp(x->md->method_name, y->md->method_name);
+}
+
+/* The first private method named `name` (of `len` bytes), or the count. */
+static size_t stub_method_first(const char *name, size_t len) {
+    size_t lo = 0, hi = g_stub_method_count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        const char *mn = g_stub_methods[mid].md->method_name;
+        int c = strncmp(mn, name, len);
+        if (c == 0 && mn[len] != '\0') c = 1;
+        if (c < 0) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+static bool stub_method_taken(const Iron_MethodDecl *md) {
+    if (!md->method_name || g_stub_method_count == 0) return false;
+    size_t len = strlen(md->method_name);
+    for (size_t i = stub_method_first(md->method_name, len); i < g_stub_method_count; i++) {
+        const StubMethod *m = &g_stub_methods[i];
+        if (strcmp(m->md->method_name, md->method_name) != 0) break;
+        if (m->md == md) return m->taken;
+    }
+    return false;
+}
+
+/* One method of an object the stub declares: the whole source of a generic
+ * one or of one of a generic object, the signature of any other. */
+static void stub_emit_object_method(FILE *out, Iron_ObjectDecl *od, Iron_MethodDecl *md) {
+    if (od->generic_param_count || md->generic_param_count) {
+        stub_emit_borrow(out, "    ", (const Iron_Node *)md);
+        Iron_StrBuf buf = iron_strbuf_create(256);
+        PrintCtx ctx = { .sb = &buf, .indent_level = 1 };
+        print_method_in_block(&ctx, md);
+        fprintf(out, "    %s\n", iron_strbuf_get(&buf));
+        iron_strbuf_free(&buf);
+    } else {
+        stub_emit_method(out, md);
+    }
+}
+
 /* Emit an object: header line, fields preserved (type only), methods
  * regrouped from prog->decls by type_name (alphabetic by method_name).
  * A private object (one a public declaration names) is written without
@@ -1685,11 +1747,12 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
         /* What a consumer runs without naming it is declared whether or
          * not it is `pub`: an `init`, which `Name(args)` calls, and the
          * `drop` and `copy` blocks (#1611). Without them the consumer
-         * built the value field by field and ran no block. */
+         * built the value field by field and ran no block. So is a
+         * private method that a generic body of the stub names (#1614). */
         if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
         if (!md->is_pub && !od->generic_param_count &&
             !md->is_init && !md->is_drop && !md->is_copy &&
-            !stub_method_implements(od, prog, md->method_name))
+            !stub_method_implements(od, prog, md->method_name) && !stub_method_taken(md))
             continue;
         if (md->is_array_extension) continue;
         /* Pitfall 4: drop patch-sourced methods. A `drop` or `copy` block
@@ -1704,17 +1767,7 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
     }
     if (mc > 1) qsort(methods, mc, sizeof(*methods), stub_cmp_method_name);
     for (size_t mi = 0; mi < mc; mi++) {
-        Iron_MethodDecl *md = methods[mi];
-        if (od->generic_param_count || md->generic_param_count) {
-            stub_emit_borrow(out, "    ", (const Iron_Node *)md);
-            Iron_StrBuf buf = iron_strbuf_create(256);
-            PrintCtx ctx = { .sb = &buf, .indent_level = 1 };
-            print_method_in_block(&ctx, md);
-            fprintf(out, "    %s\n", iron_strbuf_get(&buf));
-            iron_strbuf_free(&buf);
-        } else {
-            stub_emit_method(out, md);
-        }
+        stub_emit_object_method(out, od, methods[mi]);
     }
     free(methods);
 
@@ -1766,7 +1819,7 @@ static void stub_emit_interface(FILE *out, Iron_InterfaceDecl *iface) {
     fputs("}\n\n", out);
 }
 
-/* ── Private types a stub names (#1430) ──────────────────────────────────
+/* ── Private declarations a stub names (#1430, #1614) ────────────────────
  *
  * What the stub prints for a public declaration can name a private object,
  * enum or interface of the library: a field of a public object (private
@@ -1774,6 +1827,14 @@ static void stub_emit_interface(FILE *out, Iron_InterfaceDecl *iface) {
  * payload, an `impl` list, a generic bound, or anything in the source of a
  * public generic template. The stub declares, without `pub`, every such
  * private type, and the private types those name in turn.
+ *
+ * The source of a generic template can also call a private function of
+ * the library or a private method of one of its objects. The consumer
+ * instantiates the template, so the stub declares those too, without
+ * `pub`: a function that is not generic by its signature (the archive
+ * defines it, as it does a public one), a generic one by its whole source,
+ * an `extern func` as the library declares it, a method inside its object
+ * (StubMethod). What these name in turn is declared the same way.
  *
  * The names are taken from the text the stub prints, lexed as Iron: every
  * identifier, and every word inside a string literal (an interpolation is
@@ -1783,7 +1844,7 @@ static void stub_emit_interface(FILE *out, Iron_InterfaceDecl *iface) {
 typedef struct {
     Iron_Node  *decl;
     const char *name;
-    int         rank;    /* 0 enum, 1 interface, 2 object: the stub's order */
+    int         rank;    /* 0 enum, 1 interface, 2 object, 3 function: the stub's order */
     bool        taken;
     char       *text;    /* what the stub prints for it, once taken */
     size_t      len;
@@ -1794,6 +1855,9 @@ typedef struct {
     size_t       count;
     size_t      *queue;  /* taken, not yet scanned */
     size_t       qlen, qcap;
+    size_t      *mqueue; /* private methods (g_stub_methods) taken, not yet scanned */
+    size_t       mqlen, mqcap;
+    bool         methods_taken;
 } StubPrivates;
 
 static int stub_cmp_private(const void *a, const void *b) {
@@ -1815,6 +1879,14 @@ static void stub_private_add(StubPrivates *ps, size_t *cap, Iron_Node *d) {
             rank = 2;
             is_private = !((Iron_ObjectDecl *)d)->is_pub && !((Iron_ObjectDecl *)d)->is_patch;
             break;
+        case IRON_NODE_FUNC_DECL: {
+            /* An `extern func` is never among the public declarations,
+             * `pub` or not: it is declared once something names it. */
+            Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
+            rank = 3;
+            is_private = (!fd->is_pub || fd->is_extern) && !fd->is_test;
+            break;
+        }
         default: return;
     }
     const char *name = stub_decl_name(d);
@@ -1828,9 +1900,10 @@ static void stub_private_add(StubPrivates *ps, size_t *cap, Iron_Node *d) {
     ps->items[ps->count++] = (StubPrivate){ .decl = d, .name = name, .rank = rank };
 }
 
-/* Take every private type named `name` (a name has one, but an object and
- * an enum of one name would both be reported E0201 by the library's own
- * build only after this point). */
+/* Take every private type and function named `name` (a name has one, but
+ * an object and an enum of one name would both be reported E0201 by the
+ * library's own build only after this point), and the private methods of
+ * that name. */
 static void stub_private_take(StubPrivates *ps, const char *name, size_t len) {
     size_t lo = 0, hi = ps->count;
     while (lo < hi) {
@@ -1850,6 +1923,18 @@ static void stub_private_take(StubPrivates *ps, const char *name, size_t len) {
         }
         ps->queue[ps->qlen++] = i;
     }
+    for (size_t i = stub_method_first(name, len); i < g_stub_method_count; i++) {
+        StubMethod *m = &g_stub_methods[i];
+        if (strncmp(m->md->method_name, name, len) != 0 || m->md->method_name[len] != '\0') break;
+        if (m->taken) continue;
+        m->taken = true;
+        ps->methods_taken = true;
+        if (ps->mqlen == ps->mqcap) {
+            ps->mqcap = ps->mqcap ? ps->mqcap * 2 : 8;
+            ps->mqueue = (size_t *)realloc(ps->mqueue, ps->mqcap * sizeof(*ps->mqueue));
+        }
+        ps->mqueue[ps->mqlen++] = i;
+    }
 }
 
 static bool stub_word_start(char c) {
@@ -1860,9 +1945,10 @@ static bool stub_word_char(char c) {
     return stub_word_start(c) || (c >= '0' && c <= '9');
 }
 
-/* Take the private types named in `text`, Iron source the stub prints. */
+/* Take the private declarations named in `text`, Iron source the stub
+ * prints. */
 static void stub_private_scan(StubPrivates *ps, const char *text, size_t len) {
-    if (ps->count == 0 || len == 0) return;
+    if ((ps->count == 0 && g_stub_method_count == 0) || len == 0) return;
     char *src = (char *)malloc(len + 1);
     memcpy(src, text, len);
     src[len] = '\0';
@@ -1917,7 +2003,29 @@ static void stub_emit_private(FILE *out, StubPrivate *p, Iron_Program *prog) {
     switch (p->rank) {
         case 0: stub_emit_enum(out, (Iron_EnumDecl *)p->decl); break;
         case 1: stub_emit_interface(out, (Iron_InterfaceDecl *)p->decl); break;
-        default: stub_emit_object(out, (Iron_ObjectDecl *)p->decl, prog); break;
+        case 2: stub_emit_object(out, (Iron_ObjectDecl *)p->decl, prog); break;
+        default: {
+            Iron_FuncDecl *fd = (Iron_FuncDecl *)p->decl;
+            if (fd->is_extern) {
+                /* A C function, as the library declares it. */
+                stub_emit_leading(out, "", fd->doc_comment, fd->directives, fd->directive_count);
+                fprintf(out, "%sextern func %s", fd->is_pub ? "pub " : "", fd->name);
+                stub_emit_params(out, fd->params, fd->param_count);
+                if (fd->return_type) {
+                    fprintf(out, " -> ");
+                    stub_emit_type_ann(out, fd->return_type);
+                }
+                stub_emit_trailing(out, fd->directives, fd->directive_count);
+                fputs("\n\n", out);
+            } else if (fd->generic_param_count) {
+                stub_emit_borrow(out, "", p->decl);
+                iron_print_ast_to_file(p->decl, NULL, out);
+                fputs("\n\n", out);
+            } else {
+                stub_emit_func(out, fd);
+            }
+            break;
+        }
     }
 }
 
@@ -1986,8 +2094,68 @@ static void stub_private_take_implementors(StubPrivates *ps, Iron_Program *prog)
     }
 }
 
-/* The public declarations, then the private types they name (see
- * StubPrivate) and the private implementors of the interfaces declared. */
+/* The object named `name` that is not a patch, or NULL. */
+static Iron_ObjectDecl *stub_object_named(Iron_Program *prog, const char *name) {
+    for (int k = 0; k < prog->decl_count + prog->generic_template_count; k++) {
+        Iron_Node *d = k < prog->decl_count ? prog->decls[k] : prog->generic_templates[k - prog->decl_count];
+        if (d && d->kind == IRON_NODE_OBJECT_DECL && !((Iron_ObjectDecl *)d)->is_patch &&
+            ((Iron_ObjectDecl *)d)->name && strcmp(((Iron_ObjectDecl *)d)->name, name) == 0)
+            return (Iron_ObjectDecl *)d;
+    }
+    return NULL;
+}
+
+/* The private methods a generic body could call: those of the objects that
+ * are not generic (a generic object is printed with all of its methods).
+ * What a patch gives a type is not in a stub at all. */
+static void stub_methods_collect(Iron_Program *prog) {
+    size_t cap = 0;
+    for (int k = 0; k < prog->decl_count + prog->generic_template_count; k++) {
+        Iron_Node *d = k < prog->decl_count ? prog->decls[k] : prog->generic_templates[k - prog->decl_count];
+        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
+        Iron_MethodDecl *md = (Iron_MethodDecl *)d;
+        if (md->is_pub || md->is_init || md->is_drop || md->is_copy || md->is_array_extension ||
+            md->is_patch_member || md->is_synth_accessor || !md->method_name || !md->type_name)
+            continue;
+        Iron_ObjectDecl *od = stub_object_named(prog, md->type_name);
+        if (!od || od->generic_param_count) continue;
+        if (g_stub_method_count == cap) {
+            cap = cap ? cap * 2 : 8;
+            g_stub_methods = (StubMethod *)realloc(g_stub_methods, cap * sizeof(*g_stub_methods));
+        }
+        g_stub_methods[g_stub_method_count++] = (StubMethod){ .md = md };
+    }
+    if (g_stub_method_count > 1)
+        qsort(g_stub_methods, g_stub_method_count, sizeof(*g_stub_methods), stub_cmp_private_method);
+}
+
+/* What a private method taken just now names, when the stub declares its
+ * object: that object was printed without it. (An object taken later is
+ * printed with it.) */
+static bool stub_private_scan_method(StubPrivates *ps, Iron_Program *prog, Iron_MethodDecl *md) {
+    Iron_ObjectDecl *od = stub_object_named(prog, md->type_name);
+    if (!od) return true;
+    if (!od->is_pub) {
+        bool declared = false;
+        for (size_t i = 0; i < ps->count && !declared; i++)
+            declared = ps->items[i].decl == (Iron_Node *)od && ps->items[i].taken;
+        if (!declared) return true;
+    }
+    FILE *one = tmpfile();
+    if (!one) return false;
+    stub_emit_object_method(one, od, md);
+    size_t len = 0;
+    char *text = stub_read_back(one, &len);
+    fclose(one);
+    if (!text) return false;
+    stub_private_scan(ps, text, len);
+    free(text);
+    return true;
+}
+
+/* The public declarations, then the private types and functions they name
+ * (see StubPrivate) and the private implementors of the interfaces
+ * declared. */
 static int stub_print(Iron_Program *prog, FILE *out) {
     if (!prog) return 0;
     StubPrivates ps = {0};
@@ -1996,11 +2164,13 @@ static int stub_print(Iron_Program *prog, FILE *out) {
         Iron_Node *d = k < prog->decl_count ? prog->decls[k] : prog->generic_templates[k - prog->decl_count];
         if (d) stub_private_add(&ps, &cap, d);
     }
-    if (ps.count == 0) return stub_print_public(prog, out);
-    qsort(ps.items, ps.count, sizeof(*ps.items), stub_cmp_private);
+    stub_methods_collect(prog);
+    if (ps.count == 0 && g_stub_method_count == 0) return stub_print_public(prog, out);
+    if (ps.count > 1) qsort(ps.items, ps.count, sizeof(*ps.items), stub_cmp_private);
 
     /* Without a scratch file to read the printed text back from, every
-     * private type is declared: more than needed, never less. */
+     * private type, function and method is declared: more than needed,
+     * never less. */
     bool all = false;
     int emitted = 0;
     FILE *tmp = tmpfile();
@@ -2011,16 +2181,20 @@ static int stub_print(Iron_Program *prog, FILE *out) {
         text = stub_read_back(tmp, &len);
         fclose(tmp);
     }
-    if (text) {
-        fwrite(text, 1, len, out);
-        stub_private_scan(&ps, text, len);
-        free(text);
-    } else {
-        emitted = stub_print_public(prog, out);
-        all = true;
-    }
-    if (!all) stub_private_take_implementors(&ps, prog);
-    while (!all && ps.qlen > 0) {
+    if (text) stub_private_scan(&ps, text, len);
+    else all = true;
+    while (!all) {
+        if (ps.mqlen > 0) {
+            if (!stub_private_scan_method(&ps, prog, g_stub_methods[ps.mqueue[--ps.mqlen]].md)) all = true;
+            continue;
+        }
+        if (ps.qlen == 0) {
+            /* Everything taken is scanned: the interfaces declared so far
+             * have implementors too, which may name more. */
+            stub_private_take_implementors(&ps, prog);
+            if (ps.qlen == 0 && ps.mqlen == 0) break;
+            continue;
+        }
         StubPrivate *p = &ps.items[ps.queue[--ps.qlen]];
         FILE *one = tmpfile();
         if (one) {
@@ -2033,20 +2207,29 @@ static int stub_print(Iron_Program *prog, FILE *out) {
             break;
         }
         stub_private_scan(&ps, p->text, p->len);
-        /* A private interface taken just now has implementors too. */
-        if (ps.qlen == 0) stub_private_take_implementors(&ps, prog);
     }
-    for (int rank = 0; rank <= 2; rank++) {
+    for (size_t i = 0; all && i < g_stub_method_count; i++) g_stub_methods[i].taken = true;
+    /* The text read back stands, unless a method was taken after its
+     * object was printed: then everything is printed again. */
+    bool again = all || ps.methods_taken;
+    if (again) emitted = stub_print_public(prog, out);
+    else fwrite(text, 1, len, out);
+    free(text);
+    for (int rank = 0; rank <= 3; rank++) {
         for (size_t i = 0; i < ps.count; i++) {
             StubPrivate *p = &ps.items[i];
             if (p->rank != rank || !(p->taken || all)) continue;
-            if (p->text && !all) fwrite(p->text, 1, p->len, out);
+            if (p->text && !again) fwrite(p->text, 1, p->len, out);
             else stub_emit_private(out, p, prog);
         }
     }
     for (size_t i = 0; i < ps.count; i++) free(ps.items[i].text);
     free(ps.items);
     free(ps.queue);
+    free(ps.mqueue);
+    free(g_stub_methods);
+    g_stub_methods = NULL;
+    g_stub_method_count = 0;
     return emitted;
 }
 
