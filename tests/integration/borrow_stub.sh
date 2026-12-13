@@ -273,8 +273,9 @@ grep -q '`Slot.set` keeps `x` in `self`, shapes.iron-stub:' <<< "${out}" \
 stub_kept="$(errors <<< "${out}")"
 
 # A task that calls a library function which writes a global of the
-# library: the stub names the global. A reader of it is not reported, since
-# nothing in the consumer says who writes it.
+# library: the stub names the global. A reader of it is reported too: the
+# consumer sees no body of the library, so the global counts as written
+# (#1721; `count` writes it here).
 cat > racing.iron <<'IRON'
 //iron:borrow
 func main() {
@@ -298,7 +299,9 @@ out="$(check)" && { echo "${out}"; fail "a task that writes a library global thr
 grep -qF 'error[E0380]: task `worker` calls `count`, which writes the global `served` without a lock' <<< "${out}" \
     || { echo "${out}"; fail "racing: no E0380 naming the global"; }
 pack lib/target/shapes.iron-stub reading.iron
-out="$(check)" || { echo "${out}"; fail "a task that reads a library global through a call is rejected"; }
+out="$(check)" && { echo "${out}"; fail "a task that reads a library global through a call is accepted"; }
+grep -qF 'error[E0380]: task `worker` calls `served_so_far`, which reads the global `served`, which its library may write without a lock' <<< "${out}" \
+    || { echo "${out}"; fail "reading: no E0380 naming the global"; }
 
 # A closure the library function runs before it reads its pointer: the stub
 # says that it calls it and what it uses afterwards.

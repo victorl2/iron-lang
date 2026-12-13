@@ -588,6 +588,37 @@ as a `var` argument in a task counts as a write to that global
 the touching function are part of the summary's signature in the cache
 key.
 
+A global of a library reached through its stub (#1721) has no declaration
+in the consumer and no body that writes it, so `build_written` knows
+nothing of it. An entry with no declaration is therefore taken as written:
+a task that calls a function whose summary lists it as read is `E0380`
+("which its library may write without a lock"). The library lists a global
+as read only when it is a `var` or holds a function or an interface value,
+so a `val` of plain data is never named. Two things keep the entry the
+library's own. A name in a stub's summary is looked up among the standard
+library and the stubs only (`read_named_globals`): a global the consumer
+declares with that name is another variable, and taking it for the
+library's gave the library's global the consumer's writers, and dropped it
+altogether when the consumer's was a lock. And the two sets of a summary
+are keyed by the name and by whether the entry has a declaration
+(`add_global`), so a function that reads its own `counter` and calls into
+a library that reads the library's `counter` keeps both; the text names
+it once. The entry of a stub carries the stub's function as the one that
+touches the global, for the report through a caller. Known over-rejection,
+pinned in `tests/integration/stub_thread_globals.sh` (`unwritten-var`,
+`plain-function-value`): a `var` no function of the library writes, and a
+`val` function value that captures nothing, are read by a task freely with
+the library's source and rejected through its stub, which does not state
+either fact (#1734). `tests/fuzz/stub_thread_fuzz.py` generates a library
+and a consumer of 12 tasks for each seed and requires, with the stub and
+with the source, the verdict of its own model for each task; with
+`--same-name` the consumer declares globals with the names of the
+library's. At the time of the change seeds 1 to 3000 agreed (22,258 tasks
+rejected with the stub and 13,742 accepted, 10,032 of the rejected ones
+accepted with the source; with `--same-name` 21,163 and 14,837); with the
+compiler before it 251 of the first 300 seeds had a task accepted that the
+model rejects.
+
 `main_thread` is the label of the function that must run on the main
 thread, NULL for one that runs anywhere. A stub declares it
 (`main-thread`), and a function takes it from a callee it calls outside a

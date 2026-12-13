@@ -3683,7 +3683,9 @@ static const char *callee_label(const Iron_Node *d, char *buf, size_t n) {
  * writes it, with the function that touches it. A declared summary that
  * says only that globals are written (`globals(w)`) is reported without a
  * name; one that says only that some are read is not, since nothing says
- * they are ever written. */
+ * they are ever written. A global a library's stub names has no
+ * declaration and no body in the program: a read of it is reported as
+ * one of a written global. */
 static void check_call_globals(Ctx *c, const Iron_Node *call) {
     const Iron_Node *callee = iron_borrow_call_target(c->summaries, call);
     const Iron_BorrowSummary *s = callee ? iron_borrow_summary_of(c->summaries, callee) : NULL;
@@ -3733,9 +3735,14 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
                     continue;
                 }
             }
-            /* A read matters when the global is written at all; one named
-             * by a library's stub is not known to be. */
-            if (!is_write && !w) continue;
+            /* A read matters when the global is written at all. One with
+             * no declaration is a library's, named by its stub: the
+             * program sees none of the library's bodies, so nothing here
+             * says it is never written, and the library lists a global
+             * as read only when it is a `var` or holds a function or an
+             * interface value. It counts as written (#1721). */
+            bool far = !g->decl;
+            if (!is_write && !w && !far) continue;
             if (g->decl && !report_once(c, g->decl)) continue;
             if (!g->decl && !report_once(c, callee)) continue;
             in[0] = '\0';
@@ -3743,7 +3750,9 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
                 snprintf(in, sizeof(in), " (in `%s`)", g->in);
             snprintf(msg, sizeof(msg), "%s calls `%s`, which %s the global `%s`%s%s", who, name,
                      is_write ? "writes" : "reads", g->name, in,
-                     is_write ? " without a lock" : ", which is written without a lock");
+                     is_write ? " without a lock"
+                     : w ? ", which is written without a lock"
+                         : ", which its library may write without a lock");
             if (w)
                 snprintf(related, sizeof(related), "written here%s%s%s",
                          w->writer ? ", in `" : "", w->writer ? w->writer : "",

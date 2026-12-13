@@ -5290,6 +5290,16 @@ writes it when it assigns a field of its receiver, grows a list of it or
 stores an argument in it, and so does a function that is given the address
 of the global and assigns through it.
 
+A global of a library that the program uses through the library's stub
+has no declaration in the program, and the program sees none of the
+library's functions. The stub names the globals each public function may
+read and may write, and a task that calls a function which reads one is
+reported as for a global that is written: ``task `w` calls `read_it`,
+which reads the global `counter`, which its library may write without a
+lock``. This holds also when no function of the library writes it, which
+the stub does not say. A global the program declares with the same name
+is another variable.
+
 <!-- doctest-expect-error: E0380 -->
 ```iron
 var hits = 0
