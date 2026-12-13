@@ -19,6 +19,8 @@
 #   iron_rc_enabled                 0 when results may be reused and recorded
 #   iron_rc_inputs LABEL ARG...     prints the inputs digest; ARG is
 #                                   file:PATH (content), text:STRING
+#   iron_rc_digest LABEL ARG...     the same without the environment
+#   iron_rc_artifact DIGEST OUT COMMAND...  keeps a slow-to-build file
 #   iron_rc_dir DIGEST              prints (and creates) the directory to
 #                                   export as IRON_BUILD_KEY_DIR
 #   iron_rc_unlinked KEY_FILE       0 when the build stopped at a recorded pass
@@ -103,12 +105,13 @@ iron_rc_env() {
         LC_ALL=C sort
 }
 
-iron_rc_inputs() {
+# iron_rc_digest LABEL ARG...: the host and the arguments (file:PATH by
+# content, text:STRING), for something that does not see the environment.
+iron_rc_digest() {
     {
         printf 'iron-test-result 1\n%s\n' "$1"
         shift
         iron_rc_host
-        iron_rc_env
         # The texts and a line per file in order; then the files' digests,
         # from one process.
         _iron_rc_n=$#
@@ -125,7 +128,7 @@ iron_rc_inputs() {
                         printf 'file (absent)\n'
                     fi ;;
                 text:*) printf 'text %s\n' "${_iron_rc_arg#text:}" ;;
-                *) echo "iron_rc_inputs: bad argument ${_iron_rc_arg}" >&2; return 2 ;;
+                *) echo "iron_rc_digest: bad argument ${_iron_rc_arg}" >&2; return 2 ;;
             esac
         done
         if [ $# -gt 0 ]; then
@@ -136,6 +139,11 @@ iron_rc_inputs() {
             fi
         fi
     } | iron_rc_sha256
+}
+
+# iron_rc_inputs LABEL ARG...: the same with the environment, for a test.
+iron_rc_inputs() {
+    iron_rc_digest "$@" "text:$(iron_rc_env)"
 }
 
 iron_rc_dir() {
@@ -216,7 +224,10 @@ iron_rc_cpu() {
     sysctl -n machdep.cpu.brand_string 2>/dev/null || true
 }
 
-# The C++ compiler as a test would call it: its path and what it says it is.
+# The C++ compiler as a test would call it: its path, what it says it is,
+# and the variables that add to what it reads.
 iron_rc_cxx() {
-    printf '%s %s\n' "$(command -v "${CXX:-c++}")" "$("${CXX:-c++}" --version 2>/dev/null | head -1)"
+    printf '%s %s [%s] [%s] [%s] [%s]\n' "$(command -v "${CXX:-c++}")" \
+        "$("${CXX:-c++}" --version 2>/dev/null | head -1)" \
+        "${CPATH:-}" "${CPLUS_INCLUDE_PATH:-}" "${LIBRARY_PATH:-}" "${CCC_OVERRIDE_OPTIONS:-}"
 }

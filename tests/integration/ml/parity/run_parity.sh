@@ -86,7 +86,7 @@ esac
 ref_digest=
 rc_dir=
 if iron_rc_enabled && [ -n "$root" ]; then
-    ref_digest=$(iron_rc_inputs "ml parity native side" "file:$HERE/parity_ref.cpp" \
+    ref_digest=$(iron_rc_digest "ml parity native side" "file:$HERE/parity_ref.cpp" \
         "file:$root/manifest.txt" "text:$root" "text:$(iron_rc_cxx)" "text:-std=c++20 -O1") || ref_digest=
     if [ $GPU = 0 ] && [ -z "${IRON_ML_PARITY_EVIDENCE:-}" ] && [ -n "$ref_digest" ]; then
         rc_dir=$(iron_rc_dir "$(iron_rc_inputs "ml parity asan=$ASAN" "file:$0" \

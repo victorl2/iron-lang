@@ -76,7 +76,7 @@ for src in "$HERE"/*.iron; do
     fi
     ref_digest=
     if iron_rc_enabled; then
-        ref_digest=$(iron_rc_inputs "ml frontend native side" "file:$HERE/${name}_ref.cpp" \
+        ref_digest=$(iron_rc_digest "ml frontend native side" "file:$HERE/${name}_ref.cpp" \
             "file:$root/manifest.txt" "text:$root" "text:$(iron_rc_cxx)" "text:-std=c++20 -O1") || ref_digest=
     fi
     if ! iron_rc_artifact "$ref_digest" "$WORK/${name}_ref" \
