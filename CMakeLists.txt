@@ -2163,6 +2163,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_changes OK"
         TIMEOUT 300
     )
+    # A task that reaches a global of a library through its stub (#1721).
+    add_test(
+        NAME test_stub_thread_globals
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_thread_globals.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_thread_globals PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_thread_globals OK"
+        TIMEOUT 300
+    )
     # An interface value and a list of them have one layout in a library
     # and in its consumer (#1684).
     add_test(
@@ -2757,6 +2766,22 @@ if(Python3_EXECUTABLE)
     set_tests_properties(stub_changes_fuzz_far PROPERTIES
         LABELS "borrow" TIMEOUT 900
         PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
+    # Tasks that reach a library's globals, checked against the stub and
+    # against the source (#1721): every task gets the verdict of the
+    # generator's model from both, and with `--same-name` the consumer
+    # declares globals with the names of the library's.
+    add_test(NAME stub_thread_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_thread_fuzz.py
+            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_thread_fuzz 1 400)
+    set_tests_properties(stub_thread_fuzz PROPERTIES
+        LABELS "borrow" TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "stub_thread_fuzz OK")
+    add_test(NAME stub_thread_fuzz_same_name
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_thread_fuzz.py
+            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_thread_fuzz_same_name 1 400 --same-name)
+    set_tests_properties(stub_thread_fuzz_same_name PROPERTIES
+        LABELS "borrow" TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "stub_thread_fuzz OK")
     endif()
     # The same for concurrency (spawn / await, Mutex, channels, parallel
     # for; outputs deterministic by construction) and for arenas.

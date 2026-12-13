@@ -219,6 +219,9 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
     int at = 0;
     while (at < *count) {
         int c = strcmp((*set)[at].name, g.name);
+        /* A global of a library, which has no declaration here, is not the
+         * program's global of the same name: it sorts after it. */
+        if (c == 0) c = (int)!(*set)[at].decl - (int)!g.decl;
         if (c == 0) {
             /* The set is the summary's own: mark a whole assignment. */
             if (!g.assigned || (*set)[at].assigned) return false;
@@ -275,7 +278,7 @@ static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, 
     const Iron_BorrowGlobal *set = write ? s->written_globals : s->read_globals;
     int count = write ? s->written_global_count : s->read_global_count;
     for (int i = 0; i < count; i++) {
-        if (strcmp(set[i].name, name) != 0) continue;
+        if (!set[i].decl || strcmp(set[i].name, name) != 0) continue;
         if (!assigned || set[i].assigned) return false;
         ((Iron_BorrowGlobal *)set)[i].assigned = true;
         return true;
@@ -437,7 +440,11 @@ static void text_globals(Text *t, const char *mode, const Iron_BorrowGlobal *set
     for (int i = 0; i < count; i++) need += strlen(set[i].name) + 1;
     char *item = BORROW_ARRAY(t->arena, char, need);
     size_t at = (size_t)snprintf(item, need, "globals(%s:", mode);
-    for (int i = 0; i < count; i++) at += (size_t)snprintf(item + at, need - at, " %s", set[i].name);
+    for (int i = 0; i < count; i++) {
+        /* A program's global and a library's of the same name: once. */
+        if (i > 0 && strcmp(set[i - 1].name, set[i].name) == 0) continue;
+        at += (size_t)snprintf(item + at, need - at, " %s", set[i].name);
+    }
     at += (size_t)snprintf(item + at, need - at, ")");
     text_put(t, item, at);
 }
@@ -987,8 +994,12 @@ static const Iron_Node *program_global(Iron_Program *program, const char *name, 
 }
 
 /* `globals(r: a b)`, `globals(w: a b)`: the globals by name. A library's
- * stub names the library's own, which the program may not declare: such a
- * name is kept as it is. */
+ * stub names the library's own, which the program does not declare: such a
+ * name is kept as it is, with no declaration. A global the program itself
+ * declares under that name is another variable, which the library never
+ * saw, so a stub's name is looked up among the standard library and the
+ * stubs only: taking the program's for it would give the library's global
+ * the type and the writers of the program's (#1721). */
 static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const char *item,
                                int shown) {
     const char *colon = memchr(arg, ':', arg_len);
@@ -1016,9 +1027,18 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         }
         names++;
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
+        bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
+        if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) decl = NULL;
         if (decl && iron_borrow_global_is_guarded(decl)) continue;
         Iron_BorrowGlobal g = { summary_string(h->arena, start, (size_t)(p - start)), decl,
                                 NULL, false };
+        /* The function of the library a report can name: the body that
+         * touches the global is not in the program. */
+        if (of_stub && h->shape.name) {
+            char label[256];
+            decl_label(&h->shape, label, sizeof(label));
+            g.in = summary_string(h->arena, label, strlen(label));
+        }
         Iron_BorrowSummary *sum = h->summary;
         if (write) add_global(&sum->written_globals, &sum->written_global_count, g, h->arena);
         else add_global(&sum->read_globals, &sum->read_global_count, g, h->arena);
