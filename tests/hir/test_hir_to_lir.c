@@ -933,6 +933,65 @@ void test_h2l_match_switch_terminator(void) {
     TEST_ASSERT_TRUE(found_3cases);
 }
 
+/* The SWITCH of `match x { a0 -> {} a1 -> {} a2 -> {} }` with x of type
+ * subj_t, or NULL when the function has none. */
+static IronLIR_Instr *lower_three_arm_switch(Iron_Type *subj_t, int64_t a0,
+                                             int64_t a1, int64_t a2) {
+    Iron_Span span    = zero_span();
+    Iron_Type *int_t  = iron_type_make_primitive(IRON_TYPE_INT);
+    Iron_Type *void_t = iron_type_make_primitive(IRON_TYPE_VOID);
+
+    IronHIR_VarId x_id = iron_hir_alloc_var(g_mod, "x", subj_t, false);
+    IronHIR_Stmt *let_x = iron_hir_stmt_let(g_mod, x_id, subj_t,
+                                             iron_hir_expr_int_lit(g_mod, 3, subj_t, span),
+                                             false, span);
+    IronHIR_Expr *scrutinee = iron_hir_expr_ident(g_mod, x_id, "x", subj_t, span);
+    int64_t vals[3] = { a0, a1, a2 };
+    IronHIR_MatchArm arms[3];
+    for (int k = 0; k < 3; k++) {
+        arms[k].pattern = iron_hir_expr_int_lit(g_mod, vals[k], int_t, span);
+        arms[k].guard   = NULL;
+        arms[k].body    = iron_hir_block_create(g_mod);
+    }
+    IronHIR_Block *body = iron_hir_block_create(g_mod);
+    iron_hir_block_add_stmt(body, let_x);
+    iron_hir_block_add_stmt(body, iron_hir_stmt_match(g_mod, scrutinee, arms, 3, span));
+    IronHIR_Func *fn = iron_hir_func_create(g_mod, "match_wide", NULL, 0, void_t);
+    fn->body = body;
+    iron_hir_module_add_func(g_mod, fn);
+
+    IronLIR_Module *lir = do_lower();
+    if (!lir) return NULL;
+    IronLIR_Func *lf = lir->funcs[0];
+    for (int bi = 0; bi < lf->block_count; bi++)
+        for (int ii = 0; ii < lf->blocks[bi]->instr_count; ii++)
+            if (lf->blocks[bi]->instrs[ii]->kind == IRON_LIR_SWITCH)
+                return lf->blocks[bi]->instrs[ii];
+    return NULL;
+}
+
+/* Case constants keep all 64 bits (#1599): they used to be stored as int,
+ * so 4294967296 became 0 and INT64_MIN became 0. */
+void test_h2l_match_switch_64bit_cases(void) {
+    IronLIR_Instr *sw = lower_three_arm_switch(iron_type_make_primitive(IRON_TYPE_INT),
+                                               4294967296LL, INT64_MIN, 0);
+    TEST_ASSERT_NOT_NULL(sw);
+    TEST_ASSERT_EQUAL_INT(3, sw->sw.case_count);
+    TEST_ASSERT_TRUE(sw->sw.case_values[0] == 4294967296LL);
+    TEST_ASSERT_TRUE(sw->sw.case_values[1] == INT64_MIN);
+    TEST_ASSERT_TRUE(sw->sw.case_values[2] == 0);
+}
+
+/* A constant that is not a value of the subject's type gets no case: 300
+ * and -1 on a UInt8 subject would otherwise match 44 and 255 in C. */
+void test_h2l_match_switch_out_of_range_case(void) {
+    IronLIR_Instr *sw = lower_three_arm_switch(iron_type_make_primitive(IRON_TYPE_UINT8),
+                                               300, -1, 7);
+    TEST_ASSERT_NOT_NULL(sw);
+    TEST_ASSERT_EQUAL_INT(1, sw->sw.case_count);
+    TEST_ASSERT_TRUE(sw->sw.case_values[0] == 7);
+}
+
 /* ── Test 21: match join block — all arms jump to shared join block ──────── */
 
 void test_h2l_match_join_block(void) {
@@ -2585,6 +2644,8 @@ int main(void) {
     RUN_TEST(test_h2l_while_loop_exit);
     RUN_TEST(test_h2l_nested_if_in_while);
     RUN_TEST(test_h2l_match_switch_terminator);
+    RUN_TEST(test_h2l_match_switch_64bit_cases);
+    RUN_TEST(test_h2l_match_switch_out_of_range_case);
     RUN_TEST(test_h2l_match_join_block);
     RUN_TEST(test_h2l_nested_while_loops);
     RUN_TEST(test_h2l_mutable_var_alloca);

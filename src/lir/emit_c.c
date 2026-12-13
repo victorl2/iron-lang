@@ -8254,10 +8254,20 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_expr_to_buf(sb, instr->sw.subject, fn, ctx, ctx->current_block_id, 0);
         iron_strbuf_appendf(sb, ") {\n");
         for (int i = 0; i < instr->sw.case_count; i++) {
+            /* A label is a value of the subject's type (hir_to_lir.c leaves
+             * the others out), so its conversion to the promoted subject
+             * type keeps its value. INT64_MIN as -9223372036854775807LL - 1:
+             * the token 9223372036854775808LL does not fit in long long.
+             * A label within 32 bits is printed bare. */
+            int64_t cv = instr->sw.case_values[i];
+            const char *target = emit_resolve_label(fn, instr->sw.case_blocks[i], ctx->arena);
             emit_indent(sb, ind + 1);
-            iron_strbuf_appendf(sb, "case %d: goto %s;\n",
-                                instr->sw.case_values[i],
-                                emit_resolve_label(fn, instr->sw.case_blocks[i], ctx->arena));
+            if (cv == INT64_MIN)
+                iron_strbuf_appendf(sb, "case (-9223372036854775807LL - 1): goto %s;\n", target);
+            else if (cv >= INT32_MIN && cv <= INT32_MAX)
+                iron_strbuf_appendf(sb, "case %lld: goto %s;\n", (long long)cv, target);
+            else
+                iron_strbuf_appendf(sb, "case %lldLL: goto %s;\n", (long long)cv, target);
         }
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "default: goto %s;\n",

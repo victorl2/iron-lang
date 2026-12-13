@@ -51,6 +51,19 @@ if(NOT WIN32)
             ${_cg_reg}/c_warning_free.iron ${_cg_reg}/c_warning_free.expected
             ${CMAKE_BINARY_DIR}/cg_check/c_warning_free_noopt)
     set_tests_properties(cg_c_warning_free PROPERTIES LABELS "codegen" TIMEOUT 120)
+    # #1599: integer match arms above 32 bits and out of the subject's
+    # range build without a C warning (no truncated or converted label).
+    add_test(NAME cg_match_int_arm_64bit
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/fuzz/cg_check.sh $<TARGET_FILE:ironc>
+            ${_cg_reg}/match_int_arm_64bit.iron ${_cg_reg}/match_int_arm_64bit.expected
+            ${CMAKE_BINARY_DIR}/cg_check/match_int_arm_64bit)
+    add_test(NAME cg_match_int_arm_64bit_noopt
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/fuzz/cg_check.sh $<TARGET_FILE:ironc>
+            ${_cg_reg}/match_int_arm_64bit.iron ${_cg_reg}/match_int_arm_64bit.expected
+            ${CMAKE_BINARY_DIR}/cg_check/match_int_arm_64bit_noopt)
+    set_tests_properties(cg_match_int_arm_64bit PROPERTIES LABELS "codegen" TIMEOUT 120)
+    set_tests_properties(cg_match_int_arm_64bit_noopt PROPERTIES LABELS "codegen" TIMEOUT 120
+        ENVIRONMENT "IRON_LIR_SKIP=all;IRON_CC_FLAGS=-O0")
     set_tests_properties(cg_c_warning_free_noopt PROPERTIES LABELS "codegen" TIMEOUT 120
         ENVIRONMENT "IRON_LIR_SKIP=all;IRON_CC_FLAGS=-O0")
 endif()

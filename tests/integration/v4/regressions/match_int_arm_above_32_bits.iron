@@ -1,0 +1,9 @@
+-- An arm of 4294967297 ran for 1: the switch table kept 32 bits of each
+-- constant (#1599).
+func main() {
+    val n: Int = 1
+    match n {
+        4294967297 -> { println("big") }
+        else -> { println("e") }
+    }
+}

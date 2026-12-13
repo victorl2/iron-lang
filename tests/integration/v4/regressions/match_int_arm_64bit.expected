@@ -1,0 +1,16 @@
+min max
+2^32 2^32+1 -(2^32+1)
+zero minus one 2^40 2^33+2
+other other other
+one other
+other max int
+other 255 seven other
+other min
+max 2^31 other
+-(2^32) zero other
+2^32 zero
+min other
+max other
+other other two
+44 other
+2 3

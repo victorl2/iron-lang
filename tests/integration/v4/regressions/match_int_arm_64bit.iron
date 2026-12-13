@@ -1,0 +1,155 @@
+-- An integer match arm is compared at full 64 bit width, and an arm whose
+-- constant is not a value of the subject's type never matches (#1599, manual
+-- 4.7). The switch table used to keep 32 bits of each constant: an arm of
+-- 4294967297 ran for 1, and two arms equal in their low 32 bits failed in the
+-- C compiler as a duplicate case. The C compiler converts a case label to the
+-- subject's type, so a constant out of the subject's range matched another
+-- value (4294967297 on an Int32 ran for 1, -1 on a UInt64 for the maximum).
+-- Whether such an arm is rejected instead is open on #1599; if it is, the
+-- out of range arms here move to a compile_fail fixture.
+enum C { R, G, B }
+
+func wide(n: Int) -> String {
+    match n {
+        -9223372036854775808 -> { return "min" }
+        9223372036854775807 -> { return "max" }
+        4294967296 -> { return "2^32" }
+        4294967297 -> { return "2^32+1" }
+        -4294967297 -> { return "-(2^32+1)" }
+        0 -> { return "zero" }
+        -1 -> { return "minus one" }
+        1 << 40 -> { return "2^40" }
+        0x100000001 * 2 -> { return "2^33+2" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func i32_arm(n: Int32) -> String {
+    match n {
+        4294967297 -> { return "big" }
+        1 -> { return "one" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func u64_arm(n: UInt64) -> String {
+    match n {
+        -1 -> { return "minus one" }
+        9223372036854775807 -> { return "max int" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func u8_arm(n: UInt8) -> String {
+    match n {
+        300 -> { return "300" }
+        -1 -> { return "minus one" }
+        7 -> { return "seven" }
+        255 -> { return "255" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func i8_arm(n: Int8) -> String {
+    match n {
+        200 -> { return "200" }
+        -128 -> { return "min" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func u32_arm(n: UInt32) -> String {
+    match n {
+        4294967295 -> { return "max" }
+        2147483648 -> { return "2^31" }
+        4294967296 -> { return "2^32" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func i64_arm(n: Int64) -> String {
+    match n {
+        -4294967296 -> { return "-(2^32)" }
+        0 -> { return "zero" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func uint_arm(n: UInt) -> String {
+    match n {
+        4294967296 -> { return "2^32" }
+        0 -> { return "zero" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func i16_arm(n: Int16) -> String {
+    match n {
+        -32768 -> { return "min" }
+        32768 -> { return "32768" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func u16_arm(n: UInt16) -> String {
+    match n {
+        65535 -> { return "max" }
+        65536 -> { return "65536" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func color(c: C) -> String {
+    match c {
+        4294967297 -> { return "wide" }
+        2 -> { return "two" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func sum_arm(a: UInt8, b: UInt8) -> String {
+    match a + b {
+        44 -> { return "44" }
+        300 -> { return "300" }
+        else -> { return "other" }
+    }
+    return "unreachable"
+}
+
+func returns_only(n: Int32) -> Int {
+    match n {
+        4294967296 -> { return 1 }
+        0 -> { return 2 }
+        else -> { return 3 }
+    }
+}
+
+func main() {
+    println("{wide(-9223372036854775808)} {wide(9223372036854775807)}")
+    println("{wide(4294967296)} {wide(4294967297)} {wide(-4294967297)}")
+    println("{wide(0)} {wide(-1)} {wide(1 << 40)} {wide(8589934594)}")
+    println("{wide(1)} {wide(5)} {wide(2)}")
+    println("{i32_arm(1)} {i32_arm(2)}")
+    println("{u64_arm(18446744073709551615)} {u64_arm(9223372036854775807)}")
+    println("{u8_arm(44)} {u8_arm(255)} {u8_arm(7)} {u8_arm(0)}")
+    println("{i8_arm(-56)} {i8_arm(-128)}")
+    println("{u32_arm(4294967295)} {u32_arm(2147483648)} {u32_arm(0)}")
+    println("{i64_arm(-4294967296)} {i64_arm(0)} {i64_arm(4294967296)}")
+    println("{uint_arm(4294967296)} {uint_arm(0)}")
+    println("{i16_arm(-32768)} {i16_arm(0)}")
+    println("{u16_arm(65535)} {u16_arm(0)}")
+    println("{color(C.R)} {color(C.G)} {color(C.B)}")
+    println("{sum_arm(200, 100)} {sum_arm(1, 2)}")
+    println("{returns_only(0)} {returns_only(1)}")
+}
