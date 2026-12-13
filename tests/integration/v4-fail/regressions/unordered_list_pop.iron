@@ -1,0 +1,20 @@
+-- @expected-error: E0329
+-- pop on an [T, unordered] list is rejected: it takes the last position,
+-- and an unordered list has none (#1585).
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side * self.side }
+}
+object Rect impl Shape {
+    val w: Int
+    val h: Int
+    readonly func area() -> Int { return self.w * self.h }
+}
+func main() {
+    var xs: [Shape, unordered] = [Sq(3), Rect(2, 5)]
+    val last = xs.pop()
+    println("{last.area()} {xs.len()}")
+}
