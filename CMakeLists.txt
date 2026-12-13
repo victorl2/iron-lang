@@ -2427,6 +2427,14 @@ if(UNIX)
                        $<TARGET_FILE:ironc>)
         set_tests_properties(test_diagnostic_budget PROPERTIES
             LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600)
+        # A field access costs the same check whatever the number of types
+        # declared (#1603).
+        add_test(NAME test_field_access_cost
+            COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/field_access_cost.sh
+                       $<TARGET_FILE:ironc>)
+        set_tests_properties(test_field_access_cost PROPERTIES
+            LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "field_access_cost OK")
     endif()
 
     # The cost of `ironc check` itself on programs that import every module

@@ -1452,13 +1452,16 @@ static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span
 static bool report_library_private_field(TypeCtx *ctx, Iron_ObjectDecl *od, Iron_Field *f,
                                          Iron_Span use_span, bool construction) {
     if (!od || !od->name || !f || !f->name) return false;
-    /* A program's own type of the same name is E0201 already. */
-    if (type_name_declared_twice(ctx, od->name)) return false;
     if (!iron_stdlib_private_field(od->name, f->name)) return false;
     int start = ctx->program ? ctx->program->user_source_start_line : 0;
     if (!iron_stdlib_private_in_library(od->span, start) ||
         iron_stdlib_private_in_library(ctx->body_file ? ctx->body_span : use_span, start))
         return false;
+    /* A program's own type of the same name is E0201 already. Asked last:
+     * it reads every declaration of the program, and the tests above
+     * settle every field access but a program's use of a private field
+     * (#1603). */
+    if (type_name_declared_twice(ctx, od->name)) return false;
     /* An access expanded from a reflection loop (`x.(f)`) carries the
      * field's own span: report it where the program can act on it. */
     bool expanded = ctx->body_file && iron_stdlib_private_in_library(use_span, start);

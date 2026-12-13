@@ -23,6 +23,12 @@
 # were copied as AST clones instead of printed and reparsed (#1385):
 # one_layer 270, one_optimizer 296, nn 402, layers 465, optim 436 million
 # (280, 306, 414, 475 and 445 before); layers keeps the 500 it had.
+# optim had drifted to 480.9 of its 480 and failed when a change moved the
+# strings of the binary, which changes what strcmp costs (#1603). The
+# check for a field private to the standard library read every declaration
+# at every field access; asked only where it can matter, the programs take
+# one_layer 232, one_optimizer 262, nn 400, layers 452, optim 446, data 284.
+# The budgets stay as they were.
 # Every other program has MAX_MILLIONS.
 set -u
 IRONC=$1
