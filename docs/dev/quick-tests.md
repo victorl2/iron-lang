@@ -42,6 +42,13 @@ area. `cmake/QuickTests.cmake` adds the label `quick` to each of them, on
 top of the labels they have. A name that is not a registered test stops the
 configure step on Linux.
 
+The script builds the programs that the tests of the list name in their
+commands and environments, and `ironc`, `iron` and `ironls`. A test whose
+script needs another build product that it does not name (as
+`test_json_rounding` needs a library of its directory) fails in a build
+directory that `quick.sh` made; name the product in the test's command
+before adding such a test.
+
 The subset is chosen for what it covers per second:
 
 - the unit tests of the lexer, parser, resolver, type checker and analyzer,
