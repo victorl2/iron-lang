@@ -2555,6 +2555,25 @@ static bool emit_inline_string_accessor(Iron_StrBuf *sb, IronLIR_Instr *instr,
     return true;
 }
 
+/* True when `in` produces a growable list of interface values. Such a value
+ * is an Iron_SplitList_<Iface> in C whatever produced it, so its methods,
+ * indexing and loops go to the split list. The payload of a null-checked
+ * `[Iface]?` is a CAST (#1563); a merge of two lists is a PHI. An ALLOCA is
+ * a slot, not a value: it is tracked from what is stored to it. */
+static bool emit_instr_yields_split_list(const IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL && in->kind != IRON_LIR_GET_FIELD &&
+        in->kind != IRON_LIR_LOAD && in->kind != IRON_LIR_GET_INDEX &&
+        in->kind != IRON_LIR_CAST && in->kind != IRON_LIR_PHI &&
+        in->kind != IRON_LIR_PTR_LOAD && in->kind != IRON_LIR_AWAIT)
+        return false;
+    return in->id != IRON_LIR_VALUE_INVALID &&
+           in->type && in->type->kind == IRON_TYPE_ARRAY &&
+           in->type->array.size < 0 && !in->type->array.is_bounded &&
+           in->type->array.elem &&
+           in->type->array.elem->kind == IRON_TYPE_INTERFACE &&
+           in->type->array.elem->interface.decl;
+}
+
 /* `xs.len()` on a dynamic list: `(int64_t)(<receiver address>)->count`, the
  * receiver addressed exactly as the out-of-line Iron_List_<T>_len call would
  * receive it (self_by_addr). Returns false for any other call. */
@@ -12665,17 +12684,11 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                 /* (Also a field read or load of an [Iface] value, e.g. an
                  * object's list field: every [Iface] value is a split
                  * collection, #180.) */
-                if ((in2->kind == IRON_LIR_CALL || in2->kind == IRON_LIR_GET_FIELD ||
-                     in2->kind == IRON_LIR_LOAD || in2->kind == IRON_LIR_GET_INDEX) &&
-                    in2->id != IRON_LIR_VALUE_INVALID &&
-                    in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
-                    in2->type->array.size < 0 && in2->type->array.elem &&
-                    in2->type->array.elem->kind == IRON_TYPE_INTERFACE &&
-                    in2->type->array.elem->interface.decl) {
+                if (emit_instr_yields_split_list(in2)) {
                     const char *im = emit_mangle_name(
                         in2->type->array.elem->interface.decl->name, ctx->arena);
                     const char *im_copy = iron_arena_strdup(ctx->arena, im, strlen(im));
-                    if (!im_copy) iron_oom_abort("emit_c.c:emit_func_body call_result iface_mangled (A)");
+                    if (!im_copy) iron_oom_abort("emit_c.c:emit_func_body iface list value");
                     hmput(ctx->split_collection_ids, in2->id, im_copy);
                 }
             }
@@ -13563,17 +13576,11 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                 /* (Also a field read or load of an [Iface] value, e.g. an
                  * object's list field: every [Iface] value is a split
                  * collection, #180.) */
-                if ((in2->kind == IRON_LIR_CALL || in2->kind == IRON_LIR_GET_FIELD ||
-                     in2->kind == IRON_LIR_LOAD || in2->kind == IRON_LIR_GET_INDEX) &&
-                    in2->id != IRON_LIR_VALUE_INVALID &&
-                    in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
-                    in2->type->array.size < 0 && in2->type->array.elem &&
-                    in2->type->array.elem->kind == IRON_TYPE_INTERFACE &&
-                    in2->type->array.elem->interface.decl) {
+                if (emit_instr_yields_split_list(in2)) {
                     const char *im = emit_mangle_name(
                         in2->type->array.elem->interface.decl->name, ctx->arena);
                     const char *im_copy = iron_arena_strdup(ctx->arena, im, strlen(im));
-                    if (!im_copy) iron_oom_abort("emit_c.c:emit_func_body call_result iface_mangled (B)");
+                    if (!im_copy) iron_oom_abort("emit_c.c:emit_func_body iface list value");
                     hmput(ctx->split_collection_ids, in2->id, im_copy);
                 }
             }

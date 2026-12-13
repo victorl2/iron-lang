@@ -1,0 +1,118 @@
+-- A null-checked `[I]?` is still the split list of I (one array per
+-- implementor): its methods, indexing and loops go to that list (#1563).
+-- The emitter told a split list by the instruction that made the value,
+-- and the payload of a narrowed optional was not one it knew, so every
+-- use named an Iron_List_<I> function or member that does not exist and
+-- the C did not compile.
+interface Show {
+    readonly func show() -> Int
+}
+
+object Loud impl Show {
+    val n: Int
+    readonly func show() -> Int { return self.n }
+}
+
+object Soft impl Show {
+    val m: Int
+    readonly func show() -> Int { return self.m * 2 }
+}
+
+enum Crate {
+    Full([Show]?),
+    Empty
+}
+
+func make(f: Bool) -> [Show]? {
+    if f { return [Loud(1), Soft(2)] }
+    return null
+}
+
+func total(xs: [Show]) -> Int {
+    var t = 0
+    for s in xs { t += s.show() }
+    return t
+}
+
+func count(o: [Show]?) -> Int {
+    if o != null { return o.len() }
+    return -1
+}
+
+func first(o: [Show]?) -> Int {
+    if o == null { return -1 }
+    return o.len() * 100 + o[0].show()
+}
+
+func loud_first(o: [Show]?) -> Bool {
+    if o != null and o.len() > 0 {
+        if o[0] is Loud { return true }
+    }
+    return false
+}
+
+func main() {
+    println("read")
+    val o: [Show]? = [Loud(5), Soft(1)]
+    if o != null {
+        println("{o.len()} {len(o)} {o[1].show()} {o.get(0).show()} {total(o)}")
+        for s in o { println("{s.show()}") }
+        o.forEach(func(s: Show) { println("{s.show()}") })
+        val doubled = o.map(func(s: Show) -> Int { return s.show() * 2 })
+        val big = o.filter(func(s: Show) -> Bool { return s.show() > 2 })
+        val sum = o.reduce(0, func(a: Int, s: Show) -> Int { return a + s.show() })
+        println("{doubled.len()} {doubled[0]} {doubled[1]} {big.len()} {sum}")
+        val c = o.copy()
+        println("{c.len()}")
+    }
+    println("{o != null and o.len() == 2} {o == null or o.len() == 3}")
+
+    println("write")
+    var w: [Show]? = [Loud(5), Soft(1)]
+    if w != null {
+        var i = 0
+        while i < 40 {
+            w.push(Soft(i))
+            w.push(Loud(i))
+            i += 1
+        }
+        w[0] = Soft(100)
+        val x = w.pop()
+        w.insert(1, Loud(7))
+        println("{w.len()} {x.show()} {w[0].show()} {w[1].show()} {total(w)}")
+    }
+    -- The binding holds what the block did to it.
+    if w != null {
+        println("{w.len()} {w[0].show()} {total(w)}")
+        w.reverse()
+        val r = w.remove(0)
+        println("{r.show()} {w.len()} {w[w.len() - 1].show()}")
+        w.clear()
+    }
+    if w != null { println("{w.len()}") }
+    while w != null {
+        println("{w.len()}")
+        w = null
+    }
+    println("{w == null}")
+
+    println("sources")
+    println("{count([Loud(1)])} {count(null)} {first([Soft(4), Loud(1)])} {first(null)}")
+    println("{loud_first([Loud(1)])} {loud_first([Soft(1)])} {loud_first(null)}")
+    val made = make(true)
+    if made != null { println("{made.len()} {made[1].show()}") }
+    println("{make(false) == null}")
+    val t = spawn("t") { return make(true) }
+    val joined = await t
+    if joined != null { println("{joined.len()} {joined[1].show()}") }
+    val pair: (Int, [Show]?) = (3, [Loud(1), Soft(4)])
+    val (n, part) = pair.copy()
+    if part != null { println("{n} {part.len()} {part[1].show()}") }
+    val crate = Crate.Full([Loud(1), Soft(3)])
+    match crate {
+        Crate.Full(xs) -> {
+            if xs != null { println("{xs.len()} {xs[1].show()}") }
+        }
+        Crate.Empty -> { println("empty") }
+    }
+}

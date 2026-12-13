@@ -2458,6 +2458,10 @@ void emit_type_decls(EmitCtx *ctx) {
                 (ve->kind == IRON_TYPE_OBJECT || ve->kind == IRON_TYPE_INTERFACE ||
                  ve->kind == IRON_TYPE_ENUM || ve->kind == IRON_TYPE_TUPLE ||
                  ve->kind == IRON_TYPE_NULLABLE)) continue;
+            /* (a list of interface values is the interface's split list,
+             * held inline: the optional follows that struct, #1563) */
+            if (ve && ve->kind == IRON_TYPE_ARRAY && ve->array.elem &&
+                ve->array.elem->kind == IRON_TYPE_INTERFACE) continue;
             emit_ensure_optional(ctx, ft->nullable.inner);
         }
     }
