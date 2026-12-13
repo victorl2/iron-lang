@@ -714,6 +714,13 @@ static Iron_Node *expand_expr(ExpandCtx *ctx, Iron_Node *node) {
                                    "add a zero-argument init or make recursive fields nullable");
                     return node;
                 }
+                /* The callee (Row()) or receiver (Row.__fields(...)) is
+                 * this default's Self, not a name the interface's file
+                 * wrote: the resolver does not judge it by that file. */
+                if (value->kind == IRON_NODE_CALL)
+                    ((Iron_Ident *)((Iron_CallExpr *)value)->callee)->stands_for_self = true;
+                else if (value->kind == IRON_NODE_METHOD_CALL)
+                    ((Iron_Ident *)((Iron_MethodCallExpr *)value)->object)->stands_for_self = true;
                 ctx->changed++;
                 return value;
             }

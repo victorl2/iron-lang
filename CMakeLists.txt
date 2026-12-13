@@ -2173,6 +2173,16 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_iface_list OK"
         TIMEOUT 300
     )
+    # An interface default of a library names a private implementor of its
+    # consumer only through Self (#1594).
+    add_test(
+        NAME test_stub_iface_default_self
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_iface_default_self.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_iface_default_self PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_iface_default_self OK"
+        TIMEOUT 300
+    )
     add_test(
         NAME test_stub_private_types
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_private_types.sh $<TARGET_FILE:iron>

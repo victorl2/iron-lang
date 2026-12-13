@@ -830,7 +830,10 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                  * based) makes stdlib decls implicitly pub; a library stub
                  * is not exempt: what it declares without `pub` is a
                  * private type of the library that its public declarations
-                 * name (#1430). */
+                 * name (#1430). An identifier the compiler wrote for `Self` in
+                 * an interface default (stands_for_self) is skipped like
+                 * `Self` itself: it is not a use by the interface's file
+                 * (#1594). */
                 bool global_binding = sym->sym_kind == IRON_SYM_VARIABLE && sym->decl_node &&
                     ((sym->decl_node->kind == IRON_NODE_VAL_DECL &&
                       ((Iron_ValDecl *)sym->decl_node)->is_global) ||
@@ -843,7 +846,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     sym->sym_kind == IRON_SYM_ENUM_VARIANT ||
                     sym->sym_kind == IRON_SYM_INTERFACE ||
                     global_binding;
-                if (is_global && !sym->is_pub &&
+                if (is_global && !sym->is_pub && !id->stands_for_self &&
                     sym->span.filename && id->span.filename &&
                     (!is_stdlib_decl(ctx, sym) || iron_origin_is_library_stub(sym->span.filename))) {
                     const char *use_file = use_site_file(ctx, id);

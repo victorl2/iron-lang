@@ -100,8 +100,9 @@ func main() {{
 failures = []
 
 
-def check(files, command="check"):
-    """The (code, message) of each error and the files the errors point at."""
+def check(files, command="check", lines=False):
+    """The (code, message) of each error and the files the errors point at
+    (with the line, `file:line`, when `lines`)."""
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         (root / "src").mkdir()
@@ -111,7 +112,8 @@ def check(files, command="check"):
         p = subprocess.run([str(IRON), command], cwd=root, capture_output=True, text=True,
                            env=ENV, timeout=300)
         out = p.stdout + p.stderr
-        at = re.findall(r"^\s*--> (\S+?):\d+:\d+", out, re.M)
+        at = re.findall(r"^\s*--> (\S+?:\d+):\d+" if lines else r"^\s*--> (\S+?):\d+:\d+",
+                        out, re.M)
         return p.returncode, ERROR.findall(out), at, p.stdout
 
 
@@ -243,9 +245,7 @@ def interface_default():
     # A default body is written in the file of the interface. Copied into
     # an implementor of another file it reads the implementor's private
     # fields through `self.(f)` and builds it with Fields[Self], and it is
-    # still that file's code for every name written in it. (The
-    # implementor is pub: Fields[Self] of a private one of another file
-    # is #1594.)
+    # still that file's code for every name written in it.
     lib = """func lib_secret() -> Int { return 5 }
 pub interface Sum {
     readonly func sum() -> Int {
@@ -294,6 +294,180 @@ func main() {
     expect("default: reported in the file of the interface",
            [a for a in at if not a.startswith("src/lib.iron")], [])
 
+# A generic function anywhere in the program makes the analysis run a
+# second round of resolve and type check, which sees the names the first
+# round wrote; every program that is accepted must be checked with it.
+GENERIC = """func ident[T](x: T) -> T { return x }
+"""
+ZERO = """pub interface Zero {
+    static func zero() -> Self {
+        var b = Fields[Self]()
+        comptime for f in fields(Self) {
+            comptime match f.type {
+                Int -> { b.(f) = 0 }
+                else -> { }
+            }
+        }
+        return b.build()
+    }
+}
+"""
+MK = """pub interface Mk {
+    static func twice() -> Int {
+%s
+    }
+    readonly func v() -> Int
+}
+"""
+MK_SELF = """        val a = Self.make()
+        val b = Self()
+        return a.v() + b.v()"""
+MK_ROW = """object Row impl Mk {
+    var a: Int
+    init() { self.a = 5 }
+    init make() { self.a = 7 }
+    readonly func v() -> Int { return self.a }
+}
+func main() {
+    println("{Row.twice()}%s")
+}
+"""
+def row_symbol(use="src/lib.iron"):
+    return f"private symbol 'Row' (declared in src/main.iron) is not visible from {use}"
+
+
+def default_private_implementor():
+    # A default copied into a private implementor of another file stands
+    # for it with `Self` (#1594): Fields[Self]() becomes Row.__fields(...)
+    # or Row(), and the type checker writes Row for `Self` in Self() and
+    # Self.make(). Neither is a use of Row by the interface's file. Row
+    # written by that file still is.
+    fields_row = """import lib
+object Row impl Zero {
+    val a: Int
+    val b: Int
+}
+func main() {
+    println("{Row.zero().a}%s")
+}
+"""
+    for generic, call in (("", ""), (GENERIC, "{ident(1)}")):
+        tag = " (with a generic)" if generic else ""
+        rc, errors, _, out = check({"lib.iron": ZERO, "main.iron": generic + fields_row % call}, "run")
+        expect("#1594: Fields[Self] of a private implementor" + tag, (rc, errors), (0, []))
+        expect("#1594: output" + tag, out.strip().splitlines()[-1:], ["0" + ("1" if generic else "")])
+    # A zero-argument init: Fields[Self]() becomes Row().
+    zero_init = """import lib
+object Row impl Zero {
+    var a: Int
+    var b: Int
+    init() {
+        self.a = 5
+        self.b = 6
+    }
+}
+func main() {
+    println("{Row.zero().a}{ident(1)}")
+}
+"""
+    rc, errors, _, out = check({"lib.iron": ZERO, "main.iron": GENERIC + zero_init}, "run")
+    expect("#1594: Fields[Self] through a zero-argument init", (rc, errors), (0, []))
+    expect("#1594: zero-argument init output", out.strip().splitlines()[-1:], ["01"])
+    two = ZERO.replace("""        var b = Fields[Self]()
+""", """        var b = Fields[Self]()
+        var c = Fields[Self]()
+""").replace("Int -> { b.(f) = 0 }", "Int -> {\n                    b.(f) = 0\n                    c.(f) = 1\n                }").replace(
+        "return b.build()", "val x = c.build()\n        return b.build()")
+    rc, errors, _, out = check({"lib.iron": two, "main.iron": GENERIC + fields_row % "{ident(1)}"}, "run")
+    expect("#1594: two builders in one default", (rc, errors), (0, []))
+    expect("#1594: two builders output", out.strip().splitlines()[-1:], ["01"])
+
+    # Self() and Self.make() in a default, directly and in a lambda.
+    in_lambda = """        val g = func() -> Int { return Self.make().v() + Self().v() }
+        return g()"""
+    for body, where in ((MK_SELF, ""), (in_lambda, " in a lambda")):
+        for generic, call in (("", ""), (GENERIC, "{ident(1)}")):
+            tag = where + (" (with a generic)" if generic else "")
+            rc, errors, _, out = check({"lib.iron": MK % body,
+                                        "main.iron": "import lib\n" + generic + MK_ROW % call}, "run")
+            expect("#1594: Self in a default of a private implementor" + tag, (rc, errors), (0, []))
+            expect("#1594: Self output" + tag, out.strip().splitlines()[-1:],
+                   ["12" + ("1" if generic else "")])
+
+    # Row written by the interface's file is its use of Row.
+    written = """        val a = Row.make()
+        val b = Row()
+        return a.v() + b.v()"""
+    for generic, call in (("", ""), (GENERIC, "{ident(1)}")):
+        tag = " (with a generic)" if generic else ""
+        rc, errors, at, _ = check({"lib.iron": MK % written,
+                                   "main.iron": "import lib\n" + generic + MK_ROW % call}, lines=True)
+        expect("#1594: Row written in a default" + tag, e0320(errors), [row_symbol()] * 2)
+        expect("#1594: Row written in a default: where" + tag, sorted(set(at)),
+               ["src/lib.iron:3", "src/lib.iron:4"])
+    mixed = """        val a = Self.make()
+        val b = Row()
+        return a.v() + b.v()"""
+    rc, errors, at, _ = check({"lib.iron": MK % mixed,
+                               "main.iron": "import lib\n" + GENERIC + MK_ROW % "{ident(1)}"}, lines=True)
+    expect("#1594: Self and Row in one default", (e0320(errors), at),
+           ([row_symbol()], ["src/lib.iron:4"]))
+
+    # Fields[Row] outside a default stays an error, and Row stays a use.
+    lib = """pub func mk() -> Int {
+    var b = Fields[Row]()
+    return 1
+}
+"""
+    main = """import lib
+object Row {
+    val a: Int
+}
+func main() {
+    println("{mk()}")
+}
+"""
+    rc, errors, at, _ = check({"lib.iron": lib, "main.iron": main})
+    expect("#1594: Fields[Row] in a function of another file",
+           (e0320(errors), [c for c, _ in others(errors)]), ([row_symbol()], ["E0357"]))
+    # A field of the implementor is judged where it is declared.
+    third = """object Hid { val n: Int }
+"""
+    main = """import lib
+import third
+object Row impl Zero {
+    val a: Int
+    val h: Hid
+}
+func main() {
+    println("{Row.zero().a}")
+}
+"""
+    rc, errors, at, _ = check({"lib.iron": ZERO, "third.iron": third, "main.iron": main})
+    expect("#1594: a private field type of a third file",
+           (sorted(set(e0320(errors))), sorted(set(at))),
+           (["private symbol 'Hid' (declared in src/third.iron) is not visible from src/main.iron"],
+            ["src/main.iron"]))
+    # A patch of a private object of another file is not an interface
+    # default: `Self` in it is still judged by the patch's file in the
+    # second round. This pins what main does; the owner's answer on #1595
+    # may change it.
+    lib = """patch object Row {
+    pub static func again() -> Int { return Self.seven() }
+}
+"""
+    main = "import lib\n" + GENERIC + """object Row {
+    val a: Int
+    pub static func seven() -> Int { return 7 }
+}
+func main() {
+    println("{Row.again()}{ident(1)}")
+}
+"""
+    rc, errors, at, _ = check({"lib.iron": lib, "main.iron": main}, lines=True)
+    expect("#1594: Self in a patch of another file (unchanged, #1595)",
+           (e0320(errors), at), ([row_symbol()], ["src/lib.iron:2"]))
+
 
 def issue_program():
     other = """pub object Rec {
@@ -322,6 +496,7 @@ reflective_access()
 generated_forms()
 generic_function()
 interface_default()
+default_private_implementor()
 issue_program()
 if failures:
     print("\n".join(failures))
