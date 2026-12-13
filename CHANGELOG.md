@@ -22,7 +22,7 @@ This file is generated from those release notes automatically on each publish.
 - **Breaking, borrow checker only:** the thread rule (E0379, E0380) and
   rules B1-B3 (E0375-E0377) reject programs that raced or failed at run
   time; a new part of B3 rejects an operand that a later operand of the
-  same operation frees. Rules version 136.
+  same operation frees. Rules version 138.
 - **Language:** capabilities (`//iron:caps`, `caps = "..."`, E0384,
   `--report-caps`); `Map[Hashable, V]`; `shared` handles to locks,
   channels and atomics cross threads; more inference for lambdas, list
