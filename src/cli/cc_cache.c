@@ -819,9 +819,25 @@ static bool final_key(const char *ckey, const char *const *argv, int argc, const
         if (strcmp(a, "-o") == 0) { i++; continue; }
         if (strcmp(a, "-L") == 0 && i + 1 < argc) { arrput(ldirs, argv[++i]); continue; }
         if (strncmp(a, "-L", 2) == 0) { arrput(ldirs, a + 2); continue; }
-        if (a[0] == '-' || a == output || strcmp(a, output) == 0) continue;
+        if (a == output || strcmp(a, output) == 0) continue;
         if (program && strcmp(a, program->src) == 0) continue;
-        if (is_regular(a)) ok = h_file(&c, a);
+        if (a[0] != '-') {
+            if (is_regular(a)) ok = h_file(&c, a);
+            continue;
+        }
+        /* A flag that names a file (-fsanitize-ignorelist=F, -Wl,F): each
+         * part after a '=' or ',' that is a file counts with its content. */
+        for (const char *p = a; *p && ok;) {
+            size_t len = strcspn(p, "=,");
+            if (p != a && len > 0 && len < CC_PATH) {
+                char part[CC_PATH];
+                memcpy(part, p, len);
+                part[len] = '\0';
+                if (is_regular(part)) ok = h_file(&c, part);
+            }
+            p += len;
+            if (*p) p++;
+        }
     }
     h_str(&c, "--libs--");
     for (int i = 1; i < argc && ok; i++) {

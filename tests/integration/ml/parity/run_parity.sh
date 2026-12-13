@@ -83,11 +83,22 @@ esac
 # key, both sources, the package, the C++ compiler and the processor are
 # the same. Never on a GPU, and never when the evidence files are wanted.
 . "$SRC/tests/support/result_cache.sh"
+# The native side is compiled directly against the package's LibTorch (its
+# CMake configuration would also want the CUDA toolkit for a CUDA package).
+L="$root/libtorch"
+libs="-ltorch -ltorch_cpu -lc10"
+[ -e "$L/lib/libtorch_cuda.so" ] && libs="$libs -ltorch_cuda -lc10_cuda"
+case "$(uname -s)" in
+    Darwin) asneeded= ;;
+    *) asneeded=-Wl,--no-as-needed; libs="$libs -ldl" ;;
+esac
+# Every argument of the native side's compilation but its source and output.
+ref_flags="-std=c++20 -O1 -w -I$L/include -I$L/include/torch/csrc/api/include -L$L/lib $asneeded $libs -Wl,-rpath,$L/lib"
 ref_digest=
 rc_dir=
 if iron_rc_enabled && [ -n "$root" ]; then
     ref_digest=$(iron_rc_digest "ml parity native side" "file:$HERE/parity_ref.cpp" \
-        "file:$root/manifest.txt" "text:$root" "text:$(iron_rc_cxx)" "text:-std=c++20 -O1") || ref_digest=
+        "file:$root/manifest.txt" "text:$root" "text:$(iron_rc_cxx)" "text:$ref_flags") || ref_digest=
     if [ $GPU = 0 ] && [ -z "${IRON_ML_PARITY_EVIDENCE:-}" ] && [ -n "$ref_digest" ]; then
         rc_dir=$(iron_rc_dir "$(iron_rc_inputs "ml parity asan=$ASAN" "file:$0" \
             "file:$SRC/tests/support/result_cache.sh" "file:$HERE/parity.iron" \
@@ -114,19 +125,10 @@ if [ -z "$root" ] || [ ! -d "$root/libtorch" ]; then
     exit 1
 fi
 unset IRON_CFLAGS
-# The native side is compiled directly against the package's LibTorch (its
-# CMake configuration would also want the CUDA toolkit for a CUDA package).
-L="$root/libtorch"
-libs="-ltorch -ltorch_cpu -lc10"
-[ -e "$L/lib/libtorch_cuda.so" ] && libs="$libs -ltorch_cuda -lc10_cuda"
-case "$(uname -s)" in
-    Darwin) asneeded= ;;
-    *) asneeded=-Wl,--no-as-needed; libs="$libs -ldl" ;;
-esac
+# shellcheck disable=SC2086
 if ! iron_rc_artifact "$ref_digest" "$WORK/parity_ref" \
-        "${CXX:-c++}" -std=c++20 -O1 -w -I"$L/include" -I"$L/include/torch/csrc/api/include" \
-        "$HERE/parity_ref.cpp" -o "$WORK/parity_ref" -L"$L/lib" $asneeded $libs \
-        -Wl,-rpath,"$L/lib" >"$WORK/ref.log" 2>&1; then
+        "${CXX:-c++}" $ref_flags "$HERE/parity_ref.cpp" -o "$WORK/parity_ref" \
+        >"$WORK/ref.log" 2>&1; then
     echo "FAIL parity: the native side does not build"
     tail -n 50 "$WORK/ref.log"
     exit 1

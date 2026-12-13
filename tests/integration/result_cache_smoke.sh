@@ -108,6 +108,15 @@ differs "--release" "${base}"; linked "--release"
 key cflags IRON_CFLAGS=-DIRON_RESULT_CACHE_SMOKE=1 -- "${HELLO}"
 differs "IRON_CFLAGS" "${base}"; linked "IRON_CFLAGS"
 
+# A file a flag names is in the key by content.
+echo "fun:no_function_has_this_name" > ignore.txt
+key flag-file IRON_CFLAGS="-fsanitize-ignorelist=${SANDBOX}/ignore.txt" -- "${HELLO}"
+flag_file=${KEY}
+differs "a flag naming a file" "${base}"
+echo "fun:nor_this_one" >> ignore.txt
+key flag-file-changed IRON_CFLAGS="-fsanitize-ignorelist=${SANDBOX}/ignore.txt" -- "${HELLO}"
+differs "a changed file named by a flag" "${flag_file}"; linked "a changed file named by a flag"
+
 echo "/* changed */" >> lib/runtime/iron_fmt.c
 key runtime-source -- "${HELLO}"
 differs "a changed runtime source" "${base}"; linked "a changed runtime source"
@@ -225,5 +234,42 @@ suite toolchain 0 IRON_TOOLCHAIN="${SANDBOX}/tc"; want "another toolchain" "4 0 
 
 # A broken record directory costs nothing but the reuse.
 suite unwritable 0 IRON_TEST_RESULT_DIR="${SANDBOX}/hello.iron/nope"; want "an unusable record directory" "4 0 0"
+
+# ── Part 3: which programs may be skipped at all ─────────────────────────
+# shellcheck source=tests/support/result_cache.sh
+. "${SRC_DIR}/tests/support/result_cache.sh"
+may_skip() { printf '%s\n' "$2" > probe.iron; iron_rc_deterministic probe.iron || fail "$1 must be eligible"; }
+must_run() { printf '%s\n' "$2" > probe.iron; ! iron_rc_deterministic probe.iron || fail "$1 must run every time"; }
+may_skip "a pure program"            'import math
+func main() { println("{Math.sqrt(4.0)}") }'
+must_run "a random number"           'import math
+func main() { println("{Math.random_int(0, 1)}") }'
+must_run "a seed"                    'func main() { Math.seed(42) }'
+must_run "the clock"                 'import time
+func main() { }'
+must_run "the clock by name"         'func main() { val t = Time.now() }'
+must_run "a task"                    'func main() { val t = spawn("w") { return 1 } }'
+must_run "an import after code"      'func main() { }  import io'
+must_run "crypto (system OpenSSL)"   'import crypto
+func main() { }'
+must_run "foreign code"              'extern func getpid() -> Int
+func main() { }'
+must_run "the environment"           'func main() { val e = Os.env("HOME") }'
+must_run "a word in a comment"       '-- reads no file
+func main() { }'
+
+# A record that cannot be written costs nothing, in bash and in sh.
+echo "0123456789abcdef0123456789abcdef" > probe.key
+mkdir readonly && chmod 555 readonly
+iron_rc_record "${SANDBOX}/readonly" probe.key
+sh -c '. "$1"; iron_rc_record "$2" "$3"; iron_rc_record /nonexistent "$3"; echo alive' sh \
+    "${SRC_DIR}/tests/support/result_cache.sh" "${SANDBOX}/readonly" probe.key | grep -q alive ||
+    fail "a record that cannot be written ended the shell"
+chmod 755 readonly
+! iron_rc_dir "" >/dev/null 2>&1 || fail "an empty inputs digest must give no directory"
+a=$(iron_rc_inputs probe text:x); b=$(VALGRIND_OPTS=--track-origins=yes iron_rc_inputs probe text:x)
+[ "${a}" != "${b}" ] || fail "VALGRIND_OPTS must be part of a test's inputs"
+a=$(iron_rc_digest probe text:x); b=$(IRON_CFLAGS=-O0 iron_rc_digest probe text:x)
+[ "${a}" = "${b}" ] || fail "a kept program's digest must not depend on the test's environment"
 
 echo "result_cache_smoke OK"

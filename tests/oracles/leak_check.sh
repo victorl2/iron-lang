@@ -62,7 +62,7 @@ check_one() {
     d="$work/$name.$$.$RANDOM"; mkdir -p "$d"
     if iron_rc_enabled && iron_rc_deterministic "$abs_src"; then
         inputs=$(iron_rc_inputs "leak_check.sh" "file:$self" "file:$rc_lib" "file:$abs_src" \
-            "text:$LEAK_CHECK_DETECTOR_ID") && rc_dir=$(iron_rc_dir "$inputs") || rc_dir=""
+            "text:$LEAK_CHECK_DETECTOR_ID" "file:${HOME:-/nonexistent}/.valgrindrc" "file:$PWD/.valgrindrc") && rc_dir=$(iron_rc_dir "$inputs") || rc_dir=""
     fi
     if ! (cd "$d" && IRON_BUILD_KEY_FILE="$d/key" IRON_BUILD_KEY_DIR="$rc_dir" \
             "$IRON" build "$abs_src" >/dev/null 2>"$d/build.log"); then

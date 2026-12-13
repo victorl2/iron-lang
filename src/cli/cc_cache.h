@@ -66,8 +66,10 @@ void iron_cc_cache_done(IronCcUnit *units, int n);
  * compiler (as in the object cache, without Iron's own version), the host,
  * the environment clang and the linker read, every argument of the command
  * in order (the output's name left out, the program's generated C by
- * content), every file the command names, every `-l` library found in a
- * `-L` directory of the command, and every file the compilations read
+ * content), every file the command names, alone or inside a flag, every
+ * `-l` library found in a `-L` directory of the command (a library of the
+ * system is in the key by name only: the runners add the host), and every
+ * file the compilations read
  * (their sources and headers, system headers included). Two builds with
  * the same key link the same binary, whichever commit of the compiler ran
  * them. Files over 32 MB are taken by size and modification time.

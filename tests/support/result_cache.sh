@@ -77,20 +77,29 @@ iron_rc_enabled() {
 # Records unused for two weeks are removed, at most once a day.
 iron_rc_prune() {
     if [ -z "$(find "$1/.last-prune" -mtime -1 2>/dev/null)" ]; then
-        : > "$1/.last-prune" 2>/dev/null || return 0
-        find "$1" -mindepth 2 -type f -mtime +14 -delete 2>/dev/null
-        find "$1" -mindepth 1 -type d -empty -delete 2>/dev/null
+        touch "$1/.last-prune" 2>/dev/null || return 0
+        find "$1" -mindepth 2 -type f -mtime +14 -delete 2>/dev/null || true
+        find "$1" -mindepth 1 -type d -empty -delete 2>/dev/null || true
     fi
     return 0
 }
 
 # What the host contributes to a run and is in no build key: the kernel,
-# the machine, the C library programs load at run time, and the processor
-# (the runtime picks SIMD code by what it supports).
+# the machine, the C library programs load at run time (its version, and
+# the size and time of the library files themselves, which a patched
+# package changes), the processor and its features (the runtime picks SIMD
+# code by them), and the stack limit.
 iron_rc_host() {
     if [ -z "${IRON_RC_HOST:-}" ]; then
+        _iron_rc_libc=$(ldd /bin/sh 2>/dev/null | sed -n 's/.*=> \(\/[^ ]*libc\.so[^ ]*\).*/\1/p' | head -1) || true
+        _iron_rc_libs=
+        if [ -n "${_iron_rc_libc}" ]; then
+            _iron_rc_libs=$(ls -lnL "${_iron_rc_libc}" "$(dirname "${_iron_rc_libc}")/libm.so.6" 2>/dev/null |
+                awk '{ print $5, $6, $7, $8, $9 }' | tr '\n' ';') || true
+        fi
         IRON_RC_HOST="$(uname -srm 2>/dev/null) $(getconf GNU_LIBC_VERSION 2>/dev/null ||
-            sw_vers -productVersion 2>/dev/null || echo unknown-libc) $(iron_rc_cpu | head -1)"
+            sw_vers -buildVersion 2>/dev/null || echo unknown-libc) ${_iron_rc_libs} $( (iron_rc_cpu || true) |
+            iron_rc_sha256) stack $(ulimit -s 2>/dev/null || true)" || true
         export IRON_RC_HOST
     fi
     printf '%s\n' "${IRON_RC_HOST}"
@@ -101,7 +110,7 @@ iron_rc_host() {
 iron_rc_env() {
     env | LC_ALL=C awk '
         /^(IRON_RC_|IRON_BUILD_KEY_|IRON_TEST_ONE=|IRON_TEST_RESULTS=|IRON_TEST_SHARD=|IRON_TEST_JOBS=|IRON_TEST_BIN=|IRON_TEST_CATEGORY=|IRON_TEST_LIST_ONLY=|IRON_TEST_TIMEOUT_SCALE=|IRON_TEST_RESULT_DIR=|IRON_CACHE_DIR=)/ { next }
-        /^(IRON_|ASAN_|UBSAN_|TSAN_|LSAN_|MSAN_|MALLOC_|LD_|DYLD_|OMP_|TZ=|LANG=|LC_|CC=|CXX=|CFLAGS=|CXXFLAGS=|LDFLAGS=)/' |
+        /^(IRON_|ASAN_|UBSAN_|TSAN_|LSAN_|MSAN_|MALLOC_|Malloc|GLIBC_|VALGRIND_|LD_|DYLD_|OMP_|MKL_|KMP_|TZ=|LANG=|LC_|CC=|CXX=|CFLAGS=|CXXFLAGS=|LDFLAGS=)/' |
         LC_ALL=C sort
 }
 
@@ -147,6 +156,7 @@ iron_rc_inputs() {
 }
 
 iron_rc_dir() {
+    [ -n "$1" ] || return 1
     _iron_rc_dir="$(iron_rc_root)/$1"
     mkdir -p "${_iron_rc_dir}" 2>/dev/null || return 1
     printf '%s\n' "${_iron_rc_dir}"
@@ -164,28 +174,36 @@ iron_rc_unlinked() {
 iron_rc_record() {
     _iron_rc_key=$(iron_rc_key "$2")
     [ -n "${_iron_rc_key}" ] && [ -d "$1" ] || return 0
-    : > "$1/${_iron_rc_key}.pass" 2>/dev/null
+    # touch, not a redirection on `:`: a failed one would end a POSIX shell.
+    touch "$1/${_iron_rc_key}.pass" 2>/dev/null || true
     return 0
 }
 
 # Keeps a reused record from expiring.
 iron_rc_touch() {
     _iron_rc_key=$(iron_rc_key "$2")
-    [ -n "${_iron_rc_key}" ] && touch "$1/${_iron_rc_key}.pass" "$1"/*.deps 2>/dev/null
+    if [ -n "${_iron_rc_key}" ]; then
+        touch "$1/${_iron_rc_key}.pass" "$1"/*.deps 2>/dev/null || true
+    fi
     return 0
 }
 
 # A pass may be reused only for a program whose run depends on nothing but
 # its binary: no thread, task or pool, no clock, network, file, process,
-# environment, random source or foreign code. Decided from the source text,
-# on the side of running the test: every import must be on the list of
-# pure modules, and none of the words below may appear anywhere.
+# environment, random source, foreign code or library of the system.
+# Decided from the source text, on the side of running the test:
+#   - every `import` anywhere in the file must name a module on the list of
+#     pure ones (crypto is not: it links the system's OpenSSL and draws
+#     random salts);
+#   - none of the words below may appear, comments included. A word ends
+#     at anything that is not a letter, so `random_int`, `Time.now` and
+#     `seed42` all count.
 iron_rc_deterministic() {
-    if LC_ALL=C grep -E '^[[:space:]]*import[[:space:]]' "$1" |
-            LC_ALL=C grep -qvE '^[[:space:]]*import[[:space:]]+(math|json|encoding|crypto|url|simd|hint)[[:space:]]*$'; then
+    if LC_ALL=C grep -E '(^|[^A-Za-z_])import[[:space:]]' "$1" |
+            LC_ALL=C grep -qvE '^[[:space:]]*import[[:space:]]+(math|json|encoding|url|simd|hint)[[:space:]]*$'; then
         return 1
     fi
-    if LC_ALL=C grep -qwE 'spawn|await|parallel|pool|shared|threadsafe|extern|random|Random|rand|time|Time|now|sleep|env|argv|args|stdin|read_line' "$1"; then
+    if LC_ALL=C grep -qiE '(^|[^A-Za-z])(spawn|await|parallel|pool|shared|threadsafe|thread|task|chan|channel|mutex|lock|atomic|extern|random|rand|seed|salt|nonce|uuid|time|clock|now|sleep|date|env|argv|args|stdin|read_line|file|path|socket|exit)([^A-Za-z]|$)' "$1"; then
         return 1
     fi
     return 0
@@ -204,7 +222,7 @@ iron_rc_artifact() {
     if iron_rc_enabled && [ -n "${_iron_rc_digest}" ]; then
         _iron_rc_kept="$(iron_rc_root)/artifacts/${_iron_rc_digest}"
         if [ -f "${_iron_rc_kept}" ] && cp -p "${_iron_rc_kept}" "${_iron_rc_out}" 2>/dev/null; then
-            touch "${_iron_rc_kept}" 2>/dev/null
+            touch "${_iron_rc_kept}" 2>/dev/null || true
             return 0
         fi
     fi
@@ -218,10 +236,10 @@ iron_rc_artifact() {
     return 0
 }
 
-# The processor, for tests whose expected bits depend on it.
+# The processor and what it supports, for tests whose result depends on it.
 iron_rc_cpu() {
-    sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -1
-    sysctl -n machdep.cpu.brand_string 2>/dev/null || true
+    grep -m4 -E '^(model name|flags|Features|CPU part)' /proc/cpuinfo 2>/dev/null || true
+    sysctl -n machdep.cpu.brand_string hw.optional 2>/dev/null || true
 }
 
 # The C++ compiler as a test would call it: its path, what it says it is,

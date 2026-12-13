@@ -27,9 +27,14 @@ is made from (`src/cli/cc_cache.h`, "Build key"):
   the generated C), sanitizer flags from `IRON_CFLAGS`, defines, include
   paths, libraries;
 - the environment variables clang and the linker read;
-- every object, archive or library the command names, and every `-l`
-  library found in one of its `-L` directories (by content up to 32 MB, by
-  size and modification time above: the LibTorch libraries).
+- every object, archive, library or other file the command names, alone
+  or inside a flag (`-fsanitize-ignorelist=FILE`), and every `-l` library
+  found in one of its `-L` directories (by content up to 32 MB, by size
+  and modification time above). A library of the system (`-lm`, `-lssl`)
+  is in the key by name only; the host part of the inputs digest stands
+  for it, and a program that links OpenSSL is never skipped (below). The
+  ml bridge is linked by file; LibTorch itself is loaded at run time from
+  the backend package, which the ml runners name in their inputs.
 
 Iron's own version is not in the key. That is the point: two commits of the
 compiler that generate the same C for a program give the same key.
@@ -55,10 +60,12 @@ and names everything else the verdict depends on:
 - the mode: the fixture category, the phase gate, the leak detector and
   its version;
 - the environment: every `IRON_*`, sanitizer (`ASAN_OPTIONS`, ...),
-  `MALLOC_*`, `LD_*`, `DYLD_*`, `OMP_*`, locale, `TZ`, `CC`/`CXX` and
-  flags variable, without the ones that only name a run's scratch files and
-  scheduling;
-- the host: kernel, machine, C library version and processor model.
+  `MALLOC_*`, `Malloc*`, `GLIBC_*`, `VALGRIND_*`, `LD_*`, `DYLD_*`,
+  `OMP_*`, locale, `TZ`, `CC`/`CXX` and flags variable, without the ones
+  that only name a run's scratch files and scheduling; the leak check adds
+  valgrind's option files;
+- the host: kernel, machine, the C library's version and the size and time
+  of its files, the processor model and feature flags, the stack limit.
 
 ## Which tests
 
@@ -70,8 +77,9 @@ and names everything else the verdict depends on:
 
 The native C++ side of the ml parity and frontend tests takes minutes to
 compile and depends only on its source, the C++ compiler and the backend
-package, so the compiled program is kept under `<root>/artifacts/` and
-reused by every test that needs it (`iron_rc_artifact`). The frontend tests
+package, so the compiled program is kept under `<root>/artifacts/`, named
+by those and by every flag of its compilation, and reused by every test
+that needs it (`iron_rc_artifact`). The frontend tests
 still run both sides every time.
 
 The optimizer parity oracle (`tests/oracles/opt_parity.sh`) is not wired:
@@ -88,15 +96,24 @@ parked behind `@expected-pass-after`.
 
 A pass is reused only for a program whose run depends on nothing but its
 binary. `iron_rc_deterministic` decides from the source text, on the side of
-running the test: every import must be one of `math`, `json`, `encoding`,
-`crypto`, `url`, `simd`, `hint`, and none of the words `spawn`, `await`,
-`parallel`, `pool`, `shared`, `threadsafe`, `extern`, `random`, `rand`,
-`time`, `now`, `sleep`, `env`, `argv`, `args`, `stdin`, `read_line` may
-appear anywhere in the file, comments included. So a test that uses
-threads, tasks, the clock, the network, files, processes, the environment,
-a random source or foreign code runs every time, and a flaky pass is never
-kept. 835 of the 1229 fixtures under `tests/integration/v4`,
-`tests/algorithms`, `tests/composite` and `tests/manual` qualify.
+running the test:
+
+- every `import` must name one of `math`, `json`, `encoding`, `url`,
+  `simd`, `hint`. `crypto` is not on the list: it links the system's
+  OpenSSL and draws random salts;
+- none of these words may appear anywhere in the file, comments included,
+  in any case, where a word ends at anything that is not a letter (so
+  `random_int`, `Time.now` and `seed42` count): `spawn`, `await`,
+  `parallel`, `pool`, `shared`, `threadsafe`, `thread`, `task`, `chan`,
+  `channel`, `mutex`, `lock`, `atomic`, `extern`, `random`, `rand`, `seed`,
+  `salt`, `nonce`, `uuid`, `time`, `clock`, `now`, `sleep`, `date`, `env`,
+  `argv`, `args`, `stdin`, `read_line`, `file`, `path`, `socket`, `exit`.
+
+So a test that uses threads, tasks, the clock, the network, files,
+processes, the environment, a random source or foreign code runs every
+time, and a flaky pass is never kept. 735 of the 1229 fixtures under
+`tests/integration/v4`, `tests/algorithms`, `tests/composite` and
+`tests/manual` qualify.
 
 ## Reading the output
 
