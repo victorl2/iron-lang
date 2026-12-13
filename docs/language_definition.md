@@ -4479,8 +4479,9 @@ A direct change in a loop over a list named by a plain binding is `E0346`
 on every build. The checker adds the cases that error does not see: a list
 named by a field path, a change made in a lambda written as an argument of
 a call in the loop body or of the call that holds the element (when the
-callee only calls that parameter), and a change made by a function that is
-called.
+callee may call that parameter before it returns, whatever else it does
+with it; a function of a library says so in its stub), and a change made by
+a function that is called.
 
 <!-- doctest-expect-error: E0377 -->
 ```iron

@@ -2172,6 +2172,16 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_thread_globals OK"
         TIMEOUT 300
     )
+    # A library function that runs the function it is given, read from its
+    # stub by the rule on loops (#1723).
+    add_test(
+        NAME test_stub_runs
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_runs.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_runs PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_runs OK"
+        LABELS "borrow" TIMEOUT 300
+    )
     # An interface value and a list of them have one layout in a library
     # and in its consumer (#1684).
     add_test(
@@ -2782,6 +2792,15 @@ if(Python3_EXECUTABLE)
     set_tests_properties(stub_thread_fuzz_same_name PROPERTIES
         LABELS "borrow" TIMEOUT 600
         PASS_REGULAR_EXPRESSION "stub_thread_fuzz OK")
+    # Library functions that call, hand on, keep or ignore the function
+    # they are given, called in a loop over a list that function changes
+    # (#1723): the stub, the source and the generator agree on each.
+    add_test(NAME stub_changes_fuzz_loops
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_changes_fuzz.py
+            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_changes_fuzz_loops 1 300 --loops)
+    set_tests_properties(stub_changes_fuzz_loops PROPERTIES
+        LABELS "borrow" TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
     endif()
     # The same for concurrency (spawn / await, Mutex, channels, parallel
     # for; outputs deterministic by construction) and for arenas.

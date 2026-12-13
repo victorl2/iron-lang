@@ -582,8 +582,68 @@ void test_zero_executions_do_not_call_a_callback(void) {
         "func f() { for n in items { never(func() { grow(n) }) } }\n");
 }
 
+/* A function given to a callee runs during the call when the callee may
+ * call it, whatever else the callee does with it (#1723): the fact is the
+ * `calls` of the callee's summary, not a reading of its body. */
+void test_callback_the_callee_calls_and_keeps(void) {
+    expect_b3(
+        "var items: [Int] = [1]\nvar kept: func() -> Void = func() { }\n"
+        "func empty() { items = [] }\n"
+        "func both(cb: func() -> Void) {\n    cb()\n    kept = cb\n}\n"
+        "func f() { for n in items { both(func() { empty() }) } }\n",
+        "cannot call `empty`, which changes list `items`, while a `for` loop over it is running");
+    expect_b3(
+        "var items: [Int] = [1]\nvar kept: func() -> Void = func() { }\n"
+        "func empty() { items = [] }\n"
+        "func both(cb: func() -> Void) {\n    kept = cb\n    cb()\n}\n"
+        "func f() { for n in items { both(empty) } }\n",
+        "cannot call `empty`, which changes list `items`, while a `for` loop over it is running");
+    /* Kept and not called: it does not run during the call. */
+    expect_verified(
+        "var items: [Int] = [1]\nvar kept: func() -> Void = func() { }\n"
+        "func empty() { items = [] }\n"
+        "func later(cb: func() -> Void) { kept = cb }\n"
+        "func f() { for n in items { later(func() { empty() }) } }\n");
+}
+
+/* The callee hands it to a method of an interface, or the call is one:
+ * the signature's summary joins what the implementations do. */
+void test_callback_called_through_an_interface(void) {
+    const char *iface =
+        "var items: [Int] = [1]\nfunc empty() { items = [] }\n"
+        "interface Runner { readonly func run(cb: func() -> Void) }\n"
+        "object Direct impl Runner {\n    val k: Int\n"
+        "    readonly func run(cb: func() -> Void) { cb() }\n}\n"
+        "object Idle impl Runner {\n    val k: Int\n"
+        "    readonly func run(cb: func() -> Void) { }\n}\n"
+        "func through(r: Runner, cb: func() -> Void) { r.run(cb) }\n";
+    char body[4096];
+    snprintf(body, sizeof(body), "%s%s", iface,
+             "func f() {\n    val d = Direct(1)\n"
+             "    for n in items { through(d, func() { empty() }) }\n}\n");
+    expect_b3(body, "cannot call `empty`, which changes list `items`, while a `for` loop over it is running");
+    snprintf(body, sizeof(body), "%s%s", iface,
+             "func f() {\n    val d: Runner = Direct(1)\n"
+             "    for n in items { d.run(func() { empty() }) }\n}\n");
+    expect_b3(body, "cannot call `empty`, which changes list `items`, while a `for` loop over it is running");
+    snprintf(body, sizeof(body), "%s%s", iface,
+             "func f() {\n    val d: Runner = Direct(1)\n"
+             "    for n in items { d.run(empty) }\n}\n");
+    expect_b3(body, "cannot call `empty`, which changes list `items`, while a `for` loop over it is running");
+    /* No implementation calls it. */
+    expect_verified(
+        "var items: [Int] = [1]\nfunc empty() { items = [] }\n"
+        "interface Sitter { readonly func sit(cb: func() -> Void) }\n"
+        "object Still impl Sitter {\n    val k: Int\n"
+        "    readonly func sit(cb: func() -> Void) { }\n}\n"
+        "func f() {\n    val s: Sitter = Still(1)\n"
+        "    for n in items { s.sit(func() { empty() }) }\n}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_callback_the_callee_calls_and_keeps);
+    RUN_TEST(test_callback_called_through_an_interface);
     RUN_TEST(test_zero_executions_do_not_call_a_callback);
     RUN_TEST(test_unused_callback_and_distinct_destructured_roots);
     RUN_TEST(test_field_list_grown_in_its_loop);
