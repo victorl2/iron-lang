@@ -1,5 +1,3 @@
-import simd
-
 val SUMS = comptime subset_sums([UInt8(3), 34, 4, 12, 5, 2])
 
 func main() {
@@ -10,8 +8,8 @@ func main() {
 
 //iron:multiversion=x86-64-v3,x86-64-v2
 func count_exact(sums: [UInt8], target: UInt8) -> Int {
-    val block: Simd[UInt8, 64] = U8x64.load(sums, 0)
-    return (block == U8x64.splat(target)).bits().count_ones()
+    val block: Simd[UInt8, 64] = Simd[UInt8, 64].load(sums, 0)
+    return (block == Simd[UInt8, 64].splat(target)).bits().count_ones()
 }
 
 //iron:fusible

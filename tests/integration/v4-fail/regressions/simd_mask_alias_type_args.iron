@@ -1,7 +1,0 @@
--- A mask short name takes no type arguments either (#1640).
-import simd
-
-func main() {
-    val m = M8x16[UInt8].from_bits(UInt64(5))
-    println("{m.bits()}")
-}

@@ -1,6 +1,4 @@
-import simd
-
 func main() {
-    val m = U8x16.zero() == 1
+    val m = Simd[UInt8, 16].zero() == 1
     if m { println("matched") }
 }

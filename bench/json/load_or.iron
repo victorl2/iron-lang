@@ -1,7 +1,6 @@
 // Build with ironc build --release, then pass a benchmark corpus path.
 // Each timed sample scans the entire document for 32 different bytes.
 // Print nanoseconds after five warmups, followed by a reproducible checksum.
-import simd
 import io
 import time
 
@@ -10,7 +9,7 @@ func count_matches(data: Bytes, needle: UInt8) -> Int {
     var total = 0
     var p = 0
     while p < data.len() {
-        total += (U8x64.load_or(data, p, 255) == U8x64.splat(needle)).count()
+        total += (Simd[UInt8, 64].load_or(data, p, 255) == Simd[UInt8, 64].splat(needle)).count()
         p += 64
     }
     return total

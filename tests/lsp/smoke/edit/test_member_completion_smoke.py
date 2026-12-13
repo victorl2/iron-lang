@@ -32,6 +32,20 @@ CASES = [
     ('func main() {\n    val x = Hint.|\n}\n', {"likely", "unlikely"}, set()),
     ('func main() {\n    var b = StringBuilder.new()\n    b.|\n}\n',
      {"push_byte", "push_str", "spare", "commit", "finish", "bytes"}, set()),
+    # A vector or mask type is written out; its constructors follow the dot
+    # (#1729), on a line that does not parse yet and on one that does.
+    ('func main() {\n    val v = Simd[UInt8, 16].|\n}\n',
+     {"splat", "zero", "iota", "load", "load_or", "from_array"}, {"from_bits", "concat", "lookup"}),
+    ('func main() {\n    val v = Simd[Float32, 4].|zero()\n}\n',
+     {"splat", "zero", "iota", "load"}, {"from_bits", "concat"}),
+    ('func f(xs: [UInt8]) -> Int {\n    return (Simd[UInt8, 64].load(xs, 0) == Simd[UInt8, 64].|).count()\n}\n',
+     {"splat", "zero", "load"}, {"from_bits"}),
+    ('func main() {\n    val m = Mask[UInt8, 16].|\n}\n', {"from_bits"}, {"splat", "zero", "concat"}),
+    ('func main() {\n    val c = Simd.|\n}\n', {"concat", "shuffle"}, {"splat", "from_bits"}),
+    ('func main() {\n    val v = Simd[UInt8, 16].zero()\n    val w = v.|\n}\n',
+     {"lookup", "add_sat", "reduce_add"}, {"splat", "concat"}),
+    ('object Simd[T] {\n    val lanes: T\n}\nfunc main() {\n    val s = Simd[Int](3)\n    val n = s.|\n}\n',
+     {"lanes"}, {"splat", "concat"}),
 ]
 
 

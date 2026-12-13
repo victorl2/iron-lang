@@ -1,0 +1,5 @@
+-- A mask has no zero() (#1506)
+func main() {
+    val m = Mask[UInt8, 16].zero()
+    println("{m.bits()}")
+}

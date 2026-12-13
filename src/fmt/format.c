@@ -3,7 +3,6 @@
  * through here. Mirrors src/cli/fmt.c:50-86 (lex+parse+refuse) but
  * caller-owns-arena per HARD-06. */
 
-#include "analyzer/types.h"
 #include "fmt/format.h"
 #include "fmt/options.h"
 #include "fmt/layout.h"
@@ -16,6 +15,7 @@
 #include "util/arena.h"
 #include "vendor/stb_ds.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 bool iron_fmt_same_tokens(const Iron_Token *tokens, int count, const char *text,
@@ -52,25 +52,25 @@ bool iron_fmt_same_tokens(const Iron_Token *tokens, int count, const char *text,
  * with the user's source. The normal layout pass computes indentation. */
 static const char *wrap_simd_literals(const char *source, Iron_Token *tokens, int count,
                                       Iron_Arena *arena) {
-    bool imported = false;
-    for (int i = 0; i + 1 < count; i++)
-        if (tokens[i].kind == IRON_TOK_IMPORT && tokens[i + 1].value &&
-            !strcmp(tokens[i + 1].value, "simd")) imported = true;
-    if (!imported) return source;
-    iron_types_init(arena);
-
     size_t *breaks = NULL;
-    for (int i = 0; i + 2 < count; i++) {
-        if (tokens[i].kind != IRON_TOK_IDENTIFIER || tokens[i + 1].kind != IRON_TOK_LPAREN)
+    for (int i = 0; i + 7 < count; i++) {
+        /* `Simd[UInt8, 32](`: the lane count is the integer in the brackets. */
+        if (tokens[i].kind != IRON_TOK_IDENTIFIER || !tokens[i].value ||
+            strcmp(tokens[i].value, "Simd") != 0 ||
+            tokens[i + 1].kind != IRON_TOK_LBRACKET ||
+            tokens[i + 2].kind != IRON_TOK_IDENTIFIER ||
+            tokens[i + 3].kind != IRON_TOK_COMMA ||
+            tokens[i + 4].kind != IRON_TOK_INTEGER || !tokens[i + 4].value ||
+            tokens[i + 5].kind != IRON_TOK_RBRACKET ||
+            tokens[i + 6].kind != IRON_TOK_LPAREN)
             continue;
-        const char *name = tokens[i].value;
-        if (!name || !strchr("UIF", *name) || !strchr(name, 'x')) continue;
-        Iron_Type *v = iron_type_simd_alias(arena, name);
-        if (!v || v->simd.lanes <= 16) continue;
-        int j = i + 2;
+        char *end = NULL;
+        unsigned long lanes = strtoul(tokens[i + 4].value, &end, 10);
+        if (!end || *end || lanes <= 16 || lanes > 128) continue;
+        int j = i + 7;
         size_t start = arrlen(breaks);
         unsigned lane = 0;
-        while (j < count && lane < v->simd.lanes) {
+        while (j < count && lane < lanes) {
             if (!(lane % 16)) arrput(breaks, tokens[j].offset);
             if (tokens[j].kind == IRON_TOK_MINUS) j++;
             if (j >= count || (tokens[j].kind != IRON_TOK_INTEGER && tokens[j].kind != IRON_TOK_FLOAT))
@@ -80,7 +80,7 @@ static const char *wrap_simd_literals(const char *source, Iron_Token *tokens, in
             if (j >= count || tokens[j].kind != IRON_TOK_COMMA) break;
             j++;
         }
-        if (lane != v->simd.lanes || j >= count || tokens[j].kind != IRON_TOK_RPAREN) {
+        if (lane != lanes || j >= count || tokens[j].kind != IRON_TOK_RPAREN) {
             if (breaks) arrsetlen(breaks, start);
             continue;
         }

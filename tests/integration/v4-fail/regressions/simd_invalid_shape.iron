@@ -1,5 +1,3 @@
-import simd
-
 func main() {
-    val v: Simd[UInt8, 3] = U8x8.zero()
+    val v: Simd[UInt8, 3] = Simd[UInt8, 8].zero()
 }

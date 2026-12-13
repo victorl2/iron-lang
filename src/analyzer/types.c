@@ -177,28 +177,6 @@ Iron_Type *iron_type_make_simd(Iron_Arena *a, Iron_Type *elem, unsigned lanes, b
     return t;
 }
 
-Iron_Type *iron_type_simd_alias(Iron_Arena *a, const char *name) {
-    static const struct { const char *prefix; Iron_TypeKind kind; } forms[] = {
-        { "U8x", IRON_TYPE_UINT8 }, { "I8x", IRON_TYPE_INT8 }, { "M8x", IRON_TYPE_UINT8 },
-        { "U16x", IRON_TYPE_UINT16 }, { "I16x", IRON_TYPE_INT16 }, { "M16x", IRON_TYPE_UINT16 },
-        { "U32x", IRON_TYPE_UINT32 }, { "I32x", IRON_TYPE_INT32 }, { "M32x", IRON_TYPE_UINT32 },
-        { "U64x", IRON_TYPE_UINT64 }, { "I64x", IRON_TYPE_INT64 }, { "M64x", IRON_TYPE_UINT64 },
-        { "F32x", IRON_TYPE_FLOAT32 }, { "F64x", IRON_TYPE_FLOAT64 }
-    };
-    if (!name || !strchr("UIMF", *name)) return NULL;
-    for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
-        size_t n = strlen(forms[i].prefix);
-        if (strncmp(name, forms[i].prefix, n) != 0) continue;
-        const char *s = name + n;
-        if (*s < '1' || *s > '9') return NULL;
-        unsigned lanes = 0;
-        while (*s >= '0' && *s <= '9' && lanes <= 128) lanes = lanes * 10 + (unsigned)(*s++ - '0');
-        if (*s) return NULL;
-        return iron_type_make_simd(a, iron_type_make_primitive(forms[i].kind), lanes, *name == 'M');
-    }
-    return NULL;
-}
-
 Iron_Type *iron_type_make_view(Iron_Arena *a, Iron_Type *elem, bool is_mut) {
     Iron_Type *t = ARENA_ALLOC(a, Iron_Type);
     if (!t) return NULL;

@@ -1,0 +1,15 @@
+-- The vector and mask types need no import (#1506, #1729):
+-- as receivers, as a constructor call and as type arguments.
+func id[T](x: T) -> T {
+    return x
+}
+
+func main() {
+    val v = Simd[UInt8, 16].splat(3)
+    val w = Simd[UInt8, 16](1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
+    val m = Mask[UInt8, 16].from_bits(UInt64(9))
+    val u = id[Simd[UInt8, 16]](v + w)
+    var table = Map[Int, Simd[Float32, 4]]()
+    table.put(0, Simd[Float32, 4].iota())
+    println("{v[0]} {w[15]} {m.bits()} {u[1]} {table.get(0)[3]} {Simd.concat(v, w)[16]}")
+}

@@ -1,8 +1,0 @@
--- Type arguments after a simd short name used as a receiver (#1640): the
--- error named the arguments instead of a Void value.
-import simd
-
-func main() {
-    val z = U8x16[Int].zero()
-    println("{z[0]}")
-}

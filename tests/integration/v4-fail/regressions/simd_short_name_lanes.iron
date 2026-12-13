@@ -1,0 +1,7 @@
+-- A short vector name is not a constructor, also after `import simd` (#1729).
+import simd
+
+func main() {
+    val v = I32x4(1, 2, 3, 4)
+    println("{v[0]}")
+}

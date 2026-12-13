@@ -648,6 +648,45 @@ static void resolve_node_list(ResolveCtx *ctx, Iron_Node **nodes, int count) {
     }
 }
 
+/* `name` is "Simd" or "Mask" followed by `end` ('\0' for the name itself,
+ * '[' for the spelling of a written-out type). Called on every identifier
+ * a call, method call or index starts with, so it rejects at the first
+ * byte instead of calling strcmp. */
+static inline bool simd_base_name(const char *n, char end) {
+    if (!n) return false;
+    bool base = n[0] == 'S' ? (n[1] == 'i' && n[2] == 'm' && n[3] == 'd')
+              : n[0] == 'M' && n[1] == 'a' && n[2] == 's' && n[3] == 'k';
+    return base && n[4] == end;
+}
+
+/* Inline first-byte test before the helpers below: they run on the
+ * receiver or callee of every call, and the build the check budgets
+ * measure does not inline. */
+#define SIMD_NAME_START(n) ((n) && ((n)[0] == 'S' || (n)[0] == 'M'))
+
+/* A type written out as a receiver or callee, read by the type checker in
+ * an earlier round (`Simd[UInt8, 16]`, typecheck.c simd_written_type): the
+ * identifier is already bound, and no lookup can find its name. */
+static inline bool is_written_out_type_ident(const Iron_Node *n) {
+    if (n->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)n;
+    return simd_base_name(id->name, '[') && id->resolved_sym &&
+           id->resolved_sym->sym_kind == IRON_SYM_TYPE;
+}
+
+/* `Simd` and `Mask` as the base of a type written in expression position
+ * (`Simd[UInt8, 64].load(v, 0)`), when no declaration or binding takes the
+ * name. An enum variant does not: it is never indexed, and a type
+ * annotation does not see it either (`enum Op { Mask, Shift }`). The type
+ * checker handles the rest (typecheck.c, simd_written_type). */
+static bool is_written_out_builtin_type(ResolveCtx *ctx, Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_IDENT) return false;
+    const char *name = ((Iron_Ident *)n)->name;
+    if (!SIMD_NAME_START(name) || !simd_base_name(name, '\0')) return false;
+    Iron_Symbol *sym = iron_scope_lookup(ctx->current_scope, name);
+    return !sym || sym->sym_kind == IRON_SYM_ENUM_VARIANT;
+}
+
 static void resolve_expr(ResolveCtx *ctx, Iron_Node *node) {
     if (!node) return;
     /* HARD-05: cancel poll at expression walker entry. */
@@ -1249,13 +1288,22 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_CALL: {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
-            resolve_expr(ctx, ce->callee);
+            if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT ||
+                !SIMD_NAME_START(((Iron_Ident *)ce->callee)->name) ||
+                !is_written_out_type_ident(ce->callee))
+                resolve_expr(ctx, ce->callee);
             resolve_node_list(ctx, ce->args, ce->arg_count);
             break;
         }
 
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+            if (mc->object && mc->object->kind == IRON_NODE_IDENT &&
+                SIMD_NAME_START(((Iron_Ident *)mc->object)->name) &&
+                is_written_out_type_ident(mc->object)) {
+                resolve_node_list(ctx, mc->args, mc->arg_count);
+                break;
+            }
             /* `Enum.lowercase_variant(args)` is deliberately parsed as a
              * method call so syntax-only tooling keeps static calls in their
              * natural shape. Once the receiver resolves to an enum, rewrite
@@ -1377,7 +1425,14 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *ie = (Iron_IndexExpr *)node;
-            resolve_expr(ctx, ie->object);
+            /* `Simd[UInt8, 16]` and `Mask[UInt8, 16]` written where a value
+             * or a type argument goes: the names have no symbol. The type
+             * checker reads the type from the brackets and reports every
+             * other use; a declaration or binding of the name wins. The
+             * object is left with no symbol, which is how the checker
+             * tells the two apart. */
+            if (!is_written_out_builtin_type(ctx, ie->object))
+                resolve_expr(ctx, ie->object);
             resolve_expr(ctx, ie->index);
             break;
         }
@@ -2360,31 +2415,8 @@ static bool in_prelude(const char *file) {
     return iron_stdlib_origin_classify(file) == 1 && !iron_origin_is_library_stub(file);
 }
 
-/* The short names of `import simd` (U8x64 for Simd[UInt8, 64]). */
-static void define_simd_aliases(ResolveCtx *ctx, Iron_Scope *scope, Iron_Span span) {
-    const char *prefixes[] = {"U8", "I8", "M8", "U16", "I16", "M16", "U32", "I32", "F32", "M32",
-                              "U64", "I64", "F64", "M64"};
-    for (size_t k = 0; k < sizeof(prefixes) / sizeof(prefixes[0]); k++) {
-        for (unsigned n = 1; n <= 128; n *= 2) {
-            char alias[16];
-            snprintf(alias, sizeof(alias), "%sx%u", prefixes[k], n);
-            Iron_Type *t = iron_type_simd_alias(ctx->arena, alias);
-            if (!t) continue;
-            char *name = iron_arena_strdup(ctx->arena, alias, strlen(alias));
-            Iron_Symbol *sym = name ? iron_symbol_create(ctx->arena, name, IRON_SYM_TYPE, NULL, span) : NULL;
-            if (!sym) { ctx->in_error_recovery = true; continue; }
-            sym->type = t;
-            /* Not a declaration of the importing file: a package that
-             * imports simd has the names in all its files, as it has the
-             * names of any other module (and as type annotations had). */
-            sym->is_pub = true;
-            iron_scope_define(scope, ctx->arena, sym);
-        }
-    }
-}
-
 /* The standard library modules a program names only after importing them
- * (manual 5.9). `simd` has no file: its names are define_simd_aliases. */
+ * (manual 5.9). */
 static const char *const k_import_modules[] = {
     "math", "io", "time", "log", "hint", "os", "atomic", "net", "http", "websocket", "url",
     "json", "crypto", "encoding", "mysql", "ml", "raylib", NULL
@@ -2430,14 +2462,10 @@ bool iron_stdlib_file_unimported(const Iron_Program *program, const char *file) 
 /* The program sees the prelude, but the prelude does not import the
  * program. Share symbols (including their eventual types), not the map.
  * Keep the combined root for duplicate detection and later passes. */
-static void collect_prelude_scope(ResolveCtx *ctx, Iron_Scope *global, Iron_Arena *arena,
-                                  const Iron_Node *prelude_simd) {
+static void collect_prelude_scope(ResolveCtx *ctx, Iron_Scope *global, Iron_Arena *arena) {
     if (iron_stdlib_origin_classify(NULL) < 0) return;
     Iron_Scope *prelude = iron_scope_create(arena, NULL, IRON_SCOPE_GLOBAL);
     if (!prelude) iron_oom_abort("prelude scope");
-    /* The prelude's own `import simd` names come first: the program's, if
-     * it imports simd too, are declared in the program. */
-    if (prelude_simd) define_simd_aliases(ctx, prelude, prelude_simd->span);
     /* A module that is in the prelude only because another one depends on
      * it (http under `import websocket`) stays the library's: the program
      * names its declarations only after importing it by name. */
@@ -2736,21 +2764,6 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
         }
     }
 
-    /* Register the optional short names in the same type namespace as Int.
-     * They belong to whoever wrote `import simd`: the prelude's own import
-     * (json.iron) defines them for the prelude alone, in collect_prelude_scope. */
-    Iron_Node *program_simd = NULL, *prelude_simd = NULL;
-    for (int i = 0; i < program->decl_count; i++) {
-        Iron_Node *d = program->decls[i];
-        if (!d || d->kind != IRON_NODE_IMPORT_DECL) continue;
-        const char *path = ((Iron_ImportDecl *)d)->path;
-        if (!path || strcmp(path, "simd") != 0) continue;
-        bool prelude = iron_stdlib_origin_classify(NULL) >= 0 && in_prelude(d->span.filename);
-        if (prelude && !prelude_simd) prelude_simd = d;
-        if (!prelude && !program_simd) program_simd = d;
-    }
-    if (program_simd) define_simd_aliases(&ctx, ctx.global_scope, program_simd->span);
-
     /* Pass 1a: Collect all top-level declarations into global scope */
     for (int i = 0; i < program->decl_count; i++) {
         if (program->decls[i]) {
@@ -2767,7 +2780,7 @@ Iron_Scope *iron_resolve(Iron_Program *program, Iron_Arena *arena,
 
     /* Pass 2: Resolve identifiers in all declaration bodies */
     Iron_Scope *global = ctx.global_scope;
-    collect_prelude_scope(&ctx, global, arena, prelude_simd);
+    collect_prelude_scope(&ctx, global, arena);
     for (int i = 0; i < program->decl_count; i++) {
         Iron_Node *decl = program->decls[i];
         if (!decl) continue;

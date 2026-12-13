@@ -162,6 +162,39 @@ void test_multiline_string_is_verbatim(void) {
     TEST_ASSERT_EQUAL_STRING(src, fmt_ok(src));
 }
 
+/* A lane literal wider than 16 lanes is broken 16 to a row (#1729: the
+ * type is written out; there is no `U8x32`). A 16-lane literal, a call
+ * with another argument count and a name that is not Simd stay as written. */
+void test_wide_lane_literal_is_wrapped(void) {
+    const char *src =
+        "func main() {\n"
+        "    val a = Simd[UInt8, 32](1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)\n"
+        "    val b = Simd[UInt8, 16](1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)\n"
+        "    val c = Simd[Int8, 32](-1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, -17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32).reduce_add()\n"
+        "    val d = Simd[UInt8, 32](1, 2, 3)\n"
+        "    val e = Grid[UInt8, 32](1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)\n"
+        "}\n";
+    const char *want =
+        "func main() {\n"
+        "    val a = Simd[UInt8, 32](\n"
+        "        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,\n"
+        "        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32\n"
+        "    )\n"
+        "    val b = Simd[UInt8, 16](1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)\n"
+        "    val c = Simd[Int8, 32](\n"
+        "        -1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,\n"
+        "        -17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32\n"
+        "    ).reduce_add()\n"
+        "    val d = Simd[UInt8, 32](1, 2, 3)\n"
+        "    val e = Grid[UInt8, 32](1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)\n"
+        "}\n";
+    const char *once = fmt_ok(src);
+    TEST_ASSERT_EQUAL_STRING(want, once);
+    char *copy = strdup(once);
+    TEST_ASSERT_EQUAL_STRING(copy, fmt_ok(copy));
+    free(copy);
+}
+
 void test_formatting_is_idempotent(void) {
     const char *once = fmt_ok("object P {\n  val x: Int\n}\npatch object P {\n"
                               "  readonly func get() -> Int {\n return self.x\n  }\n}\n");
@@ -224,6 +257,7 @@ int main(void) {
     RUN_TEST(test_tokens_are_kept);
     RUN_TEST(test_reindents_and_collapses_blank_lines);
     RUN_TEST(test_multiline_string_is_verbatim);
+    RUN_TEST(test_wide_lane_literal_is_wrapped);
     RUN_TEST(test_formatting_is_idempotent);
     RUN_TEST(test_static_interface_formatting_is_idempotent);
     RUN_TEST(test_reflection_syntax_formatting_is_idempotent);

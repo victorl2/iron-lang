@@ -1,8 +1,9 @@
 """A program sees a standard library module only when it imports it by name
 (manual 5.9). A module the library itself depends on stays the library's:
-`import json` does not bring the names of `simd`, which json.iron imports,
-and `import websocket` does not bring those of `http`, which websocket.iron
-imports. An import is per package: one file's import serves every file."""
+`import websocket` does not bring the names of `http`, which websocket.iron
+imports. An import is per package: one file's import serves every file.
+The vector types `Simd[T, N]` and `Mask[T, N]` need no import, and the
+short names `import simd` once gave (`U8x64`) are the program's (#1729)."""
 import os
 from pathlib import Path
 import re
@@ -15,15 +16,10 @@ IRON = Path(sys.argv[2]).resolve()
 ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "src/stdlib"
 ENV = dict(os.environ, IRON_OFFLINE="1")
-# The modules of manual 5.9 that require an import, and `simd` (manual 3.x).
+# The modules of manual 5.9 that require an import.
 MODULES = ("math io time log hint os atomic net http websocket url json crypto "
-           "encoding mysql ml raylib simd").split()
+           "encoding mysql ml raylib").split()
 UNDEFINED = re.compile(r"error\[(?:E0200|E0202)\]: (?:undefined identifier|unknown type) '(\w+)'")
-
-
-def simd_aliases():
-    prefixes = "U8 I8 M8 U16 I16 M16 U32 I32 F32 M32 U64 I64 F64 M64".split()
-    return [f"{p}x{n}" for p in prefixes for n in (1, 2, 4, 8, 16, 32, 64, 128)]
 
 
 def inventory():
@@ -44,7 +40,6 @@ def inventory():
             arity = generics.count(",") + 1 if generics and kind != "func" else 0
             names[module].append((name, kind in ("object", "enum", "interface"), arity,
                                   kind == "interface"))
-    names["simd"] = [(n, True, 0, True) for n in simd_aliases()]
     return names
 
 
@@ -137,20 +132,17 @@ def test(work):
             lines, expect = probes(names, set(MODULES) - {importer})
             found = undefined_lines("check", path, head + "\n".join(lines) +
                                     "\nfunc main() { val x: Int = \"\" }\n")
-            if importer == "simd":
-                # Not every width exists (F32x1, U8x128): those stay unknown.
-                found = {k: v for k, v in found.items() if v in ("U8x16", "U8x64", "M8x64", "U64x8")}
             if found:
                 raise SystemExit(f"import {importer} does not define {sorted(found.values())[:5]}")
     print(f"{total} uses of names from modules that were not imported", flush=True)
 
-    # The library keeps using its own import, and the program's names stay
-    # the program's (#1480).
+    # The program's names stay the program's (#1480), and the vector types
+    # need no import, beside a module that uses them itself (json).
     for text, out in (
         ("import json\nobject U8x64 { val n: Int }\nfunc main() {\n"
          "    val r = Json.parse(\"[1, 2.5]\")\n    println(\"{U8x64(3).n} {r.value}\")\n}\n",
          "3 [1,2.5]\n"),
-        ("import simd\nimport json\nfunc main() {\n    val v: U8x16 = U8x16.splat(UInt8(7))\n"
+        ("import json\nfunc main() {\n    val v: Simd[UInt8, 16] = Simd[UInt8, 16].splat(UInt8(7))\n"
          "    val r = Json.parse(\"[1, 2.5]\")\n    println(\"{v[3]} {r.value}\")\n}\n",
          "7 [1,2.5]\n"),
     ):
@@ -158,11 +150,20 @@ def test(work):
         p = subprocess.run([CC, "run", path.name], cwd=work, env=ENV, capture_output=True, text=True)
         if p.returncode != 0 or p.stdout != out:
             raise SystemExit(f"run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
-    # With its own import the program's duplicate is still one.
-    path.write_text("import simd\nobject U8x64 { val n: Int }\nfunc main() {}\n")
-    p = subprocess.run([CC, "check", path.name], cwd=work, env=ENV, capture_output=True, text=True)
-    if p.returncode != 1 or "error[E0201]" not in p.stderr or "/stdlib/" in p.stderr:
-        raise SystemExit(p.stderr[:3000])
+    # `import simd` gives no name: a short name is unknown as a type and as
+    # a value, and a declaration of that name is the program's own (#1729).
+    for imports in ("", "import simd\n", "import simd\nimport json\n"):
+        path.write_text(imports + "func f(v: U8x16) {}\n"
+                        "func main() { val m = M8x64.from_bits(UInt64(1)) }\n")
+        p = subprocess.run([CC, "check", path.name], cwd=work, env=ENV, capture_output=True, text=True)
+        if (p.returncode != 1 or "unknown type 'U8x16'" not in p.stderr
+                or "undefined identifier 'M8x64'" not in p.stderr or "/stdlib/" in p.stderr):
+            raise SystemExit(f"check exited {p.returncode}\n{p.stderr[:3000]}")
+        path.write_text(imports + "object U8x64 { val n: Int }\n"
+                        "func main() { println(\"{U8x64(3).n}\") }\n")
+        p = subprocess.run([CC, "run", path.name], cwd=work, env=ENV, capture_output=True, text=True)
+        if p.returncode != 0 or p.stdout != "3\n":
+            raise SystemExit(f"run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
     # websocket.iron patches HttpConnection for itself. The program patches
     # and names what it imported: http under `import websocket` is neither a
     # patch target nor a suggestion, and both imports give both modules.
@@ -221,25 +222,22 @@ def test(work):
     if p.returncode != 1 or "undefined identifier 'Math'" not in p.stderr:
         raise SystemExit(f"package check exited {p.returncode}\n{p.stderr[:3000]}")
 
-    # So are the short names of simd, in types and in expressions, with or
-    # without the library's own import of simd.
+    # The vector types are there in every file of a package with no
+    # import, in types and in expressions, whatever the package imports.
     package = work / "package"
     (package / "src").mkdir(parents=True)
     (package / "iron.toml").write_text('[package]\nname = "demo"\nversion = "0.1.0"\n')
     (package / "src/main.iron").write_text(
-        "func main() {\n    val v: U8x16 = U8x16.splat(UInt8(2))\n    println(\"{lane()} {v[0]}\")\n}\n")
-    for imports in ("import simd\n", "import simd\nimport json\n"):
+        "func main() {\n    val v: Simd[UInt8, 16] = Simd[UInt8, 16].splat(UInt8(2))\n"
+        "    println(\"{lane()} {v[0]}\")\n}\n")
+    for imports in ("", "import json\n", "import simd\n"):
         (package / "src/lane.iron").write_text(
-            imports + "pub func lane() -> Int {\n    val v: U8x16 = U8x16.splat(UInt8(7))\n"
+            imports + "pub func lane() -> Int {\n"
+            "    val v: Simd[UInt8, 16] = Simd[UInt8, 16].splat(UInt8(7))\n"
             "    return Int(v[1])\n}\n")
         p = subprocess.run([IRON, "run"], cwd=package, env=ENV, capture_output=True, text=True)
         if p.returncode != 0 or p.stdout != "7 2\n":
             raise SystemExit(f"package run exited {p.returncode}: {p.stdout!r}\n{p.stderr[:3000]}")
-    (package / "src/lane.iron").write_text("import json\npub func lane() -> Int { return 7 }\n")
-    p = subprocess.run([IRON, "check"], cwd=package, env=ENV, capture_output=True, text=True)
-    if p.returncode != 1 or "unknown type 'U8x16'" not in p.stderr:
-        raise SystemExit(f"package check exited {p.returncode}\n{p.stderr[:3000]}")
-
 
 with tempfile.TemporaryDirectory() as temp:
     test(Path(temp))
