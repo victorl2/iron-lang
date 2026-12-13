@@ -2354,6 +2354,32 @@ static int64_t enum_variant_runtime_value(Iron_Type *et, int vi) {
 }
 
 
+/* Whether the integer constant `v` of a match arm is a value of the subject
+ * type `t` (#1599). An arm is an Int constant (a literal above the largest
+ * Int is E0292), so `v` is its mathematical value even on an unsigned
+ * subject, and a negative one is never a value of it. The same ranges as
+ * value_fits_type in analyzer/typecheck.c. A plain enum's variants are C
+ * ints, so a constant outside 32 bits equals none of them. Any other kind
+ * keeps the table entry. */
+static bool match_const_in_subject_range(const Iron_Type *t, int64_t v) {
+    if (!t) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_INT8:   return v >= INT8_MIN && v <= INT8_MAX;
+        case IRON_TYPE_INT16:  return v >= INT16_MIN && v <= INT16_MAX;
+        case IRON_TYPE_INT32:  return v >= INT32_MIN && v <= INT32_MAX;
+        case IRON_TYPE_UINT8:  return v >= 0 && v <= UINT8_MAX;
+        case IRON_TYPE_UINT16: return v >= 0 && v <= UINT16_MAX;
+        case IRON_TYPE_UINT32: return v >= 0 && v <= (int64_t)UINT32_MAX;
+        case IRON_TYPE_UINT64:
+        case IRON_TYPE_UINT:   return v >= 0;
+        case IRON_TYPE_ENUM:   return v >= INT32_MIN && v <= INT32_MAX;
+        /* -Wswitch-enum opt-out: Int, Int64 and every other kind keep the
+         * entry. */
+        default:               return true;
+    }
+}
+
+
 /* ── Compiler intrinsics (analyzer/intrinsics.h) ─────────────────────────────
  * An intrinsic method call lowers to calls of the inline helpers in
  * runtime/iron_intrinsics.h. A helper whose name starts with `iron_t_` is a
@@ -5853,7 +5879,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         IronLIR_Block *default_block = join_block; /* default falls through to join */
 
         /* Build case_values and case_blocks arrays for SWITCH */
-        int *case_values    = NULL;
+        int64_t *case_values = NULL;
         IronLIR_BlockId *case_blocks = NULL;
 
         /* Create arm blocks */
@@ -5988,8 +6014,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 /* Only add integer pattern arms to switch case table */
                 IronHIR_MatchArm *arm = &stmt->match_stmt.arms[i];
                 if (arm->pattern && arm->pattern->kind == IRON_HIR_EXPR_INT_LIT) {
-                    arrput(case_values, (int)arm->pattern->int_lit.value);
-                    arrput(case_blocks, arm_blk->id);
+                    /* An arm whose constant is not a value of the subject's
+                     * type never matches: it gets no table entry. Its block
+                     * and body are still lowered, with no edge into it. */
+                    int64_t v = arm->pattern->int_lit.value;
+                    if (match_const_in_subject_range(subj_type, v)) {
+                        arrput(case_values, v);
+                        arrput(case_blocks, arm_blk->id);
+                    }
                 } else if (arm->pattern &&
                            arm->pattern->kind == IRON_HIR_EXPR_PATTERN &&
                            match_ed) {
@@ -6005,7 +6037,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                             }
                         }
                     }
-                    arrput(case_values, (int)enum_variant_runtime_value(subj_type, vidx));
+                    arrput(case_values, enum_variant_runtime_value(subj_type, vidx));
                     arrput(case_blocks, arm_blk->id);
                 } else {
                     /* Non-integer pattern: use as default arm */

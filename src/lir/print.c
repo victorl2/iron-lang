@@ -330,8 +330,8 @@ static void print_instr(Iron_StrBuf *sb, const IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, ", [");
             for (int i = 0; i < instr->sw.case_count; i++) {
                 if (i > 0) iron_strbuf_appendf(sb, ", ");
-                iron_strbuf_appendf(sb, "%d: %s",
-                                    instr->sw.case_values[i],
+                iron_strbuf_appendf(sb, "%lld: %s",
+                                    (long long)instr->sw.case_values[i],
                                     resolve_block_label(fn, instr->sw.case_blocks[i]));
             }
             iron_strbuf_appendf(sb, "]");

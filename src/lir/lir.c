@@ -333,7 +333,7 @@ IronLIR_Instr *iron_lir_branch(IronLIR_Func *fn, IronLIR_Block *block,
 
 IronLIR_Instr *iron_lir_switch(IronLIR_Func *fn, IronLIR_Block *block,
                               IronLIR_ValueId subject, IronLIR_BlockId default_block,
-                              int *case_values, IronLIR_BlockId *case_blocks,
+                              int64_t *case_values, IronLIR_BlockId *case_blocks,
                               int case_count, Iron_Span span) {
     IronLIR_Instr *i = alloc_instr(fn, block, IRON_LIR_SWITCH, NULL, span, false);
     i->sw.subject       = subject;

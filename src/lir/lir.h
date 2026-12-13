@@ -418,7 +418,7 @@ struct IronLIR_Instr {
         struct {
             IronLIR_ValueId  subject;
             IronLIR_BlockId  default_block;
-            int            *case_values;   /* stb_ds array of discriminant ints */
+            int64_t        *case_values;   /* stb_ds array of case constants */
             IronLIR_BlockId *case_blocks;   /* stb_ds array, parallel to case_values */
             int             case_count;
         } sw;
@@ -920,7 +920,7 @@ IronLIR_Instr *iron_lir_branch(IronLIR_Func *fn, IronLIR_Block *block,
                               Iron_Span span);
 IronLIR_Instr *iron_lir_switch(IronLIR_Func *fn, IronLIR_Block *block,
                               IronLIR_ValueId subject, IronLIR_BlockId default_block,
-                              int *case_values, IronLIR_BlockId *case_blocks,
+                              int64_t *case_values, IronLIR_BlockId *case_blocks,
                               int case_count, Iron_Span span);
 IronLIR_Instr *iron_lir_return(IronLIR_Func *fn, IronLIR_Block *block,
                               IronLIR_ValueId value, bool is_void,
