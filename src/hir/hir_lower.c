@@ -835,6 +835,16 @@ static bool is_compound_assign(Iron_OpKind op) {
            op == IRON_TOK_CARET_ASSIGN;
 }
 
+/* The name of a binding a `for` loop over a map makes for itself. */
+static const char *for_temp_name(IronHIR_Module *mod, const char *prefix, int n) {
+    char nb[48];
+    snprintf(nb, sizeof(nb), "%s%d", prefix, n);
+    char *nm = (char *)iron_arena_alloc(mod->arena, strlen(nb) + 1, 1);
+    if (!nm) iron_oom_abort("hir_lower.c:for map temp");
+    memcpy(nm, nb, strlen(nb) + 1);
+    return nm;
+}
+
 /* ── Compound-assign target single-evaluation ─────────────────────────────── */
 
 /* Conservative purity check on AST expressions: true only when re-evaluating
@@ -1699,24 +1709,66 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                           it_t->object.decl->name && it_t->object.elem &&
                           strcmp(it_t->object.decl->name, "Set") == 0;
             IronHIR_Expr *map_again = NULL;   /* the map, for the per-key lookup */
+            IronHIR_Block *loop_blk = blk;    /* where the loop goes */
             if (it_map || it_set) {
                 Iron_Type *key_t = it_t->object.elem;
                 Iron_Type *list_t = iron_type_make_array(mod->arena, key_t, -1, false);
                 if (it_map) {
-                    bool place = fs->iterable->kind == IRON_NODE_IDENT ||
-                                 fs->iterable->kind == IRON_NODE_FIELD_ACCESS;
+                    /* A binding or a field of one is read where it is, by
+                     * the snapshot and by every lookup. Anything else is
+                     * evaluated once: a call on the way (`make().items`,
+                     * `m.get(k).items`) ran again for every entry, and each
+                     * run's temporary was gone before the body read the
+                     * value it lent (#1572). */
+                    Iron_Node *root = fs->iterable;
+                    while (root && root->kind == IRON_NODE_FIELD_ACCESS)
+                        root = ((Iron_FieldAccess *)root)->object;
+                    bool place = root && root->kind == IRON_NODE_IDENT;
                     if (place) {
                         map_again = lower_expr_hir(ctx, fs->iterable);
                     } else {
-                        /* A temporary map: bind it once, iterate the binding. */
-                        char nb[48];
-                        snprintf(nb, sizeof(nb), "__for_map%d", ctx->lift_counter++);
-                        char *nm = (char *)iron_arena_alloc(mod->arena, strlen(nb) + 1, 1);
-                        if (!nm) iron_oom_abort("hir_lower.c:for map temp");
-                        memcpy(nm, nb, strlen(nb) + 1);
+                        /* Bind it once, iterate the binding. A table
+                         * inside a temporary (`make().items`) needs the
+                         * temporary for as long as it is read: the loop
+                         * holds it in a block of its own and drops it when
+                         * it is left. */
+                        IronHIR_Expr **owner = &iterable;
+                        for (;;) {
+                            IronHIR_Expr *e = *owner;
+                            if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) owner = &e->field_access.object;
+                            else if (e->kind == IRON_HIR_EXPR_INDEX) owner = &e->index.array;
+                            else if (e->kind == IRON_HIR_EXPR_CAST) owner = &e->cast.value;
+                            else break;
+                            if (!*owner) break;
+                        }
+                        if (owner != &iterable && *owner && (*owner)->type &&
+                            !iron_hir_expr_is_place(iterable)) {
+                            const char *on = for_temp_name(mod, "__for_owner", ctx->lift_counter++);
+                            Iron_Type *own_t = (*owner)->type;
+                            IronHIR_VarId ov = iron_hir_alloc_var(mod, on, own_t, false);
+                            loop_blk = iron_hir_block_create(mod);
+                            iron_hir_block_add_stmt(loop_blk, iron_hir_stmt_let(mod, ov, own_t, *owner, false, span));
+                            *owner = iron_hir_expr_ident(mod, ov, on, own_t, span);
+                        }
+                        const char *nm = for_temp_name(mod, "__for_map", ctx->lift_counter++);
                         Iron_Type *bind_t = iterable->type;
                         IronHIR_VarId mv = iron_hir_alloc_var(mod, nm, bind_t, false);
-                        iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, mv, bind_t, iterable, false, span));
+                        IronHIR_Stmt *let = iron_hir_stmt_let(mod, mv, bind_t, iterable, false, span);
+                        /* A table that cannot be copied (its values are
+                         * lent, 9.10) and that belongs to something else
+                         * (`m.get(k)`, `xs[i]`, `xs.get(i).items`) is read
+                         * in place: the binding views it and neither copies
+                         * nor drops it. A copy duplicated nocopy values,
+                         * which were then dropped twice (#1572). Every
+                         * table that lends on the way stays pinned until
+                         * the loop is left. */
+                        if (it_t == bind_t && iron_type_map_value_lends(it_t->object.elem2) &&
+                            iron_hir_expr_is_place(iterable)) {
+                            let->let.borrows = true;
+                            if (iron_hir_scope_map_loans(iterable) && loop_blk == blk)
+                                loop_blk = iron_hir_block_create(mod);
+                        }
+                        iron_hir_block_add_stmt(loop_blk, let);
                         iterable = iron_hir_expr_ident(mod, mv, nm, bind_t, span);
                         map_again = iron_hir_expr_ident(mod, mv, nm, bind_t, span);
                     }
@@ -1774,7 +1826,9 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
             IronHIR_Stmt *s = iron_hir_stmt_for(mod, loop_var, iterable,
                                                   body_blk, span);
-            iron_hir_block_add_stmt(blk, s);
+            iron_hir_block_add_stmt(loop_blk, s);
+            if (loop_blk != blk)
+                iron_hir_block_add_stmt(blk, iron_hir_stmt_block(mod, loop_blk, span));
         }
         return NULL;
     }

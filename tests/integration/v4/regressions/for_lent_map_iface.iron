@@ -1,0 +1,23 @@
+-- A for loop over a map of interface values that a map's `get` lends reads
+-- it in place, as the manual says of every loop over what `get` lends
+-- (6.8): no copy of the interface values is made (#1572, #1523).
+interface Show {
+    readonly func show() -> String
+}
+object A impl Show {
+    val n: Int
+    readonly func show() -> String { return "A{self.n}" }
+    copy { println("copied {self.n}") }
+}
+
+func main() {
+    var m = Map[String, Map[String, Show]]()
+    var inner = Map[String, Show]()
+    inner.put("b", A(4))
+    m.put("a", inner.take())
+    for (k, s) in m.get("a") {
+        println("{k} {s.show()}")
+    }
+    m.remove("a")
+    println("end {m.len()}")
+}
