@@ -2660,6 +2660,9 @@ if(Python3_EXECUTABLE)
     # What a library function changes, read from its stub and from its
     # source (#1635): generated libraries and consumers, and every consumer
     # function gets the same verdict from both.
+    # A library is built for it, which Windows cannot do yet (`iron build`
+    # of a `type = "lib"` package has no archive step there).
+    if(NOT WIN32)
     add_test(NAME stub_changes_fuzz
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_changes_fuzz.py
             $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_changes_fuzz 1 400)
@@ -2674,6 +2677,7 @@ if(Python3_EXECUTABLE)
     set_tests_properties(stub_changes_fuzz_far PROPERTIES
         LABELS "borrow" TIMEOUT 900
         PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
+    endif()
     # The same for concurrency (spawn / await, Mutex, channels, parallel
     # for; outputs deterministic by construction) and for arenas.
     add_test(NAME prog_fuzz_conc
