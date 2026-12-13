@@ -455,6 +455,21 @@ closure or a `parallel` loop body is local to that body
 (`channel_task_local_outlives_local`, `channel_lambda_local_outlives_local`,
 `channel_parallel_local_outlives_local`: `E0376`; `task_local_channels` in
 `thread_near_misses.iron`: accepted; #1639).
+The loan rule then treats such a channel as it does one declared in the
+body of the function, which gives two more verdicts that were missing in a
+task: a pointer to a local sent on a channel behind a `shared` handle is a
+store in a `shared` object (`channel_in_task_shared_holds_local`: `E0378`),
+and a channel destroyed after the local it still points to is `E0376` by
+its `drop` (the known gap `channel_drop`, #1647). Bodies inside one
+another and a pointer carried in an object are pinned by
+`channel_in_nested_task_outlives_local` and
+`borrow_accept/thread_channel_carries_pointer.iron`. The generated test's
+`chanreach` area (`prog_fuzz_borrow_chanreach`, seeds of its own) draws all
+of it: the channel declared in the function, a task, a closure, a parallel
+`for` or one inside another, behind a handle or not, the pointer as it is
+or in an object, and the channel given to another task, a closure or a
+callee (`E0379`) or kept. Each program is one the rules reject or one they
+accept, and the other verdict fails; only `channel_drop` is counted.
 
 ## I3. One traversal order
 
