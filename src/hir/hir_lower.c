@@ -3308,10 +3308,14 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                 f->end_span = fd->body->span;
                 f->end_span.line = fd->body->span.end_line;
             }
-            f->is_runtime_stub =
+            bool bodiless =
                 fd->body && fd->body->kind == IRON_NODE_BLOCK &&
                 ((Iron_Block *)fd->body)->stmt_count == 0 &&
                 iron_stdlib_origin_is_stub_file(fd->span.filename);
+            /* A function of a library stub is an Iron function defined in
+             * the library's archive, not a native one (#1616). */
+            f->is_library_decl = bodiless && iron_origin_is_library_stub(fd->span.filename);
+            f->is_runtime_stub = bodiless && !f->is_library_decl;
             /* Phase 20 PTR-10 (Plan 20-02b): propagate takes_local_addr from
              * AST decl (set by Plan 20-02a's mark_takes_local_addr_pass). */
             f->takes_local_addr = fd->takes_local_addr;
@@ -3435,6 +3439,13 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                     iron_stdlib_origin_is_stub_file(md->span.filename))
                     is_stub = true;
             }
+            /* A method of a library stub is an Iron method defined in the
+             * library's archive: it has the signature the library's build
+             * gave it, which is the one of a method with a body, not the
+             * native one of a standard library wrapper (#1616). */
+            bool is_library_decl = is_stub && md->body &&
+                iron_origin_is_library_stub(md->span.filename);
+            if (is_library_decl) is_stub = false;
             int total_params;
             IronHIR_Param *params;
 
@@ -3598,6 +3609,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
             IronHIR_Func *f = iron_hir_func_create(mod, mname, params,
                                                      total_params, ret_ty);
             f->is_runtime_stub = is_stub;
+            f->is_library_decl = is_library_decl;
             f->from_stdlib = iron_stdlib_origin_classify(md->span.filename) == 1;
             f->source_decl = decl;
             if (md->is_fusible && !is_stub &&

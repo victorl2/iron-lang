@@ -10895,7 +10895,8 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     if (!fn->is_extern && !fn->public_api && (is_lifted_func(fn->name) ||
         strcmp(c_name, "Iron_pool_init") == 0 || strcmp(c_name, "Iron_pool_drop") == 0))
         iron_strbuf_appendf(sb, "IRON_ARCHIVE_LOCAL ");
-    if (!fn->is_extern && !fn->public_api && !is_lifted_func(fn->name)) {
+    /* (A function of a library stub is declared as its library defined it.) */
+    if ((!fn->is_extern || fn->is_library_decl) && !fn->public_api && !is_lifted_func(fn->name)) {
         bool simd_signature = fn->return_type && fn->return_type->kind == IRON_TYPE_SIMD;
         for (int i = 0; !simd_signature && i < fn->param_count; i++)
             simd_signature = fn->params[i].type && fn->params[i].type->kind == IRON_TYPE_SIMD;

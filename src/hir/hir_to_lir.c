@@ -6473,6 +6473,17 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
         lir_func->is_extern = true;
         return;
     }
+    if (!is_lifted && hir_func->is_library_decl) {
+        /* Defined in the library's archive. What decides its C signature
+         * is set here, as for a function with a body (#1616). */
+        lir_func->is_extern = true;
+        lir_func->is_library_decl = true;
+        lir_func->is_mut_receiver_method = hir_func->is_mut_receiver_method;
+        lir_func->is_readonly = hir_func->is_readonly;
+        lir_func->public_api = hir_func->public_api;
+        lir_func->source_decl = hir_func->source_decl;
+        return;
+    }
 
     lir_func->end_file = hir_func->end_span.filename;
     lir_func->end_line = hir_func->end_span.filename ? hir_func->end_span.line : 0;

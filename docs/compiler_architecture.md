@@ -229,6 +229,15 @@ case-insensitively without the `Iron_` prefix, so a mismatch keeps a
 function rather than dropping one. Extern functions and runtime stubs are
 pruned like the rest.
 
+A function or method declared in a library's `.iron-stub` is not a runtime
+stub. It is an Iron function defined in the library's archive
+(`is_library_decl`): it is lowered with the signature of a function that has
+a body (a receiver by pointer unless the method is `readonly`, lent
+parameters, `var` parameters, the hidden result of a `readonly` function
+that returns a fixed array), it is extern, and C emission writes its
+prototype with the function that writes the library's own
+(`emit_func_signature`). `tests/integration/stub_abi.sh` compares the two.
+
 A hook of a declared type is a root only once a live function uses the type
 (#1287): the pass alternates between the function closure and the types the
 live functions use until neither grows. A name that only ends like a hook
@@ -273,7 +282,7 @@ phi_eliminate  ->  array_param_modes  ->  array_repr_optimize
 
 **Pre-optimization passes (run once):**
 1. **Phi elimination**: Converts SSA phi nodes to alloca+store+load pattern for C emission
-2. **Array parameter mode analysis**: Determines if array parameters can use pointer+length instead of Iron_List_T. Iterative convergence across the call graph.
+2. **Array parameter mode analysis**: Determines if array parameters can use pointer+length instead of Iron_List_T. Iterative convergence across the call graph. Not run for a library archive: its callers are compiled later from the stub, so every function keeps the signature its declaration gives it.
 3. **Array representation optimization**: Marks small arrays (<=256 elements) as stack-eligible. Escape analysis revokes stack eligibility if the array escapes.
 
 **Fixpoint passes (iterate until stable):**

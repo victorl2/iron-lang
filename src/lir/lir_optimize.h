@@ -88,6 +88,11 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
                       bool elision_enabled);
 
 /* Free stb_ds maps inside an OptimizeInfo. */
+/* Building a library archive: no function gets a signature that depends
+ * on its body (a list parameter as a pointer and a length), since the
+ * programs that call it see only its declaration in the stub. */
+void iron_lir_set_archive_abi(bool on);
+
 void iron_lir_optimize_info_free(IronLIR_OptimizeInfo *info);
 
 /* Compute module-wide function purity analysis and store on info->func_purity.

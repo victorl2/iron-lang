@@ -600,6 +600,11 @@ struct IronHIR_Func {
      * bodies, generated glue and module initializers. */
     const struct Iron_Node *source_decl;
     bool               is_runtime_stub;
+    /* Declared in a library's `.iron-stub` and defined in its archive: an
+     * Iron function like any other, compiled by the library's build. It
+     * has the signature an Iron function with a body has (receiver by
+     * pointer, lent parameters, `var` parameters), and no body here. */
+    bool               is_library_decl;
     Iron_CaptureEntry *captures;       /* from capture analysis; NULL for non-capturing */
     int                capture_count;
     /* Phase 80 MUT-07: true when this func was lowered from a receiver-form

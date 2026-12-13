@@ -688,6 +688,10 @@ struct IronLIR_Func {
     int                param_count;
 
     bool               is_extern;
+    /* An extern declared in a library's `.iron-stub`: an Iron function of
+     * the library's archive. Its prototype is the one of a defined
+     * function, not the one of a native wrapper. */
+    bool               is_library_decl;
     const char        *extern_c_name;
     bool               ssa_done;     /* true if ssa_construct_func already ran */
 
