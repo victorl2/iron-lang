@@ -3071,7 +3071,8 @@ static void end_handle(Loans *c, void *state, int owner, int col, Iron_Span wher
 
 /* `f(&h.r.inner, &h)` where `f` may assign `h.r`, the only handle to the
  * object: the first argument is in use while the object is freed (B1), and
- * whatever points into the object is stale after the call. */
+ * whatever points into the object is stale after the call. The receiver
+ * of a method is one more argument: `h.renew()` assigns `self.r`. */
 static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *e) {
     if (c->infer || !c->rc_col) return;
     Iron_Node **args;

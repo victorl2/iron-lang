@@ -2334,7 +2334,7 @@ def area_wide(g):
     else:
         methods = ''
         if root == 'self':
-            methods = '\n' + '\n'.join(ind(f) for f in funcs)
+            methods = '\n' + '\n'.join('    ' + ind(f) for f in funcs)
         g.tops.append('object WideP {\n    var hp: Int\n    init(hp: Int) {\n        self.hp = hp\n    }\n}')
         g.tops.append('object WideV {\n    val p: *Int\n}')
         g.tops.append('object Wide {\n    var r: shared WideP\n' +
