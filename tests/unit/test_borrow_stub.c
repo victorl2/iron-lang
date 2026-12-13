@@ -150,7 +150,7 @@ void test_a_stub_without_a_version_line_is_read_as_written(void) {
 void test_a_newer_format_is_not_read(void) {
     Iron_BorrowResult *res = analyze(
         "-- iron-stub: auto-generated from src/lib.iron of later v2.0.0. Do not edit.\n"
-        "-- iron-stub-borrow: 7\n"
+        "-- iron-stub-borrow: 8\n"
         "\n"
         "//iron:stamp verified deeply\n"
         "//iron:summary a=>result\n"
@@ -165,7 +165,7 @@ void test_a_newer_format_is_not_read(void) {
     /* One warning for the stub, whatever the number of declarations. */
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_WARN_UNKNOWN_IRON_HINT));
     TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "lib/later.iron-stub"));
-    TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "borrow format 7"));
+    TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "borrow format 8"));
     Iron_BorrowFunc *pick = find(res, "pick");
     TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_FOREIGN, pick->stamp);
     TEST_ASSERT_FALSE(pick->library);
@@ -372,7 +372,7 @@ static char *print_stub(Iron_AnalyzeResult *r, Iron_Program *prog, bool with_bor
     size_t len = 0;
     FILE *f = open_memstream(&buf, &len);
     TEST_ASSERT_NOT_NULL(f);
-    Iron_StubBorrow w = iron_borrow_stub_writer(r->borrow);
+    Iron_StubBorrow w = iron_borrow_stub_writer(with_borrow ? r->borrow : NULL, prog);
     iron_print_pub_stubs_borrow(prog, f, "shapes", "0.1.0", with_borrow ? &w : NULL);
     fclose(f);
     return buf;
@@ -385,17 +385,18 @@ void test_the_stub_carries_stamps_and_summaries(void) {
     char *stub = print_stub(&r, r.program, true);
     static const char head[] =
         "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit.\n"
-        "-- iron-stub-borrow: 6\n\n";
+        "-- iron-stub-borrow: 7\n\n";
     TEST_ASSERT_EQUAL_INT(0, strncmp(stub, head, sizeof(head) - 1));
     TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\n"
                                       "//iron:summary a>result, b>result\n"
+                                      "//iron:changes none\n"
                                       "pub func stronger(a: *P, b: *P) -> *P {\n"));
     /* The default summary is not written. */
-    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\npub func total("));
+    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp verified full\n//iron:changes none\npub func total("));
     /* The capabilities come first, then the borrow lines. */
-    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:noborrow\n//iron:caps none\n//iron:stamp vouched full\npub func trusted("));
+    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:noborrow\n//iron:caps none\n//iron:stamp vouched full\n//iron:changes none\npub func trusted("));
     /* It breaks B5 and nothing enforces the checker: unverified. */
-    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp unverified\npub func direct("));
+    TEST_ASSERT_NOT_NULL(strstr(stub, "//iron:stamp unverified\n//iron:changes none\npub func direct("));
     TEST_ASSERT_NULL(strstr(stub, "hidden"));
     /* `full` is never said of a function that is not verified. */
     TEST_ASSERT_NULL(strstr(stub, "unverified full"));

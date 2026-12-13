@@ -45,6 +45,13 @@ typedef struct Iron_StubBorrow {
     int   version;   /* written as `-- iron-stub-borrow: <version>` */
     void *ctx;
     void (*emit)(void *ctx, const Iron_Node *decl, const char *indent, FILE *out);
+    /* Before the first declaration: what the hints need declared in the
+     * stub, written where the private types it names are still looked for.
+     * May be NULL. */
+    void (*begin)(void *ctx, FILE *out, const char *pkg_name);
+    /* After the last declaration: what the hints need declared at the end
+     * of the stub, and the end of the writer. May be NULL. */
+    void (*finish)(void *ctx, FILE *out, const char *pkg_name);
 } Iron_StubBorrow;
 
 /* The same, with the stamp and summary of every function above its

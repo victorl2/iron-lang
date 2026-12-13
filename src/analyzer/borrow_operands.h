@@ -20,6 +20,12 @@ typedef enum {
     IRON_OPW_HANDLE,    /* under some value of type `pointee` reached through a pointer or a handle */
     IRON_OPW_GLOBALS,   /* some global the summary cannot name */
     IRON_OPW_UNKNOWN,   /* it runs a function value: what that changes is not known here */
+    /* Two facts that depend on the rest of the program, kept beside the
+     * changes they stand for so that a library stub can state them and a
+     * consumer read them against its own program (#1635). Neither is a
+     * change by itself. */
+    IRON_OPW_CALLS,     /* it calls the interface method `global` (its signature) */
+    IRON_OPW_BLOCKS,    /* it copies or ends a value whose type does not say which blocks run */
     IRON_OPW_ALL        /* more than is recorded */
 } Iron_OperandWriteKind;
 
@@ -57,12 +63,32 @@ void iron_borrow_operand_write_edges(const Iron_BorrowSummaries *table, Iron_Nod
 void iron_borrow_operand_write_params(const Iron_BorrowSummaries *table, const Iron_Node *decl,
                                       Iron_OperandWrite **found);
 void iron_borrow_operand_param_edges(const Iron_Node *decl, const Iron_Node ***out);
+/* While `on`, the lists that are computed also carry IRON_OPW_CALLS and
+ * IRON_OPW_BLOCKS: set by the writer of a stub around its own table
+ * (borrow_stub.c), off during a check. */
+void iron_borrow_operand_far_markers(bool on);
+/* For a declaration of a library stub: the implementations and blocks of
+ * this program its list of changes depends on (appended to `out`). */
+void iron_borrow_operand_stub_edges(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                    const Iron_Node ***out);
 /* Forget what was read of a program (its `drop` and `copy` blocks). */
 void iron_borrow_operand_forget(void);
 /* A method signature of an interface, with or without a default body. */
 bool iron_borrow_operand_is_signature(const Iron_Node *decl);
 void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,
                                          const Iron_Node ***out);
+
+/* What `decl` changes, as the `//iron:changes` line of a library stub
+ * states it (arena-owned): `none`, `all`, or the items. The spelling of
+ * every type the line names is appended to `types` (stb_ds, no doubles).
+ * NULL for a declaration that is no function or method. */
+const char *iron_borrow_operand_changes_text(const Iron_Node *decl, Iron_Arena *arena,
+                                             const char ***types);
+
+/* The same for what the `drop` and `copy` blocks of the program change
+ * away from the value they are run for, all of them together: NULL when
+ * that is nothing. */
+const char *iron_borrow_operand_blocks_text(Iron_Arena *arena, const char ***types);
 
 bool iron_borrow_operand_writes_same(const Iron_OperandWrite *a, const Iron_OperandWrite *b);
 uint64_t iron_borrow_operand_writes_hash(const Iron_OperandWrite *list);

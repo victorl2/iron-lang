@@ -3007,7 +3007,7 @@ int iron_build(const char *source_path, const char *output_path,
         /* The stub carries each function's borrow stamp and summary, so a
          * consumer checks calls into the library like calls into its own
          * code (analyzer/borrow_stub.h). */
-        Iron_StubBorrow stub_borrow = iron_borrow_stub_writer(analysis.borrow);
+        Iron_StubBorrow stub_borrow = iron_borrow_stub_writer(analysis.borrow, (const Iron_Program *)ast);
         pub_count = iron_print_pub_stubs_borrow((Iron_Program *)ast, stub_f,
                                                 stub_pkg_name, stub_pkg_version,
                                                 analysis.borrow ? &stub_borrow : NULL);

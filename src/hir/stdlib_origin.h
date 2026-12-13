@@ -29,6 +29,17 @@ void iron_stdlib_origin_mark_unknown(void);
 /* An interface file emitted by a compiled Iron package. */
 bool iron_origin_is_library_stub(const char *filename);
 
+/* Two functions a library stub declares for its `//iron:changes` lines
+ * (analyzer/borrow_stub.h), named with these prefixes and the package's
+ * name: one whose parameters are the types the lines name, and one whose
+ * own line is what the library's `drop` and `copy` blocks change. Neither
+ * is called and no code is made for either. */
+#define IRON_STUB_CHANGES_PREFIX "__iron_changes_"
+#define IRON_STUB_CHANGES_TYPES  IRON_STUB_CHANGES_PREFIX "types_"
+#define IRON_STUB_CHANGES_BLOCKS IRON_STUB_CHANGES_PREFIX "blocks_"
+/* `func_name` in the stub `filename` is one of the two. */
+bool iron_origin_is_stub_changes_types(const char *filename, const char *func_name);
+
 /* Whether a declaration from `filename` may carry `//iron:summary`: one of
  * a prepended stdlib file or of a library stub (#1132). Decided by the
  * registered origin, not by the name alone, so a user file named like a

@@ -3,11 +3,13 @@
 
 #include "analyzer/types.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/borrow_operands.h"
 #include "analyzer/caps.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 bool iron_borrow_is_library_stub(const char *filename) {
@@ -388,8 +390,28 @@ static void caps_write(const Iron_Node *decl, const char *indent, FILE *out) {
     if (known) fprintf(out, "%s//iron:caps %s\n", indent, iron_caps_text(caps, list, sizeof(list)));
 }
 
-static void writer_emit_borrow(const Iron_BorrowResult *result, const Iron_Node *decl,
+/* What the writer keeps while one stub is printed. */
+typedef struct { const Iron_Node *key; char value; } DeclSet;
+typedef struct {
+    const Iron_BorrowResult *result;
+    DeclSet                 *decls;    /* the declarations the check saw */
+    const char             **types;    /* stb_ds: the types the lists name */
+    Iron_Arena               arena;
+} StubWriter;
+
+/* `//iron:changes`: what the function changes, for the operand rule of a
+ * consumer (borrow_operands.c). A generic template is not among the
+ * declarations that were checked, and a consumer reads the body the stub
+ * prints for it. */
+static void changes_write(StubWriter *w, const Iron_Node *decl, const char *indent, FILE *out) {
+    if (hmgeti(w->decls, decl) < 0) return;
+    const char *text = iron_borrow_operand_changes_text(decl, &w->arena, &w->types);
+    if (text) fprintf(out, "%s//iron:changes %s\n", indent, text);
+}
+
+static void writer_emit_borrow(StubWriter *w, const Iron_Node *decl,
                                const char *indent, FILE *out) {
+    const Iron_BorrowResult *result = w->result;
     if (decl->kind == IRON_NODE_OBJECT_DECL) {
         writer_emit_object(result, (const Iron_ObjectDecl *)decl, indent, out);
         return;
@@ -404,26 +426,104 @@ static void writer_emit_borrow(const Iron_BorrowResult *result, const Iron_Node 
             fprintf(out, "%s//iron:summary %s\n", indent, iron_borrow_summary_text(s, &scratch));
             iron_arena_free(&scratch);
         }
+        changes_write(w, decl, indent, out);
         return;
     }
-    if (fn->stamp == IRON_BORROW_STAMP_FOREIGN) return;
-    fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(fn->stamp),
-            fn->stamp != IRON_BORROW_STAMP_UNVERIFIED && stub_fully_verified(fn) ? " full" : "");
-    if (fn->summary && strcmp(fn->summary, "none") != 0)
-        fprintf(out, "%s//iron:summary %s\n", indent, fn->summary);
+    if (fn->stamp != IRON_BORROW_STAMP_FOREIGN) {
+        fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(fn->stamp),
+                fn->stamp != IRON_BORROW_STAMP_UNVERIFIED && stub_fully_verified(fn) ? " full" : "");
+        if (fn->summary && strcmp(fn->summary, "none") != 0)
+            fprintf(out, "%s//iron:summary %s\n", indent, fn->summary);
+    }
+    changes_write(w, decl, indent, out);
 }
 
 static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FILE *out) {
-    const Iron_BorrowResult *result = (const Iron_BorrowResult *)ctx;
-    if (!result || !decl) return;
+    StubWriter *w = (StubWriter *)ctx;
+    if (!w || !w->result || !decl) return;
+    if (decl->kind == IRON_NODE_METHOD_DECL &&
+        (((const Iron_MethodDecl *)decl)->is_drop || ((const Iron_MethodDecl *)decl)->is_copy)) {
+        /* The stamp and capabilities of a block stand above its object. */
+        changes_write(w, decl, indent, out);
+        return;
+    }
     caps_write(decl, indent, out);
-    writer_emit_borrow(result, decl, indent, out);
+    writer_emit_borrow(w, decl, indent, out);
 }
 
-Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result) {
-    Iron_StubBorrow w;
-    w.version = IRON_STUB_BORROW_VERSION;
-    w.ctx = (void *)result;
-    w.emit = writer_emit;
-    return w;
+static void package_word(FILE *out, const char *package) {
+    for (const char *c = package ? package : ""; *c; c++)
+        fputc((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9')
+                  ? *c : '_', out);
+}
+
+/* What the `drop` and `copy` blocks of the library change, as the line of
+ * a function nothing calls: a consumer that ends a value of an interface,
+ * a function type or a type parameter may run a block of a type the stub
+ * does not declare. The printer may ask more than once (a text it reads
+ * back, then the stub): the same each time. */
+static void writer_begin(void *ctx, FILE *out, const char *package) {
+    StubWriter *w = (StubWriter *)ctx;
+    if (!w || !out) return;
+    const char *text = iron_borrow_operand_blocks_text(&w->arena, &w->types);
+    if (!text) return;
+    fprintf(out, "//iron:changes %s\nfunc %s", text, IRON_STUB_CHANGES_BLOCKS);
+    package_word(out, package);
+    fprintf(out, "() {\n}\n\n");
+}
+
+/* The types the lists of the stub name, as the parameters of a function
+ * nothing calls: the consumer's front end resolves them, and the reader
+ * of a list finds each by its spelling. Then the writer is done. */
+static void writer_finish(void *ctx, FILE *out, const char *package) {
+    StubWriter *w = (StubWriter *)ctx;
+    if (!w) return;
+    if (out && arrlen(w->types) > 0) {
+        /* One name for each library a program uses. */
+        fprintf(out, "func %s", IRON_STUB_CHANGES_TYPES);
+        package_word(out, package);
+        fputc('(', out);
+        for (int i = 0; i < (int)arrlen(w->types); i++)
+            fprintf(out, "%s_%d: %s", i ? ", " : "", i, w->types[i]);
+        fprintf(out, ") {\n}\n\n");
+    }
+    iron_borrow_operand_far_markers(false);
+    iron_borrow_structural_end();
+    hmfree(w->decls);
+    arrfree(w->types);
+    iron_arena_free(&w->arena);
+    free(w);
+}
+
+Iron_StubBorrow iron_borrow_stub_writer(const Iron_BorrowResult *result,
+                                        const Iron_Program *program) {
+    Iron_StubBorrow sb;
+    memset(&sb, 0, sizeof(sb));
+    sb.version = IRON_STUB_BORROW_VERSION;
+    sb.emit = writer_emit;
+    sb.begin = writer_begin;
+    sb.finish = writer_finish;
+    if (!result || !program) return sb;
+    StubWriter *w = (StubWriter *)calloc(1, sizeof(*w));
+    if (!w) return sb;
+    w->result = result;
+    w->arena = iron_arena_create(4096);
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d) continue;
+        hmput(w->decls, d, 1);
+        if (d->kind != IRON_NODE_INTERFACE_DECL) continue;
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)d;
+        for (int m = 0; m < id->method_count; m++)
+            if (id->method_sigs[m]) hmput(w->decls, (const Iron_Node *)id->method_sigs[m], 1);
+    }
+    /* The table of what each function changes went with the check: the
+     * same summaries give the same table, built again here. */
+    iron_borrow_structural_begin(result->summaries);
+    iron_borrow_structural_set_program(program);
+    /* And what a consumer's program may add to a list (`calls`, `blocks`). */
+    iron_borrow_operand_far_markers(true);
+    sb.ctx = w;
+    return sb;
 }

@@ -2117,6 +2117,16 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_blocks OK"
         TIMEOUT 300
     )
+    # What a library function changes, stated in its stub for the operand
+    # rule of a consumer (#1635).
+    add_test(
+        NAME test_stub_changes
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_changes.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_changes PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_changes OK"
+        TIMEOUT 300
+    )
     add_test(
         NAME test_stub_private_types
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_private_types.sh $<TARGET_FILE:iron>
@@ -2621,6 +2631,23 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_chanlocal PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=chanlocal")
+    # What a library function changes, read from its stub and from its
+    # source (#1635): generated libraries and consumers, and every consumer
+    # function gets the same verdict from both.
+    add_test(NAME stub_changes_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_changes_fuzz.py
+            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_changes_fuzz 1 400)
+    set_tests_properties(stub_changes_fuzz PROPERTIES
+        LABELS "borrow" TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
+    # The same with what runs in the consumer or out of its sight: generic
+    # implementors, default methods, blocks of types the stub hides.
+    add_test(NAME stub_changes_fuzz_far
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_changes_fuzz.py
+            $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_changes_fuzz_far 1 400 --far)
+    set_tests_properties(stub_changes_fuzz_far PROPERTIES
+        LABELS "borrow" TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "stub_changes_fuzz OK")
     # The same for concurrency (spawn / await, Mutex, channels, parallel
     # for; outputs deterministic by construction) and for arenas.
     add_test(NAME prog_fuzz_conc

@@ -54,6 +54,10 @@
 
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_builtins.h"
+#include "analyzer/borrow_stub.h"
+#include "analyzer/generics.h"
+#include "hir/stdlib_origin.h"
+#include "util/strbuf.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "lexer/lexer.h"
@@ -81,6 +85,7 @@ typedef struct {
     int                alias;       /* steps[alias..] lie under a reference; -1: a private local */
     const Iron_Type   *pointee;     /* the type the reference of `alias` refers to */
     int                unstable;    /* the last step whose storage a change above it frees; -1 */
+    bool               far_global;  /* a global of a library, which has no declaration here */
     const Iron_Type   *type;        /* of the place itself */
 } Path;
 
@@ -191,21 +196,46 @@ static bool owns_memory(const Iron_Type *t, int depth) {
  * (iron_borrow_operand_forget). */
 typedef struct { const char *key; const Iron_Node **value; } BlocksByName;
 typedef struct { const Iron_Type *key; const Iron_Node **value; } BlocksByType;
+typedef struct { const Iron_Type *key; char value; } TypeFlag;
 static _Thread_local BlocksByName *g_blocks;
 static _Thread_local BlocksByType *g_type_blocks;
+static _Thread_local TypeFlag     *g_type_open;   /* any block of the program */
 static _Thread_local bool          g_blocks_read;
 
 static void forget_signatures(void);
+static void forget_stub_changes(void);
+
+/* Listing for a library stub: a list also says that the function calls an
+ * interface method (IRON_OPW_CALLS) and that it runs blocks its types do
+ * not name (IRON_OPW_BLOCKS). Only the stub's writer asks for them: no
+ * rule of this program's check reads either. */
+static _Thread_local bool g_far_markers;
+
+void iron_borrow_operand_far_markers(bool on) {
+    g_far_markers = on;
+}
 
 void iron_borrow_operand_forget(void) {
+    forget_stub_changes();
     for (int i = 0; i < (int)shlen(g_blocks); i++) arrfree(g_blocks[i].value);
     shfree(g_blocks);
     for (int i = 0; i < (int)hmlen(g_type_blocks); i++) arrfree(g_type_blocks[i].value);
     hmfree(g_type_blocks);
+    hmfree(g_type_open);
+    g_type_open = NULL;
     g_blocks = NULL;
     g_type_blocks = NULL;
     g_blocks_read = false;
     forget_signatures();
+}
+
+/* The function of a library stub whose line states what the library's
+ * blocks change. */
+static bool is_stub_blocks(const Iron_Node *d) {
+    if (!d || d->kind != IRON_NODE_FUNC_DECL) return false;
+    const char *name = ((const Iron_FuncDecl *)d)->name;
+    return name && strncmp(name, IRON_STUB_CHANGES_BLOCKS, sizeof(IRON_STUB_CHANGES_BLOCKS) - 1) == 0 &&
+           d->span.filename && iron_borrow_is_library_stub(d->span.filename);
 }
 
 static void read_blocks(void) {
@@ -215,6 +245,17 @@ static void read_blocks(void) {
     int total = program->decl_count + program->prelude_decl_count;
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
+        if (d && d->kind == IRON_NODE_FUNC_DECL && is_stub_blocks(d)) {
+            /* What the blocks of a library change, those of types its stub
+             * does not declare included: a value of an interface, a
+             * function or a type parameter may hold one of them. Under its
+             * own name it is a block of no type, and one of "any block". */
+            const char *name = ((const Iron_FuncDecl *)d)->name;
+            if (shgeti(g_blocks, name) < 0) shput(g_blocks, name, NULL);
+            ptrdiff_t own = shgeti(g_blocks, name);
+            arrput(g_blocks[own].value, d);
+            continue;
+        }
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
         if ((!md->is_drop && !md->is_copy) || !md->type_name || !md->body) continue;
@@ -228,28 +269,28 @@ static void read_blocks(void) {
 }
 
 static void collect_blocks(const Iron_Type *t, const Iron_Node ***out, const Iron_Type ***seen,
-                           int depth) {
+                           int depth, bool *open) {
     if (!t) return;
     for (int i = 0; i < (int)arrlen(*seen); i++)
         if ((*seen)[i] == t) return;
     arrput(*seen, t);
     int kind = depth > 16 ? (int)IRON_TYPE_ERROR : (int)t->kind;   /* too deep to follow: any block */
     switch (kind) {
-        case IRON_TYPE_NULLABLE: collect_blocks(t->nullable.inner, out, seen, depth + 1); break;
-        case IRON_TYPE_RC:       collect_blocks(t->rc.inner, out, seen, depth + 1); break;
-        case IRON_TYPE_ARRAY:    collect_blocks(t->array.elem, out, seen, depth + 1); break;
+        case IRON_TYPE_NULLABLE: collect_blocks(t->nullable.inner, out, seen, depth + 1, open); break;
+        case IRON_TYPE_RC:       collect_blocks(t->rc.inner, out, seen, depth + 1, open); break;
+        case IRON_TYPE_ARRAY:    collect_blocks(t->array.elem, out, seen, depth + 1, open); break;
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                collect_blocks(t->tuple.elem_types[i], out, seen, depth + 1);
+                collect_blocks(t->tuple.elem_types[i], out, seen, depth + 1, open);
             break;
         case IRON_TYPE_ENUM:
             for (int i = 0; i < t->enu.type_arg_count; i++)
-                collect_blocks(t->enu.type_args[i], out, seen, depth + 1);
+                collect_blocks(t->enu.type_args[i], out, seen, depth + 1, open);
             if (t->enu.decl && t->enu.variant_payload_types) {
                 for (int i = 0; i < t->enu.decl->variant_count; i++) {
                     const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
                     for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
-                        collect_blocks(t->enu.variant_payload_types[i][k], out, seen, depth + 1);
+                        collect_blocks(t->enu.variant_payload_types[i][k], out, seen, depth + 1, open);
                 }
             }
             break;
@@ -259,13 +300,13 @@ static void collect_blocks(const Iron_Type *t, const Iron_Node ***out, const Iro
             ptrdiff_t at = shgeti(g_blocks, od->name);
             for (int i = 0; at >= 0 && i < (int)arrlen(g_blocks[at].value); i++)
                 arrput(*out, g_blocks[at].value[i]);
-            collect_blocks(t->object.elem, out, seen, depth + 1);
-            collect_blocks(t->object.elem2, out, seen, depth + 1);
+            collect_blocks(t->object.elem, out, seen, depth + 1, open);
+            collect_blocks(t->object.elem2, out, seen, depth + 1, open);
             for (int i = 0; i < od->field_count; i++) {
                 const Iron_Field *fd = (const Iron_Field *)od->fields[i];
                 if (!fd || fd->kind != IRON_NODE_FIELD) continue;
                 collect_blocks(fd->resolved_type ? fd->resolved_type : fd->field_type_cached, out,
-                               seen, depth + 1);
+                               seen, depth + 1, open);
             }
             break;
         }
@@ -274,6 +315,7 @@ static void collect_blocks(const Iron_Type *t, const Iron_Node ***out, const Iro
             /* What an interface value is, what a closure captured and what
              * a type parameter stands for are not known here: any block of
              * the program. */
+            *open = true;
             for (int i = 0; i < (int)shlen(g_blocks); i++)
                 for (int k = 0; k < (int)arrlen(g_blocks[i].value); k++)
                     arrput(*out, g_blocks[i].value[k]);
@@ -283,6 +325,36 @@ static void collect_blocks(const Iron_Type *t, const Iron_Node ***out, const Iro
 }
 
 /* The blocks a value of type `t` may run (stb_ds array, kept). */
+static bool open_kind(const Iron_Type *t) {
+    switch ((int)t->kind) {
+        case IRON_TYPE_OBJECT: case IRON_TYPE_ENUM: case IRON_TYPE_NULLABLE: case IRON_TYPE_RC:
+        case IRON_TYPE_ARRAY: case IRON_TYPE_TUPLE: case IRON_TYPE_INTERFACE: case IRON_TYPE_FUNC:
+        case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
+            return true;
+        default: return false;
+    }
+}
+
+/* Does a value of type `t` hold one whose blocks its type does not name
+ * (an interface value, a function, a type parameter)? Whatever the
+ * program has blocks or not: a library asks for the programs that use it. */
+static bool blocks_open(const Iron_Type *t) {
+    if (!t || !open_kind(t)) return false;
+    ptrdiff_t at = hmgeti(g_type_open, t);
+    if (at < 0) {
+        const Iron_Node **found = NULL;
+        const Iron_Type **seen = NULL;
+        bool open = false;
+        read_blocks();
+        collect_blocks(t, &found, &seen, 0, &open);
+        arrfree(seen);
+        arrfree(found);
+        hmput(g_type_open, t, (char)open);
+        at = hmgeti(g_type_open, t);
+    }
+    return g_type_open[at].value != 0;
+}
+
 static const Iron_Node **blocks_of(const Iron_Type *t) {
     read_blocks();
     if (!t || !g_blocks) return NULL;
@@ -297,7 +369,8 @@ static const Iron_Node **blocks_of(const Iron_Type *t) {
     if (at < 0) {
         const Iron_Node **found = NULL;
         const Iron_Type **seen = NULL;
-        collect_blocks(t, &found, &seen, 0);
+        bool open = false;
+        collect_blocks(t, &found, &seen, 0, &open);
         arrfree(seen);
         hmput(g_type_blocks, t, found);
         at = hmgeti(g_type_blocks, t);
@@ -486,7 +559,10 @@ static void add_write(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
         /* One that covers it is there already. */
         if (o->kind == w->kind && o->index == w->index && o->global == w->global &&
             o->depth <= w->depth &&
-            (o->kind != IRON_OPW_HANDLE || iron_type_equals(o->pointee, w->pointee))) {
+            (o->kind != IRON_OPW_HANDLE || iron_type_equals(o->pointee, w->pointee)) &&
+            /* Two globals of a library are told apart by their type only. */
+            (o->kind != IRON_OPW_GLOBAL || o->global ||
+             (o->types[0] && w->types[0] && iron_type_equals(o->types[0], w->types[0])))) {
             bool prefix = true;
             for (int k = 0; prefix && k < o->depth; k++) prefix = step_eq(o->steps[k], w->steps[k]);
             if (prefix) return;
@@ -538,6 +614,11 @@ uint64_t iron_borrow_operand_writes_hash(const Iron_OperandWrite *list) {
     uint64_t h = 0x9e3779b97f4a7c15ull ^ (uint64_t)arrlen(list);
     for (int i = 0; i < (int)arrlen(list); i++) {
         const Iron_OperandWrite *w = &list[i];
+        if (w->kind == IRON_OPW_CALLS && w->global && w->global->kind == IRON_NODE_FUNC_DECL) {
+            const char *nm = ((const Iron_FuncDecl *)w->global)->name;
+            for (const char *c = nm; c && *c; c++) h = (h ^ (unsigned char)*c) * 0x100000001b3ull;
+            h = (h ^ ((uint64_t)w->global->span.line << 20)) * 0x100000001b3ull;
+        }
         h = (h ^ ((uint64_t)w->kind | ((uint64_t)(uint32_t)w->index << 8) |
                   ((uint64_t)w->depth << 40))) * 0x100000001b3ull;
         for (const char *s = global_name(w->global); s && *s; s++)
@@ -692,6 +773,19 @@ static void callee_changes(const Operands *c, const Iron_BorrowSummaries *table,
     const Iron_Node *receiver;
     decl_params(callee, &params, &count, &recv);
     call_parts(call, &receiver, &args, &argc);
+    /* A call through an interface: the list below is what the methods of
+     * this program do. That the method is called is kept for a program
+     * that has others (a consumer of this one's stub), when a stub is
+     * being written. */
+    if (g_far_markers && iron_borrow_operand_is_signature(callee)) {
+        Change ch;
+        memset(&ch, 0, sizeof(ch));
+        ch.kind = IRON_OPW_CALLS;
+        ch.at = call;
+        ch.callee = callee;
+        ch.path.decl = callee;
+        sink(ctx, &ch);
+    }
     for (int i = 0; i < (int)arrlen(ws); i++) {
         const Iron_OperandWrite *w = &ws[i];
         Path p;
@@ -711,11 +805,23 @@ static void callee_changes(const Operands *c, const Iron_BorrowSummaries *table,
                 } else
                     emit_unknown(sink, ctx, call, callee, w->cause, NULL);
                 continue;
-            case IRON_OPW_GLOBALS: case IRON_OPW_ALL:
+            case IRON_OPW_GLOBALS: case IRON_OPW_ALL: case IRON_OPW_BLOCKS:
                 emit_kind(sink, ctx, w->kind, call, callee, w->cause);
                 continue;
+            case IRON_OPW_CALLS: {
+                Change ch;
+                memset(&ch, 0, sizeof(ch));
+                ch.kind = IRON_OPW_CALLS;
+                ch.at = call;
+                ch.callee = callee;
+                ch.cause = w->cause;
+                ch.path.decl = w->global;
+                sink(ctx, &ch);
+                continue;
+            }
             case IRON_OPW_GLOBAL:
                 p.decl = w->global;
+                p.far_global = !w->global;
                 p.alias = 0;
                 p.type = w->types[0];
                 break;
@@ -887,6 +993,10 @@ static void node_changes(const Operands *c, const Iron_BorrowSummaries *table, I
         const Iron_Node **blocks = blocks_of(((const Iron_ExprNode *)n)->resolved_type);
         for (int i = 0; i < (int)arrlen(blocks); i++)
             callee_changes(c, table, n, blocks[i], true, sink, ctx);
+        /* Listing what a function changes for a stub: the blocks of the
+         * programs that use it are not in this list. */
+        if (!c && g_far_markers && blocks_open(((const Iron_ExprNode *)n)->resolved_type))
+            emit_kind(sink, ctx, IRON_OPW_BLOCKS, n, NULL, (Iron_Span){0});
     }
     if (n->kind == IRON_NODE_ASSIGN) {
         const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
@@ -999,6 +1109,11 @@ static void write_sink(void *ctx, const Change *ch) {
     w.cause = ch->cause.line ? ch->cause : ch->at->span;
     if (ch->kind != IRON_OPW_PARAM) {
         w.kind = ch->kind;
+        if (ch->kind == IRON_OPW_CALLS || ch->kind == IRON_OPW_BLOCKS) {
+            /* One of each is enough, wherever it is done. */
+            memset(&w.cause, 0, sizeof(w.cause));
+            w.global = ch->kind == IRON_OPW_CALLS ? ch->path.decl : NULL;
+        }
         if (ch->kind == IRON_OPW_UNKNOWN) {
             /* A lambda or a function named at the call: what it changes is
              * listed with this function's own changes. */
@@ -1037,6 +1152,8 @@ static void write_sink(void *ctx, const Change *ch) {
         }
         add_write(s->found, &w);
         return;
+    } else if (p->far_global) {
+        w.kind = IRON_OPW_GLOBAL;
     } else {
         const Iron_Node *d = p->decl;
         if (!d) return;
@@ -1099,6 +1216,19 @@ void iron_borrow_operand_write_params(const Iron_BorrowSummaries *table, const I
     for (int i = 0; i < (int)arrlen(blocks); i++)
         callee_changes(NULL, table, decl, blocks[i], true, write_sink, &s);
     arrfree(blocks);
+    Iron_Node **params;
+    int count, recv;
+    decl_params(decl, &params, &count, &recv);
+    for (int i = 0; g_far_markers && i < count; i++) {
+        const Iron_Param *pm = params[i] && params[i]->kind == IRON_NODE_PARAM
+                                   ? (const Iron_Param *)params[i] : NULL;
+        if (!pm || !blocks_open(pm->resolved_type)) continue;
+        Iron_OperandWrite w;
+        memset(&w, 0, sizeof(w));
+        w.kind = IRON_OPW_BLOCKS;
+        add_write(found, &w);
+        break;
+    }
 }
 
 void iron_borrow_operand_param_edges(const Iron_Node *decl, const Iron_Node ***out) {
@@ -1109,7 +1239,7 @@ void iron_borrow_operand_param_edges(const Iron_Node *decl, const Iron_Node ***o
  * is still a signature: the body is copied into each implementor that does
  * not write its own (iface_defaults.c), and the copies are what runs. The
  * body under the signature is not analyzed and says nothing. */
-typedef struct { const Iron_Node *key; bool value; } SignatureSet;
+typedef struct { const Iron_Node *key; const Iron_InterfaceDecl *value; } SignatureSet;
 static _Thread_local SignatureSet       *g_signatures;
 static _Thread_local const Iron_Program *g_signatures_of;
 
@@ -1133,10 +1263,16 @@ bool iron_borrow_operand_is_signature(const Iron_Node *decl) {
             if (!cand || cand->kind != IRON_NODE_INTERFACE_DECL) continue;
             const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)cand;
             for (int m = 0; m < id->method_count; m++)
-                if (id->method_sigs[m]) hmput(g_signatures, (const Iron_Node *)id->method_sigs[m], true);
+                if (id->method_sigs[m]) hmput(g_signatures, (const Iron_Node *)id->method_sigs[m], id);
         }
     }
     return g_signatures && hmgeti(g_signatures, decl) >= 0;
+}
+
+/* The interface `sig` is a method signature of, or NULL. */
+static const Iron_InterfaceDecl *signature_interface(const Iron_Node *sig) {
+    if (!iron_borrow_operand_is_signature(sig)) return NULL;
+    return hmget(g_signatures, sig);
 }
 
 void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, const Iron_Node *sig,
@@ -1165,6 +1301,601 @@ void iron_borrow_operand_implementations(const Iron_BorrowSummaries *table, cons
     }
 }
 
+/* ── What a function of a library stub changes (#1635) ───────────────────── */
+
+/* A declaration of a stub has no body to read, and its summary states
+ * flows, not the places the function changes: a write through a handle, a
+ * function value kept in a field and run, the block of a value it ends
+ * leave no item in it. The library's build knows the list, so it writes it
+ * above the declaration:
+ *
+ *     //iron:changes handle{Cell}{shared Cell}.s
+ *     pub func wipe(c: shared Cell) -> Int {
+ *
+ * `none`, `all`, or items separated by spaces:
+ *
+ *     self PATH          under the receiver
+ *     param(N) PATH      under the argument of parameter N (the receiver counted)
+ *     global(NAME) PATH  under a global of the library
+ *     handle{T} PATH     under some value of type T behind a pointer or a handle
+ *     globals            some global that has no name here
+ *     runs(N), runs      it runs the function given for parameter N, or one it keeps
+ *     calls(I.m)         it calls the method `m` of the interface `I` of the library
+ *     blocks             it copies or ends a value of an interface, a function or
+ *                        a type parameter: any `drop` or `copy` block may run
+ *
+ * The last two are what the library's build could not list: the methods
+ * and blocks of the program that uses it. The reader adds, for `calls`,
+ * what the implementations outside the stub change, and for `blocks`, what
+ * the blocks outside the stub change. An implementation that changes its
+ * receiver or a `var` parameter changes a place the library chose, which
+ * the stub does not say: anything.
+ *
+ * PATH is the steps of the place, each after the type of the value it is
+ * taken from: `{T}.field`, `{T}[]` for an element; a place with no step is
+ * `{T}`, its own type; `{}` is a type that is not known. A type is spelled
+ * as in source (iron_type_to_string). The reader does not parse types: the
+ * stub ends with a function that is never called,
+ *
+ *     func __iron_changes_types_cells(_0: Cell, _1: shared Cell) {
+ *     }
+ *
+ * whose parameters are the types the lists of the stub name, so the
+ * consumer's own front end resolves each, and a type is looked up by its
+ * spelling. A list that cannot be read, or that is not there (a stub older
+ * than format 7), is "anything". */
+
+
+/* Can a consumer of the stub resolve the spelling of `t`? Only what the
+ * stub is sure to declare: a type of the language, or a plain object, enum
+ * or interface of the library's own source. */
+static bool type_in_stub(const Iron_Type *t, int depth) {
+    if (!t || depth > 12) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_BOOL: case IRON_TYPE_STRING:
+            return true;
+        case IRON_TYPE_NULLABLE: return type_in_stub(t->nullable.inner, depth + 1);
+        case IRON_TYPE_WEAK_RC:  return type_in_stub(t->weak_rc.inner, depth + 1);
+        case IRON_TYPE_PTR:      return type_in_stub(t->ptr.pointee, depth + 1);
+        case IRON_TYPE_RC: {
+            /* `shared [T]` is spelled as written, not as its wrapper. */
+            const Iron_Type *in = t->rc.inner;
+            if (in && in->kind == IRON_TYPE_OBJECT && in->object.decl && in->object.decl->name &&
+                strncmp(in->object.decl->name, "__RcList__", 10) == 0) {
+                const Iron_ObjectDecl *od = in->object.decl;
+                const Iron_Field *f0 = od->field_count > 0 ? (const Iron_Field *)od->fields[0] : NULL;
+                const Iron_Type *lt = f0 ? f0->resolved_type : NULL;
+                return lt && lt->kind == IRON_TYPE_ARRAY && type_in_stub(lt, depth + 1);
+            }
+            return type_in_stub(in, depth + 1);
+        }
+        case IRON_TYPE_ARRAY:
+            return !t->array.storage_align && type_in_stub(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (!type_in_stub(t->tuple.elem_types[i], depth + 1)) return false;
+            return t->tuple.elem_count >= 2;
+        case IRON_TYPE_OBJECT: case IRON_TYPE_ENUM: case IRON_TYPE_INTERFACE: {
+            const char *name = NULL, *file = NULL;
+            int generic = 0;
+            if (t->kind == IRON_TYPE_OBJECT) {
+                const Iron_ObjectDecl *od = t->object.decl;
+                if (!od || t->object.elem || t->object.elem2 || od->is_patch) return false;
+                name = od->name; file = od->span.filename; generic = od->generic_param_count;
+            } else if (t->kind == IRON_TYPE_ENUM) {
+                const Iron_EnumDecl *ed = t->enu.decl;
+                if (!ed || t->enu.type_arg_count > 0) return false;
+                name = ed->name; file = ed->span.filename; generic = ed->generic_param_count;
+            } else {
+                const Iron_InterfaceDecl *id = t->interface.decl;
+                if (!id) return false;
+                name = id->name; file = id->span.filename;
+            }
+            int args = 0;
+            if (!name || !file || generic > 0 || iron_generics_argument_texts(name, &args)) return false;
+            /* Of the library's own source: a type of another library, of a
+             * vendored package or of the standard library is one the
+             * consumer may not have. */
+            if (iron_borrow_is_library_stub(file) || iron_stdlib_origin_classify(file) == 1 ||
+                strncmp(file, "vendor/", 7) == 0)
+                return false;
+            const Iron_Program *program = iron_borrow_structural_program();
+            for (int i = 0; program && i < program->decl_count; i++)
+                if (program->decls[i] == (const Iron_Node *)(t->kind == IRON_TYPE_OBJECT
+                                              ? (const void *)t->object.decl
+                                              : t->kind == IRON_TYPE_ENUM ? (const void *)t->enu.decl
+                                                                          : (const void *)t->interface.decl))
+                    return true;
+            return false;
+        }
+        default:
+            return iron_type_is_numeric(t);
+    }
+}
+
+/* `{T}`; false when the type cannot be named in a stub. */
+static bool changes_type(Iron_StrBuf *sb, const Iron_Type *t, Iron_Arena *arena,
+                         const char ***types) {
+    if (!t) {
+        iron_strbuf_append(sb, "{}", 2);
+        return true;
+    }
+    if (!type_in_stub(t, 0)) return false;
+    const char *text = iron_type_to_string(t, arena);
+    if (!text || !*text || strpbrk(text, "{}<\n")) return false;
+    iron_strbuf_appendf(sb, "{%s}", text);
+    bool seen = false;
+    for (int i = 0; !seen && i < (int)arrlen(*types); i++) seen = strcmp((*types)[i], text) == 0;
+    if (!seen) arrput(*types, text);
+    return true;
+}
+
+static bool plain_word(const char *s) {
+    if (!s || !*s) return false;
+    for (const char *c = s; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_'))
+            return false;
+    return true;
+}
+
+static const char *list_text(const Iron_OperandWrite *ws, Iron_Arena *arena, const char ***types);
+
+const char *iron_borrow_operand_changes_text(const Iron_Node *decl, Iron_Arena *arena,
+                                             const char ***types) {
+    if (!decl || (decl->kind != IRON_NODE_FUNC_DECL && decl->kind != IRON_NODE_METHOD_DECL))
+        return NULL;
+    return list_text(iron_borrow_structural_writes_of(decl), arena, types);
+}
+
+const char *iron_borrow_operand_blocks_text(Iron_Arena *arena, const char ***types) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    Iron_OperandWrite *all = NULL;
+    for (int i = 0; program && i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+        const char *file = d->span.filename;
+        if ((!md->is_drop && !md->is_copy) || !md->body) continue;
+        /* The library's own: a block of another library is in that one's stub. */
+        if (file && iron_borrow_is_library_stub(file)) continue;
+        const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(d);
+        for (int k = 0; k < (int)arrlen(ws); k++) {
+            Iron_OperandWrite w = ws[k];
+            /* What a block changes of the value it is run for is that
+             * value's holder's affair, as with a block that is read. */
+            if (w.kind == IRON_OPW_SELF || w.kind == IRON_OPW_PARAM) continue;
+            if (w.kind == IRON_OPW_UNKNOWN) w.index = -1;
+            memset(&w.cause, 0, sizeof(w.cause));
+            add_write(&all, &w);
+        }
+    }
+    const char *text = arrlen(all) == 0 ? NULL : list_text(all, arena, types);
+    arrfree(all);
+    return text;
+}
+
+static const char *list_text(const Iron_OperandWrite *ws, Iron_Arena *arena, const char ***types) {
+    if (arrlen(ws) == 0) return "none";
+    Iron_StrBuf sb = iron_strbuf_create(128);
+    const char **named = NULL;
+    bool ok = true;
+    for (int i = 0; ok && i < (int)arrlen(ws); i++) {
+        const Iron_OperandWrite *w = &ws[i];
+        if (i > 0) iron_strbuf_append_char(&sb, ' ');
+        switch (w->kind) {
+            case IRON_OPW_ALL: ok = false; continue;
+            case IRON_OPW_GLOBALS: iron_strbuf_append(&sb, "globals", 7); continue;
+            case IRON_OPW_BLOCKS: iron_strbuf_append(&sb, "blocks", 6); continue;
+            case IRON_OPW_CALLS: {
+                /* An interface of the library's own source: the stub
+                 * declares it, and a consumer may implement it. */
+                const Iron_InterfaceDecl *id = signature_interface(w->global);
+                const char *method = id ? ((const Iron_FuncDecl *)w->global)->name : NULL;
+                Iron_Type it;
+                memset(&it, 0, sizeof(it));
+                it.kind = IRON_TYPE_INTERFACE;
+                it.interface.decl = (Iron_InterfaceDecl *)id;
+                if (!id || !plain_word(id->name) || !plain_word(method) || !type_in_stub(&it, 0)) {
+                    ok = false;
+                    continue;
+                }
+                iron_strbuf_appendf(&sb, "calls(%s.%s)", id->name, method);
+                continue;
+            }
+            case IRON_OPW_UNKNOWN:
+                if (w->index >= 0) iron_strbuf_appendf(&sb, "runs(%d)", w->index);
+                else iron_strbuf_append(&sb, "runs", 4);
+                continue;
+            case IRON_OPW_SELF: iron_strbuf_append(&sb, "self", 4); break;
+            case IRON_OPW_PARAM: iron_strbuf_appendf(&sb, "param(%d)", w->index); break;
+            case IRON_OPW_GLOBAL:
+                /* `_`: a global of another library, which has no name here. */
+                if (w->global && !plain_word(global_name(w->global))) { ok = false; continue; }
+                iron_strbuf_appendf(&sb, "global(%s)", w->global ? global_name(w->global) : "_");
+                break;
+            case IRON_OPW_HANDLE:
+                iron_strbuf_append(&sb, "handle", 6);
+                /* The type behind the handle is one the comparison needs. */
+                if (!w->pointee || !changes_type(&sb, w->pointee, arena, &named)) ok = false;
+                break;
+        }
+        if (!ok) break;
+        if (w->depth == 0) {
+            ok = changes_type(&sb, w->types[0], arena, &named);
+            continue;
+        }
+        for (int k = 0; ok && k < w->depth; k++) {
+            ok = changes_type(&sb, w->types[k], arena, &named);
+            if (!w->steps[k]) iron_strbuf_append(&sb, "[]", 2);
+            else if (plain_word(w->steps[k])) iron_strbuf_appendf(&sb, ".%s", w->steps[k]);
+            else ok = false;
+        }
+    }
+    const char *text = "all";
+    if (ok) {
+        const char *got = iron_strbuf_get(&sb);
+        text = iron_arena_strdup(arena, got, strlen(got));
+        /* The types of a list that is written, and of no other. */
+        for (int i = 0; text && i < (int)arrlen(named); i++) {
+            bool seen = false;
+            for (int k = 0; !seen && k < (int)arrlen(*types); k++)
+                seen = strcmp((*types)[k], named[i]) == 0;
+            if (!seen) arrput(*types, named[i]);
+        }
+        if (!text) text = "all";
+    }
+    arrfree(named);
+    iron_strbuf_free(&sb);
+    return text;
+}
+
+/* The types a stub's lists name, by spelling, and the strings the lists
+ * read from it own (iron_borrow_operand_forget). */
+typedef struct {
+    const char       *file;
+    const char      **texts;   /* stb_ds */
+    const Iron_Type **types;   /* stb_ds */
+} StubTypes;
+static _Thread_local StubTypes  *g_stub_types;   /* stb_ds */
+static _Thread_local Iron_Arena  g_stub_arena;
+static _Thread_local bool        g_stub_arena_made;
+
+static void forget_stub_changes(void) {
+    for (int i = 0; i < (int)arrlen(g_stub_types); i++) {
+        arrfree(g_stub_types[i].texts);
+        arrfree(g_stub_types[i].types);
+    }
+    arrfree(g_stub_types);
+    g_stub_types = NULL;
+    if (g_stub_arena_made) iron_arena_free(&g_stub_arena);
+    g_stub_arena_made = false;
+}
+
+static Iron_Arena *stub_arena(void) {
+    if (!g_stub_arena_made) {
+        g_stub_arena = iron_arena_create(4096);
+        g_stub_arena_made = true;
+    }
+    return &g_stub_arena;
+}
+
+static const StubTypes *stub_types(const char *file) {
+    for (int i = 0; i < (int)arrlen(g_stub_types); i++)
+        if (g_stub_types[i].file == file || strcmp(g_stub_types[i].file, file) == 0)
+            return &g_stub_types[i];
+    StubTypes st = { file, NULL, NULL };
+    const Iron_Program *program = iron_borrow_structural_program();
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_FUNC_DECL || !d->span.filename) continue;
+        const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
+        if (!fd->name || strcmp(d->span.filename, file) != 0 || !iron_borrow_is_library_stub(file) ||
+            strncmp(fd->name, IRON_STUB_CHANGES_TYPES, sizeof(IRON_STUB_CHANGES_TYPES) - 1) != 0)
+            continue;
+        for (int k = 0; k < fd->param_count; k++) {
+            const Iron_Param *pm = fd->params[k] && fd->params[k]->kind == IRON_NODE_PARAM
+                                       ? (const Iron_Param *)fd->params[k] : NULL;
+            const Iron_Type *t = pm ? pm->resolved_type : NULL;
+            if (!t || t->kind == IRON_TYPE_ERROR) continue;
+            arrput(st.texts, iron_type_to_string(t, stub_arena()));
+            arrput(st.types, t);
+        }
+    }
+    arrput(g_stub_types, st);
+    return &g_stub_types[arrlen(g_stub_types) - 1];
+}
+
+/* `{T}` at `*at`: the type into `*out` (NULL for `{}`); false when it is
+ * not written so or names a type the stub does not list. */
+static bool read_type(const StubTypes *st, const char **at, const Iron_Type **out) {
+    const char *s = *at;
+    if (*s != '{') return false;
+    const char *end = strchr(s, '}');
+    if (!end) return false;
+    size_t len = (size_t)(end - s - 1);
+    *at = end + 1;
+    *out = NULL;
+    if (len == 0) return true;
+    for (int i = 0; i < (int)arrlen(st->texts); i++) {
+        if (strlen(st->texts[i]) == len && memcmp(st->texts[i], s + 1, len) == 0) {
+            *out = st->types[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool word_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* `(123)` at `*at`. */
+static bool read_index(const char **at, int *out) {
+    const char *s = *at;
+    if (*s != '(' || s[1] < '0' || s[1] > '9') return false;
+    long v = 0;
+    for (s++; *s >= '0' && *s <= '9'; s++) {
+        v = v * 10 + (*s - '0');
+        if (v > 100000) return false;
+    }
+    if (*s != ')') return false;
+    *at = s + 1;
+    *out = (int)v;
+    return true;
+}
+
+static bool starts(const char **at, const char *word) {
+    size_t n = strlen(word);
+    if (strncmp(*at, word, n) != 0 || word_char((*at)[n])) return false;
+    *at += n;
+    return true;
+}
+
+/* A global of the stub `file` by name, or NULL: a private global of the
+ * library has no declaration in a consumer. */
+static const Iron_Node *stub_global(const char *file, const char *name, size_t len) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        const char *n = is_global_decl(d) ? global_name(d) : NULL;
+        if (n && d->span.filename && strlen(n) == len && memcmp(n, name, len) == 0 &&
+            strcmp(d->span.filename, file) == 0)
+            return d;
+    }
+    return NULL;
+}
+
+/* The signature of method `m` of the interface `iface` the stub `file`
+ * declares, or NULL. */
+static const Iron_Node *stub_signature(const char *file, const char *iface, size_t ilen,
+                                       const char *m, size_t mlen) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_INTERFACE_DECL || !d->span.filename) continue;
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)d;
+        if (!id->name || strlen(id->name) != ilen || memcmp(id->name, iface, ilen) != 0 ||
+            strcmp(d->span.filename, file) != 0)
+            continue;
+        for (int k = 0; k < id->method_count; k++) {
+            const Iron_Node *sig = id->method_sigs[k];
+            const char *name = sig && sig->kind == IRON_NODE_FUNC_DECL
+                                   ? ((const Iron_FuncDecl *)sig)->name : NULL;
+            if (name && strlen(name) == mlen && memcmp(name, m, mlen) == 0) return sig;
+        }
+    }
+    return NULL;
+}
+
+/* The text after `changes` of the `//iron:changes` directive of `decl`;
+ * NULL when it has none or more than one. */
+static const char *changes_directive(const Iron_Node *decl) {
+    const Iron_Directive *dirs = NULL;
+    int count = 0;
+    if (decl->kind == IRON_NODE_FUNC_DECL) {
+        dirs = ((const Iron_FuncDecl *)decl)->directives;
+        count = ((const Iron_FuncDecl *)decl)->directive_count;
+    } else if (decl->kind == IRON_NODE_METHOD_DECL) {
+        dirs = ((const Iron_MethodDecl *)decl)->directives;
+        count = ((const Iron_MethodDecl *)decl)->directive_count;
+    }
+    const char *found = NULL;
+    for (int i = 0; i < count; i++) {
+        const char *v = dirs[i].value;
+        if (dirs[i].trailing || !dirs[i].key || strcmp(dirs[i].key, "iron") != 0 || !v) continue;
+        if (strncmp(v, "changes", 7) != 0 || (v[7] != ' ' && v[7] != '\t')) continue;
+        if (found) return NULL;
+        found = v + 7;
+    }
+    return found;
+}
+
+/* The list a declaration of a library stub states, into `found`; false
+ * when it states none that can be read. */
+static bool stub_changes(const Iron_Node *decl, Iron_OperandWrite **found) {
+    const char *file = decl->span.filename;
+    if (!file || iron_borrow_stub_unreadable(file) || iron_stub_borrow_version(file) < 7) return false;
+    const char *s = changes_directive(decl);
+    if (!s) return false;
+    while (*s == ' ' || *s == '\t') s++;
+    if (strcmp(s, "none") == 0) return true;
+    if (strcmp(s, "all") == 0 || !*s) return false;
+    const StubTypes *st = stub_types(file);
+    Iron_OperandWrite *list = NULL;
+    bool ok = true;
+    while (ok && *s) {
+        Iron_OperandWrite w;
+        memset(&w, 0, sizeof(w));
+        bool place = true;
+        if (starts(&s, "globals")) {
+            w.kind = IRON_OPW_GLOBALS;
+            place = false;
+        } else if (starts(&s, "blocks")) {
+            w.kind = IRON_OPW_BLOCKS;
+            place = false;
+        } else if (starts(&s, "calls")) {
+            w.kind = IRON_OPW_CALLS;
+            place = false;
+            const char *close = *s == '(' ? strchr(s, ')') : NULL;
+            const char *dot = close ? memchr(s, '.', (size_t)(close - s)) : NULL;
+            if (!dot || dot == s + 1 || close == dot + 1) { ok = false; break; }
+            for (const char *c = s + 1; ok && c < close; c++) ok = c == dot || word_char(*c);
+            if (!ok) break;
+            w.global = stub_signature(file, s + 1, (size_t)(dot - s - 1), dot + 1,
+                                      (size_t)(close - dot - 1));
+            s = close + 1;
+            /* An interface the stub does not declare has no implementation
+             * outside the library. */
+            if (!w.global) {
+                if (*s && *s != ' ' && *s != '\t') ok = false;
+                while (*s == ' ' || *s == '\t') s++;
+                continue;
+            }
+        } else if (starts(&s, "runs")) {
+            w.kind = IRON_OPW_UNKNOWN;
+            w.index = -1;
+            if (*s == '(') ok = read_index(&s, &w.index);
+            place = false;
+        } else if (starts(&s, "self")) {
+            w.kind = IRON_OPW_SELF;
+        } else if (starts(&s, "param")) {
+            w.kind = IRON_OPW_PARAM;
+            ok = read_index(&s, &w.index);
+        } else if (starts(&s, "global")) {
+            w.kind = IRON_OPW_GLOBAL;
+            const char *close = *s == '(' ? strchr(s, ')') : NULL;
+            if (!close || close == s + 1) { ok = false; break; }
+            w.global = stub_global(file, s + 1, (size_t)(close - s - 1));
+            s = close + 1;
+        } else if (starts(&s, "handle")) {
+            w.kind = IRON_OPW_HANDLE;
+            ok = read_type(st, &s, &w.pointee) && w.pointee;
+        } else {
+            ok = false;
+        }
+        if (!ok) break;
+        if (place) {
+            /* `{T}` alone, or `{T}` and a step, up to the next item. */
+            const Iron_Type *t = NULL;
+            ok = read_type(st, &s, &t);
+            if (ok && *s != '.' && *s != '[') {
+                w.types[0] = t;
+            } else {
+                while (ok) {
+                    if (w.depth >= STEPS) { ok = false; break; }
+                    w.types[w.depth] = t;
+                    if (s[0] == '[' && s[1] == ']') {
+                        w.steps[w.depth++] = NULL;
+                        s += 2;
+                    } else if (*s == '.' && word_char(s[1])) {
+                        const char *e = s + 1;
+                        while (word_char(*e)) e++;
+                        w.steps[w.depth++] = iron_arena_strdup(stub_arena(), s + 1, (size_t)(e - s - 1));
+                        if (!w.steps[w.depth - 1]) ok = false;
+                        s = e;
+                    } else {
+                        ok = false;
+                    }
+                    if (!ok || *s != '{') break;
+                    ok = read_type(st, &s, &t);
+                }
+            }
+        }
+        /* An item ends at a space or at the end of the line. */
+        if (ok && *s && *s != ' ' && *s != '\t') ok = false;
+        while (*s == ' ' || *s == '\t') s++;
+        if (ok && (int)arrlen(list) >= WRITES_MAX) ok = false;
+        if (ok) arrput(list, w);
+    }
+    /* As the library's build listed them: no item is merged into another. */
+    for (int i = 0; ok && i < (int)arrlen(list); i++) arrput(*found, list[i]);
+    arrfree(list);
+    return ok;
+}
+
+/* Did the build of the library whose stub is `file` count what `d` does
+ * in its own lists? A declaration of that stub with no body here, which is
+ * the library's code. One with a body under the stub's name is not: an
+ * instance of a generic type of the library made for this program, the
+ * copy of an interface's default method in a type of this program. */
+static bool stated_by(const Iron_Node *d, const char *file) {
+    if (!d->span.filename || strcmp(d->span.filename, file) != 0) return false;
+    return iron_borrow_decl_is_foreign(d) || is_stub_blocks(d);
+}
+
+/* The declarations of this program that stand behind the `calls` and
+ * `blocks` items of a stub declaration's list: implementations and blocks
+ * that are not in the stub itself (stb_ds, appended). */
+static void stub_far(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                     const Iron_OperandWrite *list, const Iron_Node ***impls,
+                     const Iron_Node ***blocks) {
+    const char *file = decl->span.filename;
+    bool all_blocks = false;
+    for (int i = 0; i < (int)arrlen(list); i++) {
+        if (list[i].kind == IRON_OPW_BLOCKS) all_blocks = true;
+        if (list[i].kind != IRON_OPW_CALLS || !list[i].global) continue;
+        const Iron_Node **found = NULL;
+        iron_borrow_operand_implementations(table, list[i].global, &found);
+        for (int k = 0; k < (int)arrlen(found); k++)
+            if (!stated_by(found[k], file)) arrput(*impls, found[k]);
+        arrfree(found);
+    }
+    if (!all_blocks) return;
+    read_blocks();
+    for (int i = 0; i < (int)shlen(g_blocks); i++) {
+        for (int k = 0; k < (int)arrlen(g_blocks[i].value); k++) {
+            const Iron_Node *b = g_blocks[i].value[k];
+            if (!stated_by(b, file)) arrput(*blocks, b);
+        }
+    }
+}
+
+static bool is_stub_function(const Iron_Node *decl) {
+    return decl && decl->span.filename && iron_borrow_is_library_stub(decl->span.filename) &&
+           (decl->kind == IRON_NODE_FUNC_DECL || decl->kind == IRON_NODE_METHOD_DECL);
+}
+
+void iron_borrow_operand_stub_edges(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                    const Iron_Node ***out) {
+    if (!is_stub_function(decl)) return;
+    Iron_OperandWrite *list = NULL;
+    if (stub_changes(decl, &list)) stub_far(table, decl, list, out, out);
+    arrfree(list);
+}
+
+/* What the program around a stub declaration adds to the list it states. */
+static void stub_far_changes(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                             Iron_OperandWrite **found) {
+    const Iron_Node **impls = NULL, **blocks = NULL;
+    Iron_OperandWrite *stated = NULL;
+    for (int i = 0; i < (int)arrlen(*found); i++) arrput(stated, (*found)[i]);
+    stub_far(table, decl, stated, &impls, &blocks);
+    arrfree(stated);
+    WriteSink sink = { decl, found };
+    for (int i = 0; i < (int)arrlen(blocks); i++)
+        callee_changes(NULL, table, decl, blocks[i], true, write_sink, &sink);
+    for (int i = 0; i < (int)arrlen(impls); i++) {
+        const Iron_OperandWrite *ws = iron_borrow_structural_writes_of(impls[i]);
+        for (int k = 0; k < (int)arrlen(ws); k++) {
+            Iron_OperandWrite w = ws[k];
+            /* Its receiver and its `var` arguments are places of the
+             * library's choosing. */
+            if (w.kind == IRON_OPW_SELF || w.kind == IRON_OPW_PARAM) {
+                memset(&w, 0, sizeof(w));
+                w.kind = IRON_OPW_ALL;
+            } else if (w.kind == IRON_OPW_UNKNOWN) {
+                w.index = -1;
+            }
+            add_write(found, &w);
+        }
+    }
+    arrfree(impls);
+    arrfree(blocks);
+}
+
 void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const Iron_Node *decl,
                                        Iron_OperandWrite **found) {
     const Iron_BorrowSummary *s = iron_borrow_summary_of(table, decl);
@@ -1172,6 +1903,21 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
     int count, recv;
     decl_params(decl, &params, &count, &recv);
     Iron_OperandWrite w;
+    /* A declaration of a library stub: the list its library's build wrote
+     * above it, which is everything the function changes. Without one it
+     * may change anything: its summary does not say what it writes through
+     * a handle, runs out of a field or ends (#1635). */
+    if (is_stub_function(decl)) {
+        s = NULL;
+        if (stub_changes(decl, found)) {
+            stub_far_changes(table, decl, found);
+        } else {
+            arrsetlen(*found, 0);
+            memset(&w, 0, sizeof(w));
+            w.kind = IRON_OPW_ALL;
+            add_write(found, &w);
+        }
+    }
     for (int i = -1; s && i < count; i++) {
         if (i >= 0 && i < recv) continue;
         int slot = i < 0 ? iron_borrow_summary_self_slot(s) : iron_borrow_summary_slot(s, decl, i);
@@ -1210,15 +1956,6 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
         memset(&w, 0, sizeof(w));
         w.kind = IRON_OPW_UNKNOWN;
         w.index = i;
-        add_write(found, &w);
-    }
-    /* A block of a library type runs code this build does not see, and a
-     * stub states no summary for it: it may change anything (a global of
-     * the library, what a handle in a field refers to, whatever a function
-     * value it holds changes). */
-    if (iron_borrow_decl_is_library_block(decl)) {
-        memset(&w, 0, sizeof(w));
-        w.kind = IRON_OPW_ALL;
         add_write(found, &w);
     }
     /* The signature of an interface method: what each implementation does. */
@@ -1445,15 +2182,18 @@ static bool in_shared_object(const Path *p) {
  * handle: the path starts in the variable's own storage. */
 static bool variable_storage(const Path *p) {
     const Iron_Node *d = p->decl;
-    /* (A global written by a callee has its declaration and no symbol.) */
-    if (p->self || p->indirect || !d) return false;
-    if (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL) return false;
+    /* (A global written by a callee has its declaration and no symbol; a
+     * global of a library, read from its stub, has neither.) */
+    if (p->self || p->indirect || (!d && !p->far_global)) return false;
+    if (d && d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL) return false;
     return !is_handle(p->depth > 0 ? p->types[0] : p->type);
 }
 
 static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     const Path *p = &h->path;
     if (ch->kind == IRON_OPW_ALL) return true;
+    /* Stated beside the changes they stand for. */
+    if (ch->kind == IRON_OPW_CALLS || ch->kind == IRON_OPW_BLOCKS) return false;
     if (ch->kind == IRON_OPW_GLOBALS) return is_mutable_global(p);
     if (ch->kind == IRON_OPW_UNKNOWN)
         return is_mutable_global(p) || is_shared_local(c, p) || p->cut ||
@@ -1533,6 +2273,10 @@ static void callee_text(const Iron_Node *d, char *buf, size_t size) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
         snprintf(buf, size, "%s.%s", md->type_name ? md->type_name : "?",
                  md->method_name ? md->method_name : "?");
+    } else if (is_stub_blocks(d)) {
+        /* Not a function of the library: what its blocks change. */
+        snprintf(buf, size, "a block of library %s",
+                 ((const Iron_FuncDecl *)d)->name + sizeof(IRON_STUB_CHANGES_BLOCKS) - 1);
     } else if (d->kind == IRON_NODE_FUNC_DECL) {
         snprintf(buf, size, "%s", ((const Iron_FuncDecl *)d)->name ? ((const Iron_FuncDecl *)d)->name : "?");
     } else {

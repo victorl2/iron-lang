@@ -522,9 +522,9 @@ to a parameter of a generic type is the value itself: what the summary
 says the value carries includes what the pointer points to. Built-in methods with
 no declaration to carry a hint (`push`, `view()`, `bytes()`) are handled in
 the rules themselves; `borrow_builtins.c` holds their summaries as a table
-that no rule reads yet. A declaration of a library stub carries the stamp
-and summary its library's build wrote (`borrow_stub.c`); no rule runs on
-it. That includes the private types a stub declares without `pub` because
+that no rule reads yet. A declaration of a library stub carries the stamp,
+the summary and the list of changes its library's build wrote
+(`borrow_stub.c`); no rule runs on it. That includes the private types a stub declares without `pub` because
 its public declarations name them (#1430): an object among them has its
 block stamps above it, since a consumer can hold a value of it. B3 is the exception to "summary only", and both of its readings of a
 callee's body are part of the cache key: whether the callee only calls a
@@ -604,6 +604,8 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/borrow_ratchet.sh` (`test_borrow_ratchet`) | reasons on vouches (`vouch_reasons = true` and `"issue"`, `E0393` under check and build, kept by `iron fmt`, listed by `--report-borrow` in text and JSON), the ratchet (`E0392` below the minimum, a note above it, `--update-ratchet` raising and never lowering, not under build), unneeded vouches under it (`E0394`), and `borrow_check = "changed"`: changed, committed, `--borrow-base`, untracked files, new-vouch notes, flags overriding it, bad revisions and no repository |
 | `tests/integration/borrow_contracts.sh` (`test_borrow_contracts`) | `iron.borrow`: written sorted and deterministic, a widening is `E0390` at the function and not at the caller, the update moves it to the caller, narrowing, missing and extra contracts and another rules version make the file out of date (`E0391` under check, `W0625` under build), a vendored package's contract, a lower stamp, and the same stamps and summaries as the library's stub |
 | `tests/integration/stub_private_types.sh` | the private types a stub declares (#1430): which, without `pub`, deterministic, `E0320` and `E0201` in a consumer as with the library's source vendored, and the drop stamp above a private object read under strict |
+| `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 31 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type that implements the library's interface or has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
+| `tests/fuzz/stub_changes_fuzz.py` (`stub_changes_fuzz`, `stub_changes_fuzz_far`) | generated libraries and consumers (#1635): each consumer function has the same verdict against the stub and against the library's source; `--far` adds, on a random stream of its own, generic implementors, default methods and blocks of private types |
 | `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included. `globals(guarded)` is read from a rewritten stub: a library build does not prepend the standard library (`emit_archive` in `src/cli/build.c`), so a library cannot hold a `Mutex` or an atomic itself and no built stub states that item yet |
 | `tests/integration/borrow_corpus.sh` | the accepting fixtures under `strict`, then each program run with a 20-second timeout and its expected output when supplied |
 
@@ -1630,7 +1632,8 @@ The parts:
 | Part | Where | What it keeps |
 |---|---|---|
 | What a function changes | `Iron_OperandWrite` in the effect slot of `borrow_structural.c` (`EffectSlot.writes`), filled by `iron_borrow_operand_write_visit` in the same walk and closed over calls in the same fixpoint | a list of at most 64 places (a parameter, `self`, a named global, what a handle of a given type refers to, with up to 8 steps and the type at each step); more than that, or a path too deep, becomes "everything" |
-| A function without a body | `iron_borrow_operand_write_summary` | what its declared summary says it writes; for an interface method, the union over the methods that implement it |
+| A function without a body | `iron_borrow_operand_write_summary` | what its declared summary says it writes; for an interface method, the union over the methods that implement it; for a declaration of a library stub, the list its `//iron:changes` line states (`stub_changes`), and "everything" without one |
+| What a library stub states | `iron_borrow_operand_changes_text`, written by `borrow_stub.c` above each function, method, `init`, block and interface method (format 7) | the list as the library's build inferred it, item for item, with the type at each step spelled as in source, and the two markers `calls(I.m)` and `blocks` for what only the consumer's program knows |
 | The cache | `iron_borrow_structural_effects_hash` mixes `iron_borrow_operand_writes_hash` | a callee whose list of changes differs gives its callers another key |
 | The rule | `iron_borrow_rule_operands` | holds of the earlier operands (by value or by address), changes of each later operand mapped through its arguments, then the operation's own callee against what it holds by value |
 
@@ -1681,12 +1684,101 @@ programs that read freed memory, each now a fixture or a generated shape):
   handles refer to are changes of the expression, and of the function it
   is in (`blocks_of`, an edge and a write for each).
 - A `drop` or `copy` block of a type read from a library stub (#1611) is
-  declared there without a body, and a stub states no summary for a block:
-  its write list is `IRON_OPW_ALL` (`iron_borrow_operand_write_summary`),
-  more than any block does. Such a declaration is no unit of the result
-  (`iron_borrow_decl_is_library_block`): the stamps above its object speak
-  for it in the reach pass, and `//iron:caps blocks` in the effects pass.
-  `tests/integration/stub_blocks.sh` has the program that main accepted.
+  declared there without a body. Its write list is the one the stub states
+  above it (#1635, next item); in a stub older than format 7 it is
+  `IRON_OPW_ALL`, more than any block does. Such a declaration is no unit
+  of the result (`iron_borrow_decl_is_library_block`): the stamps above its
+  object speak for it in the reach pass, and `//iron:caps blocks` in the
+  effects pass. `tests/integration/stub_blocks.sh` has the program that
+  main accepted.
+- A function of a library stub (#1635). The write list of a function
+  without a body was read from its summary, which has no item for a write
+  through a handle or a pointer, for a function value kept in a field and
+  run, or for the blocks of the values the function ends: `wipe(c)`, which
+  assigns `c.s` through a `shared` handle, had the empty list in a consumer
+  of the stub, and `width(c.s, wipe(c))` was accepted there and `E0377`
+  with the library's source. The library's build now writes the list it
+  inferred above every declaration of the stub (`//iron:changes`, format 7,
+  syntax in `borrow_operands.c` above `type_in_stub`), and
+  `stub_changes` reads it back into the same `Iron_OperandWrite` items, so
+  the consumer's rule sees what the source build's sees. The parts:
+  - *Types.* An item carries the type at each step, which the comparison of
+    two references needs (`change_hits`). The line spells them
+    (`iron_type_to_string`); the reader does not parse types. The stub ends
+    with `func __iron_changes_types_<package>(_0: T0, _1: T1, ...)`, whose
+    parameters the consumer's front end resolves like any others, and a
+    type is found by its spelling among them (`stub_types`). The function
+    is no unit of the borrow result and is not lowered
+    (`iron_origin_is_stub_changes_types`, which is true of the function of the blocks below as well). Only types the stub is sure to
+    declare are spelled (`type_in_stub`: the language's own, and plain
+    objects, enums and interfaces of the library's source; the private ones
+    are declared because `stub_private_scan` reads the lines). A list with
+    any other type (a generic instance, `Map`, a function type, a type of
+    another package) is written `all`.
+  - *What only the consumer's program has.* Two things in a write list are
+    read from the whole program: the implementations behind an interface
+    signature, and the blocks a value of an interface, a function type or a
+    type parameter may run (`collect_blocks`). A library cannot list those
+    of a program that does not exist yet, so its lists carry two markers,
+    `IRON_OPW_CALLS` (the signature) and `IRON_OPW_BLOCKS`, which are
+    changes of nothing by themselves (`change_hits`), follow a list through
+    its callers like the other items, and are written `calls(I.m)` and
+    `blocks`. Only the stub's writer asks for them
+    (`iron_borrow_operand_far_markers`), around the table it builds again
+    from the same summaries after the check: the lists of a check, and the
+    cache keys made of them, have neither. The reader adds for them (`stub_far_changes`) what the
+    implementations and blocks outside the stub change far from their
+    arguments. "Outside the stub" is by body, not by file name
+    (`stated_by`): an instance of a generic type of the library, and the
+    copy of an interface's default method in a type of the consumer, are
+    made in the consumer under the stub's name, and the library's build
+    never saw them. An implementation that changes its receiver or a `var`
+    parameter makes the list `IRON_OPW_ALL`: which place the library gave
+    it is not stated, and a guess would accept a wrong program. That is an
+    over-rejection (see the gap table). The effect table reads those
+    declarations first (`iron_borrow_operand_stub_edges`).
+  - *Blocks of types the stub does not declare.* A consumer that ends a
+    value of an interface or a function type may run the `drop` block of a
+    private type of the library, which its program has no declaration of.
+    The stub therefore begins with `func __iron_changes_blocks_<package>()`
+    under one line: the union of what the library's blocks change away
+    from their own value (`iron_borrow_operand_blocks_text`; no line when
+    that is nothing). The consumer files it among the blocks of the
+    program (`read_blocks`), so "any block" has it; it is written first so
+    that `stub_private_scan` declares the private types it names. A report
+    names it `a block of library <package>`.
+  - *Bodies of a stub are never set aside.* `ironc check` elides the
+    bodies of the standard library that a program does not reach by name
+    (`stdlib_reach.c`), and a stub counted as standard library there: the
+    method of a generic library type that only the library calls had an
+    empty body and the empty list. A stub's declarations are now roots of
+    that closure like the program's own.
+  - *The cache.* A block of a library is no unit and no function names it,
+    so a unit's key did not cover its line: every key now has the hash of
+    the lists of the library blocks and of the two `__iron_changes_`
+    functions (`Keys.library_blocks`).
+  - *A global of the library* has no declaration in a consumer (a stub
+    declares no global): the item keeps its type and steps with no
+    declaration (`Path.far_global`). It is compared as the variable it is,
+    its own storage and no part of another value (`variable_storage`), and
+    is the same place as no variable of the consumer. Two of them with the
+    same type and steps are one item (`add_write`). A consumer that is
+    itself a library writes it `global(_)`.
+  - *No line, a line that cannot be read, a stub of an older or a newer
+    format:* `IRON_OPW_ALL`. A stub older than format 7 is rejected at
+    every operand in use across a call into it until the library is built
+    again; accepting is what the bug was.
+  `tests/integration/stub_changes.sh` checks 25 consumers against the stub
+  and against the library's source, in the three modes, and, given a
+  compiler from before the fix, that the programs it accepted read freed
+  memory under valgrind; it pins the two over-rejections above.
+  `tests/fuzz/stub_changes_fuzz.py` (`stub_changes_fuzz`) generates a
+  library and a consumer of 14 functions for each seed and requires the
+  same verdict for each function from the stub and from the source. The
+  source build is the reference: the generator has no model of its own. At
+  the time of the change seeds 1 to 3000 agreed (6,696 functions rejected,
+  35,304 accepted); with the compiler before it, seeds 1 to 30 had 13
+  functions accepted against the stub and rejected with the source.
 - A reference to a part (`operand_part_of_var_parameter`,
   `operand_part_behind_pointer`, `operand_part_of_global`,
   `operand_part_behind_handle`, `operand_part_of_fixed_array`): under
@@ -1880,7 +1972,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | Empty list warning | Fields, parameters, globals and locals passed by name, addressed or captured can be changed through another name. Reassignment and potentially growing methods discard the fact. A length that may guard access also discards it. A length used only for printing or for the index of the same list preserves the fact. |
 | B2 | E0325 handles repeated awaits on every build. A user-defined method can reorder a list parameter between awaits, even if the method is named `len` or `is_empty`. B2 does not follow a handle in an element whose index is anything but proven integer function calls or `+`, `-`, `*`, `/`, `%` of integer literals, local bindings and fields of local values that no closure mentions and whose address is not taken (`index_known` in `borrow_consume.c`), or a handle a callee ends without proving the end on every path compatible with a known argument or with a later test of the immutable binding given for its entry test, in a place its summary names (`borrow_takes.c`: a parameter, fields of it, and at most one element at a literal or value-parameter index, not used again after the take and not mentioned by a closure or handed on); a lambda kept by a function value or by a callee without a body or a declared summary |
 | B3 | a list a method changes when it is called through an interface (`gpoke.poke()` with `Wiper.poke` popping a global list) while a loop or a lent element holds the list: B3 reads what a body changes, and the signature has no body; its summary's `globals(w: g)` also counts element and field writes, so reading it would reject a method that only assigns `g[0].v` (`iface_effects` in the generated test); a `shared` list in a field iterated by a `for` loop and changed in its body: the field may be given another list (`start_for`; `rc_list_field` in the generated test); callback invocation through an unknown function value, including during a `nocopy` loan; an interface variable replaced during one of its methods by anything but an assignment written in a closure that the method runs, or a call in that closure of a function that may assign the global as a whole (an inferred mark on its `globals(w: g)` entry, kept through callers; a declared summary or a library stub does not carry it): see the gap table; lists reached through an unresolved pointer field or through a function value whose body is not known; a list iterated while a closure runs by a method the callee hands both on to (`iron_borrow_param_iterated_during` follows functions), or through a path longer than one field of the receiver |
-| B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value and then uses what it was lent, when the function value reaches that place (`run(f)` doing `after(self.items, f)` with `f` a closure that replaces `items` of the same object; a closure kept in a field of the object). A function's list of changes says which of its parameters it runs, not which places it lends while it runs them, and without that fact the only sound answer is to reject every such call, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`). The same holds for a method that gives the function it was given to `forEach` on its own list, and for a closure kept in a field behind a handle or `self` that replaces the field while it runs (#1542). Pinned in `tests/integration/borrow_operand_gaps/` (accepted, and valgrind reports the read). A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
+| B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value and then uses what it was lent, when the function value reaches that place (`run(f)` doing `after(self.items, f)` with `f` a closure that replaces `items` of the same object; a closure kept in a field of the object). A function's list of changes says which of its parameters it runs, not which places it lends while it runs them, and without that fact the only sound answer is to reject every such call, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`). The same holds for a method that gives the function it was given to `forEach` on its own list, and for a closure kept in a field behind a handle or `self` that replaces the field while it runs (#1542). Pinned in `tests/integration/borrow_operand_gaps/` (accepted, and valgrind reports the read). A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. Through a library stub (#1635): a function whose list the stub writes as `all` (a type the stub cannot name, more than 64 places), every function of a stub older than format 7, and a function that calls a method of a library interface which a type of the program implements with a change of its receiver or of a `var` parameter, count as changing everything, where the same program with the library's source is compared place by place. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
 | The always-on view check (E0370) | a global list changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments and lambdas at the call only (`view_callee` in the generated test). A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
 | B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |

@@ -1,0 +1,749 @@
+#!/usr/bin/env bash
+# What a library function changes, in a consumer of its `.iron-stub`
+# (#1635). The operand rule (E0377) reads the changes of a callee from its
+# body; a stub has none, so the library's build writes them above each
+# declaration (`//iron:changes`). Every consumer here is checked against
+# the stub and against the same program with the library's source in it:
+# the two verdicts must be the same.
+# Usage: stub_changes.sh IRON_BIN [MAIN_IRONC]
+# With MAIN_IRONC (a compiler from before the fix) the programs the stub
+# build newly rejects are built with it and run under valgrind, which must
+# report the read of freed memory.
+set -uo pipefail
+IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+BIN="$(dirname "${IRON}")"
+IRONC="${BIN}/ironc"
+OLD="${2:-}"
+export PATH="${BIN}:${PATH}"
+WORK="$(mktemp -d -t iron-stub-changes-XXXXXX)"
+trap '[ -n "${KEEP:-}" ] || rm -rf "${WORK}"' EXIT
+fail() { echo "FAIL: $*"; exit 1; }
+mkdir -p "${WORK}/lib/src"
+cd "${WORK}/lib"
+
+cat > iron.toml <<'TOML'
+[package]
+name = "cells"
+version = "0.1.0"
+type = "lib"
+TOML
+
+cat > src/lib.iron <<'IRON'
+var hidden_names: [String] = []
+var fired = 0
+
+pub object Cell {
+    pub var s: String
+    pub var n: Int
+    pub var xs: [String]
+    pub var o: String?
+    pub var pair: (String, Int)
+    pub var grid: [[String]]
+    -- One field for each of the ways below that a change comes from
+    -- outside the library's own functions.
+    pub var a: String
+    pub var b: String
+    pub var d: String
+    pub var e: String
+    -- Three strings, each held once: one that is replaced is freed.
+    pub init(s: String, t: String, u: String) {
+        self.a = "{s} for a"
+        self.b = "{s} for b"
+        self.d = "{s} for d"
+        self.e = "{s} for e"
+        self.s = s
+        self.n = 0
+        self.xs = [t]
+        self.o = null
+        self.pair = ("pair", 1)
+        self.grid = [[u]]
+    }
+    pub func rename(k: String) -> Int {
+        self.s = "a new name that is long enough for the heap"
+        return size(k)
+    }
+}
+
+-- A private type behind a handle: the stub declares it for the lists.
+object Hidden {
+    var s: String
+    init(s: String) { self.s = s }
+}
+
+pub object Crate {
+    val h: shared Hidden
+    var cb: func() -> Int
+    pub init(f: func() -> Int) {
+        self.h = shared Hidden("hidden string long enough for the heap")
+        self.cb = f
+    }
+    pub func fire() -> Int { return self.cb() }
+    pub func wipe_hidden() -> Int {
+        self.h.s = "another hidden string long enough for the heap"
+        return 1
+    }
+}
+
+-- A private type that only a list of changes names.
+object Registry {
+    var last: String
+    init(last: String) { self.last = last }
+}
+var registry: shared Registry = shared Registry("nothing yet")
+
+-- An instance of a generic type: the stub cannot spell it in a list.
+object Pair[T] {
+    var a: T
+    var b: T
+    init(a: T, b: T) {
+        self.a = a
+        self.b = b
+    }
+}
+pub object Twin {
+    var p: Pair[String]
+    pub init(s: String) { self.p = Pair[String](s, s) }
+}
+pub func make_twin(s: String) -> shared Twin { return shared Twin(s) }
+pub func retwin(t: shared Twin) -> Int {
+    t.p.a = "another string that is long enough for the heap"
+    return 1
+}
+
+pub interface Poker { func poke() -> Int }
+-- An interface only the consumer implements.
+pub interface Tagger { func tag() -> Int }
+
+-- An implementation the consumer never sees.
+object CellPoker impl Poker {
+    val c: shared Cell
+    func poke() -> Int {
+        self.c.s = "poked string that is long enough for the heap"
+        return 1
+    }
+}
+
+-- Holds a value the consumer may have made: ending it runs a block of
+-- the consumer's.
+pub object Slot {
+    var held: Poker?
+    pub init() { self.held = null }
+    pub func put(p: Poker) { self.held = p.copy() }
+    pub func clear() -> Int {
+        self.held = null
+        return 1
+    }
+}
+
+pub object Quiet {
+    pub val n: Int
+    drop { fired = fired + 1 }
+}
+
+pub object Wiper {
+    pub val n: Int
+    val c: shared Cell
+    pub init(n: Int, c: shared Cell) {
+        self.n = n
+        self.c = c
+    }
+    drop { self.c.xs = ["another string that is long enough for the heap"] }
+}
+
+-- A generic type: its methods and blocks are made where it is used, in
+-- the consumer, under the stub's name.
+pub object GenPoker[T] impl Poker {
+    pub val c: shared Cell
+    pub var t: T
+    pub init(c: shared Cell, t: T) {
+        self.c = c
+        self.t = t
+    }
+    func poke() -> Int {
+        self.c.a = "another string that is long enough for the heap"
+        return 1
+    }
+}
+-- The same where the consumer names the method nowhere: only the
+-- library calls it.
+pub interface Nudger { func nudge() -> Int }
+pub object GenNudger[T] impl Nudger {
+    pub val c: shared Cell
+    pub var t: T
+    pub init(c: shared Cell, t: T) {
+        self.c = c
+        self.t = t
+    }
+    -- A field no block of the library changes.
+    func nudge() -> Int {
+        self.c.grid = [["another string that is long enough for the heap"]]
+        return 1
+    }
+}
+pub func nudge_it(var p: Nudger) -> Int { return p.nudge() }
+pub object GenWiper[T] {
+    pub val c: shared Cell
+    pub var t: T
+    pub init(c: shared Cell, t: T) {
+        self.c = c
+        self.t = t
+    }
+    drop { self.c.d = "another string that is long enough for the heap" }
+}
+var kept: Poker? = null
+pub func keep(p: Poker) { kept = p.copy() }
+pub func let_go() -> Int {
+    kept = null
+    return 1
+}
+
+-- An interface with a default method: an implementor of the consumer has
+-- a copy of it.
+pub interface Marker {
+    func mark(c: shared Cell) -> Int {
+        c.b = "another string that is long enough for the heap"
+        return 1
+    }
+}
+pub func mark_it(var m: Marker, c: shared Cell) -> Int { return m.mark(c) }
+
+-- Private types with a drop block: the consumer holds one behind an
+-- interface, another inside a function value, and ends it.
+object Secret impl Poker {
+    val c: shared Cell
+    func poke() -> Int { return 1 }
+    drop { self.c.e = "another string that is long enough for the heap" }
+}
+pub func make_secret(c: shared Cell) -> Poker { return Secret(c) }
+object Trap {
+    val c: shared Cell
+    val n: Int
+    drop { self.c.e = "another string that is long enough for the heap" }
+}
+func two() -> Int { return 2 }
+pub func make_trap(c: shared Cell) -> func() -> Int {
+    val w = Trap(c, 1)
+    return func() -> Int { return w.n }
+}
+pub func make_two() -> func() -> Int { return two }
+
+func size(k: String) -> Int {
+    if k == "" { return 0 }
+    return 1
+}
+
+pub func make_cell(s: String) -> shared Cell {
+    return shared Cell(s, "{s} in the list", "{s} in the grid")
+}
+pub func make_poker(c: shared Cell) -> Poker { return CellPoker(c) }
+pub func wipe(c: shared Cell) -> Int {
+    c.s = "another string that is long enough for the heap"
+    return 1
+}
+pub func wipe_list(c: shared Cell) -> Int {
+    c.xs = ["another string that is long enough for the heap"]
+    return 1
+}
+pub func wipe_opt(c: shared Cell) -> Int {
+    c.o = null
+    return 1
+}
+pub func wipe_pair(c: shared Cell) -> Int {
+    c.pair = ("another string that is long enough for the heap", 2)
+    return 1
+}
+pub func wipe_grid(c: shared Cell) -> Int {
+    c.grid[0] = ["another string that is long enough for the heap"]
+    return 1
+}
+pub func wipe_var(var c: Cell) -> Int {
+    c.s = "another string that is long enough for the heap"
+    return 1
+}
+pub func wipe_far(c: shared Cell) -> Int { return wipe(c) + 1 }
+pub func peek(c: shared Cell) -> Int { return size(c.s) }
+pub func bump(c: shared Cell) -> Int {
+    c.n = c.n + 1
+    return c.n
+}
+pub func grow(var xs: [String]) -> Int {
+    xs.push("another string that is long enough for the heap")
+    return 1
+}
+pub func run(f: func() -> Int) -> Int { return f() }
+pub func count_hidden() -> Int { return hidden_names.len() }
+pub func swap_read(k: String, c: shared Cell) -> String {
+    c.s = "another string that is long enough for the heap"
+    return "{k} was read"
+}
+pub func drop_quiet(n: Int) -> Int {
+    val q = Quiet(n)
+    return q.n
+}
+pub func poke_it(var p: Poker) -> Int { return p.poke() }
+pub func tag_it(var t: Tagger) -> Int { return t.tag() }
+pub func note(s: String) -> Int {
+    registry.last = s
+    return 1
+}
+IRON
+
+cd "${WORK}"
+(cd lib && iron build > build.log 2>&1) || { cat lib/build.log; fail "library build"; }
+STUB="${WORK}/lib/target/cells.iron-stub"
+[ -f "${STUB}" ] || fail "no stub written"
+
+# What the stub states.
+grep -q '^-- iron-stub-borrow: 7$' "${STUB}" || fail "the stub is not of borrow format 7"
+expect_line() {   # $1: the declaration line, $2: the changes line above it
+    grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qxF -- "$2" ||
+        { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
+}
+expect_line 'pub func wipe(c: shared Cell) -> Int {' '//iron:changes handle{Cell}{shared Cell}.s'
+expect_line 'pub func wipe_far(c: shared Cell) -> Int {' '//iron:changes handle{Cell}{shared Cell}.s'
+expect_line 'pub func wipe_grid(c: shared Cell) -> Int {' '//iron:changes handle{Cell}{shared Cell}.grid{[[String]]}[]'
+expect_line 'pub func wipe_var(var c: Cell) -> Int {' '//iron:changes param(0){Cell}.s'
+expect_line 'pub func grow(var xs: [String]) -> Int {' '//iron:changes param(0){[String]}'
+expect_line 'pub func peek(c: shared Cell) -> Int {' '//iron:changes none'
+expect_line 'pub func bump(c: shared Cell) -> Int {' '//iron:changes none'
+expect_line '    pub func rename(k: String) -> Int {' '    //iron:changes self{Cell}.s'
+expect_line '    func poke() -> Int' '    //iron:changes handle{Cell}{shared Cell}.s handle{Cell}{shared Cell}.e'
+grep -A1 -F '    //iron:changes handle{Cell}{shared Cell}.xs' "${STUB}" | grep -qx '    drop {' ||
+    fail "the drop block of Wiper has no list of changes"
+grep -q '^    //iron:changes runs .*blocks' "${STUB}" || fail "Crate.fire does not state \`runs\` and \`blocks\`"
+grep -q '^//iron:changes runs(0) .*blocks$' "${STUB}" || fail "run does not state \`runs(0)\`"
+grep -q '^//iron:changes calls(Poker.poke)' "${STUB}" || fail "poke_it does not state \`calls(Poker.poke)\`"
+expect_line 'pub func tag_it(var t: Tagger) -> Int {' '//iron:changes calls(Tagger.tag) handle{Cell}{shared Cell}.xs handle{Cell}{shared Cell}.e blocks'
+expect_line 'pub func note(s: String) -> Int {' '//iron:changes handle{Registry}{shared Registry}.last'
+grep -q '^object Registry {$' "${STUB}" || fail "the stub does not declare Registry, which a list of changes names"
+expect_line 'pub func retwin(t: shared Twin) -> Int {' '//iron:changes all'
+# The types the lists name, the private one declared for them.
+grep -q '^func __iron_changes_types_cells(.*: shared Hidden' "${STUB}" || fail "the stub lists no \`shared Hidden\`"
+grep -q '^object Hidden {$' "${STUB}" || fail "the stub does not declare Hidden"
+[ "$(grep -c '^func __iron_changes_types_cells(' "${STUB}")" = 1 ] || fail "not one list of types"
+
+cat > pre.iron <<'IRON'
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+var mine: [String] = []
+
+object Loud impl Poker {
+    val n: Int
+    func poke() -> Int {
+        mine.clear()
+        return self.n
+    }
+}
+
+-- Changes its receiver.
+object Named impl Tagger {
+    var nm: String
+    init(nm: String) { self.nm = nm }
+    func tag() -> Int {
+        self.nm = "another name that is long enough for the heap"
+        return 1
+    }
+}
+
+object Calm impl Poker {
+    val n: Int
+    func poke() -> Int { return self.n }
+    drop { mine.clear() }
+}
+
+object Carrier impl Poker {
+    val g: GenWiper[Int]
+    func poke() -> Int { return 1 }
+}
+
+object Plain impl Marker {
+    val n: Int
+}
+
+func end_poker(var p: Poker?) -> Int {
+    p = null
+    return 1
+}
+
+func end_function(var f: func() -> Int) -> Int {
+    f = make_two()
+    return 1
+}
+IRON
+
+pack() {   # $1: the stub, $2: name
+    {
+        printf '%s\n' "-- @file: \"cells.iron-stub\" @line: 1 @lines: $(wc -l < "$1" | tr -d ' ')"
+        cat "$1"
+        printf '%s\n' '-- @file: "app.iron" @line: 1'
+        cat "$2.iron"
+    } > package.iron
+}
+
+REJECTED=0
+ACCEPTED=0
+# $1: name, $2: E0377 or ok, $3: `same-type` for a rejection that compares
+# two references by their type and is right to, though this program reads
+# nothing freed, `not-run` for one whose block a build against the stub
+# does not run today, which is a fault of that build and not of the
+# verdict; the body of main is on stdin. The stub build and the
+# source build give the verdict stated, in the three modes.
+both() {
+    local name="$1" want="$2" kind="${3:-}"
+    { cat pre.iron; printf '%s\n' '//iron:borrow' 'func main() {'; cat; printf '%s\n' '}'; } > "${name}.iron"
+    pack "${STUB}" "${name}"
+    cat lib/src/lib.iron "${name}.iron" > vendored.iron
+    for mode in "" --borrow-check=on --borrow-check=strict; do
+        for side in stub source; do
+            if [ "${side}" = stub ]; then
+                "${IRONC}" check ${mode} --packed-source package.iron > check.log 2>&1
+            else
+                "${IRONC}" check ${mode} vendored.iron > check.log 2>&1
+            fi
+            local rc=$?
+            if [ "${want}" = ok ]; then
+                # Strict mode has reports of its own; the operand rule has none here.
+                grep -q '^error\[E0377\]' check.log && { cat check.log; fail "${name} ${side} ${mode}: E0377"; }
+                [ -n "${mode}" ] || [ "${rc}" = 0 ] || { cat check.log; fail "${name} ${side}: rejected"; }
+            else
+                [ "${rc}" != 0 ] || fail "${name} ${side} ${mode}: accepted"
+                grep -q '^error\[E0377\]' check.log || { cat check.log; fail "${name} ${side} ${mode}: not E0377"; }
+            fi
+        done
+    done
+    if [ "${want}" = ok ]; then ACCEPTED=$((ACCEPTED + 1)); else REJECTED=$((REJECTED + 1)); fi
+    # A program the fix newly rejects reads freed memory when the compiler
+    # before it builds it.
+    if [ "${want}" != ok ] && [ -n "${OLD}" ] && command -v valgrind > /dev/null; then
+        pack lib-old/target/cells.iron-stub "${name}"
+        "${OLD}" check --packed-source package.iron > old.log 2>&1 || return 0   # rejected before too
+        "${OLD}" build --packed-source package.iron -Llib-old/target -lcells -o "${name}-old" > old.log 2>&1 ||
+            { cat old.log; fail "${name}: building with the older compiler"; }
+        NEWLY="${NEWLY} ${name}"
+        [ "${kind}" != same-type ] && [ "${kind}" != not-run ] || return 0
+        valgrind -q --error-exitcode=9 "./${name}-old" > vg.log 2>&1
+        [ $? = 9 ] || { cat vg.log; fail "${name}: accepted before, and valgrind reports nothing"; }
+        grep -q 'Invalid read' vg.log || { cat vg.log; fail "${name}: no invalid read"; }
+        PROVEN="${PROVEN} ${name}"
+    fi
+}
+PROVEN=""
+NEWLY=""
+if [ -n "${OLD}" ]; then
+    cp -r lib lib-old
+    (cd lib-old && rm -rf target .iron-build && PATH="$(dirname "${OLD}"):${PATH}" iron build > build.log 2>&1) ||
+        { cat lib-old/build.log; fail "library build with the older compiler"; }
+fi
+
+# The program of the issue.
+both issue E0377 <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.s, wipe(c))}")
+IRON
+pack "${STUB}" issue
+"${IRONC}" check --packed-source package.iron > check.log 2>&1
+grep -q '`wipe` changes a value of this type through a pointer or a handle' check.log ||
+    { cat check.log; fail "issue: the report does not name wipe"; }
+# Its second form: a list in the field.
+both list E0377 <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.xs[0], wipe_list(c))}")
+IRON
+both through_callee E0377 <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.s, wipe_far(c))}")
+IRON
+both another_handle E0377 same-type <<'IRON'
+    val c = make_cell(name(1))
+    val d = make_cell(name(2))
+    println("{width(d.s, wipe(c))}")
+IRON
+both grid E0377 <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.grid[0][0], wipe_grid(c))}")
+IRON
+both var_parameter E0377 <<'IRON'
+    var c = Cell(name(1), name(2), name(3))
+    println("{width(c.s, wipe_var(c))}")
+IRON
+both var_list E0377 <<'IRON'
+    var xs = [name(1)]
+    println("{width(xs[0], grow(xs))}")
+IRON
+both receiver E0377 <<'IRON'
+    var c = Cell(name(1), name(2), name(3))
+    println("{c.rename(c.s)}")
+IRON
+both lent_to_callee E0377 <<'IRON'
+    val c = make_cell(name(1))
+    println("{swap_read(c.s, c)}")
+IRON
+both function_given E0377 <<'IRON'
+    mine.push(name(1))
+    val f = func() -> Int {
+        mine.clear()
+        return 1
+    }
+    println("{width(mine[0], run(f))}")
+IRON
+# A function the library keeps in a field and runs.
+both function_kept E0377 <<'IRON'
+    mine.push(name(1))
+    var b = Crate(func() -> Int {
+        mine.clear()
+        return 1
+    })
+    println("{width(mine[0], b.fire())}")
+IRON
+# An implementation in the library that the stub does not declare.
+both interface_hidden E0377 <<'IRON'
+    val c = make_cell(name(1))
+    var p = make_poker(c)
+    println("{width(c.s, p.poke())}")
+IRON
+# An implementation of the consumer, called by the library.
+both interface_mine E0377 <<'IRON'
+    mine.push(name(1))
+    var p: Poker = Loud(1)
+    println("{width(mine[0], poke_it(p))}")
+IRON
+# A block of the consumer, run by the library.
+both block_mine E0377 <<'IRON'
+    mine.push(name(1))
+    var s = Slot()
+    s.put(Calm(1))
+    println("{width(mine[0], s.clear())}")
+IRON
+# The drop block of a library value (#1611), now with its own list.
+both block_library E0377 <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.xs[0], Wiper(1, c).n)}")
+IRON
+
+# An instance of a generic type of the library, made in the consumer: its
+# method is called by the library through the interface.
+both generic_implementor E0377 <<'IRON'
+    val c = make_cell(name(1))
+    var p: Poker = GenPoker[Int](c, 1)
+    println("{width(c.a, poke_it(p))}")
+IRON
+# Its drop block, run by the library when it ends the consumer's value.
+both generic_block E0377 not-run <<'IRON'
+    val c = make_cell(name(1))
+    val held: Poker = Carrier(GenWiper[Int](c, 1))
+    keep(held)
+    println("{width(c.d, let_go())}")
+IRON
+# The copy of an interface's default method in a type of the consumer.
+both default_method E0377 <<'IRON'
+    val c = make_cell(name(1))
+    var m: Marker = Plain(1)
+    println("{width(c.b, mark_it(m, c))}")
+IRON
+# The drop block of a type the stub does not declare, behind an interface
+# value and inside a function value that the consumer ends.
+both hidden_block_interface E0377 <<'IRON'
+    val c = make_cell(name(1))
+    var p: Poker? = make_secret(c)
+    println("{width(c.e, end_poker(p))}")
+IRON
+both hidden_block_function E0377 <<'IRON'
+    val c = make_cell(name(1))
+    var f = make_trap(c)
+    println("{width(c.e, end_function(f))}")
+IRON
+
+# What is not a change of the place that is held.
+both reads_only ok <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.s, peek(c))}")
+IRON
+both number_written ok <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.s, bump(c))}")
+IRON
+both another_field ok <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.s, wipe_list(c))}")
+IRON
+both local_held ok <<'IRON'
+    val s = name(1)
+    val c = make_cell(name(2))
+    println("{width(s, wipe(c))}")
+IRON
+both private_handle ok <<'IRON'
+    val c = make_cell(name(1))
+    var b = Crate(func() -> Int { return 1 })
+    println("{width(c.grid[0][0], b.wipe_hidden())}")
+IRON
+both library_global ok <<'IRON'
+    mine.push(name(1))
+    println("{width(mine[0], count_hidden())}")
+IRON
+# A drop block that writes a global of the library only: "anything" before.
+both block_quiet ok <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.s, Quiet(3).n)}")
+IRON
+both block_quiet_inside ok <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.s, drop_quiet(3))}")
+IRON
+
+both private_global ok <<'IRON'
+    val c = make_cell(name(1))
+    println("{width(c.s, note(name(2)))}")
+IRON
+
+# A method of the consumer called through the library's interface by the
+# consumer itself: its changes are placed through the call, as always.
+both interface_direct ok <<'IRON'
+    val c = make_cell(name(1))
+    var t: Tagger = Named(name(2))
+    println("{width(c.grid[0][0], t.tag())}")
+IRON
+
+# A method of a generic library type that the consumer names nowhere and
+# only the library calls: `ironc check` sets aside the bodies of the
+# standard library that a program does not reach, and must not take a
+# body of a stub for one of them.
+cat > unnamed.iron <<'IRON'
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+//iron:borrow
+func main() {
+    val c = make_cell(name(1))
+    var p: Nudger = GenNudger[Int](c, 1)
+    println("{width(c.grid[0][0], nudge_it(p))}")
+}
+IRON
+pack "${STUB}" unnamed
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "unnamed: accepted against the stub"
+grep -q '^error\[E0377\]' check.log || { cat check.log; fail "unnamed: not E0377"; }
+cat lib/src/lib.iron unnamed.iron > vendored.iron
+"${IRONC}" check vendored.iron > check.log 2>&1 && fail "unnamed: accepted with the source"
+grep -q '^error\[E0377\]' check.log || { cat check.log; fail "unnamed: not E0377 with the source"; }
+
+# Known over-rejection: a list the stub cannot spell is `all`. The source
+# build compares the places and accepts.
+{ cat pre.iron; cat <<'IRON'
+//iron:borrow
+func main() {
+    val c = make_cell(name(1))
+    val t = make_twin(name(2))
+    println("{width(c.s, retwin(t))}")
+}
+IRON
+} > unspelled.iron
+pack "${STUB}" unspelled
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "unspelled: accepted against the stub"
+grep -q '^error\[E0377\]' check.log || { cat check.log; fail "unspelled: not E0377"; }
+grep -q '`retwin` may change `c.s`' check.log || { cat check.log; fail "unspelled: wording"; }
+cat lib/src/lib.iron unspelled.iron > vendored.iron
+"${IRONC}" check vendored.iron > check.log 2>&1 || { cat check.log; fail "unspelled: rejected with the source"; }
+
+# Known over-rejection: the library calls a method of the consumer that
+# changes its receiver. Which value the library calls it on is not stated.
+{ cat pre.iron; cat <<'IRON'
+//iron:borrow
+func main() {
+    val c = make_cell(name(1))
+    var t: Tagger = Named(name(2))
+    println("{width(c.grid[0][0], tag_it(t))}")
+}
+IRON
+} > receiver_changed.iron
+pack "${STUB}" receiver_changed
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "receiver_changed: accepted against the stub"
+grep -q '^error\[E0377\]' check.log || { cat check.log; fail "receiver_changed: not E0377"; }
+cat lib/src/lib.iron receiver_changed.iron > vendored.iron
+"${IRONC}" check vendored.iron > check.log 2>&1 || { cat check.log; fail "receiver_changed: rejected with the source"; }
+
+# The consumer builds and runs: the function that lists the types is
+# declared, not defined and not called.
+{ cat pre.iron; cat <<'IRON'
+func main() {
+    val c = make_cell(name(1))
+    val n = wipe(c)
+    println("{width(c.s, n)}")
+}
+IRON
+} > runs.iron
+pack "${STUB}" runs
+"${IRONC}" build --packed-source package.iron -Llib/target -lcells -o runs-stub > build.log 2>&1 ||
+    { cat build.log; fail "building a consumer"; }
+grep -q 'warning' build.log && { cat build.log; fail "building a consumer: a warning"; }
+[ "$(./runs-stub)" = "48" ] || fail "the consumer prints $(./runs-stub)"
+"${IRONC}" build --emit-c --packed-source package.iron -Llib/target -lcells -o runs-stub > build.log 2>&1 ||
+    { cat build.log; fail "consumer C"; }
+grep -q '__iron_changes_types' .iron-build/runs-stub.c && fail "the consumer's C names __iron_changes_types"
+
+# A stub without the lists: every function of it may change anything. An
+# older format, a line taken out, a line that cannot be read, a type the
+# stub does not list.
+cat > strict.iron <<'IRON'
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+//iron:borrow
+func main() {
+    val c = make_cell(name(1))
+    println("{width(c.s, peek(c))}")
+}
+IRON
+unread() {   # $1: what was done to the stub; the stub is on stdin
+    cat > edited.iron-stub
+    pack edited.iron-stub strict
+    "${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "$1: accepted"; }
+    grep -q '^error\[E0377\]' check.log || { cat check.log; fail "$1: not E0377"; }
+    grep -q '`peek` may change `c.s`' check.log || { cat check.log; fail "$1: wording"; }
+}
+pack "${STUB}" strict
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "strict: rejected with the stub as written"; }
+grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 7$/-- iron-stub-borrow: 6/' | unread "format 6"
+awk '{ if (NR > 1 && !(prev ~ /iron:changes/ && $0 ~ /^pub func peek\(/)) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "no line"
+sed '/^pub func peek(/i //iron:changes none' "${STUB}" | unread "two lines"
+awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "handle{Nothing}{shared Cell}.s", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a type that is not listed"
+awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "self{Cell}.s and more", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a line that cannot be read"
+
+# An item that is cut short does not hide the ones after it.
+awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "calls(Poker handle{Cell}{shared Cell}.s calls(Poker.poke)", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a call item cut short"
+
+# What the library's blocks change is stated once for the stub, the blocks
+# of types it does not declare included.
+grep -A1 -x '//iron:changes .*handle{Cell}{shared Cell}\.e.*' "${STUB}" | grep -qx 'func __iron_changes_blocks_cells() {' ||
+    fail "the stub does not state what the library's blocks change"
+grep -q '__iron_changes_blocks' .iron-build/runs-stub.c && fail "the consumer's C names __iron_changes_blocks"
+
+# A verdict kept in the borrow cache is not used once a block's list in the
+# stub is another: no function of the consumer names the block.
+cat > cached.iron <<'IRON'
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+//iron:borrow
+func show(c: shared Cell, w: Wiper) -> Int {
+    return width(c.xs[0], w.n)
+}
+func main() { println("cached") }
+IRON
+awk '{ if ($0 ~ /^    drop \{/ && prev ~ /iron:changes handle\{Cell\}\{shared Cell\}\.xs/) sub(/handle.*/, "none", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" |
+    sed 's/^\/\/iron:changes .*handle{Cell}{shared Cell}\.xs.*$/\/\/iron:changes none/' > quiet.iron-stub
+cmp -s quiet.iron-stub "${STUB}" && fail "cached: the stub was not edited"
+pack quiet.iron-stub cached
+IRON_BORROW_CACHE_MIN_FUNCS=0 "${IRONC}" check --borrow-cache-dir=cache --packed-source package.iron > check.log 2>&1 ||
+    { cat check.log; fail "cached: rejected with a block that changes nothing"; }
+pack "${STUB}" cached
+IRON_BORROW_CACHE_MIN_FUNCS=0 "${IRONC}" check --borrow-cache-dir=cache --packed-source package.iron > check.log 2>&1 &&
+    fail "cached: a verdict of the cache outlived the block's list"
+grep -q '^error\[E0377\]' check.log || { cat check.log; fail "cached: not E0377"; }
+
+# The line is the compiler's to write, in a stub.
+cat > written.iron <<'IRON'
+//iron:changes none
+func quiet() -> Int { return 1 }
+func main() { println("{quiet()}") }
+IRON
+"${IRONC}" check written.iron > check.log 2>&1 && fail "\`//iron:changes\` in a program: accepted"
+grep -q '^error\[E0382\].*`//iron:changes` outside a library stub' check.log || { cat check.log; fail "\`//iron:changes\` in a program: wording"; }
+
+[ -z "${OLD}" ] || echo "accepted before the fix:${NEWLY}"
+[ -z "${OLD}" ] || echo "of those, read freed memory when built before the fix:${PROVEN}"
+echo "stub_changes OK: ${REJECTED} rejected, ${ACCEPTED} accepted, the same with the stub and with the source"

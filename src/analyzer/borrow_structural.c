@@ -1120,13 +1120,17 @@ static const Iron_Node **callees_of(const Iron_Node *decl) {
     if (!body || iron_borrow_decl_is_foreign(decl)) {
         /* The signature of an interface method stands for its implementations. */
         iron_borrow_operand_implementations(g_effect_summaries, decl, &out);
+        iron_borrow_operand_stub_edges(g_effect_summaries, decl, &out);
         return out;
     }
     Iron_Visitor v = { &out, callees_visit, NULL };
     iron_ast_walk(body, &v);
     iron_borrow_operand_param_edges(decl, &out);
-    if (iron_borrow_operand_is_signature(decl))
+    if (iron_borrow_operand_is_signature(decl)) {
         iron_borrow_operand_implementations(g_effect_summaries, decl, &out);
+        /* One of a library stub, with a default body: its line as well. */
+        iron_borrow_operand_stub_edges(g_effect_summaries, decl, &out);
+    }
     return out;
 }
 
