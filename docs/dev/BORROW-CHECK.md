@@ -1674,6 +1674,13 @@ programs that read freed memory, each now a fixture or a generated shape):
   such a block runs it, so the block's changes of globals and of what
   handles refer to are changes of the expression, and of the function it
   is in (`blocks_of`, an edge and a write for each).
+- A `drop` or `copy` block of a type read from a library stub (#1611) is
+  declared there without a body, and a stub states no summary for a block:
+  its write list is `IRON_OPW_ALL` (`iron_borrow_operand_write_summary`),
+  more than any block does. Such a declaration is no unit of the result
+  (`iron_borrow_decl_is_library_block`): the stamps above its object speak
+  for it in the reach pass, and `//iron:caps blocks` in the effects pass.
+  `tests/integration/stub_blocks.sh` has the program that main accepted.
 - A reference to a part (`operand_part_of_var_parameter`,
   `operand_part_behind_pointer`, `operand_part_of_global`,
   `operand_part_behind_handle`, `operand_part_of_fixed_array`): under

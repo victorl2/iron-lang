@@ -238,6 +238,18 @@ that returns a fixed array), it is extern, and C emission writes its
 prototype with the function that writes the library's own
 (`emit_func_signature`). `tests/integration/stub_abi.sh` compares the two.
 
+The same holds for what a value of a library type runs without a call
+being written (#1611). The stub of an object declares, with empty bodies,
+every `init` (one without `pub` too, which a consumer may not call:
+`E0320`) and the `drop` and `copy` blocks. `Name(args)` in a consumer calls
+the archive's `Iron_name_init` (the body is empty in the stub, so the
+field-wise construction that an object without an `init` gets would
+otherwise be chosen), and the consumer's own drop and copy glue for the
+type, and for every type that holds one, calls the archive's
+`Iron_name_drop` and `Iron_name_copy`. A consumer never builds the body of
+a block of a library type. `tests/integration/stub_blocks.sh` runs each
+shape against the same program built with the library's source.
+
 A hook of a declared type is a root only once a live function uses the type
 (#1287): the pass alternates between the function closure and the types the
 live functions use until neither grows. A name that only ends like a hook

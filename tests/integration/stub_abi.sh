@@ -24,7 +24,7 @@ type = "lib"
 TOML
 
 # The inits only assign their parameters and the drop prints nothing: what
-# a consumer does with a library's init and drop is #1611, not this test.
+# a consumer does with a library's init and drop is stub_blocks.sh (#1611).
 cat > src/lib.iron <<'IRON'
 var dropped = 0
 

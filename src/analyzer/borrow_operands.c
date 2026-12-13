@@ -1212,6 +1212,15 @@ void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const 
         w.index = i;
         add_write(found, &w);
     }
+    /* A block of a library type runs code this build does not see, and a
+     * stub states no summary for it: it may change anything (a global of
+     * the library, what a handle in a field refers to, whatever a function
+     * value it holds changes). */
+    if (iron_borrow_decl_is_library_block(decl)) {
+        memset(&w, 0, sizeof(w));
+        w.kind = IRON_OPW_ALL;
+        add_write(found, &w);
+    }
     /* The signature of an interface method: what each implementation does. */
     const Iron_Node **impls = NULL;
     iron_borrow_operand_implementations(table, decl, &impls);

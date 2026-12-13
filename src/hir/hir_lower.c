@@ -2210,6 +2210,11 @@ static IronHIR_Expr *try_lower_anon_init_call(IronHIR_LowerCtx *ctx,
     bool init_has_body = anon_init && anon_init->body &&
         anon_init->body->kind == IRON_NODE_BLOCK &&
         ((Iron_Block *)anon_init->body)->stmt_count > 0;
+    /* The init of a library stub has its body in the library's archive:
+     * the construction calls it (#1611). */
+    if (anon_init && anon_init->body && !init_has_body &&
+        iron_origin_is_library_stub(anon_init->span.filename))
+        init_has_body = true;
     if (!init_has_body) return NULL;
 
     IronHIR_Module *mod = ctx->module;

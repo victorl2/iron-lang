@@ -67,8 +67,22 @@ bool iron_borrow_decl_is_foreign(const Iron_Node *d) {
     return false;
 }
 
+/* A `drop` or `copy` block declared in a library's `.iron-stub`: the block
+ * is in the library's archive and a consumer runs it for each value of the
+ * type (#1611). */
+bool iron_borrow_decl_is_library_block(const Iron_Node *d) {
+    if (!d || d->kind != IRON_NODE_METHOD_DECL) return false;
+    const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+    return (md->is_drop || md->is_copy) && empty_block(md->body) &&
+           iron_borrow_is_library_stub(md->span.filename);
+}
+
 static bool decl_is_unit(const Iron_Node *d) {
     if (!d) return false;
+    /* The stamps above its object speak for a block of a library stub, and
+     * the reach pass makes a unit of each (borrow_reach.c): the declaration
+     * states nothing of its own. */
+    if (iron_borrow_decl_is_library_block(d)) return false;
     switch ((int)d->kind) {
         case IRON_NODE_FUNC_DECL:
         case IRON_NODE_METHOD_DECL:

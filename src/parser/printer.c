@@ -1549,8 +1549,10 @@ static void stub_emit_func(FILE *out, Iron_FuncDecl *fd) {
 }
 
 /* Emit a method nested inside an object stub. Indented four spaces.
- * Init methods print as `pub init(...) {}` (or `pub init.<name>(...)` for
- * named inits); plain methods print as `pub func <name>(...) {}`.
+ * Init methods print as `pub init(...) {}` (`pub init <name>(...) {}` for
+ * a named init, and without `pub` for one the library keeps to itself);
+ * plain methods print as `pub func <name>(...) {}`; the `drop` and `copy`
+ * blocks as `drop {}` and `copy {}`.
  *
  * Round-trip critical: in-block methods carry a parser-synthesized `self`
  * receiver as params[0] (parser.c:3098-3134). When the consumer re-parses
@@ -1558,12 +1560,18 @@ static void stub_emit_func(FILE *out, Iron_FuncDecl *fd) {
  * receivers. We must therefore skip params[0] when emitting nested method
  * decls so the round-trip is identity-preserving. */
 static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
+    if (md->is_drop || md->is_copy) {
+        /* The block has no signature to state, and its stamp and
+         * capabilities stand above the object. */
+        fprintf(out, "    %s {\n    }\n", md->is_drop ? "drop" : "copy");
+        return;
+    }
     stub_emit_leading(out, "    ", md->doc_comment, md->directives, md->directive_count);
     stub_emit_borrow(out, "    ", (const Iron_Node *)md);
-    fprintf(out, "    pub ");
+    fprintf(out, "    %s", md->is_pub ? "pub " : "");
     if (md->is_init) {
         if (md->init_name) {
-            fprintf(out, "init.%s", md->init_name);
+            fprintf(out, "init %s", md->init_name);
         } else {
             fprintf(out, "init");
         }
@@ -1648,7 +1656,13 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
         if (!m || m->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *md = (Iron_MethodDecl *)m;
         if (od->generic_param_count && md->is_synth_accessor) continue;
-        if (!md->is_pub && !od->generic_param_count) continue;
+        /* What a consumer runs without naming it is declared whether or
+         * not it is `pub`: an `init`, which `Name(args)` calls, and the
+         * `drop` and `copy` blocks (#1611). Without them the consumer
+         * built the value field by field and ran no block. */
+        if (!md->is_pub && !od->generic_param_count &&
+            !md->is_init && !md->is_drop && !md->is_copy)
+            continue;
         if (md->is_array_extension) continue;
         if (md->is_patch_member) continue;  /* Pitfall 4: drop patch-sourced methods */
         if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
