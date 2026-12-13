@@ -35,6 +35,13 @@ GRAMMAR_DIR="$REPO/grammars/tree-sitter/iron"
 # library in a directory of its own (.cache/ is ignored by git).
 export TREE_SITTER_LIBDIR="${TREE_SITTER_LIBDIR:-$GRAMMAR_DIR/.cache/tree-sitter-lib}"
 mkdir -p "$TREE_SITTER_LIBDIR"
+# tree-sitter also takes a lock under the user's cache directory
+# (~/.cache/tree-sitter/lock) while it loads the parser. On a machine that
+# runs several jobs as one user that directory is shared, and a job that
+# clears it while this one starts makes the load fail (#1726). The lock
+# goes with this checkout's library.
+export XDG_CACHE_HOME="$TREE_SITTER_LIBDIR/cache"
+mkdir -p "$XDG_CACHE_HOME"
 
 # Tooling discovery: global install, then local node_modules, then skip.
 if [ -n "${TREE_SITTER:-}" ]; then
