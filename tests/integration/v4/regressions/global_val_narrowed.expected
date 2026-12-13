@@ -1,0 +1,19 @@
+int 5
+int 5
+early 4
+early 4
+string 3 hey
+string 3 hey
+empty false
+empty false
+object 1 1 2 3 ab
+object 1 1 2 3 ab
+shared 5 3 5
+shared 5 3 5
+is 2 4
+is 2 4
+null is 3 9
+null is 3 9
+none
+none
+tuple 1 3

@@ -1,0 +1,98 @@
+-- A global val narrowed by a null check or a type test reads its value
+-- (#1588, #1586): each global below is printed next to a local twin, and
+-- both lines must agree. A global var is not narrowed for reading yet:
+-- what a check on it means is open in #1588.
+interface Sh {
+    readonly func area() -> Int
+}
+object Sq impl Sh {
+    var s: Int
+    init(s: Int) { self.s = s }
+    readonly func area() -> Int { return self.s * self.s }
+}
+object W {
+    var n: Int
+    var ps: [Int]
+    var t: String
+    init() {
+        self.n = 1
+        self.ps = [1, 2, 3]
+        self.t = "ab"
+    }
+    readonly func get() -> Int { return self.n }
+    func inc() { self.n += 1 }
+}
+func bump(var x: Int) { x += 1 }
+
+val gi: Int? = 4
+val gs: String? = "hey"
+val o: W? = W()
+val p: shared W? = shared W()
+val sh: Sh = Sq(2)
+val sh2: Sh? = Sq(3)
+val o2: W? = null
+val (ga, gb) = (W(), 3)
+
+func early(x: Int?) -> String {
+    if x == null { return "none" }
+    return "{x}"
+}
+func early_global() -> String {
+    if gi == null { return "none" }
+    return "{gi}"
+}
+func empty_global() -> Bool {
+    return gs == null or gs.len() == 0
+}
+
+func main() {
+    val li: Int? = 4
+    if gi != null { println("int {gi + 1}") }
+    if li != null { println("int {li + 1}") }
+    println("early {early_global()}")
+    println("early {early(li)}")
+
+    val ls: String? = "hey"
+    if gs != null and gs.len() > 1 { println("string {gs.len()} {gs}") }
+    if ls != null and ls.len() > 1 { println("string {ls.len()} {ls}") }
+    println("empty {empty_global()}")
+    println("empty {ls == null or ls.len() == 0}")
+
+    val lo: W? = W()
+    if o != null { println("object {o.n} {o.get()} {o.ps[1]} {o.ps.len()} {o.t}") }
+    if lo != null { println("object {lo.n} {lo.get()} {lo.ps[1]} {lo.ps.len()} {lo.t}") }
+
+    val lp: shared W? = shared W()
+    if p != null {
+        bump(p.n)
+        bump(p.ps[1])
+        p.inc()
+        p.n += 2
+        println("shared {p.n} {p.ps[1]} {p.get()}")
+    }
+    if lp != null {
+        bump(lp.n)
+        bump(lp.ps[1])
+        lp.inc()
+        lp.n += 2
+        println("shared {lp.n} {lp.ps[1]} {lp.get()}")
+    }
+
+    val lsh: Sh = Sq(2)
+    if sh is Sq { println("is {sh.s} {sh.area()}") }
+    if lsh is Sq { println("is {lsh.s} {lsh.area()}") }
+
+    val lsh2: Sh? = Sq(3)
+    if sh2 != null {
+        if sh2 is Sq { println("null is {sh2.s} {sh2.area()}") }
+    }
+    if lsh2 != null {
+        if lsh2 is Sq { println("null is {lsh2.s} {lsh2.area()}") }
+    }
+
+    val lo2: W? = null
+    if o2 != null { println("got {o2.n}") } else { println("none") }
+    if lo2 != null { println("got {lo2.n}") } else { println("none") }
+
+    println("tuple {ga.n} {gb}")
+}

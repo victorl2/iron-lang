@@ -312,6 +312,24 @@ static Iron_Type *global_decl_type(Iron_Node *decl, const char *name) {
     return vd->declared_type;
 }
 
+/* A binding declared `decl` and narrowed by the checker to `narrowed` is
+ * read through a view of its payload: an interface binding (or optional
+ * interface) narrowed by `x is T` (#179). Shared by locals and globals. */
+static bool narrowed_is_iface_view(Iron_Type *decl, Iron_Type *narrowed) {
+    Iron_Type *base = decl && decl->kind == IRON_TYPE_NULLABLE ? decl->nullable.inner : decl;
+    return base && base->kind == IRON_TYPE_INTERFACE && narrowed && narrowed != decl &&
+           (narrowed->kind == IRON_TYPE_OBJECT ||
+            (narrowed->kind == IRON_TYPE_INTERFACE &&
+             narrowed->interface.decl != base->interface.decl));
+}
+
+/* A `T?` binding narrowed to `T` by a null check reads its payload. */
+static bool narrowed_is_unwrap(Iron_Type *decl, Iron_Type *narrowed) {
+    return decl && decl->kind == IRON_TYPE_NULLABLE && narrowed &&
+           narrowed->kind != IRON_TYPE_NULLABLE && narrowed->kind != IRON_TYPE_NULL &&
+           narrowed->kind != IRON_TYPE_ERROR;
+}
+
 static bool global_is_destructure(Iron_Node *decl) {
     return decl && decl->kind == IRON_NODE_VAL_DECL &&
            ((Iron_ValDecl *)decl)->binding_count > 0;
@@ -2422,14 +2440,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 iface_decl_t->array.elem &&
                 iface_decl_t->array.elem->kind == IRON_TYPE_INTERFACE)
                 iface_decl_t = iface_decl_t->array.elem;   /* loop variable */
-            Iron_Type *decl_base = iface_decl_t && iface_decl_t->kind == IRON_TYPE_NULLABLE
-                                   ? iface_decl_t->nullable.inner : iface_decl_t;
-            if (!ctx->lowering_assign_target && decl_base &&
-                decl_base->kind == IRON_TYPE_INTERFACE && id->resolved_type &&
-                id->resolved_type != iface_decl_t &&
-                (id->resolved_type->kind == IRON_TYPE_OBJECT ||
-                 (id->resolved_type->kind == IRON_TYPE_INTERFACE &&
-                  id->resolved_type->interface.decl != decl_base->interface.decl))) {
+            if (!ctx->lowering_assign_target &&
+                narrowed_is_iface_view(iface_decl_t, id->resolved_type)) {
                 IronHIR_Expr *slot = iron_hir_expr_ident(mod, var_id, id->name,
                                                          iface_decl_t, span);
                 return iron_hir_expr_cast(mod, slot, id->resolved_type, span);
@@ -2443,11 +2455,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 iron_type_equals(id->resolved_type, decl_t->array.elem->nullable.inner))
                 decl_t = decl_t->array.elem;
             if (!ctx->lowering_assign_target &&
-                decl_t && decl_t->kind == IRON_TYPE_NULLABLE &&
-                id->resolved_type &&
-                id->resolved_type->kind != IRON_TYPE_NULLABLE &&
-                id->resolved_type->kind != IRON_TYPE_NULL &&
-                id->resolved_type->kind != IRON_TYPE_ERROR) {
+                narrowed_is_unwrap(decl_t, id->resolved_type)) {
                 IronHIR_Expr *slot = iron_hir_expr_ident(mod, var_id, id->name,
                                                          decl_t, span);
                 return iron_hir_expr_cast(mod, slot, id->resolved_type, span);
@@ -2478,8 +2486,20 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         {
             ptrdiff_t cidx = shgeti(ctx->global_decls_map, id->name);
             if (cidx >= 0) {
-                Iron_Type *ty = id->resolved_type;
-                if (!ty) ty = global_decl_type(ctx->global_decls_map[cidx].value, id->name);
+                Iron_Node *gdecl = ctx->global_decls_map[cidx].value;
+                Iron_Type *gd = global_decl_type(gdecl, id->name);
+                Iron_Type *ty = id->resolved_type ? id->resolved_type : gd;
+                /* A global val narrowed by a null check or a type test reads
+                 * its payload like a narrowed local: CAST(marker typed with
+                 * the declared type). Only a val: nothing can assign it after
+                 * the check. A global var waits for the rule in #1588; the
+                 * checker keeps it narrowed across a call that assigns it,
+                 * so casting it too would read the payload of a null. */
+                if (gdecl && gdecl->kind == IRON_NODE_VAL_DECL &&
+                    !ctx->lowering_assign_target &&
+                    (narrowed_is_unwrap(gd, ty) || narrowed_is_iface_view(gd, ty)))
+                    return iron_hir_expr_cast(mod, make_global_ident(ctx, id->name, gd, span),
+                                              ty, span);
                 return make_global_ident(ctx, id->name, ty, span);
             }
         }
