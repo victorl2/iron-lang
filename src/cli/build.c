@@ -1806,6 +1806,21 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     return 0;
 }
 
+#ifndef _WIN32
+/* Writes the build key for the test runner that asked for it: the key, and
+ * " unlinked" when the build stopped before compiling and linking. */
+static bool write_build_key(const char *path, const char *key, bool unlinked) {
+    FILE *f = fopen(path, "w");
+    if (!f) return false;
+    fprintf(f, "%s%s\n", key, unlinked ? " unlinked" : "");
+    if (fclose(f) != 0) {
+        unlink(path);
+        return false;
+    }
+    return true;
+}
+#endif
+
 static int invoke_clang(const char *c_file, const char *output,
                          IronBuildOpts opts, char **debug_ir) {
 
@@ -2029,6 +2044,9 @@ static int invoke_clang(const char *c_file, const char *output,
      * through it fails, the command compiles every source as before. */
     IronCcUnit *cc_units = NULL;
     int cc_n = 0;
+    /* A key file of an earlier build never outlives a build without a key. */
+    if (getenv("IRON_BUILD_KEY_FILE") && *getenv("IRON_BUILD_KEY_FILE"))
+        unlink(getenv("IRON_BUILD_KEY_FILE"));
     if (iron_cc_cache_enabled()) {
         int o = -1;
         for (int i = 1; i + 1 < ai; i++)
@@ -2051,14 +2069,62 @@ static int invoke_clang(const char *c_file, const char *output,
             cc_units[cc_n].key_path = opts.debug_build;  /* .iron-build/<name>.c, not a fresh name */
             cc_idx[cc_n++] = i;
         }
+        /* IRON_BUILD_KEY_FILE and IRON_BUILD_KEY_DIR (cc_cache.h, "Build
+         * key"): the test runners ask for the key of this build, and skip
+         * a test that already passed with it. The key is of the command as
+         * it stands here, before objects replace its sources. No key with
+         * raylib (its objects have fresh names) or when the program is
+         * compiled by the link command. */
+        const char *key_file = getenv("IRON_BUILD_KEY_FILE");
+        const char *key_dir = getenv("IRON_BUILD_KEY_DIR");
+        const char **key_argv = NULL;
+        int key_argc = ai;
+        char build_key[33];
+        if (key_file && *key_file && key_dir && *key_dir && cc_n > 0 && cc_units[0].program &&
+            !opts.use_raylib) {
+            key_argv = (const char **)malloc(sizeof(*key_argv) * (size_t)(ai + 1));
+            if (key_argv) memcpy(key_argv, argv_buf, sizeof(*key_argv) * (size_t)(ai + 1));
+        }
+        if (key_argv && !opts.run_after && !opts.test_mode &&
+            iron_cc_build_key_known(key_dir, clang_path, key_argv, key_argc, output, cc_units,
+                                    cc_n, build_key) &&
+            iron_cc_build_key_passed(key_dir, build_key) &&
+            write_build_key(key_file, build_key, true)) {
+            /* A test passed with this very binary: nothing to compile or
+             * link. A binary of an earlier build is not left in its place. */
+            unlink(output);
+            free(key_argv);
+            free(cc_units);
+            for (int k = 0; k < rl_obj_count; k++) { unlink(rl_objs[k]); free(rl_objs[k]); }
+            free_src_list(base_dir, src_i_flag, vendor_i_flag, stdlib_i_flag,
+                          rt_stb, rt_arena, rt_strbuf,
+                          rt_string, rt_rc, rt_builtin,
+                          rt_threads, rt_collect, rt_netinit, rt_oom,
+                          rt_fmt,
+                          rt_heap_track,
+                          rt_panic,
+                          rt_leakcheck,
+                          rt_arena_rt,
+                          sl_math, sl_io, sl_time, sl_log, sl_hint, sl_net, sl_http, sl_tls, sl_websocket,
+                          sl_rl, sl_rl_layout,
+                          rl_src, rl_i_flag,
+                          rl_glfw_src, rl_glfw_i_flag);
+            return 0;
+        }
         if (cc_n > 0 && iron_cc_cache_objects(clang_path, argv_buf + 1, o - 1, cc_units, cc_n,
                                               opts.verbose) == 0) {
+            if (key_argv && iron_cc_build_key_record(key_dir, clang_path, key_argv, key_argc,
+                                                     output, cc_units, cc_n, build_key))
+                write_build_key(key_file, build_key, false);
+            free(key_argv);
+            key_argv = NULL;
             for (int k = 0; k < cc_n; k++) argv_buf[cc_idx[k]] = cc_units[k].obj;
             /* Compile flags on a command that only links are expected. */
             memmove(&argv_buf[o + 1], &argv_buf[o], sizeof(argv_buf[0]) * (size_t)(ai - o + 1));
             argv_buf[o] = "-Wno-unused-command-line-argument";
             ai++;
         } else {
+            free(key_argv);
             free(cc_units);
             cc_units = NULL;
             cc_n = 0;

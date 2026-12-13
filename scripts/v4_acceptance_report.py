@@ -16,6 +16,7 @@ reports fixture-count + REQ coverage for static gating.
 from __future__ import annotations
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -63,9 +64,11 @@ def parse_reqs(directive_value: str) -> list[str]:
 def run_harness(category: str, ironc: Path, repo_root: Path) -> str:
     """Invoke run_tests.sh and capture its output."""
     script = repo_root / 'tests' / 'run_tests.sh'
+    # The report counts runs: no fixture is skipped as unchanged (#1560).
     result = subprocess.run(
         [str(script), category, str(ironc)],
-        capture_output=True, text=True, cwd=str(repo_root)
+        capture_output=True, text=True, cwd=str(repo_root),
+        env=dict(os.environ, IRON_TEST_NO_RESULT_CACHE='1'),
     )
     return result.stdout + result.stderr
 

@@ -8,6 +8,8 @@ trap 'rm -rf "${WORK}"' EXIT
 
 mkdir -p "${WORK}/tests/integration/v4" "${WORK}/bin"
 cp "${ROOT}/tests/run_tests.sh" "${ROOT}/tests/current_phase.txt" "${WORK}/tests/"
+mkdir -p "${WORK}/tests/support"
+cp "${ROOT}/tests/support/result_cache.sh" "${WORK}/tests/support/"
 printf 'func main() {\n}\n' > "${WORK}/tests/integration/v4/case.iron"
 printf 'ok\n' > "${WORK}/tests/integration/v4/case.expected"
 

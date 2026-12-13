@@ -1917,6 +1917,21 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "c_cache_smoke OK"
         TIMEOUT 600
     )
+    # Skipping a test whose inputs are unchanged since it last passed
+    # (#1560, docs/dev/test-result-cache.md): the build key and the fixture
+    # runner's use of it. Each of the generated C, the runtime, the
+    # expected output, the flags and the toolchain runs the test again.
+    add_test(
+        NAME test_result_cache_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/result_cache_smoke.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_result_cache_smoke PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "result_cache_smoke OK"
+        PROCESSORS 2
+        TIMEOUT 900
+    )
     add_test(
         NAME test_temporary_drops
         COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/run_iron_fixtures.py

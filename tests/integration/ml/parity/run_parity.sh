@@ -64,16 +64,10 @@ if [ $ASAN = 1 ]; then
     IRON_CFLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
     export IRON_CFLAGS
 fi
-if ! ASAN_OPTIONS=detect_leaks=0 "$IRON" build "$HERE/parity.iron" -o "$WORK/parity" >"$WORK/build.log" 2>&1; then
-    if grep -q "needs the ml backend package" "$WORK/build.log"; then
-        echo "parity SKIP: no ml backend package"
-        exit 77
-    fi
-    echo "FAIL parity: iron build"
-    cat "$WORK/build.log"
-    exit 1
-fi
-# The package `iron build` used: IRON_ML_BACKEND as a directory, else the
+# One intra-op thread on both sides: the same reduction order.
+OMP_NUM_THREADS=1
+export OMP_NUM_THREADS
+# The package `iron build` uses: IRON_ML_BACKEND as a directory, else the
 # installed package of the flavor (IRON_ML_BACKEND=cpu|cu132, default cpu).
 case "${IRON_ML_BACKEND:-}" in
     */*) root=$IRON_ML_BACKEND ;;
@@ -83,11 +77,12 @@ case "${IRON_ML_BACKEND:-}" in
             [ -f "$d/manifest.txt" ] && root=$d
         done ;;
 esac
-if [ -z "$root" ] || [ ! -d "$root/libtorch" ]; then
-    echo "FAIL parity: cannot find the backend package's libtorch (${root:-none})"
-    exit 1
-fi
-unset IRON_CFLAGS
+# Result reuse (#1560, tests/support/result_cache.sh). The native side
+# depends on its source, the C++ compiler and the package, and is kept once
+# built. A CPU run that agreed is not repeated while the Iron side's build
+# key, both sources, the package, the C++ compiler and the processor are
+# the same. Never on a GPU, and never when the evidence files are wanted.
+. "$SRC/tests/support/result_cache.sh"
 # The native side is compiled directly against the package's LibTorch (its
 # CMake configuration would also want the CUDA toolkit for a CUDA package).
 L="$root/libtorch"
@@ -97,9 +92,43 @@ case "$(uname -s)" in
     Darwin) asneeded= ;;
     *) asneeded=-Wl,--no-as-needed; libs="$libs -ldl" ;;
 esac
-if ! "${CXX:-c++}" -std=c++20 -O1 -w -I"$L/include" -I"$L/include/torch/csrc/api/include" \
-        "$HERE/parity_ref.cpp" -o "$WORK/parity_ref" -L"$L/lib" $asneeded $libs \
-        -Wl,-rpath,"$L/lib" >"$WORK/ref.log" 2>&1; then
+# Every argument of the native side's compilation but its source and output.
+ref_flags="-std=c++20 -O1 -w -I$L/include -I$L/include/torch/csrc/api/include -L$L/lib $asneeded $libs -Wl,-rpath,$L/lib"
+ref_digest=
+rc_dir=
+if iron_rc_enabled && [ -n "$root" ]; then
+    ref_digest=$(iron_rc_digest "ml parity native side" "file:$HERE/parity_ref.cpp" \
+        "file:$root/manifest.txt" "text:$root" "text:$(iron_rc_cxx)" "text:$ref_flags") || ref_digest=
+    if [ $GPU = 0 ] && [ -z "${IRON_ML_PARITY_EVIDENCE:-}" ] && [ -n "$ref_digest" ]; then
+        rc_dir=$(iron_rc_dir "$(iron_rc_inputs "ml parity asan=$ASAN" "file:$0" \
+            "file:$SRC/tests/support/result_cache.sh" "file:$HERE/parity.iron" \
+            "text:$ref_digest" "text:$(iron_rc_cpu)")") || rc_dir=
+    fi
+fi
+if ! ASAN_OPTIONS=detect_leaks=0 IRON_BUILD_KEY_FILE="$WORK/key" IRON_BUILD_KEY_DIR="$rc_dir" \
+        "$IRON" build "$HERE/parity.iron" -o "$WORK/parity" >"$WORK/build.log" 2>&1; then
+    if grep -q "needs the ml backend package" "$WORK/build.log"; then
+        echo "parity SKIP: no ml backend package"
+        exit 77
+    fi
+    echo "FAIL parity: iron build"
+    cat "$WORK/build.log"
+    exit 1
+fi
+if [ -n "$rc_dir" ] && iron_rc_unlinked "$WORK/key"; then
+    iron_rc_touch "$rc_dir" "$WORK/key"
+    echo "parity OK: UNCHANGED since the cases last agreed (same Iron build, native side, package and processor); not run. IRON_TEST_NO_RESULT_CACHE=1 runs it"
+    exit 0
+fi
+if [ -z "$root" ] || [ ! -d "$root/libtorch" ]; then
+    echo "FAIL parity: cannot find the backend package's libtorch (${root:-none})"
+    exit 1
+fi
+unset IRON_CFLAGS
+# shellcheck disable=SC2086
+if ! iron_rc_artifact "$ref_digest" "$WORK/parity_ref" \
+        "${CXX:-c++}" $ref_flags "$HERE/parity_ref.cpp" -o "$WORK/parity_ref" \
+        >"$WORK/ref.log" 2>&1; then
     echo "FAIL parity: the native side does not build"
     tail -n 50 "$WORK/ref.log"
     exit 1
@@ -111,9 +140,6 @@ else
     IRON_ML_PARITY_DEVICE=cpu
 fi
 export IRON_ML_PARITY_DEVICE
-# One intra-op thread on both sides: the same reduction order.
-OMP_NUM_THREADS=1
-export OMP_NUM_THREADS
 # protect_shadow_gap=0: the CUDA driver maps memory where AddressSanitizer
 # would otherwise reserve its shadow gap, so with a cuda package CUDA
 # itself fails ("out of memory" from cudaGetDeviceCount) and the cases
@@ -173,4 +199,5 @@ if [ "$bad" != "0" ]; then
     echo "parity FAIL: $bad of $cases cases differ ($IRON_ML_PARITY_DEVICE)"
     exit 1
 fi
+iron_rc_record "$rc_dir" "$WORK/key"
 echo "parity OK: $cases cases on $IRON_ML_PARITY_DEVICE agree ($values tensors compared, $errors expected errors)"
