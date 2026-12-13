@@ -2,6 +2,7 @@
 #define IRON_HIR_STDLIB_ORIGIN_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 /* Which source files are stdlib wrappers.
  *
@@ -39,6 +40,18 @@ bool iron_origin_is_library_stub(const char *filename);
 #define IRON_STUB_CHANGES_BLOCKS IRON_STUB_CHANGES_PREFIX "blocks_"
 /* `func_name` in the stub `filename` is one of the two. */
 bool iron_origin_is_stub_changes_types(const char *filename, const char *func_name);
+
+/* The function a library stub declares for the library's initialization
+ * (#1612): `func __iron_library_init_<package>() {}`. Nothing calls it by
+ * that name. A program that uses the stub calls the archive's
+ * `iron_library_init_<package>` before its own globals are initialized;
+ * that runs the initializers of the library's globals, once. */
+#define IRON_STUB_LIBRARY_INIT   "__iron_library_init_"
+#define IRON_LIBRARY_INIT_C_NAME "iron_library_init_"
+bool iron_origin_is_stub_library_init(const char *filename, const char *func_name);
+/* The package's name as the word that ends those two names: its letters
+ * and digits, `_` for anything else. Written to `buf` (of `n` bytes). */
+void iron_origin_package_word(const char *package, char *buf, size_t n);
 
 /* Whether a declaration from `filename` may carry `//iron:summary`: one of
  * a prepended stdlib file or of a library stub (#1132). Decided by the

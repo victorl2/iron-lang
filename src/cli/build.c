@@ -220,6 +220,18 @@ static void iron_run_tempfile_cleanup(void) {
 
 /* ── Helper: derive output binary name from source path ──────────────────── */
 
+/* The name of the library an archive path holds: its file name without
+ * the `lib` in front and the `.a` behind. A library with no package name
+ * is called this in its stub. */
+static void archive_base_name(const char *archive_path, char *buf, size_t n) {
+    const char *base = strrchr(archive_path, '/');
+    base = base ? base + 1 : archive_path;
+    snprintf(buf, n, "%s", base);
+    size_t blen = strlen(buf);
+    if (blen > 2 && strcmp(buf + blen - 2, ".a") == 0) buf[blen - 2] = '\0';
+    if (strncmp(buf, "lib", 3) == 0) memmove(buf, buf + 3, strlen(buf) - 3 + 1);
+}
+
 static char *derive_output_name(const char *source_path) {
     /* Make a mutable copy for basename calls */
     char *path_copy = strdup(source_path);
@@ -2724,6 +2736,7 @@ int iron_build(const char *source_path, const char *output_path,
     /* 6. Lower AST to HIR (module creates its own internal arena). From
      * here on a fixed-size array is its bounded-vector representation. */
     iron_type_fixed_arrays_as_bounded();
+    iron_hir_lower_set_archive(opts.emit_archive);
     IronHIR_Module *hir_module = iron_hir_lower((Iron_Program *)ast,
                                                analysis.global_scope,
                                                NULL, &diags);
@@ -2863,10 +2876,26 @@ int iron_build(const char *source_path, const char *output_path,
     } else {
         iron_lir_emit_set_line_directives(opts.debug_info && !opts.release);
         reserve_runtime_symbols();
+        /* A library archive defines the initialization its stub declares,
+         * named after the package as the stub names it (#1612). */
+        char library_package[256];
+        library_package[0] = '\0';
+        if (opts.emit_archive) {
+            if (opts.pkg_name) {
+                snprintf(library_package, sizeof(library_package), "%s", opts.pkg_name);
+            } else {
+                char *derived = output_path ? NULL : derive_output_name(source_path);
+                archive_base_name(output_path ? output_path : derived ? derived : "",
+                                  library_package, sizeof(library_package));
+                free(derived);
+            }
+        }
+        iron_lir_emit_set_library_package(opts.emit_archive ? library_package : NULL);
         c_src = iron_lir_emit_c(ir_module, &arena, &diags, &optimize_info,
                                 &analysis.iface_registry,
                                 opts.warn_fusion_break,
                                 opts.report_compression);
+        iron_lir_emit_set_library_package(NULL);
     }
 
     iron_lir_module_destroy(ir_module);
@@ -3040,14 +3069,7 @@ int iron_build(const char *source_path, const char *output_path,
         {
             const char *out_base = strrchr(binary_name, '/');
             out_base = out_base ? out_base + 1 : binary_name;
-            snprintf(base_buf, sizeof(base_buf), "%s", out_base);
-            size_t blen = strlen(base_buf);
-            if (blen > 2 && strcmp(base_buf + blen - 2, ".a") == 0) {
-                base_buf[blen - 2] = '\0';
-            }
-            if (strncmp(base_buf, "lib", 3) == 0) {
-                memmove(base_buf, base_buf + 3, strlen(base_buf) - 3 + 1);
-            }
+            archive_base_name(binary_name, base_buf, sizeof(base_buf));
             size_t dirlen = (size_t)(out_base - binary_name);
             if (dirlen >= sizeof(outdir)) dirlen = sizeof(outdir) - 1;
             memcpy(outdir, binary_name, dirlen);

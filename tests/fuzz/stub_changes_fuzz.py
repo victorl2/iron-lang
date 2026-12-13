@@ -35,7 +35,17 @@ exactly when the library function may call it, which the stub states
 verdict is the one the generator worked out. These programs come from a
 random stream of their own and replace the consumer's other functions.
 
-Usage: stub_changes_fuzz.py IRON_BIN WORK_DIR FIRST_SEED LAST_SEED [--far | --loops]
+With `--globals` the library also has `pub` globals, which its stub
+declares (#1612): a list, an object and a counter its functions change,
+and a constant list. The consumer has more functions, which hold a place
+under one of those globals as an operand, or loop over the list, while
+they call into the library. The first kind must get the same verdict from
+both builds, like the others. A loop is held to less: the stub says which
+globals a function writes and not what it does to each, so the stub build
+may reject a loop the source build accepts, and may never accept one the
+source build rejects. These too come from a random stream of their own.
+
+Usage: stub_changes_fuzz.py IRON_BIN WORK_DIR FIRST_SEED LAST_SEED [--far] [--globals] | [--loops]
 """
 import os
 import random
@@ -109,6 +119,14 @@ func grow_mine() -> Int {
 func calm() -> Int { return 1 }
 '''
 
+
+GLOBALS_LIB = '''
+pub var shelf: [String] = ["a string on the shelf, long enough for the heap"]
+pub var slot: Cell = Cell("the slot, long enough for the heap", "the slot's list item, long enough",
+                          "the slot's inner string, long enough")
+pub var tally = 0
+pub val fixed: [String] = ["a constant string, long enough for the heap"]
+'''
 
 FAR_LIB = '''
 pub interface Poker { func poke() -> Int }
@@ -189,13 +207,16 @@ pub object Still impl Sitter {
 
 
 class Gen:
-    def __init__(self, seed, far=False, loops=False):
+    def __init__(self, seed, far=False, loops=False, with_globals=False):
         self.r = random.Random(seed * 7919 + 1635)
         self.far = far
         self.loops = loops
         self.r3 = random.Random(seed * 15485863 + 1723)
         self.runners = []   # (call text with %F%, may it call the function)
         self.expected = {}  # test index -> rejected
+        self.with_globals = with_globals
+        self.rg = random.Random(seed * 15485863 + 1612)
+        self.gloops = set()  # the consumer's functions that loop over a global
         self.r2 = random.Random(seed * 104729 + 16350)
         self.direct = self.r2.random() < 0.5
         self.lits = 0
@@ -263,6 +284,37 @@ class Gen:
                     out.append(f'count = count + {name}({args})')
         return out
 
+    # What a function of the library does to the library's pub globals,
+    # picked by the stream of the globals.
+    def global_stmts(self):
+        if not self.with_globals:
+            return []
+        r = self.rg
+        out = []
+        for _ in range(r.choice([0, 0, 1, 1, 2])):
+            pick = r.randrange(9)
+            if pick == 0:
+                out.append(f'shelf.push({self.lit()})')
+            elif pick == 1:
+                out.append('shelf.clear()')
+            elif pick == 2:
+                out.append(f'shelf = [{self.lit()}]')
+            elif pick == 3:
+                out.append(f'if shelf.len() > 0 {{ shelf[0] = {self.lit()} }}')
+            elif pick == 4:
+                out.append('tally = tally + shelf.len() + fixed.len()')
+            elif pick == 5:
+                out.append('tally = tally + 1')
+            elif pick == 6:
+                out.append(f'slot = Cell({self.lit()}, {self.lit()}, {self.lit()})')
+            else:
+                saved, self.r = self.r, r
+                try:
+                    out.append(self.cell_effect('slot'))
+                finally:
+                    self.r = saved
+        return out
+
     def library(self):
         r = self.r
         decl = {'c': 'c: shared Cell', 'v': 'var v: Cell', 'xs': 'var xs: [String]',
@@ -272,7 +324,7 @@ class Gen:
             kinds = [k for k in ['k', 'c', 'v', 'xs', 'f'] if r.random() < 0.45]
             if not kinds:
                 kinds = ['c']
-            stmts = self.body(kinds, self.funcs)
+            stmts = self.body(kinds, self.funcs) + self.global_stmts()
             # A function that takes a string reads it after its changes.
             tail = 'return size(k) + count' if 'k' in kinds else 'return count'
             name = f'lib{i}'
@@ -289,7 +341,8 @@ class Gen:
         drop = r.choice([f'self.c.xs = [{self.lit()}]', f'self.c.s = {self.lit()}',
                          'count = count + 1', f'self.c.inner.t = {self.lit()}'])
         head = LIB_HEAD.replace('%METHODS%', '\n'.join(methods)).replace('%DROP%', drop)
-        return head + '\n' + '\n'.join(text) + self.far_library() + self.loop_library()
+        return (head + '\n' + '\n'.join(text) + self.far_library() + self.loop_library()
+                + (GLOBALS_LIB if self.with_globals else ''))
 
     def loop_library(self):
         """Functions that take a function, and whether each may call it."""
@@ -474,7 +527,34 @@ func t{i}() {{
 {before}    println("{{{expr}}} t{i}")
 }}
 ''')
-        out.append('func main() {\n' + '\n'.join(f'    t{i}()' for i in range(tests)) + '\n}\n')
+        total = tests
+        if self.with_globals:
+            r = self.rg
+            for i in range(tests, tests + 10):
+                h = r.choice(['shelf[0]', 'slot.s', 'slot.xs[0]', 'slot.inner.t', 'fixed[0]'])
+                arg = {'c': lambda: r.choice(['c', 'c', 'd']), 'v': lambda: 'v', 'xs': lambda: 'xs',
+                       'f': lambda: r.choice(['clear_mine', 'grow_mine', 'calm']),
+                       'k': lambda: r.choice(['name(6)', h])}
+                name, kinds = r.choice(self.funcs)
+                call = f'{name}({", ".join(arg[k]() for k in kinds)})'
+                if r.random() < 0.35:
+                    self.gloops.add(i)
+                    over = r.choice(['shelf', 'shelf', 'slot.xs', 'fixed'])
+                    line = f'for e in {over} {{ println("{{width(e, {call})}} t{i}") }}'
+                else:
+                    line = f'println("{{width({h}, {call})}} t{i}")'
+                out.append(f'''//iron:borrow
+func t{i}() {{
+    val c = make_cell(name(1))
+    val d = make_cell(name(2))
+    var v = Cell(name(3), name(4), name(5))
+    var xs = [name(7)]
+    mine.push(name(10))
+    {line}
+}}
+''')
+            total = tests + 10
+        out.append('func main() {\n' + '\n'.join(f'    t{i}()' for i in range(total)) + '\n}\n')
         return '\n'.join(out)
 
 
@@ -487,7 +567,7 @@ def verdicts(log):
         if m:
             code = m.group(1)
             continue
-        m = re.search(r'\| .* t(\d+)"\)\s*$', line)
+        m = re.search(r'\| .* t(\d+)"\)(?: \})?\s*$', line)
         if m and code:
             found.setdefault(int(m.group(1)), set()).add(code)
             code = None
@@ -499,11 +579,11 @@ def run(cmd, cwd):
     return p.returncode, p.stdout + p.stderr
 
 
-def one(iron, ironc, work, seed, far=False, tests=14, loops=False):
+def one(iron, ironc, work, seed, far=False, tests=14, loops=False, with_globals=False):
     d = os.path.join(work, f'seed{seed}')
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'lib', 'src'))
-    g = Gen(seed, far, loops)
+    g = Gen(seed, far, loops, with_globals)
     lib = g.library()
     app = g.consumer(tests)
     with open(os.path.join(d, 'lib', 'iron.toml'), 'w') as f:
@@ -531,6 +611,10 @@ def one(iron, ironc, work, seed, far=False, tests=14, loops=False):
              if l.startswith('error') and 'E0377' not in l]
     if other or stray:
         return f'seed {seed}: the generated program has another error: {other} {stray[:3]}\n(kept in {d})'
+    # A loop over a global the stub build alone rejects is allowed.
+    over = [t for t in g.gloops if t in a and t not in b]
+    for t in over:
+        del a[t]
     if a != b:
         lines = [f'seed {seed}: the stub build and the source build disagree (kept in {d})']
         for t in sorted(set(a) | set(b)):
@@ -546,31 +630,36 @@ def one(iron, ironc, work, seed, far=False, tests=14, loops=False):
                 + '\n'.join(f'  t{t}: {"rejected" if t in b else "accepted"}, expected '
                             f'{"rejected" if g.expected[t] else "accepted"}' for t in wrong))
     shutil.rmtree(d, ignore_errors=True)
-    return (len(a), tests - len(a))
+    total = tests + (10 if with_globals else 0)
+    return (len(a), total - len(a) - len(over), len(over))
 
 
 def main():
     iron, work, first, last = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
     far = '--far' in sys.argv[5:]
     loops = '--loops' in sys.argv[5:]
+    with_globals = '--globals' in sys.argv[5:]
     iron = os.path.abspath(iron)
     ironc = os.path.join(os.path.dirname(iron), 'ironc')
     os.makedirs(work, exist_ok=True)
-    rejected = accepted = 0
+    rejected = accepted = over = 0
     failures = []
     for seed in range(first, last + 1):
-        res = one(iron, ironc, work, seed, far, loops=loops)
+        res = one(iron, ironc, work, seed, far, loops=loops, with_globals=with_globals)
         if isinstance(res, str):
             failures.append(res)
             print(res)
         else:
             rejected += res[0]
             accepted += res[1]
+            over += res[2]
     if failures:
         print(f'FAIL: {len(failures)} of {last - first + 1} seeds')
         return 1
-    print(f'stub_changes_fuzz OK: seeds {first}-{last}{" --far" if far else ""}{" --loops" if loops else ""}, {rejected} functions rejected and '
-          f'{accepted} accepted, the same with the stub and with the source')
+    mode = (" --far" if far else "") + (" --loops" if loops else "") + (" --globals" if with_globals else "")
+    more = f'; {over} loops over a global rejected with the stub alone' if with_globals else ''
+    print(f'stub_changes_fuzz OK: seeds {first}-{last}{mode}, {rejected} functions rejected and '
+          f'{accepted} accepted, the same with the stub and with the source{more}')
     return 0
 
 

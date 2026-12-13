@@ -3322,4 +3322,7 @@ Iron_String Iron_httppollernative_error_message(int64_t code) {
     return http_str(http_error_message(code));
 }
 
+/* The kernel's initialization stays in this file (iron_runtime.h). */
+#undef IRON_LIBRARY_INIT_LINKAGE
+#define IRON_LIBRARY_INIT_LINKAGE static __attribute__((unused))
 #include "kernels/http_head.generated.h"

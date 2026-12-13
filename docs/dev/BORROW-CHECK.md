@@ -707,7 +707,8 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_private_types.sh` | the private types a stub declares (#1430): which, without `pub`, deterministic, `E0320` and `E0201` in a consumer as with the library's source vendored, and the drop stamp above a private object read under strict |
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 31 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type that implements the library's interface or has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
-| `tests/fuzz/stub_changes_fuzz.py` (`stub_changes_fuzz`, `stub_changes_fuzz_far`) | generated libraries and consumers (#1635): each consumer function has the same verdict against the stub and against the library's source; `--far` adds, on a random stream of its own, generic implementors, default methods and blocks of private types |
+| `tests/fuzz/stub_changes_fuzz.py` (`stub_changes_fuzz`, `stub_changes_fuzz_far`) | generated libraries and consumers (#1635): each consumer function has the same verdict against the stub and against the library's source; `--far` adds, on a random stream of its own, generic implementors, default methods and blocks of private types; `--globals` (`stub_changes_fuzz_globals`, #1612) adds, on another stream, `pub` globals of the library that its functions change and consumer functions that hold a place under one as an operand (same verdict from both builds) or loop over one (the stub build may reject what the source build accepts, never the reverse) |
+| `tests/integration/stub_globals.sh` | the globals of a library in a consumer of its stub (#1612): read, written, initialized before the program's and dropped after them, the same output as with the library's source; B3 and B7 over them with the verdict of the source build, and the one known over-rejection (a function that only writes an element of a list the consumer loops over) |
 | `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included. `globals(guarded)` is read from a rewritten stub: a library build does not prepend the standard library (`emit_archive` in `src/cli/build.c`), so a library cannot hold a `Mutex` or an atomic itself and no built stub states that item yet |
 | `tests/integration/borrow_corpus.sh` | the accepting fixtures under `strict`, then each program run with a 20-second timeout and its expected output when supplied |
 
@@ -1931,9 +1932,10 @@ programs that read freed memory, each now a fixture or a generated shape):
     so a unit's key did not cover its line: every key now has the hash of
     the lists of the library blocks and of the two `__iron_changes_`
     functions (`Keys.library_blocks`).
-  - *A global of the library* has no declaration in a consumer (a stub
-    declares no global): the item keeps its type and steps with no
-    declaration (`Path.far_global`). It is compared as the variable it is,
+  - *A private global of the library* has no declaration in a consumer (a
+    stub declares the `pub` globals only, #1612; an item under one of those
+    names its declaration like an item under a global of the program): the
+    item keeps its type and steps with no declaration (`Path.far_global`). It is compared as the variable it is,
     its own storage and no part of another value (`variable_storage`), and
     is the same place as no variable of the consumer. Two of them with the
     same type and steps are one item (`add_write`). A consumer that is
@@ -2100,6 +2102,54 @@ Evidence at the time of the change: the generated test's `operand` area
 (`prog_fuzz_borrow_operands`, seeds of its own). Every program it builds to
 break the rule was checked under valgrind with the compiler before the
 change, which accepted all of them.
+
+### Globals of a library in its consumers (#1612)
+
+A stub declares the `pub` globals of its library, so a consumer names
+them: it can loop over one, lend a place under one, or read one in a task,
+while a function of the library changes it. Before, no rule had to follow
+a library's global into a consumer, since no consumer could name one. The
+summary of a stub function resolves `globals(w: g)` to the stub's
+declaration of `g` (`program_global`), and three rules read it:
+
+- **Operands in use.** `global(g) PATH` of an `//iron:changes` line names
+  the stub's declaration (`stub_global`), and the item is compared place by
+  place, as for a global of the program. `stub_changes_fuzz_globals` holds
+  the stub build to the source build's verdict here.
+- **B3.** A stub function has no body to read effects from, and its
+  summary's `restructures` speaks of parameters only. Each global of a stub
+  that its summary lists as written becomes an effect that replaces the
+  global (`library_global_effects` in `borrow_structural.c`), and
+  `globals(w)`, which names none, one for every global the function's stub
+  declares. A global that is a number, a flag or a text gets none: no hold
+  is under it. `globals(w: g)` is complete (the thread rule relies on it), so
+  no restructuring is missed; it also counts element and field writes, so a
+  function that only assigns `g[0].v` is rejected in a loop over `g` where
+  the source build accepts it. That over-rejection is pinned in
+  `tests/integration/stub_globals.sh` (`loop_element`); closing it needs
+  the stub to say what a function does to each global it writes. The mark
+  "may assign the global as a whole", which a stub does not carry, is set
+  for a written global the stub declares (`read_named_globals`), so an
+  interface variable of a library replaced by a library function during
+  one of its methods is reported.
+- **B7.** What is written is read from bodies (`build_written`), and a
+  stub has none: a `var` global a stub declares counts as written
+  (`library_var`), since the library may write it in a function with no
+  summary, and so does a `val` whose type is not inert (`type_inert`: it
+  holds a handle, a pointer, a closure or an interface value), since the
+  library writes the object behind it. The key of the result cache covers them
+  (`iron_borrow_global_writes_hash`).
+
+A private global of a library still has no declaration in a consumer, and
+counts as written wherever a stub names it (#1721). A name in a stub's
+`globals(...)` is looked up in that stub first. When only the stub of
+another library declares it, the name is that library's `pub` global or a
+private one of this library, and the stub does not say which: the summary
+lists it both ways, with the declaration and with none
+(`read_named_globals`, pinned as `other_private_read` in
+`tests/integration/stub_globals.sh`). Each name of a destructuring
+`pub val (a, b) = e` is declared in the stub by itself, as the summaries
+name it (#1722).
 
 ## Nothing set changes nothing
 

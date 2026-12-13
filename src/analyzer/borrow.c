@@ -88,6 +88,11 @@ static bool decl_is_unit(const Iron_Node *d) {
     if (d->kind == IRON_NODE_FUNC_DECL &&
         iron_origin_is_stub_changes_types(d->span.filename, ((const Iron_FuncDecl *)d)->name))
         return false;
+    /* Nor the one a stub declares the library's initialization with
+     * (#1612): no code of the program calls it. */
+    if (d->kind == IRON_NODE_FUNC_DECL &&
+        iron_origin_is_stub_library_init(d->span.filename, ((const Iron_FuncDecl *)d)->name))
+        return false;
     switch ((int)d->kind) {
         case IRON_NODE_FUNC_DECL:
         case IRON_NODE_METHOD_DECL:

@@ -1813,6 +1813,20 @@ void Iron_condvar_broadcast(Iron_CondVar *cv);
  */
 void iron_runtime_init(int argc, char **argv);
 void iron_runtime_shutdown(void);
+/* The libraries a program uses (#1612). A library that has initialized its
+ * globals leaves here the function that drops them; the program runs them
+ * after its own globals are dropped and before the runtime shuts down, the
+ * last one left first, so a library ends before the libraries it uses. */
+void iron_runtime_library_exit(void (*fn)(void));
+void iron_runtime_library_exits(void);
+/* The linkage of a library's initialization, `iron_library_init_<package>`:
+ * external, for the programs that use the library. A kernel of the
+ * standard library is compiled into it and has no consumer; the file that
+ * includes one keeps the function to itself, so that a package of the same
+ * name can be linked. */
+#ifndef IRON_LIBRARY_INIT_LINKAGE
+#define IRON_LIBRARY_INIT_LINKAGE
+#endif
 
 /* ── Closure fat pointer ─────────────────────────────────────────────────── */
 /* All closure values — capturing and non-capturing — use this struct.

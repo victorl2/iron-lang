@@ -101,6 +101,20 @@ bool iron_origin_is_stub_changes_types(const char *filename, const char *func_na
            iron_origin_is_library_stub(filename);
 }
 
+bool iron_origin_is_stub_library_init(const char *filename, const char *func_name) {
+    return func_name &&
+           strncmp(func_name, IRON_STUB_LIBRARY_INIT, sizeof(IRON_STUB_LIBRARY_INIT) - 1) == 0 &&
+           iron_origin_is_library_stub(filename);
+}
+
+void iron_origin_package_word(const char *package, char *buf, size_t n) {
+    size_t w = 0;
+    for (const char *c = package ? package : ""; *c && w + 1 < n; c++)
+        buf[w++] = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9')
+                       ? *c : '_';
+    if (n) buf[w] = '\0';
+}
+
 bool iron_stdlib_origin_is_stub_file(const char *filename) {
     if (g_unknown) return true;
     if (!filename) return false;

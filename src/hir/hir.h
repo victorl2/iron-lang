@@ -214,6 +214,13 @@ typedef struct {
      * emitted as the static's `const` initializer instead of an assignment
      * in __iron_module_init. NULL otherwise. */
     struct IronHIR_Expr *const_init;
+    /* Declared in a library's `.iron-stub` and defined in its archive
+     * (#1612): the program declares it, and neither initializes nor drops
+     * it. */
+    bool        is_library_decl;
+    /* Declared `pub`: in a library archive its definition is linked by
+     * name by the programs that use the stub. */
+    bool        is_pub;
 } IronHIR_Global;
 
 /* Match arm: pattern + guard + body block */
@@ -669,6 +676,13 @@ struct IronHIR_Module {
     IronHIR_Global  *globals;
     int              global_count;
 
+    /* The package words of the library stubs the program was given, in
+     * their order (arena-owned array of AST-owned strings): each
+     * library's `iron_library_init_<word>` runs before the module's own
+     * globals are initialized (#1612). */
+    const char     **library_inits;
+    int              library_init_count;
+
     Iron_Arena      *arena;       /* owning arena */
 };
 
@@ -676,6 +690,10 @@ struct IronHIR_Module {
 
 /* Module */
 IronHIR_Module *iron_hir_module_create(const char *name);
+/* Whether the modules lowered from now on are library archives: every
+ * `pub` global of the package is then defined, read or not, since the
+ * programs that use the stub link it by name (#1612). */
+void            iron_hir_lower_set_archive(bool on);
 void            iron_hir_module_destroy(IronHIR_Module *mod);
 
 /* Variable allocation */

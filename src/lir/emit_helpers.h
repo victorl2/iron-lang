@@ -586,6 +586,9 @@ void emit_module_global_decl(Iron_StrBuf *sb, EmitCtx *ctx, const IronLIR_Global
 void emit_defined_func_prototypes(EmitCtx *ctx, const IronLIR_Func *replaced);
 void emit_interface_dispatchers(EmitCtx *ctx);
 void emit_program_main(EmitCtx *ctx);
+void emit_library_init_prototypes(EmitCtx *ctx);
+void emit_library_init_calls(Iron_StrBuf *sb, const IronLIR_Module *module);
+void emit_library_exit_call(Iron_StrBuf *sb, const IronLIR_Module *module);
 /* Declare the env structs of lambdas whose closure is never built. */
 void emit_unbuilt_closure_envs(EmitCtx *ctx, IronLIR_Module *module);
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,

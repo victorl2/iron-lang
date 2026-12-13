@@ -54,6 +54,7 @@
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_rc.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/scope.h"
 #include "analyzer/thread_safety.h"
@@ -428,6 +429,25 @@ static bool hash_writes_visit(Iron_Visitor *v, Iron_Node *node) {
     return true;
 }
 
+static bool type_inert(const Iron_Type *t);
+static const Iron_Type *global_type(const Iron_Node *g, const char *name);
+
+/* A global a library's stub declares (#1612) that the library may write
+ * where the program cannot see, in a function with no summary too: it
+ * counts as written whatever the program does with it. A `var` is one, and
+ * so is a `val` that holds a handle, a pointer, a closure or an interface
+ * value at any depth, through which the object it reaches is written. A
+ * `val` of numbers, text and objects, tuples, lists and enums of those is
+ * never written. A stub declares no global by destructuring; one that did
+ * would say nothing of its names, so each counts as written. */
+static bool library_var(const Iron_Node *d) {
+    if (!d || !d->span.filename || !iron_borrow_is_library_stub(d->span.filename)) return false;
+    if (d->kind == IRON_NODE_VAR_DECL) return ((const Iron_VarDecl *)d)->is_global;
+    if (d->kind != IRON_NODE_VAL_DECL || !((const Iron_ValDecl *)d)->is_global) return false;
+    if (global_destructured(d)) return true;
+    return !type_inert(global_type(d, NULL));
+}
+
 /* What build_written reads, as one number: the result cache keys every
  * function that starts a task on it. */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_BorrowSummaries *summaries) {
@@ -439,6 +459,18 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_Borrow
         s.writer = decl_name(d);
         Iron_Visitor v = { &s, hash_writes_visit, NULL };
         iron_ast_walk(d, &v);
+    }
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!library_var(d)) continue;
+        s.h = wh_mix(s.h, 0x6c6962);
+        if (d->kind == IRON_NODE_VAR_DECL) {
+            s.h = wh_str(s.h, ((const Iron_VarDecl *)d)->name);
+            continue;
+        }
+        const Iron_ValDecl *v = (const Iron_ValDecl *)d;
+        if (v->binding_count == 0) s.h = wh_str(s.h, v->name);
+        for (int k = 0; k < v->binding_count; k++) s.h = wh_str(s.h, v->binding_names[k]);
     }
     return s.h;
 }
@@ -455,6 +487,18 @@ static void build_written(Ctx *c) {
         WriteScan s = { c, decl_name(d) };
         Iron_Visitor v = { &s, scan_writes_visit, NULL };
         iron_ast_walk(d, &v);
+    }
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = c->program->decls[i];
+        if (!library_var(d)) continue;
+        int names = global_destructured(d) ? ((const Iron_ValDecl *)d)->binding_count : 1;
+        for (int k = 0; k < names; k++) {
+            const Iron_Node *key =
+                global_destructured(d) ? global_key(d, ((const Iron_ValDecl *)d)->binding_names[k]) : d;
+            if (hmgeti(c->written, key) >= 0) continue;
+            GlobalWrite w = { key, d->span, NULL };
+            hmput(c->written, key, w);
+        }
     }
 }
 
@@ -544,8 +588,11 @@ static void report_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Spa
     const GlobalWrite *w = &c->written[at].value;
     snprintf(msg, sizeof(msg), "%s reads the global `%s`, which is written without a lock", who,
              name);
-    snprintf(related, sizeof(related), "written here%s%s%s", w->writer ? ", in `" : "",
-             w->writer ? w->writer : "", w->writer ? "`" : "");
+    if (!w->writer && library_var(g))
+        snprintf(related, sizeof(related), "a global of a library, which the library may write");
+    else
+        snprintf(related, sizeof(related), "written here%s%s%s", w->writer ? ", in `" : "",
+                 w->writer ? w->writer : "", w->writer ? "`" : "");
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "read here", w->span,
         related, "keep it in a `Mutex` or an atomic, or pass the task the value it needs");

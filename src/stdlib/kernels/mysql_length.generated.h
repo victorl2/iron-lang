@@ -956,3 +956,9 @@ while_exit_2_b4:;
     return _v9;
 }
 
+IRON_LIBRARY_INIT_LINKAGE void iron_library_init_mysql_length(void);
+IRON_LIBRARY_INIT_LINKAGE void iron_library_init_mysql_length(void) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+}

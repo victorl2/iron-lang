@@ -2389,6 +2389,10 @@ static bool try_get_constant_int(Iron_Node *node, long long *out) {
     return fold_constant_int(node, out, 0);
 }
 
+bool iron_constant_int_value(Iron_Node *node, long long *out) {
+    return try_get_constant_int(node, out);
+}
+
 /* The value of an integer constant expression folded as UInt64 (for a
  * constant that takes UInt64 or UInt and has a literal above the largest
  * Int, `x / (18446744073709551614 | 1)`). Fails on a negative value,

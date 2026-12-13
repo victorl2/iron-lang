@@ -125,6 +125,9 @@ typedef struct {
      *                      from another active global's initializer). */
     struct { char *key; Iron_Node *value; } *global_decls_map;
     const char                             **global_decl_order; /* stb_ds array */
+    /* The package words of the library stubs' `__iron_library_init_`
+     * declarations, in order (stb_ds array). */
+    const char                             **library_inits;
     struct { char *key; int value; }        *global_active_set;
 
     /* Phase 28 ARENA-05 (Plan 28-04): lexical `in arena {}` nesting depth.
@@ -335,9 +338,41 @@ static bool global_is_destructure(Iron_Node *decl) {
            ((Iron_ValDecl *)decl)->binding_count > 0;
 }
 
+/* Whether a global is declared in a library's stub: it is defined, and
+ * initialized, in the library's archive (#1612). */
+static bool global_decl_is_library(const Iron_Node *decl) {
+    return decl && iron_origin_is_library_stub(decl->span.filename);
+}
+
+/* The initializer the module runs for a global. A global of a library's
+ * stub has none here: where the stub writes one it is the value the
+ * library's constant has, for a use as a size. */
 static Iron_Node *global_decl_init(Iron_Node *decl) {
-    if (!decl) return NULL;
+    if (!decl || global_decl_is_library(decl)) return NULL;
     return ((Iron_ValDecl *)decl)->init;
+}
+
+static bool g_lower_archive = false;
+
+void iron_hir_lower_set_archive(bool on) {
+    g_lower_archive = on;
+}
+
+/* Whether a global of the program is defined even when nothing reads it:
+ * one with an initializer (manual 5.7; the standard library's stay lazy),
+ * and in a library archive every `pub` one, which the programs that use
+ * the stub link by name. */
+static bool global_decl_always_active(Iron_Node *decl) {
+    if (!decl) return false;
+    /* A library archive whose package imports nothing has no standard
+     * library file to tell its own from: every file but a stub is its own. */
+    int origin = iron_stdlib_origin_classify(decl->span.filename);
+    if (origin < 0 && g_lower_archive && !global_decl_is_library(decl)) origin = 0;
+    if (origin != 0) return false;
+    if (global_decl_init(decl)) return true;
+    bool is_pub = decl->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)decl)->is_pub
+                                                   : ((Iron_ValDecl *)decl)->is_pub;
+    return g_lower_archive && is_pub;
 }
 
 /* Remove module-global names from a capture list (compacts in place; returns
@@ -3319,6 +3354,12 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
             Iron_FuncDecl *fd   = (Iron_FuncDecl *)decl;
             /* Declared for the types of its parameters only. */
             if (iron_origin_is_stub_changes_types(fd->span.filename, fd->name)) break;
+            /* Declared for the library's initialization, which the module
+             * runs before its own (#1612). */
+            if (iron_origin_is_stub_library_init(fd->span.filename, fd->name)) {
+                arrput(ctx->library_inits, fd->name + sizeof(IRON_STUB_LIBRARY_INIT) - 1);
+                break;
+            }
             IronHIR_Param *params = build_hir_params_named(ctx, fd->params,
                                                             fd->param_count,
                                                             fd->name);
@@ -3706,7 +3747,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                 if (!bn || shgeti(ctx->global_decls_map, bn) >= 0) continue;
                 shput(ctx->global_decls_map, (char *)bn, decl);
                 arrput(ctx->global_decl_order, bn);
-                if (vd->init && iron_stdlib_origin_classify(vd->span.filename) == 0)
+                if (global_decl_always_active(decl))
                     activate_global(ctx, bn);
             }
             if (vd->name && vd->binding_count == 0 &&
@@ -3716,7 +3757,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                 /* Every global of the program is initialized before main
                  * (manual 5.7), read or not: an initializer may have side
                  * effects. (The standard library's stay lazy.) */
-                if (vd->init && iron_stdlib_origin_classify(vd->span.filename) == 0)
+                if (global_decl_always_active(decl))
                     activate_global(ctx, vd->name);
             }
             break;
@@ -3728,7 +3769,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                 shgeti(ctx->global_decls_map, vd->name) < 0) {
                 shput(ctx->global_decls_map, (char *)vd->name, decl);
                 arrput(ctx->global_decl_order, vd->name);
-                if (vd->init && iron_stdlib_origin_classify(vd->span.filename) == 0)
+                if (global_decl_always_active(decl))
                     activate_global(ctx, vd->name);
             }
             break;
@@ -3874,7 +3915,8 @@ static void lower_func_bodies_hir(IronHIR_LowerCtx *ctx) {
     for (int i = 0; i < ctx->program->decl_count; i++) {
         Iron_Node *decl = ctx->program->decls[i];
         if (decl->kind == IRON_NODE_FUNC_DECL) {
-            if (iron_origin_is_stub_changes_types(decl->span.filename, ((Iron_FuncDecl *)decl)->name))
+            if (iron_origin_is_stub_changes_types(decl->span.filename, ((Iron_FuncDecl *)decl)->name) ||
+                iron_origin_is_stub_library_init(decl->span.filename, ((Iron_FuncDecl *)decl)->name))
                 continue;
             lower_func_body_hir(ctx, (Iron_FuncDecl *)decl);
         } else if (decl->kind == IRON_NODE_METHOD_DECL) {
@@ -4267,9 +4309,7 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
         ptrdiff_t mi = shgeti(ctx->global_decls_map, ctx->global_decl_order[di]);
         if (mi < 0) continue;
         Iron_Node *decl = ctx->global_decls_map[mi].value;
-        if (!global_decl_init(decl)) continue;
-        if (!decl->span.filename || iron_stdlib_origin_classify(decl->span.filename) != 0)
-            continue;
+        if (!decl->span.filename || !global_decl_always_active(decl)) continue;
         activate_global(ctx, ctx->global_decl_order[di]);
     }
     if (shlen(ctx->global_active_set) == 0) return;
@@ -4397,8 +4437,12 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
         globals[gi].name       = nm;
         globals[gi].type       = global_decl_type(decl, nm);
         globals[gi].is_mutable = (decl->kind == IRON_NODE_VAR_DECL);
-        globals[gi].has_init   = (vd->init != NULL);
+        globals[gi].has_init   = (global_decl_init(decl) != NULL);
         globals[gi].span       = vd->span;
+        globals[gi].is_library_decl = global_decl_is_library(decl);
+        globals[gi].is_pub     = decl->kind == IRON_NODE_VAR_DECL
+                                     ? ((Iron_VarDecl *)decl)->is_pub
+                                     : vd->is_pub;
         {
             ptrdiff_t ci = shgeti(const_inits, nm);
             globals[gi].const_init = ci >= 0 ? const_inits[ci].value : NULL;
@@ -4493,6 +4537,15 @@ IronHIR_Module *iron_hir_lower(Iron_Program *program, Iron_Scope *global_scope,
     }
     arrfree(ctx.scope_stack);
     hmfree(ctx.type_views);
+    if (arrlen(ctx.library_inits) > 0) {
+        size_t n = (size_t)arrlen(ctx.library_inits);
+        module->library_inits = (const char **)iron_arena_alloc(
+            module->arena, n * sizeof(const char *), _Alignof(const char *));
+        if (!module->library_inits) iron_oom_abort("hir_lower.c:iron_hir_lower library_inits");
+        memcpy(module->library_inits, ctx.library_inits, n * sizeof(const char *));
+        module->library_init_count = (int)n;
+    }
+    arrfree(ctx.library_inits);
     shfree(ctx.global_decls_map);
     arrfree(ctx.global_decl_order);
     shfree(ctx.global_active_set);

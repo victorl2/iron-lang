@@ -30,4 +30,8 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
  * without pulling typecheck.c internals through a private header. */
 Iron_Symbol *iron_walk_to_root_binding(Iron_Node *expr);
 
+/* The value of an integer constant expression (a literal, or literals
+ * combined by operators), as the size of a fixed array reads it. */
+bool iron_constant_int_value(Iron_Node *node, long long *out);
+
 #endif /* IRON_TYPECHECK_H */

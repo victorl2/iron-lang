@@ -599,6 +599,30 @@ void iron_runtime_init(int argc, char **argv) {
     iron_net_install_sigpipe_ignore();
 }
 
+static void (**s_library_exits)(void);
+static size_t s_library_exit_count;
+static size_t s_library_exit_cap;
+
+/* Called on the main thread, before main and after it returns. */
+void iron_runtime_library_exit(void (*fn)(void)) {
+    if (!fn) return;
+    if (s_library_exit_count == s_library_exit_cap) {
+        size_t cap = s_library_exit_cap ? s_library_exit_cap * 2 : 8;
+        void (**grown)(void) = (void (**)(void))realloc(s_library_exits, cap * sizeof(*grown));
+        if (!grown) iron_oom_abort("iron_string.c:iron_runtime_library_exit");
+        s_library_exits = grown;
+        s_library_exit_cap = cap;
+    }
+    s_library_exits[s_library_exit_count++] = fn;
+}
+
+void iron_runtime_library_exits(void) {
+    while (s_library_exit_count > 0) s_library_exits[--s_library_exit_count]();
+    free(s_library_exits);
+    s_library_exits = NULL;
+    s_library_exit_cap = 0;
+}
+
 void iron_runtime_shutdown(void) {
     /* Phase 59 P01c: tear down network runtime hooks BEFORE thread pool
      * teardown so any elastic-I/O pool worker still holding a socket

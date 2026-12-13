@@ -19,6 +19,7 @@
 #include "lir/emit_fusion.h"
 #include "lir/lir.h"
 #include "lir/lir_optimize.h"
+#include "hir/stdlib_origin.h"
 #include "lir/layout_analysis.h"
 #include "lir/value_range.h"
 #include "util/strbuf.h"
@@ -1391,14 +1392,26 @@ static void emit_gconst_value(Iron_StrBuf *sb, EmitCtx *ctx, const Iron_Type *t,
 void emit_module_global_decl(Iron_StrBuf *sb, EmitCtx *ctx, const IronLIR_Global *g) {
     const char *ct = emit_type_to_c(g->type, ctx);
     const char *nm = emit_global_static_name(ctx, g->name);
-    if (!g->is_const) {
-        iron_strbuf_appendf(sb, "static %s %s; /* module global '%s' (%s) */\n",
+    if (g->is_library_decl) {
+        /* Defined in the library's archive, which initializes and drops it. */
+        iron_strbuf_appendf(sb, "extern %s %s; /* library global '%s' (%s) */\n",
                             ct, nm, g->name, g->is_mutable ? "var" : "val");
+        return;
+    }
+    /* A `pub` global of a library archive is linked by name by the programs
+     * that use the stub (#1612). They declare it `extern T`, whatever its
+     * initializer, so its definition is not `const` either. */
+    bool exported = g->is_pub && iron_lir_archive_abi();
+    const char *storage = exported ? "" : "static ";
+    const char *konst = exported ? "" : "static const ";
+    if (!g->is_const) {
+        iron_strbuf_appendf(sb, "%s%s %s; /* module global '%s' (%s) */\n",
+                            storage, ct, nm, g->name, g->is_mutable ? "var" : "val");
         return;
     }
     const Iron_Type *t = g->type;
     if (t->kind != IRON_TYPE_ARRAY) {
-        iron_strbuf_appendf(sb, "static const %s %s = ", ct, nm);
+        iron_strbuf_appendf(sb, "%s%s %s = ", konst, ct, nm);
         emit_gconst_value(sb, ctx, t, &g->const_vals[0]);
         iron_strbuf_appendf(sb, "; /* module global '%s' (val, constant) */\n", g->name);
         return;
@@ -1408,7 +1421,7 @@ void emit_module_global_decl(Iron_StrBuf *sb, EmitCtx *ctx, const IronLIR_Global
     if (t->array.is_bounded && t->array.size >= 0) {
         /* Fixed array / bounded vector in its inline form (emit_type_to_c's
          * test): Iron_BVec { len, data[N] }. */
-        iron_strbuf_appendf(sb, "static const %s %s = { .len = %d, .data = {", ct, nm,
+        iron_strbuf_appendf(sb, "%s%s %s = { .len = %d, .data = {", konst, ct, nm,
                             g->const_count);
         for (int i = 0; i < g->const_count; i++) {
             iron_strbuf_appendf(sb, i ? ", " : " ");
@@ -1429,14 +1442,14 @@ void emit_module_global_decl(Iron_StrBuf *sb, EmitCtx *ctx, const IronLIR_Global
             emit_gconst_value(sb, ctx, et, &g->const_vals[i]);
         }
         iron_strbuf_appendf(sb, " };\n");
-        iron_strbuf_appendf(sb, "static const %s %s = { .items = (%s *)%s__items, "
+        iron_strbuf_appendf(sb, "%s%s %s = { .items = (%s *)%s__items, "
                                 ".count = %d, .capacity = %d, .storage_align = %s }; "
                                 "/* module global '%s' (val, constant) */\n",
-                            ct, nm, ect, nm, g->const_count, g->const_count, align, g->name);
+                            konst, ct, nm, ect, nm, g->const_count, g->const_count, align, g->name);
     } else {
-        iron_strbuf_appendf(sb, "static const %s %s = { .items = NULL, .count = 0, "
+        iron_strbuf_appendf(sb, "%s%s %s = { .items = NULL, .count = 0, "
                                 ".capacity = 0, .storage_align = %s }; /* module global '%s' (val, constant) */\n",
-                            ct, nm, align, g->name);
+                            konst, ct, nm, align, g->name);
     }
 }
 
@@ -14520,6 +14533,65 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
     }
 }
 
+/* The package whose archive is being written; NULL for a program. */
+static const char *g_emit_library_package = NULL;
+
+void iron_lir_emit_set_library_package(const char *package) {
+    g_emit_library_package = package;
+}
+
+/* The libraries a module uses through their stubs (#1612): a prototype of
+ * each one's initialization, the calls that run them in the stubs' order,
+ * and the call that ends them. A library initializes its globals once,
+ * after the libraries it uses itself, and leaves with the runtime what
+ * drops them; the runtime runs those last first. */
+void emit_library_init_prototypes(EmitCtx *ctx) {
+    const IronLIR_Module *module = ctx->module;
+    for (int i = 0; i < module->library_init_count; i++)
+        iron_strbuf_appendf(&ctx->prototypes, "void %s%s(void);\n",
+                            IRON_LIBRARY_INIT_C_NAME, module->library_inits[i]);
+}
+
+void emit_library_init_calls(Iron_StrBuf *sb, const IronLIR_Module *module) {
+    for (int i = 0; i < module->library_init_count; i++)
+        iron_strbuf_appendf(sb, "    %s%s();\n", IRON_LIBRARY_INIT_C_NAME, module->library_inits[i]);
+}
+
+void emit_library_exit_call(Iron_StrBuf *sb, const IronLIR_Module *module) {
+    if (module->library_init_count > 0)
+        iron_strbuf_appendf(sb, "    iron_runtime_library_exits();\n");
+}
+
+static bool module_has_deinit(const IronLIR_Module *module) {
+    for (int di = 0; di < module->func_count; di++)
+        if (module->funcs[di] && module->funcs[di]->name &&
+            strcmp(module->funcs[di]->name, "__iron_module_deinit") == 0)
+            return true;
+    return false;
+}
+
+/* The initialization of a library archive, which each program that uses
+ * its stub calls before its own (and each library that uses it before its
+ * own): the libraries it uses, then its globals, once. */
+static void emit_library_init(EmitCtx *ctx) {
+    const IronLIR_Module *module = ctx->module;
+    char word[256];
+    iron_origin_package_word(g_emit_library_package, word, sizeof(word));
+    Iron_StrBuf *sb = &ctx->main_wrapper;
+    iron_strbuf_appendf(sb, "IRON_LIBRARY_INIT_LINKAGE void %s%s(void);\n",
+                        IRON_LIBRARY_INIT_C_NAME, word);
+    iron_strbuf_appendf(sb, "IRON_LIBRARY_INIT_LINKAGE void %s%s(void) {\n"
+                            "    static bool done = false;\n"
+                            "    if (done) return;\n"
+                            "    done = true;\n", IRON_LIBRARY_INIT_C_NAME, word);
+    emit_library_init_calls(sb, module);
+    if (module->global_count > 0)
+        iron_strbuf_appendf(sb, "    __iron_module_init();\n");
+    if (module_has_deinit(module))
+        iron_strbuf_appendf(sb, "    iron_runtime_library_exit(__iron_module_deinit);\n");
+    iron_strbuf_appendf(sb, "}\n");
+}
+
 void emit_program_main(EmitCtx *ctx) {
     const IronLIR_Module *module = ctx->module;
     /* Module-global lifecycle (2026-07 remediation):
@@ -14548,6 +14620,7 @@ void emit_program_main(EmitCtx *ctx) {
                          "int main(int argc, char** argv) {\n");
     iron_strbuf_appendf(&ctx->main_wrapper,
                          "    iron_runtime_init(argc, argv);\n");
+    emit_library_init_calls(&ctx->main_wrapper, module);
     if (module->global_count > 0) {
         iron_strbuf_appendf(&ctx->main_wrapper,
                              "    __iron_module_init();\n");
@@ -14575,6 +14648,7 @@ void emit_program_main(EmitCtx *ctx) {
         iron_strbuf_appendf(&ctx->main_wrapper,
                              "    __iron_module_deinit();\n");
     }
+    emit_library_exit_call(&ctx->main_wrapper, module);
     iron_strbuf_appendf(&ctx->main_wrapper,
                          "    iron_runtime_shutdown();\n");
     iron_strbuf_appendf(&ctx->main_wrapper,
@@ -15535,6 +15609,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
      * lives in emit_structs.c so emit_web.c can share it; see the header
      * for the skip-list and hir_to_lir contract. */
     emit_foreign_method_prototypes(&ctx);
+    emit_library_init_prototypes(&ctx);
 
     if (ctx.prototypes.len > 0) {
         iron_strbuf_appendf(&ctx.prototypes, "\n");
@@ -15598,6 +15673,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
             " * runs test n; no argument runs them all in order. */\n"
             "int main(int argc, char** argv) {\n"
             "    iron_runtime_init(argc, argv);\n");
+        emit_library_init_calls(mw, module);
         if (module->global_count > 0)
             iron_strbuf_appendf(mw, "    __iron_module_init();\n");
         iron_strbuf_appendf(mw,
@@ -15622,6 +15698,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
         iron_strbuf_appendf(mw, "        default: break;\n        }\n    }\n");
         if (has_module_deinit)
             iron_strbuf_appendf(mw, "    __iron_module_deinit();\n");
+        emit_library_exit_call(mw, module);
         iron_strbuf_appendf(mw,
             "    iron_runtime_shutdown();\n"
             "    return 0;\n"
@@ -15631,6 +15708,9 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     /* ── Phase 5: main() wrapper ──────────────────────────────────────────── */
     if (has_main && !module->test_mode) {
         emit_program_main(&ctx);
+    }
+    if (g_emit_library_package && !has_main && !module->test_mode) {
+        emit_library_init(&ctx);
     }
 
     /* ── Concatenate all sections ─────────────────────────────────────────── */

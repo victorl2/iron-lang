@@ -4234,4 +4234,7 @@ void iron_mysql_test_bytes_free(Iron_MysqlTestBytes *bytes) {
     bytes->len = 0;
 }
 
+/* The kernel's initialization stays in this file (iron_runtime.h). */
+#undef IRON_LIBRARY_INIT_LINKAGE
+#define IRON_LIBRARY_INIT_LINKAGE static __attribute__((unused))
 #include "kernels/mysql_length.generated.h"
