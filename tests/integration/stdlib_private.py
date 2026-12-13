@@ -302,16 +302,18 @@ def test(work):
 
     # A source path that cannot be quoted in a file marker (it holds a
     # `"`): the library is then told apart by line, and stays private.
-    odd = work / 'cli"ent.iron'
-    odd.write_text("import json\nfunc dump[T](x: T) {\n    comptime for f in fields(T) {\n"
-                   "        println(\"{x.(f)}\")\n    }\n}\n"
-                   "func main() {\n    val p = Pool(\"x\", 2)\n    iron_worker_pool_close(p.handle)\n"
-                   "    val b = JsonBuffer(4096)\n    dump(p)\n    println(\"{Json.parse(\"[1]\").value}\")\n}\n")
-    for cmd in ("check", "build"):
-        p = subprocess.run([CC, cmd, odd.name], cwd=work, env=ENV, capture_output=True, text=True)
-        if p.returncode != 1 or p.stderr.count("error[E0320]") != 4 or p.stderr.count("error[") != 4 \
-                or p.stderr.count("is private to the standard library") != 4:
-            raise SystemExit(f"{cmd} of an unquotable path exited {p.returncode}\n{p.stderr[:3000]}")
+    # Windows allows no `"` in a file name, so no such path exists there.
+    if os.name != "nt":
+        odd = work / 'cli"ent.iron'
+        odd.write_text("import json\nfunc dump[T](x: T) {\n    comptime for f in fields(T) {\n"
+                       "        println(\"{x.(f)}\")\n    }\n}\n"
+                       "func main() {\n    val p = Pool(\"x\", 2)\n    iron_worker_pool_close(p.handle)\n"
+                       "    val b = JsonBuffer(4096)\n    dump(p)\n    println(\"{Json.parse(\"[1]\").value}\")\n}\n")
+        for cmd in ("check", "build"):
+            p = subprocess.run([CC, cmd, odd.name], cwd=work, env=ENV, capture_output=True, text=True)
+            if p.returncode != 1 or p.stderr.count("error[E0320]") != 4 or p.stderr.count("error[") != 4 \
+                    or p.stderr.count("is private to the standard library") != 4:
+                raise SystemExit(f"{cmd} of an unquotable path exited {p.returncode}\n{p.stderr[:3000]}")
 
     # The library goes on using what it keeps to itself, and a program's
     # own fields and functions of the same names are the program's.
