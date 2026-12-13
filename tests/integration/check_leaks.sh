@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# `ironc check --borrow-check=strict` exits with nothing left allocated
-# (#1466): the structural rule's method index and effect table, the
-# prelude's file registry and the lexer's file markers were held until the
-# process ended, and in the language server until the thread's next check.
+# `ironc check --borrow-check=strict` exits with nothing left allocated.
+# What was held until the process ended, and in the language server until
+# the thread's next check: the structural rule's method index and effect
+# table, the prelude's file registry and the lexer's file markers (#1466).
+# What was lost at each send of a pointer the loan rule asked about: the
+# thread rule's table of where locals are declared (#1526, #1639).
 # Registered for Linux AddressSanitizer builds only, where LeakSanitizer
 # reports what is still allocated when ironc exits; with any other ironc it
 # checks nothing. A program of the list that leaks fails the test, and so
@@ -21,6 +23,10 @@ programs=(
     "tests/integration/borrow_accept/map_drop_entries.iron 0"
     "tests/integration/borrow_accept/rc_local_handles.iron 0"
     "tests/integration/v4/regressions/ptr_shared_in_list_released.iron 1"
+    "tests/integration/borrow_accept/review_thread_near_misses.iron 0"
+    "tests/integration/borrow_accept/stdlib_summaries_near_misses.iron 0"
+    "tests/integration/borrow_accept/thread_near_misses.iron 0"
+    "tests/compile_fail/borrow/channel_task_local_outlives_local.iron 1"
 )
 
 # A leak exits with 97, which no verdict does.

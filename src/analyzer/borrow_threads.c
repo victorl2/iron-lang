@@ -89,7 +89,10 @@ typedef struct {
     int        lambdas;
     int       *task_lambdas;
     Iron_Node **scopes;
+    /* Local declaration -> the innermost spawn, lambda or parallel `for`
+     * it is declared in, built once per context by build_homes(). */
     struct { const Iron_Node *key; Iron_Node *value; } *decl_home;
+    bool       homes_built;
     const _Atomic bool *cancel;
 
     WriteMap  *written;        /* globals written after initialization */
@@ -111,6 +114,22 @@ typedef struct {
     const void *holder_hit;    /* the HolderUse a holder window matched */
     const char *holder_starter; /* how the starter reached it, when that is the unknown side */
 } Ctx;
+
+/* Everything a context may have built, lazily or not. */
+static void ctx_release(Ctx *c) {
+    hmfree(c->written);
+    hmfree(c->seen_idents);
+    hmfree(c->reported);
+    arrfree(c->tasks);
+    arrfree(c->task_lambdas);
+    arrfree(c->scopes);
+    hmfree(c->decl_home);
+    arrfree(c->also);
+    arrfree(c->rc_also);
+    hmfree(c->unended);
+    hmfree(c->if_of);
+    arrfree(c->lock_globals);
+}
 
 /* A `shared` handle to a lock, a channel or an atomic names that object:
  * its methods are the object's, called through the handle (#1405). */
@@ -3470,6 +3489,36 @@ static void channel_scan_post(Iron_Visitor *v, Iron_Node *node) {
     if (is_thread_scope(node)) s->task_depth--;
 }
 
+/* The walk that fills decl_home keeps its own stack of thread scopes: it
+ * may run in the middle of threads_visit, which owns c->scopes. */
+typedef struct {
+    Ctx        *c;
+    Iron_Node **scopes;   /* stb_ds */
+} HomeWalk;
+
+static bool home_visit(Iron_Visitor *v, Iron_Node *node) {
+    HomeWalk *h = (HomeWalk *)v->ctx;
+    if (is_thread_scope(node)) arrput(h->scopes, node);
+    if (arrlen(h->scopes) && (node->kind == IRON_NODE_VAL_DECL || node->kind == IRON_NODE_VAR_DECL))
+        hmput(h->c->decl_home, (const Iron_Node *)node, h->scopes[arrlen(h->scopes) - 1]);
+    return true;
+}
+
+static void home_post(Iron_Visitor *v, Iron_Node *node) {
+    HomeWalk *h = (HomeWalk *)v->ctx;
+    if (is_thread_scope(node)) (void)arrpop(h->scopes);
+}
+
+/* Where each local of the function is declared, once per context. */
+static void build_homes(Ctx *c) {
+    if (c->homes_built || !c->fn || !c->fn->decl) return;
+    c->homes_built = true;
+    HomeWalk h = { c, NULL };
+    Iron_Visitor v = { &h, home_visit, home_post };
+    iron_ast_walk((Iron_Node *)c->fn->decl, &v);
+    arrfree(h.scopes);
+}
+
 /* A channel that never leaves the thread: a local every use of which is
  * the receiver of a method call, none of them in a task or a closure. What
  * is sent on it is received by the same thread. */
@@ -3478,6 +3527,7 @@ static bool channel_stays_local(Ctx *c, const Iron_Node *receiver) {
     const Iron_Symbol *sym = ((const Iron_Ident *)receiver)->resolved_sym;
     if (!sym || sym->sym_kind != IRON_SYM_VARIABLE || !sym->decl_node) return false;
     if (global_of((const Iron_Ident *)receiver)) return false;
+    if (!c->fn || !c->fn->decl) return false;
     /* A handle names a channel made here, with it, and not one a copy of
      * the handle came from (#1405). */
     const Iron_Type *rt = ((const Iron_ExprNode *)receiver)->resolved_type;
@@ -3490,7 +3540,10 @@ static bool channel_stays_local(Ctx *c, const Iron_Node *receiver) {
     }
     ChannelScan s = { sym, false, 0, NULL };
     /* A channel declared in a task is local to that task: the tasks and
-     * closures that count are the ones inside it. */
+     * closures that count are the ones inside it. Every context that asks
+     * has the table, so the loan rule and the thread rule give one answer
+     * (#1639). */
+    build_homes(c);
     ptrdiff_t at = hmgeti(c->decl_home, sym->decl_node);
     Iron_Node *scope = (Iron_Node *)c->fn->decl;
     if (at >= 0) {
@@ -3720,18 +3773,6 @@ static bool is_task(const Iron_Node *n) {
            (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel);
 }
 
-static bool home_visit(Iron_Visitor *v, Iron_Node *node) {
-    Ctx *c = (Ctx *)v->ctx;
-    if (is_thread_scope(node)) arrput(c->scopes, node);
-    if (arrlen(c->scopes) && (node->kind == IRON_NODE_VAL_DECL || node->kind == IRON_NODE_VAR_DECL))
-        hmput(c->decl_home, (const Iron_Node *)node, c->scopes[arrlen(c->scopes) - 1]);
-    return true;
-}
-
-static void home_post(Iron_Visitor *v, Iron_Node *node) {
-    Ctx *c = (Ctx *)v->ctx;
-    if (is_thread_scope(node)) (void)arrpop(c->scopes);
-}
 
 static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
     Ctx *c = (Ctx *)v->ctx;
@@ -4011,6 +4052,7 @@ static bool only_read_at(const Iron_BorrowSummaries *table, const Iron_Node *dec
     iron_ast_walk((Iron_Node *)body, &v);
     g_hidden_on = on;
     arrfree(o.parents);
+    ctx_release(&c);
     return !o.bad;
 }
 
@@ -4181,9 +4223,11 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
     c.program = program;
     c.summaries = summaries;
     Iron_ThreadPart part;
-    bool reported = iron_thread_unsafe_type(((const Iron_ExprNode *)mc->args[0])->resolved_type, false, false, &part) &&
-                    (part.kind == IRON_THREAD_PART_POINTER || part.kind == IRON_THREAD_PART_VIEW) &&
-                    !channel_stays_local(&c, mc->object);
+    if (!iron_thread_unsafe_type(((const Iron_ExprNode *)mc->args[0])->resolved_type, false, false, &part) ||
+        (part.kind != IRON_THREAD_PART_POINTER && part.kind != IRON_THREAD_PART_VIEW))
+        return false;
+    bool reported = !channel_stays_local(&c, mc->object);
+    ctx_release(&c);
     return reported;
 }
 
@@ -4227,7 +4271,7 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
         Iron_Visitor gv = { &gs, guard_scan_visit, guard_scan_post };
         iron_ast_walk((Iron_Node *)fn->decl, &gv);
         arrfree(gs.parents);
-        hmfree(g.reported);
+        ctx_release(&g);
     }
     bool relevant = false;
     Iron_Visitor pre = { &relevant, relevant_visit, NULL };
@@ -4246,22 +4290,11 @@ void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
     iron_thread_hidden_build(program, arena);
     /* Where each local is declared, before any task is checked: a task's
      * await asks whether a channel declared in it stays there. */
-    Iron_Visitor homes = { &c, home_visit, home_post };
-    iron_ast_walk((Iron_Node *)fn->decl, &homes);
-    arrfree(c.scopes);
+    build_homes(&c);
     Iron_Visitor v = { &c, threads_visit, threads_post };
     iron_ast_walk((Iron_Node *)fn->decl, &v);
 
-    hmfree(c.written);
-    hmfree(c.seen_idents);
-    hmfree(c.reported);
-    arrfree(c.tasks);
-    arrfree(c.task_lambdas);
-    arrfree(c.scopes);
-    hmfree(c.decl_home);
-    hmfree(c.unended);
-    hmfree(c.if_of);
-    arrfree(c.lock_globals);
+    ctx_release(&c);
     hidden_free();
     iron_thread_hidden_free();
 }
