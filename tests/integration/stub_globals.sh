@@ -143,7 +143,7 @@ for mode in dev release; do
                 'pub var counter: Int' 'pub val label: String' 'pub var log: [String]' \
                 'pub var bare: Int' 'pub val handle: shared Holder' \
                 'pub val unread: Int' 'pub val res: Res' 'pub val first: Int' 'pub val second: String' \
-                'pub val twin: shared Holder' 'pub val twin_n: Int' 'func __iron_library_init_wares_2() {'; do
+                'pub val twin: shared Holder' 'pub val twin_n: Int' 'func __iron_library_init_wares_2d2() {'; do
         grep -qxF "${line}" "${STUB}" || { cat "${STUB}"; fail "${mode}: the stub lacks \`${line}\`"; }
     done
     for name in hidden names quiet; do
@@ -162,8 +162,8 @@ for mode in dev release; do
             fail "${mode}: the archive exports the global ${name}"
         fi
     done
-    grep -qE " T _?iron_library_init_wares_2$" <<< "${syms}" ||
-        fail "${mode}: the archive does not define iron_library_init_wares_2"
+    grep -qE " T _?iron_library_init_wares_2d2$" <<< "${syms}" ||
+        fail "${mode}: the archive does not define iron_library_init_wares_2d2"
 
     n=0
     run_case() {   # $1: name; the program is on stdin
