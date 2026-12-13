@@ -1,0 +1,49 @@
+-- A for loop over a map inside a temporary evaluates the temporary once
+-- and keeps it until the loop is left (#1572: `make().inner` ran `make()`
+-- again for the snapshot and for every entry, and the body read a value
+-- whose temporary was already dropped).
+nocopy object Token {
+    val n: Int
+    val xs: [Int]
+    drop {
+        println("drop {self.n}")
+    }
+}
+nocopy object Holder {
+    val inner: Map[String, Token]
+}
+object Plain {
+    val inner: Map[String, [Int]]
+}
+var made = 0
+func make() -> Holder {
+    made += 1
+    var r = Map[String, Token]()
+    r.put("a", Token(made, [made]))
+    r.put("b", Token(made + 10, [made]))
+    return Holder(r.take())
+}
+func plain() -> Plain {
+    made += 1
+    var r = Map[String, [Int]]()
+    r.put("p", [made, made])
+    return Plain(r.take())
+}
+func find(n: Int) -> Int {
+    for (k, t) in make().inner {
+        if t.n == n { return t.xs[0] }
+    }
+    return -1
+}
+func main() {
+    var seen = 0
+    for (k, t) in make().inner {
+        seen += t.n + t.xs[0]
+    }
+    println("seen {seen} made {made}")
+    println("found {find(2)} made {made}")
+    for (k, v) in plain().inner {
+        println("{k} {v.len()} made {made}")
+    }
+    println("end")
+}

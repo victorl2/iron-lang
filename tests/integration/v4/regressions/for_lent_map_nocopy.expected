@@ -1,0 +1,17 @@
+get k4 4 5
+5 4
+drop 5
+removed b
+get get k6 6
+drop 6
+cleared deep
+list get k7 7
+index k7 7
+drop 7
+cleared xs
+get field k8 8
+index field k9 9
+end
+drop 9
+drop 8
+drop 4

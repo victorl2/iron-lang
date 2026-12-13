@@ -887,6 +887,27 @@ bool iron_hir_expr_is_borrowed_elem(const IronHIR_Expr *e) {
            strcmp(e->method_call.method, "get_unchecked") == 0;
 }
 
+/* A `for` loop or a `match` reads what a map's `get` lends for as long as
+ * its body runs, not for the statement that evaluates it (#1523): each
+ * lending `get` on the way to the value (`m.get(k)`, `m.get(k).items`,
+ * `m.get(k).get(j)`) keeps its table pinned until the scope the caller
+ * opened ends. Returns whether there is one. */
+bool iron_hir_scope_map_loans(IronHIR_Expr *e) {
+    bool any = false;
+    while (e) {
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) e = e->index.array;
+        else if (e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_borrowed_elem(e)) {
+            if (iron_hir_map_get_lends(e)) {
+                e->method_call.scoped_loan = true;
+                any = true;
+            }
+            e = e->method_call.object;
+        } else break;
+    }
+    return any;
+}
+
 bool iron_hir_expr_is_place(const IronHIR_Expr *e) {
     /* An element of a moving tuple temporary is owned by whoever reads it:
      * the tuple is only taken apart (`val (a, b) = f()`, every position

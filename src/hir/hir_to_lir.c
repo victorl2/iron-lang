@@ -2456,27 +2456,6 @@ static bool hash_method_lends_arg(const char *method, int arg_index) {
             strcmp(method, "has") == 0 || strcmp(method, "remove") == 0);
 }
 
-/* A `for` loop or a `match` reads what a map's `get` lends for as long as
- * its body runs, not for the statement that evaluates it (#1523): each
- * lending `get` on the way to the value (`m.get(k)`, `m.get(k).items`,
- * `m.get(k).get(j)`) keeps its table pinned until the scope the caller
- * opened ends. Returns whether there is one. */
-static bool scope_map_loans(IronHIR_Expr *e) {
-    bool any = false;
-    while (e) {
-        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
-        else if (e->kind == IRON_HIR_EXPR_INDEX) e = e->index.array;
-        else if (e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_borrowed_elem(e)) {
-            if (iron_hir_map_get_lends(e)) {
-                e->method_call.scoped_loan = true;
-                any = true;
-            }
-            e = e->method_call.object;
-        } else break;
-    }
-    return any;
-}
-
 static void pin_map_get(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr, IronLIR_ValueId receiver,
                         TempOwned *temps, bool by_addr, Iron_Span span) {
     if (!iron_hir_map_get_lends(expr)) return;
@@ -5672,7 +5651,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* A list a map lends is read in place by the whole loop: the
          * table stays pinned until the loop is left, on every way out. */
         int loan_scope_depth = 0;
-        if (scope_map_loans(source)) {
+        if (iron_hir_scope_map_loans(source)) {
             push_defer_scope(ctx);
             loan_scope_depth = ctx->defer_depth;
         }
@@ -5862,7 +5841,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             (loan_t->kind == IRON_TYPE_BOOL || iron_type_is_numeric(loan_t) ||
              (loan_t->kind == IRON_TYPE_ENUM && loan_t->enu.decl &&
               !loan_t->enu.decl->has_payloads));
-        if (!subject_is_copy && scope_map_loans(stmt->match_stmt.scrutinee)) {
+        if (!subject_is_copy && iron_hir_scope_map_loans(stmt->match_stmt.scrutinee)) {
             push_defer_scope(ctx);
             match_loan_depth = ctx->defer_depth;
         }

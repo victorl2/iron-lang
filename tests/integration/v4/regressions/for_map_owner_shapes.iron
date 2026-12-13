@@ -1,0 +1,90 @@
+-- The owner a for loop over a map keeps for itself, in the remaining
+-- shapes (#1572): an element of a temporary list, a field of a temporary
+-- shared handle, interface values in a temporary, a list parameter, and
+-- loops left early. Each temporary is made once and dropped when its loop
+-- is left; nothing is copied or dropped twice.
+interface Show {
+    readonly func show() -> String
+}
+object A impl Show {
+    val n: Int
+    val xs: [Int]
+    readonly func show() -> String { return "A{self.n}" }
+}
+nocopy object Token {
+    val n: Int
+    val xs: [Int]
+    drop {
+        println("drop {self.n}")
+    }
+}
+nocopy object Holder {
+    val inner: Map[String, Token]
+}
+object IH {
+    val inner: Map[String, Show]
+}
+func one(n: Int) -> Map[String, Token] {
+    var r = Map[String, Token]()
+    r.put("k{n}", Token(n, [n, n + 1]))
+    return r
+}
+func ih() -> IH {
+    var r = Map[String, Show]()
+    r.put("s", A(1, [1, 2]))
+    return IH(r.take())
+}
+func lists() -> [Map[String, [Int]]] {
+    var r = Map[String, [Int]]()
+    r.put("p", [1, 2])
+    var out: [Map[String, [Int]]] = []
+    out.push(r.take())
+    return out
+}
+func tl() -> [Map[String, Token]] {
+    var out: [Map[String, Token]] = []
+    out.push(one(3))
+    out.push(one(5))
+    return out
+}
+func sh() -> shared Holder {
+    return shared Holder(one(7))
+}
+func par(xs: [Map[String, Token]], i: Int) -> Int {
+    var s = 0
+    for (k, t) in xs.get(i) {
+        if t.n > 100 { return -1 }
+        s += t.xs[1]
+    }
+    for (k, t) in xs[i] {
+        s += t.xs[1]
+    }
+    return s
+}
+func main() {
+    for (k, s) in ih().inner {
+        println("{k} {s.show()}")
+    }
+    for (k, v) in lists()[0] {
+        println("{k} {v.len()}")
+    }
+    for (k, t) in tl()[1] {
+        println("{k} {t.n}")
+    }
+    println("after tl")
+    for (k, t) in sh().inner {
+        println("{k} {t.n}")
+    }
+    println("after sh")
+    val keep = tl()
+    println("{par(keep, 0)} {par(keep, 1)}")
+    var i = 0
+    while i < 2 {
+        for (k, t) in keep[i] {
+            if t.n == 3 { break }
+            println("{k}")
+        }
+        i += 1
+    }
+    println("end")
+}
