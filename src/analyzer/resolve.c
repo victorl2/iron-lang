@@ -648,11 +648,6 @@ static void resolve_node_list(ResolveCtx *ctx, Iron_Node **nodes, int count) {
     }
 }
 
-/* `Simd` and `Mask` as the base of a type written in expression position
- * (`Simd[UInt8, 64].load(v, 0)`), when no declaration or binding takes the
- * name. An enum variant does not: it is never indexed, and a type
- * annotation does not see it either (`enum Op { Mask, Shift }`). The type
- * checker handles the rest (typecheck.c, simd_written_type). */
 /* `name` is "Simd" or "Mask" followed by `end` ('\0' for the name itself,
  * '[' for the spelling of a written-out type). Called on every identifier
  * a call, method call or index starts with, so it rejects at the first
@@ -679,6 +674,11 @@ static inline bool is_written_out_type_ident(const Iron_Node *n) {
            id->resolved_sym->sym_kind == IRON_SYM_TYPE;
 }
 
+/* `Simd` and `Mask` as the base of a type written in expression position
+ * (`Simd[UInt8, 64].load(v, 0)`), when no declaration or binding takes the
+ * name. An enum variant does not: it is never indexed, and a type
+ * annotation does not see it either (`enum Op { Mask, Shift }`). The type
+ * checker handles the rest (typecheck.c, simd_written_type). */
 static bool is_written_out_builtin_type(ResolveCtx *ctx, Iron_Node *n) {
     if (!n || n->kind != IRON_NODE_IDENT) return false;
     const char *name = ((Iron_Ident *)n)->name;
