@@ -6044,6 +6044,14 @@ static bool simd_ctor(TypeCtx *ctx, const char *name) {
     return sym && sym->sym_kind == IRON_SYM_TYPE && sym->type && sym->type->kind == IRON_TYPE_SIMD && !sym->type->simd.mask;
 }
 
+/* `U8x16[Int](...)`, `U8x16[Int].zero()`: an `import simd` short name is
+ * not generic (#1640). Same wording as the annotation `U8x16[Int]`. */
+static void reject_simd_alias_type_args(TypeCtx *ctx, const char *name, Iron_Span span) {
+    char msg[128];
+    snprintf(msg, sizeof(msg), "'%s' takes no type arguments", name);
+    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, NULL);
+}
+
 static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
                                             Iron_Node **generic_args, int generic_arg_count,
                                             Iron_Node **args, int arg_count,
@@ -6069,6 +6077,11 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
     mc->is_ctor_desugar = true;
     *desugared = (Iron_Node *)mc;
     if (simd_ctor(ctx, type_name)) {
+        if (generic_arg_count > 0) {
+            reject_simd_alias_type_args(ctx, type_name, span);
+            for (int i = 0; i < arg_count; i++) check_expr(ctx, args[i]);
+            return iron_type_make_primitive(IRON_TYPE_ERROR);
+        }
         mc->method = "from_lanes";
         return check_intrinsic_static(ctx, mc, type_name);
     }
@@ -8790,6 +8803,18 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 mc->resolved_type = result;
                 break;
+            }
+
+            if (mc->object && mc->object->kind == IRON_NODE_INDEX && mc->method) {
+                Iron_Node *base = ((Iron_IndexExpr *)mc->object)->object;
+                Iron_Symbol *bs = base && base->kind == IRON_NODE_IDENT && ((Iron_Ident *)base)->name
+                    ? tc_lookup(ctx, ((Iron_Ident *)base)->name) : NULL;
+                if (bs && bs->sym_kind == IRON_SYM_TYPE && bs->type && bs->type->kind == IRON_TYPE_SIMD) {
+                    reject_simd_alias_type_args(ctx, ((Iron_Ident *)base)->name, mc->object->span);
+                    for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                    result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    break;
+                }
             }
 
             if (mc->object && mc->object->kind == IRON_NODE_IDENT && mc->method) {
