@@ -5680,6 +5680,20 @@ name is `E0201`. A value of one can still be held and given back
 (`val l = make()`, `take(l)`). Above a private object stand the stamps of
 its blocks, as above a public one.
 
+The source of a generic function, and of the methods of a generic object,
+is in the stub whole, since the program that uses the stub instantiates
+them. What that source calls is declared in the stub as well, without
+`pub` unless the library wrote it: a private function by its signature
+(the library's archive defines it, as it does a public one), a private
+generic function by its whole source, an `extern func` as the library
+declares it, and a private method inside its object; and, in turn, what
+those name. These are private to the stub in the same way: calling one
+from another file is `E0320`, and a function of the program with the name
+of one is `E0201`. A name is taken from the text, so a private function
+named like a parameter or a field of what the stub prints is declared too.
+A private global that such a source reads or writes is not declared: a
+program that instantiates the source gets `E0200`.
+
 A value of an interface, and a list of them, is stored the same way in the
 library and in a program that uses its stub, whatever the code of either
 does: over every object the stub declares for the interface, the private

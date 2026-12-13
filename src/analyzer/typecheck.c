@@ -1445,9 +1445,10 @@ static bool report_private_use(TypeCtx *ctx, Iron_Span decl_span, Iron_Span use_
     if (!decl_span.filename || !use_file) return false;
     if (strcmp(decl_span.filename, use_file) == 0) return false;
     /* A top-level declaration of a library stub without `pub` is a private
-     * type of the library (#1430), and an `init` without `pub` is one the
-     * library keeps to itself (#1611): `in_stub` is set for both. The
-     * other members of a stub's objects stay exempt (#1615). */
+     * type of the library (#1430), an `init` without `pub` is one the
+     * library keeps to itself (#1611), and a method without `pub` is one
+     * a generic body of the stub calls (#1614): `in_stub` is set for all
+     * three. The fields of a stub's objects stay exempt (#1615). */
     if (iron_stdlib_origin_classify(decl_span.filename) != 0 &&
         !(in_stub && iron_origin_is_library_stub(decl_span.filename)))
         return false;
@@ -10071,7 +10072,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                     md->is_pub ||
                                         method_implements_interface(
                                             ctx, md->type_name, md->method_name),
-                                    md->span, mc->span, true, what_m, md->is_init);
+                                    md->span, mc->span, true, what_m, true);
                             }
                             check_method_call_args(
                                 ctx, mc, md,

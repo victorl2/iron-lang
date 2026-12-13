@@ -237,6 +237,12 @@ parameters, `var` parameters, the hidden result of a `readonly` function
 that returns a fixed array), it is extern, and C emission writes its
 prototype with the function that writes the library's own
 (`emit_func_signature`). `tests/integration/stub_abi.sh` compares the two.
+A private function or method is declared the same way when the source of a
+generic function or object in the stub names it (`StubPrivate` and
+`StubMethod`, `printer.c`): the consumer instantiates that source and calls
+the archive's function, which a library build always keeps and emits with
+external linkage. `tests/integration/stub_private_funcs.sh` runs each shape
+against the same program built from the library's source.
 
 The two builds also each emit the types that cross between them. For an
 interface that means its tag enum, its union and its split list
