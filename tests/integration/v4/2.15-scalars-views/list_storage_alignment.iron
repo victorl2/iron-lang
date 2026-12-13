@@ -1,5 +1,3 @@
-import simd
-
 func grow(var xs: [UInt8]) {
     for i in range(32) { xs.push(7) }
 }
@@ -11,10 +9,10 @@ func transfer(var dest: [UInt8], var src: [UInt8]) { dest = src.take() }
 func size(xs: [UInt8, align: 64]) -> Int { return xs.len() }
 
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func edit(var xs: [U8x32], fill: UInt8) -> Int {
-    xs.push(U8x32.splat(fill))
-    xs.insert(0, U8x32.splat(23))
-    xs[0] = U8x32.splat(41)
+func edit(var xs: [Simd[UInt8, 32]], fill: UInt8) -> Int {
+    xs.push(Simd[UInt8, 32].splat(fill))
+    xs.insert(0, Simd[UInt8, 32].splat(23))
+    xs[0] = Simd[UInt8, 32].splat(41)
     val head = xs[0]
     val next = xs.remove(1)
     val last = xs.pop()
@@ -39,10 +37,10 @@ func main() {
     spare[0] = UInt8(57)
     bytes.commit(1)
     println("{bytes[0]}")
-    var rows: [U8x32] = []
+    var rows: [Simd[UInt8, 32]] = []
     println("{edit(rows, 17)} {edit(rows, 81)}")
-    var vectors: [U8x64] = []
-    vectors.push(U8x64.splat(7))
+    var vectors: [Simd[UInt8, 64]] = []
+    vectors.push(Simd[UInt8, 64].splat(7))
     val v = vectors.pop()
     println("{v[0]}")
 }

@@ -3450,7 +3450,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         if (sym) {
             base = sym->type;
             if (base && base->kind == IRON_TYPE_SIMD && ann->generic_arg_count)
-                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ann->span, "SIMD alias takes no type arguments", NULL);
+                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, ann->span, "a vector type takes no further type arguments", NULL);
             if (sym->sym_kind == IRON_SYM_INTERFACE && !sym->is_pub)
                 report_private_interface(ctx, sym, ann->span, ann->in_reflection_body);
             /* Phase 33 OQ-01 (Plan 33-02): enforce generic-object constraints
@@ -5552,17 +5552,16 @@ static Iron_Type *intr_finish(Iron_MethodCallExpr *mc, Iron_Intrinsic id, Iron_T
 /* `T.f(...)` on a type name: Float.from_bits(u), Int64.from_bits(u),
  * Hint.likely(c), String.from_utf8(b), StringBuilder.new() /
  * with_capacity(n). NULL when the call is not one of them. */
-static Iron_Type *simd_long_form_ident(Iron_Node *n);
+static Iron_Type *simd_written_type_ident(Iron_Node *n);
 static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                          const char *type_name) {
     if (!type_name || !mc->method) return NULL;
     /* A binding of that name shadows the type. */
     Iron_Symbol *local = tc_lookup(ctx, type_name);
     if (local && local->sym_kind != IRON_SYM_TYPE) return NULL;
-    Iron_Type *vector = local && local->type && local->type->kind == IRON_TYPE_SIMD ? local->type : NULL;
-    /* `Simd[UInt8, 64].load(v, 0)`, read by simd_long_form. */
-    if (!vector && !local && (type_name[0] == 'S' || type_name[0] == 'M'))
-        vector = simd_long_form_ident(mc->object);
+    /* `Simd[UInt8, 64].load(v, 0)`, read by simd_written_type. */
+    Iron_Type *vector = !local && (type_name[0] == 'S' || type_name[0] == 'M')
+        ? simd_written_type_ident(mc->object) : NULL;
     if (vector) {
         const Iron_IntrinsicInfo *op = iron_intrinsic_find(mc->method,
             vector->simd.mask ? IRON_INTR_RECV_MASK : IRON_INTR_RECV_VECTOR, true);
@@ -5795,7 +5794,7 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                     !result || result->kind != IRON_TYPE_SIMD || result->simd.mask ||
                     result->simd.elem->kind != IRON_TYPE_UINT8) {
                     emit_error(ctx, IRON_ERR_ARG_TYPE, mc->span,
-                               "lookup requires a U8x16 table and unsigned byte vector indices", NULL);
+                               "lookup requires a Simd[UInt8, 16] table and unsigned byte vector indices", NULL);
                     return intr_error(mc);
                 }
                 /* x86 baseline lacks SSSE3. A multiversion entry point also
@@ -5873,7 +5872,7 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                 !iron_type_equals(v->simd.elem, elem)) {
                 emit_error(ctx, IRON_ERR_ARG_TYPE, mc->span,
                            "blocks requires a vector type with the same element type as its view",
-                           "for example, for block in bytes.blocks[U8x64](0)");
+                           "for example, for block in bytes.blocks[Simd[UInt8, 64]](0)");
                 return intr_error(mc);
             }
             intr_arg(ctx, mc, 0, elem);
@@ -6124,19 +6123,6 @@ static void bind_from_expected_instance(Iron_Node *tmpl, Iron_Type *expd,
 /* `Channel[Int](4)`: build the `Channel.new(4)` call the pipeline knows,
  * type-check it, and apply the explicit type argument to the result. The
  * synthesized call is returned through *desugared for the lowering. */
-static bool simd_ctor(TypeCtx *ctx, const char *name) {
-    Iron_Symbol *sym = name ? tc_lookup(ctx, name) : NULL;
-    return sym && sym->sym_kind == IRON_SYM_TYPE && sym->type && sym->type->kind == IRON_TYPE_SIMD && !sym->type->simd.mask;
-}
-
-/* `U8x16[Int](...)`, `U8x16[Int].zero()`: an `import simd` short name is
- * not generic (#1640). Same wording as the annotation `U8x16[Int]`. */
-static void reject_simd_alias_type_args(TypeCtx *ctx, const char *name, Iron_Span span) {
-    char msg[128];
-    snprintf(msg, sizeof(msg), "'%s' takes no type arguments", name);
-    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, NULL);
-}
-
 /* `name` is "Simd" or "Mask" followed by `end` ('\0' for the name itself,
  * '[' for the spelling of a written-out type). Called on every identifier
  * a call, method call or index starts with, so it rejects at the first
@@ -6151,16 +6137,16 @@ static inline bool simd_base_name(const char *n, char end) {
 /* `Simd` or `Mask` as the base of a type written in expression position:
  * the resolver left the name with no symbol because nothing declares it
  * (resolve.c, is_written_out_builtin_type). */
-static bool is_simd_long_base(Iron_Node *n) {
+static bool is_simd_type_base(Iron_Node *n) {
     if (!n || n->kind != IRON_NODE_IDENT) return false;
     Iron_Ident *id = (Iron_Ident *)n;
     return !id->resolved_sym && simd_base_name(id->name, '\0');
 }
 
-/* The identifier simd_long_form puts in place of `Simd[UInt8, 16]`: its
+/* The identifier simd_written_type puts in place of `Simd[UInt8, 16]`: its
  * name is the type's spelling, which no binding can have, and its symbol
  * holds the type. NULL for any other node. */
-static Iron_Type *simd_long_form_ident(Iron_Node *n) {
+static Iron_Type *simd_written_type_ident(Iron_Node *n) {
     if (!n || n->kind != IRON_NODE_IDENT) return NULL;
     Iron_Ident *id = (Iron_Ident *)n;
     Iron_Symbol *s = id->resolved_sym;
@@ -6173,13 +6159,13 @@ static Iron_Type *simd_long_form_ident(Iron_Node *n) {
  * valid, reported where it is written as in a type annotation (E0371).
  * Otherwise the vector or mask type, and *slot is replaced by an
  * identifier bound to it, so the rest of the checker and the later passes
- * see what they see for the short name (U8x64) of `import simd`. A later
- * visit of the same node finds that identifier. */
-static Iron_Type *simd_long_form(TypeCtx *ctx, Iron_Node **slot) {
+ * see a named type, as they do for `Int64.from_bits(u)`. A later visit of
+ * the same node finds that identifier. */
+static Iron_Type *simd_written_type(TypeCtx *ctx, Iron_Node **slot) {
     Iron_Node *n = *slot;
-    Iron_Type *done = simd_long_form_ident(n);
+    Iron_Type *done = simd_written_type_ident(n);
     if (done) return done;
-    if (!n || n->kind != IRON_NODE_INDEX || !is_simd_long_base(((Iron_IndexExpr *)n)->object))
+    if (!n || n->kind != IRON_NODE_INDEX || !is_simd_type_base(((Iron_IndexExpr *)n)->object))
         return NULL;
     Iron_Node *ann = type_ann_from_expr(ctx, n);
     if (!ann) {
@@ -6199,7 +6185,7 @@ static Iron_Type *simd_long_form(TypeCtx *ctx, Iron_Node **slot) {
     const char *name = iron_type_to_string(t, ctx->arena);
     Iron_Symbol *sym = id && name
         ? iron_symbol_create(ctx->arena, name, IRON_SYM_TYPE, NULL, n->span) : NULL;
-    if (!sym) iron_oom_abort("typecheck.c:simd_long_form");
+    if (!sym) iron_oom_abort("typecheck.c:simd_written_type");
     memset(id, 0, sizeof(*id));
     sym->type = t;
     id->kind = IRON_NODE_IDENT;
@@ -6217,19 +6203,12 @@ static Iron_Type *simd_long_form(TypeCtx *ctx, Iron_Node **slot) {
 #define SIMD_NAME_START(n) ((n) && ((n)[0] == 'S' || (n)[0] == 'M'))
 
 /* The receiver or callee `n` may be a written-out vector type: an index,
- * or an identifier starting like one. simd_long_form decides. */
-#define SIMD_LONG_FORM_CANDIDATE(n) \
+ * or an identifier starting like one. simd_written_type decides. */
+#define SIMD_WRITTEN_TYPE_CANDIDATE(n) \
     ((n) && ((n)->kind == IRON_NODE_INDEX || \
              ((n)->kind == IRON_NODE_IDENT && SIMD_NAME_START(((Iron_Ident *)(n))->name))))
 
-/* The spelling of an `import simd` short name starts this way (U8x16,
- * I64x2, F32x4, M8x128). */
-static inline bool simd_alias_like(const char *n) {
-    return n && (n[0] == 'U' || n[0] == 'I' || n[0] == 'F' || n[0] == 'M') &&
-           n[1] >= '1' && n[1] <= '8';
-}
-
-/* `type_sym`: the symbol of a vector type written out (simd_long_form);
+/* `type_sym`: the symbol of a vector type written out (simd_written_type);
  * NULL for a name, which is looked up. */
 static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
                                             Iron_Node **generic_args, int generic_arg_count,
@@ -6255,12 +6234,7 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
     mc->arg_count = arg_count;
     mc->is_ctor_desugar = true;
     *desugared = (Iron_Node *)mc;
-    if (simd_ctor(ctx, type_name) || simd_long_form_ident((Iron_Node *)ns)) {
-        if (generic_arg_count > 0) {
-            reject_simd_alias_type_args(ctx, type_name, span);
-            for (int i = 0; i < arg_count; i++) check_expr(ctx, args[i]);
-            return iron_type_make_primitive(IRON_TYPE_ERROR);
-        }
+    if (simd_written_type_ident((Iron_Node *)ns)) {
         mc->method = "from_lanes";
         return check_intrinsic_static(ctx, mc, type_name);
     }
@@ -8028,12 +8002,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
             Iron_Type *expd = take_expected(ctx, node);
 
-            /* `Simd[UInt8, 16](1, ..., 16)` (#1506) is built as the short
-             * name builds it; a mask has no call form (`M8x16(...)` has
-             * none either). */
+            /* `Simd[UInt8, 16](1, ..., 16)` (#1506) builds a vector from
+             * its lanes; a mask has no call form. */
             {
-                Iron_Type *lt = SIMD_LONG_FORM_CANDIDATE(ce->callee)
-                    ? simd_long_form(ctx, &ce->callee) : NULL;
+                Iron_Type *lt = SIMD_WRITTEN_TYPE_CANDIDATE(ce->callee)
+                    ? simd_written_type(ctx, &ce->callee) : NULL;
                 if (lt) {
                     Iron_Ident *lid = (Iron_Ident *)ce->callee;
                     if (lt->kind == IRON_TYPE_SIMD && !lt->simd.mask) {
@@ -8108,7 +8081,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
                 if (cb && cb->kind == IRON_NODE_IDENT && ((Iron_Ident *)cb)->name &&
-                    (ctor_desugar_method(((Iron_Ident *)cb)->name) || simd_ctor(ctx, ((Iron_Ident *)cb)->name))) {
+                    ctor_desugar_method(((Iron_Ident *)cb)->name)) {
                     result = check_container_construct(ctx, ((Iron_Ident *)cb)->name,
                                                        cga, cgn, ce->args, ce->arg_count,
                                                        ce->span, &ce->desugared, expd, NULL);
@@ -8869,10 +8842,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
             /* `Simd[UInt8, 64].load(v, 0)` (#1506): the receiver becomes
-             * what the short name is, checked below. */
+             * an identifier bound to the type, checked below. */
             {
-                Iron_Type *lt = SIMD_LONG_FORM_CANDIDATE(mc->object)
-                    ? simd_long_form(ctx, &mc->object) : NULL;
+                Iron_Type *lt = SIMD_WRITTEN_TYPE_CANDIDATE(mc->object)
+                    ? simd_written_type(ctx, &mc->object) : NULL;
                 if (lt && lt->kind == IRON_TYPE_ERROR) {
                     for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
                     result = mc->resolved_type = lt;
@@ -9064,19 +9037,6 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
                 mc->resolved_type = result;
                 break;
-            }
-
-            if (mc->object && mc->object->kind == IRON_NODE_INDEX && mc->method) {
-                Iron_Node *base = ((Iron_IndexExpr *)mc->object)->object;
-                Iron_Symbol *bs = base && base->kind == IRON_NODE_IDENT &&
-                                  simd_alias_like(((Iron_Ident *)base)->name)
-                    ? tc_lookup(ctx, ((Iron_Ident *)base)->name) : NULL;
-                if (bs && bs->sym_kind == IRON_SYM_TYPE && bs->type && bs->type->kind == IRON_TYPE_SIMD) {
-                    reject_simd_alias_type_args(ctx, ((Iron_Ident *)base)->name, mc->object->span);
-                    for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
-                    result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
-                    break;
-                }
             }
 
             if (mc->object && mc->object->kind == IRON_NODE_IDENT && mc->method) {
@@ -10951,7 +10911,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * method call that used to spell these (`Channel.new(4)`), so
              * the construct is type-checked as that call and lowered
              * through it; `desugared` carries the synthetic node. */
-            if (ce->type_name && (ctor_desugar_method(ce->type_name) || simd_ctor(ctx, ce->type_name))) {
+            if (ce->type_name && ctor_desugar_method(ce->type_name)) {
                 result = check_container_construct(ctx, ce->type_name,
                                                    ce->generic_args, ce->generic_arg_count,
                                                    ce->args, ce->arg_count, ce->span,
@@ -11186,7 +11146,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * resolver gave the name no symbol, so this is the error. */
             if (idx_e->object && idx_e->object->kind == IRON_NODE_IDENT &&
                 SIMD_NAME_START(((Iron_Ident *)idx_e->object)->name) &&
-                is_simd_long_base(idx_e->object)) {
+                is_simd_type_base(idx_e->object)) {
                 Iron_Node *ann = type_ann_from_expr(ctx, node);
                 Iron_Type *t = ann ? resolve_type_annotation(ctx, ann) : NULL;
                 if (!t || t->kind != IRON_TYPE_ERROR) {

@@ -1,5 +1,3 @@
-import simd
-
 //iron:target=x86-64-v3+pclmul
 func parity(x: UInt64) -> UInt64 { return x.prefix_xor() }
 

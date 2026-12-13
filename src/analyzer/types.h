@@ -225,7 +225,6 @@ Iron_Type *iron_type_make_ptr(Iron_Arena *a, Iron_Type *pointee, bool is_uncheck
 
 /* A fixed-width lane vector or its comparison mask. Invalid shapes return NULL. */
 Iron_Type *iron_type_make_simd(Iron_Arena *a, Iron_Type *elem, unsigned lanes, bool mask);
-Iron_Type *iron_type_simd_alias(Iron_Arena *a, const char *name);
 unsigned iron_simd_lane_bits(Iron_TypeKind kind);
 
 /* Construct a view type: View[elem] (is_mut false) or ViewMut[elem]. */

@@ -1,10 +1,8 @@
-import simd
-
 func count_commas(input: Bytes) -> Int {
     var count = 0
     var i = 0
     while i < input.len() {
-        val block = U8x64.load_or(input, i, 0)
+        val block = Simd[UInt8, 64].load_or(input, i, 0)
         count += (block == 44).count()
         i += 64
     }
@@ -25,24 +23,24 @@ func main() {
     for tail in range(64) {
         val width = tail + 1
         val slice = source.slice(1, width + 1)
-        val block = U8x64.load_or(slice, 0, 255)
+        val block = Simd[UInt8, 64].load_or(slice, 0, 255)
         assert((block == 255).bits() == ((~UInt64(0) << tail) << 1), "packed lane order")
         assert((block == 255).count() == 64 - width, "filled lane count")
         assert(block[width - 1] == source[width], "last valid lane")
     }
-    val lanes = U8x32.load(source, 0)
+    val lanes = Simd[UInt8, 32].load(source, 0)
     for i in range(32) {
-        val selected = lanes == U8x32.splat(source[i])
+        val selected = lanes == Simd[UInt8, 32].splat(source[i])
         assert(selected.bits() == (UInt64(1) << i), "32-byte mask lane order")
     }
-    val indices = U8x16.iota()
+    val indices = Simd[UInt8, 16].iota()
     val mask: Mask[UInt8, 16] = indices >= 8
-    val chosen = mask.select(indices, U8x16.splat(99))
+    val chosen = mask.select(indices, Simd[UInt8, 16].splat(99))
     println("{mask_positions(indices)} {chosen[7]} {chosen[8]}")
     val table = indices + 100
     val lookup = table.lookup(indices + 16)
-    println("{lookup[5]} {U8x16.splat(252).add_sat(indices)[15]}")
+    println("{lookup[5]} {Simd[UInt8, 16].splat(252).add_sat(indices)[15]}")
     var bytes: [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     chosen.with(0, 42).store(bytes.view_mut(), 0)
-    println("{U8x16.load(bytes.view(), 0)[0]} {bytes[15]}")
+    println("{Simd[UInt8, 16].load(bytes.view(), 0)[0]} {bytes[15]}")
 }

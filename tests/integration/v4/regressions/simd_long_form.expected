@@ -2,7 +2,7 @@ exact 13 13
 zero 0 iota 15 call 4 same true
 load_or 3 200 200 array 7
 float 6 signed -3 top 7
-mask 5 5 wide 3
+mask 5 2 wide 3
 concat 1 9
 args 1 2 4 6 false
 generic 1 1 8

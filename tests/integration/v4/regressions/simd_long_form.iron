@@ -1,17 +1,20 @@
--- `Simd[T, N]` and `Mask[T, N]` written out wherever the `import simd`
--- short names go (#1506): as the receiver of a constructor, as a
--- constructor call and as a type argument. Each result is compared with
--- the short name's.
-import simd
+-- `Simd[T, N]` and `Mask[T, N]` written out are the one spelling of a
+-- vector or mask type (#1506, #1729): as the receiver of a constructor,
+-- as a constructor call and as a type argument. No import is needed.
 
 func count_exact(sums: [UInt8], target: UInt8) -> Int {
     val block = Simd[UInt8, 64].load(sums, 0)
     return (block == Simd[UInt8, 64].splat(target)).bits().count_ones()
 }
 
-func count_exact_short(sums: [UInt8], target: UInt8) -> Int {
-    val block: Simd[UInt8, 64] = U8x64.load(sums, 0)
-    return (block == U8x64.splat(target)).bits().count_ones()
+func count_exact_scalar(sums: [UInt8], target: UInt8) -> Int {
+    var n = 0
+    for s in sums {
+        if s == target {
+            n += 1
+        }
+    }
+    return n
 }
 
 func id[T](x: T) -> T {
@@ -39,13 +42,12 @@ func main() {
             k = 0
         }
     }
-    println("exact {count_exact(sums, 3)} {count_exact_short(sums, 3)}")
+    println("exact {count_exact(sums, 3)} {count_exact_scalar(sums, 3)}")
 
     val z = Simd[UInt8, 16].zero()
     val io = Simd[UInt8, 16].iota()
     val lit = Simd[UInt8, 16](1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
-    val short = U8x16(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
-    println("zero {z.reduce_add()} iota {io[15]} call {lit[3]} same {(lit == short).all()}")
+    println("zero {z.reduce_add()} iota {io[15]} call {lit[3]} same {(lit == io + 1).all()}")
 
     val part = Simd[UInt8, 16].load_or(sums, 56, 200)
     val arr = Simd[UInt8, 8].from_array(Simd[UInt8, 8].iota().to_array())
@@ -57,7 +59,7 @@ func main() {
 
     val m = Mask[UInt8, 16].from_bits(UInt64(5))
     val wide = Mask[UInt8, 128].from_bits((UInt64(1), UInt64(3)))
-    println("mask {m.bits()} {M8x16.from_bits(UInt64(5)).bits()} wide {wide.count()}")
+    println("mask {m.bits()} {m.count()} wide {wide.count()}")
 
     val both = Simd.concat(lit, Simd[UInt8, 16].splat(9))
     println("concat {both[0]} {both[31]}")

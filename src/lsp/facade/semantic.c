@@ -277,7 +277,7 @@ static bool tok_visit(Iron_Visitor *v, Iron_Node *n) {
             size_t off = offset_of(c->doc, n->span.line, n->span.col);
             /* `Simd[UInt8, 16].load(v, 0)`: the checker binds the type
              * written out as one identifier spelled like it (typecheck.c,
-             * simd_long_form). The token is its base name, as in a type. */
+             * simd_written_type). The token is its base name, as in a type. */
             const char *word = id->name;
             if (strncmp(word, "Simd[", 5) == 0) word = "Simd";
             else if (strncmp(word, "Mask[", 5) == 0) word = "Mask";

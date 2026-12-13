@@ -72,15 +72,15 @@ __attribute__((always_inline)) int64_t Iron_mysql_kernel_read_length(Iron_View_u
 entry_b1:;
     int8_t _v86;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 7
+#define IRON_SITE "mysql_length.iron", 5
     bool _v84;
 #define _v6 (*_v3)
     bool _v8 = _v2 < ((int64_t)0LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 14
+#define IRON_SITE "mysql_length.iron", 12
     int8_t _v29;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 7
+#define IRON_SITE "mysql_length.iron", 5
     _v84 = true;
     if (_v8) goto or_merge_1_b3; else goto or_rhs_0_b2;
 or_rhs_0_b2:;
@@ -94,67 +94,67 @@ if_then_2_b4:;
     goto drop_cleanup_5_b7;
 if_merge_3_b5:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 8
+#define IRON_SITE "mysql_length.iron", 6
     uint8_t _v16 = _v1.ptr[iron_bounds_idx(_v2, _v1.len, IRON_SITE)];
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 9
+#define IRON_SITE "mysql_length.iron", 7
     if (_v16 < ((uint8_t)251LL)) goto if_then_6_b8; else goto if_merge_7_b9;
 return_exit_4_b6:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 7
+#define IRON_SITE "mysql_length.iron", 5
     return ((int64_t)_v13);
 drop_cleanup_5_b7:;
     goto return_exit_4_b6;
 if_then_6_b8:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 10
+#define IRON_SITE "mysql_length.iron", 8
     _v6 = (/* cast */ (uint64_t)_v16);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 11
+#define IRON_SITE "mysql_length.iron", 9
     int8_t _v20 = (int64_t)1LL;
     goto drop_cleanup_9_b11;
 if_merge_7_b9:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 13
+#define IRON_SITE "mysql_length.iron", 11
     if (_v16 == ((uint8_t)251LL)) goto if_then_10_b12; else goto if_merge_11_b13;
 return_exit_8_b10:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 11
+#define IRON_SITE "mysql_length.iron", 9
     return ((int64_t)_v20);
 drop_cleanup_9_b11:;
     goto return_exit_8_b10;
 if_then_10_b12:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 13
+#define IRON_SITE "mysql_length.iron", 11
     int64_t _v26 = (int64_t)(-(((int64_t)1LL)));
     goto drop_cleanup_13_b15;
 if_merge_11_b13:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 14
+#define IRON_SITE "mysql_length.iron", 12
     int8_t _v30 = (int64_t)2LL;
     _v29 = ((int64_t)_v30);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 15
+#define IRON_SITE "mysql_length.iron", 13
     if (_v16 == ((uint8_t)253LL)) goto if_then_14_b16; else goto if_else_16_b18;
 return_exit_12_b14:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 13
+#define IRON_SITE "mysql_length.iron", 11
     return _v26;
 drop_cleanup_13_b15:;
     goto return_exit_12_b14;
 if_then_14_b16:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 15
+#define IRON_SITE "mysql_length.iron", 13
     _v29 = ((int64_t)3LL);
     goto if_merge_15_b17;
 if_merge_15_b17:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 18
+#define IRON_SITE "mysql_length.iron", 16
     int64_t _v43 = _v1.len;
     if (((int64_t)_v29) >= (_v43 - _v2)) goto if_then_26_b28; else goto if_merge_27_b29;
 if_else_16_b18:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 16
+#define IRON_SITE "mysql_length.iron", 14
     if (_v16 == ((uint8_t)254LL)) goto if_then_17_b19; else goto if_else_19_b21;
 if_then_17_b19:;
     int8_t _v36 = (int64_t)8LL;
@@ -164,11 +164,11 @@ if_then_17_b19:;
 if_merge_18_b20:;
     int8_t _v82 = _v86;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 15
+#define IRON_SITE "mysql_length.iron", 13
     goto if_merge_15_b17;
 if_else_19_b21:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 17
+#define IRON_SITE "mysql_length.iron", 15
     if (_v16 != ((uint8_t)252LL)) goto if_then_20_b22; else goto if_merge_21_b23;
 if_then_20_b22:;
     int8_t _v39 = (int64_t)0LL;
@@ -176,11 +176,11 @@ if_then_20_b22:;
 if_merge_21_b23:;
     _v86 = ((int64_t)_v30);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 16
+#define IRON_SITE "mysql_length.iron", 14
     goto if_merge_18_b20;
 return_exit_22_b24:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 17
+#define IRON_SITE "mysql_length.iron", 15
     return ((int64_t)_v39);
 drop_cleanup_23_b25:;
     goto drop_cleanup_24_b26;
@@ -190,37 +190,37 @@ drop_cleanup_25_b27:;
     goto return_exit_22_b24;
 if_then_26_b28:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 18
+#define IRON_SITE "mysql_length.iron", 16
     int8_t _v46 = (int64_t)0LL;
     goto drop_cleanup_29_b31;
 if_merge_27_b29:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 19
+#define IRON_SITE "mysql_length.iron", 17
     if (((int64_t)_v29) == ((int64_t)8LL)) goto if_then_30_b32; else goto if_else_32_b34;
 return_exit_28_b30:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 18
+#define IRON_SITE "mysql_length.iron", 16
     return ((int64_t)_v46);
 drop_cleanup_29_b31:;
     goto return_exit_28_b30;
 if_then_30_b32:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 19
+#define IRON_SITE "mysql_length.iron", 17
     uint64_t _v56 = iron_view_load_u64_le_or(_v1, (_v2 + ((int64_t)1LL)), ((uint8_t)0LL));
     _v6 = _v56;
     goto if_merge_31_b33;
 if_merge_31_b33:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 24
+#define IRON_SITE "mysql_length.iron", 22
     return (((int64_t)_v29) + ((int64_t)1LL));
 if_else_32_b34:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 21
+#define IRON_SITE "mysql_length.iron", 19
     uint8_t _v59 = _v1.ptr[iron_bounds_idx((_v2 + ((int64_t)1LL)), _v1.len, IRON_SITE)];
     uint8_t _v63 = _v1.ptr[iron_bounds_idx((_v2 + ((int64_t)2LL)), _v1.len, IRON_SITE)];
     _v6 = ((/* cast */ (uint64_t)_v59) | ((uint64_t)((uint64_t)(/* cast */ (uint64_t)_v63) << 8)));
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 22
+#define IRON_SITE "mysql_length.iron", 20
     if (((int64_t)_v29) == ((int64_t)3LL)) goto if_then_33_b35; else goto if_merge_34_b36;
 if_then_33_b35:;
     uint64_t _v71 = _v6;
@@ -229,7 +229,7 @@ if_then_33_b35:;
     goto if_merge_34_b36;
 if_merge_34_b36:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 19
+#define IRON_SITE "mysql_length.iron", 17
     goto if_merge_31_b33;
 }
 #undef _v6
@@ -240,112 +240,112 @@ entry_b1:;
     int8_t _v66;
     int64_t _v69;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 30
+#define IRON_SITE "mysql_length.iron", 28
     int64_t _v5 = _v1.len;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 35
+#define IRON_SITE "mysql_length.iron", 33
     uint8_t _v18;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 36
+#define IRON_SITE "mysql_length.iron", 34
     int8_t _v20;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 46
+#define IRON_SITE "mysql_length.iron", 44
     int64_t _v41;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 30
+#define IRON_SITE "mysql_length.iron", 28
     if (_v5 == ((int64_t)0LL)) goto if_then_0_b2; else goto if_merge_1_b3;
 if_then_0_b2:;
     int8_t _v8 = (int64_t)0LL;
     goto drop_cleanup_3_b5;
 if_merge_1_b3:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 31
+#define IRON_SITE "mysql_length.iron", 29
     if (_v2 < ((uint64_t)251LL)) goto if_then_4_b6; else goto if_merge_5_b7;
 return_exit_2_b4:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 30
+#define IRON_SITE "mysql_length.iron", 28
     return ((int64_t)_v8);
 drop_cleanup_3_b5:;
     goto return_exit_2_b4;
 if_then_4_b6:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 32
+#define IRON_SITE "mysql_length.iron", 30
     _v1.ptr[iron_bounds_idx(((int64_t)0LL), _v1.len, IRON_SITE)] = (/* cast */ (uint8_t)_v2);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 33
+#define IRON_SITE "mysql_length.iron", 31
     int8_t _v15 = (int64_t)1LL;
     goto drop_cleanup_7_b9;
 if_merge_5_b7:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 35
+#define IRON_SITE "mysql_length.iron", 33
     uint8_t _v19 = (uint8_t)252LL;
     _v18 = _v19;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 36
+#define IRON_SITE "mysql_length.iron", 34
     int8_t _v21 = (int64_t)2LL;
     _v20 = ((int64_t)_v21);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 37
+#define IRON_SITE "mysql_length.iron", 35
     if (_v2 >= ((uint64_t)16777216LL)) goto if_then_8_b10; else goto if_else_10_b12;
 return_exit_6_b8:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 33
+#define IRON_SITE "mysql_length.iron", 31
     return ((int64_t)_v15);
 drop_cleanup_7_b9:;
     goto return_exit_6_b8;
 if_then_8_b10:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 38
+#define IRON_SITE "mysql_length.iron", 36
     _v18 = ((uint8_t)254LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 39
+#define IRON_SITE "mysql_length.iron", 37
     _v20 = ((int64_t)8LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 37
+#define IRON_SITE "mysql_length.iron", 35
     goto if_merge_9_b11;
 if_merge_9_b11:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 44
+#define IRON_SITE "mysql_length.iron", 42
     int64_t _v31 = _v1.len;
     if (((int64_t)_v20) >= _v31) goto if_then_13_b15; else goto if_merge_14_b16;
 if_else_10_b12:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 40
+#define IRON_SITE "mysql_length.iron", 38
     bool _v27 = _v2 >= ((uint64_t)65536LL);
     _v66 = ((int64_t)_v21);
     _v67 = _v19;
     if (_v27) goto if_then_11_b13; else goto if_merge_12_b14;
 if_then_11_b13:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 41
+#define IRON_SITE "mysql_length.iron", 39
     uint8_t _v28 = (uint8_t)253LL;
     _v18 = _v28;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 42
+#define IRON_SITE "mysql_length.iron", 40
     int8_t _v29 = (int64_t)3LL;
     _v20 = ((int64_t)_v29);
     _v66 = ((int64_t)_v29);
     _v67 = _v28;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 40
+#define IRON_SITE "mysql_length.iron", 38
     goto if_merge_12_b14;
 if_merge_12_b14:;
     int8_t _v61 = _v66;
     uint8_t _v59 = _v67;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 37
+#define IRON_SITE "mysql_length.iron", 35
     goto if_merge_9_b11;
 if_then_13_b15:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 44
+#define IRON_SITE "mysql_length.iron", 42
     int8_t _v33 = (int64_t)0LL;
     goto drop_cleanup_16_b18;
 if_merge_14_b16:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 45
+#define IRON_SITE "mysql_length.iron", 43
     _v1.ptr[iron_bounds_idx(((int64_t)0LL), _v1.len, IRON_SITE)] = _v18;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 46
+#define IRON_SITE "mysql_length.iron", 44
     int64_t _v40 = Iron_range(((int64_t)_v20));
     _v41 = ((int64_t)0LL);
     int8_t _v71 = (int64_t)8LL;
@@ -353,7 +353,7 @@ if_merge_14_b16:;
     goto while_header_17_b19;
 return_exit_15_b17:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 44
+#define IRON_SITE "mysql_length.iron", 42
     return ((int64_t)_v33);
 drop_cleanup_16_b18:;
     goto return_exit_15_b17;
@@ -362,10 +362,10 @@ drop_cleanup_16_b18:;
         if (!( (_v41 < _v40) )) break;
         while_body_18_b20:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 47
+#define IRON_SITE "mysql_length.iron", 45
         _v1.ptr[iron_bounds_idx((_v41 + ((int64_t)1LL)), _v1.len, IRON_SITE)] = (/* cast */ (uint8_t)iron_shr_u64(_v2, _v69, IRON_SITE));
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 46
+#define IRON_SITE "mysql_length.iron", 44
         goto while_step_20_b22;
         while_step_20_b22:;
         _v41 = (_v41 + ((int64_t)1LL));
@@ -375,7 +375,7 @@ drop_cleanup_16_b18:;
     goto while_exit_19_b21;
 while_exit_19_b21:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 49
+#define IRON_SITE "mysql_length.iron", 47
     return (((int64_t)_v20) + ((int64_t)1LL));
 }
 
@@ -387,17 +387,17 @@ entry_b1:;
     int64_t _v97;
     int64_t _v104;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 56
+#define IRON_SITE "mysql_length.iron", 54
     int64_t _v7;
     _v7 = ((int64_t)0LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 57
+#define IRON_SITE "mysql_length.iron", 55
     int64_t _v9 = _v3.len;
     int64_t _v13 = Iron_range((_v9 / ((int64_t)2LL)));
     int64_t _v14;
     _v14 = ((int64_t)0LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 58
+#define IRON_SITE "mysql_length.iron", 56
     uint64_t _v18;
     int8_t _v85 = (int64_t)2LL;
     _v83 = ((int64_t)0LL);
@@ -408,28 +408,28 @@ entry_b1:;
     int8_t _v106 = (int64_t)2LL;
     _v104 = ((int64_t)0LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 57
+#define IRON_SITE "mysql_length.iron", 55
     goto while_header_0_b2;
 while_header_0_b2:;
     if (_v14 < _v13) goto while_body_1_b3; else goto while_exit_2_b4;
 while_body_1_b3:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 58
+#define IRON_SITE "mysql_length.iron", 56
     _v18 = ((uint64_t)0LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 59
+#define IRON_SITE "mysql_length.iron", 57
     int64_t _v22 = Iron_mysql_kernel_read_length(_v1, _v7, &_v18);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 60
+#define IRON_SITE "mysql_length.iron", 58
     if (_v22 == ((int64_t)0LL)) goto if_then_4_b6; else goto if_merge_5_b7;
 while_exit_2_b4:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 73
+#define IRON_SITE "mysql_length.iron", 71
     int64_t _v75 = _v1.len;
     return (_v7 == _v75);
 while_step_3_b5:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 57
+#define IRON_SITE "mysql_length.iron", 55
     _v14 = (_v14 + ((int64_t)1LL));
     _v83 = (_v83 + ((int64_t)_v85));
     _v90 = (_v90 + ((int64_t)_v92));
@@ -438,16 +438,16 @@ while_step_3_b5:;
     goto while_header_0_b2;
 if_then_4_b6:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 60
+#define IRON_SITE "mysql_length.iron", 58
     bool _v25 = false;
     goto drop_cleanup_7_b9;
 if_merge_5_b7:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 61
+#define IRON_SITE "mysql_length.iron", 59
     if (_v22 < ((int64_t)0LL)) goto if_then_10_b12; else goto if_else_12_b14;
 return_exit_6_b8:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 60
+#define IRON_SITE "mysql_length.iron", 58
     return _v25;
 drop_cleanup_7_b9:;
     goto drop_cleanup_8_b10;
@@ -457,31 +457,31 @@ drop_cleanup_9_b11:;
     goto return_exit_6_b8;
 if_then_10_b12:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 62
+#define IRON_SITE "mysql_length.iron", 60
     _v3.ptr[iron_bounds_idx(_v83, _v3.len, IRON_SITE)] = ((uint32_t)0LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 63
+#define IRON_SITE "mysql_length.iron", 61
     _v3.ptr[iron_bounds_idx((_v90 + ((int64_t)1LL)), _v3.len, IRON_SITE)] = ((uint32_t)4294967295LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 64
+#define IRON_SITE "mysql_length.iron", 62
     int64_t _v42 = _v7 + ((int64_t)1LL);
     _v7 = _v42;
     _v82 = _v42;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 61
+#define IRON_SITE "mysql_length.iron", 59
     goto if_merge_11_b13;
 if_merge_11_b13:;
     int64_t _v77 = _v82;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 57
+#define IRON_SITE "mysql_length.iron", 55
     goto while_step_3_b5;
 if_else_12_b14:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 66
+#define IRON_SITE "mysql_length.iron", 64
     int64_t _v44 = _v7 + _v22;
     _v7 = _v44;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 67
+#define IRON_SITE "mysql_length.iron", 65
     uint64_t _v45 = _v18;
     int64_t _v46 = _v1.len;
     if (_v45 > (/* cast */ (uint64_t)(_v46 - _v44))) goto if_then_13_b15; else goto if_merge_14_b16;
@@ -490,24 +490,24 @@ if_then_13_b15:;
     goto drop_cleanup_16_b18;
 if_merge_14_b16:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 68
+#define IRON_SITE "mysql_length.iron", 66
     _v3.ptr[iron_bounds_idx(_v97, _v3.len, IRON_SITE)] = ((uint32_t)(_v2 + (/* cast */ (uint32_t)_v7)));
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 69
+#define IRON_SITE "mysql_length.iron", 67
     uint64_t _v60 = _v18;
     _v3.ptr[iron_bounds_idx((_v104 + ((int64_t)1LL)), _v3.len, IRON_SITE)] = (/* cast */ (uint32_t)_v60);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 70
+#define IRON_SITE "mysql_length.iron", 68
     uint64_t _v68 = _v18;
     int64_t _v70 = _v7 + (/* cast */ (int64_t)_v68);
     _v7 = _v70;
     _v82 = _v70;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 61
+#define IRON_SITE "mysql_length.iron", 59
     goto if_merge_11_b13;
 return_exit_15_b17:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 67
+#define IRON_SITE "mysql_length.iron", 65
     return _v51;
 drop_cleanup_16_b18:;
     goto drop_cleanup_17_b19;
@@ -522,17 +522,17 @@ drop_cleanup_19_b21:;
 IRON_SIMD_VECTORCALL Iron_Mask_uint8_tx16 Iron_mysql_kernel_escape_mask(Iron_Simd_uint8_tx16 _v1, bool _v2) {
 entry_b1:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 77
+#define IRON_SITE "mysql_length.iron", 75
     Iron_Simd_uint8_tx16 _v7 = iron_t_simd_splat(Iron_Simd_uint8_tx16, ((uint8_t)39LL));
     Iron_Mask_uint8_tx16 _v9 = iron_t_simd_eq(Iron_Mask_uint8_tx16, _v1, _v7);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 78
+#define IRON_SITE "mysql_length.iron", 76
     if (_v2) goto if_then_0_b2; else goto if_merge_1_b3;
 if_then_0_b2:;
     goto drop_cleanup_3_b5;
 if_merge_1_b3:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 79
+#define IRON_SITE "mysql_length.iron", 77
     Iron_Simd_uint8_tx16 _v14 = iron_t_simd_splat(Iron_Simd_uint8_tx16, ((uint8_t)0LL));
     Iron_Mask_uint8_tx16 _v16 = iron_t_simd_eq(Iron_Mask_uint8_tx16, _v1, _v14);
     Iron_Mask_uint8_tx16 _v18 = iron_simd_bor(_v9, _v16);
@@ -543,30 +543,30 @@ if_merge_1_b3:;
     Iron_Mask_uint8_tx16 _v30 = iron_t_simd_eq(Iron_Mask_uint8_tx16, _v1, _v28);
     Iron_Mask_uint8_tx16 _v32 = iron_simd_bor(_v25, _v30);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 80
+#define IRON_SITE "mysql_length.iron", 78
     Iron_Simd_uint8_tx16 _v35 = iron_t_simd_splat(Iron_Simd_uint8_tx16, ((uint8_t)26LL));
     Iron_Mask_uint8_tx16 _v37 = iron_t_simd_eq(Iron_Mask_uint8_tx16, _v1, _v35);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 79
+#define IRON_SITE "mysql_length.iron", 77
     Iron_Mask_uint8_tx16 _v39 = iron_simd_bor(_v32, _v37);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 80
+#define IRON_SITE "mysql_length.iron", 78
     Iron_Simd_uint8_tx16 _v42 = iron_t_simd_splat(Iron_Simd_uint8_tx16, ((uint8_t)34LL));
     Iron_Mask_uint8_tx16 _v44 = iron_t_simd_eq(Iron_Mask_uint8_tx16, _v1, _v42);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 79
+#define IRON_SITE "mysql_length.iron", 77
     Iron_Mask_uint8_tx16 _v46 = iron_simd_bor(_v39, _v44);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 80
+#define IRON_SITE "mysql_length.iron", 78
     Iron_Simd_uint8_tx16 _v49 = iron_t_simd_splat(Iron_Simd_uint8_tx16, ((uint8_t)92LL));
     Iron_Mask_uint8_tx16 _v51 = iron_t_simd_eq(Iron_Mask_uint8_tx16, _v1, _v49);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 79
+#define IRON_SITE "mysql_length.iron", 77
     Iron_Mask_uint8_tx16 _v53 = iron_simd_bor(_v46, _v51);
     return _v53;
 return_exit_2_b4:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 78
+#define IRON_SITE "mysql_length.iron", 76
     return _v9;
 drop_cleanup_3_b5:;
     goto return_exit_2_b4;
@@ -582,17 +582,17 @@ int64_t Iron_mysql_kernel_escape_extra(Iron_View_uint8_t _v1, bool _v2) {
 entry_b1:;
     int64_t _v44;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 85
+#define IRON_SITE "mysql_length.iron", 83
     int64_t _v5;
     int8_t _v6 = (int64_t)0LL;
     _v5 = ((int64_t)_v6);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 86
+#define IRON_SITE "mysql_length.iron", 84
     int64_t _v7;
     _v7 = ((int64_t)0LL);
     _v44 = ((int64_t)_v6);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 87
+#define IRON_SITE "mysql_length.iron", 85
     goto while_header_0_b2;
     while_header_0_b2:;
     while (1) {
@@ -601,14 +601,14 @@ entry_b1:;
         if (!( ((_v9 - _v7) >= ((int64_t)16LL)) )) break;
         while_body_1_b3:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 88
+#define IRON_SITE "mysql_length.iron", 86
         _v17 = iron_t_simd_load(Iron_Simd_uint8_tx16, _v1, _v7);
         _v19 = Iron_mysql_kernel_escape_mask(_v17, _v2);
         _v21 = iron_simd_count(_v19);
         _v22 = _v5 + _v21;
         _v5 = _v22;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 89
+#define IRON_SITE "mysql_length.iron", 87
         _v7 = (_v7 + ((int64_t)16LL));
         _v44 = _v22;
         continue;
@@ -616,22 +616,22 @@ entry_b1:;
     goto while_exit_2_b4;
 while_exit_2_b4:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 91
+#define IRON_SITE "mysql_length.iron", 89
     int64_t _v27 = _v1.len;
     if (_v7 < _v27) goto if_then_3_b5; else goto if_merge_4_b6;
 if_then_3_b5:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 92
+#define IRON_SITE "mysql_length.iron", 90
     Iron_Simd_uint8_tx16 _v33 = iron_t_simd_load_or(Iron_Simd_uint8_tx16, _v1, _v7, ((uint8_t)32LL));
     Iron_Mask_uint8_tx16 _v35 = Iron_mysql_kernel_escape_mask(_v33, _v2);
     int64_t _v37 = iron_simd_count(_v35);
     _v5 = (_v5 + _v37);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 91
+#define IRON_SITE "mysql_length.iron", 89
     goto if_merge_4_b6;
 if_merge_4_b6:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 94
+#define IRON_SITE "mysql_length.iron", 92
     return _v5;
 }
 
@@ -669,7 +669,7 @@ int64_t Iron_mysql_kernel_escape(Iron_View_uint8_t _v1, Iron_View_uint8_t _v2, b
 entry_b1:;
     uint8_t _v130;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 127
+#define IRON_SITE "mysql_length.iron", 125
     bool _v129;
     bool _v128;
     uint8_t _v127;
@@ -687,23 +687,23 @@ entry_b1:;
     int64_t _v115;
     uint8_t _v113;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 100
+#define IRON_SITE "mysql_length.iron", 98
     int64_t _v7;
     int8_t _v8 = (int64_t)0LL;
     _v7 = ((int64_t)_v8);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 101
+#define IRON_SITE "mysql_length.iron", 99
     int64_t _v9;
     int8_t _v10 = (int64_t)0LL;
     _v9 = ((int64_t)_v10);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 103
+#define IRON_SITE "mysql_length.iron", 101
     int64_t _v14;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 116
+#define IRON_SITE "mysql_length.iron", 114
     uint8_t _v45;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 127
+#define IRON_SITE "mysql_length.iron", 125
     bool _v71 = true;
     bool _v75 = true;
     int8_t _v112 = (int64_t)0LL;
@@ -711,7 +711,7 @@ entry_b1:;
     _v115 = ((int64_t)_v10);
     _v116 = ((int64_t)_v8);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 102
+#define IRON_SITE "mysql_length.iron", 100
     goto while_header_0_b2;
     while_header_0_b2:;
     while (1) {
@@ -722,20 +722,20 @@ entry_b1:;
         if (!( (_v7 < _v12) )) break;
         while_body_1_b3:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 103
+#define IRON_SITE "mysql_length.iron", 101
         _v15 = _v1.len;
         _v14 = _v15;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 104
+#define IRON_SITE "mysql_length.iron", 102
         _v20 = (_v15 - _v7) >= ((int64_t)16LL);
         _v117 = _v15;
         if (_v20) goto if_then_3_b5; else goto if_merge_4_b6;
         if_then_3_b5:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 105
+#define IRON_SITE "mysql_length.iron", 103
         _v23 = iron_t_simd_load(Iron_Simd_uint8_tx16, _v1, _v7);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 106
+#define IRON_SITE "mysql_length.iron", 104
         _v25 = Iron_mysql_kernel_escape_mask(_v23, _v3);
         _v27 = iron_simd_none(_v25);
         if (_v27) goto if_then_5_b7; else goto if_merge_6_b8;
@@ -745,18 +745,18 @@ entry_b1:;
         _v119 = _v97;
         _v120 = _v95;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 114
+#define IRON_SITE "mysql_length.iron", 112
         goto while_header_7_b9;
         if_then_5_b7:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 107
+#define IRON_SITE "mysql_length.iron", 105
         iron_simd_store(_v23, _v2, _v9);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 108
+#define IRON_SITE "mysql_length.iron", 106
         _v33 = _v9 + ((int64_t)16LL);
         _v9 = _v33;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 109
+#define IRON_SITE "mysql_length.iron", 107
         _v36 = _v7 + ((int64_t)16LL);
         _v7 = _v36;
         _v113 = _v110;
@@ -765,69 +765,69 @@ entry_b1:;
         continue;
         if_merge_6_b8:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 112
+#define IRON_SITE "mysql_length.iron", 110
         _v39 = _v7 + ((int64_t)16LL);
         _v14 = _v39;
         _v117 = _v39;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 104
+#define IRON_SITE "mysql_length.iron", 102
         goto if_merge_4_b6;
         while_header_7_b9:;
         while (1) {
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 114
+#define IRON_SITE "mysql_length.iron", 112
             _v109 = _v118;
             _v96 = _v119;
             _v94 = _v120;
             if (!( (_v7 < _v14) )) break;
             while_body_8_b10:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 115
+#define IRON_SITE "mysql_length.iron", 113
             _v44 = _v1.ptr[iron_bounds_idx(_v7, _v1.len, IRON_SITE)];
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 116
+#define IRON_SITE "mysql_length.iron", 114
             _v46 = (uint8_t)0LL;
             _v45 = _v46;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 117
+#define IRON_SITE "mysql_length.iron", 115
             if (_v3) goto if_then_10_b12; else goto if_else_12_b14;
             if_then_10_b12:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 118
+#define IRON_SITE "mysql_length.iron", 116
             _v48 = _v44 == ((uint8_t)39LL);
             _v123 = _v96;
             if (_v48) goto if_then_13_b15; else goto if_merge_14_b16;
             if_merge_11_b13:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 129
+#define IRON_SITE "mysql_length.iron", 127
             _v108 = _v121;
             _v100 = _v122;
             if (_v45 != ((uint8_t)0LL)) goto if_then_33_b35; else goto if_else_35_b37;
             if_else_12_b14:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 123
+#define IRON_SITE "mysql_length.iron", 121
             if (_v44 == ((uint8_t)0LL)) goto if_then_15_b17; else goto if_else_17_b19;
             if_then_13_b15:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 119
+#define IRON_SITE "mysql_length.iron", 117
             _v2.ptr[iron_bounds_idx(_v9, _v2.len, IRON_SITE)] = ((uint8_t)39LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 120
+#define IRON_SITE "mysql_length.iron", 118
             _v53 = _v9 + ((int64_t)1LL);
             _v9 = _v53;
             _v123 = _v53;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 118
+#define IRON_SITE "mysql_length.iron", 116
             goto if_merge_14_b16;
             if_merge_14_b16:;
             _v121 = _v46;
             _v122 = _v123;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 117
+#define IRON_SITE "mysql_length.iron", 115
             goto if_merge_11_b13;
             if_then_15_b17:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 123
+#define IRON_SITE "mysql_length.iron", 121
             _v56 = (uint8_t)48LL;
             _v45 = _v56;
             _v124 = _v56;
@@ -836,11 +836,11 @@ entry_b1:;
             _v121 = _v124;
             _v122 = _v96;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 117
+#define IRON_SITE "mysql_length.iron", 115
             goto if_merge_11_b13;
             if_else_17_b19:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 124
+#define IRON_SITE "mysql_length.iron", 122
             if (_v44 == ((uint8_t)10LL)) goto if_then_18_b20; else goto if_else_20_b22;
             if_then_18_b20:;
             _v59 = (uint8_t)110LL;
@@ -850,11 +850,11 @@ entry_b1:;
             if_merge_19_b21:;
             _v124 = _v125;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 123
+#define IRON_SITE "mysql_length.iron", 121
             goto if_merge_16_b18;
             if_else_20_b22:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 125
+#define IRON_SITE "mysql_length.iron", 123
             if (_v44 == ((uint8_t)13LL)) goto if_then_21_b23; else goto if_else_23_b25;
             if_then_21_b23:;
             _v62 = (uint8_t)114LL;
@@ -864,11 +864,11 @@ entry_b1:;
             if_merge_22_b24:;
             _v125 = _v126;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 124
+#define IRON_SITE "mysql_length.iron", 122
             goto if_merge_19_b21;
             if_else_23_b25:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 126
+#define IRON_SITE "mysql_length.iron", 124
             if (_v44 == ((uint8_t)26LL)) goto if_then_24_b26; else goto if_else_26_b28;
             if_then_24_b26:;
             _v65 = (uint8_t)90LL;
@@ -878,11 +878,11 @@ entry_b1:;
             if_merge_25_b27:;
             _v126 = _v127;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 125
+#define IRON_SITE "mysql_length.iron", 123
             goto if_merge_22_b24;
             if_else_26_b28:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 127
+#define IRON_SITE "mysql_length.iron", 125
             _v67 = _v44 == ((uint8_t)34LL);
             _v128 = _v71;
             if (_v67) goto or_merge_28_b30; else goto or_rhs_27_b29;
@@ -905,29 +905,29 @@ entry_b1:;
             if_merge_32_b34:;
             _v127 = _v130;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 126
+#define IRON_SITE "mysql_length.iron", 124
             goto if_merge_25_b27;
             if_then_33_b35:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 130
+#define IRON_SITE "mysql_length.iron", 128
             _v2.ptr[iron_bounds_idx(_v9, _v2.len, IRON_SITE)] = ((uint8_t)92LL);
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 131
+#define IRON_SITE "mysql_length.iron", 129
             _v83 = _v9 + ((int64_t)1LL);
             _v9 = _v83;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 132
+#define IRON_SITE "mysql_length.iron", 130
             _v2.ptr[iron_bounds_idx(_v83, _v2.len, IRON_SITE)] = _v45;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 129
+#define IRON_SITE "mysql_length.iron", 127
             goto if_merge_34_b36;
             if_merge_34_b36:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 134
+#define IRON_SITE "mysql_length.iron", 132
             _v89 = _v9 + ((int64_t)1LL);
             _v9 = _v89;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 135
+#define IRON_SITE "mysql_length.iron", 133
             _v92 = _v7 + ((int64_t)1LL);
             _v7 = _v92;
             _v118 = _v108;
@@ -936,10 +936,10 @@ entry_b1:;
             continue;
             if_else_35_b37:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 133
+#define IRON_SITE "mysql_length.iron", 131
             _v2.ptr[iron_bounds_idx(_v9, _v2.len, IRON_SITE)] = _v44;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 129
+#define IRON_SITE "mysql_length.iron", 127
             goto if_merge_34_b36;
         }
         goto while_exit_9_b11;
@@ -952,7 +952,7 @@ entry_b1:;
     goto while_exit_2_b4;
 while_exit_2_b4:;
 #undef IRON_SITE
-#define IRON_SITE "mysql_length.iron", 138
+#define IRON_SITE "mysql_length.iron", 136
     return _v9;
 }
 

@@ -1,5 +1,3 @@
-import simd
-
 -- json.iron -- JSON values, a strict RFC 8259 parser, a serializer and a
 -- streaming writer.
 --
@@ -450,7 +448,7 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
                                 var escaped: UInt64) -> Bool {
     val n = data.len()
     if UInt64(base) >= UInt64(n) { return false }
-    val block = U8x64.load_or(data, base, UInt8(32))
+    val block = Simd[UInt8, 64].load_or(data, base, UInt8(32))
     val slashes = (block == 92).bits()
     escaped = escape_carry
     if slashes != 0 {
@@ -496,11 +494,11 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
             // and 32, forbidden regardless of the following byte.
             val next = base + 1
             if UInt64(next) >= UInt64(n) { return false }
-            val following = U8x64.load_or(data, next, UInt8(32))
-            val high_class = U8x16(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 3, 44)
-            val low_class = U8x16(21, 16, 0, 0, 8, 32, 32, 32, 32, 32, 32, 32, 32, 34, 32, 32)
+            val following = Simd[UInt8, 64].load_or(data, next, UInt8(32))
+            val high_class = Simd[UInt8, 16](0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 3, 44)
+            val low_class = Simd[UInt8, 16](21, 16, 0, 0, 8, 32, 32, 32, 32, 32, 32, 32, 32, 34, 32, 32)
             val tags = high_class.lookup(block >> 4) & low_class.lookup(block)
-            val forbidden = U8x16(48, 48, 48, 48, 48, 48, 48, 48, 53, 57, 58, 58, 48, 48, 48, 48).lookup(following >> 4)
+            val forbidden = Simd[UInt8, 16](48, 48, 48, 48, 48, 48, 48, 48, 53, 57, 58, 58, 48, 48, 48, 48).lookup(following >> 4)
             if ((tags & forbidden) != 0).bits() != 0 { return false }
         }
     }
@@ -518,7 +516,7 @@ patch object Json {
         if n <= 64 { return base }
         val last = UInt64(n - 64)
         while UInt64(base) < last {
-            val chunk = U8x64.load(data, base)
+            val chunk = Simd[UInt8, 64].load(data, base)
             var stops = ((chunk - 32 >= 96) | (chunk == 92) | (chunk == 34)).bits()
             while stops != 0 {
                 val lane = stops.trailing_zeros() & 63
@@ -554,8 +552,8 @@ func json_object_string_tail(data: Bytes, start: Int, var string_carry: UInt64) 
     val end = UInt64(n - 64)
     while UInt64(base) < end {
         if UInt64(base + 1) > end { return base }
-        val block = U8x64.load(data, base)
-        val following = U8x64.load(data, base + 1)
+        val block = Simd[UInt8, 64].load(data, base)
+        val following = Simd[UInt8, 64].load(data, base + 1)
         // A complete newline escape contains neither a quote nor a control byte.
         // An earlier backslash in a longer run stays visible to the full validator.
         val stops = ((block - 32 >= 96) | (block == 34) |
@@ -587,8 +585,8 @@ patch object Json {
     static func reuse_strategy(data: Bytes) -> JsonBlockGrammar {
         val n = data.len()
         if n < 131072 or n >= (1 << 32) { return JsonBlockGrammar.General }
-        var first = U32x16.zero()
-        var second = U32x16.zero()
+        var first = Simd[UInt32, 16].zero()
+        var second = Simd[UInt32, 16].zero()
         val window = 2048
         val sampled = window + 128
         val last = n - sampled
@@ -601,12 +599,12 @@ patch object Json {
             val sample_window = rest.slice(0, sampled)
             var offset = 0
             while UInt64(offset) < UInt64(window) {
-                val sample = U8x64.load(sample_window, offset)
+                val sample = Simd[UInt8, 64].load(sample_window, offset)
                 var opens = ((sample | 32) == 123).bits()
                 while opens != 0 {
                     val local = (offset + opens.trailing_zeros()) & (window - 1)
                     val at = start + local
-                    val body = U8x64.load(sample_window, local)
+                    val body = Simd[UInt8, 64].load(sample_window, local)
                     val open = ((body | 32) == 123).bits() & ~UInt64(1)
                     val close = ((body | 32) == 125).bits()
                     val shape = open | close
@@ -616,7 +614,7 @@ patch object Json {
                         val slot = Int((word * UInt64(0x60bee2bee120fc15)) >> 59) & 31
                         var previous = Int(first[slot & 15])
                         if slot >= 16 { previous = Int(second[slot & 15]) }
-                        if UInt64(previous - 1) <= UInt64(n - 64) and (U8x64.load(data, previous - 1) == body).all() {
+                        if UInt64(previous - 1) <= UInt64(n - 64) and (Simd[UInt8, 64].load(data, previous - 1) == body).all() {
                             matches += 1
                             if matches == 8 {
                                 // Eight matches within the first 8 KiB indicate frequent
@@ -698,8 +696,8 @@ object JsonValidatedContainers {
         // Both containers lie inside the input, so these hold throughout. They
         // are the conditions the filling loads check, which removes those checks.
         while offset < limit and UInt64(existing + offset) < UInt64(n) and UInt64(start + offset) < UInt64(n) {
-            val va = U8x64.load_or(data, existing + offset, UInt8(0))
-            val vb = U8x64.load_or(data, start + offset, UInt8(0))
+            val va = Simd[UInt8, 64].load_or(data, existing + offset, UInt8(0))
+            val vb = Simd[UInt8, 64].load_or(data, start + offset, UInt8(0))
             val diff = (va != vb).bits()
             if diff != 0 {
                 val lane = diff.trailing_zeros() & 63
@@ -751,7 +749,7 @@ patch object Json {
         var hits = 0
         for i in range(8) {
             if UInt64(offset) > UInt64(n - 64) { return false }
-            val sample = U8x64.load(data, offset)
+            val sample = Simd[UInt8, 64].load(data, offset)
             var pairs = (sample == 34).bits() & ((sample == 58).bits() >> 1)
             while pairs != 0 {
                 val value = Json.skip_space(data, offset + pairs.trailing_zeros() + 2)
@@ -910,7 +908,7 @@ patch object Json {
 //iron:noinline
 func json_matching_prefix(left: Bytes, right: Bytes, offset: Int) -> Int {
     if left.len() != right.len() or left.len() < 128 { return 0 }
-    if (U8x128.load(left, 0) != U8x128.load(right, 0)).any() { return 0 }
+    if (Simd[UInt8, 128].load(left, 0) != Simd[UInt8, 128].load(right, 0)).any() { return 0 }
     var same = 128
     // Check 192 bytes with one reduction on AVX2. Extract mismatch
     // positions only in the group that differs.
@@ -921,12 +919,12 @@ func json_matching_prefix(left: Bytes, right: Bytes, offset: Int) -> Int {
         same -= offset & 31
         val end = UInt64(n - 192)
         while UInt64(same) <= end {
-            val first = U8x32.load(left, same) ^ U8x32.load(right, same)
-            val second = U8x32.load(left, same + 32) ^ U8x32.load(right, same + 32)
-            val third = U8x32.load(left, same + 64) ^ U8x32.load(right, same + 64)
-            val fourth = U8x32.load(left, same + 96) ^ U8x32.load(right, same + 96)
-            val fifth = U8x32.load(left, same + 128) ^ U8x32.load(right, same + 128)
-            val sixth = U8x32.load(left, same + 160) ^ U8x32.load(right, same + 160)
+            val first = Simd[UInt8, 32].load(left, same) ^ Simd[UInt8, 32].load(right, same)
+            val second = Simd[UInt8, 32].load(left, same + 32) ^ Simd[UInt8, 32].load(right, same + 32)
+            val third = Simd[UInt8, 32].load(left, same + 64) ^ Simd[UInt8, 32].load(right, same + 64)
+            val fourth = Simd[UInt8, 32].load(left, same + 96) ^ Simd[UInt8, 32].load(right, same + 96)
+            val fifth = Simd[UInt8, 32].load(left, same + 128) ^ Simd[UInt8, 32].load(right, same + 128)
+            val sixth = Simd[UInt8, 32].load(left, same + 160) ^ Simd[UInt8, 32].load(right, same + 160)
             val differences = first | second | third | fourth | fifth | sixth
             if not (differences == 0).all() {
                 val first_mask = (first != 0).bits()
@@ -946,13 +944,13 @@ func json_matching_prefix(left: Bytes, right: Bytes, offset: Int) -> Int {
     }
     val final = left.len() - 64
     while UInt64(same) <= UInt64(final) {
-        val diff = (U8x64.load(left, same) != U8x64.load(right, same)).bits()
+        val diff = (Simd[UInt8, 64].load(left, same) != Simd[UInt8, 64].load(right, same)).bits()
         if diff != 0 { return same + diff.trailing_zeros() }
         same += 64
     }
     val tail = left.len() - 32
     while UInt64(same) <= UInt64(tail) {
-        val diff = (U8x32.load(left, same) != U8x32.load(right, same)).bits()
+        val diff = (Simd[UInt8, 32].load(left, same) != Simd[UInt8, 32].load(right, same)).bits()
         if diff != 0 { return same + diff.trailing_zeros() }
         same += 32
     }
@@ -1029,9 +1027,9 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
     var safe_limit = max_depth
     if safe_limit > 63 { safe_limit = 63 }
     val limit_bit = UInt64(1) << safe_limit
-    var opened_at = U32x16.zero()
+    var opened_at = Simd[UInt32, 16].zero()
     var known = JsonValidatedContainers()
-    var leaf_slots = I16x16.zero()
+    var leaf_slots = Simd[Int16, 16].zero()
     var replayed_close = -1
     var spans = JsonValidatedSpans()
     val ends = endpoints.as_view()
@@ -1057,7 +1055,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
             val state = (parents << 5) | grammar | ((string_carry & 1) << 4)
             spans.remember_state(endpoints, base, state)
         }
-        val block = U8x64.load_or(data, base, UInt8(32))
+        val block = Simd[UInt8, 64].load_or(data, base, UInt8(32))
         val raw_quotes = (block == 34).bits()
         val control = (block < 32).bits()
         val non_ascii_or_slash = ((block >= 128) | (block == 92)).bits()
@@ -1112,8 +1110,8 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
         // Matching high and low nibbles intersect to produce these flags:
         // 1 space, 2 tab/CR/LF, 4 colon, 8 bracket, 16 comma, 32 digit,
         // 64 opening bracket, 128 object bracket. Other bytes have no flags.
-        val low = U8x16(33, 32, 32, 32, 32, 32, 32, 32, 32, 34, 6, 200, 16, 138, 0, 0)
-        val high_kind = U8x16(2, 0, 17, 36, 0, 72, 0, 200, 0, 0, 0, 0, 0, 0, 0, 0)
+        val low = Simd[UInt8, 16](33, 32, 32, 32, 32, 32, 32, 32, 32, 34, 6, 200, 16, 138, 0, 0)
+        val high_kind = Simd[UInt8, 16](2, 0, 17, 36, 0, 72, 0, 200, 0, 0, 0, 0, 0, 0, 0, 0)
         val kind = low.lookup(block) & high_kind.lookup(block >> 4)
         // Flags 1, 2, 4 and 16 cover whitespace, colons and commas. If
         // those are the only bytes outside strings, the stack cannot change.
@@ -1417,7 +1415,7 @@ patch object Json {
             if limit - p <= 8 { return (limit, 0) }
             p += 8
             while limit - p >= 32 {
-                val chunk = U8x32.load(data, p)
+                val chunk = Simd[UInt8, 32].load(data, p)
                 val marks = (chunk == 34) | (chunk == 92) | (chunk < 32) | (chunk >= 128)
                 if marks.any() {
                     val lane = marks.bits().trailing_zeros() & 31
@@ -1440,7 +1438,7 @@ patch object Json {
     // occur. A trailing partial code point is left for the next block.
     static func utf8_run(data: Bytes, p: Int, limit: Int) -> Int {
         if limit - p >= 16 {
-            val v = U8x16.load(data, p)
+            val v = Simd[UInt8, 16].load(data, p)
             val boundary = (v == 34) | (v == 92) | (v < 32)
             if not boundary.any() {
                 val high = (v >= 128).bits()
@@ -1453,7 +1451,7 @@ patch object Json {
 
                 // Only these four leading bytes restrict their first tail
                 // byte more tightly than 0x80..0xbf.
-                val prev = v.prev(1, U8x16.zero())
+                val prev = v.prev(1, Simd[UInt8, 16].zero())
                 if (((prev == 224) & (v < 160)) | ((prev == 237) & (v >= 160)) |
                     ((prev == 240) & (v < 144)) | ((prev == 244) & (v >= 144))).any() { return 0 }
                 if needed >> 16 == 0 { return 16 }
@@ -1682,21 +1680,21 @@ patch object Json {
             if UInt64(digit) <= 9 {
                 // The grouping below pairs consecutive low and high bytes.
                 // Other byte orders use the checked little-endian reads below.
-                val order = U8x16.iota().bitcast[U16x8]()
+                val order = Simd[UInt8, 16].iota().bitcast[Simd[UInt16, 8]]()
                 if fraction >= 8 and end >= 16 and order[0] == 256 {
                     // Right-align the fractional digits and supply the known
                     // leading digit in the decimal point's lane.
-                    val lane = U8x16.iota()
-                    val point = U8x16.splat(UInt8(15 - fraction))
-                    val digits = U8x16.load(data, end - 16) - 48
-                    val frac = (lane > point).select(digits, U8x16.zero())
+                    val lane = Simd[UInt8, 16].iota()
+                    val point = Simd[UInt8, 16].splat(UInt8(15 - fraction))
+                    val digits = Simd[UInt8, 16].load(data, end - 16) - 48
+                    val frac = (lane > point).select(digits, Simd[UInt8, 16].zero())
                     if (frac <= 9).all() {
-                        val ds = (lane == point).select(U8x16.splat(UInt8(digit)), frac)
-                        val words = ds.bitcast[U16x8]()
+                        val ds = (lane == point).select(Simd[UInt8, 16].splat(UInt8(digit)), frac)
+                        val words = ds.bitcast[Simd[UInt16, 8]]()
                         val pairs = (words & 255) * 10 + (words >> 8)
-                        val grouped = pairs.bitcast[U32x4]()
+                        val grouped = pairs.bitcast[Simd[UInt32, 4]]()
                         val quads = (grouped & 65535) * 100 + (grouped >> 16)
-                        val packed = quads.bitcast[U64x2]()
+                        val packed = quads.bitcast[Simd[UInt64, 2]]()
                         val chunks = (packed & 0xffffffff) * 10000 + (packed >> 32)
                         val mantissa = chunks[0] * 100000000 + chunks[1]
                         var f = Float(Int(mantissa)) / JSON_POW10[fraction]
@@ -2120,7 +2118,7 @@ object JsonTreeReader {
     func atom_end(bytes: Bytes, start: Int) -> Int {
         var p = start
         while bytes.len() - p >= 16 {
-            val b = U8x16.load(bytes, p)
+            val b = Simd[UInt8, 16].load(bytes, p)
             val end = (b <= 32) | (b == 44) | (b == 93) | (b == 125)
             if end.any() { return p + end.bits().trailing_zeros() }
             p += 16
@@ -2150,9 +2148,9 @@ object JsonTreeReader {
     func number(bytes: Bytes, start: Int, var stop: Int) -> (Int, UInt64) {
         val negative = bytes[start] == 45
         val i = start + Int(negative)
-        val order = U8x16.iota().bitcast[U16x8]()
+        val order = Simd[UInt8, 16].iota().bitcast[Simd[UInt16, 8]]()
         if i >= 17 and bytes.len() - i >= 32 and order[0] == 256 {
-            val token = U8x32.load(bytes, i)
+            val token = Simd[UInt8, 32].load(bytes, i)
             val stops = ((token - 48) > 9).bits()
             val whole = stops.trailing_zeros()
             val end = stops.clear_lowest_bit().trailing_zeros()
@@ -2162,15 +2160,15 @@ object JsonTreeReader {
                 val delimiter = bytes[i + end]
                 if fraction >= 1 and fraction <= 16 and
                    (delimiter == 44 or delimiter == 93 or delimiter == 125 or delimiter <= 32) {
-                    val boundary = U8x16.splat(UInt8(16 - fraction))
-                    val digit = U8x16.load(bytes, i + end - 16)
-                    val shifted = U8x16.load(bytes, i + end - 17)
-                    val ds = (U8x16.iota() < boundary).select(shifted, digit) - 48
-                    val words = ds.bitcast[U16x8]()
+                    val boundary = Simd[UInt8, 16].splat(UInt8(16 - fraction))
+                    val digit = Simd[UInt8, 16].load(bytes, i + end - 16)
+                    val shifted = Simd[UInt8, 16].load(bytes, i + end - 17)
+                    val ds = (Simd[UInt8, 16].iota() < boundary).select(shifted, digit) - 48
+                    val words = ds.bitcast[Simd[UInt16, 8]]()
                     val pairs = (words & 255) * 10 + (words >> 8)
-                    val grouped = pairs.bitcast[U32x4]()
+                    val grouped = pairs.bitcast[Simd[UInt32, 4]]()
                     val quads = (grouped & 65535) * 100 + (grouped >> 16)
-                    val packed = quads.bitcast[U64x2]()
+                    val packed = quads.bitcast[Simd[UInt64, 2]]()
                     val chunks = (packed & 0xffffffff) * 10000 + (packed >> 32)
                     var head: UInt64 = 0
                     val excess = end - 17
@@ -2307,11 +2305,11 @@ object JsonTreeReader {
         val leading = starts * UInt64(width > 1)
         var p = start
         while n - p > 64 {
-            val block = U8x64.load(bytes, p)
+            val block = Simd[UInt8, 64].load(bytes, p)
             if (((block - 48 <= 9).bits() & live) != digitmask) or
                (((block == 44).bits() & live) != commas) or
                (((block == 48).bits() & leading) != 0) { break }
-            if spaces != 0 and (((block == U8x64.splat(space)).bits() & spaces) != spaces) { break }
+            if spaces != 0 and (((block == Simd[UInt8, 64].splat(space)).bits() & spaces) != spaces) { break }
             val next = p + step
             if bytes[next] != 45 and (bytes[next] < 48 or bytes[next] > 57) { break }
             if not JsonNative.push_digits(bytes, p, width, stride, count, values) { break }
@@ -2346,7 +2344,7 @@ object JsonTreeReader {
                     self.ok = false
                     return
                 }
-                val block = U8x64.load_or(bytes, base, UInt8(93))
+                val block = Simd[UInt8, 64].load_or(bytes, base, UInt8(93))
                 separators = ((block == 44) | (block == 93)).bits()
             }
             val at = base + separators.trailing_zeros()
@@ -2515,7 +2513,7 @@ object JsonTreeReader {
         val right = self.row_field(bytes, start, pos)
         pos = Json.skip_space(bytes, pos)
         if right.whole == 0 or pos != end - 1 { return }
-        val template = U8x64.load_or(bytes, start, 0)
+        val template = Simd[UInt8, 64].load_or(bytes, start, 0)
         val live = (UInt64(1) << width) - 1
         val digits = ((template - 48) <= 9).bits() & live
         val fixed = live & ~digits
@@ -2524,7 +2522,7 @@ object JsonTreeReader {
         if right.whole > 1 { nonzero |= UInt64(1) << right.start }
         var p = self.pos
         while n - p > width {
-            val row = U8x64.load_or(bytes, p, 0)
+            val row = Simd[UInt8, 64].load_or(bytes, p, 0)
             if (((row != template).bits() & fixed) != 0) or
                (((row - 48 <= 9).bits() & digits) != digits) or
                (((row == 48).bits() & nonzero) != 0) { break }

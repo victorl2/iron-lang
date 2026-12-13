@@ -1,0 +1,10 @@
+-- A short vector name is not a type (#1729).
+import simd
+
+func first(v: U8x64) -> UInt8 {
+    return v[0]
+}
+
+func main() {
+    println("{first(Simd[UInt8, 64].splat(3))}")
+}

@@ -1,4 +1,4 @@
--- The written-out vector and mask types need no `import simd` (#1506):
+-- The vector and mask types need no import (#1506, #1729):
 -- as receivers, as a constructor call and as type arguments.
 func id[T](x: T) -> T {
     return x
