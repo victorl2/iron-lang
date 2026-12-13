@@ -1,0 +1,33 @@
+// A generic function or method that takes a tuple apart. Its instance is
+// parsed from the printed template, and the printer wrote the declaration
+// as `val (null) = t`, so every instance failed with E0101 "expected
+// identifier or '_' in tuple destructure binding". The element is copied
+// once out of a tuple that is a place, as outside generic code (#1623).
+object Res {
+    val id: Int
+    copy { println("copy {self.id}") }
+    drop { println("drop {self.id}") }
+}
+object Cell[T] {
+    val t: (T, Int)
+    readonly func first() -> T {
+        val (x, _) = self.t
+        return x
+    }
+}
+func first[T](t: (T, Int)) -> T {
+    val (x, _) = t
+    return x
+}
+func swap[A, B](t: (A, B)) -> (B, A) {
+    val (a, b): (A, B) = t
+    return (b, a)
+}
+func main() {
+    val g = first[Res]((Res(80), 1))
+    println("first {g.id} {first[String](("s" + "t", 2))}")
+    val c = Cell[Res]((Res(81), 2))
+    println("cell {c.first().id}")
+    val (s, n) = swap[Int, String]((3, "x" + "y"))
+    println("swap {s} {n}")
+}

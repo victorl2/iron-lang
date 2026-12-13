@@ -77,7 +77,7 @@ IronHIR_VarId iron_hir_alloc_var(IronHIR_Module *mod, const char *name,
     IronHIR_VarInfo info = {0};
     info.id         = id;
     /* The name is copied into the module's arena: callers pass names from
-     * the parser arena but also stack buffers (`__tuple_tmp_N`,
+     * the parser arena but also stack buffers (`__tuple_mv_N`,
      * `__ca_tmpN` in hir_lower.c), which were read after their frame was
      * gone when --debug named the C variables (a stack use after return,
      * and nondeterministic --debug C). */

@@ -1187,8 +1187,8 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
 }
 
 /* A tuple destructure `val (a, b, ...) = init`, desugared into
- *   let __tuple_tmp_N = init
- *   let <name_i>      = __tuple_tmp_N.v<i>  (per position)
+ *   let __tuple_mv_N = init
+ *   let <name_i>     = __tuple_mv_N.v<i>  (per position)
  * appended to the current block. For a destructure at the top level
  * (`global`, lowered inside __iron_module_init) each name is a module
  * global, assigned instead of declared. */
@@ -1217,20 +1217,19 @@ static void lower_destructure_hir(IronHIR_LowerCtx *ctx, Iron_ValDecl *vd,
         return;
     }
 
-    /* Create tmp var for the tuple init. A tuple that is not a
-     * place (a tuple literal, a call's or an await's result, a
-     * field of a temporary) belongs to nothing else, so its
-     * elements move into the bindings (`__tuple_mv_`, see
-     * hir_to_lir.c). A tuple binding (`val (a, b) = t`), field or
-     * element keeps its elements: they are copied, or
-     * destructuring `t` twice freed them twice. A tuple literal
-     * was copied too, and the temporary then freed what the
-     * bindings held: a list in it was freed twice (#1184). */
-    bool moves = init_expr && !iron_hir_expr_is_place(init_expr);
+    /* The temporary owns the tuple and is only taken apart: every
+     * element moves out of it into a binding (`__tuple_mv_`, see
+     * hir_to_lir.c), and it is never dropped. A tuple that is not a
+     * place (a tuple literal, a call's or an await's result, a field
+     * of a temporary) belongs to nothing else and is moved into the
+     * temporary. A tuple binding (`val (a, b) = t`), field or element
+     * keeps its elements, or destructuring `t` twice freed them twice:
+     * the let below copies it, once, as any `val u = t` does. The
+     * copy used to be a temporary that was dropped as well, and each
+     * binding a second copy out of it, so one element was copied
+     * twice and dropped three times (#1623). */
     char tmp_name[64];
-    snprintf(tmp_name, sizeof(tmp_name), "%s%d",
-             moves ? "__tuple_mv_" : "__tuple_tmp_",
-             ctx->lift_counter++);
+    snprintf(tmp_name, sizeof(tmp_name), "__tuple_mv_%d", ctx->lift_counter++);
     /* The identifiers below keep a pointer to the name, so it must
      * outlive this frame (it pointed into tmp_name). */
     const char *tmp_name_kept = iron_arena_strdup(ctx->module->arena, tmp_name,

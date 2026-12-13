@@ -700,9 +700,10 @@ bool iron_hir_map_get_lends(const IronHIR_Expr *e);
 /* Keeps every table that lends on the way to `e` pinned until the scope
  * its lowering runs in ends; whether there is one. */
 bool iron_hir_scope_map_loans(IronHIR_Expr *e);
-/* The temporary of a destructuring `val (a, b) = expr` whose tuple belongs
- * to nothing else (hir_lower.c names it `__tuple_mv_`): its elements move
- * into the bindings and the temporary itself is not dropped. */
+/* The temporary of a destructuring `val (a, b) = expr` (hir_lower.c names
+ * it `__tuple_mv_`). It owns the tuple, moved in when the tuple belongs to
+ * nothing else and copied in otherwise: its elements move into the
+ * bindings and the temporary itself is not dropped. */
 bool iron_hir_tuple_temp_name_moves(const char *name);
 bool iron_hir_tuple_temp_moves(const IronHIR_Expr *base);
 
