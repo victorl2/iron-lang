@@ -201,6 +201,12 @@ static void resolve(IronLsp_Server          *server,
         if (!ilsp_vis_can_see(decl_path, requester, target)) {
             goto done;  /* leaves *out_n == 0 */
         }
+        /* Nor what the standard library keeps to itself (E0320), outside
+         * its own files (#1559). */
+        if (ilsp_vis_library_private(program, target, NULL) &&
+            !ilsp_facade_is_stdlib_path(requester)) {
+            goto done;
+        }
     }
 
     /* Allocate into caller's arena. */

@@ -29,7 +29,10 @@
 #include "lsp/facade/edit/complete/keyword_filter.h"
 #include "lsp/facade/builtin_members.h"
 #include "lsp/facade/nav/fuzzy.h"
+#include "lsp/facade/nav/nav_common.h"
 #include "lsp/facade/nav/patch_lookup.h"
+#include "lsp/facade/nav/visibility.h"
+#include "lsp/facade/compile.h"
 #include "lsp/server/server.h"
 #include "lsp/store/document.h"
 #include "lsp/store/line_index.h"
@@ -265,6 +268,20 @@ static bool maybe_push(IronLsp_CompletionCandidate **out_arr,
 
 /* ── Bucket 2: top-level same-file ────────────────────────────────── */
 
+/* A `patch object` of a type the program cannot name (E0254: http under
+ * `import websocket` alone): its name is not one the document can write. */
+static bool patches_hidden_type(const Iron_Program *program, const Iron_Node *d) {
+    if (d->kind != IRON_NODE_OBJECT_DECL || !((const Iron_ObjectDecl *)d)->is_patch) return false;
+    const Iron_Node *target = ilsp_nav_find_type_decl(program, ((const Iron_ObjectDecl *)d)->name);
+    return target && ilsp_nav_unimported(program, target);
+}
+
+/* A document that is itself a library file uses the library's private
+ * names freely, as the library's own files do. */
+static bool doc_is_library(const struct IronLsp_Document *doc) {
+    return doc && doc->uri && ilsp_facade_is_stdlib_path(doc->uri);
+}
+
 static void emit_top_level(IronLsp_CompletionCandidate **out_arr,
                              Iron_Arena              *arena,
                              Iron_Program            *program,
@@ -284,6 +301,7 @@ static void emit_top_level(IronLsp_CompletionCandidate **out_arr,
         /* A method is reached through its receiver (`p.area()`), never by
          * its bare name; member completion lists it. */
         if (d->kind == IRON_NODE_METHOD_DECL) continue;
+        if (patches_hidden_type(program, d)) continue;
         /* NEW Phase 10 TIER-03 (D-10): build tier-prefixed detail for
          * method-bearing decls (FUNC_DECL + METHOD_DECL only). Mutual
          * exclusion is parser-enforced (parser.c:3162-3180). FIELD,
@@ -542,6 +560,7 @@ static void emit_scope_locals(IronLsp_CompletionCandidate  **out_arr,
 static void emit_prelude(IronLsp_CompletionCandidate **out_arr,
                          Iron_Arena                   *arena,
                          const Iron_Program           *program,
+                         bool                          in_library,
                          bool                          types_only,
                          const char                   *query_prefix,
                          _Atomic bool                 *cancel) {
@@ -553,13 +572,22 @@ static void emit_prelude(IronLsp_CompletionCandidate **out_arr,
         }
     }
     if (!program) return;
+    /* The declarations of one file are together: ask once per file. */
+    const char *last_file = NULL;
+    bool last_unimported = false;
     for (int i = program->decl_count; i < program->decl_count + program->prelude_decl_count;
          i++) {
         if (i % 64 == 0 && canceled(cancel)) return;
         Iron_Node *d = program->decls[i];
         if (!d) continue;
         /* Not a name the document can write: http under `import websocket`. */
-        if (iron_stdlib_file_unimported(program, d->span.filename)) continue;
+        if (d->span.filename != last_file) {
+            last_file = d->span.filename;
+            last_unimported = ilsp_nav_file_unimported(program, last_file);
+        }
+        if (last_unimported) continue;
+        /* Nor what the library keeps to itself (E0320). */
+        if (!in_library && ilsp_vis_library_private(program, d, NULL)) continue;
         const char *detail = NULL;
         switch ((int)d->kind) {
             case IRON_NODE_OBJECT_DECL:
@@ -963,11 +991,16 @@ static void push_declared_methods(IronLsp_CompletionCandidate **out, Iron_Arena 
     }
 }
 
+/* The fields of `od` a use in `doc` can name: not those the standard
+ * library keeps to itself (E0320). */
 static void push_fields(IronLsp_CompletionCandidate **out, Iron_Arena *arena,
+                        const Iron_Program *program, const struct IronLsp_Document *doc,
                         Iron_ObjectDecl *od, const char *prefix) {
+    bool in_library = doc_is_library(doc);
     for (int j = 0; j < od->field_count; j++) {
         Iron_Field *f = (Iron_Field *)od->fields[j];
         if (!f || !f->name) continue;
+        if (!in_library && ilsp_vis_library_private(program, (Iron_Node *)f, od)) continue;
         char detail[256];
         snprintf(detail, sizeof(detail), "%s %s", f->is_var ? "var" : "val", f->name);
         maybe_push(out, arena, f->name, LSP_CK_FIELD, ILSP_COMPLETION_BUCKET_LOCAL,
@@ -997,7 +1030,7 @@ static void emit_object_members_by_name(IronLsp_CompletionCandidate **out_arr,
         if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
         if (od->is_patch || !od->name || strcmp(od->name, type_name) != 0) continue;
-        push_fields(out_arr, arena, od, query_prefix);
+        push_fields(out_arr, arena, program, doc, od, query_prefix);
         break;
     }
     push_declared_methods(out_arr, arena, program, type_name, false, query_prefix,
@@ -1139,7 +1172,7 @@ static void emit_member_fields(IronLsp_CompletionCandidate **out_arr,
         Iron_Node *td = sym ? sym->decl_node : NULL;
         if (td && td->kind == IRON_NODE_OBJECT_DECL) {
             Iron_ObjectDecl *od = (Iron_ObjectDecl *)td;
-            push_fields(out_arr, arena, od, query_prefix);
+            push_fields(out_arr, arena, program, doc, od, query_prefix);
             push_declared_methods(out_arr, arena, program, od->name, false, query_prefix,
                                   MEMBERS_OF_TYPE);
             return;
@@ -1268,6 +1301,7 @@ void ilsp_complete_buckets_build(struct IronLsp_Server             *server,
                 if (d->kind != IRON_NODE_OBJECT_DECL &&
                     d->kind != IRON_NODE_INTERFACE_DECL &&
                     d->kind != IRON_NODE_ENUM_DECL) continue;
+                if (patches_hidden_type(program, d)) continue;
                 const char *nm = decl_name(d);
                 if (!nm) continue;
                 maybe_push(&cands, arena, nm, lsp_kind_from_decl(d),
@@ -1291,7 +1325,7 @@ void ilsp_complete_buckets_build(struct IronLsp_Server             *server,
         }
         maybe_push(&cands, arena, "threadsafe", LSP_CK_KEYWORD, ILSP_COMPLETION_BUCKET_KEYWORDS,
                    "type modifier", "", "threadsafe", false, false, query_prefix);
-        emit_prelude(&cands, arena, program, true, query_prefix, cancel);
+        emit_prelude(&cands, arena, program, doc_is_library(doc), true, query_prefix, cancel);
         /* Primitives. */
         static const char *const primitives[] = {
             "Int", "Int8", "Int16", "Int32", "Int64",
@@ -1332,7 +1366,7 @@ void ilsp_complete_buckets_build(struct IronLsp_Server             *server,
     if (canceled(cancel)) { if (imported) shfree(imported); goto finish; }
     emit_stdlib(&cands, arena, server, imported, query_prefix, cancel, false);
     if (imported) shfree(imported);
-    emit_prelude(&cands, arena, program, false, query_prefix, cancel);
+    emit_prelude(&cands, arena, program, doc_is_library(doc), false, query_prefix, cancel);
 
     /* Bucket 6 (KEYWORDS) — Phase 12 Plan 12-02 (KW-03, D-04..D-10):
      * the legacy if-gate is dropped. Per-keyword visibility is enforced

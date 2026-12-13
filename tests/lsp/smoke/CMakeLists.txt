@@ -62,6 +62,20 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         PASS_REGULAR_EXPRESSION "ml_module OK"
         TIMEOUT 300)
 
+    # Completion, hover and definition agree with the checker on what of
+    # the standard library a program can name (#1559): the library's
+    # private names and fields (E0320) and a module loaded only because
+    # another depends on it (http under `import websocket`), generated from
+    # src/analyzer/stdlib_private.c and the library sources.
+    add_test(
+        NAME lsp_stdlib_visibility
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/stdlib_visibility.py
+            $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_stdlib_visibility PROPERTIES
+        LABELS "smoke;lsp_smoke"
+        PASS_REGULAR_EXPRESSION "stdlib_visibility OK"
+        TIMEOUT 300)
+
     # What one edit costs (#1284, #1288): an `import ml` document and one
     # importing several modules, in instructions (callgrind), not time:
     # 2,839 and 470 million before, 130 and 194 million after (Debug).

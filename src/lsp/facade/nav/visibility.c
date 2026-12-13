@@ -6,6 +6,8 @@
  *   ilsp_vis_is_public  -- per-decl-kind switch over the v3 AST
  *   ilsp_vis_can_see    -- cross-module gate (path equality +
  *                          stdlib carve-out + visibility)
+ * and ilsp_vis_library_private (#1559, see the header), which reads the
+ * program and this thread's library registry.
  *
  * No allocation, no globals, no I/O. NULL inputs return defensively
  * (false for is_public; true for can_see same-module-without-canonical
@@ -15,6 +17,8 @@
 #include "lsp/facade/nav/visibility.h"
 
 #include "lsp/facade/nav/nav_common.h"  /* ilsp_nav_path_is_stdlib (D-08) */
+
+#include "analyzer/stdlib_private.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -62,4 +66,53 @@ bool ilsp_vis_can_see(const char       *decl_canonical,
      * the same visibility predicate as user-workspace symbols. */
     if (ilsp_nav_path_is_stdlib(decl_canonical)) return true;
     return ilsp_vis_is_public(decl_node);
+}
+
+/* The object whose fields include `field`, among every declaration the
+ * analysis saw (the document's, its package's and the library's). */
+static const Iron_ObjectDecl *field_owner(const Iron_Program *program, const Iron_Node *field) {
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        for (int j = 0; j < od->field_count; j++)
+            if (od->fields[j] == field) return od;
+    }
+    return NULL;
+}
+
+/* The conditions of the resolver (E0320 for a name) and of
+ * report_library_private_field in typecheck.c (for a field). A program's
+ * own declaration of a listed name is not the library's. */
+bool ilsp_vis_library_private(const Iron_Program    *program,
+                              const Iron_Node       *decl,
+                              const Iron_ObjectDecl *owner) {
+    if (!program || !decl) return false;
+    int start = program->user_source_start_line;
+    const char *name = NULL;
+    switch ((int)decl->kind) {
+        case IRON_NODE_FUNC_DECL:
+            name = ((const Iron_FuncDecl *)decl)->name;
+            break;
+        case IRON_NODE_VAL_DECL:
+            if (!((const Iron_ValDecl *)decl)->is_global) return false;
+            name = ((const Iron_ValDecl *)decl)->name;
+            break;
+        case IRON_NODE_VAR_DECL:
+            if (!((const Iron_VarDecl *)decl)->is_global) return false;
+            name = ((const Iron_VarDecl *)decl)->name;
+            break;
+        case IRON_NODE_FIELD: {
+            const Iron_Field *f = (const Iron_Field *)decl;
+            if (!owner) owner = field_owner(program, decl);
+            return owner && owner->name && f->name &&
+                   iron_stdlib_private_field(owner->name, f->name) &&
+                   iron_stdlib_private_in_library(owner->span, start);
+        }
+        default:
+            return false;
+    }
+    return name && iron_stdlib_private_decl(name) &&
+           iron_stdlib_private_in_library(decl->span, start);
 }

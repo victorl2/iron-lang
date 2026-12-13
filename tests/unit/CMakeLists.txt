@@ -902,6 +902,7 @@ if(IRON_BUILD_LSP)
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/complete/keyword_filter.c
         ${CMAKE_SOURCE_DIR}/src/lsp/store/line_index.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/fuzzy.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/visibility.c
     )
     target_include_directories(test_completion_buckets PRIVATE
         ${CMAKE_SOURCE_DIR}/src

@@ -13,14 +13,12 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stdlib_inventory import MODULES, ROOT, TASK_TYPES, inventory, module_of, table  # noqa: E402
+
 CC = Path(sys.argv[1]).resolve()
 IRON = Path(sys.argv[2]).resolve()
-ROOT = Path(__file__).resolve().parents[2]
-LIB = ROOT / "src/stdlib"
 ENV = dict(os.environ, IRON_OFFLINE="1")
-# Modules that need an import (manual 5.9); the other files are always there.
-MODULES = ("math io time log hint os atomic net http websocket url json crypto "
-           "encoding mysql ml raylib").split()
 
 # Top-level functions and globals that stay reachable. The documented ones:
 # every global of raylib (colors and constants, docs/raylib.md) and the two
@@ -35,9 +33,6 @@ OPEN_DECLS = {"json_encode_list", "json_decode_list",
 # tests/fuzz/pf_ws.py passes made-up WebSocket handles to the runtime.
 OPEN_FIELDS = {("Hasher", "handle"), ("MysqlStmt", "handle"), ("MysqlResult", "handle"),
                ("WebSocket", "handle")}
-# The representation of a task: a program cannot name these types at all
-# (E0202, "task handles can only be created by spawn").
-TASK_TYPES = {"IronTaskTicket", "IronTaskHandle"}
 # Objects the compiler constructs itself from `Name(args)` (manual 9.9 and
 # 9.10): there is no field-wise constructor to reject.
 BUILT_BY_COMPILER = {"Arena", "Box", "Channel", "Map", "Set", "Mutex", "RWLock"}
@@ -47,55 +42,6 @@ HANDLE_NAMES = {"inner", "handle", "raw", "opaque", "reserved", "context", "tls"
 PRIVATE = re.compile(r"error\[E0320\]: (?:'(\w+)'|field '(\w+)' of '(\w+)'( \(set by its "
                      r"field-wise constructor\))?) is private to the standard library"
                      r"(?:: a reflection loop of this function uses it)?$")
-
-
-def table():
-    text = (ROOT / "src/analyzer/stdlib_private.c").read_text()
-    decls = re.search(r"BEGIN PRIVATE DECLS \*/(.*?)/\* END PRIVATE DECLS", text, re.S).group(1)
-    fields = re.search(r"BEGIN PRIVATE FIELDS \*/(.*?)/\* END PRIVATE FIELDS", text, re.S).group(1)
-    return (re.findall(r'^\s*"(\w+)",$', decls, re.M),
-            re.findall(r'^\s*\{ "(\w+)", "(\w+)" \},$', fields, re.M))
-
-
-def strip(text):
-    return re.sub(r'"(?:[^"\\\n]|\\.)*"|//[^\n]*|--[^\n]*', ' ', text)
-
-
-def inventory():
-    """Per library file: top-level functions and globals (name, is extern),
-    and objects (name, generic arity, has an init, fields as (name, type))."""
-    decls, objects = {}, {}
-    for path in sorted(LIB.glob("*.iron")):
-        code = strip(path.read_text())
-        decls[path.stem], objects[path.stem] = [], []
-        for m in re.finditer(r'^(extern\s+)?(func|val|var)\s+(\w+)(\[[^\]]*\])?(\.)?', code, re.M):
-            extern, kind, name, generics, method = m.groups()
-            if method or (kind == "func" and generics and code[m.end():m.end() + 1] == "."):
-                continue  # func [T].method
-            decls[path.stem].append((name, bool(extern)))
-        for m in re.finditer(r'^(?:(?:threadsafe|nocopy)\s+)*object\s+(\w+)(\[[^\]]*\])?[^{\n]*\{',
-                             code, re.M):
-            depth, pos, body = 1, m.end(), []
-            while depth:
-                c = code[pos]
-                depth += (c == "{") - (c == "}")
-                if depth == 1 or (depth == 0 and c != "}"):
-                    body.append(c)
-                elif c == "{" and depth == 2:
-                    body.append("\n")  # a member body: keep its header line apart
-                pos += 1
-            body = "".join(body)
-            fields = re.findall(r'(?:^|[\n{;])\s*(?:val|var)\s+(\w+)\s*:\s*([^\n}]+?)\s*(?=$|\n|})',
-                                body)
-            arity = m.group(2).count(",") + 1 if m.group(2) else 0
-            objects[path.stem].append((m.group(1), arity, bool(re.search(r'^\s*init\b', body, re.M)),
-                                       fields))
-    return decls, objects
-
-
-def module_of(stem):
-    module = "ml" if stem.startswith("ml") else stem
-    return module if module in MODULES else None
 
 
 def check_list(private_decls, private_fields, decls, objects):

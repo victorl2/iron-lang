@@ -118,6 +118,16 @@ Iron_Node *ilsp_nav_member_decl(const Iron_Program *program, Iron_Node *n,
                                 Iron_Arena *arena);
 Iron_Node *ilsp_nav_find_type_decl(const Iron_Program *program, const char *name);
 
+/* True when `decl` is a type, top-level function or global of a library
+ * module that no file of the program's package imports (http under
+ * `import websocket` alone, #1547): the checker resolves no name to it
+ * (E0200 / E0202 / E0254, manual 5.9). Reads this thread's record of the
+ * library's files, as ilsp_vis_library_private does (visibility.h). */
+bool ilsp_nav_unimported(const Iron_Program *program, const Iron_Node *decl);
+
+/* As ilsp_nav_unimported, for every declaration of the file `file`. */
+bool ilsp_nav_file_unimported(const Iron_Program *program, const char *file);
+
 /* The span of a declaration's own name (`area` in `func area(...)`, `x`
  * in `val x: Int`), found in `text`, the source of the declaration's
  * file, on the line its span starts; the whole declaration span when

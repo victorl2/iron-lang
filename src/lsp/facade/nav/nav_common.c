@@ -11,6 +11,7 @@
 #include "parser/ast.h"
 #include "analyzer/types.h"
 #include "analyzer/method_index.h"
+#include "analyzer/resolve.h"
 #include "analyzer/scope.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
@@ -303,6 +304,40 @@ Iron_Node *ilsp_nav_find_type_decl(const Iron_Program *program, const char *name
     return NULL;
 }
 
+/* The checker asks while it resolves, when every file of the package is
+ * one program. The server's program has the document's declarations first
+ * and the others after decl_count (split_prelude_decls), so it is asked
+ * about the whole list: an import in another file of the package counts. */
+bool ilsp_nav_file_unimported(const Iron_Program *program, const char *file) {
+    if (!program || !file) return false;
+    Iron_Program whole = *program;
+    whole.decl_count = program->decl_count + program->prelude_decl_count;
+    whole.prelude_decl_count = 0;
+    return iron_stdlib_file_unimported(&whole, file);
+}
+
+bool ilsp_nav_unimported(const Iron_Program *program, const Iron_Node *decl) {
+    if (!program || !decl) return false;
+    switch ((int)decl->kind) {
+        case IRON_NODE_OBJECT_DECL:
+            if (((const Iron_ObjectDecl *)decl)->is_patch) return false;
+            break;
+        case IRON_NODE_ENUM_DECL:
+        case IRON_NODE_INTERFACE_DECL:
+        case IRON_NODE_FUNC_DECL:
+            break;
+        case IRON_NODE_VAL_DECL:
+            if (!((const Iron_ValDecl *)decl)->is_global) return false;
+            break;
+        case IRON_NODE_VAR_DECL:
+            if (!((const Iron_VarDecl *)decl)->is_global) return false;
+            break;
+        default:
+            return false;
+    }
+    return ilsp_nav_file_unimported(program, decl->span.filename);
+}
+
 /* The name methods are declared under for a receiver type: `Point`,
  * `String`, `Int`, `Map` (generic arguments dropped). */
 static const char *receiver_type_name(const Iron_Type *t, Iron_Arena *arena) {
@@ -345,6 +380,7 @@ struct IronLsp_DeclIndex {
     NamedDecl *types;
     NamedDecl *list_methods;
     NamedDecl *generic_parameters;
+    struct { char *key; bool value; } *unimported_files;  /* ilsp_nav_file_unimported */
 };
 
 static void free_decl_index(void *ctx) {
@@ -353,6 +389,7 @@ static void free_decl_index(void *ctx) {
     shfree(index->types);
     shfree(index->list_methods);
     shfree(index->generic_parameters);
+    shfree(index->unimported_files);
 }
 
 IronLsp_DeclIndex *ilsp_nav_index_decls(const Iron_Program *program, Iron_Arena *arena) {
@@ -392,6 +429,28 @@ IronLsp_DeclIndex *ilsp_nav_index_decls(const Iron_Program *program, Iron_Arena 
 static Iron_Node *lookup_type(IronLsp_DeclIndex *index, const Iron_Program *program, const char *name) {
     if (!name) return NULL;
     return index ? shget(index->types, name) : ilsp_nav_find_type_decl(program, name);
+}
+
+/* The type a name written at `at` names, as the checker resolves it: not
+ * a type of a library module the program does not import (http under
+ * `import websocket` alone, #1547), which the library's own files name
+ * freely. Only for names from the text: the receiver type of a method
+ * declaration is looked up with lookup_type. */
+static Iron_Node *lookup_written_type(IronLsp_DeclIndex *index, const Iron_Program *program,
+                                      const char *name, const Iron_Node *at) {
+    Iron_Node *d = lookup_type(index, program, name);
+    if (!d || !d->span.filename || (at && ilsp_nav_path_is_stdlib(at->span.filename)))
+        return d;
+    if (!index) return ilsp_nav_unimported(program, d) ? NULL : d;
+    ptrdiff_t i = shgeti(index->unimported_files, d->span.filename);
+    bool hidden;
+    if (i >= 0) {
+        hidden = index->unimported_files[i].value;
+    } else {
+        hidden = ilsp_nav_unimported(program, d);
+        shput(index->unimported_files, (char *)d->span.filename, hidden);
+    }
+    return hidden ? NULL : d;
 }
 
 static bool span_contains_point(const Iron_Span *span, uint32_t line, uint32_t col) {
@@ -436,7 +495,7 @@ static Iron_Node *generic_static_method_decl(const Iron_Program *program,
             }
         }
     }
-    Iron_Node *decl = lookup_type(index, program, constraint);
+    Iron_Node *decl = lookup_written_type(index, program, constraint, (const Iron_Node *)mc);
     if (!decl || decl->kind != IRON_NODE_INTERFACE_DECL) return NULL;
     Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)decl;
     for (int i = 0; i < id->method_count; i++) {
@@ -532,7 +591,7 @@ Iron_Node *ilsp_nav_indexed_member_decl(const Iron_Program *program, Iron_Node *
         }
         case IRON_NODE_ENUM_CONSTRUCT: {
             Iron_EnumConstruct *ec = (Iron_EnumConstruct *)n;
-            Iron_Node *ed = lookup_type(index, program, ec->enum_name);
+            Iron_Node *ed = lookup_written_type(index, program, ec->enum_name, n);
             if (!ed && ec->resolved_type && ec->resolved_type->kind == IRON_TYPE_ENUM) {
                 ed = (Iron_Node *)ec->resolved_type->enu.decl;  /* `.Circle` */
             }
@@ -545,7 +604,7 @@ Iron_Node *ilsp_nav_indexed_member_decl(const Iron_Program *program, Iron_Node *
             return NULL;
         }
         case IRON_NODE_TYPE_ANNOTATION:
-            return lookup_type(index, program, ((Iron_TypeAnnotation *)n)->name);
+            return lookup_written_type(index, program, ((Iron_TypeAnnotation *)n)->name, n);
         default:
             return NULL;
     }
@@ -755,7 +814,7 @@ static Iron_Node *variant_of(Iron_Node *enum_decl, const char *variant) {
  * the variant name (or `start`). */
 static size_t occ_enum_ref(OccCtx *c, size_t start, size_t limit, const char *enum_name,
                            const char *variant, Iron_Node *variant_decl) {
-    Iron_Node *ed = ilsp_nav_find_type_decl(c->program, enum_name);
+    Iron_Node *ed = lookup_written_type(NULL, c->program, enum_name, c->current);
     size_t at = start;
     if (enum_name && ed && occ_word_at(c->doc, start, enum_name)) {
         occ_push(c, start, ed, ed->kind == IRON_NODE_ENUM_DECL
@@ -778,7 +837,7 @@ static void occ_pattern(OccCtx *c, Iron_Pattern *p) {
     size_t end = occ_offset(c->doc, p->span.end_line, p->span.end_col);
     size_t eol = occ_line_end(c->doc, start);
     size_t limit = (end != SIZE_MAX && end + 1 > eol) ? end + 1 : eol;
-    Iron_Node *ed = ilsp_nav_find_type_decl(c->program, p->enum_name);
+    Iron_Node *ed = lookup_written_type(NULL, c->program, p->enum_name, (const Iron_Node *)p);
     size_t at = occ_enum_ref(c, start, limit, p->enum_name, p->variant_name,
                              variant_of(ed, p->variant_name));
     for (int i = 0; i < p->binding_count; i++) {
@@ -840,7 +899,7 @@ static bool occ_visit(Iron_Visitor *v, Iron_Node *n) {
             /* `rc T`, `*T`, `[rc T]`, function and tuple types: the names
              * inside are occurrences too. */
             ilsp_nav_walk_type_inner(n, v);
-            Iron_Node *d = ta->name ? ilsp_nav_find_type_decl(c->program, ta->name) : NULL;
+            Iron_Node *d = ta->name ? lookup_written_type(NULL, c->program, ta->name, n) : NULL;
             if (!d) break;
             size_t start = occ_offset(doc, n->span.line, n->span.col);
             if (start == SIZE_MAX) break;
