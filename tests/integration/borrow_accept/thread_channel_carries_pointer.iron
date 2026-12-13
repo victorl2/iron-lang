@@ -1,0 +1,47 @@
+-- A channel declared in a closure, or in a task that a closure starts,
+-- stays in its thread and holds what is sent on it as any local holder
+-- does, also when the pointer is inside an object. The local is declared
+-- before the channel, so it outlives it (#1639).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Carrier {
+    val p: *P
+}
+
+//iron:borrow
+func in_closure() -> Int {
+    val f = func() -> Int {
+        val x = P(4)
+        val inbox = Channel[Carrier](4)
+        if true {
+            inbox.send(Carrier(x))
+        }
+        val b = inbox.recv()
+        return b.p.hp
+    }
+    return f()
+}
+
+//iron:borrow
+func in_task_of_closure() -> Int {
+    val f = func() -> Int {
+        val t = spawn("w") {
+            val x = P(6)
+            val inbox = Channel[*P](4)
+            inbox.send(x)
+            val p: *P = inbox.recv()
+            return p.hp
+        }
+        return await t
+    }
+    return f()
+}
+
+func main() {
+    println("{in_closure()} {in_task_of_closure()}")
+}

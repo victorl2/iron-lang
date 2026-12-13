@@ -1,0 +1,30 @@
+-- A channel declared in a task that a closure starts, holding an object
+-- with a pointer in it: it stays in that task, and is read after the local
+-- the pointer names ended (#1639).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object Carrier {
+    val p: *P
+}
+
+//iron:borrow
+func main() {
+    val f = func() -> Int {
+        val t = spawn("w") {
+            val inbox = Channel[Carrier](4)
+            for j in range(2) {
+                val x = P(j)
+                inbox.send(Carrier(x))
+            }
+            val b = inbox.recv()
+            return b.p.hp
+        }
+        return await t
+    }
+    println("{f()}")
+}

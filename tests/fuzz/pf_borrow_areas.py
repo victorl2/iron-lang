@@ -47,6 +47,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            carries a pointer to a local of that body, and the local's block
            ends before the receive (#1639); drawn only when PF_BORROW_AREAS
            names it.
+  chanreach the same pointer on a channel that reaches another thread or
+           not, declared in the function or in bodies inside one another,
+           behind a `shared` handle or not, carried as it is or in an
+           object; drawn only when PF_BORROW_AREAS names it.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -1980,7 +1984,7 @@ def area_operand(g):
 #                and received again: the receive does not end the loan, and
 #                the channel's `drop` counts as a use of what it held (#1647)
 KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds',
-                 'recv_in_block': 'channel_drop'}
+                 'recv_in_block': 'channel_drop', 'chan_outlives': 'channel_drop'}
 
 
 # A disagreement (or a `missed` rule) from a shape listed under "Not
@@ -2025,6 +2029,157 @@ def area_gap(tags):
 
 def known_reject(tags):
     return next((KNOWN_REJECTS[t] for t in tags if t in KNOWN_REJECTS), None)
+
+
+def area_chanreach(g):
+    """A checked pointer sent on a channel, wider than `chanlocal` (#1639):
+    where the channel reaches, what carries the pointer, and a handle are
+    drawn too. The channel is declared
+    in the function, in a task, in a closure, in the body of a parallel
+    `for`, or in one of those inside another, as it is or behind a `shared`
+    handle, and what is sent is the pointer or an object that holds it.
+    Every program is one of three things, and the verdict is the one the
+    same body gets when it is the body of the function:
+
+      rejected (`g.must`)
+        cross     the channel reaches another thread (a task or a closure
+                  inside the body that declares it uses it, or it is given
+                  to a function): the send is B7's, E0379
+        dangling  the channel stays in its thread and is read after the
+                  local whose address it holds ended (B1, E0376); the run
+                  stops at the pointer check
+        shared    the channel stays, behind a `shared` handle: a pointer
+                  to a local is stored in a `shared` object (B4, E0378)
+      accepted (`g.safe`)
+        safe      the channel stays, is held by value, and the local is
+                  declared before it: it outlives the channel
+      a known gap, `channel_drop` (#1647; `g.safe`, counted when rejected)
+        outlives  the channel stays and is never read after the local
+                  ended, but is destroyed after it, still holding the
+                  pointer: the local is declared after the channel, or in
+                  a block inside its scope. The drop of a channel reads
+                  nothing through what it holds; B1 counts it as a use.
+    An accepted program of the first kind and a rejected one of the second
+    both fail."""
+    g.family = 'chanreach'
+    home = g.pick('func', 'spawn', 'spawn', 'lambda', 'lambda', 'pfor', 'pfor',
+                  'spawn_lambda', 'lambda_spawn', 'spawn_spawn')
+    handle = g.chance(0.3)
+    carrier = g.pick('ptr', 'ptr', 'box')
+    reach = g.pick('local', 'local', 'local', 'local', 'task', 'closure', 'callee')
+    store = g.pick('block', 'block', 'turn', 'maybe', 'frame', 'frame', 'frame_block',
+                   'frame_block', 'late', 'early')
+    g.tag(home, 'handle' if handle else 'plain', carrier, reach, store)
+    elem = '*Cell' if carrier == 'ptr' else 'PtrBox'
+    ctype = f'shared Channel[{elem}]' if handle else f'Channel[{elem}]'
+
+    def sent(x):
+        return x if carrier == 'ptr' else f'PtrBox({x})'
+
+    def read(b, ch='ch', name='r'):
+        if carrier == 'ptr':
+            b.line(f'val p: *Cell = {ch}.recv()')
+            b.line(f'val {name} = p.v')
+        else:
+            b.line(f'val bx = {ch}.recv()')
+            b.line(f'val {name} = bx.p.v')
+
+    c = Body(0)
+    n = g.rng.randrange(1, 90)
+    if store in ('frame', 'frame_block'):
+        c.line(f'val x = Cell({n})')
+    c.line(f'val ch = {"shared " if handle else ""}Channel[{elem}](4)')
+    reader = None
+    if reach == 'task':
+        # a task of the declaring body takes what is sent
+        rb = Body(1)
+        read(rb)
+        rb.line('return r')
+        reader = 'await rd'
+        c.line('val rd = spawn("rd") {\n' + '\n'.join(rb.lines) + '\n}')
+    elif reach == 'closure':
+        rb = Body(1)
+        read(rb)
+        rb.line('return r')
+        reader = 'take()'
+        c.line('val take = func() -> Int {\n' + '\n'.join(rb.lines) + '\n}')
+    elif reach == 'callee':
+        rb = Body(1)
+        read(rb, 'q')
+        rb.line('return r')
+        top(g, f'func chan_take(q: {ctype}) -> Int {{\n' + '\n'.join(rb.lines) + '\n}')
+        reader = 'chan_take(ch)'
+    ended = store in ('block', 'turn', 'maybe')
+    alive = store in ('frame', 'frame_block')
+    if store == 'block':
+        c.line(f'if true {{\n    val x = Cell({n})\n    ch.send({sent("x")})\n}}')
+    elif store == 'turn':
+        c.line(f'for j in range(2) {{\n    val x = Cell({n} + j)\n    ch.send({sent("x")})\n}}')
+    elif store == 'maybe':
+        c.line(f'val y = Cell({n + 1})')
+        c.line(f'if cond({g.k()}) {{\n    val x = Cell({n})\n    ch.send({sent("x")})\n}} else {{\n'
+               f'    ch.send({sent("y")})\n}}')
+    elif store in ('frame', 'late'):
+        if store == 'late':
+            c.line(f'val x = Cell({n})')
+        c.line(f'ch.send({sent("x")})')
+    elif store == 'frame_block':
+        c.line(f'if cond({g.k()}) {{\n    ch.send({sent("x")})\n}} else {{\n    ch.send({sent("x")})\n}}')
+    else:
+        # read in the block of the local, and the channel is not used again
+        eb = Body(1)
+        eb.line(f'val x = Cell({n})')
+        eb.line(f'ch.send({sent("x")})')
+        if reader:
+            eb.line(f'r0 = {reader}')
+        else:
+            read(eb, name='r1')
+            eb.line('r0 = r1')
+        c.line('var r0 = 0')
+        c.line('if true {\n' + '\n'.join(eb.lines) + '\n}')
+        c.line('val r = r0')
+    if store != 'early':
+        if reader:
+            c.line(f'val r = {reader}')
+        else:
+            read(c)
+    if reach == 'local' and alive and not handle:
+        g.safe = True
+        g.tag('safe')
+    elif reach == 'local' and not ended and not handle:
+        g.safe = True
+        g.tag('chan_outlives')
+    else:
+        g.must = True
+        g.tag('cross' if reach != 'local' else 'dangling' if ended else 'shared')
+
+    def wrap(kind, inner):
+        """The lines of `inner`, which leave an Int in `r`, in a body of
+        `kind` that leaves it in `r` again."""
+        o = Body(0)
+        text = '\n'.join('    ' + l for l in inner)
+        if kind == 'spawn':
+            o.line('val t = spawn("w") {\n' + text + '\n    return r\n}')
+            o.line('val r = await t')
+        elif kind == 'lambda':
+            o.line('val f = func() -> Int {\n' + text + '\n    return r\n}')
+            o.line('val r = f()')
+        else:
+            o.line('val total = Mutex(0)')
+            o.line('for i in range(2) parallel {\n' + text + '\n    val tg = total.lock()\n'
+                   '    tg.set(tg.get() + r)\n}')
+            o.line('val r = total.lock().get()')
+        return o.lines
+
+    lines = c.lines
+    if home != 'func':
+        for kind in reversed(home.split('_')):
+            lines = wrap(kind, lines)
+    b = Body()
+    for l in lines:
+        b.line(l)
+    b.line('println("{r}")')
+    return b
 
 
 def area_chanlocal(g):
@@ -2092,7 +2247,7 @@ WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime'
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
-OWN = {'operand': area_operand, 'chanlocal': area_chanlocal}
+OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach}
 
 
 def choose(g):
@@ -2139,6 +2294,9 @@ def settle(g, res):
             st = res['status'] = 'clean'
         elif g.safe and st == 'false_reject':
             res['status'] = 'over_reject'
+    if g.family == 'chanreach' and g.safe and st == 'false_reject' and 'chan_outlives' not in g.tags:
+        # the near misses are exact: the local outlives the channel
+        res['status'] = 'over_reject'
     if st == 'clean' and getattr(g, 'must', False):
         res['status'] = 'missed'
         res['detail'] = 'every function is verified and the program breaks a rule ' \

@@ -2631,6 +2631,17 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_chanlocal PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=chanlocal")
+    # The same pointer with more drawn (#1639): where the channel reaches
+    # (another task, a closure, a callee), a `shared` handle, an object that
+    # carries the pointer, bodies inside one another. A program the rule
+    # rejects that is accepted and one it accepts that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_chanreach
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_chanreach 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_chanreach_runtime)
+    set_tests_properties(prog_fuzz_borrow_chanreach PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=chanreach")
     # What a library function changes, read from its stub and from its
     # source (#1635): generated libraries and consumers, and every consumer
     # function gets the same verdict from both.

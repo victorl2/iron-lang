@@ -67,13 +67,19 @@ done
 # loop body stays in it: the loan rule follows the channel as a holder and
 # reports it outliving the local (E0376), in every mode; the thread rule
 # has nothing to report (#1639).
+# The same in a task that a closure starts, with the pointer inside an
+# object; and behind a `shared` handle the channel is a `shared` object, so
+# the store itself is reported (E0378), as in the body of a function.
 for name in channel_task_local_outlives_local channel_lambda_local_outlives_local \
-            channel_parallel_local_outlives_local; do
+            channel_parallel_local_outlives_local channel_in_nested_task_outlives_local \
+            channel_in_task_shared_holds_local; do
     f="${TESTS}/compile_fail/borrow/${name}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
+    want=E0376
+    [ "${name}" = channel_in_task_shared_holds_local ] && want=E0378
     for mode in "" --borrow-check=on --borrow-check=strict; do
         out="$("${IRONC}" check ${mode} "${f}" 2>&1)" && { echo "${out}"; fail "accepted ${mode}: ${f}"; }
-        grep -q 'E0376' <<< "${out}" || { echo "${out}"; fail "not E0376 ${mode}: ${f}"; }
+        grep -q "${want}" <<< "${out}" || { echo "${out}"; fail "not ${want} ${mode}: ${f}"; }
         grep -q 'E0379' <<< "${out}" && { echo "${out}"; fail "reported twice ${mode}: ${f}"; }
     done
 done
