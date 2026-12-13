@@ -189,6 +189,13 @@ static const char *build_call_trace(Iron_ComptimeCtx *ctx, Iron_Arena *arena) {
     return result;
 }
 
+/* The help of an E0231 for a construct compile-time evaluation leaves out
+ * (manual 8). Diagnostics fixtures match on its wording. */
+#define COMPTIME_COVERS_HELP \
+    "compile-time evaluation covers literals, arithmetic, list indexing, " \
+    "object construction, len / range / fill / read_file and calls to " \
+    "top-level functions"
+
 static void emit_error_help(Iron_ComptimeCtx *ctx, int code, Iron_Span span,
                             const char *message, const char *help) {
     if (ctx->had_error) return;  /* only emit first error per comptime expr */
@@ -613,9 +620,7 @@ static IRON_COMPTIME_NOINLINE void comptime_unavailable_kind(Iron_ComptimeCtx *c
         (node->kind == IRON_NODE_METHOD_CALL && ((Iron_MethodCallExpr *)node)->method &&
          strcmp(((Iron_MethodCallExpr *)node)->method, "push") == 0)
         ? "build the list with fill(n, v) and assign its elements, xs[i] = v"
-        : "compile-time evaluation covers literals, arithmetic, list indexing, "
-          "object construction, len / range / fill / read_file and calls to "
-          "top-level functions";
+        : COMPTIME_COVERS_HELP;
     emit_error_help(ctx, IRON_ERR_COMPTIME_RESTRICTION, node->span,
                     iron_arena_strdup(ctx->arena, msg, strlen(msg)), help);
 }
@@ -1034,6 +1039,18 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx,
 
         case IRON_NODE_ARRAY_LIT: {
             Iron_ArrayLit *al = (Iron_ArrayLit *)node;
+            /* A tuple literal is an array literal tagged by an is_tuple type
+             * annotation. Tuples are not compile-time values (manual 8):
+             * evaluated as a list, `comptime (1, 2)` came back as a list
+             * literal with void elements and the C did not compile (#1683). */
+            if ((al->type_ann && al->type_ann->kind == IRON_NODE_TYPE_ANNOTATION &&
+                 ((Iron_TypeAnnotation *)al->type_ann)->is_tuple) ||
+                (al->resolved_type && al->resolved_type->kind == IRON_TYPE_TUPLE)) {
+                emit_error_help(ctx, IRON_ERR_COMPTIME_RESTRICTION, node->span,
+                                "comptime: tuples are not available at compile time",
+                                COMPTIME_COVERS_HELP);
+                return cval_null(ctx);
+            }
             Iron_ComptimeVal *v = cval_alloc(ctx, IRON_CVAL_ARRAY);
             v->as_array.count = al->element_count;
             v->as_array.elems = iron_arena_alloc(ctx->arena,
@@ -1158,9 +1175,7 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx,
                             node->kind == IRON_NODE_ENUM_CONSTRUCT
                                 ? "comptime: enum values are not available at compile time"
                                 : "comptime: this expression is not available at compile time",
-                            "compile-time evaluation covers literals, arithmetic, list indexing, "
-                            "object construction, len / range / fill / read_file and calls to "
-                            "top-level functions");
+                            COMPTIME_COVERS_HELP);
             return cval_null(ctx);
     }
 }
@@ -1188,6 +1203,15 @@ static void eval_stmt(Iron_ComptimeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)node;
+            /* `val (a, b) = t` destructures a tuple, which compile-time
+             * evaluation does not cover; `name` is NULL on this form and
+             * binding it crashed check (#1683). */
+            if (vd->binding_count > 0) {
+                emit_error_help(ctx, IRON_ERR_COMPTIME_RESTRICTION, node->span,
+                                "comptime: tuples are not available at compile time",
+                                COMPTIME_COVERS_HELP);
+                break;
+            }
             Iron_ComptimeVal *val = vd->init
                 ? iron_comptime_eval_expr(ctx, vd->init)
                 : cval_null(ctx);
@@ -1400,6 +1424,16 @@ Iron_Node *iron_comptime_val_to_ast(Iron_ComptimeVal *val, Iron_Arena *arena,
                                      Iron_Span span,
                                      struct Iron_Type *resolved_type) {
     if (!val) return NULL;
+    /* The literal built here carries resolved_type, so the value must be
+     * one a literal of that type can hold. An optional or a tuple has no
+     * literal form here: stamped on a plain literal it emitted C that did
+     * not compile, so it is not kept as a constant (NULL: E0231 in
+     * replace_in_node, #1683). A NULL type (untyped callers) is accepted. */
+    if (resolved_type) {
+        Iron_TypeKind k = resolved_type->kind;
+        if (k == IRON_TYPE_NULLABLE || k == IRON_TYPE_TUPLE) return NULL;
+        if (val->kind == IRON_CVAL_ARRAY && k != IRON_TYPE_ARRAY) return NULL;
+    }
 
     switch (val->kind) {
 
@@ -1491,6 +1525,9 @@ Iron_Node *iron_comptime_val_to_ast(Iron_ComptimeVal *val, Iron_Arena *arena,
             for (int i = 0; i < val->as_array.count; i++) {
                 al->elements[i] = iron_comptime_val_to_ast(
                     val->as_array.elems[i], arena, span, elem_type);
+                /* An element that cannot be a literal (a null) would reach
+                 * HIR as a missing expression. */
+                if (!al->elements[i]) return NULL;
             }
             return (Iron_Node *)al;
         }

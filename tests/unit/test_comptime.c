@@ -316,6 +316,84 @@ void test_comptime_read_file_not_found(void) {
                              "expected compile error for missing file");
 }
 
+/* Count the errors with a given code. */
+static int count_errors(int code) {
+    int n = 0;
+    for (int i = 0; i < g_diags.count; i++)
+        if (g_diags.items[i].code == code) n++;
+    return n;
+}
+
+/* test_comptime_tuple_rejected (#1683):
+ * A tuple literal is not a compile-time value: one E0231, and the comptime
+ * node stays in place (it was evaluated as a list and replaced by a list
+ * literal with untyped elements). */
+void test_comptime_tuple_rejected(void) {
+    const char *src =
+        "val X = comptime (1, 2)\n";
+
+    Iron_Program *prog = run_analysis(src);
+
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+    TEST_ASSERT_EQUAL_INT(1, count_errors(IRON_ERR_COMPTIME_RESTRICTION));
+    Iron_Node *init = get_top_level_val_init(prog);
+    TEST_ASSERT_NOT_NULL(init);
+    TEST_ASSERT_EQUAL_INT(IRON_NODE_COMPTIME, (int)init->kind);
+}
+
+/* test_comptime_tuple_destructure_rejected (#1683):
+ * A tuple destructure in a function called at compile time is E0231; the
+ * evaluator bound its NULL name and crashed. */
+void test_comptime_tuple_destructure_rejected(void) {
+    const char *src =
+        "func sum() -> Int {\n"
+        "  val (a, b) = (1, 2)\n"
+        "  return a + b\n"
+        "}\n"
+        "val X = comptime sum()\n";
+
+    Iron_Program *prog = run_analysis(src);
+
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+    TEST_ASSERT_EQUAL_INT(1, count_errors(IRON_ERR_COMPTIME_RESTRICTION));
+    Iron_Node *init = get_top_level_val_init(prog);
+    TEST_ASSERT_NOT_NULL(init);
+    TEST_ASSERT_EQUAL_INT(IRON_NODE_COMPTIME, (int)init->kind);
+}
+
+/* test_comptime_optional_result_rejected (#1683):
+ * A result of optional type has no literal form and is not kept. */
+void test_comptime_optional_result_rejected(void) {
+    const char *src =
+        "func f() -> Int? {\n"
+        "  return 1\n"
+        "}\n"
+        "val X = comptime f()\n";
+
+    Iron_Program *prog = run_analysis(src);
+
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+    TEST_ASSERT_EQUAL_INT(1, count_errors(IRON_ERR_COMPTIME_RESTRICTION));
+    Iron_Node *init = get_top_level_val_init(prog);
+    TEST_ASSERT_NOT_NULL(init);
+    TEST_ASSERT_EQUAL_INT(IRON_NODE_COMPTIME, (int)init->kind);
+}
+
+/* test_comptime_optional_binding_kept (#1683):
+ * An optional binding holds a constant: the comptime expression itself has
+ * type Int, so it is folded. */
+void test_comptime_optional_binding_kept(void) {
+    const char *src =
+        "val X: Int? = comptime 1\n";
+
+    Iron_Program *prog = run_analysis(src);
+
+    TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
+    Iron_Node *init = get_top_level_val_init(prog);
+    TEST_ASSERT_NOT_NULL(init);
+    TEST_ASSERT_EQUAL_INT(IRON_NODE_INT_LIT, (int)init->kind);
+}
+
 /* ── Test runner ─────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -328,5 +406,9 @@ int main(void) {
     RUN_TEST(test_comptime_string);
     RUN_TEST(test_comptime_read_file);
     RUN_TEST(test_comptime_read_file_not_found);
+    RUN_TEST(test_comptime_tuple_rejected);
+    RUN_TEST(test_comptime_tuple_destructure_rejected);
+    RUN_TEST(test_comptime_optional_result_rejected);
+    RUN_TEST(test_comptime_optional_binding_kept);
     return UNITY_END();
 }

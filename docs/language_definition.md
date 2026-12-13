@@ -6869,8 +6869,13 @@ divide as unsigned, a shift by the width or more gives 0 (or the sign for
 built at compile time only when it has no `init` (positional
 construction). Method calls, field access, string concatenation,
 interpolation, reading a global, `break` and `continue`, lambdas, `match`,
-enum values, and `heap` or `shared` allocation are not available at compile
-time (`E0231`); an error while evaluating, such as an integer division by
+enum values, tuples (literals and destructuring), and `heap` or `shared`
+allocation are not available at compile time (`E0231`). The result is
+kept as a constant only when it is a number, a boolean, a string, or a list
+or object built from such values: a result that is or holds an optional (a call to a
+function returning `Int?`, a list of type `[Int?]`, an object field of type
+`Int?`) is `E0231`, while an optional binding may hold a constant (`val o:
+Int? = comptime 1`). An error while evaluating, such as an integer division by
 zero, a shift by a negative count or an index out of range, is `E0232` (a float divided by zero is an
 infinity or NaN, as at run time, and `%` on floats is the exact remainder
 `fmod` with the sign of the dividend: `5.5 % 2.0` is `1.5`, `-5.5 % 2.0`

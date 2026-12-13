@@ -1,0 +1,10 @@
+-- A compile-time result of type [Int]? is not kept as a constant
+-- (manual 8): the C did not compile (#1683).
+func f() -> [Int]? {
+    return [1, 2]
+}
+
+func main() {
+    val xs = comptime f()
+    println("{xs != null}")
+}

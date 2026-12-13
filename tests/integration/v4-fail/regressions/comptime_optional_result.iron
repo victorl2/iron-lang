@@ -1,0 +1,10 @@
+-- A compile-time result of optional type is not kept as a constant
+-- (manual 8): it was emitted as a plain Int and the C did not compile (#1683).
+func f() -> Int? {
+    return 1
+}
+
+func main() {
+    val x = comptime f()
+    println("{x}")
+}
