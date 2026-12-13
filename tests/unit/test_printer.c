@@ -2,6 +2,7 @@
 #include "parser/parser.h"
 #include "parser/ast.h"
 #include "parser/printer.h"
+#include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "util/arena.h"
 #include "diagnostics/diagnostics.h"
@@ -564,6 +565,39 @@ void test_v94_pub_stubs_header_format(void) {
     free(out);
 }
 
+/* #1733: the word a package's name becomes in the name of its library's
+ * initialization. Two names never share one, and a name too long for the
+ * buffer is cut between bytes, never inside an escape. */
+void test_package_word_is_one_per_name(void) {
+    char a[64], b[64];
+    iron_origin_package_word("mylib2", a, sizeof(a));
+    TEST_ASSERT_EQUAL_STRING("mylib2", a);
+    iron_origin_package_word("a-b", a, sizeof(a));
+    iron_origin_package_word("a_b", b, sizeof(b));
+    TEST_ASSERT_EQUAL_STRING("a_2db", a);
+    TEST_ASSERT_EQUAL_STRING("a__b", b);
+    /* A name that spells another name's escape. */
+    iron_origin_package_word("a_2db", b, sizeof(b));
+    TEST_ASSERT_EQUAL_STRING("a__2db", b);
+    iron_origin_package_word("a.b", a, sizeof(a));
+    TEST_ASSERT_EQUAL_STRING("a_2eb", a);
+    /* A byte above 127 is one escape, not a negative index. */
+    iron_origin_package_word("\xc3\xa9", a, sizeof(a));
+    TEST_ASSERT_EQUAL_STRING("_c3_a9", a);
+    iron_origin_package_word(NULL, a, sizeof(a));
+    TEST_ASSERT_EQUAL_STRING("", a);
+    char small[6];
+    memset(small, 'x', sizeof(small));
+    iron_origin_package_word("ab-c-d", small, 5);
+    TEST_ASSERT_EQUAL_STRING("ab", small);
+    TEST_ASSERT_EQUAL_CHAR('x', small[5]);
+    iron_origin_package_word("abcdefgh", small, 5);
+    TEST_ASSERT_EQUAL_STRING("abcd", small);
+    TEST_ASSERT_EQUAL_CHAR('x', small[5]);
+    iron_origin_package_word("abc_", small, 5);
+    TEST_ASSERT_EQUAL_STRING("abc", small);
+}
+
 /* #1612: a stub declares the pub globals that state their type, without
  * the initializer (the value of an integer constant stays), no private
  * global, and the library's initialization under the package's name. */
@@ -585,7 +619,7 @@ void test_stub_declares_pub_globals(void) {
     TEST_ASSERT_NOT_NULL(strstr(out, "pub var bare: Int\n"));
     TEST_ASSERT_NULL_MESSAGE(strstr(out, "hidden"), "a private global is not declared");
     TEST_ASSERT_NULL_MESSAGE(strstr(out, "start"), "no initializer is written");
-    TEST_ASSERT_NOT_NULL(strstr(out, "func __iron_library_init_my_lib() {\n}\n"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "func __iron_library_init_my_2dlib() {\n}\n"));
     /* Sorted by name. */
     TEST_ASSERT_TRUE(strstr(out, "pub var bare") < strstr(out, "pub var counter"));
     TEST_ASSERT_TRUE(strstr(out, "pub var counter") < strstr(out, "pub val limit"));
@@ -632,5 +666,6 @@ int main(void) {
     RUN_TEST(test_stub_private_types_transitive_and_cyclic);
     RUN_TEST(test_stub_private_types_in_generic_templates);
     RUN_TEST(test_stub_private_types_unnamed_stay_out);
+    RUN_TEST(test_package_word_is_one_per_name);
     return UNITY_END();
 }
