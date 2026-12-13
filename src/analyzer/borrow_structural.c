@@ -504,7 +504,8 @@ static bool iter_during_visit(Iron_Visitor *v, Iron_Node *n) {
             continue;
         if (!param_called(x->table, (const Iron_Node *)fd, i)) continue;
         x->mask |= active_loops(x);
-        uint64_t theirs = iterated_during_at(x->table, (const Iron_Node *)fd, fd->params[i], x->depth + 1);
+        uint64_t theirs =
+            iterated_during_at(x->table, (const Iron_Node *)fd, fd->params[i], x->depth + 1);
         for (int j = 0; j < ce->arg_count && j < 64; j++) {
             int mine = (theirs >> j) & 1u ? param_index(x->decl, ce->args[j]) : -1;
             if (mine >= 0) x->mask |= (uint64_t)1 << mine;
@@ -1498,7 +1499,8 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
      * elements the call borrows. */
     Hold *held = NULL;
     for (int k = 0; k < own_count; k++) arrput(held, own[k]);
-    uint64_t iterated = params ? iron_borrow_param_iterated_during(c->summaries, decl, params[i]) : 0;
+    uint64_t iterated =
+        params ? iron_borrow_param_iterated_during(c->summaries, decl, params[i]) : 0;
     Iron_Node **args;
     int arg_count;
     const Iron_Node *receiver;
@@ -1687,7 +1689,8 @@ static void start_call(Structural *c, Iron_Node *call) {
         for (int k = 0; k < (int)arrlen(elements); k++)
             if (body && root_is_stable(&elements[k].place, body)) arrput(given, elements[k]);
         /* A list the callee iterates while it runs the lambda. */
-        uint64_t iterated = decl ? iron_borrow_param_iterated_during(c->summaries, decl, params[i]) : 0;
+        uint64_t iterated =
+            decl ? iron_borrow_param_iterated_during(c->summaries, decl, params[i]) : 0;
         for (int j = 0; iterated && j < arg_count && j < 64; j++) {
             if (!((iterated >> j) & 1u) || !args[j]) continue;
             const Iron_Type *t = expr_type(args[j]);
@@ -1715,7 +1718,8 @@ static void start_call(Structural *c, Iron_Node *call) {
             arrput(given, it);
         }
         /* A list field of the receiver the method iterates meanwhile. */
-        const Iron_Node *own = receiver && decl ? self_iterated_during(c->summaries, decl, params[i]) : NULL;
+        const Iron_Node *own =
+            receiver && decl ? self_iterated_during(c->summaries, decl, params[i]) : NULL;
         Hold it;
         memset(&it, 0, sizeof(it));
         if (own && place_of(receiver, &it.place) && it.place.depth < PLACE_MAX &&

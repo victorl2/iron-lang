@@ -4,3 +4,4 @@ tests/integration/v4/regressions/interface_replaced_by_own_method_callee.iron | 
 tests/integration/v4/regressions/for_iface_list_nested_cleared.iron | B3: a loop over a list that is an element of another list, which the body clears (#1562; the loop holds the element, not the outer list)
 tests/integration/v4/regressions/for_iface_list_get_cleared.iron | B3: a loop over a list that `get` reads out of another list, which the body clears (#1562)
 tests/integration/v4/regressions/for_iface_list_element_grows_array.iron | B3: an element assignment in a loop over a list of interface values changes the implementor and grows its array (#1562; writing an element is not a change of the list for the rule, #1538)
+tests/integration/v4/regressions/for_kept_function_run_later.iron | B3: a function kept by one call and run by a later one in a loop over the list it replaces (#1740; what a kept function value changes is not known where it is run)
