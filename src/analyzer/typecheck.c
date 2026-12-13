@@ -8019,6 +8019,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     /* Rewrite "Self" ident to the concrete enclosing type name
                      * so the anonymous-init dispatch below handles it normally. */
                     self_check_id->name = ctx->enclosing_type_name;
+                    /* In an interface default this name stands for Self (#1594). */
+                    if (ctx->in_iface_default) self_check_id->stands_for_self = true;
                 }
             }
 
@@ -9196,6 +9198,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     iron_scope_lookup(ctx->global_scope, ctx->enclosing_type_name);
                 if (concrete0 && concrete0->sym_kind == IRON_SYM_TYPE) {
                     self_recv0->name = ctx->enclosing_type_name;
+                    /* In an interface default this name stands for Self (#1594). */
+                    if (ctx->in_iface_default) self_recv0->stands_for_self = true;
                     self_recv0->resolved_sym = concrete0;
                     self_recv0->resolved_type = concrete0->type;
                 }
@@ -9763,6 +9767,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                      * named-init dispatch below (which looks up resolved_sym)
                      * finds the type without depending on local scope. */
                     self_recv->name = ctx->enclosing_type_name;
+                    /* In an interface default this name stands for Self (#1594). */
+                    if (ctx->in_iface_default) self_recv->stands_for_self = true;
                     Iron_Symbol *concrete_sym =
                         iron_scope_lookup(ctx->global_scope, ctx->enclosing_type_name);
                     if (concrete_sym) {

@@ -969,6 +969,13 @@ typedef struct {
      * reflected field's, which may be in another file than the code. What
      * is visible is decided by the file of the enclosing function (#1539). */
     bool                in_reflection_body;
+    /* Written by the compiler in place of `Self` in an interface default
+     * copied into an implementor: the target of Fields[Self]() (expand.c)
+     * or a `Self` the type checker replaced by the implementor's name. It
+     * is not a use of the name by the interface's file, so the cross-file
+     * private check skips it as it skips `Self` (#1594). The parser never
+     * sets it and printing drops it, so a reparsed copy is checked again. */
+    bool                stands_for_self;
     /* Column of constraint_name, which is on the line of span (0 if none). */
     uint32_t            constraint_col;
 } Iron_Ident;
