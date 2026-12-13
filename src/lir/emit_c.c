@@ -5806,16 +5806,59 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_val(sb, instr->id);
                         iron_strbuf_appendf(sb, ";\n");
                     }
-                    emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "switch (");
-                    emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, "._order[");
-                    Iron_StrBuf count = iron_strbuf_create(48);
-                    emit_expr_to_buf(&count, instr->index.array, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(&count, "._order_count");
-                    emit_column_index(sb, fn, ctx, instr, ctx->current_block_id, iron_strbuf_get(&count));
-                    iron_strbuf_free(&count);
-                    iron_strbuf_appendf(sb, "].tag) {\n");
+                    /* An `[I, unordered]` list has no positions (`xs[i]` on
+                     * one is E0329) and, when every list of the interface is
+                     * unordered, no order index either. The only read by
+                     * index is a for loop that was not turned into
+                     * per-implementor loops: its index enumerates the list
+                     * one implementor after another, the order those loops
+                     * visit it in. `_ui` ends as the index inside the
+                     * implementor `_ut`. A value typed `[I]` promises
+                     * insertion order and reads the order index. */
+                    Iron_Type *sp_arr_t = emit_get_value_type(fn, instr->index.array);
+                    bool no_order = sp_arr_t && sp_arr_t->kind == IRON_TYPE_ARRAY &&
+                                    sp_arr_t->array.is_unordered;
+                    if (no_order) {
+                        Iron_StrBuf arr0 = iron_strbuf_create(48);
+                        emit_expr_to_buf(&arr0, instr->index.array, fn, ctx, ctx->current_block_id, 0);
+                        Iron_StrBuf count = iron_strbuf_create(48);
+                        iron_strbuf_appendf(&count, "%s._total_count", iron_strbuf_get(&arr0));
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "{\n");
+                        emit_indent(sb, ind + 1);
+                        iron_strbuf_appendf(sb, "int64_t _ui = ");
+                        emit_column_index(sb, fn, ctx, instr, ctx->current_block_id, iron_strbuf_get(&count));
+                        iron_strbuf_appendf(sb, ";\n");
+                        emit_indent(sb, ind + 1);
+                        iron_strbuf_appendf(sb, "int _ut = -1;\n");
+                        for (int ji = 0; ji < sp_entry->impl_count; ji++) {
+                            Iron_IfaceImpl *impl2 = &sp_entry->impls[ji];
+                            if (!impl2->is_alive) continue;
+                            const char *lower_name = emit_c_lower_user_identifier(
+                                impl2->type_name, ctx->arena);
+                            emit_indent(sb, ind + 1);
+                            iron_strbuf_appendf(sb,
+                                "if (_ut < 0) { if (_ui < %s.%s_count) _ut = %d; else _ui -= %s.%s_count; }\n",
+                                iron_strbuf_get(&arr0), lower_name, impl2->tag,
+                                iron_strbuf_get(&arr0), lower_name);
+                        }
+                        iron_strbuf_free(&count);
+                        iron_strbuf_free(&arr0);
+                        ind++;
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "switch (_ut) {\n");
+                    } else {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "switch (");
+                        emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, "._order[");
+                        Iron_StrBuf count = iron_strbuf_create(48);
+                        emit_expr_to_buf(&count, instr->index.array, fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(&count, "._order_count");
+                        emit_column_index(sb, fn, ctx, instr, ctx->current_block_id, iron_strbuf_get(&count));
+                        iron_strbuf_free(&count);
+                        iron_strbuf_appendf(sb, "].tag) {\n");
+                    }
                     for (int ji = 0; ji < sp_entry->impl_count; ji++) {
                         Iron_IfaceImpl *impl2 = &sp_entry->impls[ji];
                         if (!impl2->is_alive) continue;
@@ -5829,7 +5872,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         Iron_StrBuf idx_sb = iron_strbuf_create(64);
                         emit_expr_to_buf(&idx_sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                         const char *arr_s = iron_strbuf_get(&arr_sb);
-                        const char *idx_s = iron_strbuf_get(&idx_sb);
+                        /* the element's index inside its implementor's storage */
+                        Iron_StrBuf sub_sb = iron_strbuf_create(64);
+                        if (no_order)
+                            iron_strbuf_appendf(&sub_sb, "_ui");
+                        else
+                            iron_strbuf_appendf(&sub_sb, "%s._order[%s].idx", arr_s,
+                                                iron_strbuf_get(&idx_sb));
+                        const char *sub_s = iron_strbuf_get(&sub_sb);
                         char soa_key[768];
                         snprintf(soa_key, sizeof(soa_key), "%s:%s", sp_iface, impl2->type_name);
                         bool el_soa = ctx->soa_types && shgeti(ctx->soa_types, soa_key) >= 0;
@@ -5861,11 +5911,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                         orig_type = emit_annotation_to_c(ta->name, ctx);
                                 }
                                 emit_indent(sb, ind + 2);
-                                iron_strbuf_appendf(sb, "_el.%s = %s%s%s%s.%s_%s[%s._order[%s].idx];\n",
+                                iron_strbuf_appendf(sb, "_el.%s = %s%s%s%s.%s_%s[%s];\n",
                                     emit_c_user_identifier(f->name, ctx->arena),
                                     nw ? "(" : "", nw ? orig_type : "", nw ? ")" : "",
                                     arr_s, lower_name,
-                                    emit_c_user_identifier(f->name, ctx->arena), arr_s, idx_s);
+                                    emit_c_user_identifier(f->name, ctx->arena), sub_s);
                             }
                             arrfree(cvids);
                             emit_indent(sb, ind + 2);
@@ -5876,15 +5926,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind + 2);
                             emit_val(sb, instr->id);
                             if (el_reduced) {
-                                iron_strbuf_appendf(sb, " = %s_from_%s_Stor(%s.%s_items[%s._order[%s].idx]);\n",
+                                iron_strbuf_appendf(sb, " = %s_from_%s_Stor(%s.%s_items[%s]);\n",
                                     sp_iface, emit_c_user_identifier(
                                         impl2->type_name, ctx->arena),
-                                    arr_s, lower_name, arr_s, idx_s);
+                                    arr_s, lower_name, sub_s);
                             } else {
                                 iron_strbuf_appendf(sb, " = ");
                                 emit_split_elem_read_open(sb, ctx, sp_iface, impl2);
-                                iron_strbuf_appendf(sb, "%s.%s_items[%s._order[%s].idx]",
-                                    arr_s, lower_name, arr_s, idx_s);
+                                iron_strbuf_appendf(sb, "%s.%s_items[%s]",
+                                    arr_s, lower_name, sub_s);
                                 emit_split_elem_read_close(sb, ctx, sp_iface, impl2);
                                 iron_strbuf_appendf(sb, ";\n");
                             }
@@ -5893,9 +5943,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, "} break;\n");
                         iron_strbuf_free(&arr_sb);
                         iron_strbuf_free(&idx_sb);
+                        iron_strbuf_free(&sub_sb);
                     }
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "}\n");
+                    if (no_order) {
+                        ind--;
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "}\n");
+                    }
                     break;
                 }
             }
@@ -11323,6 +11379,60 @@ static EmitStructuredLoop *emit_loop_for_header(EmitStructuredLoop *loops,
     return NULL;
 }
 
+/* Count the terminator edges into block `target` and report whether each
+ * comes from a block in `allowed` (block indices, `n` of them, every one of
+ * which must contribute at least one edge). */
+static bool emit_block_preds_are(IronLIR_Func *fn, int target,
+                                 const int *allowed, int n) {
+    IronLIR_BlockId tid = fn->blocks[target]->id;
+    bool seen[2] = { false, false };
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        if (blk->instr_count == 0) continue;
+        IronLIR_Instr *t = blk->instrs[blk->instr_count - 1];
+        bool edge = false;
+        if (t->kind == IRON_LIR_JUMP) {
+            edge = t->jump.target == tid;
+        } else if (t->kind == IRON_LIR_BRANCH) {
+            edge = t->branch.then_block == tid || t->branch.else_block == tid;
+        } else if (t->kind == IRON_LIR_SWITCH) {
+            edge = t->sw.default_block == tid;
+            for (int ci = 0; ci < t->sw.case_count && !edge; ci++)
+                edge = t->sw.case_blocks[ci] == tid;
+        }
+        if (!edge) continue;
+        int ai = 0;
+        while (ai < n && allowed[ai] != bi) ai++;
+        if (ai == n) return false;
+        seen[ai] = true;
+    }
+    for (int ai = 0; ai < n; ai++)
+        if (!seen[ai]) return false;
+    return true;
+}
+
+/* True when pre, header, body and inc are four distinct blocks forming the
+ * whole loop pre -> header -> body -> inc -> header: the header is entered
+ * only from pre and inc, the body only from the header, the inc only from
+ * the body, and the inc jumps back to the header. The per-implementor
+ * rewrite of a for loop over an `[I, unordered]` list is valid only then. */
+static bool emit_split_loop_is_closed(IronLIR_Func *fn, int pre_bi,
+                                      int header_bi, int body_bi, int inc_bi) {
+    if (pre_bi == header_bi || pre_bi == body_bi || pre_bi == inc_bi ||
+        header_bi == body_bi || header_bi == inc_bi || body_bi == inc_bi)
+        return false;
+    IronLIR_Block *inc = fn->blocks[inc_bi];
+    if (inc->instr_count == 0) return false;
+    IronLIR_Instr *inc_term = inc->instrs[inc->instr_count - 1];
+    if (inc_term->kind != IRON_LIR_JUMP ||
+        inc_term->jump.target != fn->blocks[header_bi]->id)
+        return false;
+    int header_preds[2] = { pre_bi, inc_bi };
+    return emit_block_preds_are(fn, header_bi, header_preds, 2) &&
+           emit_block_preds_are(fn, body_bi, &header_bi, 1) &&
+           emit_block_preds_are(fn, inc_bi, &body_bi, 1);
+}
+
 static bool emit_loop_conflicts_with_split(EmitStructuredLoop *loop,
                                             void *split_replaced_blocks,
                                             int block_count) {
@@ -13749,6 +13859,17 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                 if (fn->blocks[bi2]->id == body_term->jump.target) { inc_bi2 = bi2; break; }
             }
             if (inc_bi2 < 0) continue;
+
+            /* The rewrite emits the body block's instructions once per
+             * implementor and drops the header, body and inc blocks, so
+             * the loop must be exactly those blocks: body -> inc -> header
+             * and nothing else entering any of them. A body that holds a
+             * nested loop, a `break` or any other control flow ends in a
+             * JUMP too, but to a block that is not this loop's increment;
+             * taking that block for the increment dropped the rest of the
+             * body (#1674). Such a loop keeps the plain indexed form. */
+            if (!emit_split_loop_is_closed(fn, bi, header_bi, body_bi2, inc_bi2))
+                continue;
 
             /* Find GET_INDEX instruction in body and the first user instruction */
             IronLIR_ValueId get_index_vid2 = IRON_LIR_VALUE_INVALID;

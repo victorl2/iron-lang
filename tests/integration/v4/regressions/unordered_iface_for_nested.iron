@@ -1,0 +1,22 @@
+-- The program of #1674: the inner loop body ran zero times.
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side * self.side }
+}
+object Rect impl Shape {
+    val w: Int
+    val h: Int
+    readonly func area() -> Int { return self.w * self.h }
+}
+func main() {
+    val xs: [Shape, unordered] = [Sq(3), Rect(2, 5)]
+    val zs: [Shape, unordered] = [Sq(1)]
+    for s in xs {
+        println("outer {s.area()}")
+        for t in zs { println("inner {t.area()}") }
+    }
+    println("done")
+}
