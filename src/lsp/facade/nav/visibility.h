@@ -28,7 +28,16 @@
  * Both functions are pure: no allocation, no I/O, no globals. Safe
  * to call concurrently from any request thread (per CLAUDE.md
  * "Concurrency: requests may run in parallel on shared `iron_compiler`
- * state -- all state must be scoped per request/document"). */
+ * state -- all state must be scoped per request/document").
+ *
+ *   ilsp_vis_library_private
+ *     What the standard library keeps to itself (E0320, stdlib_private.h;
+ *     #1559). With ilsp_nav_unimported (nav_common.h), the checker's rules
+ *     on what of the library a program can name. Both read the program and
+ *     this thread's record of the library's files (stdlib_origin.h), which
+ *     the analysis that made `program` on this thread filled: call them on
+ *     a program analyzed for this request. On any other program they can
+ *     only answer "not hidden", what an accepted program gets. */
 
 #include "parser/ast.h"
 
@@ -51,6 +60,17 @@ bool ilsp_vis_is_public(const Iron_Node *decl_node);
 bool ilsp_vis_can_see(const char       *decl_canonical,
                       const char       *requester_canonical,
                       const Iron_Node  *decl_node);
+
+/* True when the checker reports E0320 "private to the standard library"
+ * for a use of `decl` in the program: a top-level function or global of
+ * the library on the list, or a field on the list of a library object.
+ * `owner` is the object of a field (NULL: it is looked up). Methods and
+ * objects are never private (an object's field-wise constructor is, but
+ * its name is not). The caller exempts a document that is itself a library
+ * file, as the checker exempts the library's own uses. */
+bool ilsp_vis_library_private(const Iron_Program    *program,
+                              const Iron_Node       *decl,
+                              const Iron_ObjectDecl *owner);
 
 #ifdef __cplusplus
 }

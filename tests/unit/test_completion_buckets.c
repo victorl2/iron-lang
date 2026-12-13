@@ -68,6 +68,21 @@ size_t ilsp_patch_for_each_method(
     return 0;
 }
 
+/* The standard library rules of completion (#1559) are visibility.c's,
+ * linked as is; what it and buckets.c take from nav_common.c and the
+ * facade is stubbed. These programs have no library: nothing is hidden. */
+bool ilsp_nav_path_is_stdlib(const char *p) { (void)p; return false; }
+bool ilsp_facade_is_stdlib_path(const char *p) { (void)p; return false; }
+Iron_Node *ilsp_nav_find_type_decl(const Iron_Program *program, const char *name) {
+    (void)program; (void)name; return NULL;
+}
+bool ilsp_nav_unimported(const Iron_Program *program, const Iron_Node *decl) {
+    (void)program; (void)decl; return false;
+}
+bool ilsp_nav_file_unimported(const Iron_Program *program, const char *file) {
+    (void)program; (void)file; return false;
+}
+
 void setUp(void)    {}
 void tearDown(void) {}
 

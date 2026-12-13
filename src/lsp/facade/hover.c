@@ -1182,6 +1182,13 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
 
     if (!decl) goto done;
 
+    /* A name the standard library keeps to itself (E0320): the checker
+     * rejects the use, so it is not shown as one (#1559). Its own files
+     * use it freely. */
+    if (ilsp_vis_library_private(program, decl, NULL) &&
+        !(doc->uri && ilsp_facade_is_stdlib_path(doc->uri)))
+        goto done;
+
     /* Derive signature + doc_comment based on decl kind. */
     const char *sig = NULL;
     const char *dc = NULL;
