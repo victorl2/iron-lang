@@ -820,7 +820,11 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                 /* Phase 93 VIS-03: cross-module visibility check.
                  *
                  * Fires only on global-scope top-level symbols (FUNCTION /
-                 * TYPE / ENUM / ENUM_VARIANT). Locals, params, fields, self,
+                 * TYPE / ENUM / INTERFACE / global bindings). A variant
+                 * identifier gets here only as a bare match arm, and its
+                 * lookup by name may find another enum's variant: the type
+                 * checker judges it against the subject's enum (#1705).
+                 * Locals, params, fields, self,
                  * super, Self are never subject to this check (they are
                  * either earlier in this case body or have a different
                  * Iron_SymbolKind). An interface named in an expression
@@ -843,7 +847,6 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     sym->sym_kind == IRON_SYM_FUNCTION ||
                     sym->sym_kind == IRON_SYM_TYPE     ||
                     sym->sym_kind == IRON_SYM_ENUM     ||
-                    sym->sym_kind == IRON_SYM_ENUM_VARIANT ||
                     sym->sym_kind == IRON_SYM_INTERFACE ||
                     global_binding;
                 if (is_global && !sym->is_pub && !id->stands_for_self &&

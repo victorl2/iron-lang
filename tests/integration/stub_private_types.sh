@@ -258,9 +258,8 @@ expect() {   # $1: app, $2: expected `codes` output (empty: accepted)
 }
 expect construct "      1 error[E0320]"
 expect iface "      1 error[E0320]"
-# Known gap, pinned: a private enum's variant is reached by Enum.Variant
-# from another file without E0320 (#1593).
-expect variant ""
+# A private enum of a library is not constructible by a consumer (#1593).
+expect variant "      1 error[E0320]"
 # On main this program was accepted with the library's field typed by the
 # consumer's own object: a wrong layout.
 expect own "      1 error[E0201]"
