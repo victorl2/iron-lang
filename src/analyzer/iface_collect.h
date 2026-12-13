@@ -25,6 +25,8 @@ typedef struct {
     Iron_IfaceImpl      *impls;        /* stb_ds array of implementors, sorted alphabetically */
     int                  impl_count;   /* number of implementors */
     int                  alive_count;  /* number of live (instantiated) implementors */
+    bool                 library_abi;  /* its values cross a library boundary
+                                        * (iron_iface_fix_library_abi) */
 } Iron_IfaceEntry;
 
 /* stb_ds string-keyed hashmap entry */
@@ -56,6 +58,22 @@ Iron_IfaceEntry *iron_iface_lookup(Iron_IfaceRegistry *reg, const char *iface_na
 /* Mark implementors as dead if they are never instantiated in the program.
  * This is dead implementor elimination — prunes the union. */
 void iron_iface_eliminate_dead(Iron_IfaceRegistry *reg, Iron_Program *program);
+
+/* A library and the program that links it are two builds, and each lays
+ * out an interface value and a list of interface values itself. What one
+ * build's code does (which implementors it constructs, which fields it
+ * reads, how it walks a list) says nothing about the other's, so for an
+ * interface both builds know, the representation may depend on the
+ * declarations alone (#1684). Called after dead implementor elimination:
+ *   - a library build (`archive`): every implementor of every interface
+ *     is alive, and every interface is marked `library_abi`;
+ *   - a build that declares a library through its stub: every implementor
+ *     the stub declares is alive, and every interface the stub declares is
+ *     marked `library_abi`.
+ * The emitter gives a `library_abi` interface's list the layout that
+ * follows from the declarations (emit_split.c). A generic object is not
+ * an implementor by itself and stays as elimination left it. */
+void iron_iface_fix_library_abi(Iron_IfaceRegistry *reg, bool archive);
 
 /* Get the number of live implementors for an interface. */
 int iron_iface_alive_count(Iron_IfaceEntry *entry);

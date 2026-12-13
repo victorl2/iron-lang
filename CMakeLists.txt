@@ -2142,6 +2142,16 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_changes OK"
         TIMEOUT 300
     )
+    # An interface value and a list of them have one layout in a library
+    # and in its consumer (#1684).
+    add_test(
+        NAME test_stub_iface_list
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_iface_list.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_iface_list PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_iface_list OK"
+        TIMEOUT 300
+    )
     add_test(
         NAME test_stub_private_types
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_private_types.sh $<TARGET_FILE:iron>

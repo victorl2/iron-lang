@@ -1,4 +1,5 @@
 #include "analyzer/iface_collect.h"
+#include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 #include <string.h>
 #include <stdlib.h>
@@ -137,6 +138,24 @@ void iron_iface_eliminate_dead(Iron_IfaceRegistry *reg, Iron_Program *program) {
         entry->alive_count = alive;
     }
     shfree(made);
+}
+
+void iron_iface_fix_library_abi(Iron_IfaceRegistry *reg, bool archive) {
+    for (int i = 0; i < shlen(reg->map); i++) {
+        Iron_IfaceEntry *entry = &reg->map[i].value;
+        if (archive || (entry->iface_decl &&
+                        iron_origin_is_library_stub(entry->iface_decl->span.filename)))
+            entry->library_abi = true;
+        int alive = 0;
+        for (int j = 0; j < entry->impl_count; j++) {
+            Iron_IfaceImpl *impl = &entry->impls[j];
+            if (!impl->is_alive && impl->decl && impl->decl->generic_param_count == 0 &&
+                (archive || iron_origin_is_library_stub(impl->decl->span.filename)))
+                impl->is_alive = true;
+            if (impl->is_alive) alive++;
+        }
+        entry->alive_count = alive;
+    }
 }
 
 int iron_iface_alive_count(Iron_IfaceEntry *entry) {

@@ -1609,6 +1609,31 @@ static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
     fprintf(out, "\n    }\n");
 }
 
+/* Whether `name` is a method of an interface in the object's `impl` list.
+ * Such a method is as visible as the interface whether or not it is `pub`
+ * (typecheck.c, method_implements_interface), and a consumer checks the
+ * `impl` list of every object the stub declares (#1613). */
+static bool stub_method_implements(Iron_ObjectDecl *od, Iron_Program *prog, const char *name) {
+    if (!name) return false;
+    for (int j = 0; j < od->implements_count; j++) {
+        if (!od->implements_names[j]) continue;
+        for (int k = 0; k < prog->decl_count; k++) {
+            Iron_Node *d = prog->decls[k];
+            if (!d || d->kind != IRON_NODE_INTERFACE_DECL ||
+                strcmp(((Iron_InterfaceDecl *)d)->name, od->implements_names[j]) != 0)
+                continue;
+            Iron_InterfaceDecl *iface = (Iron_InterfaceDecl *)d;
+            for (int m = 0; m < iface->method_count; m++) {
+                Iron_Node *sn = iface->method_sigs[m];
+                if (sn && sn->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)sn)->name &&
+                    strcmp(((Iron_FuncDecl *)sn)->name, name) == 0)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
 /* Emit an object: header line, fields preserved (type only), methods
  * regrouped from prog->decls by type_name (alphabetic by method_name).
  * A private object (one a public declaration names) is written without
@@ -1661,8 +1686,10 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
          * not it is `pub`: an `init`, which `Name(args)` calls, and the
          * `drop` and `copy` blocks (#1611). Without them the consumer
          * built the value field by field and ran no block. */
+        if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
         if (!md->is_pub && !od->generic_param_count &&
-            !md->is_init && !md->is_drop && !md->is_copy)
+            !md->is_init && !md->is_drop && !md->is_copy &&
+            !stub_method_implements(od, prog, md->method_name))
             continue;
         if (md->is_array_extension) continue;
         /* Pitfall 4: drop patch-sourced methods. A `drop` or `copy` block
@@ -1924,8 +1951,43 @@ int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
 
 static int stub_print_public(Iron_Program *prog, FILE *out);
 
+/* Whether the stub declares an interface named `name`: a public one, or a
+ * private one already taken. */
+static bool stub_declares_interface(StubPrivates *ps, Iron_Program *prog, const char *name) {
+    for (int k = 0; k < prog->decl_count; k++) {
+        Iron_Node *d = prog->decls[k];
+        if (d && d->kind == IRON_NODE_INTERFACE_DECL && ((Iron_InterfaceDecl *)d)->is_pub &&
+            strcmp(((Iron_InterfaceDecl *)d)->name, name) == 0)
+            return true;
+    }
+    for (size_t i = 0; i < ps->count; i++)
+        if (ps->items[i].rank == 1 && ps->items[i].taken && strcmp(ps->items[i].name, name) == 0)
+            return true;
+    return false;
+}
+
+/* Take the private objects that implement an interface the stub declares
+ * (#1684). A value of the interface is a tag and a union over all of its
+ * implementors, and a list of them has an array per implementor: a
+ * consumer that did not know a private implementor would number the tags
+ * and lay out both differently from the library. */
+static void stub_private_take_implementors(StubPrivates *ps, Iron_Program *prog) {
+    for (size_t i = 0; i < ps->count; i++) {
+        StubPrivate *p = &ps->items[i];
+        if (p->rank != 2 || p->taken) continue;
+        Iron_ObjectDecl *od = (Iron_ObjectDecl *)p->decl;
+        for (int j = 0; j < od->implements_count; j++) {
+            if (!od->implements_names[j] ||
+                !stub_declares_interface(ps, prog, od->implements_names[j]))
+                continue;
+            stub_private_take(ps, p->name, strlen(p->name));
+            break;
+        }
+    }
+}
+
 /* The public declarations, then the private types they name (see
- * StubPrivate). */
+ * StubPrivate) and the private implementors of the interfaces declared. */
 static int stub_print(Iron_Program *prog, FILE *out) {
     if (!prog) return 0;
     StubPrivates ps = {0};
@@ -1957,6 +2019,7 @@ static int stub_print(Iron_Program *prog, FILE *out) {
         emitted = stub_print_public(prog, out);
         all = true;
     }
+    if (!all) stub_private_take_implementors(&ps, prog);
     while (!all && ps.qlen > 0) {
         StubPrivate *p = &ps.items[ps.queue[--ps.qlen]];
         FILE *one = tmpfile();
@@ -1970,6 +2033,8 @@ static int stub_print(Iron_Program *prog, FILE *out) {
             break;
         }
         stub_private_scan(&ps, p->text, p->len);
+        /* A private interface taken just now has implementors too. */
+        if (ps.qlen == 0) stub_private_take_implementors(&ps, prog);
     }
     for (int rank = 0; rank <= 2; rank++) {
         for (size_t i = 0; i < ps.count; i++) {

@@ -5611,6 +5611,10 @@ library's source in the build. An `init` without `pub` is declared so that
 the program is `E0320`, as from another file of the library's package
 (section 5.10).
 
+A method without `pub` that implements a method of an interface in the
+object's `impl` list is declared too: the program checks the `impl` list
+of every object of the stub, and calls the method through the interface.
+
 A summary states where borrows flow, not which places a function changes,
 and the rule for operands in use (`E0377`, section 6.9.7) needs the second:
 it reads it from a function's body, and a stub has none. So above each
@@ -5668,12 +5672,22 @@ The stub also declares, without `pub`, each private object, enum and
 interface of the library that what it prints names: the type of a field
 (private fields are listed for the layout), of a parameter, a result or a
 payload, an `impl` list, a generic bound, the source of a generic function
-or object; and, in turn, the private types those name. They are private to
+or object; each private object that implements an interface the stub
+declares; and, in turn, the private types those name. They are private to
 the stub: naming one from another file is `E0320`, as between the files of
 a package (section 5.10), and a program that declares a type of the same
 name is `E0201`. A value of one can still be held and given back
 (`val l = make()`, `take(l)`). Above a private object stand the stamps of
 its blocks, as above a public one.
+
+A value of an interface, and a list of them, is stored the same way in the
+library and in a program that uses its stub, whatever the code of either
+does: over every object the stub declares for the interface, the private
+ones included, whether or not anything constructs it. That is why the
+private implementors are declared. A list of an interface of a library
+therefore always keeps whole objects and the position of each element; a
+`layout:` hint on such a list has no effect, in the library or in the
+program.
 
 A program that uses the stub checks its calls into the library against
 those summaries, as it does calls into its own code, and reports each

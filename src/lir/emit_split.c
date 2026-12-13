@@ -260,9 +260,25 @@ static bool split_impl_is_boxed(EmitCtx *ctx, const char *iface_mangled,
     return ctx->indirect_variants && shgeti(ctx->indirect_variants, key) >= 0;
 }
 
+/* A list of an interface that a library and its consumer both know has
+ * the layout its declarations give it, the same in both builds (#1684):
+ * one array of whole objects per implementor, in tag order, then the
+ * order index. Everything a build decides from its own code is left out:
+ * reduced storage (the fields that build reads), per-field arrays and
+ * shared field arrays (how that build's loops read them, and a `layout:`
+ * hint on one of its literals), and dropping the order index (that
+ * build's literals being all `[I, unordered]` and its code not using the
+ * index). The implementors are the
+ * same on both sides because none of them is eliminated there
+ * (iron_iface_fix_library_abi). */
+static bool split_layout_is_declared(const Iron_IfaceEntry *entry) {
+    return entry->library_abi;
+}
+
 static IronLayoutKind split_layout_kind(EmitCtx *ctx, const char *iface_mangled,
-                                        Iron_IfaceImpl *impl,
+                                        Iron_IfaceEntry *entry, Iron_IfaceImpl *impl,
                                         IronLIR_ValueId *collection_vids) {
+    if (split_layout_is_declared(entry)) return IRON_LAYOUT_AOS;
     if (impl->decl && (od_needs_drop(ctx, impl->decl) ||
                        od_needs_copy_fixup(ctx, impl->decl)))
         return IRON_LAYOUT_AOS;
@@ -599,6 +615,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         bool owns = od_needs_drop(ctx, od) || od_needs_copy_fixup(ctx, od);
         if (used_fields < total_fields && used_fields > 0 &&
             arrlen(iface_collection_vids) > 0 && !elem_assigned && !owns &&
+            !split_layout_is_declared(entry) &&
             !split_impl_is_boxed(ctx, iface_mangled, impl2)) {
             const char *im = emit_mangle_name(impl2->type_name, ctx->arena);
             iron_strbuf_appendf(sb,
@@ -652,12 +669,12 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
     for (int j = 0; j < entry->impl_count; j++) {
         Iron_IfaceImpl *impl_chk = &entry->impls[j];
         if (!impl_chk->is_alive) continue;
-        IronLayoutKind lk_chk = split_layout_kind(ctx, iface_mangled, impl_chk,
+        IronLayoutKind lk_chk = split_layout_kind(ctx, iface_mangled, entry, impl_chk,
                                                   iface_collection_vids);
         if (lk_chk == IRON_LAYOUT_SOA) { any_soa = true; break; }
     }
     CommonField *common_fields = NULL;
-    if (!any_soa) {
+    if (!any_soa && !split_layout_is_declared(entry)) {
         common_fields = iron_layout_get_common_fields(
             &ctx->layout, entry->iface_name);
     }
@@ -729,7 +746,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         }
         /* The decision itself (lifecycle, annotation, analysis) is the
          * same one the common-field check used. */
-        lk = split_layout_kind(ctx, iface_mangled, impl2, iface_collection_vids);
+        lk = split_layout_kind(ctx, iface_mangled, entry, impl2, iface_collection_vids);
 
         if (lk == IRON_LAYOUT_SOA && impl2->decl) {
             /* SoA: emit separate per-field arrays */
@@ -809,7 +826,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
      * `[I, unordered]` it is kept only if some emitted code uses it
      * (emit_split.h): the member, and each use of it below, is then under
      * `#if IRON_SPLIT_ORDER_<iface>`. A row lent by position reads it. */
-    bool order_optional = emit_split_order_optional(ctx, iface_mangled);
+    bool order_optional = !split_layout_is_declared(entry) &&
+                          emit_split_order_optional(ctx, iface_mangled);
     if (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0)
         emit_split_note_order_use(ctx, iface_mangled);
     /* Every buffer the list can have, for the size of its registry: the
