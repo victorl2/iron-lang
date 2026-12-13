@@ -5594,6 +5594,18 @@ holds in its fields; a type the object only points to is not held.
 pub object Res {
 ```
 
+An object of the stub declares, without bodies, each `init` of the
+library's object (named ones too) and its `drop` and `copy` blocks. A
+program that uses the stub calls them in the library: `Name(args)` runs the
+library's `init`, and a value of the type runs the library's `drop` and
+`copy` wherever the program drops or copies it, as it would with the
+library's source in the build. An `init` without `pub` is declared so that
+`Name(args)` is not taken for a field-wise construction; calling it from
+the program is `E0320`, as from another file of the library's package
+(section 5.10). The borrow checker reads no body for these blocks, so in
+the program a `drop` or `copy` of a library type counts as changing
+anything it could reach (`E0377`, section 6.9.7).
+
 The stub also declares, without `pub`, each private object, enum and
 interface of the library that what it prints names: the type of a field
 (private fields are listed for the layout), of a parameter, a result or a

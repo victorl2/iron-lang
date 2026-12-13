@@ -181,6 +181,11 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
  * library, a declaration read from a library's `.iron-stub`. */
 bool iron_borrow_decl_is_foreign(const Iron_Node *decl);
 
+/* A `drop` or `copy` block declared, without a body, in a library's
+ * `.iron-stub`. It is no unit of the result: the stamps and capabilities
+ * above its object speak for it. */
+bool iron_borrow_decl_is_library_block(const Iron_Node *decl);
+
 /* A rule found a violation in `fn`. In an enforced function it is emitted
  * as an error; in any other it is only recorded. The stamp becomes
  * unverified unless the function is vouched. */

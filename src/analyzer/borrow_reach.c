@@ -24,10 +24,10 @@
  * where it is the key of a Map or a Set. For these a function reaches the
  * blocks of every type one of its expressions has, looking through
  * fields, elements, payloads and handles: more than what runs, never less.
- * A type read from a library stub has no such blocks there: its stub
- * states their stamps above the object (borrow_stub.h), and each stated
- * block is a unit of this pass only, with no body and no place in the
- * report. A stub of the format before that states nothing, and its types
+ * A block of a type read from a library stub is declared there without a
+ * body and is no unit of the result: its stub states the stamps above the
+ * object (borrow_stub.h), and each stated block is a unit of this pass
+ * only, with no body and no place in the report. A stub of the format before that states nothing, and its types
  * then count as running a block that is not verified.
  *
  * Nothing here is cached: it reads only stamps and is one walk of each

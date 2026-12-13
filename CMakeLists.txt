@@ -2108,6 +2108,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_abi OK"
         TIMEOUT 300
     )
+    # A consumer of a stub runs the library's init, drop and copy (#1611).
+    add_test(
+        NAME test_stub_blocks
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_blocks.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_blocks PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_blocks OK"
+        TIMEOUT 300
+    )
     add_test(
         NAME test_stub_private_types
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_private_types.sh $<TARGET_FILE:iron>

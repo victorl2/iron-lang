@@ -859,6 +859,9 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
                                    "a call through the interface has the capabilities of the "
                                    "methods that implement it: bound those");
             }
+        } else if (iron_borrow_decl_is_library_block(d)) {
+            /* A block of a library type: `//iron:caps blocks` above its
+             * object states what it uses (type_blocks). */
         } else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) {
             EffNode e;
             memset(&e, 0, sizeof(e));
