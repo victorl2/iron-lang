@@ -7666,7 +7666,12 @@ drop what they remove, and a map binding is never duplicated implicitly
 `for (k, v) in m` visits every entry with read-only copies of the key and
 the value, except that a value holding an interface (also inside a list,
 a map or a set) or a `nocopy` part is lent to the body. The body cannot change the table while it lends the
-value. `for x in s` visits every item. When keys hold an interface value,
+value. A map of such values that belongs to something else (`for (k, v) in
+m.get(a)`, `in ms[i]`, `in m.get(a).items`) is read where it is, never
+copied: until the loop ends the body cannot change it, change the table
+that lends it, or drop it from the list that holds it (the same panic). The map of a loop is evaluated once, and a
+temporary it is read from (`for (k, v) in make().items`) lives until the
+loop is left. `for x in s` visits every item. When keys hold an interface value,
 request their snapshot explicitly with `m.keys()` or `s.values()`
 (`E0328`).
 Iterating a map or set whose keys hold a `nocopy` value, and `keys()` of one, is `E0286`. Iteration order is unspecified,

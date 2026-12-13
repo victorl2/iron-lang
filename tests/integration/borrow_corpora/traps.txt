@@ -43,6 +43,9 @@ tests/integration/v4/regressions/for_iface_list_grown_by_callee.iron | list-chan
 tests/integration/v4/regressions/for_iface_list_lambda_cleared.iron | list-changed | E0377
 tests/integration/v4/regressions/for_iface_list_nested_cleared.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_iface_list_unordered_grown.iron | list-changed | E0377
+tests/integration/v4/regressions/for_lent_map_inner_put_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_lent_map_list_cleared_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_lent_map_outer_removed_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_list_cleared_by_lambda.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_cleared_by_method.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_field_popped.iron | list-changed | E0377
