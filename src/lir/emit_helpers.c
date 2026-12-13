@@ -2228,7 +2228,7 @@ void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et
 }
 
 /* `T?` of a T whose values own something (an object with drop or copy
- * glue, an interface, a vector, a closure, a list): the optional needs
+ * glue, an interface, a tuple, a vector, a closure, a list): the optional needs
  * the same glue, applied to .value when has_value. String? and rc T? keep
  * their own release / retain paths. */
 bool optional_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy) {
@@ -2242,6 +2242,7 @@ bool optional_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy) {
     case IRON_TYPE_INTERFACE: return iface_needs_glue(ctx, in, want_copy);
     case IRON_TYPE_ENUM:      return enum_needs_glue(ctx, in, want_copy);
     case IRON_TYPE_FUNC:      return true;
+    case IRON_TYPE_TUPLE:     return tuple_needs_glue(ctx, in, want_copy);
     case IRON_TYPE_ARRAY:
         return emit_type_is_bvec(in) ? bvec_needs_glue(ctx, in, want_copy)
                                      : emit_field_is_owned_list(in);

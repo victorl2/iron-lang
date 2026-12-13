@@ -386,7 +386,9 @@ static Iron_Type *resolve_type_ann(IronHIR_LowerCtx *ctx, Iron_Node *ann_node) {
                 elem_types[i] = iron_type_make_primitive(IRON_TYPE_ERROR);
             }
         }
-        return iron_type_make_tuple(ctx->module->arena, elem_types, n);
+        Iron_Type *tt = iron_type_make_tuple(ctx->module->arena, elem_types, n);
+        /* `(A, B)?` (#1479); keep in step with typecheck's resolve_type_annotation. */
+        return tt && ta->is_nullable ? iron_type_make_nullable(ctx->module->arena, tt) : tt;
     }
 
     /* Phase 33: func-type annotation — func(T1, T2) -> R */

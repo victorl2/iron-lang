@@ -347,6 +347,12 @@ static bool iterated_collection_changed(TypeCtx *ctx, Iron_Node *place, Iron_Spa
 
 static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
                        const char *msg, const char *suggestion);
+/* A tuple, or an optional one: neither is a list element (#1312, #1479). */
+static bool type_is_tuple_elem(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_TUPLE;
+}
+
 static void report_tuple_list(TypeCtx *ctx, Iron_Span sp) {
     if (ctx->tuple_list_file && sp.filename && sp.line == ctx->tuple_list_line &&
         strcmp(ctx->tuple_list_file, sp.filename) == 0)
@@ -3087,7 +3093,7 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
         Iron_Type *elem = resolve_type_annotation(ctx, ann->array_elem_ann);
         if (!elem || elem->kind == IRON_TYPE_ERROR)
             return iron_type_make_primitive(IRON_TYPE_ERROR);
-        if (elem->kind == IRON_TYPE_TUPLE) {
+        if (type_is_tuple_elem(elem)) {
             report_tuple_list(ctx, ann->span);
             return iron_type_make_primitive(IRON_TYPE_ERROR);
         }
@@ -3238,7 +3244,9 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
                 elem_types[i] = iron_type_make_primitive(IRON_TYPE_ERROR);
             }
         }
-        return iron_type_make_tuple(ctx->arena, elem_types, n);
+        Iron_Type *tt = iron_type_make_tuple(ctx->arena, elem_types, n);
+        /* `(A, B)?` (#1479); keep in step with hir_lower's resolve_type_ann. */
+        return tt && ann->is_nullable ? iron_type_make_nullable(ctx->arena, tt) : tt;
     }
 
     /* Phase 33: func-type annotation — func(T, U) -> R */
@@ -4252,7 +4260,7 @@ static Iron_Type *resolve_array_ext_method(TypeCtx *ctx,
                         inferred_u = arg0_type->func.return_type;
                     }
                 }
-                if (inferred_u && inferred_u->kind == IRON_TYPE_TUPLE) {
+                if (type_is_tuple_elem(inferred_u)) {
                     /* `xs.map(f)` with f returning a tuple would be a
                      * list of tuples, which no list type can name. */
                     report_tuple_list(ctx, mc->span);
@@ -6350,7 +6358,7 @@ static Iron_Type *check_hash_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     /* keys() / values() build a list of the keys or values: of a tuple
      * value it is a list of tuples, which no list type names (#1312). */
     if (result && result->kind == IRON_TYPE_ARRAY && result->array.elem &&
-        result->array.elem->kind == IRON_TYPE_TUPLE) {
+        type_is_tuple_elem(result->array.elem)) {
         report_tuple_list(ctx, mc->span);
         return iron_type_make_primitive(IRON_TYPE_ERROR);
     }
@@ -8416,7 +8424,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     }
                     /* Return type is [T] where T is the type of val (not
                      * a tuple: no list holds one, #1312) */
-                    if (val_t && val_t->kind == IRON_TYPE_TUPLE) {
+                    if (type_is_tuple_elem(val_t)) {
                         report_tuple_list(ctx, ce->span);
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                     } else if (val_t) {
@@ -11612,7 +11620,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
                 elem_type = iron_type_make_primitive(IRON_TYPE_ERROR);
             }
-            if (elem_type && elem_type->kind == IRON_TYPE_TUPLE) {
+            if (type_is_tuple_elem(elem_type)) {
                 report_tuple_list(ctx, al->span);
                 elem_type = iron_type_make_primitive(IRON_TYPE_ERROR);
             }

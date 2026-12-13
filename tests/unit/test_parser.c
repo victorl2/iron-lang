@@ -1925,6 +1925,44 @@ void test_tuple_type_arg(void) {
     TEST_ASSERT_EQUAL(IRON_NODE_TYPE_ANNOTATION, al->elements[1]->kind);
 }
 
+/* #1479: a tuple type followed by `?` is a type argument, with or without
+ * a `?` inside it; tuple and parenthesized literals stay expressions. */
+void test_nullable_tuple_type_arg(void) {
+    Iron_IndexExpr *ix = call_type_args("val m = Map[String, (Int, Int)?]()");
+    TEST_ASSERT_EQUAL(0, (int)diags.error_count);
+    TEST_ASSERT_EQUAL(2, ix->type_arg_count);
+    Iron_TypeAnnotation *ta = (Iron_TypeAnnotation *)ix->type_args[1];
+    TEST_ASSERT_EQUAL(IRON_NODE_TYPE_ANNOTATION, ta->kind);
+    TEST_ASSERT_TRUE(ta->is_tuple);
+    TEST_ASSERT_TRUE(ta->is_nullable);
+    ix = call_type_args("val ch = Channel[(Int, String?)?](1)");
+    TEST_ASSERT_EQUAL(0, (int)diags.error_count);
+    ta = (Iron_TypeAnnotation *)ix->index;
+    TEST_ASSERT_EQUAL(IRON_NODE_TYPE_ANNOTATION, ta->kind);
+    TEST_ASSERT_TRUE(ta->is_tuple && ta->is_nullable);
+}
+
+void test_tuple_literals_stay_expressions(void) {
+    const char *srcs[] = {
+        "val a = ((1, 2), 3)",
+        "val b = [(1 + 2) * 3, (4)]",
+        "val c = f((1, 2))",
+        "val d = ((Gb[Int?](1), false), 2)",
+        "val e = [(x, y), (y, x)]",
+    };
+    for (size_t i = 0; i < sizeof(srcs) / sizeof(srcs[0]); i++) {
+        Iron_Node *init = val_init(srcs[i]);
+        TEST_ASSERT_EQUAL_MESSAGE(0, (int)diags.error_count, srcs[i]);
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(IRON_NODE_TYPE_ANNOTATION, init->kind, srcs[i]);
+        if (init->kind == IRON_NODE_ARRAY_LIT) {
+            Iron_ArrayLit *al = (Iron_ArrayLit *)init;
+            for (int j = 0; j < al->element_count; j++)
+                TEST_ASSERT_NOT_EQUAL_MESSAGE(IRON_NODE_TYPE_ANNOTATION,
+                                              al->elements[j]->kind, srcs[i]);
+        }
+    }
+}
+
 /* ── Special expressions ─────────────────────────────────────────────────── */
 
 void test_lambda(void) {
@@ -2062,6 +2100,36 @@ void test_parse_tuple_type_annotation_nested(void) {
         (Iron_TypeAnnotation *)ann->tuple_elems[1];
     TEST_ASSERT_TRUE(inner->is_tuple);
     TEST_ASSERT_EQUAL_INT(2, inner->tuple_elem_count);
+}
+
+/* #1479: `(A, B)?` is an optional tuple type; `?` binds to the tuple. */
+void test_parse_tuple_type_annotation_nullable(void) {
+    Iron_Node *prog = parse("func f() -> (Int, String)? { return null }");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    Iron_FuncDecl *fd = (Iron_FuncDecl *)first_decl(prog);
+    Iron_TypeAnnotation *ann = (Iron_TypeAnnotation *)fd->return_type;
+    TEST_ASSERT_TRUE(ann->is_tuple);
+    TEST_ASSERT_TRUE(ann->is_nullable);
+    TEST_ASSERT_EQUAL_INT(2, ann->tuple_elem_count);
+    TEST_ASSERT_FALSE(((Iron_TypeAnnotation *)ann->tuple_elems[0])->is_nullable);
+}
+
+void test_parse_tuple_type_annotation_nullable_component(void) {
+    Iron_Node *prog = parse("func f(t: ((Int, Int)?, Int)) { }");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    Iron_FuncDecl *fd = (Iron_FuncDecl *)first_decl(prog);
+    Iron_TypeAnnotation *ann =
+        (Iron_TypeAnnotation *)((Iron_Param *)fd->params[0])->type_ann;
+    TEST_ASSERT_TRUE(ann->is_tuple);
+    TEST_ASSERT_FALSE(ann->is_nullable);
+    Iron_TypeAnnotation *first = (Iron_TypeAnnotation *)ann->tuple_elems[0];
+    TEST_ASSERT_TRUE(first->is_tuple);
+    TEST_ASSERT_TRUE(first->is_nullable);
+}
+
+void test_parse_tuple_type_annotation_double_nullable_rejected(void) {
+    parse("func main() { val t: (Int, Int)?? = null }");
+    TEST_ASSERT_GREATER_THAN_INT(0, diags.error_count);
 }
 
 void test_parse_tuple_literal_2_elem(void) {
@@ -2320,6 +2388,9 @@ int main(void) {
     RUN_TEST(test_parse_tuple_type_annotation_2_elem);
     RUN_TEST(test_parse_tuple_type_annotation_3_elem);
     RUN_TEST(test_parse_tuple_type_annotation_nested);
+    RUN_TEST(test_parse_tuple_type_annotation_nullable);
+    RUN_TEST(test_parse_tuple_type_annotation_nullable_component);
+    RUN_TEST(test_parse_tuple_type_annotation_double_nullable_rejected);
     RUN_TEST(test_parse_tuple_literal_2_elem);
     RUN_TEST(test_parse_tuple_literal_in_return);
     RUN_TEST(test_parse_tuple_destructure_binding);
@@ -2334,6 +2405,8 @@ int main(void) {
     RUN_TEST(test_lambdas_still_parse_in_brackets);
     RUN_TEST(test_rc_elements_stay_expressions_in_list_literals);
     RUN_TEST(test_tuple_type_arg);
+    RUN_TEST(test_nullable_tuple_type_arg);
+    RUN_TEST(test_tuple_literals_stay_expressions);
 
     return UNITY_END();
 }

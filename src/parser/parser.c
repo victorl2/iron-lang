@@ -1154,6 +1154,12 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         ann->is_tuple         = true;
         ann->tuple_elems      = arena_elems;
         ann->tuple_elem_count = count;
+        /* `(A, B)?`: an optional tuple (#1479). One `?` only, as for a
+         * named type: `(A, B)??` stays an error. */
+        if (iron_match(p, IRON_TOK_QUESTION)) {
+            ann->is_nullable = true;
+            ann->span = iron_span_merge(start_span, iron_prev_token_span(p, start_span));
+        }
         return (Iron_Node *)ann;
     }
 
@@ -1979,9 +1985,9 @@ static bool iron_func_is_type_at(Iron_Parser *p, int j) {
     return false;
 }
 
-/* A parenthesized element holding a `?` and ending the element (`,` or
- * `]` after its `)`, or a `?` of its own) is a tuple type in expression
- * position: `Gp[Int, (Bool, Int?)](...)`. A type never calls, constructs
+/* A parenthesized element followed by a `?` (`Map[String, (Int, Int)?]`),
+ * or holding a `?` and ending the element (`,` or `]` after its `)`), is a
+ * tuple type in expression position: `Gp[Int, (Bool, Int?)](...)`. A type never calls, constructs
  * or reaches a member, and holds no value literal, so a `(` right after a
  * name, `]`, `)` or `?`, a `.` right after `]`, `)` or `?` (`Gb[Int?](1)`,
  * `Gb[Int?].make()`; `f.type` is a type) or a
@@ -2008,9 +2014,11 @@ static bool iron_elem_is_nullable_tuple_type(Iron_Parser *p) {
         else if (k == IRON_TOK_RPAREN || k == IRON_TOK_RBRACKET) {
             depth--;
             if (depth == 0) {
-                if (!has_q) return false;
                 Iron_TokenKind nk = j + 1 < p->token_count ? p->tokens[j + 1].kind : IRON_TOK_EOF;
-                return nk == IRON_TOK_COMMA || nk == IRON_TOK_RBRACKET || nk == IRON_TOK_QUESTION;
+                /* No expression is followed by `?`: `(A, B)?` is a type. */
+                if (nk == IRON_TOK_QUESTION) return true;
+                if (!has_q) return false;
+                return nk == IRON_TOK_COMMA || nk == IRON_TOK_RBRACKET;
             }
         } else if (k == IRON_TOK_QUESTION) has_q = true;
     }

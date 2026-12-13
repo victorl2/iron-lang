@@ -847,7 +847,7 @@ module.exports = grammar({
       field('field', $.identifier), '.', 'type',
     ),
 
-    nullable_type: $ => prec(1, seq(choice($.type_identifier, $.generic_type), '?')),
+    nullable_type: $ => prec(1, seq(choice($.type_identifier, $.generic_type, $.tuple_type), '?')),
 
     generic_type: $ => prec(2, choice(
       seq($.type_identifier, '[', commaSep1($._type), ']'),

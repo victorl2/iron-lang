@@ -1,0 +1,5 @@
+// The type of a tuple destructure is a tuple, not an optional one (#1479).
+func main() {
+    val (a, b): (Int, Int)? = (1, 2)
+    println("{a} {b}")
+}

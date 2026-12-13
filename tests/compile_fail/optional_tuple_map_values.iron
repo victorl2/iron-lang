@@ -1,0 +1,7 @@
+// values() of a map holding optional tuples would be a list of them (#1479).
+func main() {
+    var m = Map[String, (Int, Int)?]()
+    m.put("a", (1, 2))
+    val vs = m.values()
+    println("{vs.len()}")
+}

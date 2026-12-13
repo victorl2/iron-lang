@@ -126,3 +126,50 @@ func main() { val xs = [Int; 4] }
           (type_identifier
             (identifier))
           (integer_literal))))))
+
+==========
+optional tuple type
+==========
+
+func f(t: (Int, String)?) -> ((Int, Int)?, Int) {
+    val m = Map[String, (Int, Int)?]()
+}
+
+---
+
+(source_file
+  (func_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (nullable_type
+          (tuple_type
+            (type_identifier
+              (identifier))
+            (type_identifier
+              (identifier))))))
+    (tuple_type
+      (nullable_type
+        (tuple_type
+          (type_identifier
+            (identifier))
+          (type_identifier
+            (identifier))))
+      (type_identifier
+        (identifier)))
+    (block
+      (val_declaration
+        (identifier)
+        (call_expression
+          (generic_expression
+            (identifier)
+            (type_arguments
+              (type_identifier
+                (identifier))
+              (nullable_type
+                (tuple_type
+                  (type_identifier
+                    (identifier))
+                  (type_identifier
+                    (identifier)))))))))))

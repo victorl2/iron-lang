@@ -1,0 +1,5 @@
+// A fixed array cannot hold an optional tuple (#1479).
+func main() {
+    val xs: [(Int, Int)?; 2] = [null, null]
+    println("{xs.len()}")
+}
