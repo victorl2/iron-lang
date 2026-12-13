@@ -2363,6 +2363,15 @@ if(Python3_FOUND)
     set_tests_properties(test_reflection_visibility PROPERTIES
         LABELS "integration" TIMEOUT 600)
 
+    # An enum without `pub` and its variants are private to their file, in
+    # constructions and in every form of match arm (#1593, #1705).
+    add_test(NAME test_enum_visibility
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/enum_visibility.py
+                     $<TARGET_FILE:iron>)
+    set_tests_properties(test_enum_visibility PROPERTIES
+        LABELS "integration" TIMEOUT 600)
+
     # The standard library bodies a program cannot reach are left out of
     # `ironc check` and the language server (#1288, stdlib_reach.h): over
     # every program under tests/, examples/ and apps/, the diagnostics, the

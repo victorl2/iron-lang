@@ -51,6 +51,10 @@ pub object PInit {
     pub val x: Int
     init(x: Int) { self.x = x }
 }
+enum HidE { A, B(Int) }
+pub enum OpenE { P, Q(Int) }
+pub func hid_e() -> HidE { return HidE.A }
+pub func hid_b() -> HidE { return HidE.B(1) }
 """
 
 # One statement per kind of use: (statement, the E0320 messages it gets
@@ -59,6 +63,7 @@ PRIVATE = "is private to src/other.iron and not visible from src/main.iron"
 def symbol(name):
     return f"private symbol '{name}' (declared in src/other.iron) is not visible from src/main.iron"
 
+ENUM = f"enum 'HidE' {PRIVATE}"
 USES = {
     "function": ("n += secret()", [symbol("secret")]),
     "object and its field": ("n += Hidden(1).n",
@@ -77,7 +82,14 @@ USES = {
     "method in a lambda": ("val g = func() -> Int { return r.priv_m() }",
                            [f"method 'Rec.priv_m' {PRIVATE}"]),
     "function in a nested block": ("if n == 0 { n += secret() }", [symbol("secret")]),
-    # What the file may use.
+    "enum unit variant": ("val e = HidE.A", [ENUM]),
+    "enum payload variant": ("val e = HidE.B(1)", [ENUM]),
+    "enum qualified arm": ("match hid_e() { HidE.A -> { n += 1 }\n else -> { } }", [ENUM]),
+    "enum bare payload arm": ("match hid_b() { B(x) -> { n += x }\n else -> { } }", [ENUM]),
+    "enum bare unit arm": ("match hid_e() { A -> { n += 1 }\n else -> { } }", [ENUM]),
+    # What the file may use. `MineE.A` shares its name with `HidE.A` (#1705).
+    "own private enum": ("match MineE.A { A -> { n += 1 }\n C(x) -> { n += x } }", []),
+    "pub enum": ("match OpenE.Q(2) { OpenE.P -> { }\n Q(x) -> { n += x } }", []),
     "own private function": ("n += mine()", []),
     "own private object": ("n += Mine(1).v", []),
     "pub function": ("n += open()", []),
@@ -89,6 +101,7 @@ USES = {
 MAIN = """import other
 func mine() -> Int {{ return 3 }}
 object Mine {{ val v: Int }}
+enum MineE {{ A, C(Int) }}
 func main() {{
     var n = 0
     var r = Rec(1)

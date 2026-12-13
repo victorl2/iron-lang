@@ -1117,6 +1117,8 @@ static bool sym_is_stack_local(const Iron_Symbol *sym) {
     return true;
 }
 
+static void report_private_enum(TypeCtx *ctx, Iron_EnumDecl *ed, Iron_Span use_span);
+
 /* Recursively define binding variables from a pattern into the current scope.
  * enum_type: the Iron_Type of the enum being matched by this pattern.
  * pattern_node: the Iron_Pattern AST node. */
@@ -1164,6 +1166,7 @@ static void tc_define_pattern_bindings(TypeCtx *ctx,
         ed = pat_enum_type->enu.decl;
     }
     if (!ed) return;
+    report_private_enum(ctx, ed, pat->span);
 
     int vi = find_variant_index(ed, pat->variant_name);
     if (vi < 0) return;
@@ -1436,10 +1439,8 @@ static Iron_Type *type_bounded_vector_literal(TypeCtx *ctx, Iron_Type *decl_type
  * declared in another file (#1539).  A type annotation that was not
  * cloned is resolved wherever its type is needed, so its own span says
  * where it is written. */
-static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span,
-                                  Iron_Span use_span, bool in_body, const char *what,
-                                  bool in_stub) {
-    if (is_pub || ctx->in_iface_default) return false;
+static bool report_private_use(TypeCtx *ctx, Iron_Span decl_span, Iron_Span use_span,
+                               bool in_body, const char *what, bool in_stub) {
     const char *use_file = in_body && ctx->body_file ? ctx->body_file : use_span.filename;
     if (!decl_span.filename || !use_file) return false;
     if (strcmp(decl_span.filename, use_file) == 0) return false;
@@ -1462,6 +1463,15 @@ static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span
     emit_error(ctx, IRON_ERR_CROSS_MODULE_PRIVATE, expanded ? ctx->body_span : use_span, msg,
                "mark it `pub` to use it from other files");
     return true;
+}
+
+/* A member without `pub`. A default body copied into an implementor is
+ * exempt: it reaches the members of the implementor's own file. */
+static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span,
+                                  Iron_Span use_span, bool in_body, const char *what,
+                                  bool in_stub) {
+    if (is_pub || ctx->in_iface_default) return false;
+    return report_private_use(ctx, decl_span, use_span, in_body, what, in_stub);
 }
 
 /* A field the standard library keeps to itself (stdlib_private.h): E0320
@@ -1510,6 +1520,22 @@ static void report_private_interface(TypeCtx *ctx, Iron_Symbol *sym, Iron_Span u
         ctx->private_iface_line = use_span.line;
         ctx->private_iface_col  = use_span.col;
     }
+}
+
+/* An enum without `pub` is private to the file that declares it, and its
+ * variants with it. An enum is named by a construction (`E.V`, `E.V(x)`)
+ * or a match arm (`E.V`, `E.V(x)`, `V(x)`, `V`), none of which is an
+ * identifier the resolver checks, and for an unqualified arm only the
+ * subject says which enum is meant (#1593, #1705). Judged by the file of
+ * the function being checked, so a reflection loop and an interface
+ * default count as written where they are written; an interface default
+ * is not exempt here, as it is for members. A private enum of a library
+ * stub is private to the library (#1430). */
+static void report_private_enum(TypeCtx *ctx, Iron_EnumDecl *ed, Iron_Span use_span) {
+    if (!ed || ed->is_pub || !ed->name) return;
+    char what[256];
+    snprintf(what, sizeof(what), "enum '%s'", ed->name);
+    report_private_use(ctx, ed->span, use_span, true, what, true);
 }
 
 /* A name in a type position that names no type, enum or interface: a
@@ -11719,6 +11745,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             }
             Iron_Type *enum_type = esym->type;
             Iron_EnumDecl *ed = enum_type->enu.decl;
+            report_private_enum(ctx, ed, ec->span);
 
             /* Generic enum: infer type args from argument types */
             if (ed->generic_param_count > 0) {
@@ -14629,6 +14656,9 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                             pid->resolved_sym = vs;
                         }
                     }
+                    /* A local of a variant's name is not a variant arm. */
+                    if (ps && ps->sym_kind == IRON_SYM_ENUM_VARIANT && vi >= 0)
+                        report_private_enum(ctx, sed, pid->span);
                 }
                 /* Non-pattern (e.g. integer literal) — check as expression.
                  * A variant-ident pattern takes its (possibly rebound)
