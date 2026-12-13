@@ -161,7 +161,8 @@ vendor() {   # $1: app file
     } > package.iron
 }
 check() { "${IRONC}" check --packed-source package.iron "$@" 2>&1; }
-codes() { grep -o '^error\[E[0-9]*\]' | sort | uniq -c; }
+# `uniq -c` pads its count differently on macOS: print it one way.
+codes() { grep -o '^error\[E[0-9]*\]' | sort | uniq -c | awk '{ printf "%7d %s\n", $1, $2 }'; }
 
 # The issue's consumer, which never names the private type. It calls no
 # method of the object: that crashes for an unrelated reason (#1616).
