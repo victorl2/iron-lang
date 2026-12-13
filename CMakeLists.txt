@@ -4633,3 +4633,9 @@ if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
         endif()
     endforeach()
 endif()
+
+# The quick subset (#1730). Keep these two lines last: the label is added
+# to tests registered above, and a later set_tests_properties(... LABELS ...)
+# would replace it.
+add_subdirectory(tests/quick)
+include(cmake/QuickTests.cmake)

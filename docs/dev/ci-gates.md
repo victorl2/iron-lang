@@ -49,6 +49,16 @@ The `Select suites from the tested diff` step prints its decision in each
 participating workflow. Installation, web and documentation workflows also
 have their own path filters.
 
+## The quick check
+
+Every pull request runs the quick subset: the job `quick`, on a
+GitHub-hosted Linux runner, within five minutes. A pull request merges only
+after `quick` passed on the exact commit being merged, locally after the
+last rebase (`scripts/ci/quick.sh`) and in this check. It is not selected
+by the diff: it runs for every change. The other checks below are not
+waited for; the nightly release window verifies main with the full CI.
+[quick-tests.md](quick-tests.md) has the subset, its limit and the rule.
+
 ## Required status checks
 
 The current `main` ruleset requires these six names. They appear on every
