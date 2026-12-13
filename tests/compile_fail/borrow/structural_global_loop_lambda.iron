@@ -1,0 +1,14 @@
+-- B3 (#1725): the callee runs the lambda it is given in its own loop over a
+-- global list, and the lambda calls a function that replaces the list.
+object Item {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var items: [Item] = [Item(1), Item(2)]
+func each(f: func(Item) -> Void) { for it in items { f(it) } }
+func clear_items() { items = [] }
+//iron:borrow
+func main() {
+    each(func(it: Item) { clear_items() })
+    println("{items.len()}")
+}

@@ -1,0 +1,22 @@
+-- B3 (#1725): a function called in a loop over a global list runs an `init`
+-- that grows the list.
+object Item {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var items: [Item] = [Item(1), Item(2)]
+object Maker {
+    var k: Int
+    init() {
+        self.k = 1
+        items.push(Item(3))
+    }
+}
+func work() -> Int { val m = Maker()
+    return m.k }
+//iron:borrow
+func main() {
+    for x in items {
+        println("{x.n} {work()}")
+    }
+}

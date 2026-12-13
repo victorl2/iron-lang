@@ -15,6 +15,8 @@
 #include "analyzer/borrow.h"
 #include "analyzer/generics.h"
 #include "analyzer/borrow_loans.h"
+#include "analyzer/borrow_operands.h"
+#include "analyzer/scope.h"
 #include "analyzer/borrow_summary.h"
 #include "vendor/stb_ds.h"
 
@@ -37,6 +39,7 @@ typedef struct {
     InferNode            *nodes;   /* stb_ds */
     struct { const Iron_Node *key; int value; } *index;
     int                   cur;
+    bool                  blocks;  /* the program has `drop` or `copy` blocks */
 } Infer;
 
 static int node_of(Infer *x, const Iron_Node *decl) {
@@ -65,6 +68,21 @@ static void add_edge(Infer *x, const Iron_Node *callee) {
 
 static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
     Infer *x = (Infer *)v->ctx;
+    /* A function named as a value, and the `drop` and `copy` blocks a
+     * value may run: the function takes over what they do to globals
+     * (fn_value_effects and block_effects in borrow_loans.c), so it is
+     * read again when their summaries grow. Without the edge the summary
+     * depended on the order of the declarations (#1756). */
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+        if (sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node) add_edge(x, sym->decl_node);
+    }
+    if (x->blocks) {
+        const Iron_Node **blocks = NULL;
+        iron_borrow_blocks_at(n, NULL, &blocks);
+        for (int i = 0; i < (int)arrlen(blocks); i++) add_edge(x, blocks[i]);
+        arrfree(blocks);
+    }
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
         const Iron_Node *callee = iron_borrow_callee_of(x->table, n);
         if (!callee && n->kind == IRON_NODE_CALL) {
@@ -140,6 +158,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     Infer x;
     memset(&x, 0, sizeof(x));
     x.table = table;
+    x.blocks = iron_borrow_operand_any_blocks();
     int total = program->decl_count + program->prelude_decl_count;
 
     for (int i = 0; i < total; i++) {

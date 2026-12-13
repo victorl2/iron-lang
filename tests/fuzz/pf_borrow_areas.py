@@ -61,6 +61,17 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            `shared` handle a pointer was taken from; drawn only when
            PF_BORROW_AREAS names it.
 
+  blocks    a list changed, under a `for` loop over it, by code no call in
+           the loop names (#1725): the `drop` block of a value that ends
+           there, the `copy` block of one that is copied, an `init`, a
+           lambda a callee writes and runs, each directly, in a function
+           the loop calls or in a closure it runs; and a function given to
+           a callee that runs it in its own loop over a global. Near
+           misses, which are exact: another list is changed, the value is
+           only looked into, the statement comes after the loop, the callee
+           does not run the function in its loop; drawn only when
+           PF_BORROW_AREAS names it.
+
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
   - a program the generator built so that a rule is broken on every run
@@ -2373,6 +2384,188 @@ def area_wide(g):
     return b
 
 
+def area_blocks(g):
+    """A list changed under a loop by code the loop does not name (#1725).
+
+    The list is a global or a field of a global object, and `change`
+    empties, shortens or replaces it. `how` says what runs the change:
+
+      drop    the `drop` block of `BRes`, where a value of it ends: a local
+              of the loop body, a temporary, the old value of an
+              assignment, the elements of a list that is cleared, the last
+              `shared` handle; in the body, in a function it calls (one or
+              two deep) or in a closure it gives to a function that runs it
+      copy    the `copy` block of `BCop`, where a value is copied: bound to
+              a second name, appended to a list, captured by a closure
+      init    the `init` of `BMake`, in the body, a callee or a closure
+      lambda  a function the body calls gives a lambda that does it to a
+              function that runs it
+      iter    no loop in the scenario: `beach(f)` runs a `for` loop over
+              the global and calls `f` in it, itself, through a second
+              function, in a method, or from a closure it runs there; the
+              function given, a lambda or a named function, does the change
+
+    Every break aborts at the list's run-time check. Near misses
+    (`g.safe`), which are exact: the change is of the other list
+    (`other`); the statement comes after the loop (`after`); the value was
+    made before the loop and is only looked into under it, by a field, a
+    method and a function it is lent to (`reads`); the callee never calls
+    what it is given (`unrun`) or calls it after its loop (`outside`)."""
+    g.family = 'blocks'
+    rng = g.rng
+    how = g.pick('drop', 'drop', 'copy', 'init', 'lambda', 'iter', 'iter')
+    place = g.pick('global', 'field')
+    op = g.pick('clear', 'pop', 'replace')
+    if how == 'init' and op == 'replace':
+        # an assignment to another object's field inside `init` is compiled
+        # as a first store and carries no run-time check (#1758)
+        op = 'clear'
+    items, quiet = ('bitems', 'bquiet') if place == 'global' else ('bbag.xs', 'bbag.quiet')
+    if place == 'global':
+        g.tops.append('var bitems: [Int] = [1, 2, 3]\nvar bquiet: [Int] = [4, 5, 6]')
+    else:
+        g.tops.append('object BBag {\n    var xs: [Int]\n    var quiet: [Int]\n    init() {\n'
+                      '        self.xs = [1, 2, 3]\n        self.quiet = [4, 5, 6]\n    }\n}\n'
+                      'var bbag = BBag()')
+    g.tops.append('func beat(n: Int) {\n}')
+    g.tops.append('func brun(f: func() -> Void) {\n    f()\n}')
+    if how == 'iter':
+        near = g.pick(None, None, None, 'other', 'unrun', 'outside')
+    elif how in ('drop', 'copy'):
+        near = g.pick(None, None, None, 'other', 'after', 'reads')
+    else:
+        near = g.pick(None, None, None, 'other', 'after')
+    target = quiet if near == 'other' else items
+    change = f'{target} = []' if op == 'replace' else f'{target}.{op}()'
+    if op == 'pop' and near == 'other':
+        # a near miss runs to its end: the quiet list may be popped more
+        # often than it has elements
+        change = f'{target}.clear()'
+    b = Body()
+
+    if how == 'iter':
+        relay = g.pick('direct', 'relay', 'method', 'closure')
+        given = g.pick('lambda', 'lambda_call', 'named')
+        g.tag(how, place, op, relay, given, near or 'breaks')
+        call = 'f(x)' if relay != 'closure' else 'brun(func() {\n            f(x)\n        })'
+        if near == 'unrun':
+            loop = f'    for x in {items} {{\n        beat(x)\n    }}'
+        elif near == 'outside':
+            loop = f'    for x in {items} {{\n        beat(x)\n    }}\n    f(0)'
+        else:
+            loop = f'    for x in {items} {{\n        {call}\n    }}'
+        if relay == 'method':
+            g.tops.append('object BWalk {\n    val k: Int\n    readonly func each(f: func(Int) -> Void) {\n' +
+                          '\n'.join('    ' + x for x in loop.split('\n')) + '\n    }\n}')
+            b.line('val bw = BWalk(1)')
+            run = 'bw.each'
+        else:
+            g.tops.append('func beach(f: func(Int) -> Void) {\n' + loop + '\n}')
+            run = 'beach'
+            if relay == 'relay':
+                g.tops.append('func beach2(f: func(Int) -> Void) {\n    beach(f)\n}')
+                run = 'beach2'
+        if given == 'named':
+            g.tops.append(f'func bchange_it(x: Int) {{\n    {change}\n}}')
+            b.line(f'{run}(bchange_it)')
+        elif given == 'lambda_call':
+            g.tops.append(f'func bchange() {{\n    {change}\n}}')
+            b.line(f'{run}(func(x: Int) {{\n    bchange()\n}})')
+        else:
+            b.line(f'{run}(func(x: Int) {{\n    {change}\n}})')
+        b.line(f'println("{{{items}.len()}}")')
+        g.safe = near is not None
+        g.must = False
+        return b
+
+    # the statements that run the change, and what must be declared before
+    # the loop for them
+    before, stmts = [], []
+    if how == 'drop':
+        g.tops.append(f'object BRes {{\n    var k: Int\n    init(k: Int) {{\n        self.k = k\n    }}\n'
+                      f'    drop {{\n        {change}\n    }}\n'
+                      '    readonly func get() -> Int {\n        return self.k\n    }\n}')
+        g.tops.append('func buse(r: BRes) -> Int {\n    return r.k\n}')
+        site = g.pick('local', 'temp', 'assign', 'clear', 'shared')
+        if site == 'local':
+            stmts = ['val r = BRes(1)', 'beat(r.k)']
+        elif site == 'temp':
+            stmts = ['beat(BRes(1).k)']
+        elif site == 'assign':
+            before = ['var r = BRes(1)']
+            stmts = ['r = BRes(2)', 'beat(r.k)']
+        elif site == 'clear':
+            before = ['var rs: [BRes] = [BRes(1)]']
+            stmts = ['rs.clear()']
+        else:
+            stmts = ['val r = shared BRes(1)', 'beat(r.k)']
+    elif how == 'copy':
+        g.tops.append(f'object BCop {{\n    val k: Int\n    copy {{\n        {change}\n    }}\n'
+                      '    readonly func get() -> Int {\n        return self.k\n    }\n}')
+        g.tops.append('func buse(r: BCop) -> Int {\n    return r.k\n}')
+        site = g.pick('local', 'push', 'capture')
+        before = ['val r = BCop(1)']
+        if site == 'local':
+            stmts = ['val d = r', 'beat(d.k)']
+        elif site == 'push':
+            before.append('var cs: [BCop] = []')
+            stmts = ['cs.push(r)']
+        else:
+            stmts = ['brun(func() {\n    beat(r.k)\n})']
+    elif how == 'init':
+        g.tops.append(f'object BMake {{\n    var k: Int\n    init() {{\n        self.k = 1\n        {change}\n    }}\n}}')
+        site = 'direct'
+        stmts = ['val m = BMake()', 'beat(m.k)']
+    else:
+        site = g.pick('direct', 'relay')
+        if site == 'relay':
+            g.tops.append('func brun2(f: func() -> Void) {\n    brun(f)\n}')
+        runner = 'brun2' if site == 'relay' else 'brun'
+        g.tops.append(f'func bchange_in_lambda() {{\n    {runner}(func() {{\n        {change}\n    }})\n}}')
+        stmts = ['bchange_in_lambda()']
+
+    # where the statements are: in the body, in a function it calls, or in
+    # a closure it gives to a function that runs it. A function has no
+    # access to the locals declared before the loop.
+    depth = 'body'
+    if near != 'reads' and not before and how != 'lambda':
+        depth = g.pick('body', 'body', 'callee', 'callee2', 'closure')
+    if depth in ('callee', 'callee2'):
+        g.tops.append('func bwork() {\n' + '\n'.join('    ' + x for x in stmts) + '\n}')
+        if depth == 'callee2':
+            g.tops.append('func bwork2() {\n    bwork()\n}')
+        stmts = ['bwork2()' if depth == 'callee2' else 'bwork()']
+    elif depth == 'closure':
+        stmts = ['brun(func() {\n' + '\n'.join('    ' + x for x in stmts) + '\n})']
+    g.tag(how, place, op, site, depth, near or 'breaks')
+
+    if near == 'reads':
+        # made before the loop, ended after it; only looked into under it
+        made = 'var r = BRes(1)' if how == 'drop' else 'val r = BCop(1)'
+        b.line(made)
+        b.open(f'for x in {items}')
+        b.line('beat(r.k + r.get() + buse(r) + x)')
+        if how == 'drop':
+            b.line('r.k = x')
+        b.close()
+    else:
+        for x in before:
+            b.line(x)
+        b.open(f'for x in {items}')
+        if near != 'after':
+            for x in stmts:
+                b.line(x)
+        b.line('beat(x)')
+        b.close()
+        if near == 'after':
+            for x in stmts:
+                b.line(x)
+    b.line(f'println("{{{items}.len()}}")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -2382,7 +2575,7 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
-       'wide': area_wide}
+       'wide': area_wide, 'blocks': area_blocks}
 
 
 def choose(g):
@@ -2429,7 +2622,7 @@ def settle(g, res):
             st = res['status'] = 'clean'
         elif g.safe and st == 'false_reject':
             res['status'] = 'over_reject'
-    if g.family == 'wide':
+    if g.family in ('wide', 'blocks'):
         # the run-time checks see every break drawn and the near misses are
         # exact: a break that is not rejected and a near miss that is fail
         if g.safe and st == 'false_reject':

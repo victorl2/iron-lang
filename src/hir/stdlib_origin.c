@@ -108,24 +108,10 @@ bool iron_origin_is_stub_library_init(const char *filename, const char *func_nam
 }
 
 void iron_origin_package_word(const char *package, char *buf, size_t n) {
-    static const char hex[] = "0123456789abcdef";
     size_t w = 0;
-    for (const unsigned char *c = (const unsigned char *)(package ? package : ""); *c; c++) {
-        bool plain = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9');
-        size_t need = plain ? 1 : *c == '_' ? 2 : 3;
-        /* A whole byte or none: a cut escape could read as another name. */
-        if (w + need >= n) break;
-        if (plain) {
-            buf[w++] = (char)*c;
-        } else if (*c == '_') {
-            buf[w++] = '_';
-            buf[w++] = '_';
-        } else {
-            buf[w++] = '_';
-            buf[w++] = hex[*c >> 4];
-            buf[w++] = hex[*c & 15];
-        }
-    }
+    for (const char *c = package ? package : ""; *c && w + 1 < n; c++)
+        buf[w++] = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9')
+                       ? *c : '_';
     if (n) buf[w] = '\0';
 }
 

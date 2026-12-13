@@ -1,0 +1,18 @@
+-- B3 (#1725): a function that holds an element of a global list ends a value
+-- whose `drop` block replaces the list.
+object Item {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var items: [Item] = [Item(1), Item(2)]
+object Res {
+    val k: Int
+    drop { items = [] }
+}
+func take(it: *Item) { val r = Res(1)
+  println("{r.k} {it.n}") }
+//iron:borrow
+func main() {
+    take(items[0])
+    println("{items.len()}")
+}

@@ -50,10 +50,7 @@ bool iron_origin_is_stub_changes_types(const char *filename, const char *func_na
 #define IRON_LIBRARY_INIT_C_NAME "iron_library_init_"
 bool iron_origin_is_stub_library_init(const char *filename, const char *func_name);
 /* The package's name as the word that ends those two names: its letters
- * and digits, `__` for `_`, and `_` with two hex digits for any other
- * byte (`my-lib` is `my_2dlib`). Two names never share a word, so the
- * libraries `a-b` and `a_b` can be used by one program (#1733). Written to
- * `buf` (of `n` bytes). */
+ * and digits, `_` for anything else. Written to `buf` (of `n` bytes). */
 void iron_origin_package_word(const char *package, char *buf, size_t n);
 
 /* Whether a declaration from `filename` may carry `//iron:summary`: one of

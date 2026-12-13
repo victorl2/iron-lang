@@ -1,0 +1,23 @@
+-- B3 (#1725): the callee calls the function it is given from a lambda it runs
+-- in its own loop over a global list.
+var bitems: [Int] = [1, 2, 3]
+
+func brun(f: func() -> Void) {
+    f()
+}
+
+func beach(f: func(Int) -> Void) {
+    for x in bitems {
+        brun(func() {
+            f(x)
+        })
+    }
+}
+
+//iron:borrow
+func main() {
+    beach(func(x: Int) {
+        bitems.clear()
+    })
+    println("{bitems.len()}")
+}

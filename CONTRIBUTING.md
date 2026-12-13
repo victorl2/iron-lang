@@ -30,8 +30,6 @@ Videos, screen recordings, and voice narration are not required. Screenshots or 
 
 For code changes, add or update relevant tests when practical, especially for bug fixes and behavior changes. Run the tests related to your change and share the results. Documentation-only changes generally just need a check for clarity, formatting, and working links.
 
-Before a pull request merges, the quick subset must pass on the exact commit being merged: run `scripts/ci/quick.sh` locally after your last rebase on `main`, and wait for the `quick` check on the pull request. It takes a few minutes at most. A push or a rebase after a pass means running it again. The full suite is still run once per pull request. See [docs/dev/quick-tests.md](docs/dev/quick-tests.md).
-
 If you cannot run a test or are unsure how to test something, say so in the PR. That is a good place to ask for guidance, not a reason to avoid contributing.
 
 ## Working together

@@ -65,6 +65,7 @@
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_loans.h"
+#include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_places.h"
@@ -184,6 +185,8 @@ typedef struct {
     /* Summaries. */
     Iron_BorrowSummaries *summaries;
     bool                infer;       /* inferring `own`: nothing is reported */
+    bool                blocks;      /* inferring, and the program has `drop` or `copy` blocks */
+    Iron_BlockReads    *block_reads; /* expressions that only look into a value */
     Iron_BorrowSummary *own;
     Iron_Arena         *keep;        /* for what `own` keeps */
     bool                own_changed;
@@ -4765,8 +4768,30 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl) {
             c->own_changed = true;
 }
 
+/* The `drop` and `copy` blocks a value may run where it is copied,
+ * replaced or ended are calls the compiler inserts: what they do to
+ * globals, to shared lists and to tasks, the function does (#1755). A block
+ * that must run on the main thread makes the function one that must,
+ * unless a closure or a task of the function's own runs it. */
+static void block_effects(Loans *c, const Iron_Node *n) {
+    iron_borrow_blocks_note(c->summaries, n, &c->block_reads);
+    const Iron_Node **blocks = NULL;
+    iron_borrow_blocks_at(n, c->block_reads, &blocks);
+    for (int i = 0; i < (int)arrlen(blocks); i++) {
+        if (blocks[i] == c->root) continue;
+        fn_value_effects(c, blocks[i]);
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, blocks[i]);
+        if (s && s->main_thread && !c->own->main_thread && arrlen(c->closures) == 0) {
+            c->own->main_thread = s->main_thread;
+            c->own_changed = true;
+        }
+    }
+    arrfree(blocks);
+}
+
 static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
     Loans *c = (Loans *)v->ctx;
+    if (c->blocks) block_effects(c, n);
     switch ((int)n->kind) {
         case IRON_NODE_IDENT: {
             Iron_FlowBinding b = iron_flow_ident_binding(n);
@@ -5147,6 +5172,7 @@ static void loans_free(Loans *c) {
     hmfree(c->kept_calls);
     hmfree(c->queued);
     hmfree(c->constructs);
+    hmfree(c->block_reads);
     hmfree(c->item_sets);
     hmfree(c->rc_list_pushes);
     hmfree(c->list_escapes);
@@ -5742,6 +5768,7 @@ bool iron_borrow_loans_infer(const Iron_Node *decl, Iron_Program *program,
     Loans c;
     memset(&c, 0, sizeof(c));
     c.infer = true;
+    c.blocks = iron_borrow_operand_any_blocks();
     c.own = own;
     c.keep = keep;
     c.program = program;

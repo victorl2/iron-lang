@@ -71,6 +71,28 @@ void iron_borrow_operand_far_markers(bool on);
  * this program its list of changes depends on (appended to `out`). */
 void iron_borrow_operand_stub_edges(const Iron_BorrowSummaries *table, const Iron_Node *decl,
                                     const Iron_Node ***out);
+/* The `drop` and `copy` blocks a value of type `t` may run where it ends,
+ * is replaced or is copied: those of the type and of what it holds by
+ * value or behind a `shared` handle, and every block of the program for a
+ * value whose type does not say what it holds (an interface value, a
+ * function, a type parameter). stb_ds, kept until the next program; NULL
+ * when there is none. A pointer runs no block of its pointee. */
+const Iron_Node **iron_borrow_operand_blocks_of(const struct Iron_Type *t);
+/* The expressions that only look into a value, which runs no block
+ * (stb_ds map, the caller's). iron_borrow_blocks_note() is given every
+ * node of a body, parents first, and marks them. */
+typedef struct { const Iron_Node *key; char value; } Iron_BlockReads;
+void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node *n,
+                             Iron_BlockReads **set);
+/* The `drop` and `copy` blocks that may run where `n` is written: those of
+ * the type of an expression whose value may be copied, replaced or ended
+ * there, and those of what a lambda or a task written there captures.
+ * Appended to `out` (stb_ds; a block may be there twice). Nothing for a
+ * node `set` has marked, for the name of a function or a type, and for a
+ * statement. */
+void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
+/* Has the program any such block at all? */
+bool iron_borrow_operand_any_blocks(void);
 /* Forget what was read of a program (its `drop` and `copy` blocks). */
 void iron_borrow_operand_forget(void);
 /* A method signature of an interface, with or without a default body. */

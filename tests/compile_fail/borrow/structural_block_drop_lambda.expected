@@ -1,0 +1,1 @@
+error[E0377]: this value may be copied, replaced or ended here, which runs the `drop` block of `Res`: it changes list `items`, while a `for` loop over it is running

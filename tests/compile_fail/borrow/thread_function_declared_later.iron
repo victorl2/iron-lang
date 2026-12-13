@@ -1,0 +1,16 @@
+-- B7 (#1756): the task reaches a write of a global through a function given by
+-- name and declared after the function that gives it.
+var counter: Int = 0
+func run(f: func() -> Void) { f() }
+func a() { run(b) }
+func b() { counter = counter + 1 }
+//iron:borrow
+func main() {
+    val workers = Pool("p", 2)
+    val h = spawn("w", workers) {
+        a()
+        return 1
+    }
+    counter = counter + 1
+    println("{await h}")
+}

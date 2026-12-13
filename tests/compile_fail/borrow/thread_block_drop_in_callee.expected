@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `work`, which writes the global `counter` (in `Res.drop`) without a lock

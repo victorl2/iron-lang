@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `a`, which writes the global `counter` (in `b`) without a lock
