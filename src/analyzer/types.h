@@ -274,6 +274,12 @@ Iron_Type *iron_type_make_tuple(Iron_Arena *a, Iron_Type **elem_types, int count
 /* Structural equality — two types are equal iff they have the same structure.
  * Primitive singletons compare by pointer, compound types compare recursively. */
 bool iron_type_equals(const Iron_Type *a, const Iron_Type *b);
+/* Whether `==` is defined on enum type t: every payload is a number, Bool,
+ * String, or an enum for which it is. A payload that is t itself (a
+ * recursive payload) is skipped; another instance of the same generic enum
+ * is not. True for a type that is not an enum. The checker and the emitter
+ * both ask this. */
+bool iron_type_enum_has_equality(const Iron_Type *t);
 /* The same type but for the `threadsafe` promise of a function type, at
  * any depth: the promise is checked where a value is stored (manual
  * 5.3.1) and changes nothing about the value, so code after the type

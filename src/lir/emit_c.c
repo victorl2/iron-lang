@@ -3175,7 +3175,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
             lty->enu.decl->has_payloads) {
             /* A tagged union: <Enum>_eq compares tag and payload; against a
              * unit variant of an enum without one, the tags decide. */
-            bool full = emit_enum_is_equatable(lty, 0);
+            bool full = iron_type_enum_has_equality(lty);
             if (full) iron_strbuf_appendf(sb, "%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "((");
             emit_expr_to_buf(sb, instr->binop.left,  fn, ctx, use_block_id, depth+1);
@@ -3244,7 +3244,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
         }
         if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
             lty->enu.decl->has_payloads) {
-            bool full = emit_enum_is_equatable(lty, 0);
+            bool full = iron_type_enum_has_equality(lty);
             if (full) iron_strbuf_appendf(sb, "(!%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "(((");
             emit_expr_to_buf(sb, instr->binop.left,  fn, ctx, use_block_id, depth+1);
@@ -4813,7 +4813,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, ")");
         } else if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
                    lty->enu.decl->has_payloads) {
-            bool full = emit_enum_is_equatable(lty, 0);
+            bool full = iron_type_enum_has_equality(lty);
             if (full) iron_strbuf_appendf(sb, "%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "((");
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
@@ -4875,7 +4875,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, ")");
         } else if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
                    lty->enu.decl->has_payloads) {
-            bool full = emit_enum_is_equatable(lty, 0);
+            bool full = iron_type_enum_has_equality(lty);
             if (full) iron_strbuf_appendf(sb, "(!%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "(((");
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);

@@ -509,6 +509,41 @@ bool iron_type_same_value(const Iron_Type *a, const Iron_Type *b) {
     return type_equals(a, b, false);
 }
 
+/* Type trees are finite, so the limit only guards the stack; past it the
+ * answer is "no equality", which keeps it monotone: every enum payload of
+ * an enum with an equality has one too, as its <Enum>_eq needs. */
+#define ENUM_EQUALITY_MAX_DEPTH 64
+
+static bool enum_has_equality(const Iron_Type *t, int depth) {
+    if (!t || t->kind != IRON_TYPE_ENUM) return true;
+    if (depth > ENUM_EQUALITY_MAX_DEPTH) return false;
+    const Iron_EnumDecl *ed = t->enu.decl;
+    if (!ed || !t->enu.variant_payload_types) return true;
+    for (int j = 0; j < ed->variant_count; j++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+        if (!ev || !t->enu.variant_payload_types[j]) continue;
+        for (int k = 0; k < ev->payload_count; k++) {
+            const Iron_Type *pt = t->enu.variant_payload_types[j][k];
+            if (!pt || pt == t || pt->kind == IRON_TYPE_VOID) continue;
+            if (pt->kind == IRON_TYPE_ENUM) {
+                /* t itself (a recursive payload, boxed by the same test)
+                 * is skipped; another instance of the same generic enum
+                 * is not: Opt[Pt] inside Opt[Opt[Pt]]. */
+                if (iron_type_equals(pt, t)) continue;
+                if (!enum_has_equality(pt, depth + 1)) return false;
+            } else if (pt->kind != IRON_TYPE_STRING && pt->kind != IRON_TYPE_BOOL &&
+                       !iron_type_is_numeric(pt)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool iron_type_enum_has_equality(const Iron_Type *t) {
+    return enum_has_equality(t, 0);
+}
+
 /* ── Type to string ──────────────────────────────────────────────────────── */
 
 static const char *type_spelling(const Iron_Type *t, Iron_Arena *a, bool abi) {

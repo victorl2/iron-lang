@@ -20,37 +20,6 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Whether `==` is defined on an enum type: every payload is a number,
- * Bool, String or an enum for which it is (the same rule as the checker's
- * type_is_equatable). Such an enum gets an <Enum>_eq. */
-bool emit_enum_is_equatable(const Iron_Type *t, int depth) {
-    if (!t || t->kind != IRON_TYPE_ENUM || depth > 16) return true;
-    const Iron_EnumDecl *ed = t->enu.decl;
-    if (!ed || !t->enu.variant_payload_types) return true;
-    for (int j = 0; j < ed->variant_count; j++) {
-        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
-        if (!ev || !t->enu.variant_payload_types[j]) continue;
-        for (int k = 0; k < ev->payload_count; k++) {
-            const Iron_Type *pt = t->enu.variant_payload_types[j][k];
-            if (!pt || pt == t || pt->kind == IRON_TYPE_VOID) continue;
-            if (pt->kind == IRON_TYPE_ENUM) {
-                /* The same enum (a recursive payload) is skipped; another
-                 * instance of the same generic enum is not (Opt[Opt[Pt]]
-                 * called an Iron_Opt_Pt_eq that was never emitted). */
-                bool same = pt->enu.decl == ed &&
-                            (pt->enu.mangled_name == t->enu.mangled_name ||
-                             (pt->enu.mangled_name && t->enu.mangled_name &&
-                              strcmp(pt->enu.mangled_name, t->enu.mangled_name) == 0));
-                if (!same && !emit_enum_is_equatable(pt, depth + 1)) return false;
-            } else if (pt->kind != IRON_TYPE_STRING && pt->kind != IRON_TYPE_BOOL &&
-                       !iron_type_is_numeric(pt)) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 /* PROT-03 layout guard (Phase 66 Plan 05, AUDIT-01 row 27): emit_structs.c
  * casts entries from `Iron_ObjectDecl::fields` (a `void**`) to `Iron_Field *`
  * and from `Iron_Field::type_ann` (a `Iron_Node *`) to `Iron_TypeAnnotation *`.
@@ -1853,7 +1822,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
          * (numbers, Bool, String, enums); the checker rejects `==` on the
          * others. A boxed payload is the same enum behind a pointer. */
         {
-            if (emit_enum_is_equatable(td->type, 0)) {
+            if (iron_type_enum_has_equality(td->type)) {
                 Iron_StrBuf eq = iron_strbuf_create(256);
                 iron_strbuf_appendf(&eq, "static inline bool %s_eq(%s a, %s b);\n",
                                     mangled, mangled, mangled);

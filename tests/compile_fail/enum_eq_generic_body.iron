@@ -1,0 +1,14 @@
+// A generic body is checked for each instance: == on Opt[T] is rejected
+// for T = Opt[Pt] at the == inside the function (#1682).
+object Pt { val x: Int }
+enum Opt[T] { None, Some(T) }
+
+func eq[T](a: Opt[T], b: Opt[T]) -> Bool {
+    return a == b                                    // E0202
+}
+
+func main() {
+    val a: Opt[Opt[Pt]] = Opt.Some(Opt.Some(Pt(1)))
+    val b: Opt[Opt[Pt]] = Opt.Some(Opt.Some(Pt(2)))
+    println("{eq(a, b)}")
+}
