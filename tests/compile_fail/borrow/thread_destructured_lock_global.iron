@@ -1,0 +1,29 @@
+-- B7: a `Mutex` declared by destructuring is a lock global: a function
+-- that uses it writes what it holds, under that lock, and a handle to the
+-- same object held outside the lock is not ordered with it (#1722, #1318).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+}
+
+val (store, rounds) = (Mutex(shared Cell(0)), 1)
+
+func poke() {
+    val g = store.lock()
+    val q: shared Cell = g.get()
+    q.v = q.v + rounds
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(1)
+    store.lock().set(cell)
+    val t = spawn("w") {
+        poke()
+        return 0
+    }
+    cell.v = 8
+    await t
+}

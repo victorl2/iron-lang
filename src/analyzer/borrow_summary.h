@@ -92,7 +92,8 @@ typedef struct Iron_BorrowParamSummary {
 
 /* A global a function may touch: named by its declaration when the program
  * has it, by name alone when a `//iron:summary` of a library names one the
- * program cannot see. `in` is the function that touches it itself, which a
+ * program cannot see. The names of a destructuring `val (a, b) = e` are
+ * separate entries with the same declaration. `in` is the function that touches it itself, which a
  * caller's summary keeps as it is handed up (NULL when not known). */
 typedef struct Iron_BorrowGlobal {
     const char      *name;
@@ -276,15 +277,19 @@ bool iron_borrow_add_task_fact(Iron_BorrowSummary *s, Iron_TaskFactKind kind, co
  * change (the string is copied). True when it was not there. */
 bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iron_Arena *arena);
 
-/* Adds a global to the ones the function may read (or write); `toucher`
- * is the function whose body does it. A global that guards itself is not
- * added. True when it was not there. */
+/* Adds the global `name` of `global_decl` to the ones the function may read
+ * (or write); `toucher` is the function whose body does it. A destructuring
+ * `val (a, b) = e` is one declaration of several globals, so the name says
+ * which. A global that guards itself is not added. True when it was not
+ * there. */
 bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
-                                    bool write, const Iron_Node *toucher, Iron_Arena *arena);
+                                    const char *name, bool write, const Iron_Node *toucher,
+                                    Iron_Arena *arena);
 /* The function assigns the global as a whole (`g = v`): a write that is
  * marked `assigned`. */
 bool iron_borrow_summary_assign_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
-                                       const Iron_Node *toucher, Iron_Arena *arena);
+                                       const char *name, const Iron_Node *toucher,
+                                       Iron_Arena *arena);
 /* A function `s` describes may assign the global `decl` as a whole. */
 bool iron_borrow_summary_assigns_global(const Iron_BorrowSummary *s, const Iron_Node *decl);
 

@@ -2,9 +2,10 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures]   print the program of a seed
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--single]
+                                             print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
 With `--handles` every lock, channel and flag of a program is made behind a
@@ -22,6 +23,14 @@ object, #1419), a parallel `for`, a global or a callee that starts a
 task, or staying where it is.
 The trees without it are the ones of the same seed. `suite` runs it in
 both writings.
+
+With `--globals` every program also declares globals (#1722): `shared
+Cell`s, an `Int`, a `Mutex` that holds a `shared Cell`, used by name and
+through functions, by tasks and by the first thread. They are declared by
+destructuring (`val (a, b) = (shared Cell(0), 1)`); the same program with
+one declaration for each global (`show --single`) is checked too, and the
+two must get the same answer (SPLIT below). The trees without them are
+the ones of the same seed. `suite` runs it in both writings.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -42,6 +51,9 @@ races (happens-before, manual 7.5.2). The results:
             fault); a failure in `suite` when it is more than a few.
   ELIDE     the check with the unreached standard library bodies left out
             (the default) differs from the whole one. Always a failure.
+  SPLIT     a program whose globals are declared by destructuring is not
+            answered as the same program with one declaration for each
+            global. Always a failure.
 """
 import os
 import random
@@ -481,13 +493,108 @@ def hidden_values(prog, seed):
     return {'closure_' + how, 'held_' + wrap}
 
 
-def generate(seed, handles=False, closures=False):
+def global_values(prog, seed):
+    """The fourth writing (`--globals`, #1722): globals are added to the
+    program, declared in groups (a group of several is one destructuring
+    declaration), and uses of each by tasks and by the first thread, by
+    name and through functions. A lock global may be given an object the
+    first thread keeps a handle to (#1318). Drawn from a stream of its own.
+    Returns the tags of what was added."""
+    r = random.Random(seed * 2750159 + 1722)
+    body = list(prog.body)
+    globs = [(f'gc{i + 1}', 'cell') for i in range(r.choice([1, 2, 2, 3]))]
+    if r.random() < 0.6:
+        globs.append(('gn1', 'int'))
+    if r.random() < 0.5:
+        globs.append(('gl1', 'lock'))
+        if r.random() < 0.3:
+            globs.append(('gl2', 'lock'))
+    if len(globs) < 2:
+        globs.append(('gn1', 'int'))
+    r.shuffle(globs)
+    groups, i = [], 0
+    while i < len(globs):
+        n = r.choice([2, 2, 3] if not groups else [1, 2, 3])
+        groups.append(globs[i:i + n])
+        i += n
+
+    def inject(stmts, what, chance, done):
+        res = []
+        for s in stmts:
+            if s[0] == 'spawn' and r.random() < chance:
+                inner = list(s[2])
+                inner.insert(r.randrange(len(inner) + 1), what)
+                s = ('spawn', s[1], inner)
+                done[0] += 1
+            elif s[0] == 'spawn':
+                s = ('spawn', s[1], inject(s[2], what, chance, done))
+            elif s[0] in ('loop', 'if0'):
+                s = (s[0], inject(s[1], what, chance, done))
+            res.append(s)
+        return res
+
+    def into_tasks(what):
+        nonlocal body
+        done = [0]
+        body = inject(body, what, 0.5, done)
+        if not done[0]:
+            body = inject(body, what, 1.0, done)
+        if not done[0]:
+            at = r.randrange(len(body) + 1)
+            body[at:at] = [('spawn', 'gt', [what])] + ([('await', 'gt')] if r.random() < 0.5 else [])
+
+    def by_first_thread(what):
+        # after the declarations of the first thread, where a `gstore` is
+        first = max([i for i, s in enumerate(body) if s[0] in ('decl', 'gstore')] + [-1]) + 1
+        body.insert(r.randint(first, len(body)), what)
+
+    forms = {'cell': ['g:direct', 'g:method', 'g:fn', 'g:fn', 'g:fn2'],
+             'int': ['g:int', 'g:intfn'],
+             'lock': ['g:guard', 'g:lockfn', 'g:lockfn']}
+    tags = {'globals'}
+    stored = []
+    for name, kind in globs:
+        if kind == 'lock' and r.random() < 0.6:
+            stored.append(name)
+        for _ in range(r.choice([1, 2, 2, 3])):
+            form = r.choice(forms[kind])
+            rw = 'r' if kind == 'int' else 'w' if form == 'g:lockfn' else r.choice('rww')
+            acc = ('acc', form, name, rw)
+            tags.add(form)
+            if r.random() < 0.6:
+                into_tasks(acc)
+            else:
+                by_first_thread(acc)
+    for k, name in enumerate(stored):
+        # the object the lock holds is one the first thread names too; two
+        # locks may hold the same one, and then order nothing between them
+        if k and r.random() < 0.5:
+            cell = 'gs1'
+            at = next(i for i, x in enumerate(body) if x[0] == 'gstore') + 1
+            body.insert(at, ('gstore', name, cell))
+        else:
+            cell = f'gs{k + 1}'
+            body[0:0] = [('decl', 'new', cell, None), ('gstore', name, cell)]
+        use = ('acc', 'direct', cell, r.choice('rww'))
+        if r.random() < 0.7:
+            by_first_thread(use)
+        else:
+            into_tasks(use)
+        tags.add('gstore')
+    prog.body = body
+    prog.globals = groups
+    return tags
+
+
+def generate(seed, handles=False, closures=False, globals_=False):
     g = Gen(seed)
     p = g.program()
     if results_channel(p, seed):
         g.tags.add('results_channel')
     if closures:
         g.tags |= hidden_values(p, seed)
+    if globals_:
+        g.tags |= global_values(p, seed)
     p.tags = sorted(g.tags)
     p.handles = handles
     return p
@@ -500,6 +607,11 @@ def generate(seed, handles=False, closures=False):
 
 def _case(*body):
     return tm.Prog(list(body))
+
+
+def _gcase(groups, *body):
+    """A case with globals: GROUPS as `Prog.globals`."""
+    return tm.Prog(list(body), globals=groups)
 
 
 C = 'cell'
@@ -791,6 +903,39 @@ CASES = {
         ('decl', 'cchan:interface', 'kch', None), ('sendk', 'kch', 'kc', 'interface'),
         ('spawn', 'a', [('acc', 'krecv:interface', 'kch', 'w')]),
         ('acc', 'k:obj', 'kc', 'w'), ('await', 'a')),
+    # #1722: a global declared by destructuring. A function writes it; a
+    # lock among its names is a lock global (#1318); and a task may read a
+    # name nobody writes while another name of the declaration is written.
+    '1722_destructured_fn_write': _gcase(
+        [[('ga', 'cell'), ('gn', 'int')]],
+        ('spawn', 't', [('acc', 'g:fn', 'ga', 'w')]),
+        ('acc', 'g:fn', 'ga', 'w'), ('await', 't')),
+    '1722_destructured_lock_handle': _gcase(
+        [[('gl', 'lock'), ('gn', 'int')]],
+        ('decl', 'new', C, None), ('gstore', 'gl', C),
+        ('spawn', 't', [('acc', 'g:lockfn', 'gl', 'w')]),
+        ('acc', 'direct', C, 'w'), ('await', 't')),
+    '1722_destructured_sibling': _gcase(
+        [[('ga', 'cell'), ('gn', 'int'), ('gl', 'lock')]],
+        ('spawn', 't', [('acc', 'g:int', 'gn', 'r'), ('acc', 'g:intfn', 'gn', 'r'),
+                        ('acc', 'g:lockfn', 'gl', 'w')]),
+        ('acc', 'g:fn', 'ga', 'w'), ('acc', 'g:guard', 'gl', 'w'), ('await', 't')),
+    # #1725: the object behind a `val` global is read through a function
+    # while another writes it; a task calls a method that writes the global.
+    '1725_read_through_function': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:fn2', 'ga', 'r')]),
+        ('acc', 'g:fn', 'ga', 'w'), ('await', 't')),
+    '1725_method_on_global': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:method', 'ga', 'w')]),
+        ('acc', 'g:fn', 'ga', 'r'), ('await', 't')),
+    # #1731, not closed: a function given the handle a global holds writes
+    # through it, which is no write of the global.
+    '1731_global_handle_argument': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:arg', 'ga', 'w')]),
+        ('acc', 'g:arg', 'ga', 'w'), ('await', 't')),
     # One thread: a task makes its own, returns it, and the thread that
     # awaits it uses it; a channel and a lock that stay where they are.
     '1467_one_thread': _case(
@@ -830,7 +975,7 @@ def classify(ironc, outdir, name, prog):
     path = os.path.join(outdir, name + '.iron')
     with open(path, 'w') as f:
         f.write(src)
-    run = tm.Run(prog, lines)
+    run = tm.Run(*tm.model_view(prog, lines))
     if run.stuck:
         return {'status': 'stuck', 'path': path}
     racy = tm.races(prog, lines)
@@ -838,7 +983,19 @@ def classify(ironc, outdir, name, prog):
     said, said_why = tm.verdict(prog, lines)
     res = {'path': path, 'checker': got, 'why': why, 'races': racy, 'model': said,
            'model_why': said_why}
-    if got in ('other', 'ELIDE'):
+    single = None
+    if prog.globals and prog.split and got in ('accept', 'reject'):
+        # the same program, each global declared on its own
+        other = os.path.join(outdir, name + '_single.iron')
+        with open(other, 'w') as f:
+            f.write(tm.render(prog.like(split=False))[0])
+        single = check(ironc, other)
+        if single[0] == got:
+            os.remove(other)
+    if single and single[0] != got:
+        res['status'] = 'SPLIT'
+        res['why'] = f'destructured: {got} {why}; one by one: {single[0]} {single[1]}'
+    elif got in ('other', 'ELIDE'):
         res['status'] = got
     elif got == 'accept' and racy:
         # the documented rule accepts it too: a gap the manual lists
@@ -870,7 +1027,7 @@ def shrink(ironc, outdir, name, prog, want):
     while changed:
         changed = False
         for v in variants(best.body):
-            cand = tm.Prog(v, handles=prog.handles)
+            cand = prog.like(v)
             try:
                 r = classify(ironc, outdir, name + '_try', cand)
             except Exception:
@@ -882,15 +1039,15 @@ def shrink(ironc, outdir, name, prog, want):
     return best
 
 
-def _stem(handles, closures):
-    return ('k' if closures else '') + ('h' if handles else 't')
+def _stem(handles, closures, globals_=False):
+    return ('g' if globals_ else '') + ('k' if closures else '') + ('h' if handles else 't')
 
 
 def _job(a):
-    ironc, outdir, seed, handles, closures = a
-    prog = generate(seed, handles, closures)
+    ironc, outdir, seed, handles, closures, globals_ = a
+    prog = generate(seed, handles, closures, globals_)
     try:
-        res = classify(ironc, outdir, f"{_stem(handles, closures)}{seed}", prog)
+        res = classify(ironc, outdir, f"{_stem(handles, closures, globals_)}{seed}", prog)
     except Exception as e:  # a generator fault: a name out of scope
         res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
     res['seed'] = seed
@@ -898,9 +1055,10 @@ def _job(a):
     return res
 
 
-def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, closures=False):
+def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, closures=False,
+        globals_=False):
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s, handles, closures) for s in seeds]
+    work = [(ironc, outdir, s, handles, closures, globals_) for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
         results = list(ProcessPoolExecutor(jobs).map(_job, work, chunksize=8))
@@ -914,24 +1072,25 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
     groups = {}
     for r in results:
         tot[r['status']] = tot.get(r['status'], 0) + 1
-        if r['status'] in ('MISSED', 'ELIDE', 'strict', 'loose', 'other', 'gap'):
+        if r['status'] in ('MISSED', 'ELIDE', 'SPLIT', 'strict', 'loose', 'other', 'gap'):
             import re
             sig = (r['status'], ', '.join(sorted({h for _, _, h in r.get('races', [])}))
                    or re.sub(r' at line \d+', '', r.get('model_why', ''))
                    or re.sub(r'`[^`]*`', '`_`', r.get('why', ''))[:150])
             groups.setdefault(sig, []).append(r['seed'])
-        if r['status'] not in ('MISSED', 'ELIDE', 'other'):
+        if r['status'] not in ('MISSED', 'ELIDE', 'SPLIT', 'other'):
             if r.get('path') and os.path.exists(r['path']):
                 os.remove(r['path'])
-        elif r['status'] == 'MISSED' and reduce:
-            shrink(ironc, outdir, f"{_stem(handles, closures)}{r['seed']}",
-                   generate(r['seed'], handles, closures), 'MISSED')
+        elif r['status'] in ('MISSED', 'SPLIT') and reduce:
+            shrink(ironc, outdir, f"{_stem(handles, closures, globals_)}{r['seed']}",
+                   generate(r['seed'], handles, closures, globals_), r['status'])
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
-        if status not in ('MISSED', 'ELIDE') and quiet:
+        if status not in ('MISSED', 'ELIDE', 'SPLIT') and quiet:
             continue
         print(f'{status} x{len(seeds)} (seeds {", ".join(map(str, seeds[:4]))}): {sig}',
               flush=True)
-    print('threads' + (', values that hide state' if closures else '') +
+    print('threads' + (', globals' if globals_ else '') +
+          (', values that hide state' if closures else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
@@ -940,8 +1099,8 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
 # Stored cases with no race: what the rule accepts must stay accepted.
 NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '1408_workers_send_new',
            '1505_receiver_beside_new_send', '1505_new_send_after_handle', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
-           '1324_lock_holds_holder', '1343_lock_twice'}
-GAPS = {}
+           '1324_lock_holds_holder', '1343_lock_twice', '1722_destructured_sibling'}
+GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731'}
 
 
 def cases(ironc, outdir, handles=False):
@@ -950,7 +1109,7 @@ def cases(ironc, outdir, handles=False):
     bad = int(not handles and not rejects_missing_return(ironc, outdir, tm.PRELUDE + tm.HELPERS['look']))
     for name, prog in CASES.items():
         if handles:
-            prog = tm.Prog(prog.body, prog.note, True)
+            prog = prog.like(handles=True)
         r = classify(ironc, outdir, ('hcase_' if handles else 'case_') + name, prog)
         racy = bool(r.get('races'))
         line = f"case {name}{' (shared handles)' if handles else ''}: checker {r.get('checker')}, model {'race' if racy else 'no race'}"
@@ -962,7 +1121,7 @@ def cases(ironc, outdir, handles=False):
             bad += 1
             line += f"  <- {r['status']}"
         elif r['status'] == 'gap' and name in GAPS:
-            line += f'  <- a gap the manual lists ({GAPS[name]})'
+            line += f'  <- a gap that is listed ({GAPS[name]})'
         elif r['status'] != 'ok':
             bad += 1
             line += f"  <- {r['status']}"
@@ -973,8 +1132,10 @@ def cases(ironc, outdir, handles=False):
 def main(argv):
     handles = '--handles' in argv
     closures = '--closures' in argv
+    globals_ = '--globals' in argv
     if len(argv) >= 3 and argv[1] == 'show':
-        print(tm.render(generate(int(argv[2]), handles, closures))[0])
+        prog = generate(int(argv[2]), handles, closures, globals_)
+        print(tm.render(prog.like(split='--single' not in argv))[0])
         return 0
     if len(argv) < 4:
         print(__doc__)
@@ -990,12 +1151,17 @@ def main(argv):
             _, tot = run(ironc, outdir, range(1, last + 1), jobs, handles=h, closures=k)
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
+        for h in (False, True):
+            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h, globals_=True)
+            if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
+                    tot.get('other', 0) > 20):
+                bad += 1
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,
-                     handles=handles, closures=closures)
-        return 1 if tot.get('MISSED') or tot.get('ELIDE') else 0
+                     handles=handles, closures=closures, globals_=globals_)
+        return 1 if tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') else 0
     print(__doc__)
     return 2
 

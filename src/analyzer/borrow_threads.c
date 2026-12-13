@@ -68,12 +68,21 @@
 typedef struct { const Iron_Node *key; int value; } NodeSet;
 
 typedef struct {
-    const Iron_Node *decl;    /* the global's declaration */
+    const Iron_Node *key;     /* the global (global_key) */
     Iron_Span        span;    /* where it is written */
     const char      *writer;  /* the function that writes it */
 } GlobalWrite;
 
 typedef struct { const Iron_Node *key; GlobalWrite value; } WriteMap;
+
+/* A lock global. `as` is what names it as the lock of a callee's access:
+ * its declaration, or for a name of a destructuring a declaration of that
+ * name alone, made here (lock_global_node). */
+typedef struct {
+    const Iron_Node *decl;
+    const char      *name;
+    const Iron_Node *as;
+} LockGlobal;
 
 typedef struct {
     Iron_BorrowFunc            *fn;
@@ -108,7 +117,7 @@ typedef struct {
     bool       if_built;
     /* Lock globals of the program whose contents hold a handle (their
      * declarations), found once. */
-    const Iron_Node **lock_globals;
+    LockGlobal *lock_globals;
     bool       lock_globals_built;
     int        read_depth;     /* iron_borrow_param_only_read in progress */
     const void *holder_hit;    /* the HolderUse a holder window matched */
@@ -213,6 +222,32 @@ static const Iron_Node *global_of(const Iron_Ident *id) {
     return NULL;
 }
 
+/* The position of the global `name` among the names of its declaration:
+ * 0 for a declaration of one name, -1 when it does not declare it. A
+ * destructuring `val (a, b) = e` is one declaration of several globals,
+ * and each is a global of its own: its type, whether it is a lock and
+ * who writes it are asked of the name, never of the declaration (#1722). */
+static int global_index(const Iron_Node *g, const char *name) {
+    if (!g || g->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)g)->binding_count == 0)
+        return 0;
+    const Iron_ValDecl *v = (const Iron_ValDecl *)g;
+    for (int i = 0; name && i < v->binding_count; i++)
+        if (v->binding_names[i] && strcmp(v->binding_names[i], name) == 0) return i;
+    return -1;
+}
+
+static bool global_destructured(const Iron_Node *g) {
+    return g && g->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)g)->binding_count > 0;
+}
+
+/* What tells one global from every other: its declaration, or its place
+ * in the names of a destructuring one. Compared, never read. */
+static const Iron_Node *global_key(const Iron_Node *g, const char *name) {
+    if (!global_destructured(g)) return g;
+    int i = global_index(g, name);
+    return i < 0 ? g : (const Iron_Node *)(const void *)&((const Iron_ValDecl *)g)->binding_names[i];
+}
+
 static bool list_method_mutates(const char *m) {
     static const char *const k[] = { "push", "pop", "set", "insert", "remove", "clear",
                                      "reverse", "sort", "take", "set_unchecked", NULL };
@@ -240,9 +275,10 @@ static const Iron_Node *written_place(const Iron_Node *node) {
     return NULL;
 }
 
-/* An assignment or receiver mutation, and every place to which a var
- * parameter is written back. Use the same enumeration for the rule, the
- * program-wide writer index, and its cache key. */
+/* An assignment or receiver mutation, the receiver of a method that
+ * changes or stores into it, and every place to which a var parameter is
+ * written back. Use the same enumeration for the rule, the program-wide
+ * writer index, and its cache key. */
 typedef struct {
     const Iron_Node *decl;
     Iron_Node **params, **args;
@@ -283,18 +319,43 @@ static CallArgs call_args(const Iron_BorrowSummaries *table, const Iron_Node *n)
 
 typedef struct {
     const Iron_Node *direct;
+    const Iron_Node *receiver;
     CallArgs call;
     int index;
 } Writes;
 
+/* The receiver, when it is rooted at a global, of a call of a method that
+ * assigns a field of it, changes a list of it or stores an argument in it,
+ * as the method's summary says:
+ * what a function's own summary counts as a write of a global it calls the
+ * method on, a task that makes the call itself does too (#1725). */
+static const Iron_Node *written_receiver(const Iron_BorrowSummaries *table, const Iron_Node *n,
+                                         const Iron_Node *target) {
+    if (n->kind != IRON_NODE_METHOD_CALL || !target || target->kind != IRON_NODE_METHOD_DECL)
+        return NULL;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(table, target);
+    if (!s || !iron_borrow_summary_writes_slot(s, iron_borrow_summary_self_slot(s))) return NULL;
+    /* Of a global only: what a method does to a local it is called on is
+     * followed as a call on that local. */
+    const Iron_Node *object = ((const Iron_MethodCallExpr *)n)->object;
+    return global_of(place_root(object)) ? object : NULL;
+}
+
 static Writes writes_of(const Iron_BorrowSummaries *table, const Iron_Node *n) {
-    return (Writes){ written_place(n), call_args(table, n), 0 };
+    Writes w = { written_place(n), NULL, call_args(table, n), 0 };
+    if (!w.direct) w.receiver = written_receiver(table, n, w.call.decl);
+    return w;
 }
 
 static const Iron_Node *next_write(Writes *w) {
     if (w->direct) {
         const Iron_Node *n = w->direct;
         w->direct = NULL;
+        return n;
+    }
+    if (w->receiver) {
+        const Iron_Node *n = w->receiver;
+        w->receiver = NULL;
         return n;
     }
     while (w->index < w->call.count) {
@@ -315,10 +376,13 @@ static bool scan_writes_visit(Iron_Visitor *v, Iron_Node *node) {
     Writes writes = writes_of(s->c->summaries, node);
     const Iron_Node *place;
     while ((place = next_write(&writes))) {
-        const Iron_Node *g = global_of(place_root(place));
-        if (g && hmgeti(s->c->written, g) < 0) {
-            GlobalWrite w = { g, node->span, s->writer };
-            hmput(s->c->written, g, w);
+        const Iron_Ident *root = place_root(place);
+        const Iron_Node *g = global_of(root);
+        if (!g) continue;
+        const Iron_Node *key = global_key(g, root->name);
+        if (hmgeti(s->c->written, key) < 0) {
+            GlobalWrite w = { key, node->span, s->writer };
+            hmput(s->c->written, key, w);
         }
     }
     return true;
@@ -347,7 +411,6 @@ static uint64_t wh_str(uint64_t h, const char *s) {
 }
 
 static const char *decl_name(const Iron_Node *d);
-static const char *global_name(const Iron_Node *g);
 
 static bool hash_writes_visit(Iron_Visitor *v, Iron_Node *node) {
     WriteHash *s = (WriteHash *)v->ctx;
@@ -356,7 +419,7 @@ static bool hash_writes_visit(Iron_Visitor *v, Iron_Node *node) {
     while ((place = next_write(&writes))) {
         const Iron_Node *g = global_of(place_root(place));
         if (!g) continue;
-        s->h = wh_str(s->h, global_name(g));
+        s->h = wh_str(s->h, place_root(place)->name);
         s->h = wh_str(s->h, s->writer);
         s->h = wh_str(s->h, node->span.filename);
         s->h = wh_mix(s->h, ((uint64_t)node->span.line << 32) | node->span.col);
@@ -395,9 +458,10 @@ static void build_written(Ctx *c) {
     }
 }
 
-/* A global every thread may use as it is. */
-/* The type of a global: the one written, else its first value's. */
-static const Iron_Type *global_type(const Iron_Node *g) {
+/* The type of the global `name` of the declaration `g`: the one written,
+ * else its first value's; for a name of a destructuring, its part of that
+ * tuple. NULL when it is not known. */
+static const Iron_Type *global_type(const Iron_Node *g, const char *name) {
     const Iron_Type *t = NULL;
     const Iron_Node *init = NULL;
     if (g->kind == IRON_NODE_VAL_DECL) {
@@ -408,45 +472,47 @@ static const Iron_Type *global_type(const Iron_Node *g) {
         init = ((const Iron_VarDecl *)g)->init;
     }
     if (!t && init) t = ((const Iron_ExprNode *)init)->resolved_type;
-    return t;
+    if (!global_destructured(g)) return t;
+    int i = global_index(g, name);
+    if (i < 0 || !t || t->kind != IRON_TYPE_TUPLE || i >= t->tuple.elem_count) return NULL;
+    return t->tuple.elem_types[i];
 }
 
-static bool global_is_guarded(const Iron_Node *g) {
+/* A global every thread may use as it is. */
+static bool global_is_guarded(const Iron_Node *g, const char *name) {
     const Iron_Type *t = NULL;
-    if (g->kind == IRON_NODE_VAL_DECL) t = ((const Iron_ValDecl *)g)->declared_type;
+    if (global_destructured(g)) t = global_type(g, name);
+    else if (g->kind == IRON_NODE_VAL_DECL) t = ((const Iron_ValDecl *)g)->declared_type;
     else if (g->kind == IRON_NODE_VAR_DECL) t = ((const Iron_VarDecl *)g)->declared_type;
     return iron_sync_type(through_sync_handle(t));
 }
 
-bool iron_borrow_global_is_guarded(const Iron_Node *global_decl) {
-    return global_decl && global_is_guarded(global_decl);
-}
-
-static const char *global_name(const Iron_Node *g) {
-    if (g->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)g)->name;
-    return ((const Iron_VarDecl *)g)->name;
+bool iron_borrow_global_is_guarded(const Iron_Node *global_decl, const char *name) {
+    return global_decl && global_is_guarded(global_decl, name);
 }
 
 /* A global that holds a function or interface value which may hide state
  * one thread owns (#1467): every thread that reads the global runs the
  * same closure, over the same state, and no lock orders them. */
-static bool global_hides(Ctx *c, const Iron_Node *g, char *why, size_t size) {
+static bool global_hides(Ctx *c, const Iron_Node *g, const char *name, char *why, size_t size) {
     Iron_ThreadPart part;
-    if (!g || !iron_thread_unsafe_type(global_type(g), false, false, &part) ||
+    if (!g || !iron_thread_unsafe_type(global_type(g, name), false, false, &part) ||
         part.kind != IRON_THREAD_PART_HIDDEN)
         return false;
     iron_describe_thread_part(c->arena, &part, why, size);
     return true;
 }
 
-static bool report_hidden_global(Ctx *c, const Iron_Node *g, Iron_Span span, const char *who,
-                                 const char *via) {
+/* `name` is the global as the program names it: a destructuring
+ * `val (a, b) = e` is one declaration `g` of several (#1722). */
+static bool report_hidden_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Span span,
+                                 const char *who, const char *via) {
     char why[400], msg[800];
-    if (!global_hides(c, g, why, sizeof(why))) return false;
+    if (!global_hides(c, g, name, why, sizeof(why))) return false;
     Iron_Span none;
     memset(&none, 0, sizeof(none));
     snprintf(msg, sizeof(msg), "%s %s the global `%s`, which cannot be shared between threads: %s",
-             who, via, global_name(g), why);
+             who, via, name, why);
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "used by the task here",
         g->span, "declared here",
@@ -455,28 +521,29 @@ static bool report_hidden_global(Ctx *c, const Iron_Node *g, Iron_Span span, con
     return true;
 }
 
-static void report_global(Ctx *c, const Iron_Node *g, Iron_Span span, bool is_write) {
-    if (global_is_guarded(g) || !report_once(c, g)) return;
+static void report_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Span span,
+                          bool is_write) {
+    const Iron_Node *key = global_key(g, name);
+    if (global_is_guarded(g, name) || !report_once(c, key)) return;
     const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
     char who[160], msg[400], related[200];
     Iron_Span none;
     memset(&none, 0, sizeof(none));
     task_name(task, who, sizeof(who));
-    if (!is_write && report_hidden_global(c, g, span, who, "reads")) return;
+    if (!is_write && report_hidden_global(c, g, name, span, who, "reads")) return;
     if (is_write) {
-        snprintf(msg, sizeof(msg), "%s writes the global `%s` without a lock", who,
-                 global_name(g));
+        snprintf(msg, sizeof(msg), "%s writes the global `%s` without a lock", who, name);
         iron_borrow_violation_labeled(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "written here",
             none, NULL, "keep it in a `Mutex` or an atomic, or send the value on a `Channel`");
         return;
     }
     build_written(c);
-    ptrdiff_t at = hmgeti(c->written, g);
+    ptrdiff_t at = hmgeti(c->written, key);
     if (at < 0) return;
     const GlobalWrite *w = &c->written[at].value;
     snprintf(msg, sizeof(msg), "%s reads the global `%s`, which is written without a lock", who,
-             global_name(g));
+             name);
     snprintf(related, sizeof(related), "written here%s%s%s", w->writer ? ", in `" : "",
              w->writer ? w->writer : "", w->writer ? "`" : "");
     iron_borrow_violation_labeled(
@@ -949,7 +1016,11 @@ static const Iron_Node *lock_place(const Iron_Node *n) {
         if (x->kind != IRON_NODE_IDENT || !((const Iron_Ident *)x)->resolved_sym) return NULL;
         const Iron_Node *d = ((const Iron_Ident *)x)->resolved_sym->decl_node;
         if (!d) return NULL;
-        if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count == 0) {
+        /* A name of a global destructuring is a lock global of its own
+         * (#1722); a local one stays a lock with no name. */
+        if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count > 0)
+            return ((const Iron_ValDecl *)d)->is_global ? n : NULL;
+        if (d->kind == IRON_NODE_VAL_DECL) {
             /* `val m2 = m`, a copy of a handle to a lock, names the lock
              * `m` does (#1405). */
             const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
@@ -974,13 +1045,29 @@ static bool same_place(const Iron_Node *a, const Iron_Node *b) {
                                   ? ((const Iron_Ident *)a)->resolved_sym->decl_node : a;
         const Iron_Node *db = b->kind == IRON_NODE_IDENT && ((const Iron_Ident *)b)->resolved_sym
                                   ? ((const Iron_Ident *)b)->resolved_sym->decl_node : b;
-        return da == db && da->kind == IRON_NODE_VAL_DECL;
+        if (da == db) return da->kind == IRON_NODE_VAL_DECL;
+        /* A lock declared by destructuring: the callee's lock is the
+         * declaration of that name alone (lock_global_node), the other
+         * side the name itself. */
+        const Iron_Node *one = a->kind == IRON_NODE_VAL_DECL ? a : b;
+        const Iron_Node *id = one == a ? b : a;
+        if (id->kind != IRON_NODE_IDENT || !((const Iron_Ident *)id)->resolved_sym) return false;
+        const Iron_Symbol *sym = ((const Iron_Ident *)id)->resolved_sym;
+        const Iron_ValDecl *v = (const Iron_ValDecl *)one;
+        const Iron_Node *whole = sym->decl_node;
+        return v->is_global && v->binding_count == 0 && v->name && sym->name && whole &&
+               global_destructured(whole) && ((const Iron_ValDecl *)whole)->is_global &&
+               whole->span.filename == one->span.filename &&
+               whole->span.line == one->span.line && whole->span.col == one->span.col &&
+               strcmp(v->name, sym->name) == 0;
     }
     if (a->kind != b->kind) return false;
     if (a->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *x = ((const Iron_Ident *)a)->resolved_sym;
         const Iron_Symbol *y = ((const Iron_Ident *)b)->resolved_sym;
-        return x && y && x->decl_node && x->decl_node == y->decl_node;
+        /* The names of one destructuring share its declaration. */
+        return x && y && x->decl_node && x->decl_node == y->decl_node &&
+               (x == y || (x->name && y->name && strcmp(x->name, y->name) == 0));
     }
     if (a->kind != IRON_NODE_FIELD_ACCESS) return false;
     const Iron_FieldAccess *fa = (const Iron_FieldAccess *)a, *fb = (const Iron_FieldAccess *)b;
@@ -1124,9 +1211,9 @@ static void value_accesses(const Iron_Node *v, CallAccess **out) {
     arrfree(seen);
 }
 
-bool iron_borrow_global_holds_handle(const Iron_Node *d) {
+bool iron_borrow_global_holds_handle(const Iron_Node *d, const char *name) {
     if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) return false;
-    const Iron_Type *t = global_type(d);
+    const Iron_Type *t = global_type(d, name);
     if (!t || !(is_named_object(t, "Mutex") || is_named_object(t, "RWLock"))) return false;
     const void **types = NULL, **seen = NULL;
     reach_types_in(t, &types, &seen, true, 0);
@@ -1136,18 +1223,41 @@ bool iron_borrow_global_holds_handle(const Iron_Node *d) {
     return any;
 }
 
+/* What names the lock global `name` of `vd` as a callee's lock: the
+ * declaration, or for a destructuring a declaration of `name` alone at
+ * the same place, with the type of that name (same_place tells it from
+ * the other names by it). */
+static const Iron_Node *lock_global_node(Ctx *c, const Iron_ValDecl *vd, const char *name) {
+    if (vd->binding_count == 0) return (const Iron_Node *)vd;
+    Iron_ValDecl *one = ARENA_ALLOC(c->arena, Iron_ValDecl);
+    if (!one) return NULL;
+    memset(one, 0, sizeof(*one));
+    one->span = vd->span;
+    one->kind = IRON_NODE_VAL_DECL;
+    one->name = name;
+    one->declared_type = (struct Iron_Type *)global_type((const Iron_Node *)vd, name);
+    one->is_global = true;
+    one->is_pub = vd->is_pub;
+    return (const Iron_Node *)one;
+}
+
 /* The lock globals of the program that hold a handle to an object that can
- * be written. */
-static const Iron_Node **lock_globals(const Ctx *cc) {
+ * be written: each with its declaration, which a destructuring one shares
+ * with the other names it declares. */
+static const LockGlobal *lock_globals(const Ctx *cc) {
     Ctx *c = (Ctx *)cc;
     if (c->lock_globals_built || !c->program) return c->lock_globals;
     c->lock_globals_built = true;
     int total = c->program->decl_count + c->program->prelude_decl_count;
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = c->program->decls[i];
-        if (!d || d->kind != IRON_NODE_VAL_DECL) continue;
-        if (((const Iron_ValDecl *)d)->is_global && iron_borrow_global_holds_handle(d))
-            arrput(c->lock_globals, d);
+        if (!d || d->kind != IRON_NODE_VAL_DECL || !((const Iron_ValDecl *)d)->is_global) continue;
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        for (int k = 0; k < (vd->binding_count ? vd->binding_count : 1); k++) {
+            const char *name = vd->binding_count ? vd->binding_names[k] : vd->name;
+            if (name && iron_borrow_global_holds_handle(d, name))
+                arrput(c->lock_globals, ((LockGlobal){ d, name, lock_global_node(c, vd, name) }));
+        }
     }
     return c->lock_globals;
 }
@@ -1160,12 +1270,12 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
     const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
     const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
     if (!s || !s->handle_lock) return;
-    const Iron_Node **locks = lock_globals(c);
+    const LockGlobal *locks = lock_globals(c);
     for (ptrdiff_t g = 0; g < arrlen(locks); g++) {
         const void **types = NULL, **seen = NULL;
-        reach_types_in(global_type(locks[g]), &types, &seen, true, 0);
+        reach_types_in(global_type(locks[g].decl, locks[g].name), &types, &seen, true, 0);
         for (ptrdiff_t i = 0; i < arrlen(types); i++)
-            arrput(*out, ((CallAccess){ NULL, types[i], locks[g], false, NULL }));
+            arrput(*out, ((CallAccess){ NULL, types[i], locks[g].as, false, NULL }));
         arrfree(types);
         arrfree(seen);
     }
@@ -3228,6 +3338,7 @@ const Iron_Field *iron_borrow_stored_global_write(const Iron_Node *d, const Iron
 typedef struct {
     const Iron_Field *field;
     const Iron_Node *holder;
+    const char *global;   /* through a pointer: the global's name */
     bool write, through_pointer;
 } ScalarAccess;
 
@@ -3253,6 +3364,7 @@ static ScalarAccess first_field_access(Ctx *c, const Iron_Node *stmt) {
             access.field = iron_borrow_stored_global_write(iron_borrow_callee_of(c->summaries, stmt), &id);
             if (access.field) {
                 access.holder = global_of(id);
+                access.global = id->name;
                 access.write = access.through_pointer = true;
             }
             return access;
@@ -3294,7 +3406,9 @@ static void check_first_field_conflict(Ctx *c, const Iron_SpawnStmt *sp) {
         if (b.field != a.field || !b.holder || !(a.write || b.write)) return;
         bool global = a.through_pointer || b.through_pointer;
         if (global) {
-            if (a.holder != b.holder || global_is_guarded(a.holder)) return;
+            /* (Two names of one destructuring are taken for one global.) */
+            const char *name = a.through_pointer ? a.global : b.global;
+            if (a.holder != b.holder || global_is_guarded(a.holder, name)) return;
         } else {
             if (a.holder == b.holder ||
                 (extracted_handle(c, outer, i, a.holder) != b.holder &&
@@ -3720,18 +3834,20 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
         int count = is_write ? s->written_global_count : s->read_global_count;
         for (int i = 0; i < count; i++) {
             const Iron_BorrowGlobal *g = &set[i];
-            if (g->decl && global_is_guarded(g->decl)) continue;
+            if (g->decl && global_is_guarded(g->decl, g->name)) continue;
+            const Iron_Node *key = g->decl ? global_key(g->decl, g->name) : NULL;
             const GlobalWrite *w = NULL;
-            if (g->decl) {
+            if (key) {
                 build_written(c);
-                ptrdiff_t at = hmgeti(c->written, g->decl);
+                ptrdiff_t at = hmgeti(c->written, key);
                 if (at >= 0) w = &c->written[at].value;
             }
             if (!is_write && g->decl) {
                 char via[280], why[8];
                 snprintf(via, sizeof(via), "calls `%s`, which reads", name);
-                if (global_hides(c, g->decl, why, sizeof(why))) {
-                    if (report_once(c, g->decl)) report_hidden_global(c, g->decl, call->span, who, via);
+                if (global_hides(c, g->decl, g->name, why, sizeof(why))) {
+                    if (report_once(c, key))
+                        report_hidden_global(c, g->decl, g->name, call->span, who, via);
                     continue;
                 }
             }
@@ -3739,11 +3855,12 @@ static void check_call_globals(Ctx *c, const Iron_Node *call) {
              * no declaration is a library's, named by its stub: the
              * program sees none of the library's bodies, so nothing here
              * says it is never written, and the library lists a global
-             * as read only when it is a `var` or holds a function or an
-             * interface value. It counts as written (#1721). */
+             * as read only when something can be written through it (a
+             * `var`, or a `val` of anything but a number, a `Bool` or a
+             * `String`). It counts as written (#1721). */
             bool far = !g->decl;
             if (!is_write && !w && !far) continue;
-            if (g->decl && !report_once(c, g->decl)) continue;
+            if (key && !report_once(c, key)) continue;
             if (!g->decl && !report_once(c, callee)) continue;
             in[0] = '\0';
             if (g->in && strcmp(g->in, name) != 0)
@@ -3812,7 +3929,7 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
         case IRON_NODE_IDENT: {
             if (!in_task || hmgeti(c->seen_idents, node) >= 0) break;
             const Iron_Node *g = global_of((const Iron_Ident *)node);
-            if (g) report_global(c, g, node->span, false);
+            if (g) report_global(c, g, ((const Iron_Ident *)node)->name, node->span, false);
             break;
         }
         default:
@@ -3827,7 +3944,7 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
             const Iron_Node *g = root ? global_of(root) : NULL;
             if (!g) continue;
             hmput(c->seen_idents, (const Iron_Node *)root, 1);
-            report_global(c, g, node->span, true);
+            report_global(c, g, root->name, node->span, true);
         }
     }
     if (is_task(node)) {

@@ -1,0 +1,43 @@
+-- Each name of a destructuring is a global of its own (#1722): a lock and
+-- an atomic among them are used by every thread, and a task reads one
+-- that nobody writes while a function writes another of the same
+-- declaration.
+import atomic
+
+object Holder {
+    var x: Int
+    init() {
+        self.x = 1
+    }
+}
+
+val (total, limit, box) = (Mutex(0), 3, shared Holder())
+val (hits, name) = (AtomicInt.new(0), "w")
+
+func add(n: Int) {
+    val g = total.lock()
+    g.set(g.get() + n)
+    hits.add(1)
+}
+
+func grow() {
+    box.x = box.x + limit
+}
+
+func scale() -> Int {
+    return limit * 2
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("w") {
+        add(limit)
+        add(scale())
+        return limit + name.len()
+    }
+    add(1)
+    grow()
+    val n = await t
+    val g = total.lock()
+    println("{n} {g.get()} {hits.get()} {box.x}")
+}

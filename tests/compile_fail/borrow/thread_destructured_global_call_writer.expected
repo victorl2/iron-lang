@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `ha_bump`, which writes the global `ha` without a lock

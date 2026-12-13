@@ -1,0 +1,28 @@
+-- B7: a task calls, itself, a method on a global that assigns a field of
+-- its receiver: a write of the global, as when a function makes the call
+-- (thread_call_method_global).
+object Counter {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    func bump() {
+        self.n += 1
+    }
+}
+
+var count = Counter(0)
+
+func total() -> Int {
+    return count.n
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("w") {
+        count.bump()
+        return 0
+    }
+    println("{total()}")
+    await t
+}

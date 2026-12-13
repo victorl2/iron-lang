@@ -62,6 +62,17 @@ second states the rule: such a value is not thread-safe, so no task may
 name one made outside it, in a lock or out of one, and no channel another
 thread uses may carry one.
 
+Globals (#1722): a program may declare globals (`Prog.globals`), each a
+`shared Cell`, an `Int` or a `Mutex` that holds a `shared Cell`, used by
+name, by a method, under a guard, or through a function that uses it
+(itself or through one more function). They are declared one by one or by
+destructuring (`val (a, b) = (shared Cell(0), 1)`, `Prog.split`): a name
+of a destructuring is a global like any other, so the run, the races and
+the documented verdict are the same in both declarations, and so must the
+checker's answer be. For the run a global is the object it holds, declared
+before everything else (`model_view`); the documented rule for a global
+that is no lock is the one of `E0380` (`_global_verdict`).
+
 Every program has a second writing (`Prog.handles`), in which each lock,
 channel and flag is made behind a `shared` handle and tasks capture the
 handle. A handle to a synchronization object is that object under one more
@@ -304,6 +315,24 @@ func kglobal_hit() -> Int {
 #   ('sendk', chan, counter, <w>)        the value is made in the send
 #   ('spawnr', handle, body, name)        a task whose result is `name`
 #   ('awaitr', handle, name)              `val name = await handle`
+#
+# Globals (#1722); the global's kind is in `Prog.globals`:
+#   ('acc', 'g:direct', global, rw)       a cell global: `g.v = 7`, `eat(g.v)`
+#   ('acc', 'g:method', global, rw)       `g.bump()`, `eat(g.peek())`
+#   ('acc', 'g:fn', global, rw)           through a function: `g_set()`, `eat(g_get())`
+#   ('acc', 'g:fn2', global, rw)          through a function that calls that one
+#   ('acc', 'g:arg', global, 'w')         a function gives the handle the global
+#                                         holds to one that writes through it:
+#                                         `g_hand()`, which calls `touch(g)`.
+#                                         Not a write of the global as the
+#                                         rule counts them (#1731): only the
+#                                         stored cases have it
+#   ('acc', 'g:int', global, 'r')         an `Int` global: `eat(g)`
+#   ('acc', 'g:intfn', global, 'r')       `eat(g_get())`
+#   ('acc', 'g:guard', global, rw)        a lock global, under its guard
+#   ('acc', 'g:lockfn', global, 'w')      a function writes under its guard
+#   ('gstore', global, name)              `g.lock().set(name)`: the lock global
+#                                         holds the object `name` from here on
 
 WRITE_ONLY = {'hmethod', 'touch', 'locked', 'slip', 'detach'}
 
@@ -334,10 +363,28 @@ class Prog:
     nothing else changes: the run, its races and the documented verdict are
     those of the program without handles (#1405)."""
 
-    def __init__(self, body, note='', handles=False):
+    def __init__(self, body, note='', handles=False, globals=None, split=True):
         self.body = body
         self.note = note
         self.handles = handles
+        # The globals, in the groups they are declared in: [[(name, kind)]],
+        # kind `cell`, `int` or `lock`. With `split` a group of several is
+        # one destructuring declaration; without, each has its own.
+        self.globals = globals or []
+        self.split = split
+
+    def like(self, body=None, **changes):
+        """This program with another body, or other settings."""
+        p = Prog(self.body if body is None else body, self.note, self.handles, self.globals,
+                 self.split)
+        for k, v in changes.items():
+            setattr(p, k, v)
+        if hasattr(self, 'tags'):
+            p.tags = self.tags
+        return p
+
+    def global_kinds(self):
+        return {name: kind for group in self.globals for name, kind in group}
 
 
 def _acc_lines(form, name, rw, uid):
@@ -346,6 +393,28 @@ def _acc_lines(form, name, rw, uid):
         return [f'kdetach({name})']
     if form == 'kglobal':
         return ['eat(kglobal_hit())']
+    if form.startswith('g:'):
+        how = form[2:]
+        if how == 'direct':
+            return [f'{name}.v = 7'] if w else [f'eat({name}.v)']
+        if how == 'method':
+            return [f'{name}.bump()'] if w else [f'eat({name}.peek())']
+        if how in ('fn', 'fn2'):
+            tail = '2' if how == 'fn2' else ''
+            return [f'{name}_set{tail}()'] if w else [f'eat({name}_get{tail}())']
+        if how == 'arg':
+            return [f'{name}_hand()']
+        if how == 'int':
+            return [f'eat({name})']
+        if how == 'intfn':
+            return [f'eat({name}_get())']
+        if how == 'lockfn':
+            return [f'{name}_poke()']
+        if how == 'guard':
+            g, q = f'guard{uid}', f'held{uid}'
+            return ['{', f'    val {g} = {name}.lock()', f'    val {q}: shared Cell = {g}.get()',
+                    f'    {q}.v = 7' if w else f'    eat({q}.v)', '}']
+        raise ValueError(form)
     if ':' in form:
         kind, wrap = form.split(':')
         ty, _, call = KW[wrap]
@@ -464,6 +533,130 @@ def _decl_line(how, name, of, handles=False):
     }[how]
 
 
+def _walk(stmts):
+    """Every statement of a tree."""
+    for s in stmts:
+        yield s
+        if s[0] in ('spawn', 'spawnr'):
+            yield from _walk(s[2])
+        elif s[0] in ('loop', 'if0', 'pfor'):
+            yield from _walk(s[1])
+
+
+def _global_lines(prog):
+    """The declarations of the globals, and the functions that use them
+    (those the program calls)."""
+    out = []
+    init = {'cell': 'shared Cell(0)', 'int': '1',
+            'lock': ('shared ' if prog.handles else '') + 'Mutex(shared Cell(0))'}
+    for group in prog.globals:
+        if prog.split and len(group) > 1:
+            out.append(f"val ({', '.join(n for n, _ in group)}) = "
+                       f"({', '.join(init[k] for _, k in group)})")
+        else:
+            out += [f'val {n} = {init[k]}' for n, k in group]
+    used = {(s[1][2:], s[2], s[3]) for s in _walk(prog.body) if s[0] == 'acc' and s[1].startswith('g:')}
+    used |= {('fn', n, rw) for how, n, rw in used if how == 'fn2'}
+    for how, n, rw in sorted(used):
+        if how == 'fn':
+            out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if rw == 'w' else
+                    [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
+        elif how == 'fn2':
+            out += ([f'func {n}_set2() {{', f'    {n}_set()', '}'] if rw == 'w' else
+                    [f'func {n}_get2() -> Int {{', f'    return {n}_get()', '}'])
+        elif how == 'intfn':
+            out += [f'func {n}_get() -> Int {{', f'    return {n}', '}']
+        elif how == 'arg':
+            out += [f'func {n}_hand() {{', f'    touch({n})', '}']
+        elif how == 'lockfn':
+            out += [f'func {n}_poke() {{', f'    val guard = {n}.lock()',
+                    '    val q: shared Cell = guard.get()', '    q.v = q.v + 1', '}']
+    return out
+
+
+def model_view(prog, lines=None, documented=False):
+    """A program with globals as the two statements below read it: every
+    global is a local of the first thread declared before everything else,
+    which is what it is to a run (one object, made before any task). A cell
+    global is the cell, a lock global a lock that holds a new cell, or the
+    object stored in it from the `gstore` on. With `documented` the uses of
+    cell and `Int` globals are left out: `_global_verdict` judges those.
+    Returns the program and the lines of its statements."""
+    lines = lines or {}
+    if not prog.globals:
+        return prog, lines
+    kinds = prog.global_kinds()
+    out_lines = dict(lines)
+    stored = {s[1] for s in _walk(prog.body) if s[0] == 'gstore'}
+
+    def same(new, old):
+        out_lines[id(new)] = lines.get(id(old), 0)
+        return new
+
+    def go(stmts):
+        res = []
+        for s in stmts:
+            k = s[0]
+            if k == 'gstore':
+                res.append(same(('decl', 'mutexof', s[1], s[2]), s))
+            elif k == 'acc' and s[1].startswith('g:'):
+                how, name, rw = s[1][2:], s[2], s[3]
+                if kinds[name] == 'lock':
+                    res.append(same(('acc', 'locked' if how == 'lockfn' else 'guard', name, rw), s))
+                elif kinds[name] == 'cell' and not documented:
+                    form = {'direct': 'direct', 'method': 'method'}.get(how) or \
+                        ('touch' if rw == 'w' else 'direct')
+                    res.append(same(('acc', form, name, rw), s))
+            elif k in ('spawn', 'spawnr'):
+                res.append(same((k, s[1], go(s[2])) + tuple(s[3:]), s))
+            elif k in ('loop', 'if0', 'pfor'):
+                res.append(same((k, go(s[1])), s))
+            else:
+                res.append(s)
+        return res
+
+    head = []
+    for name, kind in sorted(kinds.items()):
+        if kind == 'cell' and not documented:
+            head.append(('decl', 'new', name, None))
+        elif kind == 'lock' and name not in stored:
+            head.append(('decl', 'mutex', name, None))
+    return Prog(head + go(prog.body), prog.note, prog.handles), out_lines
+
+
+def _global_verdict(prog, lines):
+    """Why a program is rejected for a global that is no lock (`E0380`), or
+    None: a task may not write one, and may not read one that some function
+    writes. Where the write is, and whether anything orders the two, does
+    not matter. An `Int` declared with `val` is written by nobody. A write
+    is an assignment through the global's name or a method called on it; a
+    function given the handle it holds only reads the global (#1731)."""
+    kinds = prog.global_kinds()
+    written = {s[2] for s in _walk(prog.body)
+               if s[0] == 'acc' and s[1].startswith('g:') and s[3] == 'w' and
+               kinds[s[2]] == 'cell' and s[1] != 'g:arg'}
+
+    def judge(stmts, in_task):
+        for s in stmts:
+            k, line = s[0], lines.get(id(s), 0)
+            r = None
+            if k == 'acc' and s[1].startswith('g:') and kinds[s[2]] == 'cell' and in_task:
+                if s[3] == 'w' and s[1] != 'g:arg':
+                    return f'a task writes the global {s[2]}: line {line}'
+                if s[2] in written:
+                    return f'a task reads the global {s[2]}, which is written: line {line}'
+            elif k in ('spawn', 'spawnr'):
+                r = judge(s[2], True)
+            elif k == 'pfor':
+                r = judge(s[1], True)
+            elif k in ('loop', 'if0'):
+                r = judge(s[1], in_task)
+            if r:
+                return r
+        return None
+    return judge(prog.body, False)
+
+
 def render(prog):
     """The program as Iron source, and the line of every statement (by
     identity of its tuple)."""
@@ -475,6 +668,8 @@ def render(prog):
                 yield 'counter'
             if s[0] == 'acc' and s[1] in HELPERS:
                 yield s[1]
+            elif s[0] == 'acc' and s[1] == 'g:arg':
+                yield 'touch'
             elif s[0] == 'decl' and s[1] in ('global', 'parcel'):
                 yield 'global_read' if s[1] == 'global' else 'parcel'
             elif s[0] == 'drain':
@@ -492,6 +687,7 @@ def render(prog):
             text = text.replace('(m: Mutex[', '(m: shared Mutex[').replace('(ch: Channel[',
                                                                            '(ch: shared Channel[')
         out += text.split('\n')
+    out += _global_lines(prog)
     out += ['//iron:borrow', 'func main() {']
     uid = [0]
     lines = {}
@@ -554,6 +750,8 @@ def render(prog):
                     lines[id(read)] = lines[id(s)]
                     value = f'{read[2]}.v'
                 out.append(pad + f'{s[1]}.send(shared Cell({value}))')
+            elif k == 'gstore':
+                out.append(pad + f'{s[1]}.lock().set({s[2]})')
             elif k == 'recv':
                 out.append(pad + f'{s[1]}.recv()')
             elif k == 'drain':
@@ -962,6 +1160,7 @@ def races(prog, lines=None):
     names the two ways the place was reached, the task-side one last when
     one side is the first thread."""
     seen, out = set(), []
+    prog, lines = model_view(prog, lines)
     for a, b in Run(prog, lines).races():
         if a.tid > b.tid:
             a, b = b, a
@@ -1199,6 +1398,11 @@ def verdict(prog, lines=None):
     hidden = _hidden_verdict(prog, lines)
     if hidden:
         return 'reject', hidden
+    if prog.globals:
+        named = _global_verdict(prog, lines)
+        if named:
+            return 'reject', named
+        prog, lines = model_view(prog, lines, documented=True)
     kept, captured, users, sent, decls = _uses(prog)
     new_only = _new_only(prog)
     sets = {}                   # signal name -> number of set/send statements

@@ -300,14 +300,16 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program,
                                        const struct Iron_BorrowSummaries *summaries);
 
 /* A global every thread may use as it is: a `Mutex`, an `RWLock`, a
- * `Channel`, an `Arena`, an atomic. `global_decl` is its declaration. */
-bool iron_borrow_global_is_guarded(const Iron_Node *global_decl);
+ * `Channel`, an `Arena`, an atomic. `global_decl` is its declaration and
+ * `name` its name: a destructuring `val (a, b) = e` declares several, and
+ * each is asked about by its own type. */
+bool iron_borrow_global_is_guarded(const Iron_Node *global_decl, const char *name);
 /* What interface values and closures of the program reach, as one number:
  * the result cache keys every function with a task or a send on it. */
 uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program);
 /* A global `Mutex` or `RWLock` whose contents hold a `shared` or `weak`
  * handle to an object that can be written. */
-bool iron_borrow_global_holds_handle(const Iron_Node *global_decl);
+bool iron_borrow_global_holds_handle(const Iron_Node *global_decl, const char *name);
 
 /* What each function can reach, once every stamp is known: sets
  * fully_verified and unverified_path, counts the foreign boundary, and in a

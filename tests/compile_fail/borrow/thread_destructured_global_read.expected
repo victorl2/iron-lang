@@ -1,0 +1,1 @@
+error[E0380]: task `w` reads the global `box`, which is written without a lock
