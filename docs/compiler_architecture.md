@@ -238,6 +238,26 @@ that returns a fixed array), it is extern, and C emission writes its
 prototype with the function that writes the library's own
 (`emit_func_signature`). `tests/integration/stub_abi.sh` compares the two.
 
+The two builds also each emit the types that cross between them. For an
+interface that means its tag enum, its union and its split list
+(`Iron_SplitList_<Iface>`), all of which a whole-program build shapes from
+what the program does: implementors nothing constructs are left out, a list
+stores only the fields that are read, or one array per field, or drops its
+order index. None of that may differ between a library and its consumer, so
+`iron_iface_fix_library_abi` (`iface_collect.c`, called by the build after
+analysis) keeps every implementor alive in a library build, and in a
+consumer every implementor a stub declares, and marks the interfaces
+concerned (`library_abi`: all of them in a library, those a stub declares
+in a consumer). `emit_split.c` gives the list of a marked interface the
+layout that follows from the declarations: one array of whole objects per
+implementor in tag order, then the order index. The stub declares the
+private implementors of the interfaces it declares for the same reason
+(`stub_private_take_implementors`, `printer.c`).
+`tests/integration/stub_iface_list.sh` compares the three types between
+the library's C and the consumer's. An object of the consumer that
+implements a library's interface is outside this: the archive cannot know
+it (#1625).
+
 The same holds for what a value of a library type runs without a call
 being written (#1611). The stub of an object declares, with empty bodies,
 every `init` (one without `pub` too, which a consumer may not call:

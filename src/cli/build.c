@@ -2656,6 +2656,9 @@ int iron_build(const char *source_path, const char *output_path,
                                                opts.force_comptime,
                                                opts.target);
     free(src_path_copy);
+    /* What a library and its consumer both lay out follows from the
+     * declarations, not from what this build's code does (#1684). */
+    iron_iface_fix_library_abi(&analysis.iface_registry, opts.emit_archive);
 
     if (diags.error_count > 0 || analysis.has_errors) {
         iron_diag_print_all(&diags, source);
