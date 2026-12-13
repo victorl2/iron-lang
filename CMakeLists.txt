@@ -2745,6 +2745,17 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_chanlocal PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=chanlocal")
+    # A function that changes 40 to 119 lists, by itself or through helpers,
+    # and a loop over one of them, or a `shared` handle it lets go of after
+    # them (#1724, #1737): seeds of their own. A break that is accepted and
+    # a near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_wide
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_wide 1 120 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_wide_runtime)
+    set_tests_properties(prog_fuzz_borrow_wide PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=wide")
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

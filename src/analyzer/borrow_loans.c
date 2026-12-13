@@ -3071,7 +3071,8 @@ static void end_handle(Loans *c, void *state, int owner, int col, Iron_Span wher
 
 /* `f(&h.r.inner, &h)` where `f` may assign `h.r`, the only handle to the
  * object: the first argument is in use while the object is freed (B1), and
- * whatever points into the object is stale after the call. */
+ * whatever points into the object is stale after the call. The receiver
+ * of a method is one more argument: `h.renew()` assigns `self.r`. */
 static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *e) {
     if (c->infer || !c->rc_col) return;
     Iron_Node **args;
@@ -3086,8 +3087,8 @@ static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *
         args = ((Iron_MethodCallExpr *)e)->args;
         argc = ((Iron_MethodCallExpr *)e)->arg_count;
     }
-    for (int i = 0; i < argc; i++) {
-        const Iron_Node *x = args[i];
+    for (int i = IRON_LOAN_RECEIVER; i < argc; i++) {
+        const Iron_Node *x = i < 0 ? recv : args[i];
         if (!x) continue;
         const Iron_Node *id = iron_rc_release_arg(c->rc_locals, x);
         if (id) {

@@ -917,11 +917,25 @@ static bool on_path(const Cands *c, const Iron_Node *s) {
     return false;
 }
 
+/* Is the end of the error's loan path a call that assigns the field which
+ * held the only handle to a `shared` object (borrow_loans.c, end_handle)?
+ * Such a call does more than end something: the field holds another object
+ * afterwards, so a statement that reads the field gives another result on
+ * the other side of it. */
+static bool end_assigns(const Cands *c) {
+    for (int i = 0; c->diag && i < c->diag->step_count; i++) {
+        const char *label = c->diag->steps[i].label;
+        if (label && strstr(label, "may be assigned by")) return true;
+    }
+    return false;
+}
+
 /* Does `m` write a binding `t` reads, or the other way around? Against an
  * event of the path only what is declared or assigned counts, as in
- * `independent`. */
+ * `independent`, unless the path ends by a call that assigns a handle
+ * (end_assigns): then what a call is given counts there too. */
 static bool conflicts(const Cands *c, const Iron_Node *m, const Iron_Node *t) {
-    bool calls = !on_path(c, t) || !on_path(c, m);
+    bool calls = !on_path(c, t) || !on_path(c, m) || end_assigns(c);
     const char *w[64];
     int n = written_by(m, w, 64, calls, c->arena);
     if (n < 0) return true;
@@ -950,8 +964,10 @@ static void label_order(Cands *c, const Iron_Node *moved, const Eff *em,
         if (!first && eff_observable(&one)) first = crossed[i];
         eff_join(&ec, &one);
         /* Two events of the loan path are what the fix puts in another
-         * order: what differs is the check the error is about. */
-        bool events = moved && on_path(c, moved) && on_path(c, crossed[i]);
+         * order: what differs is the check the error is about. Not when
+         * the end is a call that assigns a handle: a pointer taken after
+         * it points into another object than one taken before it. */
+        bool events = moved && on_path(c, moved) && on_path(c, crossed[i]) && !end_assigns(c);
         if (!conflict_with && moved && !events && conflicts(c, moved, crossed[i]))
             conflict_with = crossed[i];
     }
