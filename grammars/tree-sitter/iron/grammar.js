@@ -673,7 +673,16 @@ module.exports = grammar({
         field('name', choice($.identifier, $.member_expression)),
         field('type_arguments', alias($._handle_type_arguments, $.type_arguments)),
       )),
+      // A vector or mask type written out (`Simd[UInt8, 16].load(v, 0)`,
+      // `Simd[UInt8, 16](1, ..., 16)`): the lane count is an integer. The
+      // name is not matched as a keyword, which would take `Simd.concat`;
+      // the compiler checks it.
+      seq(
+        field('name', $.identifier),
+        field('type_arguments', alias($._simd_type_arguments, $.type_arguments)),
+      ),
     ),
+    _simd_type_arguments: $ => seq('[', $._type, ',', $.integer_literal, ']'),
     _handle_type_arguments: $ => seq(
       '[', choice($.rc_type, $.weak_rc_type), repeat(seq(',', $._type)), ']',
     ),

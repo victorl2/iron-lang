@@ -40,7 +40,9 @@ uses the fill for its missing lanes.
 `Simd[T, N]` holds N numeric lanes. T is a fixed-width signed or unsigned integer,
 `Float32`, or `Float64`. N is a power of two. The total vector size can be 8, 16,
 32, or 64 bytes. Byte lanes also support 128 bytes. `import simd` provides short
-names such as `U8x64`, `I16x8`, and `F32x4`.
+names such as `U8x64`, `I16x8`, and `F32x4`. The written-out type works wherever a
+short name does, with or without the import: `Simd[UInt8, 64].load(src, i)` is
+`U8x64.load(src, i)`, and `Mask[UInt8, 16].from_bits(b)` is `M8x16.from_bits(b)`.
 
 | Expression | Result |
 | --- | --- |

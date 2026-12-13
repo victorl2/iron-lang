@@ -5479,6 +5479,7 @@ static Iron_Type *intr_finish(Iron_MethodCallExpr *mc, Iron_Intrinsic id, Iron_T
 /* `T.f(...)` on a type name: Float.from_bits(u), Int64.from_bits(u),
  * Hint.likely(c), String.from_utf8(b), StringBuilder.new() /
  * with_capacity(n). NULL when the call is not one of them. */
+static Iron_Type *simd_long_form_ident(Iron_Node *n);
 static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
                                          const char *type_name) {
     if (!type_name || !mc->method) return NULL;
@@ -5486,6 +5487,8 @@ static Iron_Type *check_intrinsic_static(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     Iron_Symbol *local = tc_lookup(ctx, type_name);
     if (local && local->sym_kind != IRON_SYM_TYPE) return NULL;
     Iron_Type *vector = local && local->type && local->type->kind == IRON_TYPE_SIMD ? local->type : NULL;
+    /* `Simd[UInt8, 64].load(v, 0)`, read by simd_long_form. */
+    if (!vector) vector = simd_long_form_ident(mc->object);
     if (vector) {
         const Iron_IntrinsicInfo *op = iron_intrinsic_find(mc->method,
             vector->simd.mask ? IRON_INTR_RECV_MASK : IRON_INTR_RECV_VECTOR, true);
@@ -6060,11 +6063,73 @@ static void reject_simd_alias_type_args(TypeCtx *ctx, const char *name, Iron_Spa
     emit_error(ctx, IRON_ERR_TYPE_MISMATCH, span, msg, NULL);
 }
 
+/* `Simd` or `Mask` as the base of a type written in expression position:
+ * the resolver left the name with no symbol because nothing declares it
+ * (resolve.c, is_written_out_builtin_type). */
+static bool is_simd_long_base(Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_IDENT) return false;
+    Iron_Ident *id = (Iron_Ident *)n;
+    return !id->resolved_sym && id->name &&
+           (!strcmp(id->name, "Simd") || !strcmp(id->name, "Mask"));
+}
+
+/* The identifier simd_long_form puts in place of `Simd[UInt8, 16]`: its
+ * name is the type's spelling, which no binding can have, and its symbol
+ * holds the type. NULL for any other node. */
+static Iron_Type *simd_long_form_ident(Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_IDENT) return NULL;
+    Iron_Ident *id = (Iron_Ident *)n;
+    if (!id->name || (strncmp(id->name, "Simd[", 5) != 0 && strncmp(id->name, "Mask[", 5) != 0))
+        return NULL;
+    Iron_Symbol *s = id->resolved_sym;
+    return s && s->sym_kind == IRON_SYM_TYPE && s->type && s->type->kind == IRON_TYPE_SIMD
+        ? s->type : NULL;
+}
+
+/* `Simd[UInt8, 64]` or `Mask[UInt8, 16]` as a receiver or callee (#1506).
+ * NULL when *slot is not that form. The error type when the type is not
+ * valid, reported where it is written as in a type annotation (E0371).
+ * Otherwise the vector or mask type, and *slot is replaced by an
+ * identifier bound to it, so the rest of the checker and the later passes
+ * see what they see for the short name (U8x64) of `import simd`. A later
+ * visit of the same node finds that identifier. */
+static Iron_Type *simd_long_form(TypeCtx *ctx, Iron_Node **slot) {
+    Iron_Node *n = *slot;
+    Iron_Type *done = simd_long_form_ident(n);
+    if (done) return done;
+    if (!n || n->kind != IRON_NODE_INDEX || !is_simd_long_base(((Iron_IndexExpr *)n)->object))
+        return NULL;
+    Iron_Node *ann = type_ann_from_expr(ctx, n);
+    if (!ann) {
+        emit_error(ctx, IRON_ERR_SIMD_SHAPE, n->span, "invalid SIMD lane type or count",
+                   "use a fixed-width numeric lane and a supported power-of-two count");
+        return iron_type_make_primitive(IRON_TYPE_ERROR);
+    }
+    Iron_Type *t = resolve_type_annotation(ctx, ann);
+    if (!t || t->kind != IRON_TYPE_SIMD) return iron_type_make_primitive(IRON_TYPE_ERROR);
+    Iron_Ident *id = ARENA_ALLOC(ctx->arena, Iron_Ident);
+    const char *name = iron_type_to_string(t, ctx->arena);
+    Iron_Symbol *sym = id && name
+        ? iron_symbol_create(ctx->arena, name, IRON_SYM_TYPE, NULL, n->span) : NULL;
+    if (!sym) iron_oom_abort("typecheck.c:simd_long_form");
+    memset(id, 0, sizeof(*id));
+    sym->type = t;
+    id->kind = IRON_NODE_IDENT;
+    id->span = n->span;
+    id->name = name;
+    id->resolved_sym = sym;
+    id->resolved_type = t;
+    *slot = (Iron_Node *)id;
+    return t;
+}
+
+/* `type_sym`: the symbol of a vector type written out (simd_long_form);
+ * NULL for a name, which is looked up. */
 static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
                                             Iron_Node **generic_args, int generic_arg_count,
                                             Iron_Node **args, int arg_count,
                                             Iron_Span span, Iron_Node **desugared,
-                                            Iron_Type *expd) {
+                                            Iron_Type *expd, Iron_Symbol *type_sym) {
     Iron_Ident *ns = (Iron_Ident *)iron_arena_alloc(ctx->arena, sizeof(Iron_Ident),
                                                     _Alignof(Iron_Ident));
     Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)iron_arena_alloc(
@@ -6075,7 +6140,7 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
     ns->kind = IRON_NODE_IDENT;
     ns->span = span;
     ns->name = type_name;
-    ns->resolved_sym = iron_scope_lookup(ctx->global_scope, type_name);
+    ns->resolved_sym = type_sym ? type_sym : iron_scope_lookup(ctx->global_scope, type_name);
     mc->kind = IRON_NODE_METHOD_CALL;
     mc->span = span;
     mc->object = (Iron_Node *)ns;
@@ -6084,7 +6149,7 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
     mc->arg_count = arg_count;
     mc->is_ctor_desugar = true;
     *desugared = (Iron_Node *)mc;
-    if (simd_ctor(ctx, type_name)) {
+    if (simd_ctor(ctx, type_name) || simd_long_form_ident((Iron_Node *)ns)) {
         if (generic_arg_count > 0) {
             reject_simd_alias_type_args(ctx, type_name, span);
             for (int i = 0; i < arg_count; i++) check_expr(ctx, args[i]);
@@ -6442,7 +6507,21 @@ static Iron_Node *type_ann_from_expr(TypeCtx *ctx, Iron_Node *n) {
         if (ix->type_args) {
             /* `Map[String, Int]` written as a type argument. */
             for (int i = 0; i < ix->type_arg_count; i++) {
-                Iron_Node *arg = type_ann_from_expr(ctx, ix->type_args[i]);
+                Iron_Node *arg;
+                if (i == 1 && ix->type_args[i] && ix->type_args[i]->kind == IRON_NODE_INT_LIT &&
+                    base->name && (!strcmp(base->name, "Simd") || !strcmp(base->name, "Mask"))) {
+                    /* The lane count of `Simd[UInt8, 16]`, as the type
+                     * parser reads it (a width named by its digits). */
+                    Iron_TypeAnnotation *w = ARENA_ALLOC(ctx->arena, Iron_TypeAnnotation);
+                    if (!w) return NULL;
+                    memset(w, 0, sizeof(*w));
+                    w->kind = IRON_NODE_TYPE_ANNOTATION;
+                    w->span = ix->type_args[i]->span;
+                    w->name = ((Iron_IntLit *)ix->type_args[i])->value;
+                    arg = (Iron_Node *)w;
+                } else {
+                    arg = type_ann_from_expr(ctx, ix->type_args[i]);
+                }
                 if (!arg) return NULL;
                 IRON_ARENA_ARR_PUSH(ctx->arena, base->generic_args,
                                     base->generic_arg_count, arg);
@@ -7815,6 +7894,32 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
             Iron_Type *expd = take_expected(ctx, node);
 
+            /* `Simd[UInt8, 16](1, ..., 16)` (#1506) is built as the short
+             * name builds it; a mask has no call form (`M8x16(...)` has
+             * none either). */
+            {
+                Iron_Type *lt = simd_long_form(ctx, &ce->callee);
+                if (lt) {
+                    Iron_Ident *lid = (Iron_Ident *)ce->callee;
+                    if (lt->kind == IRON_TYPE_SIMD && !lt->simd.mask) {
+                        result = check_container_construct(ctx, lid->name, NULL, 0,
+                                                           ce->args, ce->arg_count, ce->span,
+                                                           &ce->desugared, expd, lid->resolved_sym);
+                    } else {
+                        if (lt->kind == IRON_TYPE_SIMD) {
+                            char msg[256];
+                            snprintf(msg, sizeof(msg),
+                                     "type '%s' is not constructible with call syntax", lid->name);
+                            emit_error(ctx, IRON_ERR_NOT_CALLABLE, ce->span, msg, NULL);
+                        }
+                        for (int i = 0; i < ce->arg_count; i++) check_expr(ctx, ce->args[i]);
+                        result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    }
+                    ce->resolved_type = result;
+                    break;
+                }
+            }
+
             if (ce->callee && ce->callee->kind == IRON_NODE_IDENT &&
                 reject_task_representation(ctx, ((Iron_Ident *)ce->callee)->name, ce->span)) {
                 ce->resolved_type = result = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -7871,7 +7976,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     (ctor_desugar_method(((Iron_Ident *)cb)->name) || simd_ctor(ctx, ((Iron_Ident *)cb)->name))) {
                     result = check_container_construct(ctx, ((Iron_Ident *)cb)->name,
                                                        cga, cgn, ce->args, ce->arg_count,
-                                                       ce->span, &ce->desugared, expd);
+                                                       ce->span, &ce->desugared, expd, NULL);
                     ce->resolved_type = result;
                     break;
                 }
@@ -8626,6 +8731,16 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+            /* `Simd[UInt8, 64].load(v, 0)` (#1506): the receiver becomes
+             * what the short name is, checked below. */
+            {
+                Iron_Type *lt = simd_long_form(ctx, &mc->object);
+                if (lt && lt->kind == IRON_TYPE_ERROR) {
+                    for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                    result = mc->resolved_type = lt;
+                    break;
+                }
+            }
             /* A receiver that is a call returning nothing is reported
              * below, with the method named (E0220). */
             ctx->void_receiver = mc->object;
@@ -10697,7 +10812,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 result = check_container_construct(ctx, ce->type_name,
                                                    ce->generic_args, ce->generic_arg_count,
                                                    ce->args, ce->arg_count, ce->span,
-                                                   &ce->desugared, expd);
+                                                   &ce->desugared, expd, NULL);
                 ce->resolved_type = result;
                 break;
             }
@@ -10923,6 +11038,22 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *idx_e = (Iron_IndexExpr *)node;
+            /* `Simd[UInt8, 16]` where a value goes (#1506). Every use the
+             * checker takes as a type has been read before this point; the
+             * resolver gave the name no symbol, so this is the error. */
+            if (is_simd_long_base(idx_e->object)) {
+                Iron_Node *ann = type_ann_from_expr(ctx, node);
+                Iron_Type *t = ann ? resolve_type_annotation(ctx, ann) : NULL;
+                if (!t || t->kind != IRON_TYPE_ERROR) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "'%s' is a type, not a value",
+                             t && t->kind == IRON_TYPE_SIMD ? iron_type_to_string(t, ctx->arena)
+                                                            : ((Iron_Ident *)idx_e->object)->name);
+                    emit_error(ctx, IRON_ERR_TYPE_MISMATCH, idx_e->span, msg, NULL);
+                }
+                result = idx_e->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             rc_list_unwrap_expr(ctx, &idx_e->object);
             Iron_Type *obj_type = check_expr(ctx, idx_e->object);
             Iron_Type *idx_type = check_expr(ctx, idx_e->index);

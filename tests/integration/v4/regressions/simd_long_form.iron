@@ -1,0 +1,90 @@
+-- `Simd[T, N]` and `Mask[T, N]` written out wherever the `import simd`
+-- short names go (#1506): as the receiver of a constructor, as a
+-- constructor call and as a type argument. Each result is compared with
+-- the short name's.
+import simd
+
+func count_exact(sums: [UInt8], target: UInt8) -> Int {
+    val block = Simd[UInt8, 64].load(sums, 0)
+    return (block == Simd[UInt8, 64].splat(target)).bits().count_ones()
+}
+
+func count_exact_short(sums: [UInt8], target: UInt8) -> Int {
+    val block: Simd[UInt8, 64] = U8x64.load(sums, 0)
+    return (block == U8x64.splat(target)).bits().count_ones()
+}
+
+func id[T](x: T) -> T {
+    return x
+}
+
+object Cell[T] {
+    val v: T
+}
+
+func first_lane[T](v: Simd[UInt8, 16], tag: T) -> UInt8 {
+    val z = Simd[UInt8, 16].splat(v[0])
+    return z[15]
+}
+
+val TOP = Simd[Int16, 8].iota()
+
+func main() {
+    var sums: [UInt8] = []
+    var k: UInt8 = 0
+    for i in range(64) {
+        sums.push(k)
+        k = k + 1
+        if k == 5 {
+            k = 0
+        }
+    }
+    println("exact {count_exact(sums, 3)} {count_exact_short(sums, 3)}")
+
+    val z = Simd[UInt8, 16].zero()
+    val io = Simd[UInt8, 16].iota()
+    val lit = Simd[UInt8, 16](1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
+    val short = U8x16(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
+    println("zero {z.reduce_add()} iota {io[15]} call {lit[3]} same {(lit == short).all()}")
+
+    val part = Simd[UInt8, 16].load_or(sums, 56, 200)
+    val arr = Simd[UInt8, 8].from_array(Simd[UInt8, 8].iota().to_array())
+    println("load_or {part[7]} {part[8]} {part[15]} array {arr[7]}")
+
+    val f = Simd[Float32, 4].splat(1.5)
+    val s = Simd[Int16, 8].splat(-3)
+    println("float {f.reduce_add()} signed {s[7]} top {TOP[7]}")
+
+    val m = Mask[UInt8, 16].from_bits(UInt64(5))
+    val wide = Mask[UInt8, 128].from_bits((UInt64(1), UInt64(3)))
+    println("mask {m.bits()} {M8x16.from_bits(UInt64(5)).bits()} wide {wide.count()}")
+
+    val both = Simd.concat(lit, Simd[UInt8, 16].splat(9))
+    println("concat {both[0]} {both[31]}")
+
+    val a = id[Simd[UInt8, 16]](lit)
+    val c = Cell[Simd[UInt8, 16]](lit)
+    var table = Map[Int, Simd[UInt8, 16]]()
+    table.put(1, Simd[UInt8, 16].splat(4))
+    val ch = Channel[Simd[UInt8, 16]](2)
+    ch.send(Simd[UInt8, 16].splat(6))
+    val b = Box[Simd[UInt8, 16]](lit)
+    println("args {a[0]} {c.v[1]} {table.get(1)[2]} {ch.recv()[3]} {b.is_null()}")
+    b.free()
+
+    val tag = "s"
+    println("generic {first_lane(lit, 1)} {first_lane(lit, tag)} {id(Simd[UInt8, 16].splat(8))[0]}")
+    val g = func(k: UInt8) -> UInt8 {
+        return Simd[UInt8, 16].splat(k)[0]
+    }
+    println("lambda {g(7)}")
+    val h = spawn("lanes") {
+        return Simd[UInt8, 16].splat(11).reduce_add()
+    }
+    println("spawn {await h}")
+    var total = 0
+    for x in Simd[UInt8, 8].iota().to_array() {
+        total += Int(x)
+    }
+    println("for {total}")
+}

@@ -219,3 +219,53 @@ func main() { val e = heap Enemy() }
         value: (heap_expression
           (call_expression
             function: (identifier)))))))
+
+==========
+vector type written out as a receiver and a constructor
+==========
+
+func main() {
+  val a = Simd[UInt8, 64].load(v, 0)
+  val b = Simd[UInt8, 2](1, 2)
+  val c = Simd.concat(b, b)
+}
+
+---
+
+(source_file
+  (func_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (val_declaration
+        binding: (identifier)
+        value: (call_expression
+          function: (member_expression
+            object: (generic_expression
+              name: (identifier)
+              type_arguments: (type_arguments
+                (type_identifier
+                  (identifier))
+                (integer_literal)))
+            property: (identifier))
+          (identifier)
+          (integer_literal)))
+      (val_declaration
+        binding: (identifier)
+        value: (call_expression
+          function: (generic_expression
+            name: (identifier)
+            type_arguments: (type_arguments
+              (type_identifier
+                (identifier))
+              (integer_literal)))
+          (integer_literal)
+          (integer_literal)))
+      (val_declaration
+        binding: (identifier)
+        value: (call_expression
+          function: (member_expression
+            object: (identifier)
+            property: (identifier))
+          (identifier)
+          (identifier))))))

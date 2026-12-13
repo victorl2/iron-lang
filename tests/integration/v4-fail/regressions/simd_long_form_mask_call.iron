@@ -1,0 +1,5 @@
+-- A mask has no call form, written out or as M8x16 (#1506)
+func main() {
+    val m = Mask[UInt8, 16](true)
+    println("{m.bits()}")
+}

@@ -648,6 +648,21 @@ static void resolve_node_list(ResolveCtx *ctx, Iron_Node **nodes, int count) {
     }
 }
 
+/* `Simd` and `Mask` as the base of a type written in expression position
+ * (`Simd[UInt8, 64].load(v, 0)`), when no declaration or binding takes the
+ * name. The type checker handles the rest (typecheck.c, simd_long_form). */
+static bool is_written_out_type_ident(const Iron_Ident *id) {
+    return id->name && id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE &&
+           (strncmp(id->name, "Simd[", 5) == 0 || strncmp(id->name, "Mask[", 5) == 0);
+}
+
+static bool is_written_out_builtin_type(ResolveCtx *ctx, Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_IDENT) return false;
+    const char *name = ((Iron_Ident *)n)->name;
+    if (!name || (strcmp(name, "Simd") != 0 && strcmp(name, "Mask") != 0)) return false;
+    return !iron_scope_lookup(ctx->current_scope, name);
+}
+
 static void resolve_expr(ResolveCtx *ctx, Iron_Node *node) {
     if (!node) return;
     /* HARD-05: cancel poll at expression walker entry. */
@@ -664,6 +679,11 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
         /* ── Ident resolution ─────────────────────────────────────────────── */
         case IRON_NODE_IDENT: {
             Iron_Ident *id = (Iron_Ident *)node;
+
+            /* A type written out as a receiver or callee, read by the type
+             * checker in an earlier round (`Simd[UInt8, 16]`, typecheck.c
+             * simd_long_form): already bound, and no lookup can find it. */
+            if (is_written_out_type_ident(id)) return;
 
             /* Special: self */
             if (strcmp(id->name, "self") == 0) {
@@ -1369,7 +1389,14 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_INDEX: {
             Iron_IndexExpr *ie = (Iron_IndexExpr *)node;
-            resolve_expr(ctx, ie->object);
+            /* `Simd[UInt8, 16]` and `Mask[UInt8, 16]` written where a value
+             * or a type argument goes: the names have no symbol. The type
+             * checker reads the type from the brackets and reports every
+             * other use; a declaration or binding of the name wins. The
+             * object is left with no symbol, which is how the checker
+             * tells the two apart. */
+            if (!is_written_out_builtin_type(ctx, ie->object))
+                resolve_expr(ctx, ie->object);
             resolve_expr(ctx, ie->index);
             break;
         }
