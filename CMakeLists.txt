@@ -2590,6 +2590,11 @@ if(Python3_EXECUTABLE)
         add_test(NAME test_soa_storage
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/soa_storage.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_soa_storage PROPERTIES LABELS "codegen" TIMEOUT 120)
+        # A list of interface values has its order index exactly when the
+        # program uses it (#1673).
+        add_test(NAME test_unordered_order_index
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/unordered_order_index.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_unordered_order_index PROPERTIES LABELS "codegen" TIMEOUT 600)
     endif()
     add_test(NAME prog_fuzz_soa
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
