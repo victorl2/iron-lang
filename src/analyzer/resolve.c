@@ -353,7 +353,10 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
                 char dmsg[256], dhelp[256];
                 snprintf(dmsg, sizeof(dmsg), "duplicate type declaration '%s'",
                          sym->name ? sym->name : "?");
-                if (prev_in_stdlib)
+                if (prev_in_stdlib && iron_origin_is_library_stub(prev->span.filename))
+                    snprintf(dhelp, sizeof(dhelp), "`%s` already declares '%s'; rename this one",
+                             prev->span.filename, sym->name ? sym->name : "?");
+                else if (prev_in_stdlib)
                     snprintf(dhelp, sizeof(dhelp),
                              "the standard library already declares '%s'; rename this one",
                              sym->name ? sym->name : "?");
@@ -824,7 +827,10 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                  * (`Parse.from(...)`, a static call) is checked here; one
                  * named in a type annotation or an `impl` list is checked
                  * by the type checker (#842). Stdlib carve-out (line-offset
-                 * based) makes stdlib decls implicitly pub. */
+                 * based) makes stdlib decls implicitly pub; a library stub
+                 * is not exempt: what it declares without `pub` is a
+                 * private type of the library that its public declarations
+                 * name (#1430). */
                 bool global_binding = sym->sym_kind == IRON_SYM_VARIABLE && sym->decl_node &&
                     ((sym->decl_node->kind == IRON_NODE_VAL_DECL &&
                       ((Iron_ValDecl *)sym->decl_node)->is_global) ||
@@ -839,7 +845,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     global_binding;
                 if (is_global && !sym->is_pub &&
                     sym->span.filename && id->span.filename &&
-                    !is_stdlib_decl(ctx, sym)) {
+                    (!is_stdlib_decl(ctx, sym) || iron_origin_is_library_stub(sym->span.filename))) {
                     const char *use_file = use_site_file(ctx, id);
                     bool same_file =
                         sym->span.filename == use_file ||

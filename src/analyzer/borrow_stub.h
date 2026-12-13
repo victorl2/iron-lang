@@ -24,7 +24,7 @@
  *
  * `drop` and `copy` stand for the type's own block and for those of every
  * private type of the library reached through its fields (the worst of
- * them); `hash` and `equals` for a method of that name that is not public.
+ * them; a private type the stub declares has its own lines too, #1430); `hash` and `equals` for a method of that name that is not public.
  * They are comments to the code generator: a consumer does not come to
  * know the block, only what strict mode needs (borrow_reach.c).
  *

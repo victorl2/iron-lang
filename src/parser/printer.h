@@ -27,9 +27,12 @@ void iron_print_ast_to_file(Iron_Node *root, const IronFmtOptions *opts, FILE *o
  * pub decl from `prog` with empty bodies. Skips is_patch decls. Methods are
  * regrouped under their owning ObjectDecl by method->type_name. Entries are
  * sorted alphabetically by name for diff-stable output. The first line is a
- * generated header comment naming the source package and version.
+ * generated header comment naming the source package and version. After the
+ * public declarations come, without `pub`, the private objects, enums and
+ * interfaces that what was printed names, transitively (#1430).
  *
- * Returns the number of pub decls emitted (excluding the header). Caller can
+ * Returns the number of pub decls emitted (excluding the header and the
+ * private types). Caller can
  * use a return of 0 to drive the empty-pub-surface warning. */
 int iron_print_pub_stubs(Iron_Program *prog, FILE *out,
                          const char *pkg_name, const char *pkg_version);

@@ -518,7 +518,9 @@ no declaration to carry a hint (`push`, `view()`, `bytes()`) are handled in
 the rules themselves; `borrow_builtins.c` holds their summaries as a table
 that no rule reads yet. A declaration of a library stub carries the stamp
 and summary its library's build wrote (`borrow_stub.c`); no rule runs on
-it. B3 is the exception to "summary only", and both of its readings of a
+it. That includes the private types a stub declares without `pub` because
+its public declarations name them (#1430): an object among them has its
+block stamps above it, since a consumer can hold a value of it. B3 is the exception to "summary only", and both of its readings of a
 callee's body are part of the cache key: whether the callee only calls a
 function parameter (`iron_borrow_param_only_called`), and which lists the
 callee changes, as paths from its parameters, receiver and globals
@@ -595,6 +597,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/borrow_strict.sh` | `E0381`: one report per mistake, and none under `on` |
 | `tests/integration/borrow_ratchet.sh` (`test_borrow_ratchet`) | reasons on vouches (`vouch_reasons = true` and `"issue"`, `E0393` under check and build, kept by `iron fmt`, listed by `--report-borrow` in text and JSON), the ratchet (`E0392` below the minimum, a note above it, `--update-ratchet` raising and never lowering, not under build), unneeded vouches under it (`E0394`), and `borrow_check = "changed"`: changed, committed, `--borrow-base`, untracked files, new-vouch notes, flags overriding it, bad revisions and no repository |
 | `tests/integration/borrow_contracts.sh` (`test_borrow_contracts`) | `iron.borrow`: written sorted and deterministic, a widening is `E0390` at the function and not at the caller, the update moves it to the caller, narrowing, missing and extra contracts and another rules version make the file out of date (`E0391` under check, `W0625` under build), a vendored package's contract, a lower stamp, and the same stamps and summaries as the library's stub |
+| `tests/integration/stub_private_types.sh` | the private types a stub declares (#1430): which, without `pub`, deterministic, `E0320` and `E0201` in a consumer as with the library's source vendored, and the drop stamp above a private object read under strict |
 | `tests/integration/borrow_stub.sh` | a library built, its stub's stamps and summaries, and a consumer checked against them, strict included. `globals(guarded)` is read from a rewritten stub: a library build does not prepend the standard library (`emit_archive` in `src/cli/build.c`), so a library cannot hold a `Mutex` or an atomic itself and no built stub states that item yet |
 | `tests/integration/borrow_corpus.sh` | the accepting fixtures under `strict`, then each program run with a 20-second timeout and its expected output when supplied |
 

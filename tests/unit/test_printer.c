@@ -368,6 +368,183 @@ void test_v94_pub_stubs_round_trip(void) {
     free(out);
 }
 
+/* ── Private types a stub names (#1430) ─────────────────────────────────── */
+
+/* `line` is a whole line of `out`. */
+static bool stub_has_line(const char *out, const char *line) {
+    size_t n = strlen(line);
+    for (const char *p = out; (p = strstr(p, line)) != NULL; p++) {
+        bool starts = p == out || p[-1] == '\n';
+        bool ends = p[n] == '\n' || p[n] == '\0';
+        if (starts && ends) return true;
+    }
+    return false;
+}
+
+static int stub_count(const char *out, const char *needle) {
+    int c = 0;
+    for (const char *p = out; (p = strstr(p, needle)) != NULL; p += strlen(needle)) c++;
+    return c;
+}
+
+static void stub_parses(const char *out) {
+    Iron_DiagList diags2 = iron_diaglist_create();
+    Iron_Lexer    l2     = iron_lexer_create(out, "stub.iron", &arena, &diags2);
+    Iron_Token   *toks2  = iron_lex_all(&l2);
+    int           count2 = 0;
+    while (toks2[count2].kind != IRON_TOK_EOF) count2++;
+    count2++;
+    Iron_Parser p2   = iron_parser_create(toks2, count2, out, "stub.iron", &arena, &diags2);
+    Iron_Node  *ast2 = iron_parse(&p2);
+    TEST_ASSERT_NOT_NULL(ast2);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, diags2.error_count, out);
+    iron_diaglist_free(&diags2);
+}
+
+void test_stub_private_field_type_is_declared(void) {
+    const char *src =
+        "object PrivateLeaf { val n: Int }\n"
+        "pub object Envelope {\n"
+        "    val link: ?*PrivateLeaf\n"
+        "    pub init() { self.link = null }\n"
+        "}\n";
+    int n = -1;
+    char *out = capture_stub(src, "envl", "0.1.0", &n);
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "object PrivateLeaf {"), out);
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "    val n: Int"), out);
+    TEST_ASSERT_NULL_MESSAGE(strstr(out, "pub object PrivateLeaf"), out);
+    /* The count is of public declarations: the warning about a library
+     * with no public surface reads it. */
+    TEST_ASSERT_EQUAL_INT(1, n);
+    stub_parses(out);
+    free(out);
+}
+
+/* Every position the stub prints a type in. */
+void test_stub_private_types_in_every_position(void) {
+    const char *src =
+        "object P1 { val n: Int }\n"
+        "object P2 { val n: Int }\n"
+        "object P3 { val n: Int }\n"
+        "object P4 { val n: Int }\n"
+        "object P5 { val n: Int }\n"
+        "object P6 { val n: Int }\n"
+        "object P7 { val n: Int }\n"
+        "object P8 { val n: Int }\n"
+        "object P9 { val n: Int }\n"
+        "object P10 { val n: Int }\n"
+        "object P11 { val n: Int }\n"
+        "object P12 { val n: Int }\n"
+        "interface I13 { func f() -> Int }\n"
+        "interface I14 { func g() -> Int }\n"
+        "object P15 { val n: Int }\n"
+        "object P16 { val n: Int }\n"
+        "object P17 { val n: Int }\n"
+        "enum E18 { A, B }\n"
+        "object P19 { val n: Int }\n"
+        "pub object Cell[T] { pub val v: T }\n"
+        "pub object Holder {\n"
+        "    val a: ?*P1\n"
+        "    val b: [P2]\n"
+        "    val c: [[P3]]\n"
+        "    val d: [*P4]\n"
+        "    val e: (P5, Int)\n"
+        "    val f: func(P6) -> P7\n"
+        "    val g: Cell[P8]\n"
+        "    val h: shared P15\n"
+        "    val i: weak P16\n"
+        "    val j: E18\n"
+        "}\n"
+        "pub enum Event { Got(P9), Idle }\n"
+        "pub func make(x: P10) -> P11 { return P11(x.n) }\n"
+        "pub interface Visitor { func see(x: P12) -> Int }\n"
+        "pub object Im impl I13 {\n"
+        "    pub val k: Int\n"
+        "    pub func f() -> Int { return self.k }\n"
+        "}\n"
+        "pub func bounded[T: I14](x: T) -> Int { return x.g() }\n"
+        "pub object Box {\n"
+        "    val k: Int\n"
+        "    pub func put(x: P17) -> P19 { return P19(x.n) }\n"
+        "}\n";
+    char *out = capture_stub(src, "mylib", "0.1.0", NULL);
+    const char *decls[] = {
+        "object P1 {", "object P2 {", "object P3 {", "object P4 {", "object P5 {",
+        "object P6 {", "object P7 {", "object P8 {", "object P9 {", "object P10 {",
+        "object P11 {", "object P12 {", "interface I13 {", "interface I14 {",
+        "object P15 {", "object P16 {", "object P17 {", "enum E18 {", "object P19 {",
+    };
+    for (size_t i = 0; i < sizeof(decls) / sizeof(decls[0]); i++) {
+        TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, decls[i]), out);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, stub_count(out, decls[i]), decls[i]);
+    }
+    stub_parses(out);
+    free(out);
+}
+
+/* What a private type names is declared too; a cycle ends. */
+void test_stub_private_types_transitive_and_cyclic(void) {
+    const char *src =
+        "enum C { X, Y }\n"
+        "object B { val c: C }\n"
+        "object A { val b: B }\n"
+        "object Ping { val other: ?*Pong }\n"
+        "object Pong { val other: ?*Ping }\n"
+        "pub object Top {\n"
+        "    val a: ?*A\n"
+        "    val p: ?*Ping\n"
+        "}\n";
+    char *out = capture_stub(src, "mylib", "0.1.0", NULL);
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "object A {"), out);
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "object B {"), out);
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "enum C {"), out);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, stub_count(out, "\nobject Ping {"), out);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, stub_count(out, "\nobject Pong {"), out);
+    /* Enums, then objects, each by name, after the public declarations. */
+    char *top = strstr(out, "pub object Top {");
+    char *c = strstr(out, "\nenum C {");
+    char *a = strstr(out, "\nobject A {");
+    char *b = strstr(out, "\nobject B {");
+    char *ping = strstr(out, "\nobject Ping {");
+    TEST_ASSERT_TRUE_MESSAGE(top && c && a && b && ping, out);
+    TEST_ASSERT_TRUE_MESSAGE(top < c && c < a && a < b && b < ping, out);
+    stub_parses(out);
+    free(out);
+}
+
+/* A private generic object named as a field type. (The bodies of public
+ * generic templates are printed only once the analyzer has split them off
+ * into prog->generic_templates: tests/integration/stub_private_types.sh.) */
+void test_stub_private_types_in_generic_templates(void) {
+    const char *src =
+        "object Cell[T] { val v: T }\n"
+        "pub object Box { val boxed: Cell[Int] }\n";
+    char *out = capture_stub(src, "mylib", "0.1.0", NULL);
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "object Cell[T] {"), out);
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "    val v: T"), out);
+    stub_parses(out);
+    free(out);
+}
+
+/* A private type nothing printed names is not declared, a comment does not
+ * name it, and a private function stays out. */
+void test_stub_private_types_unnamed_stay_out(void) {
+    const char *src =
+        "object Unseen { val u: Int }\n"
+        "object Ghost { val g: Int }\n"
+        "func helper() -> Unseen { return Unseen(1) }\n"
+        "// Not a Ghost.\n"
+        "pub func public_one() -> Int { return 1 }\n";
+    int n = -1;
+    char *out = capture_stub(src, "mylib", "0.1.0", &n);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(out, "Not a Ghost."), out);
+    TEST_ASSERT_NULL_MESSAGE(strstr(out, "object Unseen"), out);
+    TEST_ASSERT_NULL_MESSAGE(strstr(out, "object Ghost"), out);
+    TEST_ASSERT_NULL_MESSAGE(strstr(out, "helper"), out);
+    TEST_ASSERT_EQUAL_INT(1, n);
+    free(out);
+}
+
 void test_v94_pub_stubs_strips_method_body(void) {
     const char *src = "pub func add(a: Int, b: Int) -> Int { return a + b }\n";
     char *out = capture_stub(src, "mylib", "0.1.0", NULL);
@@ -408,5 +585,10 @@ int main(void) {
     RUN_TEST(test_v94_pub_stubs_round_trip);
     RUN_TEST(test_v94_pub_stubs_strips_method_body);
     RUN_TEST(test_v94_pub_stubs_header_format);
+    RUN_TEST(test_stub_private_field_type_is_declared);
+    RUN_TEST(test_stub_private_types_in_every_position);
+    RUN_TEST(test_stub_private_types_transitive_and_cyclic);
+    RUN_TEST(test_stub_private_types_in_generic_templates);
+    RUN_TEST(test_stub_private_types_unnamed_stay_out);
     return UNITY_END();
 }

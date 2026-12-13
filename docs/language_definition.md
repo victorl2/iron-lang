@@ -5587,13 +5587,23 @@ Above a public object stands one such line for each block the compiler
 may run for a value of the type, named first: `drop`, `copy`, and `hash`
 and `equals` when they are not public. The stamp of `drop` and of `copy`
 speaks also for the blocks of the library's own types that the object
-holds in its fields and that the stub does not list; a type the object
-only points to is not held.
+holds in its fields; a type the object only points to is not held.
 
 ```text
 //iron:stamp drop verified full
 pub object Res {
 ```
+
+The stub also declares, without `pub`, each private object, enum and
+interface of the library that what it prints names: the type of a field
+(private fields are listed for the layout), of a parameter, a result or a
+payload, an `impl` list, a generic bound, the source of a generic function
+or object; and, in turn, the private types those name. They are private to
+the stub: naming one from another file is `E0320`, as between the files of
+a package (section 5.10), and a program that declares a type of the same
+name is `E0201`. A value of one can still be held and given back
+(`val l = make()`, `take(l)`). Above a private object stand the stamps of
+its blocks, as above a public one.
 
 A program that uses the stub checks its calls into the library against
 those summaries, as it does calls into its own code, and reports each
