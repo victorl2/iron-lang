@@ -449,6 +449,12 @@ view sent on it when the thread rule reports that send
 whose address it was sent (`longlived_channel_outlives_local`) are `E0379`
 only, not also `E0378` or `E0376`. A channel that never leaves its thread
 is not reported by B7 and is followed like any other holder.
+Both rules answer whether a channel leaves its thread from the same table
+of where each local is declared, so a channel declared in a `spawn` body, a
+closure or a `parallel` loop body is local to that body
+(`channel_task_local_outlives_local`, `channel_lambda_local_outlives_local`,
+`channel_parallel_local_outlives_local`: `E0376`; `task_local_channels` in
+`thread_near_misses.iron`: accepted; #1639).
 
 ## I3. One traversal order
 

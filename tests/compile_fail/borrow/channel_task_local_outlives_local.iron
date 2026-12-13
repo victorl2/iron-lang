@@ -1,0 +1,22 @@
+-- A channel declared in a task holds a pointer to a local of the task
+-- after the local's block ends (#1639).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("w") {
+        val inbox = Channel[*P](4)
+        if true {
+            val x = P(3)
+            inbox.send(x)
+        }
+        val p: *P = inbox.recv()
+        return p.hp
+    }
+    println("{await t}")
+}

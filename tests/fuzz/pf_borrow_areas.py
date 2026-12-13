@@ -43,6 +43,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
   operand  an operand read in place and a later operand of the same call,
            construction, operator or interpolation that replaces or empties
            the place (#1522); drawn only when PF_BORROW_AREAS names it.
+  chanlocal a channel declared in a task, a closure or a parallel loop body
+           carries a pointer to a local of that body, and the local's block
+           ends before the receive (#1639); drawn only when PF_BORROW_AREAS
+           names it.
 
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
@@ -1972,7 +1976,11 @@ def area_operand(g):
 #                generic setter) is added to what the destination held, so a
 #                live pointer stored after a stale one does not hide it
 #                (BORROW-CHECK.md, "B1, the other way")
-KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds'}
+#   channel_drop a channel that outlives a local whose pointer was sent on it
+#                and received again: the receive does not end the loan, and
+#                the channel's `drop` counts as a use of what it held (#1647)
+KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds',
+                 'recv_in_block': 'channel_drop'}
 
 
 # A disagreement (or a `missed` rule) from a shape listed under "Not
@@ -2019,6 +2027,63 @@ def known_reject(tags):
     return next((KNOWN_REJECTS[t] for t in tags if t in KNOWN_REJECTS), None)
 
 
+def area_chanlocal(g):
+    """A channel declared in a thread scope (a `spawn` body, a closure, a
+    `parallel` loop body) never leaves it, so the loan rule follows it as a
+    holder of the pointer sent on it (#1639). The pointer's target is a
+    local of a block that always runs and ends before the receive: the read
+    of what is received aborts at run time. Near misses (`g.safe`): the
+    target is declared before the block, the receive and the read are in
+    the block, or the channel carries the value and not a pointer. With the
+    receive in the block the channel still outlives the local and its
+    `drop` counts as a use of it: that near miss is the known gap
+    `channel_drop` (#1647)."""
+    g.family = 'chanlocal'
+    scope = g.pick('spawn', 'lambda', 'parallel')
+    near = g.pick(None, None, None, 'outer', 'inside', 'value')
+    block = g.pick('if', 'loop')
+    g.tag(scope, block, near or 'dies')
+    if near == 'inside':
+        g.tag('recv_in_block')
+    v = g.rng.randrange(1, 99)
+    elem = 'Int' if near == 'value' else '*Cell'
+    sent = 'x.v' if near == 'value' else 'x'
+    recv = f'val p: {elem} = inbox.recv()'
+    read = 'p' if near == 'value' else 'p.v'
+    head = 'if true' if block == 'if' else 'for j in range(1)'
+    inner = []
+    if near == 'outer':
+        inner.append(f'val x = Cell({v})')
+    inner.append(f'val inbox = Channel[{elem}](2)')
+    inner.append(head + ' {')
+    if near != 'outer':
+        inner.append(f'    val x = Cell({v})')
+    inner.append(f'    inbox.send({sent})')
+    if near == 'inside':
+        inner.append('    ' + recv)
+        inner.append(f'    r = {read}')
+        inner.append('}')
+    else:
+        inner.append('}')
+        inner.append(recv)
+        inner.append(f'r = {read}')
+    b = Body()
+    if scope == 'spawn':
+        body = ['var r = 0'] + inner + ['return r']
+        b.line('val t = spawn("w") {\n    ' + '\n    '.join(body) + '\n}')
+        b.line('println("{await t}")')
+    elif scope == 'lambda':
+        body = ['var r = 0'] + inner + ['return r']
+        b.line('val f = func() -> Int {\n    ' + '\n    '.join(body) + '\n}')
+        b.line('println("{f()}")')
+    else:
+        body = ['var r = i'] + inner + ['println("{r}")']
+        b.line('for i in range(2) parallel {\n    ' + '\n    '.join(body) + '\n}')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -2027,7 +2092,7 @@ WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime'
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
-OWN = {'operand': area_operand}
+OWN = {'operand': area_operand, 'chanlocal': area_chanlocal}
 
 
 def choose(g):

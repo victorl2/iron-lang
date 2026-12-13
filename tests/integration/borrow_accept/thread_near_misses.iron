@@ -162,6 +162,35 @@ func local_channel() {
     println("{back.hp}")
 }
 
+-- A channel declared in a task, a closure or a parallel loop body stays
+-- there, and the local whose pointer it carries outlives the receive: the
+-- loan rule follows the channel as a holder of the pointer and finds it
+-- ends in time (#1639).
+func task_local_channels() {
+    val t = spawn("w") {
+        val x = P(3)
+        val inbox = Channel[*P](4)
+        inbox.send(x)
+        val p: *P = inbox.recv()
+        return p.hp
+    }
+    val f = func() -> Int {
+        val x = P(5)
+        val inbox = Channel[*P](4)
+        inbox.send(x)
+        val p: *P = inbox.recv()
+        return p.hp
+    }
+    for i in range(2) parallel {
+        val x = P(i)
+        val inbox = Channel[*P](4)
+        inbox.send(x)
+        val p: *P = inbox.recv()
+        println("{p.hp}")
+    }
+    println("{await t} {f()}")
+}
+
 func parallel_reads() {
     val c = shared Counter()
     val sum = Mutex(0)
@@ -252,5 +281,6 @@ func main() {
     globals()
     send_handed_over()
     local_channel()
+    task_local_channels()
     parallel_reads()
 }

@@ -63,4 +63,19 @@ for name in longlived_channel_send longlived_unawaited_task thread_send_pointer 
     grep -q 'E0376' <<< "${out}" && { echo "${out}"; fail "reported twice: ${f}"; }
 done
 
+# A pointer sent on a channel declared in a task, a closure or a parallel
+# loop body stays in it: the loan rule follows the channel as a holder and
+# reports it outliving the local (E0376), in every mode; the thread rule
+# has nothing to report (#1639).
+for name in channel_task_local_outlives_local channel_lambda_local_outlives_local \
+            channel_parallel_local_outlives_local; do
+    f="${TESTS}/compile_fail/borrow/${name}.iron"
+    [ -f "${f}" ] || fail "missing fixture: ${f}"
+    for mode in "" --borrow-check=on --borrow-check=strict; do
+        out="$("${IRONC}" check ${mode} "${f}" 2>&1)" && { echo "${out}"; fail "accepted ${mode}: ${f}"; }
+        grep -q 'E0376' <<< "${out}" || { echo "${out}"; fail "not E0376 ${mode}: ${f}"; }
+        grep -q 'E0379' <<< "${out}" && { echo "${out}"; fail "reported twice ${mode}: ${f}"; }
+    done
+done
+
 echo "borrow_corpus OK (${count} accepted, ${older} reported once)"
