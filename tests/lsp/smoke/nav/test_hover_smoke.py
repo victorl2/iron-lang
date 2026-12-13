@@ -117,3 +117,30 @@ async def test_hover_on_reflected_field_metadata(client, tmp_path):
                 else str(result.contents))
     assert "field.name: String" in markdown
     assert "compile-time string constant" in markdown
+
+
+@pytest.mark.asyncio
+async def test_hover_on_vector_binding_shows_written_type(client, tmp_path):
+    """A vector's type is shown as it is written, `Simd[UInt8, 64]`: there
+    is no short name for it (#1729)."""
+    src = ("func main() {\n"
+           "    val block = Simd[UInt8, 64].splat(3)\n"
+           "    val hits = block == 3\n"
+           "    println(\"{block[0]} {hits.count()}\")\n"
+           "}\n")
+    fp = tmp_path / "hover_vector.iron"
+    fp.write_text(src, encoding="utf-8")
+    uri = fp.as_uri()
+    client.text_document_did_open(types.DidOpenTextDocumentParams(
+        text_document=types.TextDocumentItem(
+            uri=uri, language_id="iron", version=1, text=src)))
+    for line, character, want in ((1, 9, "Simd[UInt8, 64]"), (2, 9, "Mask[UInt8, 64]")):
+        result = await asyncio.wait_for(client.text_document_hover_async(
+            types.HoverParams(
+                text_document=types.TextDocumentIdentifier(uri=uri),
+                position=types.Position(line=line, character=character))), timeout=5.0)
+        assert result is not None
+        markdown = (result.contents.value if hasattr(result.contents, "value")
+                    else str(result.contents))
+        assert want in markdown
+        assert "U8x64" not in markdown and "M8x64" not in markdown

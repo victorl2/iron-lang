@@ -176,8 +176,8 @@ the invalid internal state being reported.
 | E0359 | `IRON_ERR_COMPTIME_CONDITION` | `comptime if` condition is not a reflection-time constant. | `comptime if x > 0` with a runtime `x`. | emitted |
 | E0360 | `IRON_ERR_COMPTIME_MATCH` | No `comptime match` arm applies to the concrete type. | `comptime match T { Int -> ... }` instantiated with `String` and no `else`. | emitted |
 | E0361 | `IRON_ERR_FIELDS_DEFAULT` | `Fields[T]` cannot give every field a safe initial value. | A recursive required field whose type has no zero-argument init. | emitted |
-| E0362 | `IRON_ERR_SIMD_LANE_COUNT` | A vector constructor needs one argument per lane. | Give three arguments to `U32x4`. | emitted |
-| E0363 | `IRON_ERR_SIMD_DIVISION` | Division requires floating-point vector lanes. | Divide two `U32x4` values. | emitted |
+| E0362 | `IRON_ERR_SIMD_LANE_COUNT` | A vector constructor needs one argument per lane. | Give three arguments to `Simd[UInt32, 4]`. | emitted |
+| E0363 | `IRON_ERR_SIMD_DIVISION` | Division requires floating-point vector lanes. | Divide two `Simd[UInt32, 4]` values. | emitted |
 | E0364 | `IRON_ERR_SIMD_SHUFFLE` | A shuffle index must be constant and in range. | Select a lane using a runtime index in `Simd.shuffle`. | emitted |
 | E0365 | `IRON_ERR_SIMD_CONVERT` | The vector shapes are incompatible for the conversion. | Bitcast 16 bytes to a 32-byte type. | emitted |
 | E0366 | `IRON_ERR_SIMD_TARGET` | A target declaration or call requires unavailable features. | Call a v3-only function from baseline code. | emitted |

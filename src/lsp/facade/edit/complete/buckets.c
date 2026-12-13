@@ -1008,6 +1008,28 @@ static void push_fields(IronLsp_CompletionCandidate **out, Iron_Arena *arena,
     }
 }
 
+/* The vector or mask type `ix` writes out (`Simd[UInt8, 16]`), or NULL:
+ * the name is not bound to anything, the lane type is a fixed-width
+ * number and the lane count is an integer the type accepts. */
+static const Iron_Type *written_vector_type(const Iron_IndexExpr *ix, Iron_Arena *arena) {
+    if (!ix->object || ix->object->kind != IRON_NODE_IDENT || ix->type_arg_count != 2) return NULL;
+    const Iron_Ident *base = (const Iron_Ident *)ix->object;
+    if (base->resolved_sym || !base->name) return NULL;
+    bool mask = strcmp(base->name, "Mask") == 0;
+    if (!mask && strcmp(base->name, "Simd") != 0) return NULL;
+    const Iron_Node *lane = ix->type_args[0], *count = ix->type_args[1];
+    if (!lane || lane->kind != IRON_NODE_IDENT || !count || count->kind != IRON_NODE_INT_LIT)
+        return NULL;
+    if (((const Iron_Ident *)lane)->resolved_sym &&
+        ((const Iron_Ident *)lane)->resolved_sym->sym_kind != IRON_SYM_TYPE) return NULL;
+    const Iron_Type *elem = ilsp_primitive_type_named(((const Iron_Ident *)lane)->name);
+    const char *digits = ((const Iron_IntLit *)count)->value;
+    char *end = NULL;
+    unsigned long lanes = digits ? strtoul(digits, &end, 10) : 0;
+    if (!elem || !end || *end || lanes == 0 || lanes > 128) return NULL;
+    return iron_type_make_simd(arena, (Iron_Type *)elem, (unsigned)lanes, mask);
+}
+
 static const Iron_Type *strip_handle(const Iron_Type *t) {
     for (int g = 0; t && g < 8; g++) {
         if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -1154,6 +1176,19 @@ static void emit_member_fields(IronLsp_CompletionCandidate **out_arr,
             Iron_Node *td = sym ? sym->decl_node : NULL;
             if (!td || (td->kind != IRON_NODE_OBJECT_DECL && td->kind != IRON_NODE_ENUM_DECL))
                 return;
+        }
+    }
+    /* `Simd[UInt8, 16].` and `Mask[UInt8, 16].`: without the member the
+     * receiver is a type where a value goes, which the checker reports
+     * and leaves untyped. The brackets still name the type, and its
+     * constructors are what can follow. A declaration or binding called
+     * Simd or Mask resolved the name and is handled as any other. */
+    if (f.best && f.best->kind == IRON_NODE_INDEX) {
+        const Iron_Type *written = written_vector_type((Iron_IndexExpr *)f.best, arena);
+        if (written) {
+            push_intrinsics(out_arr, arena, written, ilsp_intrinsic_receiver(written), true,
+                            query_prefix);
+            return;
         }
     }
     /* No analyzed type (the program was only parsed, or the receiver

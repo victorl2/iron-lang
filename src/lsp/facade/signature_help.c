@@ -531,6 +531,16 @@ void ilsp_facade_signature_help(struct IronLsp_Server    *server,
                 intr_static = true;
                 if (!intr_recv) intr_recv = ilsp_primitive_type_named(id->name);
             }
+            /* `Simd[UInt8, 16].splat(`: the checker bound the written-out
+             * type to this identifier, and the call is one of the type's
+             * constructors. */
+            const Iron_Symbol *ts = id->resolved_sym;
+            if (!static_mask && ts && ts->sym_kind == IRON_SYM_TYPE && ts->type &&
+                ts->type->kind == IRON_TYPE_SIMD) {
+                intr_recv = ts->type;
+                intr_mask = ilsp_intrinsic_receiver(ts->type);
+                intr_static = true;
+            }
         }
         const Iron_IntrinsicInfo *intr_info = iron_intrinsic_info(mc->intrinsic);
         if (!intr_info && mc->method)

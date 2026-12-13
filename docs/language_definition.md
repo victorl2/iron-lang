@@ -1173,9 +1173,12 @@ For 8-bit lanes the total can also be 128 bytes. Comparisons operate on
 corresponding lanes and return a mask. `m.any()` and `m.all()` convert a
 mask to a Boolean condition. A loaded vector holds a copy of its lanes.
 
-The `simd` module supplies aliases such as `U8x64` for `Simd[UInt8, 64]`. The
-written-out type can be used wherever an alias can, including as the receiver
-of a constructor: `Simd[UInt8, 64].load(v, 0)`.
+`Simd[T, N]` and `Mask[T, N]` are the only spelling of these types, and they
+need no import. The type is written out wherever a type goes, including as
+the receiver of a constructor and as a type argument:
+`Simd[UInt8, 64].load(v, 0)`, `Simd[UInt8, 16](1, 2, ...)`,
+`Mask[UInt8, 16].from_bits(b)`, `bytes.blocks[Simd[UInt8, 64]](0)`. There are
+no short names: `U8x64` is an ordinary identifier that a program may declare.
 For the operations and an executable scanner example, see the [SIMD guide](simd.md).
 
 ## 3. Expressions
@@ -2635,20 +2638,21 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml`, `raylib` and `simd`; their functions are
+`encoding`, `mysql`, `ml` and `raylib`; their functions are
 called on the capitalized module object (`import math`, then
-`Math.sqrt(x)`), and `import simd` gives the short vector names (`U8x16`).
+`Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
-is available without an import.
+and the vector types of section 2.10 are available without an import.
+`import simd` is still accepted and makes nothing available.
 
 A standard library import is per package, not per file: a module imported
 by one file of a package is usable in every file of it, and the other
 files need not repeat the import.
 
 An import gives the declarations of the module it names and of no other.
-A module may depend on another one (`websocket` on `http`, `json` on
-`simd`); that stays the library's own: a program that names
+A module may depend on another one (`websocket` on `http`); that stays
+the library's own: a program that names
 `HttpConnection` or `HttpRequest` writes `import http`, also when it
 already imports `websocket`.
 

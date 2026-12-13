@@ -21,6 +21,10 @@ CASES = [
      "func from_bits(bits: UInt64) -> Float", 0),
     ('func main() {\n    val x = Hint.unlikely(|)\n}\n',
      "func unlikely(c: Bool) -> Bool", 0),
+    # The constructors of a vector or mask type written out (#1729).
+    ('func main() {\n    val v = Simd[UInt8, 16].splat(|)\n}\n', "func splat(x: UInt8) -> Simd[UInt8, 16]", 0),
+    ('func f(xs: [UInt8]) {\n    val v = Simd[UInt8, 64].load_or(xs, 0, |)\n}\n', "func load_or(src: View[UInt8], i: Int, fill: UInt8) -> Simd[UInt8, 64]", 2),
+    ('func main() {\n    val m = Mask[UInt8, 16].from_bits(|)\n}\n', "func from_bits(bits: UInt64) -> Mask[UInt8, 16]", 0),
 ]
 
 
