@@ -1,0 +1,17 @@
+pairs 3
+big 2 six none
+rect 983
+a long square label that lives on the heap 1546
+tri 3649
+rect / rect
+rect / a long square label that lives on the heap
+five by five, also long enough for the heap / rect
+five by five, also long enough for the heap / a long square label that lives on the heap
+six / rect
+six / a long square label that lives on the heap
+empty empty
+o rect 4
+o empty 1
+o empty 4
+empty
+done

@@ -1,0 +1,101 @@
+-- A for loop over an [I, unordered] list whose body is more than one
+-- straight-line block (a nested loop, while, if, break, continue, return)
+-- runs the whole body for every element (#1674). No list of the interface
+-- is ordered here, so the list has no order index.
+interface Shape {
+    readonly func area() -> Int
+    readonly func name() -> String
+}
+object Sq impl Shape {
+    val side: Int
+    val unused: Int
+    val label: String
+    readonly func area() -> Int { return self.side * self.side }
+    readonly func name() -> String { return self.label }
+}
+object Rect impl Shape {
+    val w: Int
+    val h: Int
+    readonly func area() -> Int { return self.w * self.h }
+    readonly func name() -> String { return "rect" }
+}
+object Empty impl Shape {
+    readonly func area() -> Int { return 0 }
+    readonly func name() -> String { return "empty" }
+}
+object Tri impl Shape {
+    val b: Int
+    val h: Int
+    val pad1: Int
+    val pad2: Int
+    val pad3: Int
+    val pad4: Int
+    val pad5: Int
+    val pad6: Int
+    val pad7: Int
+    val pad8: Int
+    val pad9: Int
+    readonly func area() -> Int { return self.b * self.h / 2 + self.pad9 }
+    readonly func name() -> String { return "tri" }
+}
+object Bag {
+    var xs: [Shape, unordered]
+    init() {
+        self.xs = [Sq(2, 0, "a long square label that lives on the heap"), Tri(4, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9), Rect(1, 7)]
+    }
+    readonly func pairs() -> Int {
+        var n = 0
+        for a in self.xs {
+            for b in self.xs {
+                if a.area() < b.area() { n += 1 }
+            }
+        }
+        return n
+    }
+}
+func make() -> [Shape, unordered] {
+    return [Rect(3, 3), Sq(5, 1, "five by five, also long enough for the heap"), Sq(6, 1, "six")]
+}
+func count_big(xs: [Shape, unordered], min: Int) -> Int {
+    var n = 0
+    for s in xs {
+        if s.area() < min { continue }
+        n += 1
+    }
+    return n
+}
+func first_big(xs: [Shape, unordered], min: Int) -> String {
+    for s in xs {
+        if s.area() >= min { return s.name() }
+    }
+    return "none"
+}
+func main() {
+    val b = Bag()
+    println("pairs {b.pairs()}")
+    val ms = make()
+    println("big {count_big(ms, 10)} {first_big(ms, 30)} {first_big(ms, 99)}")
+    var total = 0
+    for s in b.xs {
+        for t in ms {
+            var k = 0
+            while k < 2 {
+                total += s.area() * t.area() + k
+                k += 1
+            }
+        }
+        println("{s.name()} {total}")
+    }
+    for s in ms {
+        for t in b.xs {
+            if t.area() > 10 { break }
+            println("{s.name()} / {t.name()}")
+        }
+    }
+    var e: [Shape, unordered] = []
+    for s in e { for t in ms { println("never {s.area()} {t.area()}") } }
+    for s in ms { for t in e { println("never {s.area()} {t.area()}") } }
+    e.push(Empty())
+    for s in e { for t in e { println("{s.name()} {t.name()}") } }
+    println("done")
+}
