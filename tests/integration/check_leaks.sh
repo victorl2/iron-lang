@@ -4,7 +4,9 @@
 # the thread's next check: the structural rule's method index and effect
 # table, the prelude's file registry and the lexer's file markers (#1466).
 # What was lost at each send of a pointer the loan rule asked about: the
-# thread rule's table of where locals are declared (#1526, #1639).
+# thread rule's table of where locals are declared (#1526, #1639). What the
+# analysis held per thread, past its arena, until the thread's next one:
+# the generic instance table and the interface nocopy cache (#1526).
 # Registered for Linux AddressSanitizer builds only, where LeakSanitizer
 # reports what is still allocated when ironc exits; with any other ironc it
 # checks nothing. A program of the list that leaks fails the test, and so
@@ -27,6 +29,16 @@ programs=(
     "tests/integration/borrow_accept/stdlib_summaries_near_misses.iron 0"
     "tests/integration/borrow_accept/thread_near_misses.iron 0"
     "tests/compile_fail/borrow/channel_task_local_outlives_local.iron 1"
+    "tests/integration/borrow_accept/defer_reflection_branch.iron 0"
+    "tests/integration/borrow_accept/interface_lent_callback.iron 0"
+    "tests/integration/borrow_accept/nocopy_lent_argument.iron 0"
+    "tests/integration/borrow_accept/review_structural_near_misses.iron 0"
+    "tests/integration/borrow_accept/structural_call_near_misses.iron 0"
+    "tests/integration/borrow_accept/structural_callee_for_shared_list.iron 0"
+    "tests/integration/borrow_accept/thread_holder_near_misses.iron 0"
+    "tests/integration/borrow_accept/threadsafe.iron 0"
+    "tests/integration/borrow_accept/view_defer_destructured_lists.iron 0"
+    "tests/integration/borrow_accept/thread_await_interface_local.iron 0"
 )
 
 # A leak exits with 97, which no verdict does.

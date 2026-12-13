@@ -100,6 +100,12 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
                                            IronBuildTarget target,
                                            const _Atomic bool *cancel_flag);
 
+/* What an analysis leaves on its thread (the generic instances and the
+ * interface answers) is released when its arena is freed on the same
+ * thread. A thread whose last analysis's arena is freed elsewhere (the
+ * language server's workers) calls this when it ends. */
+void iron_analysis_thread_release(void);
+
 /* ── Unified analysis entry point (HARD-01) ───────────────────────────────── */
 /* Unified analysis entry used by both `iron check` and the future LSP facade.
  *
