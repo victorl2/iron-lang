@@ -508,8 +508,8 @@ bad:
 /* Every node of a cloned body takes one span. In a loop over fields that
  * is the span of the field, so a diagnostic names the field the iteration
  * is for; the field may be declared in another file than the loop, so the
- * names and type annotations are marked: visibility is decided by where
- * the code is written, not by the span (#1539). */
+ * names, type annotations and `Type.Name` forms are marked: visibility is
+ * decided by where the code is written, not by the span (#1539, #1707). */
 typedef struct { Iron_Span span; bool in_field_loop; } SpanCtx;
 static bool set_span_visit(Iron_Visitor *v, Iron_Node *n) {
     SpanCtx *sc = (SpanCtx *)v->ctx;
@@ -519,6 +519,8 @@ static bool set_span_visit(Iron_Visitor *v, Iron_Node *n) {
             ((Iron_Ident *)n)->in_reflection_body = true;
         else if (n->kind == IRON_NODE_TYPE_ANNOTATION)
             ((Iron_TypeAnnotation *)n)->in_reflection_body = true;
+        else if (n->kind == IRON_NODE_ENUM_CONSTRUCT)
+            ((Iron_EnumConstruct *)n)->in_reflection_body = true;
     }
     return true;
 }

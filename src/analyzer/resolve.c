@@ -1283,6 +1283,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     ec->arg_count = arg_count;
                     ec->reserved_flags[0] = true;
                     ec->reserved_flags[1] = is_generated;
+                    ec->in_reflection_body = obj_id->in_reflection_body;
                     ec->reserved_generic_args = NULL;
                     ec->reserved_generic_arg_count = 0;
                     resolve_expr(ctx, (Iron_Node *)ec);
@@ -1352,6 +1353,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     ec->arg_count = 0;
                     ec->reserved_flags[0] = false;
                     ec->reserved_flags[1] = is_generated;
+                    ec->in_reflection_body = obj_id->in_reflection_body;
                     ec->reserved_generic_args = NULL;
                     ec->reserved_generic_arg_count = 0;
                     resolve_expr(ctx, (Iron_Node *)ec);
@@ -1565,6 +1567,8 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                 ident_node->name = ec->enum_name;
                 ident_node->resolved_type = NULL;
                 ident_node->resolved_sym = esym;
+                /* Judged by the file of the loop, not the field's (#1707). */
+                ident_node->in_reflection_body = ec->in_reflection_body;
                 const char *member = ec->variant_name;
                 bool had_call_parentheses = ec->reserved_flags[0];
                 bool is_generated = ec->reserved_flags[1];

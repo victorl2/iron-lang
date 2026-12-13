@@ -720,6 +720,11 @@ typedef struct {
      * the fields below and the two flags) when `Type.method(args)` was
      * parsed as an enum construct. */
     bool               reserved_flags[2];
+    /* Cloned from the body of a reflection loop, as Iron_Ident's: the
+     * resolver passes it on to the identifier it builds when the name is
+     * not an enum (#1707). Sits in padding: the size stays that of
+     * Iron_MethodCallExpr. */
+    bool               in_reflection_body;
     Iron_Node        **reserved_generic_args;
     int                reserved_generic_arg_count;
 } Iron_EnumConstruct;
