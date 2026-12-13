@@ -660,8 +660,10 @@ A list type may carry attributes after the element type:
 `[T, layout: soa]` stores an object list field by field (structure of
 arrays) and `[T, layout: aos]` element by element (the default); either
 is used the same way. `[I, unordered]`, for an interface type `I`, keeps
-the elements grouped by concrete type instead of in insertion order and
-cannot be indexed (`E0329`); iteration visits every element.
+the elements grouped by concrete type instead of in insertion order, so
+its elements have no position: indexing it and the methods `get`, `set`,
+`insert`, `remove`, `pop`, `reverse`, `get_unchecked` and `set_unchecked`
+are rejected (`E0329`); iteration visits every element.
 
 A `layout: soa` list of an object type keeps one column per field, all in
 one allocation: the values of the first field of every element, then those
@@ -8412,7 +8414,7 @@ codes cited in this manual:
 | E0314 | possibly uninitialized `var` |
 | E0320, E0321 | private declaration used from another file, or a name private to the standard library used in a program; standalone `func Type.method` form |
 | E0322, E0323, E0324, E0325, E0326 | unsupported `is`; unsupported match subject; lambda parameter type; awaited twice; thread pools |
-| E0328, E0329, E0330 | implicit copy or capture of a list or an interface value; indexing an unordered list; address of a growable list element or of a field inside one |
+| E0328, E0329, E0330 | implicit copy or capture of a list or an interface value; using an unordered list by position; address of a growable list element or of a field inside one |
 | E0368 | invalid `//iron:align`, or over-aligned storage not supported yet |
 | E0369 | a view escapes its source or a returned view has no unique source parameter |
 | E0370 | a view source is not borrowable or is changed while the view is live |

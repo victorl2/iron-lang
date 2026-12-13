@@ -4390,6 +4390,18 @@ static void report_unordered_position(TypeCtx *ctx, Iron_Span span) {
                "iterate it with `for`, or use an ordered list [T] to index it");
 }
 
+/* The builtin list methods that need no element position. Any other
+ * builtin is E0329 on an [T, unordered] list, so one added later is
+ * rejected until it is listed here (#1585: pop was accepted). */
+static bool unordered_list_allows(const char *m) {
+    static const char *const allowed[] = {
+        "len", "push", "clear", "contains", "sort", "copy", "take", "free",
+    };
+    for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++)
+        if (strcmp(m, allowed[i]) == 0) return true;
+    return false;
+}
+
 /* Heuristic fallback for built-in array methods (push, pop, len, etc.)
  * that don't have explicit extension method declarations yet. */
 static Iron_Type *resolve_array_builtin_method(const char *method,
@@ -4481,11 +4493,7 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
                    "use a dynamic list [T] or a bounded vector [T; <=N]");
         return result;
     }
-    if (arr_type->array.is_unordered &&
-        (strcmp(m, "get") == 0 || strcmp(m, "set") == 0 ||
-         strcmp(m, "insert") == 0 || strcmp(m, "remove") == 0 ||
-         strcmp(m, "reverse") == 0 ||
-         strcmp(m, "get_unchecked") == 0 || strcmp(m, "set_unchecked") == 0)) {
+    if (arr_type->array.is_unordered && !unordered_list_allows(m)) {
         report_unordered_position(ctx, mc->span);
         return result;
     }

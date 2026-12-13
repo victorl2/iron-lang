@@ -154,7 +154,7 @@ the invalid internal state being reported.
 | E0326 | `IRON_ERR_POOL_UNSUPPORTED` | Worker pool argument has the wrong type. | `spawn("x", 1) {}` | emitted |
 | E0327 | `IRON_ERR_DROP_BINDING_UNINIT` | Drop-capable binding may be uninitialized at scope exit. | Conditionally initialize a value with `drop`. | emitted |
 | E0328 | `IRON_ERR_LIST_IMPLICIT_COPY` | A collection, an interface value, or a value holding one would be copied implicitly (given a second owner from a binding, parameter, field or element), or a capture or call would alias a collection's storage. `x.copy()` is the explicit copy; the language server offers it as a quick fix. | Bind an existing list, a row of a nested list or an interface value to another name. | emitted |
-| E0329 | `IRON_ERR_UNORDERED_POSITION` | Unordered list is indexed by position. | Read `xs[0]` from `[I, unordered]`. | emitted |
+| E0329 | `IRON_ERR_UNORDERED_POSITION` | Unordered list is used by position: indexed, or a method that needs a position is called. | Read `xs[0]` or call `xs.pop()` on `[I, unordered]`. | emitted |
 | E0330 | `IRON_ERR_PTR_INTO_LIST` | Address is taken into movable list storage. | `val p: *Int = xs[i]` for a growable list. | emitted |
 | E0331 | `IRON_ERR_ARRAY_EXT_BODY` | User list extension has a body where only intrinsic stubs are allowed. | `func [T].extra() {}` | emitted |
 | E0332 | `IRON_ERR_NESTED_PATTERN` | Nested refutable enum pattern is unsupported. | `Outer.A(Inner.B(x))`. | emitted |
