@@ -1,0 +1,19 @@
+-- An enum variant named Mask does not take the name from the written-out
+-- mask type (#1506): a variant is never indexed, and the type annotation
+-- `Mask[UInt8, 16]` does not see it either.
+enum Op {
+    Mask,
+    Shift,
+}
+
+func name(op: Op) -> String {
+    match op {
+        Op.Mask -> { return "mask" }
+        Op.Shift -> { return "shift" }
+    }
+}
+
+func main() {
+    val m: Mask[UInt8, 16] = Mask[UInt8, 16].from_bits(UInt64(6))
+    println("{m.bits()} {name(Op.Mask)} {name(Op.Shift)}")
+}

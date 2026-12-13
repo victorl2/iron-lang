@@ -650,17 +650,41 @@ static void resolve_node_list(ResolveCtx *ctx, Iron_Node **nodes, int count) {
 
 /* `Simd` and `Mask` as the base of a type written in expression position
  * (`Simd[UInt8, 64].load(v, 0)`), when no declaration or binding takes the
- * name. The type checker handles the rest (typecheck.c, simd_long_form). */
-static bool is_written_out_type_ident(const Iron_Ident *id) {
-    return id->name && id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE &&
-           (strncmp(id->name, "Simd[", 5) == 0 || strncmp(id->name, "Mask[", 5) == 0);
+ * name. An enum variant does not: it is never indexed, and a type
+ * annotation does not see it either (`enum Op { Mask, Shift }`). The type
+ * checker handles the rest (typecheck.c, simd_long_form). */
+/* `name` is "Simd" or "Mask" followed by `end` ('\0' for the name itself,
+ * '[' for the spelling of a written-out type). Called on every identifier
+ * a call, method call or index starts with, so it rejects at the first
+ * byte instead of calling strcmp. */
+static inline bool simd_base_name(const char *n, char end) {
+    if (!n) return false;
+    bool base = n[0] == 'S' ? (n[1] == 'i' && n[2] == 'm' && n[3] == 'd')
+              : n[0] == 'M' && n[1] == 'a' && n[2] == 's' && n[3] == 'k';
+    return base && n[4] == end;
+}
+
+/* Inline first-byte test before the helpers below: they run on the
+ * receiver or callee of every call, and the build the check budgets
+ * measure does not inline. */
+#define SIMD_NAME_START(n) ((n) && ((n)[0] == 'S' || (n)[0] == 'M'))
+
+/* A type written out as a receiver or callee, read by the type checker in
+ * an earlier round (`Simd[UInt8, 16]`, typecheck.c simd_long_form): the
+ * identifier is already bound, and no lookup can find its name. */
+static inline bool is_written_out_type_ident(const Iron_Node *n) {
+    if (n->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)n;
+    return simd_base_name(id->name, '[') && id->resolved_sym &&
+           id->resolved_sym->sym_kind == IRON_SYM_TYPE;
 }
 
 static bool is_written_out_builtin_type(ResolveCtx *ctx, Iron_Node *n) {
     if (!n || n->kind != IRON_NODE_IDENT) return false;
     const char *name = ((Iron_Ident *)n)->name;
-    if (!name || (strcmp(name, "Simd") != 0 && strcmp(name, "Mask") != 0)) return false;
-    return !iron_scope_lookup(ctx->current_scope, name);
+    if (!SIMD_NAME_START(name) || !simd_base_name(name, '\0')) return false;
+    Iron_Symbol *sym = iron_scope_lookup(ctx->current_scope, name);
+    return !sym || sym->sym_kind == IRON_SYM_ENUM_VARIANT;
 }
 
 static void resolve_expr(ResolveCtx *ctx, Iron_Node *node) {
@@ -679,11 +703,6 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
         /* ── Ident resolution ─────────────────────────────────────────────── */
         case IRON_NODE_IDENT: {
             Iron_Ident *id = (Iron_Ident *)node;
-
-            /* A type written out as a receiver or callee, read by the type
-             * checker in an earlier round (`Simd[UInt8, 16]`, typecheck.c
-             * simd_long_form): already bound, and no lookup can find it. */
-            if (is_written_out_type_ident(id)) return;
 
             /* Special: self */
             if (strcmp(id->name, "self") == 0) {
@@ -1269,13 +1288,22 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_CALL: {
             Iron_CallExpr *ce = (Iron_CallExpr *)node;
-            resolve_expr(ctx, ce->callee);
+            if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT ||
+                !SIMD_NAME_START(((Iron_Ident *)ce->callee)->name) ||
+                !is_written_out_type_ident(ce->callee))
+                resolve_expr(ctx, ce->callee);
             resolve_node_list(ctx, ce->args, ce->arg_count);
             break;
         }
 
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+            if (mc->object && mc->object->kind == IRON_NODE_IDENT &&
+                SIMD_NAME_START(((Iron_Ident *)mc->object)->name) &&
+                is_written_out_type_ident(mc->object)) {
+                resolve_node_list(ctx, mc->args, mc->arg_count);
+                break;
+            }
             /* `Enum.lowercase_variant(args)` is deliberately parsed as a
              * method call so syntax-only tooling keeps static calls in their
              * natural shape. Once the receiver resolves to an enum, rewrite
