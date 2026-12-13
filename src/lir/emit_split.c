@@ -136,7 +136,7 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
             hmputs(la_ids, entry);
         }
         ctx->layout.arena = ctx->arena;
-        iron_layout_analyze(&ctx->layout, ctx->module, la_ids, ctx->iface_reg);
+        iron_layout_analyze(&ctx->layout, ctx->module, ctx->iface_reg);
         /* Phase 48-02: SoA/AoS layout selection and common field detection */
         iron_layout_select(&ctx->layout, ctx->module, la_ids, ctx->iface_reg);
         hmfree(la_ids);
@@ -593,14 +593,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         int used_fields = 0;
         for (int fi = 0; fi < od->field_count; fi++) {
             Iron_Field *f = (Iron_Field *)od->fields[fi];
-            bool any_used = false;
-            for (int ci2 = 0; ci2 < (int)arrlen(iface_collection_vids); ci2++) {
-                if (iron_layout_is_field_used(&ctx->layout,
-                        iface_collection_vids[ci2], f->name)) {
-                    any_used = true;
-                    break;
-                }
-            }
+            bool any_used = iron_layout_is_field_used(&ctx->layout,
+                impl2->type_name, f->name);
             if (any_used) used_fields++;
         }
 
@@ -618,20 +612,21 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             !split_layout_is_declared(entry) &&
             !split_impl_is_boxed(ctx, iface_mangled, impl2)) {
             const char *im = emit_mangle_name(impl2->type_name, ctx->arena);
+            /* One typedef per implementor, shared by the lists of every
+             * interface that reduces it: the fields it keeps and their
+             * types are one answer for the whole module. */
+            Iron_StrBuf stor_scratch = iron_strbuf_create(64);
+            Iron_StrBuf *outer_sb = sb;
+            if (shgeti(ctx->reduced_storage_types, impl2->type_name) >= 0)
+                sb = &stor_scratch;
             iron_strbuf_appendf(sb,
                 "/* Phase 48: Reduced storage for %s (%d/%d fields) */\n",
                 impl2->type_name, used_fields, total_fields);
             iron_strbuf_appendf(sb, "typedef struct {\n");
             for (int fi = 0; fi < od->field_count; fi++) {
                 Iron_Field *f = (Iron_Field *)od->fields[fi];
-                bool any_used = false;
-                for (int ci2 = 0; ci2 < (int)arrlen(iface_collection_vids); ci2++) {
-                    if (iron_layout_is_field_used(&ctx->layout,
-                            iface_collection_vids[ci2], f->name)) {
-                        any_used = true;
-                        break;
-                    }
-                }
+                bool any_used = iron_layout_is_field_used(&ctx->layout,
+                    impl2->type_name, f->name);
                 if (!any_used) continue;
                 /* Emit field with C type */
                 const char *c_type = "int64_t";
@@ -655,8 +650,23 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                                     emit_c_user_identifier(f->name, ctx->arena));
             }
             iron_strbuf_appendf(sb, "} %s_Stor;\n\n", im);
-            /* Record this type uses reduced storage */
-            shput(ctx->reduced_storage_types, impl2->type_name, true);
+            sb = outer_sb;
+            iron_strbuf_free(&stor_scratch);
+            /* Record that this interface's list stores the reduced struct,
+             * and that the typedef exists (when it went into the output:
+             * a list declared ahead of its union writes to a scratch
+             * buffer here and was recorded then). */
+            if (!declared) shput(ctx->reduced_storage_types, impl2->type_name, true);
+            {
+                char rk[768];
+                int rn = snprintf(rk, sizeof(rk), "%s:%s", iface_mangled, impl2->type_name);
+                if (rn < 0 || (size_t)rn >= sizeof(rk))
+                    iron_oom_abort("emit_split.c:emit_split_collection_for_iface reduced key");
+                /* the map keeps the key pointer */
+                char *rk_copy = iron_arena_strdup(ctx->arena, rk, (size_t)rn);
+                if (!rk_copy) iron_oom_abort("emit_split.c:emit_split_collection_for_iface reduced key");
+                shput(ctx->reduced_storage_types, rk_copy, true);
+            }
         }
     }
 
@@ -766,17 +776,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             for (int fi = 0; fi < od->field_count; fi++) {
                 Iron_Field *f = (Iron_Field *)od->fields[fi];
                 /* Check if this field is used (dead field elimination) */
-                bool any_used = true;
-                if (arrlen(iface_collection_vids) > 0) {
-                    any_used = false;
-                    for (int ci2 = 0; ci2 < (int)arrlen(iface_collection_vids); ci2++) {
-                        if (iron_layout_is_field_used(&ctx->layout,
-                                iface_collection_vids[ci2], f->name)) {
-                            any_used = true;
-                            break;
-                        }
-                    }
-                }
+                bool any_used = iron_layout_is_field_used(&ctx->layout,
+                    impl2->type_name, f->name);
                 /* Skip common fields if they exist (stored in shared arrays) */
                 bool is_common = false;
                 if (common_fields) {
@@ -811,7 +812,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             iron_strbuf_appendf(sb, "    int64_t %s_cap;\n", lower_name);
         } else {
             /* AoS: Use reduced storage type if available, otherwise full struct */
-            ptrdiff_t red_idx = shgeti(ctx->reduced_storage_types, impl2->type_name);
+            ptrdiff_t red_idx = emit_split_impl_is_reduced(ctx, iface_mangled, impl2->type_name) ? 0 : -1;
             if (red_idx >= 0) {
                 iron_strbuf_appendf(sb, "    %s_Stor *%s_items;\n", im, lower_name);
             } else {
@@ -879,7 +880,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             iface_mangled, impl2->type_name);
         bool type_is_soa = (shgeti(ctx->soa_types, soa_key) >= 0);
 
-        ptrdiff_t red_idx = shgeti(ctx->reduced_storage_types, impl2->type_name);
+        ptrdiff_t red_idx = emit_split_impl_is_reduced(ctx, iface_mangled, impl2->type_name) ? 0 : -1;
 
         /* Push function always accepts FULL struct (caller pushes concrete object) */
         iron_strbuf_appendf(sb,
@@ -901,17 +902,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             /* Realloc each used non-common field array */
             for (int fi = 0; fi < od->field_count; fi++) {
                 Iron_Field *f = (Iron_Field *)od->fields[fi];
-                bool any_used = true;
-                if (arrlen(iface_collection_vids) > 0) {
-                    any_used = false;
-                    for (int ci2 = 0; ci2 < (int)arrlen(iface_collection_vids); ci2++) {
-                        if (iron_layout_is_field_used(&ctx->layout,
-                                iface_collection_vids[ci2], f->name)) {
-                            any_used = true;
-                            break;
-                        }
-                    }
-                }
+                bool any_used = iron_layout_is_field_used(&ctx->layout,
+                    impl2->type_name, f->name);
                 bool is_common = false;
                 if (common_fields) {
                     for (int cfi = 0; cfi < (int)arrlen(common_fields); cfi++) {
@@ -947,17 +939,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             /* Copy each field to its own array */
             for (int fi = 0; fi < od->field_count; fi++) {
                 Iron_Field *f = (Iron_Field *)od->fields[fi];
-                bool any_used = true;
-                if (arrlen(iface_collection_vids) > 0) {
-                    any_used = false;
-                    for (int ci2 = 0; ci2 < (int)arrlen(iface_collection_vids); ci2++) {
-                        if (iron_layout_is_field_used(&ctx->layout,
-                                iface_collection_vids[ci2], f->name)) {
-                            any_used = true;
-                            break;
-                        }
-                    }
-                }
+                bool any_used = iron_layout_is_field_used(&ctx->layout,
+                    impl2->type_name, f->name);
                 bool is_common = false;
                 if (common_fields) {
                     for (int cfi = 0; cfi < (int)arrlen(common_fields); cfi++) {
@@ -1050,14 +1033,8 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                 Iron_ObjectDecl *od = impl2->decl;
                 for (int fi = 0; fi < od->field_count; fi++) {
                     Iron_Field *f = (Iron_Field *)od->fields[fi];
-                    bool any_used = false;
-                    for (int ci2 = 0; ci2 < (int)arrlen(iface_collection_vids); ci2++) {
-                        if (iron_layout_is_field_used(&ctx->layout,
-                                iface_collection_vids[ci2], f->name)) {
-                            any_used = true;
-                            break;
-                        }
-                    }
+                    bool any_used = iron_layout_is_field_used(&ctx->layout,
+                        impl2->type_name, f->name);
                     if (!any_used) continue;
                     /* Phase 50: Narrowing cast for AoS reduced field copy */
                     const char *narrowed_af = iron_vr_get_narrowed_type(

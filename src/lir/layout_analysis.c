@@ -1,19 +1,10 @@
 /* layout_analysis.c -- Phase 48: Field access analysis for layout optimization.
  *
- * Determines which fields are accessed through split collection operations.
- * Three analysis passes:
+ * 1. Which fields of each implementor a list of interface values stores
+ *    (iron_layout_analyze): one whole-module answer per (implementor,
+ *    field), see the comment above the analysis.
  *
- * 1. Direct field access analysis:
- *    Scans functions for GET_FIELD/SET_FIELD on values derived from split
- *    collection iteration (GET_INDEX results or LOADs of stored loop vars).
- *
- * 2. Method-based field analysis (interprocedural):
- *    For each interface with split collections, finds all method implementations
- *    and scans their bodies for GET_FIELD on `self` (first parameter).
- *    Fields accessed by any method are marked as used for all collections
- *    of that interface, since method dispatch means any method could be called.
- *
- * 3. SoA/AoS layout selection (Phase 48-02):
+ * 2. SoA/AoS layout selection (Phase 48-02, iron_layout_select):
  *    For each split-eligible for-loop, counts accessed fields per type and
  *    selects SoA when the access ratio is below IRON_SOA_THRESHOLD.
  *    Also detects common fields shared across all alive implementors.
@@ -21,282 +12,126 @@
 
 #include "lir/layout_analysis.h"
 #include "lir/emit_helpers.h"
+#include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
 #include <string.h>
 
-/* ── Internal helpers ────────────────────────────────────────────────────── */
-
-/* Format a field usage key: "collectionVid:fieldName" */
-static char *make_field_key(Iron_Arena *arena, IronLIR_ValueId collection_vid,
-                            const char *field_name) {
-    char buf[256];
-    int len = snprintf(buf, sizeof(buf), "%u:%s", collection_vid, field_name);
-    if (len < 0) len = 0;
-    char *key = iron_arena_strdup(arena, buf, (size_t)len);
-    if (!key) iron_oom_abort("layout_analysis.c:make_field_key");
-    return key;
-}
-
-/* Mark a field as used for a given collection. */
-static void mark_field_used(LayoutAnalysis *la, IronLIR_ValueId collection_vid,
-                            const char *field_name) {
-    char *key = make_field_key(la->arena, collection_vid, field_name);
-    shput(la->field_used, key, true);
-}
-
-/* ── Per-function direct access analysis ─────────────────────────────────── */
-
-static void analyze_function(LayoutAnalysis *la, IronLIR_Func *fn,
-                             Iron_SplitCollectionId *split_ids) {
-    if (!fn || fn->is_extern || fn->block_count == 0) return;
-
-    /* Map: GET_INDEX result vid -> source split collection vid */
-    struct { IronLIR_ValueId key; IronLIR_ValueId value; } *value_to_split = NULL;
-
-    /* Map: ALLOCA vid -> split collection vid (via STORE pattern) */
-    struct { IronLIR_ValueId key; IronLIR_ValueId value; } *alloca_to_split = NULL;
-
-    /* Pass 1: Find GET_INDEX instructions on split collections */
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *instr = blk->instrs[ii];
-            if (instr->kind == IRON_LIR_GET_INDEX && instr->id != IRON_LIR_VALUE_INVALID) {
-                IronLIR_ValueId array_vid = instr->index.array;
-                ptrdiff_t sp_idx = hmgeti(split_ids, array_vid);
-                if (sp_idx >= 0) {
-                    hmput(value_to_split, instr->id, array_vid);
-                }
-            }
-        }
-    }
-
-    /* Pass 2: Find STORE(alloca, get_index_result) patterns */
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *instr = blk->instrs[ii];
-            if (instr->kind == IRON_LIR_STORE) {
-                IronLIR_ValueId ptr_vid = instr->store.ptr;
-                IronLIR_ValueId val_vid = instr->store.value;
-                /* Check if the value being stored comes from a split GET_INDEX */
-                ptrdiff_t vi = hmgeti(value_to_split, val_vid);
-                if (vi >= 0) {
-                    IronLIR_ValueId split_vid = value_to_split[vi].value;
-                    /* Check ptr is an ALLOCA */
-                    if (ptr_vid < fn->next_value_id && fn->value_table &&
-                        fn->value_table[ptr_vid] &&
-                        fn->value_table[ptr_vid]->kind == IRON_LIR_ALLOCA) {
-                        hmput(alloca_to_split, ptr_vid, split_vid);
-                    }
-                }
-            }
-        }
-    }
-
-    /* Pass 3: Scan GET_FIELD / SET_FIELD and mark used fields */
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *instr = blk->instrs[ii];
-            if (instr->kind != IRON_LIR_GET_FIELD &&
-                instr->kind != IRON_LIR_SET_FIELD) continue;
-
-            const char *field_name = instr->field.field;
-            if (!field_name) continue;
-
-            /* Skip .count -- not a data field */
-            if (strcmp(field_name, "count") == 0) continue;
-
-            IronLIR_ValueId obj = instr->field.object;
-
-            /* Case A: object is directly a GET_INDEX result from split collection */
-            {
-                ptrdiff_t vi = hmgeti(value_to_split, obj);
-                if (vi >= 0) {
-                    mark_field_used(la, value_to_split[vi].value, field_name);
-                    continue;
-                }
-            }
-
-            /* Case B: object is a LOAD of an ALLOCA that traces to split collection */
-            if (obj < fn->next_value_id && fn->value_table &&
-                fn->value_table[obj] &&
-                fn->value_table[obj]->kind == IRON_LIR_LOAD) {
-                IronLIR_ValueId ptr_vid = fn->value_table[obj]->load.ptr;
-                ptrdiff_t ai = hmgeti(alloca_to_split, ptr_vid);
-                if (ai >= 0) {
-                    mark_field_used(la, alloca_to_split[ai].value, field_name);
-                    continue;
-                }
-            }
-        }
-    }
-
-    hmfree(value_to_split);
-    hmfree(alloca_to_split);
-}
-
-/* ── Method-based interprocedural analysis ───────────────────────────────── */
-
-/* Scan a method implementation for GET_FIELD/SET_FIELD on `self` (param 0).
- * Returns an stb_ds array of field names accessed. Caller must arrfree.
+/* ── Which fields a list of interface values stores ───────────────────────
  *
- * LIR pattern for methods:
- *   %1 = <param: self>           (parameter value, id = 1 for first param)
- *   %2 = alloca <object>         (name_hint: "self")
- *   store %2, %1                 (store param into alloca)
- *   ...
- *   %N = get_field %1.radius     (direct use of param value)
+ * A list of interface values keeps its elements per implementor, and may
+ * leave a field of an implementor out of that storage; an element read
+ * from the list is then rebuilt with that field zero. The rebuilt element
+ * is an ordinary value of the interface: it is passed to functions,
+ * narrowed by `match` or `is`, copied into other objects. So a field may
+ * be left out only when nothing in the whole program can read it, and the
+ * answer is one per (implementor, field) for the whole module: the struct
+ * of the list, every function that fills it and every function that reads
+ * it ask the same question and must get the same answer (#1692: the
+ * answer used to be kept per list literal, so a function that received
+ * the list, or read the field after a type test, disagreed with the
+ * storage and read zero).
  *
- * After optimization, GET_FIELD may reference %1 directly (parameter alias)
- * or through a LOAD from the self alloca.
+ * A field is kept when any of these holds:
+ *   1. some GET_FIELD or SET_FIELD in the module names it, on a value of
+ *      any type (by name: over-approximates, never misses a read written
+ *      in Iron);
+ *   2. it is not a plain scalar (a left-out field is rebuilt as `0`, which
+ *      is not a value of an object, String, list, rc or pointer type, and
+ *      would lose its destructor);
+ *   3. its implementor has a user `drop` (whose body may read any field);
+ *   4. its implementor can be read by code this module does not hold:
+ *      it is declared by a library stub, a function without a body
+ *      (runtime, extern or library) receives or returns it or its
+ *      interface, or the module has an unchecked pointer to it (C code or
+ *      a pointer cast reads the bytes).
  */
-static const char **collect_self_fields(IronLIR_Func *fn) {
-    const char **fields = NULL;  /* stb_ds array */
-    if (!fn || fn->is_extern || fn->block_count == 0) return fields;
-    if (fn->param_count == 0) return fields;
 
-    /* Set of value ids that represent `self`:
-     * 1. The first parameter value (id = 1 in LIR convention)
-     * 2. ALLOCAs named "self"
-     * 3. LOADs from those ALLOCAs */
-    struct { IronLIR_ValueId key; bool value; } *self_vids = NULL;
+typedef struct { const void *key; bool value; } LayoutPtrSet;
 
-    /* The first parameter value id is 1 (LIR convention: params start at 1) */
-    hmput(self_vids, (IronLIR_ValueId)1, true);
-
-    /* Also find ALLOCAs named "self" */
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *instr = blk->instrs[ii];
-            if (instr->kind == IRON_LIR_ALLOCA && instr->alloca.name_hint &&
-                strcmp(instr->alloca.name_hint, "self") == 0) {
-                hmput(self_vids, instr->id, true);
-            }
-        }
+/* Record every object and interface declaration `t` holds a value of. */
+static void note_escaping_type(Iron_Type *t, LayoutPtrSet **objs,
+                               LayoutPtrSet **ifaces, int depth) {
+    if (!t || depth > 16) return;
+    if (t->kind == IRON_TYPE_OBJECT) {
+        if (t->object.decl) hmput(*objs, (const void *)t->object.decl, true);
+        /* Box[T], Map[K, V] */
+        note_escaping_type(t->object.elem, objs, ifaces, depth + 1);
+        note_escaping_type(t->object.elem2, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_INTERFACE) {
+        if (t->interface.decl) hmput(*ifaces, (const void *)t->interface.decl, true);
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        note_escaping_type(t->nullable.inner, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_ARRAY) {
+        note_escaping_type(t->array.elem, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_RC) {
+        note_escaping_type(t->rc.inner, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_WEAK_RC) {
+        note_escaping_type(t->weak_rc.inner, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_PTR) {
+        note_escaping_type(t->ptr.pointee, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_VIEW) {
+        note_escaping_type(t->view.elem, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            note_escaping_type(t->tuple.elem_types[i], objs, ifaces, depth + 1);
     }
-
-    /* Find LOADs from self-related values */
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *instr = blk->instrs[ii];
-            if (instr->kind == IRON_LIR_LOAD &&
-                instr->id != IRON_LIR_VALUE_INVALID) {
-                if (hmgeti(self_vids, instr->load.ptr) >= 0) {
-                    hmput(self_vids, instr->id, true);
-                }
-            }
-        }
-    }
-
-    /* Scan GET_FIELD/SET_FIELD on self-related values */
-    struct { char *key; bool value; } *seen = NULL;
-    sh_new_strdup(seen);
-
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *instr = blk->instrs[ii];
-            if (instr->kind != IRON_LIR_GET_FIELD &&
-                instr->kind != IRON_LIR_SET_FIELD) continue;
-
-            const char *fname = instr->field.field;
-            if (!fname) continue;
-
-            if (hmgeti(self_vids, instr->field.object) >= 0 &&
-                shgeti(seen, fname) < 0) {
-                shput(seen, fname, true);
-                arrput(fields, fname);
-            }
-        }
-    }
-
-    hmfree(self_vids);
-    shfree(seen);
-    return fields;
 }
 
-/* Analyze interface methods to find which fields they access on self.
- * For each split collection of an interface, mark those fields as used. */
-static void analyze_method_fields(LayoutAnalysis *la, IronLIR_Module *module,
-                                  Iron_SplitCollectionId *split_collection_ids,
-                                  Iron_IfaceRegistry *iface_reg) {
-    if (!iface_reg || !split_collection_ids) return;
-
-    /* For each interface in the registry */
-    for (int ri = 0; ri < (int)shlen(iface_reg->map); ri++) {
-        Iron_IfaceEntry *entry = &iface_reg->map[ri].value;
-        if (entry->alive_count == 0) continue;
-
-        /* Collect all split collection ValueIds for this interface */
-        IronLIR_ValueId *coll_vids = NULL;
-        for (ptrdiff_t si = 0; si < hmlen(split_collection_ids); si++) {
-            /* The split_collection_ids maps vid -> mangled interface name.
-             * We need to check if this matches the current interface. */
-            const char *stored_name = split_collection_ids[si].value;
-            const char *mangled = emit_mangle_name(entry->iface_name, la->arena);
-            if (strcmp(stored_name, mangled) == 0) {
-                arrput(coll_vids, split_collection_ids[si].key);
-            }
-        }
-
-        if (arrlen(coll_vids) == 0) {
-            arrfree(coll_vids);
-            continue;
-        }
-
-        /* For each alive implementor, find its method functions and analyze */
-        for (int j = 0; j < entry->impl_count; j++) {
-            Iron_IfaceImpl *impl = &entry->impls[j];
-            if (!impl->is_alive) continue;
-
-            /* Build lowercase type name prefix for matching LIR function names.
-             * LIR convention: "circle_area" for Circle.area() */
-            char lower_type[256];
-            {
-                size_t tl = strlen(impl->type_name);
-                if (tl >= sizeof(lower_type)) tl = sizeof(lower_type) - 1;
-                for (size_t ci = 0; ci < tl; ci++)
-                    lower_type[ci] = (char)((impl->type_name[ci] >= 'A' &&
-                                              impl->type_name[ci] <= 'Z')
-                        ? impl->type_name[ci] + 32
-                        : impl->type_name[ci]);
-                lower_type[tl] = '\0';
-            }
-            char prefix[512];
-            snprintf(prefix, sizeof(prefix), "%s_", lower_type);
-            size_t prefix_len = strlen(prefix);
-
-            /* Find all functions that are methods of this implementor */
-            for (int fi = 0; fi < module->func_count; fi++) {
-                IronLIR_Func *fn = module->funcs[fi];
-                if (!fn || fn->is_extern) continue;
-
-                /* Match LIR function name pattern: <lowercase_type>_<method>
-                 * and must have at least one parameter (self) */
-                if (fn->name && strncmp(fn->name, prefix, prefix_len) == 0 &&
-                    fn->param_count >= 1) {
-                    /* This is a method of this implementor type.
-                     * Collect which fields it accesses on self. */
-                    const char **self_fields = collect_self_fields(fn);
-                    for (int k = 0; k < (int)arrlen(self_fields); k++) {
-                        /* Mark field as used for all collections of this interface */
-                        for (int ci = 0; ci < (int)arrlen(coll_vids); ci++) {
-                            mark_field_used(la, coll_vids[ci], self_fields[k]);
-                        }
-                    }
-                    arrfree(self_fields);
-                }
-            }
-        }
-
-        arrfree(coll_vids);
+/* An unchecked pointer anywhere in `t`: what it points to escapes. */
+static void note_unchecked_pointee(Iron_Type *t, LayoutPtrSet **objs,
+                                   LayoutPtrSet **ifaces, int depth) {
+    if (!t || depth > 16) return;
+    if (t->kind == IRON_TYPE_PTR) {
+        if (t->ptr.is_unchecked)
+            note_escaping_type(t->ptr.pointee, objs, ifaces, 0);
+        else
+            note_unchecked_pointee(t->ptr.pointee, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        note_unchecked_pointee(t->nullable.inner, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_OBJECT) {
+        note_unchecked_pointee(t->object.elem, objs, ifaces, depth + 1);
+        note_unchecked_pointee(t->object.elem2, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_ARRAY) {
+        note_unchecked_pointee(t->array.elem, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_VIEW) {
+        note_unchecked_pointee(t->view.elem, objs, ifaces, depth + 1);
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            note_unchecked_pointee(t->tuple.elem_types[i], objs, ifaces, depth + 1);
     }
+}
+
+static void mark_field_used(LayoutAnalysis *la, const char *type_name,
+                            const char *field_name) {
+    char buf[512];
+    int len = snprintf(buf, sizeof(buf), "%s:%s", type_name, field_name);
+    if (len < 0 || (size_t)len >= sizeof(buf)) {
+        /* A name too long for the key: the query cannot find it either
+         * and answers "used" (iron_layout_is_field_used). */
+        la->key_overflow = true;
+        return;
+    }
+    shput(la->field_used, buf, true);
+}
+
+/* The LIR name of a type's user drop: the lowercased type name + "_drop",
+ * as in emit_helpers. */
+static bool module_has_user_drop(IronLIR_Module *module, const char *type_name) {
+    char dn[256];
+    size_t tl = strlen(type_name);
+    if (tl + 6 >= sizeof(dn)) return true;   /* cannot tell: keep the fields */
+    for (size_t ci = 0; ci < tl; ci++) {
+        char ch = type_name[ci];
+        dn[ci] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
+    }
+    memcpy(dn + tl, "_drop", 6);
+    for (int mf = 0; mf < module->func_count; mf++)
+        if (module->funcs[mf] && module->funcs[mf]->name &&
+            strcmp(module->funcs[mf]->name, dn) == 0)
+            return true;
+    return false;
 }
 
 /* ── SoA/AoS layout selection helpers (Phase 48-02) ─────────────────────── */
@@ -381,90 +216,88 @@ static const char *layout_annotation_to_c(const char *name) {
 
 void iron_layout_analyze(LayoutAnalysis *la,
                          IronLIR_Module *module,
-                         Iron_SplitCollectionId *split_collection_ids,
                          Iron_IfaceRegistry *iface_reg) {
-    if (!la || !module || !split_collection_ids) return;
+    if (!la || !module) return;
 
-    /* Initialize the string hash map */
     sh_new_strdup(la->field_used);
 
-    /* Pass 1: Direct field access analysis (intraprocedural) */
+    /* stb_ds string set: every field name some GET_FIELD/SET_FIELD reads
+     * or writes, anywhere in the module. */
+    struct { char *key; bool value; } *names = NULL;
+    sh_new_strdup(names);
+    LayoutPtrSet *whole_objs = NULL;    /* Iron_ObjectDecl * read elsewhere */
+    LayoutPtrSet *whole_ifaces = NULL;  /* Iron_InterfaceDecl * read elsewhere */
+
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
-        analyze_function(la, fn, split_collection_ids);
+        if (!fn) continue;
+        bool bodiless = fn->is_extern || fn->block_count == 0;
+        for (int pi = 0; pi < fn->param_count; pi++) {
+            Iron_Type *pt = fn->params[pi].type;
+            if (bodiless) note_escaping_type(pt, &whole_objs, &whole_ifaces, 0);
+            else note_unchecked_pointee(pt, &whole_objs, &whole_ifaces, 0);
+        }
+        if (bodiless) {
+            note_escaping_type(fn->return_type, &whole_objs, &whole_ifaces, 0);
+            continue;
+        }
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *instr = blk->instrs[ii];
+                if ((instr->kind == IRON_LIR_GET_FIELD ||
+                     instr->kind == IRON_LIR_SET_FIELD) && instr->field.field)
+                    shput(names, instr->field.field, true);
+                note_unchecked_pointee(instr->type, &whole_objs, &whole_ifaces, 0);
+            }
+        }
     }
 
-    /* Pass 2: Method-based analysis (interprocedural) -- marks fields accessed
-     * by interface method implementations as used for all collections of that
-     * interface. This handles the common case where fields are accessed through
-     * method calls (e.g., self.radius in Circle.area()). */
-    analyze_method_fields(la, module, split_collection_ids, iface_reg);
-
-    /* Pass 3: only plain scalar fields may be left out of the per-type
-     * storage. A left-out field is rebuilt as `0`, which is not a value of
-     * an object, String, list, rc or pointer type, and it would lose its
-     * destructor (a field with drop, an rc field or a list field changes
-     * observable behaviour when it silently disappears). */
-    if (iface_reg && split_collection_ids) {
+    if (iface_reg) {
         for (int ri = 0; ri < (int)shlen(iface_reg->map); ri++) {
             Iron_IfaceEntry *entry = &iface_reg->map[ri].value;
-            const char *mangled = emit_mangle_name(entry->iface_name, la->arena);
-            for (ptrdiff_t si = 0; si < hmlen(split_collection_ids); si++) {
-                if (strcmp(split_collection_ids[si].value, mangled) != 0) continue;
-                IronLIR_ValueId cv = split_collection_ids[si].key;
-                for (int j = 0; j < entry->impl_count; j++) {
-                    Iron_ObjectDecl *od = entry->impls[j].decl;
-                    if (!od) continue;
-                    /* A drop body may read any field: an implementor with a
-                     * user drop keeps all of them. (Its LIR name is the
-                     * lowercased type name + "_drop", as in emit_helpers.) */
-                    bool has_drop = false;
-                    if (od->name) {
-                        char dn[256];
-                        size_t tl = strlen(od->name);
-                        if (tl + 6 < sizeof(dn)) {
-                            for (size_t ci = 0; ci < tl; ci++) {
-                                char ch = od->name[ci];
-                                dn[ci] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
-                            }
-                            memcpy(dn + tl, "_drop", 6);
-                            for (int mf = 0; mf < module->func_count; mf++)
-                                if (module->funcs[mf] && module->funcs[mf]->name &&
-                                    strcmp(module->funcs[mf]->name, dn) == 0) {
-                                    has_drop = true;
-                                    break;
-                                }
-                        }
-                    }
-                    for (int fi = 0; fi < od->field_count; fi++) {
-                        Iron_Field *f = (Iron_Field *)od->fields[fi];
-                        if (!f || !f->name) continue;
-                        Iron_Type *ft = f->resolved_type ? f->resolved_type
-                                                         : f->field_type_cached;
-                        bool scalar = ft && (iron_type_is_integer(ft) ||
-                                             iron_type_is_float(ft) ||
-                                             ft->kind == IRON_TYPE_BOOL);
-                        if (!scalar || has_drop) mark_field_used(la, cv, f->name);
-                    }
+            bool iface_whole = entry->iface_decl &&
+                (hmgeti(whole_ifaces, (const void *)entry->iface_decl) >= 0 ||
+                 iron_origin_is_library_stub(entry->iface_decl->span.filename));
+            for (int j = 0; j < entry->impl_count; j++) {
+                Iron_IfaceImpl *impl = &entry->impls[j];
+                Iron_ObjectDecl *od = impl->decl;
+                if (!od || !impl->type_name) continue;
+                bool whole = iface_whole ||
+                    hmgeti(whole_objs, (const void *)od) >= 0 ||
+                    iron_origin_is_library_stub(od->span.filename) ||
+                    module_has_user_drop(module, od->name ? od->name : impl->type_name);
+                for (int fi = 0; fi < od->field_count; fi++) {
+                    Iron_Field *f = (Iron_Field *)od->fields[fi];
+                    if (!f || !f->name) continue;
+                    Iron_Type *ft = f->resolved_type ? f->resolved_type
+                                                     : f->field_type_cached;
+                    bool scalar = ft && (iron_type_is_integer(ft) ||
+                                         iron_type_is_float(ft) ||
+                                         ft->kind == IRON_TYPE_BOOL);
+                    if (whole || !scalar || shgeti(names, f->name) >= 0)
+                        mark_field_used(la, impl->type_name, f->name);
                 }
             }
         }
     }
+
+    shfree(names);
+    hmfree(whole_objs);
+    hmfree(whole_ifaces);
 }
 
 bool iron_layout_is_field_used(LayoutAnalysis *la,
-                               IronLIR_ValueId collection_vid,
+                               const char *type_name,
                                const char *field_name) {
     /* Conservative: if no analysis was performed, assume all fields used */
-    if (!la || !la->field_used) return true;
+    if (!la || !la->field_used || la->key_overflow) return true;
+    if (!type_name || !field_name) return true;
 
-    char buf[256];
-    snprintf(buf, sizeof(buf), "%u:%s", collection_vid, field_name);
-    ptrdiff_t idx = shgeti(la->field_used, buf);
-    if (idx >= 0) return la->field_used[idx].value;
-
-    /* Not found -> field was never accessed -> dead */
-    return false;
+    char buf[512];
+    int len = snprintf(buf, sizeof(buf), "%s:%s", type_name, field_name);
+    if (len < 0 || (size_t)len >= sizeof(buf)) return true;
+    return shgeti(la->field_used, buf) >= 0;
 }
 
 void iron_layout_select(LayoutAnalysis *la,
@@ -575,7 +408,7 @@ void iron_layout_select(LayoutAnalysis *la,
 
                     /* Count how many of this type's fields are accessed:
                      * - directly in the loop body (body_fields)
-                     * - through method calls (via field_used from interprocedural analysis) */
+                     * - anywhere in the program (the fields the list stores) */
                     int accessed = 0;
                     Iron_ObjectDecl *od = impl->decl;
                     for (int fdi = 0; fdi < od->field_count; fdi++) {
@@ -585,13 +418,11 @@ void iron_layout_select(LayoutAnalysis *la,
                             accessed++;
                             continue;
                         }
-                        /* Check method-based access via field_used */
-                        if (la->field_used) {
-                            char fbuf[256];
-                            snprintf(fbuf, sizeof(fbuf), "%u:%s", split_arr_vid, f->name);
-                            if (shgeti(la->field_used, fbuf) >= 0) {
-                                accessed++;
-                            }
+                        /* A field the list stores is rebuilt on every
+                         * element read, whether this loop reads it or not */
+                        if (la->field_used &&
+                            iron_layout_is_field_used(la, impl->type_name, f->name)) {
+                            accessed++;
                         }
                     }
 

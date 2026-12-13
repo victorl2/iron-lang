@@ -233,7 +233,14 @@ typedef struct {
     IronLIR_ValueId split_loop_var_alloca;
     IronLIR_ValueId split_loop_item_vid;
 
-    /* Map of type names that use reduced storage (type_name -> true) (Phase 48) */
+    /* Reduced storage (Phase 48). Two kinds of key:
+     *   "<iface_mangled>:<TypeName>"  the list of that interface stores this
+     *                                 implementor as Iron_<Type>_Stor;
+     *   "<TypeName>"                  the Iron_<Type>_Stor typedef is emitted.
+     * The decision is per interface: an implementor of two interfaces can
+     * be reduced in the list of one and stored whole in the other's (one
+     * of them has an element assignment, say). Ask
+     * emit_split_impl_is_reduced. */
     struct { char *key; bool value; } *reduced_storage_types;
     /* Interfaces with an element assignment `xs[i] = v` on one of their
      * lists: their implementors are stored whole (AoS, no reduced storage)
@@ -587,6 +594,17 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
 /* A value of one function in a module-wide map. ValueIds are numbered per
  * function, so the monomorphic collection analysis, which spans functions,
  * keys each value with its function's index (#1221). */
+/* Whether the list of `iface_mangled` stores implementor `type_name` as
+ * its reduced struct. */
+static inline bool emit_split_impl_is_reduced(EmitCtx *ctx, const char *iface_mangled,
+                                              const char *type_name) {
+    char key[768];
+    int n = snprintf(key, sizeof(key), "%s:%s", iface_mangled, type_name);
+    if (n < 0 || (size_t)n >= sizeof(key)) return false;
+    return ctx->reduced_storage_types &&
+           shgeti(ctx->reduced_storage_types, key) >= 0;
+}
+
 static inline uint64_t emit_mono_key(int func_index, IronLIR_ValueId vid) {
     return ((uint64_t)(uint32_t)func_index << 32) | (uint64_t)vid;
 }

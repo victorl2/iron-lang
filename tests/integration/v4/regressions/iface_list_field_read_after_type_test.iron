@@ -1,0 +1,80 @@
+-- #1692: an element of a list of interface values is a value of the
+-- interface like any other. A field read after a type test (`match`, `is`),
+-- in the loop or in a function the element is passed to, read zero when no
+-- method of the interface read that field: the list had left it out.
+interface Body {
+    readonly func ident() -> Int
+}
+object Ball impl Body {
+    val id: Int
+    val m: Int
+    readonly func ident() -> Int { return self.id }
+}
+object Cube impl Body {
+    val id: Int
+    val m: Int
+    val e: Int
+    readonly func ident() -> Int { return self.id }
+}
+func extra(b: Body) -> Int {
+    match b {
+        Ball(q) -> { return q.m }
+        Cube(c) -> { return c.e }
+    }
+    return 0
+}
+func cube_e(c: Cube) -> Int { return c.e }
+object Holder {
+    val b: Body
+}
+func main() {
+    -- a plain list, the loop narrows the element itself
+    val zs: [Body] = [Ball(1, 2), Cube(7, 8, 9)]
+    var n = 0
+    for b in zs {
+        match b {
+            Ball(q) -> { n = n + q.m }
+            Cube(c) -> { n = n + cube_e(c) }
+        }
+    }
+    println("plain {n} {extra(zs[1])}")
+
+    -- a callee narrows it
+    n = 0
+    for b in zs { n = n + extra(b) }
+    println("plain callee {n}")
+
+    -- the same with the list stored field by field
+    val xs: [Body, layout: soa] = [Ball(1, 2), Cube(7, 8, 9)]
+    n = 0
+    for b in xs {
+        match b {
+            Ball(q) -> { n = n + q.m }
+            Cube(c) -> { n = n + c.e }
+        }
+    }
+    println("soa {n} {extra(xs[0])}")
+    n = 0
+    for b in xs { n = n + extra(b) }
+    println("soa callee {n}")
+
+    -- and one implementor after another
+    val us: [Body, unordered] = [Ball(1, 2), Cube(7, 8, 9)]
+    n = 0
+    for b in us {
+        match b {
+            Ball(q) -> { n = n + q.m }
+            Cube(c) -> { n = n + c.e }
+        }
+    }
+    println("unordered {n}")
+    n = 0
+    for b in us { n = n + extra(b) }
+    println("unordered callee {n}")
+
+    -- a copy of an element keeps every field
+    val f = zs[1].copy()
+    if f is Cube { println("copy {f.e} {f.m}") }
+    val h = Holder(xs[1].copy())
+    println("held {extra(h.b)}")
+}

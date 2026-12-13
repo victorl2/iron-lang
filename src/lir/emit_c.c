@@ -5929,24 +5929,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         char soa_key[768];
                         snprintf(soa_key, sizeof(soa_key), "%s:%s", sp_iface, impl2->type_name);
                         bool el_soa = ctx->soa_types && shgeti(ctx->soa_types, soa_key) >= 0;
-                        bool el_reduced = ctx->reduced_storage_types &&
-                            shgeti(ctx->reduced_storage_types, impl2->type_name) >= 0;
+                        bool el_reduced = emit_split_impl_is_reduced(
+                            ctx, sp_iface, impl2->type_name);
                         emit_indent(sb, ind + 1);
                         iron_strbuf_appendf(sb, "case %d: {\n", impl2->tag);
                         if (el_soa && impl2->decl) {
                             const char *im2 = emit_mangle_name(impl2->type_name, ctx->arena);
                             emit_indent(sb, ind + 2);
                             iron_strbuf_appendf(sb, "%s _el = {0};\n", im2);
-                            IronLIR_ValueId *cvids = NULL;
-                            for (ptrdiff_t si = 0; si < hmlen(ctx->split_collection_ids); si++)
-                                if (strcmp(ctx->split_collection_ids[si].value, sp_iface) == 0)
-                                    arrput(cvids, ctx->split_collection_ids[si].key);
                             Iron_ObjectDecl *od = impl2->decl;
                             for (int fi = 0; fi < od->field_count; fi++) {
                                 Iron_Field *f = (Iron_Field *)od->fields[fi];
-                                bool used = arrlen(cvids) == 0;
-                                for (int ci2 = 0; !used && ci2 < (int)arrlen(cvids); ci2++)
-                                    used = iron_layout_is_field_used(&ctx->layout, cvids[ci2], f->name);
+                                bool used = iron_layout_is_field_used(&ctx->layout,
+                                    impl2->type_name, f->name);
                                 if (!used) continue;
                                 const char *nw = iron_vr_get_narrowed_type(&ctx->value_range,
                                     impl2->type_name, f->name);
@@ -5963,7 +5958,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                     arr_s, lower_name,
                                     emit_c_user_identifier(f->name, ctx->arena), sub_s);
                             }
-                            arrfree(cvids);
                             emit_indent(sb, ind + 2);
                             emit_val(sb, instr->id);
                             iron_strbuf_appendf(sb, " = %s_from_%s(_el);\n", sp_iface,
@@ -14054,8 +14048,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                         const char *lower_name = emit_c_lower_user_identifier(
                             impl2->type_name, ctx->arena);
                         /* Phase 48: Check if this type uses reduced storage */
-                        bool type_is_reduced = (shgeti(ctx->reduced_storage_types,
-                                                       impl2->type_name) >= 0);
+                        bool type_is_reduced = emit_split_impl_is_reduced(
+                            ctx, sp_iface, impl2->type_name);
                         /* Phase 48-02: Check if this type uses SoA layout */
                         char loop_soa_key[768];
                         snprintf(loop_soa_key, sizeof(loop_soa_key), "%s:%s",
@@ -14084,26 +14078,10 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                             emit_indent(sb, ctx->indent + 2);
                             iron_strbuf_appendf(sb, "%s _tmp_%s = {0};\n", im2, lower_name);
                             Iron_ObjectDecl *od = impl2->decl;
-                            IronLIR_ValueId *cvids = NULL;
-                            if (ctx->split_collection_ids) {
-                                for (ptrdiff_t si = 0; si < hmlen(ctx->split_collection_ids); si++) {
-                                    if (strcmp(ctx->split_collection_ids[si].value, sp_iface) == 0)
-                                        arrput(cvids, ctx->split_collection_ids[si].key);
-                                }
-                            }
                             for (int fi = 0; fi < od->field_count; fi++) {
                                 Iron_Field *f = (Iron_Field *)od->fields[fi];
-                                bool any_used = true;
-                                if (arrlen(cvids) > 0) {
-                                    any_used = false;
-                                    for (int ci2 = 0; ci2 < (int)arrlen(cvids); ci2++) {
-                                        if (iron_layout_is_field_used(&ctx->layout,
-                                                cvids[ci2], f->name)) {
-                                            any_used = true;
-                                            break;
-                                        }
-                                    }
-                                }
+                                bool any_used = iron_layout_is_field_used(&ctx->layout,
+                                    impl2->type_name, f->name);
                                 if (!any_used) continue;
                                 /* Phase 50: Widening cast for SoA field read */
                                 const char *narrowed_sw = iron_vr_get_narrowed_type(
@@ -14128,7 +14106,6 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                                 iron_strbuf_appendf(sb, ".%s_%s[_sp_i];\n",
                                     lower_name, emit_c_user_identifier(f->name, ctx->arena));
                             }
-                            arrfree(cvids);
                             emit_indent(sb, ctx->indent + 2);
                             iron_strbuf_appendf(sb, "%s ", sp_iface);
                             emit_val(sb, matched->get_index_vid);
@@ -14141,23 +14118,10 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                             emit_indent(sb, ctx->indent + 2);
                             iron_strbuf_appendf(sb, "%s _tmp_%s = {0};\n", im2, lower_name);
                             Iron_ObjectDecl *od = impl2->decl;
-                            IronLIR_ValueId *cvids = NULL;
-                            if (ctx->split_collection_ids) {
-                                for (ptrdiff_t si = 0; si < hmlen(ctx->split_collection_ids); si++) {
-                                    if (strcmp(ctx->split_collection_ids[si].value, sp_iface) == 0)
-                                        arrput(cvids, ctx->split_collection_ids[si].key);
-                                }
-                            }
                             for (int fi = 0; fi < od->field_count; fi++) {
                                 Iron_Field *f = (Iron_Field *)od->fields[fi];
-                                bool any_used = false;
-                                for (int ci2 = 0; ci2 < (int)arrlen(cvids); ci2++) {
-                                    if (iron_layout_is_field_used(&ctx->layout,
-                                            cvids[ci2], f->name)) {
-                                        any_used = true;
-                                        break;
-                                    }
-                                }
+                                bool any_used = iron_layout_is_field_used(&ctx->layout,
+                                    impl2->type_name, f->name);
                                 if (!any_used) continue;
                                 /* Phase 50: Widening cast for AoS reduced field read */
                                 const char *narrowed_aw = iron_vr_get_narrowed_type(
@@ -14182,7 +14146,6 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                                 iron_strbuf_appendf(sb, ".%s_items[_sp_i].%s;\n",
                                     lower_name, emit_c_user_identifier(f->name, ctx->arena));
                             }
-                            arrfree(cvids);
                             emit_indent(sb, ctx->indent + 2);
                             iron_strbuf_appendf(sb, "%s ", sp_iface);
                             emit_val(sb, matched->get_index_vid);
