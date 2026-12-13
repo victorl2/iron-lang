@@ -1,0 +1,28 @@
+-- B3 (#1765): the receiver is a field of a global, and the method replaces the global
+-- that holds it.
+object G {
+    var list: [Int]
+    var other: [Int]
+    var n: Int
+    init() {
+        self.list = [1, 2]
+        self.other = []
+        self.n = 0
+    }
+    func walk() {
+        for x in self.list {
+            renew()
+            println("{x}")
+        }
+    }
+}
+object World {
+    var g: G
+    init() { self.g = G() }
+}
+var w: World = World()
+func renew() { w = World() }
+//iron:borrow
+func main() {
+    w.g.walk()
+}

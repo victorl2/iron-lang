@@ -1,0 +1,23 @@
+-- B3 (#1765): the loop is over the list of the global and the change is of the list of
+-- the receiver, which is that global.
+object G {
+    var list: [Int]
+    var other: [Int]
+    var n: Int
+    init() {
+        self.list = [1, 2]
+        self.other = []
+        self.n = 0
+    }
+    func walk() {
+        for x in g.list {
+            self.list = []
+            println("{x}")
+        }
+    }
+}
+var g: G = G()
+//iron:borrow
+func main() {
+    g.walk()
+}

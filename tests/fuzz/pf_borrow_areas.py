@@ -72,6 +72,17 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            does not run the function in its loop; drawn only when
            PF_BORROW_AREAS names it.
 
+  clash     a function that holds a list under one name (a `for` loop over
+           a list of its receiver, of a `var` parameter, behind a handle it
+           is given, or of a global) and changes a list under another (a
+           global, its receiver, a second parameter), called so that the
+           two names are one place (#1765): the receiver is the global, the
+           argument is, one handle is given twice; directly or through
+           functions that hand the place on. Near misses, which are exact:
+           the call gives two different places, the other list is changed,
+           the change comes after the loop; drawn only when
+           PF_BORROW_AREAS names it.
+
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
   - a program the generator built so that a rule is broken on every run
@@ -2566,6 +2577,137 @@ def area_blocks(g):
     return b
 
 
+def area_clash(g):
+    """Two names of one list across a call (#1765).
+
+    `cwalk` holds the list `xs` of the place named by `hold` in a `for`
+    loop and changes `xs` of the place named by `via`:
+
+      self_global    its receiver, and the global `cg`
+      var_global     its `var` parameter, and the global `cg`
+      handle_global  the object behind its handle parameter, and the one
+                     behind the global handle `ch`
+      global_self    the global `cg`, and its receiver
+      self_var       its receiver, and its `var` parameter
+      two_handles    the objects behind its two handle parameters
+
+    The change is written in the loop (`direct`), in a function or method
+    the loop calls (`call`), or in a lambda given to a function that runs
+    it (`lambda`), and the scenario reaches `cwalk` itself or through one
+    or two functions that hand their place on. A break gives `cwalk` one
+    place under both names and aborts at the list's run-time check. Near
+    misses (`g.safe`), which are exact: the call gives two places
+    (`distinct`), the list changed is the other one of the object
+    (`other`), the change comes after the loop (`after`)."""
+    g.family = 'clash'
+    shape = g.pick('self_global', 'self_global', 'var_global', 'handle_global', 'global_self',
+                   'self_var', 'two_handles')
+    op = g.pick('clear', 'pop', 'replace')
+    near = g.pick(None, None, None, 'distinct', 'other', 'after')
+    relay = g.pick(0, 0, 1, 2)
+    # the name the change goes through, in `cwalk`
+    target = {'self_global': 'cg', 'var_global': 'cg', 'handle_global': 'ch', 'global_self': 'self',
+              'self_var': 'o', 'two_handles': 'b'}[shape]
+    held = {'self_global': 'self', 'var_global': 'o', 'handle_global': 'a', 'global_self': 'cg',
+            'self_var': 'self', 'two_handles': 'a'}[shape]
+    far = target in ('cg', 'ch')
+    via = g.pick('direct', 'call', 'lambda') if far else g.pick('direct', 'call')
+    whole = shape in ('self_global', 'var_global') and via != 'lambda' and near != 'other' and \
+        g.chance(0.2)
+    g.tag(shape, op, via, f'relay{relay}', 'whole' if whole else 'list', near or 'breaks')
+    field = 'quiet' if near == 'other' else 'xs'
+
+    def change_of(t):
+        if whole:
+            return f'{t} = CG()'
+        if op == 'replace':
+            return f'{t}.{field} = []'
+        # a near miss runs to its end: a list may be popped more often than
+        # it has elements
+        return f'{t}.{field}.{"clear" if op == "pop" and near else op}()'
+
+    methods, funcs = [], []
+    if via == 'direct':
+        change = change_of(target)
+    elif via == 'lambda':
+        change = 'crun(func() {\n    ' + change_of(target) + '\n})'
+        funcs.append('func crun(f: func() -> Void) {\n    f()\n}')
+    elif far:
+        change = 'cchange()'
+        funcs.append('func cchange() {\n    ' + change_of(target) + '\n}')
+    else:
+        change = f'{target}.cchange()'
+        methods.append('func cchange() {\n    ' + change_of('self') + '\n}')
+    loop = [f'for x in {held}.xs {{']
+    if near != 'after':
+        loop += ['    ' + x for x in change.split('\n')]
+    loop += [f'    {"self" if shape in ("self_global", "global_self", "self_var") else held}.n += x', '}']
+    if near == 'after':
+        loop += change.split('\n')
+
+    def decl(name, params, body, method):
+        text = f'func {name}({params}) {{\n' + '\n'.join('    ' + x for x in body) + '\n}'
+        (methods if method else funcs).append(text)
+
+    # (parameters, the arguments a relay hands on, is a method, bump a `var` parameter)
+    params, hand, method = {
+        'self_global': ('', '', True), 'global_self': ('', '', True),
+        'var_global': ('var o: CG', 'o', False), 'handle_global': ('a: shared CG', 'a', False),
+        'self_var': ('var o: CG', 'o', True),
+        'two_handles': ('a: shared CG, b: shared CG', 'a, b', False)}[shape]
+    bump = ['o.n += 1'] if 'var o' in params else []
+    decl('cwalk', params, bump + loop, method)
+    run = 'cwalk'
+    for i in range(relay):
+        name = f'crelay{i + 1}'
+        decl(name, params, bump + [f'{"self." if method else ""}{run}({hand})'], method)
+        run = name
+
+    g.tops.append('object CG {\n    var xs: [Int]\n    var quiet: [Int]\n    var n: Int\n'
+                  '    init() {\n        self.xs = [1, 2, 3]\n        self.quiet = [4, 5, 6]\n'
+                  '        self.n = 0\n    }' +
+                  ''.join('\n' + '\n'.join('    ' + x for x in m.split('\n')) for m in methods) +
+                  '\n}')
+    if 'cg' in (target, held):
+        g.tops.append('var cg: CG = CG()')
+    if target == 'ch':
+        g.tops.append('var ch: shared CG = shared CG()')
+    g.tops.extend(funcs)
+
+    b = Body()
+    distinct = near == 'distinct'
+    if shape in ('self_global', 'global_self'):
+        if distinct:
+            b.line('var l = CG()')
+        b.line(f'{"l" if distinct else "cg"}.{run}()')
+        b.line('println("{cg.xs.len()} {cg.n}")')
+    elif shape == 'var_global':
+        if distinct:
+            b.line('var l = CG()')
+        b.line(f'{run}({"l" if distinct else "cg"})')
+        b.line('println("{cg.xs.len()} {cg.n}")')
+    elif shape == 'handle_global':
+        if distinct:
+            b.line('val k = shared CG()')
+        b.line(f'{run}({"k" if distinct else "ch"})')
+        b.line('println("{ch.xs.len()} {ch.n}")')
+    elif shape == 'self_var':
+        b.line('var l = CG()')
+        if distinct:
+            b.line('var m = CG()')
+        b.line(f'l.{run}({"m" if distinct else "l"})')
+        b.line('println("{l.xs.len()} {l.n}")')
+    else:
+        b.line('val k = shared CG()')
+        if distinct:
+            b.line('val j = shared CG()')
+        b.line(f'{run}(k, {"j" if distinct else "k"})')
+        b.line('println("{k.xs.len()} {k.n}")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -2575,7 +2717,7 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
-       'wide': area_wide, 'blocks': area_blocks}
+       'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash}
 
 
 def choose(g):
@@ -2622,7 +2764,7 @@ def settle(g, res):
             st = res['status'] = 'clean'
         elif g.safe and st == 'false_reject':
             res['status'] = 'over_reject'
-    if g.family in ('wide', 'blocks'):
+    if g.family in ('wide', 'blocks', 'clash'):
         # the run-time checks see every break drawn and the near misses are
         # exact: a break that is not rejected and a near miss that is fail
         if g.safe and st == 'false_reject':

@@ -1,0 +1,25 @@
+-- B3 (#1765): a function loops over a list behind the handle it is given and replaces
+-- it through the global that holds the same handle.
+object G {
+    var list: [Int]
+    var other: [Int]
+    var n: Int
+    init() {
+        self.list = [1, 2]
+        self.other = []
+        self.n = 0
+    }
+    func size() -> Int { return self.list.len() }
+}
+var h: shared G = shared G()
+func hw() { h.list = [] }
+func f(a: shared G) {
+    for x in a.list {
+        hw()
+        println("{x}")
+    }
+}
+//iron:borrow
+func main() {
+    f(h)
+}

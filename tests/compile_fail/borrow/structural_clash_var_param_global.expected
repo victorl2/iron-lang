@@ -1,0 +1,1 @@
+error[E0377]: cannot call `relay` here: it changes list `g.list` while its own `for` loop over it is running
