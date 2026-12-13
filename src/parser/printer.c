@@ -829,7 +829,19 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *n = (Iron_ValDecl *)node;
             print_leading_comments(ctx, n->doc_comment, n->directives, n->directive_count);
-            iron_strbuf_appendf(ctx->sb, "val %s", n->name);
+            if (n->binding_count > 0) {
+                /* `val (a, _) = e`: the names are in binding_names and
+                 * `name` is unset. It was printed as `val (null)`, so a
+                 * generic function taking a tuple apart had no instance
+                 * that parsed. */
+                iron_strbuf_appendf(ctx->sb, "val (");
+                for (int i = 0; i < n->binding_count; i++)
+                    iron_strbuf_appendf(ctx->sb, "%s%s", i > 0 ? ", " : "",
+                                        n->binding_names[i] ? n->binding_names[i] : "_");
+                iron_strbuf_appendf(ctx->sb, ")");
+            } else {
+                iron_strbuf_appendf(ctx->sb, "val %s", n->name);
+            }
             if (n->type_ann) {
                 iron_strbuf_appendf(ctx->sb, ": ");
                 print_type_ann(ctx, n->type_ann);

@@ -1,0 +1,113 @@
+// Taking apart a tuple binding copies each element once (#1623): the copy
+// block runs once and the copy is dropped once, by the binding that holds
+// it. The tuple was copied into a temporary and each element copied again
+// out of it, and the temporary was dropped too, so `val (a, b) = t` ran the
+// copy block twice and one value was dropped three times. The same for a
+// parameter, a field, a global, a nested tuple, an optional element, a
+// wildcard position and a destructure in a loop.
+object Res {
+    val id: Int
+    copy { println("copy {self.id}") }
+    drop { println("drop {self.id}") }
+}
+object Named {
+    val name: String
+    val r: Res
+}
+object Holder {
+    var t: (Int, Res)
+    var s: (String, String)
+    init(t: (Int, Res), s: (String, String)) {
+        self.t = t
+        self.s = s
+    }
+}
+enum Tree {
+    Leaf(Int),
+    Node(Tree, Tree),
+}
+func depth(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(n) -> { return n }
+        Tree.Node(a, b) -> { return depth(a) + depth(b) }
+    }
+    return 0
+}
+val gt = (100, Res(100))
+val (ga, gb) = gt
+
+func strs() {
+    val t = ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + "b", "cccccccccccccccccccccccccccccc" + "d", 3)
+    val (a, b, n) = t
+    val (a2, _, _) = t
+    println("strs {a.len()} {b.len()} {n} {a2.len()}")
+}
+func shared_parts() {
+    val t = (shared Res(20), 1)
+    val (h, n) = t
+    val (h2, _) = t
+    println("shared {h.id + h2.id + n}")
+}
+func nested() {
+    val t = ((1, Res(30)), Named("n" + "m", Res(31)))
+    val (p, nm) = t
+    val (i, r) = p
+    println("nested {i} {r.id} {nm.name} {nm.r.id}")
+}
+func optional() {
+    val r: Res? = Res(40)
+    val t = (r, 2)
+    val (o, n) = t
+    if o != null { println("opt {o.id} {n}") }
+}
+func fields() {
+    var h = Holder((1, Res(50)), ("x" + "y", "z" + "w"))
+    val (a, b) = h.t
+    val (s1, s2) = h.s
+    h.t = (2, Res(51))
+    println("fields {a} {b.id} {s1}{s2}")
+}
+func trees() {
+    val t = (Tree.Node(Tree.Leaf(1), Tree.Node(Tree.Leaf(2), Tree.Leaf(3))), 5)
+    val (tr, n) = t
+    val (tr2, _) = t
+    println("trees {depth(tr) + depth(tr2) + n}")
+}
+func loop() {
+    val t = (1, Res(60))
+    var sum = 0
+    for i in range(3) {
+        val (a, b) = t
+        if i == 1 { continue }
+        sum = sum + a + b.id
+    }
+    println("loop {sum}")
+}
+func early(t: (Int, Res), c: Bool) -> Int {
+    val (a, b) = t
+    if c { return a }
+    return b.id
+}
+func issue() {
+    val t = (1, Res(9))
+    val (a, b) = t
+    println("issue {a + b.id}")
+}
+func pair(t: (Int, Res)) -> Int {
+    val (a, b) = t
+    return a + b.id
+}
+func main() {
+    issue()
+    println("pair {pair((1, Res(5)))}")
+    println("globals {ga} {gb.id}")
+    strs()
+    shared_parts()
+    nested()
+    optional()
+    fields()
+    trees()
+    loop()
+    val t = (7, Res(70))
+    println("early {early(t, true)} {early(t, false)}")
+}
