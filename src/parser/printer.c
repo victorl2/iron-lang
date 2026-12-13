@@ -1415,6 +1415,8 @@ static const char *stub_decl_name(Iron_Node *n) {
         case IRON_NODE_FUNC_DECL:   return ((Iron_FuncDecl *)n)->name   ? ((Iron_FuncDecl *)n)->name   : "";
         case IRON_NODE_OBJECT_DECL: return ((Iron_ObjectDecl *)n)->name ? ((Iron_ObjectDecl *)n)->name : "";
         case IRON_NODE_ENUM_DECL:   return ((Iron_EnumDecl *)n)->name   ? ((Iron_EnumDecl *)n)->name   : "";
+        case IRON_NODE_INTERFACE_DECL:
+            return ((Iron_InterfaceDecl *)n)->name ? ((Iron_InterfaceDecl *)n)->name : "";
         default:                    return "";
     }
 }
@@ -1586,12 +1588,14 @@ static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
     fprintf(out, "\n    }\n");
 }
 
-/* Emit a pub object: header line, fields preserved (type only), methods
- * regrouped from prog->decls by type_name (alphabetic by method_name). */
+/* Emit an object: header line, fields preserved (type only), methods
+ * regrouped from prog->decls by type_name (alphabetic by method_name).
+ * A private object (one a public declaration names) is written without
+ * `pub`. */
 static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog) {
     stub_emit_leading(out, "", od->doc_comment, od->directives, od->directive_count);
     stub_emit_borrow(out, "", (const Iron_Node *)od);
-    fprintf(out, "pub %s%sobject %s", od->is_threadsafe ? "threadsafe " : "",
+    fprintf(out, "%s%s%sobject %s", od->is_pub ? "pub " : "", od->is_threadsafe ? "threadsafe " : "",
             od->is_nocopy ? "nocopy " : "", od->name ? od->name : "?");
     stub_emit_generic_params(out, od->generic_params, od->generic_param_count);
     for (int i = 0; i < od->implements_count; i++)
@@ -1661,11 +1665,12 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
     fprintf(out, "}\n\n");
 }
 
-/* Emit a pub enum: full variant list (variants are pure type defs; nothing
- * to strip). Uses payload type-annotation names directly. */
+/* Emit an enum: full variant list (variants are pure type defs; nothing
+ * to strip). Uses payload type-annotation names directly. A private enum
+ * is written without `pub`. */
 static void stub_emit_enum(FILE *out, Iron_EnumDecl *ed) {
     stub_emit_leading(out, "", ed->doc_comment, ed->directives, ed->directive_count);
-    fprintf(out, "pub enum %s", ed->name ? ed->name : "?");
+    fprintf(out, "%senum %s", ed->is_pub ? "pub " : "", ed->name ? ed->name : "?");
     stub_emit_generic_params(out, ed->generic_params, ed->generic_param_count);
     fprintf(out, " {");
     stub_emit_trailing(out, ed->directives, ed->directive_count);
@@ -1690,6 +1695,172 @@ static void stub_emit_enum(FILE *out, Iron_EnumDecl *ed) {
     fprintf(out, "}\n\n");
 }
 
+/* Emit an interface with its method signatures; without `pub` when it is
+ * private. */
+static void stub_emit_interface(FILE *out, Iron_InterfaceDecl *iface) {
+    stub_emit_leading(out, "", iface->doc_comment, iface->directives, iface->directive_count);
+    fprintf(out, "%s%sinterface %s {\n", iface->is_pub ? "pub " : "",
+            iface->is_threadsafe ? "threadsafe " : "", iface->name);
+    for (int m = 0; m < iface->method_count; m++) {
+        stub_emit_borrow(out, "    ", iface->method_sigs[m]);
+        fputs("    ", out);
+        iron_print_ast_to_file(iface->method_sigs[m], NULL, out);
+        fputc('\n', out);
+    }
+    fputs("}\n\n", out);
+}
+
+/* ── Private types a stub names (#1430) ──────────────────────────────────
+ *
+ * What the stub prints for a public declaration can name a private object,
+ * enum or interface of the library: a field of a public object (private
+ * fields are printed too, for the layout), a parameter or result, a
+ * payload, an `impl` list, a generic bound, or anything in the source of a
+ * public generic template. The stub declares, without `pub`, every such
+ * private type, and the private types those name in turn.
+ *
+ * The names are taken from the text the stub prints, lexed as Iron: every
+ * identifier, and every word inside a string literal (an interpolation is
+ * code). Comments are not read. A name is therefore never missed; a word
+ * of a string that happens to be a private type's name declares that type
+ * too, which is harmless. */
+typedef struct {
+    Iron_Node  *decl;
+    const char *name;
+    int         rank;    /* 0 enum, 1 interface, 2 object: the stub's order */
+    bool        taken;
+    char       *text;    /* what the stub prints for it, once taken */
+    size_t      len;
+} StubPrivate;
+
+typedef struct {
+    StubPrivate *items;  /* sorted by name */
+    size_t       count;
+    size_t      *queue;  /* taken, not yet scanned */
+    size_t       qlen, qcap;
+} StubPrivates;
+
+static int stub_cmp_private(const void *a, const void *b) {
+    const StubPrivate *x = (const StubPrivate *)a, *y = (const StubPrivate *)b;
+    int c = strcmp(x->name, y->name);
+    if (c) return c;
+    return x->rank - y->rank;
+}
+
+static void stub_private_add(StubPrivates *ps, size_t *cap, Iron_Node *d) {
+    int rank;
+    bool is_private;
+    switch ((int)d->kind) {
+        case IRON_NODE_ENUM_DECL:
+            rank = 0; is_private = !((Iron_EnumDecl *)d)->is_pub; break;
+        case IRON_NODE_INTERFACE_DECL:
+            rank = 1; is_private = !((Iron_InterfaceDecl *)d)->is_pub; break;
+        case IRON_NODE_OBJECT_DECL:
+            rank = 2;
+            is_private = !((Iron_ObjectDecl *)d)->is_pub && !((Iron_ObjectDecl *)d)->is_patch;
+            break;
+        default: return;
+    }
+    const char *name = stub_decl_name(d);
+    if (!is_private || !name[0]) return;
+    for (size_t i = 0; i < ps->count; i++)
+        if (ps->items[i].decl == d) return;
+    if (ps->count == *cap) {
+        *cap = *cap ? *cap * 2 : 8;
+        ps->items = (StubPrivate *)realloc(ps->items, *cap * sizeof(*ps->items));
+    }
+    ps->items[ps->count++] = (StubPrivate){ .decl = d, .name = name, .rank = rank };
+}
+
+/* Take every private type named `name` (a name has one, but an object and
+ * an enum of one name would both be reported E0201 by the library's own
+ * build only after this point). */
+static void stub_private_take(StubPrivates *ps, const char *name, size_t len) {
+    size_t lo = 0, hi = ps->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        int c = strncmp(ps->items[mid].name, name, len);
+        if (c == 0 && ps->items[mid].name[len] != '\0') c = 1;
+        if (c < 0) lo = mid + 1; else hi = mid;
+    }
+    for (size_t i = lo; i < ps->count; i++) {
+        StubPrivate *p = &ps->items[i];
+        if (strncmp(p->name, name, len) != 0 || p->name[len] != '\0') break;
+        if (p->taken) continue;
+        p->taken = true;
+        if (ps->qlen == ps->qcap) {
+            ps->qcap = ps->qcap ? ps->qcap * 2 : 8;
+            ps->queue = (size_t *)realloc(ps->queue, ps->qcap * sizeof(*ps->queue));
+        }
+        ps->queue[ps->qlen++] = i;
+    }
+}
+
+static bool stub_word_start(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static bool stub_word_char(char c) {
+    return stub_word_start(c) || (c >= '0' && c <= '9');
+}
+
+/* Take the private types named in `text`, Iron source the stub prints. */
+static void stub_private_scan(StubPrivates *ps, const char *text, size_t len) {
+    if (ps->count == 0 || len == 0) return;
+    char *src = (char *)malloc(len + 1);
+    memcpy(src, text, len);
+    src[len] = '\0';
+    Iron_Arena arena = iron_arena_create(4096);
+    Iron_DiagList diags = iron_diaglist_create();
+    Iron_Lexer lexer = iron_lexer_create(src, "stub", &arena, &diags);
+    Iron_Token *toks = iron_lex_all(&lexer);
+    for (ptrdiff_t i = 0; toks && i < arrlen(toks); i++) {
+        const Iron_Token *t = &toks[i];
+        if (!t->value) continue;
+        if (t->kind == IRON_TOK_IDENTIFIER) {
+            stub_private_take(ps, t->value, strlen(t->value));
+        } else if (t->kind == IRON_TOK_STRING || t->kind == IRON_TOK_INTERP_STRING) {
+            size_t n = t->value_len ? t->value_len : strlen(t->value);
+            for (size_t k = 0; k < n;) {
+                if (!stub_word_start(t->value[k]) || (k > 0 && stub_word_char(t->value[k - 1]))) {
+                    k++;
+                    continue;
+                }
+                size_t e = k;
+                while (e < n && stub_word_char(t->value[e])) e++;
+                stub_private_take(ps, t->value + k, e - k);
+                k = e;
+            }
+        }
+    }
+    arrfree(toks);
+    iron_diaglist_free(&diags);
+    iron_arena_free(&arena);
+    free(src);
+}
+
+/* The whole content of `f`, written so far, as a malloc'd string. */
+static char *stub_read_back(FILE *f, size_t *len) {
+    *len = 0;
+    if (fflush(f) != 0) return NULL;
+    long n = ftell(f);
+    if (n < 0 || fseek(f, 0, SEEK_SET) != 0) return NULL;
+    char *buf = (char *)malloc((size_t)n + 1);
+    if (!buf) return NULL;
+    size_t got = fread(buf, 1, (size_t)n, f);
+    buf[got] = '\0';
+    *len = got;
+    return buf;
+}
+
+static void stub_emit_private(FILE *out, StubPrivate *p, Iron_Program *prog) {
+    switch (p->rank) {
+        case 0: stub_emit_enum(out, (Iron_EnumDecl *)p->decl); break;
+        case 1: stub_emit_interface(out, (Iron_InterfaceDecl *)p->decl); break;
+        default: stub_emit_object(out, (Iron_ObjectDecl *)p->decl, prog); break;
+    }
+}
+
 int iron_print_pub_stubs(Iron_Program *prog, FILE *out,
                          const char *pkg_name, const char *pkg_version) {
     return iron_print_pub_stubs_borrow(prog, out, pkg_name, pkg_version, NULL);
@@ -1712,9 +1883,70 @@ int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
     return emitted;
 }
 
+static int stub_print_public(Iron_Program *prog, FILE *out);
+
+/* The public declarations, then the private types they name (see
+ * StubPrivate). */
 static int stub_print(Iron_Program *prog, FILE *out) {
     if (!prog) return 0;
+    StubPrivates ps = {0};
+    size_t cap = 0;
+    for (int k = 0; k < prog->decl_count + prog->generic_template_count; k++) {
+        Iron_Node *d = k < prog->decl_count ? prog->decls[k] : prog->generic_templates[k - prog->decl_count];
+        if (d) stub_private_add(&ps, &cap, d);
+    }
+    if (ps.count == 0) return stub_print_public(prog, out);
+    qsort(ps.items, ps.count, sizeof(*ps.items), stub_cmp_private);
 
+    /* Without a scratch file to read the printed text back from, every
+     * private type is declared: more than needed, never less. */
+    bool all = false;
+    int emitted = 0;
+    FILE *tmp = tmpfile();
+    char *text = NULL;
+    size_t len = 0;
+    if (tmp) {
+        emitted = stub_print_public(prog, tmp);
+        text = stub_read_back(tmp, &len);
+        fclose(tmp);
+    }
+    if (text) {
+        fwrite(text, 1, len, out);
+        stub_private_scan(&ps, text, len);
+        free(text);
+    } else {
+        emitted = stub_print_public(prog, out);
+        all = true;
+    }
+    while (!all && ps.qlen > 0) {
+        StubPrivate *p = &ps.items[ps.queue[--ps.qlen]];
+        FILE *one = tmpfile();
+        if (one) {
+            stub_emit_private(one, p, prog);
+            p->text = stub_read_back(one, &p->len);
+            fclose(one);
+        }
+        if (!p->text) {
+            all = true;
+            break;
+        }
+        stub_private_scan(&ps, p->text, p->len);
+    }
+    for (int rank = 0; rank <= 2; rank++) {
+        for (size_t i = 0; i < ps.count; i++) {
+            StubPrivate *p = &ps.items[i];
+            if (p->rank != rank || !(p->taken || all)) continue;
+            if (p->text && !all) fwrite(p->text, 1, p->len, out);
+            else stub_emit_private(out, p, prog);
+        }
+    }
+    for (size_t i = 0; i < ps.count; i++) free(ps.items[i].text);
+    free(ps.items);
+    free(ps.queue);
+    return emitted;
+}
+
+static int stub_print_public(Iron_Program *prog, FILE *out) {
     /* 1. Bucket pub top-level decls by kind. is_patch objects are excluded
      *    (Pitfall 4 lock); their grouped methods are implicitly excluded
      *    because the per-object method walk only fires for collected pub
@@ -1783,16 +2015,7 @@ static int stub_print(Iron_Program *prog, FILE *out) {
     for (int i = 0; i < prog->decl_count; i++) {
         Iron_Node *decl = prog->decls[i];
         if (decl && decl->kind == IRON_NODE_INTERFACE_DECL && ((Iron_InterfaceDecl *)decl)->is_pub) {
-            Iron_InterfaceDecl *iface = (Iron_InterfaceDecl *)decl;
-            stub_emit_leading(out, "", iface->doc_comment, iface->directives, iface->directive_count);
-            fprintf(out, "pub %sinterface %s {\n", iface->is_threadsafe ? "threadsafe " : "", iface->name);
-            for (int m = 0; m < iface->method_count; m++) {
-                stub_emit_borrow(out, "    ", iface->method_sigs[m]);
-                fputs("    ", out);
-                iron_print_ast_to_file(iface->method_sigs[m], NULL, out);
-                fputc('\n', out);
-            }
-            fputs("}\n\n", out);
+            stub_emit_interface(out, (Iron_InterfaceDecl *)decl);
             emitted++;
         }
     }

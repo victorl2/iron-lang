@@ -1414,12 +1414,17 @@ static Iron_Type *type_bounded_vector_literal(TypeCtx *ctx, Iron_Type *decl_type
  * cloned is resolved wherever its type is needed, so its own span says
  * where it is written. */
 static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span,
-                                  Iron_Span use_span, bool in_body, const char *what) {
+                                  Iron_Span use_span, bool in_body, const char *what,
+                                  bool top_level) {
     if (is_pub || ctx->in_iface_default) return false;
     const char *use_file = in_body && ctx->body_file ? ctx->body_file : use_span.filename;
     if (!decl_span.filename || !use_file) return false;
     if (strcmp(decl_span.filename, use_file) == 0) return false;
-    if (iron_stdlib_origin_classify(decl_span.filename) != 0) return false;
+    /* A top-level declaration of a library stub without `pub` is a private
+     * type of the library (#1430). Its members stay exempt (#1615). */
+    if (iron_stdlib_origin_classify(decl_span.filename) != 0 &&
+        !(top_level && iron_origin_is_library_stub(decl_span.filename)))
+        return false;
     if (iron_stdlib_origin_classify(use_file) != 0) return false;
     /* Report a use in the expansion of a reflection loop at the function
      * that holds the loop, not at the reflected field. */
@@ -1475,7 +1480,7 @@ static void report_private_interface(TypeCtx *ctx, Iron_Symbol *sym, Iron_Span u
         return;
     char what[256];
     snprintf(what, sizeof(what), "interface '%s'", sym->name);
-    if (report_private_member(ctx, false, sym->span, use_span, in_reflection_body, what)) {
+    if (report_private_member(ctx, false, sym->span, use_span, in_reflection_body, what, true)) {
         ctx->private_iface_file = use_span.filename;
         ctx->private_iface_line = use_span.line;
         ctx->private_iface_col  = use_span.col;
@@ -1534,7 +1539,7 @@ static void report_private_field_construction(TypeCtx *ctx, Iron_ObjectDecl *od,
         char what[256];
         snprintf(what, sizeof(what), "field '%s' of '%s' (set by its field-wise constructor)",
                  f->name ? f->name : "?", od->name ? od->name : "?");
-        if (report_private_member(ctx, false, od->span, use_span, true, what)) return;
+        if (report_private_member(ctx, false, od->span, use_span, true, what, false)) return;
     }
 }
 
@@ -8153,7 +8158,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         snprintf(what_init, sizeof(what_init), "init of '%s'",
                                  callee_id->name);
                         report_private_member(ctx, anon_init->is_pub, anon_init->span,
-                                              ce->span, true, what_init);
+                                              ce->span, true, what_init, false);
                         int init_param_count = anon_init->param_count > 0
                             ? anon_init->param_count - 1 : 0;
                         if (ce->arg_count != init_param_count) {
@@ -9684,7 +9689,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         snprintf(what_ni, sizeof(what_ni), "init '%s.%s'",
                                  obj_id_ni->name, mc->method);
                         report_private_member(ctx, named_init->is_pub,
-                                              named_init->span, mc->span, true, what_ni);
+                                              named_init->span, mc->span, true, what_ni, false);
                         int init_param_count = named_init->param_count > 0
                             ? named_init->param_count - 1 : 0;
                         if (mc->arg_count != init_param_count) {
@@ -9925,7 +9930,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                     md->is_pub ||
                                         method_implements_interface(
                                             ctx, md->type_name, md->method_name),
-                                    md->span, mc->span, true, what_m);
+                                    md->span, mc->span, true, what_m, false);
                             }
                             check_method_call_args(
                                 ctx, mc, md,
@@ -10576,7 +10581,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 snprintf(what_f, sizeof(what_f), "field '%s' of '%s'",
                          matched_field->name, od->name ? od->name : "?");
                 report_private_member(ctx, matched_field->is_pub,
-                                      matched_field->span, fa->span, true, what_f);
+                                      matched_field->span, fa->span, true, what_f, false);
             }
             if (!field_type && od && type_name_declared_twice(ctx, od->name)) {
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
