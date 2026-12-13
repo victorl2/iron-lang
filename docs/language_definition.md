@@ -1173,7 +1173,9 @@ For 8-bit lanes the total can also be 128 bytes. Comparisons operate on
 corresponding lanes and return a mask. `m.any()` and `m.all()` convert a
 mask to a Boolean condition. A loaded vector holds a copy of its lanes.
 
-The `simd` module supplies aliases such as `U8x64` for `Simd[UInt8, 64]`.
+The `simd` module supplies aliases such as `U8x64` for `Simd[UInt8, 64]`. The
+written-out type can be used wherever an alias can, including as the receiver
+of a constructor: `Simd[UInt8, 64].load(v, 0)`.
 For the operations and an executable scanner example, see the [SIMD guide](simd.md).
 
 ## 3. Expressions
