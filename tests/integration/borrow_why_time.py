@@ -36,6 +36,13 @@ import time
 CLI_PER_WORK = 5.0      # `--why` against the Python work
 LSP_PER_WORK = 0.5      # `iron.borrowWhy` against the Python work
 CLI_PER_CHECK = 1.5     # `--why` against a warm plain `iron check`
+# A sanitizer build on macOS has its own measured limit for `--why` against
+# the Python work (#1591): starting a sanitized process costs more there
+# than the general sanitizer scale allows for, and the Python work does
+# not slow down with it. On the hosted arm64 runners the ratio measured
+# 22.13, 25.06, 25.18 and 25.27 in four runs of the sanitizer job, against
+# a scaled limit of 20. A `--why` twice as slow still fails.
+MACOS_SANITIZER_CLI_PER_WORK = 30
 RUNS = 9
 
 
@@ -161,8 +168,11 @@ def main():
         def check():
             subprocess.run([iron, "check"], cwd=pkg, env=env, capture_output=True, timeout=120)
 
+        cli_per_work = CLI_PER_WORK * scale
+        if scale > 1 and sys.platform == "darwin":
+            cli_per_work = MACOS_SANITIZER_CLI_PER_WORK
         ok &= measure("iron check --why, warm", cli, "the Python work", calibrate,
-                      CLI_PER_WORK * scale)
+                      cli_per_work)
         ok &= measure("iron check --why, warm", cli, "a warm iron check", check, CLI_PER_CHECK)
 
         server = Server(ironls, pkg)
