@@ -1,0 +1,29 @@
+-- map, filter, reduce and forEach on an [I, unordered] list walk it by
+-- position, which needs the order index. With every list literal of the
+-- interface unordered the index was left out of the list and the generated
+-- C did not compile (#1673).
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side * self.side }
+}
+object Rect impl Shape {
+    val w: Int
+    val h: Int
+    readonly func area() -> Int { return self.w * self.h }
+}
+func main() {
+    var xs: [Shape, unordered] = [Sq(3), Rect(2, 5), Sq(4)]
+    xs.push(Rect(1, 1))
+    val areas = xs.map(func(s: Shape) -> Int { return s.area() })
+    var sum = 0
+    for a in areas { sum = sum + a }
+    println("{areas.len()} {sum}")
+    val big = xs.filter(func(s: Shape) -> Bool { return s.area() > 9 })
+    println("{big.len()}")
+    val total = xs.reduce(0, func(acc: Int, s: Shape) -> Int { return acc + s.area() })
+    println("{total}")
+    xs.forEach(func(s: Shape) { println("shape") })
+}

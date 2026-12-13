@@ -39,4 +39,23 @@ void emit_split_arena_helpers(EmitCtx *ctx);
 void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                                       Iron_IfaceEntry *entry, bool struct_only);
 
+/* The order index of a split list (`_order`: the implementor and slot of
+ * each element, by position) is what indexing, the position methods, an
+ * ordered `for` and map / filter / reduce / forEach read. It is left out
+ * of the struct only when nothing emitted for the program uses it, which
+ * is not known until every function body is written, so for an interface
+ * that may go without it the struct and its helpers are emitted under
+ * `#if IRON_SPLIT_ORDER_<iface>` and the macro is defined last (#1673).
+ *
+ * emit_split_order_optional: every list literal of the interface is
+ * `[I, unordered]`: the index can be dropped if nothing uses it. Any
+ * other interface always has it.
+ * emit_split_note_order_use: called wherever code that needs the index
+ * is emitted.
+ * emit_split_order_defines: the `#define` of each optional interface,
+ * written ahead of the struct definitions once all code is emitted. */
+bool emit_split_order_optional(EmitCtx *ctx, const char *iface_mangled);
+void emit_split_note_order_use(EmitCtx *ctx, const char *iface_mangled);
+void emit_split_order_defines(EmitCtx *ctx, Iron_StrBuf *out);
+
 #endif /* IRON_EMIT_SPLIT_H */

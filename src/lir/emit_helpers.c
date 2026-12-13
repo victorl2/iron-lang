@@ -2765,7 +2765,9 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->split_collection_ids);
     shfree(ctx->indirect_variants);
     hmfree(ctx->layout_overrides);
-    hmfree(ctx->unordered_collections);
+    shfree(ctx->iface_unordered_lit);
+    shfree(ctx->iface_ordered_lit);
+    shfree(ctx->iface_order_used);
     iron_layout_free(&ctx->layout);
     shfree(ctx->reduced_storage_types);
     shfree(ctx->iface_elem_assigned);

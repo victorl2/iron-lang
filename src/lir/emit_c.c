@@ -4125,6 +4125,44 @@ static size_t utf8_seq_len(const unsigned char *p, size_t avail) {
     return n;
 }
 
+/* Is `get` the element read of a `for` loop over its list? Lowering
+ * (hir_to_lir.c) gives such a loop the blocks for_pre -> for_header ->
+ * for_body: for_pre reads the list's `.count`, the header branches to the
+ * body, and the first index read of that list in the body is the loop's. */
+static bool emit_get_index_is_for_read(IronLIR_Func *fn, IronLIR_Instr *get) {
+    IronLIR_Block *body = NULL;
+    for (int bi = 0; bi < fn->block_count && !body; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_GET_INDEX || in->index.array != get->index.array) continue;
+            if (in == get) body = blk;
+            break;   /* only the first read of the list in a block */
+        }
+    }
+    if (!body || !body->label || strncmp(body->label, "for_body", 8) != 0) return false;
+    for (int hi = 0; hi < fn->block_count; hi++) {
+        IronLIR_Block *hdr = fn->blocks[hi];
+        IronLIR_Instr *ht = hdr->instr_count > 0 ? hdr->instrs[hdr->instr_count - 1] : NULL;
+        if (!ht || ht->kind != IRON_LIR_BRANCH || ht->branch.then_block != body->id) continue;
+        for (int pi = 0; pi < fn->block_count; pi++) {
+            IronLIR_Block *pre = fn->blocks[pi];
+            IronLIR_Instr *pt = pre->instr_count > 0 ? pre->instrs[pre->instr_count - 1] : NULL;
+            if (!pre->label || strncmp(pre->label, "for_pre", 7) != 0 ||
+                !pt || pt->kind != IRON_LIR_JUMP || pt->jump.target != hdr->id)
+                continue;
+            for (int ii = 0; ii < pre->instr_count; ii++) {
+                IronLIR_Instr *in = pre->instrs[ii];
+                if (in->kind == IRON_LIR_GET_FIELD && in->field.field &&
+                    strcmp(in->field.field, "count") == 0 &&
+                    in->field.object == get->index.array)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx);
 
@@ -5816,8 +5854,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * implementor `_ut`. A value typed `[I]` promises
                      * insertion order and reads the order index. */
                     Iron_Type *sp_arr_t = emit_get_value_type(fn, instr->index.array);
+                    /* Only that loop's own read: a list made as
+                     * `[I, unordered]` and then bound or passed as `[I]`
+                     * is indexed by the program, and once the binding is
+                     * optimized away the value read still has the
+                     * unordered type. Reading it this way gave another
+                     * element than the same read unoptimized (#1673). */
                     bool no_order = sp_arr_t && sp_arr_t->kind == IRON_TYPE_ARRAY &&
-                                    sp_arr_t->array.is_unordered;
+                                    sp_arr_t->array.is_unordered &&
+                                    emit_get_index_is_for_read(fn, instr);
                     if (no_order) {
                         Iron_StrBuf arr0 = iron_strbuf_create(48);
                         emit_expr_to_buf(&arr0, instr->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -5848,6 +5893,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "switch (_ut) {\n");
                     } else {
+                        emit_split_note_order_use(ctx, sp_iface);
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "switch (");
                         emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -6152,6 +6198,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 Iron_Type *vt = emit_get_value_type(fn, instr->index.value);
                 bool wrap = vt && vt->kind == IRON_TYPE_OBJECT && vt->object.decl &&
                             vt->object.decl->name;
+                emit_split_note_order_use(ctx, im);
                 emit_debug_split_check(sb, fn, ctx, ind, "index", instr->index.array,
                                        instr->index.index);
                 emit_indent(sb, ind);
@@ -6765,6 +6812,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (coll_method) {
                     /* Get interface info */
                     const char *sp_iface = ctx->split_collection_ids[sp_idx].value;
+                    /* push, len and clear work on the per-implementor
+                     * arrays alone; every other method here walks or edits
+                     * the order index. */
+                    if (strcmp(coll_method, "push") != 0 && strcmp(coll_method, "len") != 0 &&
+                        strcmp(coll_method, "clear") != 0)
+                        emit_split_note_order_use(ctx, sp_iface);
                     if (shgeti(ctx->iface_elem_lent, sp_iface) >= 0 &&
                         (strcmp(coll_method, "push") == 0 || strcmp(coll_method, "pop") == 0 ||
                          strcmp(coll_method, "insert") == 0 || strcmp(coll_method, "remove") == 0 ||
@@ -13859,7 +13912,6 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                 if (fn->blocks[bi2]->id == body_term->jump.target) { inc_bi2 = bi2; break; }
             }
             if (inc_bi2 < 0) continue;
-
             /* The rewrite emits the body block's instructions once per
              * implementor and drops the header, body and inc blocks, so
              * the loop must be exactly those blocks: body -> inc -> header
@@ -15624,6 +15676,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     iron_strbuf_appendf(&output, "/* Generated by Iron compiler (IR backend) */\n\n");
     iron_strbuf_append(&output, iron_strbuf_get(&ctx.includes),
                         ctx.includes.len);
+    emit_split_order_defines(&ctx, &output);
     iron_strbuf_append(&output, iron_strbuf_get(&ctx.forward_decls),
                         ctx.forward_decls.len);
     iron_strbuf_append(&output, iron_strbuf_get(&ctx.enum_defs),

@@ -112,10 +112,14 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
                             hmput(ctx->layout_overrides, in2->id,
                                   in2->type->array.layout_hint);
                         }
-                        if (in2->type->array.is_unordered) {
-                            hmput(ctx->unordered_collections, in2->id, true);
-                        }
                     }
+                    /* Recorded per interface, not per value id: ids repeat
+                     * from one function to the next. */
+                    if (in2->type && in2->type->kind == IRON_TYPE_ARRAY &&
+                        in2->type->array.is_unordered)
+                        shput(ctx->iface_unordered_lit, im_copy, true);
+                    else
+                        shput(ctx->iface_ordered_lit, im_copy, true);
                 }
             }
         }
@@ -138,6 +142,59 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
         hmfree(la_ids);
     }
 
+}
+
+/* ── The order index ──────────────────────────────────────────────────────── */
+
+/* A library and the program that links it are two builds, each emitting
+ * the struct of a list that crosses between them: what one build uses says
+ * nothing about the other, so both always keep the index. A library build
+ * has no `main`; its consumer declares the library's functions. */
+static bool split_build_is_whole_program(EmitCtx *ctx) {
+    bool has_main = ctx->module->test_mode;
+    for (int fi = 0; fi < ctx->module->func_count; fi++) {
+        IronLIR_Func *fn = ctx->module->funcs[fi];
+        if (!fn) continue;
+        if (fn->is_library_decl) return false;
+        if (fn->name && (strcmp(fn->name, "main") == 0 || strcmp(fn->name, "Iron_main") == 0))
+            has_main = true;
+    }
+    return has_main;
+}
+
+bool emit_split_order_optional(EmitCtx *ctx, const char *iface_mangled) {
+    if (ctx->split_order_build == 0)
+        ctx->split_order_build = split_build_is_whole_program(ctx) ? 1 : 2;
+    return ctx->split_order_build == 1 && ctx->iface_unordered_lit &&
+           shgeti(ctx->iface_unordered_lit, iface_mangled) >= 0 &&
+           !(ctx->iface_ordered_lit && shgeti(ctx->iface_ordered_lit, iface_mangled) >= 0);
+}
+
+void emit_split_note_order_use(EmitCtx *ctx, const char *iface_mangled) {
+    if (!iface_mangled) return;
+    if (ctx->iface_order_used && shgeti(ctx->iface_order_used, iface_mangled) >= 0) return;
+    char *key = iron_arena_strdup(ctx->arena, iface_mangled, strlen(iface_mangled));
+    if (!key) iron_oom_abort("emit_split.c:emit_split_note_order_use");
+    shput(ctx->iface_order_used, key, true);
+}
+
+void emit_split_order_defines(EmitCtx *ctx, Iron_StrBuf *out) {
+    for (ptrdiff_t i = 0; i < shlen(ctx->iface_unordered_lit); i++) {
+        const char *im = ctx->iface_unordered_lit[i].key;
+        if (!emit_split_order_optional(ctx, im)) continue;
+        bool used = ctx->iface_order_used && shgeti(ctx->iface_order_used, im) >= 0;
+        iron_strbuf_appendf(out, "#define IRON_SPLIT_ORDER_%s %d\n", im, used ? 1 : 0);
+    }
+}
+
+/* `#if IRON_SPLIT_ORDER_<iface>` around the text that needs the order index
+ * of an interface that may go without it; nothing for any other interface,
+ * whose text is unconditional. */
+static void order_if(Iron_StrBuf *sb, const char *iface_mangled, bool optional) {
+    if (optional) iron_strbuf_appendf(sb, "#if IRON_SPLIT_ORDER_%s\n", iface_mangled);
+}
+static void order_endif(Iron_StrBuf *sb, bool optional) {
+    if (optional) iron_strbuf_appendf(sb, "#endif\n");
 }
 
 /* ── Arena-tracked allocation helpers ─────────────────────────────────────── */
@@ -270,7 +327,7 @@ static const char *split_site(char *buf, size_t cap, const char *iface_mangled,
 }
 
 static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *iface_mangled,
-                                    Iron_IfaceEntry *entry, bool all_unordered) {
+                                    Iron_IfaceEntry *entry, bool order_optional) {
     char site[320];
     bool edits = ctx->iface_elem_assigned &&
                  shgeti(ctx->iface_elem_assigned, iface_mangled) >= 0;
@@ -296,9 +353,14 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
                 ln, emit_mangle_name(impl2->type_name, ctx->arena), ln);
         iron_strbuf_appendf(sb, "    _sl->%s_count = 0;\n", ln);
     }
-    if (!all_unordered) iron_strbuf_appendf(sb, "    _sl->_order_count = 0;\n");
+    order_if(sb, iface_mangled, order_optional);
+    iron_strbuf_appendf(sb, "    _sl->_order_count = 0;\n");
+    order_endif(sb, order_optional);
     iron_strbuf_appendf(sb, "    _sl->_total_count = 0;\n}\n\n");
-    if (all_unordered) return;
+
+    /* The position helpers (reverse, insert, set, remove) work on the
+     * order index. */
+    order_if(sb, iface_mangled, order_optional);
 
     iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_reverse(Iron_SplitList_%s *_sl) {\n"
@@ -310,9 +372,11 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         "    }\n"
         "}\n\n",
         iface_mangled, iface_mangled);
+    order_endif(sb, order_optional);
 
     /* Appends an owned interface value to its implementor's array (and the
-     * order index). */
+     * order index). A list literal of interface values uses it too, so it
+     * exists whether or not the list has an order index. */
     iron_strbuf_appendf(sb,
         "static inline bool Iron_SplitList_%s__append(Iron_SplitList_%s *_sl, %s _val) {\n"
         "    switch (_val.tag) {\n",
@@ -332,6 +396,7 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
     }
     iron_strbuf_appendf(sb, "    default: return false;\n    }\n}\n\n");
 
+    order_if(sb, iface_mangled, order_optional);
     iron_strbuf_appendf(sb,
         "static inline void Iron_SplitList_%s_insert(Iron_SplitList_%s *_sl, int64_t _i, %s _val) {\n"
         "    if ((uint64_t)_i > (uint64_t)_sl->_order_count) iron_panic_index_oob(%s, _i, _sl->_order_count);\n"
@@ -346,7 +411,7 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         iface_mangled, iface_mangled, iface_mangled, split_site(site, sizeof(site), iface_mangled, "insert"),
         iface_mangled);
 
-    if (!edits) return;
+    if (!edits) { order_endif(sb, order_optional); return; }
 
     /* Takes the element at per-type slot _oi of implementor _ot out of its
      * array: the array's last element fills the slot. */
@@ -464,6 +529,7 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         "    return _out;\n"
         "}\n\n",
         iface_mangled);
+    order_endif(sb, order_optional);
 }
 
 void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
@@ -739,25 +805,28 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             iron_strbuf_appendf(sb, "    int64_t %s_cap;\n", lower_name);
         }
     }
-    /* Phase 48-03: Check if ALL collections of this interface are unordered */
-    bool all_unordered = (arrlen(iface_collection_vids) > 0);
-    for (int ci2 = 0; ci2 < (int)arrlen(iface_collection_vids); ci2++) {
-        if (hmgeti(ctx->unordered_collections, iface_collection_vids[ci2]) < 0) {
-            all_unordered = false;
-            break;
-        }
-    }
-
-    /* Order index array (skipped for [T, unordered] collections) */
-    if (!all_unordered) {
-        iron_strbuf_appendf(sb, "    struct { uint8_t tag; int64_t idx; } *_order;\n");
-        SL_MEMBER("_order|_order_cap");
-        iron_strbuf_appendf(sb, "    int64_t _order_count;\n");
-        iron_strbuf_appendf(sb, "    int64_t _order_cap;\n");
-    }
+    /* The order index. When every list literal of the interface is
+     * `[I, unordered]` it is kept only if some emitted code uses it
+     * (emit_split.h): the member, and each use of it below, is then under
+     * `#if IRON_SPLIT_ORDER_<iface>`. A row lent by position reads it. */
+    bool order_optional = emit_split_order_optional(ctx, iface_mangled);
+    if (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0)
+        emit_split_note_order_use(ctx, iface_mangled);
+    /* Every buffer the list can have, for the size of its registry: the
+     * order index is the last one. */
+    char sl_slots[320];
+    if (order_optional)
+        snprintf(sl_slots, sizeof(sl_slots), "(%d + IRON_SPLIT_ORDER_%s)",
+                 (int)arrlen(sl_members), iface_mangled);
+    else
+        snprintf(sl_slots, sizeof(sl_slots), "%d", (int)arrlen(sl_members) + 1);
+    order_if(sb, iface_mangled, order_optional);
+    iron_strbuf_appendf(sb, "    struct { uint8_t tag; int64_t idx; } *_order;\n");
+    SL_MEMBER("_order|_order_cap");
+    iron_strbuf_appendf(sb, "    int64_t _order_count;\n");
+    iron_strbuf_appendf(sb, "    int64_t _order_cap;\n");
+    order_endif(sb, order_optional);
     iron_strbuf_appendf(sb, "    uint16_t storage_align;\n    int64_t _total_count;\n");
-    /* Every buffer the list can have, for the size of its registry. */
-    int sl_slots = (int)arrlen(sl_members);
     iron_strbuf_appendf(sb, "} Iron_SplitList_%s;\n\n", iface_mangled);
     iron_strbuf_free(&scratch);
     sb = &ctx->struct_bodies;
@@ -849,7 +918,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                 if (narrowed_r) c_type = narrowed_r;
                 iron_strbuf_appendf(sb,
                     "        _sl->%s_%s = (%s *)_iron_sl_grow("
-                    "_sl, %d, _old_cap, "
+                    "_sl, %s, _old_cap, "
                     "_sl->%s_%s, (size_t)_sl->%s_cap * sizeof(%s));\n",
                     lower_name, emit_c_user_identifier(f->name, ctx->arena), c_type, sl_slots,
                     lower_name, emit_c_user_identifier(f->name, ctx->arena),
@@ -916,7 +985,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                 for (int cfi = 0; cfi < (int)arrlen(common_fields); cfi++) {
                     iron_strbuf_appendf(sb,
                         "        _sl->%s_%s = (%s *)_iron_sl_grow("
-                        "_sl, %d, _old_cap, "
+                        "_sl, %s, _old_cap, "
                         "_sl->%s_%s, (size_t)_sl->%s_common_cap * sizeof(%s));\n",
                         iface_lower,
                         emit_c_user_identifier(common_fields[cfi].name, ctx->arena),
@@ -950,7 +1019,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
                 "    if (_sl->%s_count >= _sl->%s_cap) {\n"
                 "        int64_t _old_cap = _sl->%s_cap; _sl->%s_cap = _old_cap ? (int64_t)(_sl->%s_cap * 1.5) : 8;\n"
                 "        _sl->%s_items = (%s *)_iron_sl_grow("
-                "_sl, %d, _old_cap, "
+                "_sl, %s, _old_cap, "
                 "_sl->%s_items, (size_t)_sl->%s_cap * sizeof(%s));\n"
                 "    }\n",
                 lower_name, lower_name,
@@ -997,20 +1066,20 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             }
         }
 
-        /* Grow order index (skipped for unordered collections) */
-        if (!all_unordered) {
-            iron_strbuf_appendf(sb,
-                "    if (_sl->_order_count >= _sl->_order_cap) {\n"
-                "        int64_t _old_cap = _sl->_order_cap; _sl->_order_cap = _old_cap ? (int64_t)(_sl->_order_cap * 1.5) : 8;\n"
-                "        _sl->_order = _iron_sl_grow("
-                "_sl, %d, _old_cap, "
-                "_sl->_order, (size_t)_sl->_order_cap * sizeof(*_sl->_order));\n"
-                "    }\n"
-                "    _sl->_order[_sl->_order_count].tag = %d;\n"
-                "    _sl->_order[_sl->_order_count].idx = _sl->%s_count;\n"
-                "    _sl->_order_count++;\n",
-                sl_slots, impl2->tag, lower_name);
-        }
+        /* Grow order index */
+        order_if(sb, iface_mangled, order_optional);
+        iron_strbuf_appendf(sb,
+            "    if (_sl->_order_count >= _sl->_order_cap) {\n"
+            "        int64_t _old_cap = _sl->_order_cap; _sl->_order_cap = _old_cap ? (int64_t)(_sl->_order_cap * 1.5) : 8;\n"
+            "        _sl->_order = _iron_sl_grow("
+            "_sl, %s, _old_cap, "
+            "_sl->_order, (size_t)_sl->_order_cap * sizeof(*_sl->_order));\n"
+            "    }\n"
+            "    _sl->_order[_sl->_order_count].tag = %d;\n"
+            "    _sl->_order[_sl->_order_count].idx = _sl->%s_count;\n"
+            "    _sl->_order_count++;\n",
+            sl_slots, impl2->tag, lower_name);
+        order_endif(sb, order_optional);
         /* Increment counts */
         iron_strbuf_appendf(sb,
             "    _sl->%s_count++;\n"
@@ -1018,7 +1087,7 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             "}\n\n",
             lower_name);
     }
-    emit_split_edit_helpers(ctx, sb, iface_mangled, entry, all_unordered);
+    emit_split_edit_helpers(ctx, sb, iface_mangled, entry, order_optional);
     if (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0) {
         iron_strbuf_appendf(sb, "static inline %s %s_project_row(IronIfaceRow *row) { "
             "Iron_SplitList_%s *list = row->list; int64_t i = iron_bounds_idx(row->index, list->_order_count, IRON_SITE); "
@@ -1071,18 +1140,21 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
         size_t cl = strlen(cnt);
         if (cl >= 4 && strcmp(cnt + cl - 4, "_cap") == 0)
             snprintf(cnt + cl - 4, sizeof(cnt) - (cl - 4), "_count");
+        bool is_order = order_optional && strcmp(sl_members[mi].arr, "_order") == 0;
+        order_if(sb, iface_mangled, is_order);
         iron_strbuf_appendf(sb,
             "    if (_src->%s) {\n"
             "        size_t _cap = (size_t)_src->%s * sizeof(*_src->%s);\n"
             "        size_t _n = (size_t)_src->%s * sizeof(*_src->%s);\n"
             "        dst.%s = _iron_sl_realloc_tracked(&dst._tracked, &dst._tracked_count, "
-            "&dst._tracked_cap, %d, dst.storage_align, 0, NULL, _cap ? _cap : 1);\n"
+            "&dst._tracked_cap, %s, dst.storage_align, 0, NULL, _cap ? _cap : 1);\n"
             "        if (!dst.%s) iron_oom_abort(\"split list copy\");\n"
             "        if (_n) iron_mem_copy(dst.%s, _src->%s, _n);\n"
             "    }\n",
             sl_members[mi].arr, sl_members[mi].cap, sl_members[mi].arr,
             cnt, sl_members[mi].arr,
             sl_members[mi].arr, sl_slots, sl_members[mi].arr, sl_members[mi].arr, sl_members[mi].arr);
+        order_endif(sb, is_order);
     }
     iron_strbuf_appendf(sb, "    return dst;\n}\n"
         "static inline void Iron_SplitList_%s_realign(Iron_SplitList_%s *sl, uint16_t align) {\n"

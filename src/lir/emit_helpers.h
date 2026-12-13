@@ -259,8 +259,14 @@ typedef struct {
     /* Map of collection ValueId -> layout override (1=soa, 2=aos) (Phase 48-03) */
     struct { IronLIR_ValueId key; int value; } *layout_overrides;
 
-    /* Map of collection ValueId -> true for unordered collections (Phase 48-03) */
-    struct { IronLIR_ValueId key; bool value; } *unordered_collections;
+    /* The order index of an interface's split list (emit_split.c). Keyed by
+     * the mangled interface name: the interfaces with a list literal typed
+     * `[I, unordered]`, those with one typed `[I]`, and those for which
+     * code that reads or edits the order index was emitted. */
+    struct { char *key; bool value; } *iface_unordered_lit;
+    struct { char *key; bool value; } *iface_ordered_lit;
+    struct { char *key; bool value; } *iface_order_used;
+    int split_order_build;    /* 0: not asked yet; 1: a whole program; 2: a library or its consumer */
 
     /* Fusion chain detection (Phase 49) */
     bool warn_fusion_break;  /* --warn-fusion-break: emit diagnostic at chain break points */
