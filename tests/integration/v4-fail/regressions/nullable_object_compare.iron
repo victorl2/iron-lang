@@ -1,0 +1,14 @@
+-- A nullable object is not a pointer: `==` on it is E0204 like any other
+-- T? that was not checked for null. Only nullable pointers and handles
+-- compare as they are (#1564).
+object P {
+    val id: Int
+}
+
+func same(a: P?, b: P?) -> Bool {
+    return a == b
+}
+
+func main() {
+    println("{same(null, null)}")
+}

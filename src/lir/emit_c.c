@@ -2709,6 +2709,59 @@ static bool emit_string_ordering(Iron_StrBuf *sb, IronLIR_Instr *instr,
     return true;
 }
 
+/* `==` / `!=` where an operand is a nullable pointer or handle (`?*T`,
+ * `?*unchecked T`, `shared T?`, `weak T?`). Such a value is an
+ * Iron_Optional_<T> struct, which C cannot compare. Two nullables are equal
+ * when both are null or both hold the same pointer; a nullable equals a
+ * plain pointer when it holds that pointer. `.value` never decides the
+ * result when a side is null. Operands are printed more than once, which is
+ * safe because emit_expr_to_buf prints a temporary or a pure inline
+ * expression (the tuple case relies on the same). Emits the comparison and
+ * returns true, or emits nothing and returns false for any other operand
+ * types (#1564). */
+static bool emit_optional_equality(Iron_StrBuf *sb, IronLIR_Instr *instr, bool negate,
+                                   IronLIR_Func *fn, EmitCtx *ctx,
+                                   IronLIR_BlockId use_block_id, int depth) {
+    Iron_Type *lty = emit_get_value_type(fn, instr->binop.left);
+    Iron_Type *rty = emit_get_value_type(fn, instr->binop.right);
+    if (!lty || !rty) return false;
+    bool lopt = lty->kind == IRON_TYPE_NULLABLE && lty->nullable.inner;
+    bool ropt = rty->kind == IRON_TYPE_NULLABLE && rty->nullable.inner;
+    if (!lopt && !ropt) return false;
+    if (lty->kind == IRON_TYPE_NULL || rty->kind == IRON_TYPE_NULL) return false;
+    const Iron_Type *inner = lopt ? lty->nullable.inner : rty->nullable.inner;
+    if (inner->kind != IRON_TYPE_PTR && inner->kind != IRON_TYPE_RC &&
+        inner->kind != IRON_TYPE_WEAK_RC) return false;
+    bool fat = inner->kind == IRON_TYPE_PTR && !inner->ptr.is_unchecked;
+    IronLIR_ValueId l = instr->binop.left, r = instr->binop.right;
+    iron_strbuf_appendf(sb, negate ? "(!(" : "(");
+    if (lopt && ropt) {
+        /* (L).has_value == (R).has_value && (!(L).has_value || EQ) */
+        iron_strbuf_appendf(sb, "(");
+        emit_expr_to_buf(sb, l, fn, ctx, use_block_id, depth + 1);
+        iron_strbuf_appendf(sb, ").has_value == (");
+        emit_expr_to_buf(sb, r, fn, ctx, use_block_id, depth + 1);
+        iron_strbuf_appendf(sb, ").has_value && (!(");
+        emit_expr_to_buf(sb, l, fn, ctx, use_block_id, depth + 1);
+        iron_strbuf_appendf(sb, ").has_value || ");
+    } else {
+        /* (N).has_value && (EQ) for the nullable side N */
+        iron_strbuf_appendf(sb, "(");
+        emit_expr_to_buf(sb, lopt ? l : r, fn, ctx, use_block_id, depth + 1);
+        iron_strbuf_appendf(sb, ").has_value && (");
+    }
+    /* EQ: iron_fatptr_equal for a checked pointer, C `==` otherwise. */
+    iron_strbuf_appendf(sb, fat ? "iron_fatptr_equal((" : "((");
+    emit_expr_to_buf(sb, l, fn, ctx, use_block_id, depth + 1);
+    iron_strbuf_appendf(sb, lopt ? ").value" : ")");
+    iron_strbuf_appendf(sb, fat ? ", (" : " == (");
+    emit_expr_to_buf(sb, r, fn, ctx, use_block_id, depth + 1);
+    iron_strbuf_appendf(sb, ropt ? ").value" : ")");
+    iron_strbuf_appendf(sb, "))");
+    iron_strbuf_appendf(sb, negate ? "))" : ")");
+    return true;
+}
+
 /* An enum payload value in a construction: a concrete object going into
  * an interface-typed payload is wrapped in the interface union (#261). */
 static void emit_enum_payload_value(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
@@ -3084,6 +3137,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
      * as `true != b == 3`, which C reads as `(true != b) == 3` (#336). Only
      * the top comparison of a branch condition goes bare (bare_cond). */
     case IRON_LIR_EQ: {
+        if (emit_optional_equality(sb, instr, false, fn, ctx, use_block_id, depth)) break;
         /* Phase 59 01d: tuple equality — element-wise && of primitive
          * comparisons or iron_string_equals() for string elements. The
          * typechecker has already guaranteed matching arity + types.
@@ -3158,6 +3212,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
         break;
     }
     case IRON_LIR_NEQ: {
+        if (emit_optional_equality(sb, instr, true, fn, ctx, use_block_id, depth)) break;
         /* Phase 59 01d: tuple inequality — !(elementwise ==).
          * Phase 59 P05: handle plain String != String via iron_string_equals. */
         Iron_Type *lty = emit_get_value_type(fn, instr->binop.left);
@@ -4692,6 +4747,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (!is_hoisted) iron_strbuf_appendf(sb, "bool ");
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = ");
+        if (emit_optional_equality(sb, instr, false, fn, ctx, ctx->current_block_id, 0)) {
+            iron_strbuf_appendf(sb, ";\n");
+            break;
+        }
         if (lty && lty->kind == IRON_TYPE_TUPLE) {
             iron_strbuf_appendf(sb, "(");
             int nc = lty->tuple.elem_count;
@@ -4750,6 +4809,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (!is_hoisted) iron_strbuf_appendf(sb, "bool ");
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = ");
+        if (emit_optional_equality(sb, instr, true, fn, ctx, ctx->current_block_id, 0)) {
+            iron_strbuf_appendf(sb, ";\n");
+            break;
+        }
         if (lty && lty->kind == IRON_TYPE_TUPLE) {
             iron_strbuf_appendf(sb, "!(");
             int nc = lty->tuple.elem_count;
