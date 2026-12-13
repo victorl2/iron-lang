@@ -1,0 +1,12 @@
+-- A tuple destructure in a function called at compile time is E0231
+-- (manual 8): the evaluator bound a NULL name and check crashed (#1683).
+func sum() -> Int {
+    val (a, b) = (1, 2)
+    return a + b
+}
+
+val S = comptime sum()
+
+func main() {
+    println("{S}")
+}

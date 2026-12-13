@@ -2,7 +2,8 @@
 -- unsupported-construct code, like method calls and interpolation: they
 -- were E0232 ("comptime error") with messages such as "function not found
 -- in global scope" or "unresolved identifier". (Bitwise operators and
--- numeric conversions are evaluated now, #658.)
+-- numeric conversions are evaluated now, #658.) A tuple was evaluated as
+-- a list and emitted C that did not compile (#1683).
 val BASE = 7
 
 object Counter {
@@ -29,7 +30,8 @@ func builds(n: Int) -> Int {
 val C = comptime reads_global(3)
 val D = comptime joins(4)
 val E = comptime builds(5)
+val (G, H) = comptime (1, 2)
 
 func main() {
-    println("{C} {D} {E}")
+    println("{C} {D} {E} {G} {H}")
 }
