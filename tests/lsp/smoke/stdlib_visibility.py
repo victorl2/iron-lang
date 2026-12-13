@@ -39,6 +39,8 @@ import re
 import sys
 import tempfile
 import time
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -399,7 +401,8 @@ def library_document(s, check):
     locs = s.definition(rel, "AtomicInt.new", 2)
     if not check(in_file(locs, "atomic"), "cannot find atomic.iron: %r" % locs):
         return
-    path = Path(target_uri(locs[0])[len("file://"):])
+    # `file:///D:/x` is `D:\x` on Windows, not `/D:/x`.
+    path = Path(url2pathname(urlparse(target_uri(locs[0])).path))
     uri = s.open_path(path)
     text = s.c.texts[uri]
     m = re.search(r"self\.cell\b", text)
