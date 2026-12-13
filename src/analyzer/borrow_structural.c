@@ -645,7 +645,6 @@ bool iron_borrow_param_self_iterated_during(const Iron_Node *decl, const Iron_No
 #define ROOT_SELF   (-1)
 #define ROOT_GLOBAL (-2)
 #define ROOT_SHARED (-3)   /* some list behind an `rc` handle the function found in a field */
-#define EFFECTS_MAX 48
 
 typedef struct {
     int                root;       /* index into the declaration's params[], or ROOT_* */
@@ -755,14 +754,56 @@ static bool same_effect(const Effect *a, const Effect *b) {
     return true;
 }
 
-static void add_effect(Effect **list, const Effect *e) {
-    if ((int)arrlen(*list) >= EFFECTS_MAX) return;
-    for (int i = 0; i < (int)arrlen(*list); i++) {
-        if (!same_effect(&(*list)[i], e)) continue;
-        (*list)[i].kept = (*list)[i].kept && e->kept;
+/* The effects of one function while they are collected. There is no limit
+ * on their number: an effect that is left out is a change the callers do
+ * not see, and a loop of theirs over that list is then accepted. `heads`
+ * and `next` find the effects that share a hash, so that a function which
+ * changes many lists is not compared with itself effect by effect. */
+typedef struct { uint64_t key; int value; } EffectHead;
+
+typedef struct {
+    Effect     *list;    /* stb_ds, in the order found */
+    EffectHead *heads;   /* stb_ds: hash -> the last effect added with it */
+    int        *next;    /* stb_ds: per effect, the one before it with its hash, or -1 */
+} EffectSet;
+
+/* Equal for effects that same_effect() calls the same. The element type of
+ * a shared list is compared by structure there, and is left out here. */
+static uint64_t effect_key(const Effect *e) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
+                 (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
+                 (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0);
+    h = (h ^ x) * 0x100000001b3ull;
+    h = (h ^ (uint64_t)(uintptr_t)e->global) * 0x100000001b3ull;
+    for (int i = 0; i < e->depth; i++) {
+        for (const char *s = e->path[i]; *s; s++) h = (h ^ (unsigned char)*s) * 0x100000001b3ull;
+        h = (h ^ 0x2e) * 0x100000001b3ull;
+    }
+    return h;
+}
+
+static void add_effect(EffectSet *set, const Effect *e) {
+    uint64_t key = effect_key(e);
+    ptrdiff_t at = hmgeti(set->heads, key);
+    int head = at >= 0 ? set->heads[at].value : -1;
+    for (int i = head; i >= 0; i = set->next[i]) {
+        if (!same_effect(&set->list[i], e)) continue;
+        set->list[i].kept = set->list[i].kept && e->kept;
         return;
     }
-    arrput(*list, *e);
+    arrput(set->list, *e);
+    arrput(set->next, head);
+    hmput(set->heads, key, (int)arrlen(set->list) - 1);
+}
+
+/* The effects collected (stb_ds, the caller's from here on). */
+static Effect *effect_set_take(EffectSet *set) {
+    Effect *list = set->list;
+    hmfree(set->heads);
+    arrfree(set->next);
+    set->list = NULL;
+    return list;
 }
 
 /* Names `place`, seen in the body of `decl`, something the caller can see?
@@ -884,7 +925,7 @@ typedef struct {
 
 typedef struct {
     const Iron_Node *decl;
-    Effect          *found;    /* stb_ds */
+    EffectSet        found;
     int              nested;   /* lambdas and spawns entered: they run at another time */
     KeptHandle      *keeps;    /* stb_ds */
     Iron_OperandWrite *writes; /* stb_ds */
@@ -1033,7 +1074,7 @@ static void effect_leave(Iron_Visitor *v, Iron_Node *n) {
 /* A function without an Iron body: its summary says which parameters it
  * restructures, and the argument itself is taken to be the list. */
 static Effect *summary_effects(const Iron_Node *decl) {
-    Effect *found = NULL;
+    EffectSet found = { NULL, NULL, NULL };
     const Iron_BorrowSummary *s = iron_borrow_summary_of(g_effect_summaries, decl);
     if (!s) return NULL;
     Iron_Node **params, *body;
@@ -1053,7 +1094,7 @@ static Effect *summary_effects(const Iron_Node *decl) {
         e.cause = ps->cause[IRON_BORROW_FACT_RESTRUCTURES];
         add_effect(&found, &e);
     }
-    return found;
+    return effect_set_take(&found);
 }
 
 static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes) {
@@ -1067,7 +1108,7 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
         iron_borrow_operand_write_summary(g_effect_summaries, decl, writes);
         return summary_effects(decl);
     }
-    EffectWalk w = { decl, NULL, 0, NULL, NULL };
+    EffectWalk w = { decl, { NULL, NULL, NULL }, 0, NULL, NULL };
     collect_keeps(&w, body);
     Iron_Visitor v = { &w, effect_visit, effect_leave };
     iron_ast_walk(body, &v);
@@ -1081,7 +1122,7 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
         *writes = NULL;
         iron_borrow_operand_write_summary(g_effect_summaries, decl, writes);
     }
-    return w.found;
+    return effect_set_take(&w.found);
 }
 
 static bool writes_stable(const Iron_OperandWrite *before, const Iron_OperandWrite *now) {
@@ -1182,8 +1223,10 @@ static const Effect *effects_of(const Iron_Node *decl) {
         return g_effects[at].effects;
     }
     const Iron_Node **order = effect_order(decl);
-    /* Effects only grow from one pass to the next and a function has at
-     * most EFFECTS_MAX of them, so this ends. */
+    /* Effects only grow from one pass to the next, and there are only so
+     * many to find: a root is a parameter, the receiver, a global or a
+     * shared list of some element type, and a path has at most PLACE_MAX
+     * field names of the program. So this ends. */
     for (int pass = 0;; pass++) {
         g_generation++;
         g_grew = false;

@@ -52,6 +52,15 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            behind a `shared` handle or not, carried as it is or in an
            object; drawn only when PF_BORROW_AREAS names it.
 
+  wide      a function that changes many lists (40 to 119, around and past
+           the 48 the checker once kept per function, #1724), by itself,
+           through helpers that share them out, a chain of helpers or two
+           functions that call each other; the lists are globals, fields of
+           its receiver, of a `var` parameter or of an object in one. A
+           `for` loop over one of them calls it, or it then lets go of a
+           `shared` handle a pointer was taken from; drawn only when
+           PF_BORROW_AREAS names it.
+
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
   - a program the generator built so that a rule is broken on every run
@@ -2239,6 +2248,131 @@ def area_chanlocal(g):
     return b
 
 
+def area_wide(g):
+    """A function with many effects (#1724). What a function changes is a
+    set with no limit: its callers see the last list it changes as they see
+    the first. `n` lists, each changed once by `pop`, `clear`, `push` or an
+    assignment, spread over the function itself (`direct`), helpers it
+    calls one after another (`parts`), a chain of helpers (`chain`) or two
+    functions that call each other (`cycle`). The lists are globals, fields
+    of the receiver, of a `var` parameter, or of an object in a field of
+    one (`nested`).
+
+    `for`: a loop over list `k` calls the function, and the change of that
+    list removes elements or replaces it: the run aborts. `release`: the
+    function's last statement assigns a field that holds the only `shared`
+    handle to an object a pointer of the caller points into, and the caller
+    reads through the pointer afterwards. Near misses (`g.safe`), which are
+    exact: the loop is over a list of the same object the function leaves
+    alone (`other`), the call comes after the loop (`after`), the pointer
+    is last read before the call (`before`). The handle is made in the
+    scenario and given to the object: one made in an `init` is not followed
+    (manual 6.9.12)."""
+    g.family = 'wide'
+    rng = g.rng
+    n = g.pick(40, 48, 49, 50, rng.randrange(51, 120))
+    root = g.pick('global', 'self', 'var', 'nested')
+    split = g.pick('direct', 'parts', 'chain', 'cycle')
+    hold = 'release' if root in ('self', 'var') and g.chance(0.25) else 'for'
+    near = g.pick(None, None, None, 'other', 'after') if hold == 'for' else g.pick(None, None, 'before')
+    k = min(n - 1, g.pick(0, 47, 48, n - 1, n - 1, rng.randrange(n)))
+    g.tag(root, split, hold, near or 'breaks', 'over48' if k >= 48 else 'within48')
+    name = lambda i: f'w{i:03d}'
+    # the object the function is given, as the function names it and as
+    # the scenario does
+    inner = {'global': '', 'self': 'self.', 'var': 'w.', 'nested': 'o.inner.'}[root]
+    outer = {'global': '', 'self': 'w.', 'var': 'w.', 'nested': 'o.inner.'}[root]
+    param = {'global': '', 'self': '', 'var': 'var w: Wide', 'nested': 'var o: WideOuter'}[root]
+    arg = {'global': '', 'self': '', 'var': 'w', 'nested': 'o'}[root]
+
+    def change(i):
+        op = g.pick('pop', 'clear', 'replace') if i == k else g.pick('pop', 'clear', 'push', 'replace')
+        if op == 'replace':
+            return f'{inner}{name(i)} = [{rng.randrange(9)}]'
+        return f'{inner}{name(i)}.{op}({rng.randrange(9) if op == "push" else ""})'
+
+    stmts = [change(i) for i in range(n)]
+    if hold == 'release':
+        stmts.append(f'{inner}r = shared WideP({rng.randrange(1, 99)})')
+    parts = 1 if split == 'direct' else 2 if split == 'cycle' else rng.randrange(2, 5)
+    cuts = sorted(rng.sample(range(1, len(stmts)), parts - 1)) if parts > 1 else []
+    slices = [stmts[a:b] for a, b in zip([0] + cuts, cuts + [len(stmts)])]
+
+    def call(fn, extra=''):
+        args = ', '.join(x for x in (arg if root != 'self' else '', extra) if x)
+        return f'self.{fn}({args})' if root == 'self' else f'{fn}({args})'
+
+    def func(fn, body, extra=''):
+        ps = ', '.join(x for x in (param, extra) if x)
+        text = f'func {fn}({ps}) {{\n' + '\n'.join('    ' + x for x in body) + '\n}'
+        return text
+
+    funcs = []
+    if split == 'direct':
+        funcs.append(func('wide_change', slices[0]))
+    elif split == 'parts':
+        for i, sl in enumerate(slices):
+            funcs.append(func(f'wide_part{i}', sl))
+        funcs.append(func('wide_change', [call(f'wide_part{i}') for i in range(parts)]))
+    elif split == 'chain':
+        for i in reversed(range(parts)):
+            body = list(slices[i])
+            if i + 1 < parts:
+                body.insert(rng.randrange(len(body) + 1), call(f'wide_part{i + 1}'))
+            funcs.append(func('wide_change' if i == 0 else f'wide_part{i}', body))
+    else:
+        funcs.append(func('wide_ping', slices[0] + ['if n > 0 {', '    ' + call('wide_pong', 'n - 1'), '}'],
+                          'n: Int'))
+        funcs.append(func('wide_pong', slices[1] + ['if n > 0 {', '    ' + call('wide_ping', 'n - 1'), '}'],
+                          'n: Int'))
+        funcs.append(func('wide_change', [call('wide_ping', '1')]))
+
+    fields = [name(i) for i in range(n)] + ['quiet']
+    if root == 'global':
+        g.tops.append('\n'.join(f'var {f}: [Int] = [1, 2, 3]' for f in fields))
+        g.tops.extend(funcs)
+    else:
+        methods = ''
+        if root == 'self':
+            methods = '\n' + '\n'.join(ind(f) for f in funcs)
+        g.tops.append('object WideP {\n    var hp: Int\n    init(hp: Int) {\n        self.hp = hp\n    }\n}')
+        g.tops.append('object WideV {\n    val p: *Int\n}')
+        g.tops.append('object Wide {\n    var r: shared WideP\n' +
+                      '\n'.join(f'    var {f}: [Int]' for f in fields) +
+                      '\n    init(r: shared WideP) {\n        self.r = r\n' +
+                      '\n'.join(f'        self.{f} = [1, 2, 3]' for f in fields) + '\n    }' + methods + '\n}')
+        if root == 'nested':
+            g.tops.append('object WideOuter {\n    var inner: Wide\n    init() {\n'
+                          '        self.inner = Wide(shared WideP(3))\n    }\n}')
+        if root != 'self':
+            g.tops.extend(funcs)
+
+    b = Body()
+    if root == 'nested':
+        b.line('var o = WideOuter()')
+    elif root != 'global':
+        b.line('var w = Wide(shared WideP(3))')
+    run = f'w.wide_change()' if root == 'self' else f'wide_change({arg})'
+    if hold == 'release':
+        b.line(f'val v = WideV({outer}r.hp)')
+        b.line('println("{v.p}")')
+        b.line(run)
+        if near != 'before':
+            b.line('println("{v.p}")')
+    else:
+        b.open(f'for x in {outer}{"quiet" if near == "other" else name(k)}')
+        if near != 'after':
+            b.line(run)
+        b.line('println("{x}")')
+        b.close()
+        if near == 'after':
+            b.line(run)
+    b.line(f'println("{{{outer}{name(k)}.len()}}")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -2247,7 +2381,8 @@ WEIGHTS = {'lang': 6, 'iter2': 4, 'conc': 3, 'shapes': 3, 'views': 2, 'comptime'
 OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
-OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach}
+OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
+       'wide': area_wide}
 
 
 def choose(g):
@@ -2294,6 +2429,14 @@ def settle(g, res):
             st = res['status'] = 'clean'
         elif g.safe and st == 'false_reject':
             res['status'] = 'over_reject'
+    if g.family == 'wide':
+        # the run-time checks see every break drawn and the near misses are
+        # exact: a break that is not rejected and a near miss that is fail
+        if g.safe and st == 'false_reject':
+            res['status'] = 'over_reject'
+        elif not g.safe and st in ('clean', 'reject_ran'):
+            st = res['status'] = 'missed'
+            res['detail'] = f'the program was built to abort and ran to its end ({",".join(g.tags)})'
     if g.family == 'chanreach' and g.safe and st == 'false_reject' and 'chan_outlives' not in g.tags:
         # the near misses are exact: the local outlives the channel
         res['status'] = 'over_reject'

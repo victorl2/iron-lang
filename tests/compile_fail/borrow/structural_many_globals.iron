@@ -1,0 +1,113 @@
+-- B3: a function that changes fifty global lists changes the last of them
+-- too, and a loop over that one cannot call it (#1724).
+var l00: [Int] = [1, 2]
+var l01: [Int] = [1, 2]
+var l02: [Int] = [1, 2]
+var l03: [Int] = [1, 2]
+var l04: [Int] = [1, 2]
+var l05: [Int] = [1, 2]
+var l06: [Int] = [1, 2]
+var l07: [Int] = [1, 2]
+var l08: [Int] = [1, 2]
+var l09: [Int] = [1, 2]
+var l10: [Int] = [1, 2]
+var l11: [Int] = [1, 2]
+var l12: [Int] = [1, 2]
+var l13: [Int] = [1, 2]
+var l14: [Int] = [1, 2]
+var l15: [Int] = [1, 2]
+var l16: [Int] = [1, 2]
+var l17: [Int] = [1, 2]
+var l18: [Int] = [1, 2]
+var l19: [Int] = [1, 2]
+var l20: [Int] = [1, 2]
+var l21: [Int] = [1, 2]
+var l22: [Int] = [1, 2]
+var l23: [Int] = [1, 2]
+var l24: [Int] = [1, 2]
+var l25: [Int] = [1, 2]
+var l26: [Int] = [1, 2]
+var l27: [Int] = [1, 2]
+var l28: [Int] = [1, 2]
+var l29: [Int] = [1, 2]
+var l30: [Int] = [1, 2]
+var l31: [Int] = [1, 2]
+var l32: [Int] = [1, 2]
+var l33: [Int] = [1, 2]
+var l34: [Int] = [1, 2]
+var l35: [Int] = [1, 2]
+var l36: [Int] = [1, 2]
+var l37: [Int] = [1, 2]
+var l38: [Int] = [1, 2]
+var l39: [Int] = [1, 2]
+var l40: [Int] = [1, 2]
+var l41: [Int] = [1, 2]
+var l42: [Int] = [1, 2]
+var l43: [Int] = [1, 2]
+var l44: [Int] = [1, 2]
+var l45: [Int] = [1, 2]
+var l46: [Int] = [1, 2]
+var l47: [Int] = [1, 2]
+var l48: [Int] = [1, 2]
+var l49: [Int] = [1, 2]
+
+func clear_all() {
+    l00.clear()
+    l01.clear()
+    l02.clear()
+    l03.clear()
+    l04.clear()
+    l05.clear()
+    l06.clear()
+    l07.clear()
+    l08.clear()
+    l09.clear()
+    l10.clear()
+    l11.clear()
+    l12.clear()
+    l13.clear()
+    l14.clear()
+    l15.clear()
+    l16.clear()
+    l17.clear()
+    l18.clear()
+    l19.clear()
+    l20.clear()
+    l21.clear()
+    l22.clear()
+    l23.clear()
+    l24.clear()
+    l25.clear()
+    l26.clear()
+    l27.clear()
+    l28.clear()
+    l29.clear()
+    l30.clear()
+    l31.clear()
+    l32.clear()
+    l33.clear()
+    l34.clear()
+    l35.clear()
+    l36.clear()
+    l37.clear()
+    l38.clear()
+    l39.clear()
+    l40.clear()
+    l41.clear()
+    l42.clear()
+    l43.clear()
+    l44.clear()
+    l45.clear()
+    l46.clear()
+    l47.clear()
+    l48.clear()
+    l49.clear()
+}
+
+//iron:borrow
+func main() {
+    for x in l49 {
+        clear_all()
+        println("{x}")
+    }
+}

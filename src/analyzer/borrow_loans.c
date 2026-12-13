@@ -3086,8 +3086,8 @@ static void rc_released_by_call(Loans *c, Iron_Flow *f, void *state, Iron_Node *
         args = ((Iron_MethodCallExpr *)e)->args;
         argc = ((Iron_MethodCallExpr *)e)->arg_count;
     }
-    for (int i = 0; i < argc; i++) {
-        const Iron_Node *x = args[i];
+    for (int i = IRON_LOAN_RECEIVER; i < argc; i++) {
+        const Iron_Node *x = i < 0 ? recv : args[i];
         if (!x) continue;
         const Iron_Node *id = iron_rc_release_arg(c->rc_locals, x);
         if (id) {

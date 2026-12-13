@@ -1,0 +1,183 @@
+-- B1: a function that changes fifty lists of the holder and then assigns
+-- its handle frees what `v` points into; the assignment is its fifty-first
+-- change (#1724).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+
+object V {
+    val p: *Int
+}
+
+object H {
+    var r: shared P
+    var f00: [Int]
+    var f01: [Int]
+    var f02: [Int]
+    var f03: [Int]
+    var f04: [Int]
+    var f05: [Int]
+    var f06: [Int]
+    var f07: [Int]
+    var f08: [Int]
+    var f09: [Int]
+    var f10: [Int]
+    var f11: [Int]
+    var f12: [Int]
+    var f13: [Int]
+    var f14: [Int]
+    var f15: [Int]
+    var f16: [Int]
+    var f17: [Int]
+    var f18: [Int]
+    var f19: [Int]
+    var f20: [Int]
+    var f21: [Int]
+    var f22: [Int]
+    var f23: [Int]
+    var f24: [Int]
+    var f25: [Int]
+    var f26: [Int]
+    var f27: [Int]
+    var f28: [Int]
+    var f29: [Int]
+    var f30: [Int]
+    var f31: [Int]
+    var f32: [Int]
+    var f33: [Int]
+    var f34: [Int]
+    var f35: [Int]
+    var f36: [Int]
+    var f37: [Int]
+    var f38: [Int]
+    var f39: [Int]
+    var f40: [Int]
+    var f41: [Int]
+    var f42: [Int]
+    var f43: [Int]
+    var f44: [Int]
+    var f45: [Int]
+    var f46: [Int]
+    var f47: [Int]
+    var f48: [Int]
+    var f49: [Int]
+    init(r: shared P) {
+        self.r = r
+        self.f00 = [1, 2]
+        self.f01 = [1, 2]
+        self.f02 = [1, 2]
+        self.f03 = [1, 2]
+        self.f04 = [1, 2]
+        self.f05 = [1, 2]
+        self.f06 = [1, 2]
+        self.f07 = [1, 2]
+        self.f08 = [1, 2]
+        self.f09 = [1, 2]
+        self.f10 = [1, 2]
+        self.f11 = [1, 2]
+        self.f12 = [1, 2]
+        self.f13 = [1, 2]
+        self.f14 = [1, 2]
+        self.f15 = [1, 2]
+        self.f16 = [1, 2]
+        self.f17 = [1, 2]
+        self.f18 = [1, 2]
+        self.f19 = [1, 2]
+        self.f20 = [1, 2]
+        self.f21 = [1, 2]
+        self.f22 = [1, 2]
+        self.f23 = [1, 2]
+        self.f24 = [1, 2]
+        self.f25 = [1, 2]
+        self.f26 = [1, 2]
+        self.f27 = [1, 2]
+        self.f28 = [1, 2]
+        self.f29 = [1, 2]
+        self.f30 = [1, 2]
+        self.f31 = [1, 2]
+        self.f32 = [1, 2]
+        self.f33 = [1, 2]
+        self.f34 = [1, 2]
+        self.f35 = [1, 2]
+        self.f36 = [1, 2]
+        self.f37 = [1, 2]
+        self.f38 = [1, 2]
+        self.f39 = [1, 2]
+        self.f40 = [1, 2]
+        self.f41 = [1, 2]
+        self.f42 = [1, 2]
+        self.f43 = [1, 2]
+        self.f44 = [1, 2]
+        self.f45 = [1, 2]
+        self.f46 = [1, 2]
+        self.f47 = [1, 2]
+        self.f48 = [1, 2]
+        self.f49 = [1, 2]
+    }
+}
+
+func reset(var h: H) {
+    h.f00.push(3)
+    h.f01.push(3)
+    h.f02.push(3)
+    h.f03.push(3)
+    h.f04.push(3)
+    h.f05.push(3)
+    h.f06.push(3)
+    h.f07.push(3)
+    h.f08.push(3)
+    h.f09.push(3)
+    h.f10.push(3)
+    h.f11.push(3)
+    h.f12.push(3)
+    h.f13.push(3)
+    h.f14.push(3)
+    h.f15.push(3)
+    h.f16.push(3)
+    h.f17.push(3)
+    h.f18.push(3)
+    h.f19.push(3)
+    h.f20.push(3)
+    h.f21.push(3)
+    h.f22.push(3)
+    h.f23.push(3)
+    h.f24.push(3)
+    h.f25.push(3)
+    h.f26.push(3)
+    h.f27.push(3)
+    h.f28.push(3)
+    h.f29.push(3)
+    h.f30.push(3)
+    h.f31.push(3)
+    h.f32.push(3)
+    h.f33.push(3)
+    h.f34.push(3)
+    h.f35.push(3)
+    h.f36.push(3)
+    h.f37.push(3)
+    h.f38.push(3)
+    h.f39.push(3)
+    h.f40.push(3)
+    h.f41.push(3)
+    h.f42.push(3)
+    h.f43.push(3)
+    h.f44.push(3)
+    h.f45.push(3)
+    h.f46.push(3)
+    h.f47.push(3)
+    h.f48.push(3)
+    h.f49.push(3)
+    h.r = shared P(9)
+}
+
+//iron:borrow
+func main() {
+    var h = H(shared P(3))
+    val v = V(h.r.hp)
+    println("{v.p}")
+    reset(h)
+    println("{v.p}")
+}
