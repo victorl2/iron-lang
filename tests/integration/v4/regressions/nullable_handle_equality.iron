@@ -1,0 +1,70 @@
+-- `==` and `!=` with a nullable handle or a nullable unchecked pointer on
+-- either side: equal when both are null or both hold the same one. (#1564)
+object N {
+    val id: Int
+    var next: shared N?
+    init(id: Int) {
+        self.id = id
+        self.next = null
+    }
+}
+
+object Q {
+    val id: Int
+}
+
+func same_handle(a: shared N?, b: shared N?) -> Bool {
+    return a == b
+}
+
+-- A `weak N?` can only hold null today (#1669).
+func same_weak(a: weak N?, b: weak N?) -> Bool {
+    return a == b
+}
+
+func generic_same[T](a: T, b: T) -> Bool {
+    return a == b
+}
+
+//iron:noborrow
+func raw_checks() {
+    val q = Q(1)
+    val r = Q(2)
+    val pq: *unchecked Q = Ptr.of(q)
+    val pr: *unchecked Q = Ptr.of(r)
+    val a: ?*unchecked Q = pq
+    val b: ?*unchecked Q = pq
+    val c: ?*unchecked Q = pr
+    val z: ?*unchecked Q = null
+    println("raw {a == b} {a != b} {a == c} {a != c} {a == z} {z != z}")
+    println("raw mixed {a == pq} {pq == a} {a != pr} {pr != a} {z == pq}")
+    val va: ?*unchecked Void = Ptr.cast[Void](pq)
+    val vb: ?*unchecked Void = Ptr.cast[Void](pq)
+    val vc: ?*unchecked Void = Ptr.cast[Void](pr)
+    val vz: ?*unchecked Void = null
+    println("void {va == vb} {va != vc} {va == vz} {vz == vz}")
+}
+
+func main() {
+    val n = shared N(1)
+    val m = shared N(2)
+    n.next = m
+    val a: shared N? = n
+    val b: shared N? = n
+    val c: shared N? = m
+    val z: shared N? = null
+    val z2: shared N? = null
+    println("handles {same_handle(a, b)} {same_handle(a, c)} {same_handle(z, z2)} {same_handle(a, z)} {same_handle(z, a)}")
+    println("handles {a != b} {a != c} {z != z2} {a != z}")
+    println("mixed {a == n} {n == a} {a != m} {m != a} {z == n} {n != z}")
+    println("field {n.next == m} {n.next != m} {n.next == n} {m.next == z}")
+    val w = n.weak()
+    println("weak {w.shared() == n} {w.shared() != m} {n == w.shared()}")
+    println("generic {generic_same(a, b)} {generic_same(a, c)} {generic_same(z, z2)}")
+    val eq = a == b
+    if eq and a != c {
+        println("if")
+    }
+    println("weak null {same_weak(null, null)}")
+    raw_checks()
+}

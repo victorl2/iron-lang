@@ -1,0 +1,11 @@
+handles true false true false false
+handles false true false true
+mixed true true true true false true
+field true false false true
+weak true true true
+generic true false true
+if
+weak null true
+raw true false false true false false
+raw mixed true true true true false
+void true true false true
