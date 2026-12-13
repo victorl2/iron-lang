@@ -3897,11 +3897,18 @@ static bool touches_globals(const Iron_BorrowSummary *s) {
            s->written_global_count || s->touches_guarded;
 }
 
+/* A value nothing can be written through: a number, a `Bool`, a `String`. */
+static bool global_value_is_plain(const Iron_Type *t) {
+    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
+                 t->kind == IRON_TYPE_STRING);
+}
+
 /* The function reads (or writes) the global `ident` names. */
 static void own_global(Loans *c, const Iron_Node *ident, bool write) {
     const Iron_Symbol *sym = ((const Iron_Ident *)ident)->resolved_sym;
-    if (iron_borrow_global_is_guarded(sym->decl_node)) own_flag(c, &c->own->touches_guarded);
-    if (iron_borrow_summary_add_global(c->own, sym->decl_node, write, c->root, c->keep))
+    if (iron_borrow_global_is_guarded(sym->decl_node, sym->name)) own_flag(c, &c->own->touches_guarded);
+    if (iron_borrow_summary_add_global(c->own, sym->decl_node, sym->name, write, c->root,
+                                       c->keep))
         c->own_changed = true;
 }
 
@@ -4766,15 +4773,19 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
             int idx = binding_of(c, n);
             if (idx < 0) {
                 const Iron_Symbol *sym = ((Iron_Ident *)n)->resolved_sym;
-                /* A global nobody writes is read by any thread, unless it
-                 * holds a function or interface value: what that hides
-                 * is the thread rule's to ask about (#1467). */
+                /* A `val` global of a number, a `Bool` or a `String` is
+                 * written by nobody and read by any thread. Any other
+                 * is listed: a `var` is assigned, what a function or
+                 * interface value hides is the thread rule's to ask
+                 * about (#1467), and what a `val` reaches through a
+                 * handle it holds is written through it (`g.v = 1`),
+                 * which is a write of the global (#1725). */
                 if (c->infer && sym && is_global_var(c, n) &&
-                    (sym->is_mutable || iron_thread_may_hide(sym->type)) &&
+                    (sym->is_mutable || !global_value_is_plain(sym->type)) &&
                     hmgeti(c->nonuse, (const Iron_Node *)n) < 0)
                     own_global(c, n, false);
                 if (c->infer && c->own && sym && is_global_var(c, n) &&
-                    iron_borrow_global_holds_handle(sym->decl_node))
+                    iron_borrow_global_holds_handle(sym->decl_node, sym->name))
                     own_flag(c, &c->own->handle_lock);
                 if (c->infer && sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node &&
                     hmgeti(c->callee_ids, (const Iron_Node *)n) < 0)
@@ -4946,7 +4957,8 @@ static bool scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     /* It replaces the whole value: an interface value whose
                      * method is running, for one (B3). */
                     const Iron_Symbol *sym = ((const Iron_Ident *)root)->resolved_sym;
-                    if (iron_borrow_summary_assign_global(c->own, sym->decl_node, c->root, c->keep))
+                    if (iron_borrow_summary_assign_global(c->own, sym->decl_node, sym->name,
+                                                          c->root, c->keep))
                         c->own_changed = true;
                 }
             }

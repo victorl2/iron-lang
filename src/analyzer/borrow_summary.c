@@ -240,29 +240,50 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
     return true;
 }
 
-/* The name of a top-level binding; NULL for anything else, a local
- * included. */
-static const char *global_decl_name(const Iron_Node *g) {
-    if (g && g->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)g)->is_global)
-        return ((const Iron_ValDecl *)g)->name;
-    if (g && g->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)g)->is_global)
-        return ((const Iron_VarDecl *)g)->name;
+/* Is `g` a top-level binding? */
+static bool is_global_decl(const Iron_Node *g) {
+    if (g && g->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)g)->is_global;
+    if (g && g->kind == IRON_NODE_VAR_DECL) return ((const Iron_VarDecl *)g)->is_global;
+    return false;
+}
+
+static bool same_name(const char *name, size_t len, const char *n) {
+    return n && strlen(n) == len && memcmp(name, n, len) == 0;
+}
+
+/* The name `name` as the top-level binding `g` declares it, or NULL when
+ * it does not. A destructuring `val (a, b) = e` declares each of its names
+ * and has no name of its own: a summary lists each one it touches by that
+ * name (#1722). */
+static const char *global_decl_names(const Iron_Node *g, const char *name, size_t len) {
+    if (!is_global_decl(g)) return NULL;
+    if (g->kind == IRON_NODE_VAR_DECL) {
+        const char *n = ((const Iron_VarDecl *)g)->name;
+        return same_name(name, len, n) ? n : NULL;
+    }
+    const Iron_ValDecl *v = (const Iron_ValDecl *)g;
+    if (v->binding_count == 0) return same_name(name, len, v->name) ? v->name : NULL;
+    for (int i = 0; i < v->binding_count; i++)
+        if (same_name(name, len, v->binding_names[i])) return v->binding_names[i];
     return NULL;
 }
 
 static const char *decl_label(const DeclShape *shape, char *buf, size_t size);
 
-static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, bool write,
-                           bool assigned, const Iron_Node *toucher, Iron_Arena *arena);
+static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, const char *name,
+                           bool write, bool assigned, const Iron_Node *toucher,
+                           Iron_Arena *arena);
 
 bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
-                                    bool write, const Iron_Node *toucher, Iron_Arena *arena) {
-    return add_one_global(s, global_decl, write, false, toucher, arena);
+                                    const char *name, bool write, const Iron_Node *toucher,
+                                    Iron_Arena *arena) {
+    return add_one_global(s, global_decl, name, write, false, toucher, arena);
 }
 
 bool iron_borrow_summary_assign_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
-                                       const Iron_Node *toucher, Iron_Arena *arena) {
-    return add_one_global(s, global_decl, true, true, toucher, arena);
+                                       const char *name, const Iron_Node *toucher,
+                                       Iron_Arena *arena) {
+    return add_one_global(s, global_decl, name, true, true, toucher, arena);
 }
 
 bool iron_borrow_summary_assigns_global(const Iron_BorrowSummary *s, const Iron_Node *decl) {
@@ -271,10 +292,11 @@ bool iron_borrow_summary_assigns_global(const Iron_BorrowSummary *s, const Iron_
     return false;
 }
 
-static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, bool write,
-                           bool assigned, const Iron_Node *toucher, Iron_Arena *arena) {
-    const char *name = global_decl_name(global_decl);
-    if (!s || !name || iron_borrow_global_is_guarded(global_decl)) return false;
+static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, const char *name,
+                           bool write, bool assigned, const Iron_Node *toucher,
+                           Iron_Arena *arena) {
+    name = name ? global_decl_names(global_decl, name, strlen(name)) : NULL;
+    if (!s || !name || iron_borrow_global_is_guarded(global_decl, name)) return false;
     const Iron_BorrowGlobal *set = write ? s->written_globals : s->read_globals;
     int count = write ? s->written_global_count : s->read_global_count;
     for (int i = 0; i < count; i++) {
@@ -987,8 +1009,7 @@ static const Iron_Node *program_global(Iron_Program *program, const char *name, 
     int total = program ? program->decl_count + program->prelude_decl_count : 0;
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
-        const char *n = global_decl_name(d);
-        if (n && is_word(name, len, n)) return d;
+        if (global_decl_names(d, name, len)) return d;
     }
     return NULL;
 }
@@ -1029,9 +1050,9 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
         bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
         if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) decl = NULL;
-        if (decl && iron_borrow_global_is_guarded(decl)) continue;
         Iron_BorrowGlobal g = { summary_string(h->arena, start, (size_t)(p - start)), decl,
                                 NULL, false };
+        if (decl && iron_borrow_global_is_guarded(decl, g.name)) continue;
         /* The function of the library a report can name: the body that
          * touches the global is not in the program. */
         if (of_stub && h->shape.name) {

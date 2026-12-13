@@ -1202,6 +1202,7 @@ as the model states it:
 | `gap` | accepted with a race `verdict` accepts too: a gap the manual lists (6.9.12) | counted |
 | `loose` | accepted and race-free in this run, but `verdict` rejects: the checker follows more than the manual says | fails |
 | `strict` | rejected with no race where `verdict` accepts: the checker rejects more than the manual says | listed |
+| `SPLIT` | with `--globals`: the program whose globals are declared by destructuring is not answered as the same program with one declaration for each global | fails |
 
 `thread_fuzz` (the stored cases and seeds 1 to 400) runs in every suite,
 and the `threads` job of `fuzz.yml` runs 40,000 new programs a night and
@@ -1704,6 +1705,77 @@ What B1 keeps on places (`borrow_loans.c`, "Places of local aggregates"):
   `free`, an arena reset or restore, a released `shared` object). Such a map is used by nothing else, so its
   own row is not used: what it holds is what its entries hold.
 
+### Globals, and globals declared by destructuring (#1722, #1725)
+
+`val (a, b) = e` at the top level is one declaration node with no name of
+its own and the type of the tuple; each of its names is a global. The
+summaries and the thread rule used to ask a global's name, its type,
+whether it is a lock and who writes it of the declaration, so for such a
+global: a function's summary listed nothing (`globals(w: a)` was missing,
+and a task that wrote it through a function was accepted); a `Mutex` among
+the names was no lock global, so a function that used it was not counted
+as a write of what the lock holds (#1318 reopened); a task that read one
+name was rejected because another name was written; and the messages
+named the global `(null)`.
+
+Every question is now asked of the name:
+
+- a summary lists each name it touches (`iron_borrow_summary_add_global`
+  takes the name; the names of one destructuring are separate entries with
+  the same declaration), and `globals(w: a)` of a declared summary or a
+  stub finds the declaration by any of its names;
+- `global_type`, `global_is_guarded` and
+  `iron_borrow_global_holds_handle` (borrow_threads.c) take the name and
+  answer for its part of the tuple;
+- the writers index and the once-per-global reporting are keyed by
+  `global_key`: the declaration, or the slot of the name in a
+  destructuring one;
+- a lock global of a destructuring is named, as the lock of a callee's
+  access, by a declaration of that name alone (`lock_global_node`), which
+  `same_place` tells from the other names; `lock_place` gives a guard
+  taken from it that name. A local destructuring is unchanged: a lock
+  among its names has no identity.
+
+Readers that only compare places (`borrow_operands.c`, the elision claim
+of `borrow_reach.c`) still take the declaration as one place, which can
+only add conflicts.
+
+The model had no globals but one stored cell, so `thread_model.py` and
+`thread_fuzz.py --globals` add them on a stream of their own: `shared
+Cell`, `Int` and `Mutex[shared Cell]` globals, used by name, by a method,
+under a guard and through functions (one or two calls deep), by tasks and
+by the first thread; a lock global may be given an object the first
+thread keeps a handle to, and two lock globals the same one. For the run a
+global is a local of the first thread declared before everything else
+(`model_view`); the documented rule for a global that is no lock is
+`_global_verdict`. Each program is written twice, by destructuring and
+with one declaration for each global, and the two must be answered alike
+(`SPLIT`): that needs no model at all, and is what found most of the
+above.
+
+The new writing also found two holes that have nothing to do with
+destructuring (#1725, item 4, and one more):
+
+- a function's summary did not list a read of a `val` global, on the
+  ground that nobody writes one. The object behind a `val` handle is
+  written through it (`g.v = 1`, a write of `g`), so a task that read it
+  through a function raced with the writer. A read is now listed unless
+  the global is a `val` of a number, a `Bool` or a `String`
+  (`global_value_is_plain` in borrow_loans.c). As a side effect a function
+  that names a `val` lock, channel or atomic global now says
+  `globals(guarded)`, as one that names a `var` one always did;
+- a task that itself called a method on a global which assigns a field of
+  its receiver was not a write of the global: `writes_of` listed
+  assignments, list, map and set methods and `var` arguments only, while a
+  function's summary counted the same call (`own_global`). `writes_of` now
+  lists the receiver when the method's summary says it writes `self`
+  (`written_receiver`), for the rule, the writers index and its hash.
+
+Not closed (#1731, the owner's decision): a write through a handle read
+out of a global (`touch(g)`, `val c = g; c.v = 1`) is a write of nothing
+the rule follows. The stored case `1731_global_handle_argument` keeps it
+as a known gap.
+
 ### Operands in use (#1522)
 
 `borrow_operands.c`, run after the structural rule on the same effect
@@ -2077,7 +2149,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value and then uses what it was lent, when the function value reaches that place (`run(f)` doing `after(self.items, f)` with `f` a closure that replaces `items` of the same object; a closure kept in a field of the object). A function's list of changes says which of its parameters it runs, not which places it lends while it runs them, and without that fact the only sound answer is to reject every such call, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`). The same holds for a method that gives the function it was given to `forEach` on its own list, and for a closure kept in a field behind a handle or `self` that replaces the field while it runs (#1542). Pinned in `tests/integration/borrow_operand_gaps/` (accepted, and valgrind reports the read). A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. Through a library stub (#1635): a function whose list the stub writes as `all` (a type the stub cannot name, more than 64 places), every function of a stub older than format 7, and a function that calls a method of a library interface which a type of the program implements with a change of its receiver or of a `var` parameter, count as changing everything, where the same program with the library's source is compared place by place. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
 | The always-on view check (E0370) | a global list changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments and lambdas at the call only (`view_callee` in the generated test). A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
-| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
+| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through a handle read out of a global, by a function given it or through a copy of it (`touch(g)`, `val c = g; c.v = 1`): it is a write of nothing the rule follows, so a task and another thread that both do it are accepted (#1731; `1731_global_handle_argument` in `thread_fuzz.py`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
 | reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In formats 2 through 6 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 ## What closing the remaining gaps would take

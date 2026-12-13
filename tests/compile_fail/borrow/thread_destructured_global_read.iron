@@ -1,0 +1,24 @@
+-- B7: a task reads, by name, a global declared by destructuring that a
+-- function writes. The message names the global, not its declaration
+-- (#1722).
+object Holder {
+    var x: Int
+    init() {
+        self.x = 1
+    }
+}
+
+val (limit, box) = (4, shared Holder())
+
+func grow() {
+    box.x = box.x + limit
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("w") {
+        return box.x
+    }
+    grow()
+    println("{await t}")
+}

@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `sh_get`, which reads the global `sh`, which is written without a lock

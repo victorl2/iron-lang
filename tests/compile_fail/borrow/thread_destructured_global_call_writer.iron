@@ -1,0 +1,25 @@
+-- B7: a global declared by destructuring is a global like any other: a
+-- task that calls a function that writes it is reported, by the name the
+-- destructuring gives it (#1722).
+object Holder {
+    var x: Int
+    init() {
+        self.x = 1
+    }
+}
+
+val (ha, hb) = (shared Holder(), 1)
+
+func ha_bump() {
+    ha.x = ha.x + 1
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("w") {
+        ha_bump()
+        return 1
+    }
+    ha_bump()
+    println("{await t} {hb}")
+}
