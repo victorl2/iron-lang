@@ -398,6 +398,7 @@ static void stub_parses(const char *out) {
     Iron_Node  *ast2 = iron_parse(&p2);
     TEST_ASSERT_NOT_NULL(ast2);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, diags2.error_count, out);
+    arrfree(toks2);
     iron_diaglist_free(&diags2);
 }
 
