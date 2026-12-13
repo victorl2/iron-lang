@@ -96,8 +96,9 @@ iron_rc_host() {
 # The environment a build or a run can see, without the variables that name
 # this run's own scratch files and scheduling.
 iron_rc_env() {
-    env | LC_ALL=C grep -E '^(IRON_|ASAN_|UBSAN_|TSAN_|LSAN_|MSAN_|MALLOC_|LD_|DYLD_|OMP_|TZ=|LANG=|LC_|CC=|CXX=|CFLAGS=|CXXFLAGS=|LDFLAGS=)' |
-        LC_ALL=C grep -vE '^(IRON_RC_|IRON_BUILD_KEY_|IRON_TEST_ONE=|IRON_TEST_RESULTS=|IRON_TEST_SHARD=|IRON_TEST_JOBS=|IRON_TEST_BIN=|IRON_TEST_CATEGORY=|IRON_TEST_LIST_ONLY=|IRON_TEST_TIMEOUT_SCALE=|IRON_TEST_RESULT_DIR=|IRON_CACHE_DIR=)' |
+    env | LC_ALL=C awk '
+        /^(IRON_RC_|IRON_BUILD_KEY_|IRON_TEST_ONE=|IRON_TEST_RESULTS=|IRON_TEST_SHARD=|IRON_TEST_JOBS=|IRON_TEST_BIN=|IRON_TEST_CATEGORY=|IRON_TEST_LIST_ONLY=|IRON_TEST_TIMEOUT_SCALE=|IRON_TEST_RESULT_DIR=|IRON_CACHE_DIR=)/ { next }
+        /^(IRON_|ASAN_|UBSAN_|TSAN_|LSAN_|MSAN_|MALLOC_|LD_|DYLD_|OMP_|TZ=|LANG=|LC_|CC=|CXX=|CFLAGS=|CXXFLAGS=|LDFLAGS=)/' |
         LC_ALL=C sort
 }
 
@@ -107,11 +108,18 @@ iron_rc_inputs() {
         shift
         iron_rc_host
         iron_rc_env
-        for _iron_rc_arg in "$@"; do
+        # The texts and a line per file in order; then the files' digests,
+        # from one process.
+        _iron_rc_n=$#
+        while [ "${_iron_rc_n}" -gt 0 ]; do
+            _iron_rc_arg=$1
+            shift
+            _iron_rc_n=$((_iron_rc_n - 1))
             case "${_iron_rc_arg}" in
                 file:*)
                     if [ -f "${_iron_rc_arg#file:}" ]; then
-                        printf 'file %s\n' "$(iron_rc_sha256 < "${_iron_rc_arg#file:}")"
+                        printf 'file\n'
+                        set -- "$@" "${_iron_rc_arg#file:}"
                     else
                         printf 'file (absent)\n'
                     fi ;;
@@ -119,6 +127,13 @@ iron_rc_inputs() {
                 *) echo "iron_rc_inputs: bad argument ${_iron_rc_arg}" >&2; return 2 ;;
             esac
         done
+        if [ $# -gt 0 ]; then
+            if command -v sha256sum >/dev/null 2>&1; then
+                sha256sum -- "$@" | cut -c1-64
+            else
+                shasum -a 256 -- "$@" | cut -c1-64
+            fi
+        fi
     } | iron_rc_sha256
 }
 
@@ -203,17 +218,4 @@ iron_rc_cpu() {
 # The C++ compiler as a test would call it: its path and what it says it is.
 iron_rc_cxx() {
     printf '%s %s\n' "$(command -v "${CXX:-c++}")" "$("${CXX:-c++}" --version 2>/dev/null | head -1)"
-}
-
-# A test of two binaries (the same program built two ways) passes as a
-# pair. Each build's own .pass only says the binary was part of some pair
-# that passed, which lets both builds stop early; the pair itself is
-# recorded by name: iron_rc_mark DIR NAME, asked with iron_rc_marked.
-iron_rc_mark() {
-    [ -d "$1" ] && : > "$1/$2.pass" 2>/dev/null
-    return 0
-}
-
-iron_rc_marked() {
-    [ -f "$1/$2.pass" ] && touch "$1/$2.pass" 2>/dev/null
 }

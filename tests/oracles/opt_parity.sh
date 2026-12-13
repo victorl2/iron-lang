@@ -69,15 +69,6 @@ run_with_timeout() {
 export IRON_BORROW_AUDIT="${IRON_BORROW_AUDIT:-1}"
 export -f run_with_timeout
 export IRON_BIN WORK TIMEOUT TIMEOUT_SCALE REPO WATCHDOG JOBS
-# A pair of binaries that agreed is not built and run again while both are
-# unchanged (#1560, tests/support/result_cache.sh).
-SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
-RC_LIB="$REPO/tests/support/result_cache.sh"
-# shellcheck source=tests/support/result_cache.sh
-. "$RC_LIB"
-iron_rc_enabled || true
-iron_rc_host > /dev/null
-export SELF RC_LIB
 
 check_one() {
     local f="$1" started=$SECONDS
@@ -99,45 +90,12 @@ check_one() {
     fi
     fixture_timeout=$((fixture_timeout * TIMEOUT_SCALE))
 
-    # Result reuse: each build reports its key and stops early when its
-    # binary was part of a pair that agreed; the pair is recorded under
-    # both keys. Only for a program whose run depends on its binary alone.
-    local inputs="" rc_o="" rc_n="" pair=""
-    # shellcheck source=tests/support/result_cache.sh
-    . "$RC_LIB"
-    if iron_rc_enabled && iron_rc_deterministic "$f"; then
-        inputs=$(iron_rc_inputs "opt_parity.sh" "file:$SELF" "file:$RC_LIB" "file:$f" \
-            "text:deadline $fixture_timeout") || inputs=""
-        if [ -n "$inputs" ]; then
-            rc_o=$(iron_rc_dir "$inputs") && rc_n=$(iron_rc_dir "$inputs/no-optimize") || rc_o=""
-        fi
-    fi
-
     # Run the second compiler beside the first only when both slots fit.
     local bo bn po
-    (cd "$dir/o" && IRON_BUILD_KEY_FILE="$dir/o.key" IRON_BUILD_KEY_DIR="$rc_o" \
-        "$IRON_BIN" build "$f" >/dev/null 2>"$dir/o.err") & po=$!
+    (cd "$dir/o" && "$IRON_BIN" build "$f" >/dev/null 2>"$dir/o.err") & po=$!
     if [ "$JOBS" -eq 1 ]; then wait "$po"; bo=$?; fi
-    (cd "$dir/n" && IRON_BUILD_KEY_FILE="$dir/n.key" IRON_BUILD_KEY_DIR="${rc_o:+$rc_n}" \
-        "$IRON_BIN" build --no-optimize "$f" >/dev/null 2>"$dir/n.err"); bn=$?
+    (cd "$dir/n" && "$IRON_BIN" build --no-optimize "$f" >/dev/null 2>"$dir/n.err"); bn=$?
     if [ "$JOBS" -gt 1 ]; then wait "$po"; bo=$?; fi
-    if [ -n "$rc_o" ] && [ $bo -eq 0 ] && [ $bn -eq 0 ]; then
-        local ko kn
-        ko=$(iron_rc_key "$dir/o.key"); kn=$(iron_rc_key "$dir/n.key")
-        [ -n "$ko" ] && [ -n "$kn" ] && pair="pair-$ko-$kn"
-        if [ -n "$pair" ] && iron_rc_unlinked "$dir/o.key" && iron_rc_unlinked "$dir/n.key" &&
-                iron_rc_marked "$rc_o" "$pair"; then
-            iron_rc_touch "$rc_o" "$dir/o.key"; iron_rc_touch "$rc_n" "$dir/n.key"
-            echo "SAME $((SECONDS - started))s $f"; return 0
-        fi
-        # Not this pair: a build that stopped early is done in full.
-        if iron_rc_unlinked "$dir/o.key"; then
-            (cd "$dir/o" && "$IRON_BIN" build "$f" >/dev/null 2>"$dir/o.err"); bo=$?
-        fi
-        if iron_rc_unlinked "$dir/n.key"; then
-            (cd "$dir/n" && "$IRON_BIN" build --no-optimize "$f" >/dev/null 2>"$dir/n.err"); bn=$?
-        fi
-    fi
     if [ $bo -ne 0 ] && [ $bn -ne 0 ]; then
         echo "SKIP $((SECONDS - started))s $f (does not build)"; return 0
     fi
@@ -166,10 +124,6 @@ check_one() {
         diff "$dir/o.out" "$dir/n.out" | head -6 | sed 's/^/    /'
         return 0
     fi
-    if [ -n "$pair" ]; then
-        iron_rc_record "$rc_o" "$dir/o.key"; iron_rc_record "$rc_n" "$dir/n.key"
-        iron_rc_mark "$rc_o" "$pair"
-    fi
     echo "OK $((SECONDS - started))s $f"
 }
 export -f check_one
@@ -183,16 +137,11 @@ find "${abs_dirs[@]}" -type f -name '*.iron' | sort \
 
 ok=$(grep -c '^OK ' "$WORK/results.txt")
 skip=$(grep -c '^SKIP ' "$WORK/results.txt")
-same=$(grep -c '^SAME ' "$WORK/results.txt")
 bad=$(grep -cE '^(DIFF|BUILD) ' "$WORK/results.txt")
-awk '/^(DIFF|BUILD) /{p=1} /^(OK|SKIP|SAME) /{p=0} p' "$WORK/results.txt"
+awk '/^(DIFF|BUILD) /{p=1} /^(OK|SKIP) /{p=0} p' "$WORK/results.txt"
 grep 'does not build' "$WORK/results.txt" | sed 's/^/NOTE /' 
 echo "=== slowest optimizer parity fixtures ==="
 awk '/^(OK|DIFF|BUILD) / { seconds=$2; sub(/s$/, "", seconds); print seconds, $0 }' "$WORK/results.txt" \
     | sort -nr | head -10 | cut -d' ' -f2-
 echo "=== opt parity: $ok agree, $bad disagree, $skip skipped"
-# Not built in full or run, and in no other count.
-[ "$same" -gt 0 ] && echo "=== opt parity: $same unchanged since they last agreed; not run (IRON_TEST_NO_RESULT_CACHE=1 runs them)"
-[ "$bad" -eq 0 ]
-exit $?
 [ "$bad" -eq 0 ]

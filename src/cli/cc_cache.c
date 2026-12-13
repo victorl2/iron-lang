@@ -114,6 +114,9 @@ static const char *const k_env[] = {
 typedef struct { uint8_t d[32]; bool ok; } CcDigest;
 /* File digests of this build, so a header many sources include is read once. */
 static struct { char *key; CcDigest value; } *s_memo = NULL;
+/* Set while a build that wants its key runs (iron_cc_build_key_known to
+ * iron_cc_build_key_record): the three steps read the same files, once. */
+static bool s_memo_shared = false;
 
 static void h_str(IlspSha256Ctx *c, const char *s) {
     if (!s) s = "\x01(unset)";
@@ -621,8 +624,11 @@ int iron_cc_cache_objects(const char *clang, const char *const *flags, int nflag
         if (verbose) fprintf(stderr, "note: C object cache unavailable at %s; compiling every source\n", root);
         return -1;
     }
-    shfree(s_memo);
-    sh_new_strdup(s_memo);
+    /* A build that asked for its key first has read the files already. */
+    if (!s_memo_shared) {
+        shfree(s_memo);
+        sh_new_strdup(s_memo);
+    }
     prune(root);
 
     char (*ukeys)[33] = calloc((size_t)n, sizeof(*ukeys));
@@ -683,8 +689,10 @@ int iron_cc_cache_objects(const char *clang, const char *const *flags, int nflag
         flock(lock_fd, LOCK_UN);
         close(lock_fd);
     }
-    shfree(s_memo);
-    s_memo = NULL;
+    if (!s_memo_shared) {
+        shfree(s_memo);
+        s_memo = NULL;
+    }
     int compiled = njobs;
     free(ukeys);
     free(jobs);
@@ -883,13 +891,16 @@ static int cmp_str(const void *a, const void *b) {
 }
 
 static void memo_begin(void) {
+    if (s_memo_shared) return;
     shfree(s_memo);
     sh_new_strdup(s_memo);
+    s_memo_shared = true;
 }
 
 static void memo_end(void) {
     shfree(s_memo);
     s_memo = NULL;
+    s_memo_shared = false;
 }
 
 bool iron_cc_build_key_known(const char *key_dir, const char *clang, const char *const *argv,
@@ -904,7 +915,7 @@ bool iron_cc_build_key_known(const char *key_dir, const char *clang, const char 
               read_key_manifest(mpath, &deps);
     if (ok) ok = final_key(ckey, argv, argc, output, program, deps, key);
     free_list(deps);
-    memo_end();
+    /* The digests stay for the compilation and the record that follow. */
     return ok;
 }
 

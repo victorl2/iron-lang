@@ -53,7 +53,7 @@ and names everything else the verdict depends on:
 - the fixture source (its directives decide how it is judged) and its
   expected output;
 - the mode: the fixture category, the phase gate, the leak detector and
-  its version, a parity deadline;
+  its version;
 - the environment: every `IRON_*`, sanitizer (`ASAN_OPTIONS`, ...),
   `MALLOC_*`, `LD_*`, `DYLD_*`, `OMP_*`, locale, `TZ`, `CC`/`CXX` and
   flags variable, without the ones that only name a run's scratch files and
@@ -66,7 +66,6 @@ and names everything else the verdict depends on:
 |---|---|
 | `tests/run_tests.sh` (`test_v4_acceptance_N`, `test_algorithms`, `test_composite`, `test_manual`) | a build-and-run fixture; the `--no-optimize` build of a regression fixture has its own record |
 | `tests/oracles/leak_check.sh` (`test_leak_check_N`) | the run under valgrind or `leaks` |
-| `tests/oracles/opt_parity.sh` (`test_opt_parity`) | a pair of binaries that agreed |
 | `tests/integration/ml/parity/run_parity.sh` (`test_ml_parity`, `test_ml_parity_asan`) | the whole comparison on the CPU; the key also covers the native C++ source, the C++ compiler, the backend package and the processor |
 
 The native C++ side of the ml parity and frontend tests takes minutes to
@@ -74,6 +73,11 @@ compile and depends only on its source, the C++ compiler and the backend
 package, so the compiled program is kept under `<root>/artifacts/` and
 reused by every test that needs it (`iron_rc_artifact`). The frontend tests
 still run both sides every time.
+
+The optimizer parity oracle (`tests/oracles/opt_parity.sh`) is not wired:
+it was measured, and skipping its unchanged pairs took it from 36 s to 33 s
+while a run that records took 46 s. Its time is two front-end runs per
+fixture, which a skip cannot avoid.
 
 Not covered, and run every time: the unit tests of the compiler, the
 `check`-only reject corpora, the language server and editor tests, the
@@ -105,16 +109,15 @@ UNCHANGED=126 (passed before with the same generated C and inputs; not run. IRON
 ```
 
 `TOTAL` includes the unchanged fixtures; `PASS` does not. The leak check
-prints `UNCHANGED=N`, the parity oracle `N unchanged since they last
-agreed`, and the ml parity `parity OK: UNCHANGED ...`.
+prints `UNCHANGED=N` and the ml parity `parity OK: UNCHANGED ...`.
 
 ## Running everything
 
 `IRON_TEST_NO_RESULT_CACHE=1` reads no record, writes none, and rebuilds
 the kept native programs. Use it:
 
-- for a release: `release.yml` sets it on its test step, and the release
-  runbook's local verification does too;
+- for a release: the release runbook sets it for every test run of the
+  release;
 - for any run whose counts are reported (`scripts/v4_acceptance_report.py`
   sets it);
 - when a result looks wrong. If a full run fails a test that a normal run
@@ -122,8 +125,9 @@ the kept native programs. Use it:
   mechanism, to be filed.
 
 CI runners start without `~/.iron/cache`, and no workflow restores the
-records, so every CI run is a full run today. If a workflow ever restores
-them, at least one scheduled run must set the switch.
+records, so every CI run, the release workflow's included, is a full run
+today. If a workflow ever restores them, the release workflow and at least
+one scheduled run must set the switch.
 
 Records unused for two weeks are removed. Deleting the directory is always
 safe.
