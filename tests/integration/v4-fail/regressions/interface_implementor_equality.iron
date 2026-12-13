@@ -1,0 +1,16 @@
+-- An interface value on the left of == with an implementor on the right:
+-- only the left operand used to be tested for an equality. (#1667)
+interface S {
+    func n() -> Int
+}
+object A impl S {
+    val x: Int
+    func n() -> Int { return self.x }
+}
+func same(a: S, b: A) -> Bool {
+    return a == b
+}
+func main() {
+    val a = A(1)
+    println("{same(a, a)}")
+}

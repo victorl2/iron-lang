@@ -1,0 +1,9 @@
+-- A generic == instantiated with function values: the body is checked
+-- again for the instance and the comparison has no equality. (#1667)
+func f() {}
+func same[T](a: T, b: T) -> Bool {
+    return a == b
+}
+func main() {
+    println("{same(f, f)}")
+}

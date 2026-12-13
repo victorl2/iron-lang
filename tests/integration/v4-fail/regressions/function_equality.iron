@@ -1,0 +1,10 @@
+-- Function values have no ==; comparing two emitted C that did not
+-- compile. (#1667)
+func f() {}
+func g() {}
+func same(a: func() -> Void, b: func() -> Void) -> Bool {
+    return a == b
+}
+func main() {
+    println("{same(f, f)} {same(f, g)}")
+}
