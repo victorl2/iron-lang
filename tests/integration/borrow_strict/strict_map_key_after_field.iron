@@ -1,0 +1,40 @@
+-- Strict: a type that is the key of a Map is hashed and compared there, also
+-- when the value met it first as a plain field (#1617).
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub object Pt impl Hashable {
+    pub val x: Int
+    pure func hash() -> Int {
+        return self.x
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Pt {
+            return self.x == other.x + bad_read()
+        }
+        return false
+    }
+}
+
+pub object Both {
+    pub val first: Pt
+    pub val seen: Map[Pt, Int]
+}
+
+-- @file: src/main.iron
+func first_x(b: Both) -> Int {
+    return b.first.x
+}
+
+func main() {
+    println("ok")
+}

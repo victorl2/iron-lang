@@ -84,6 +84,8 @@ typedef struct {
     struct { const Iron_Node *key; int *value; }       *impls;    /* interface signature -> nodes */
     struct { const char *key; int *value; }            *blocks;   /* type name -> block nodes */
     struct { const Iron_Type *key; TypeBlocks value; } *of_type;
+    const Iron_Type            **walk_todo;   /* type_blocks: kept between walks */
+    const Iron_Type            **walk_met;
     struct { int key; bool value; }                    *cur_edges;
     HintedObj                   *hinted;      /* stb_ds */
     Iron_Span                   *reported;    /* stb_ds: hint errors and E0384 sites already reported */
@@ -425,64 +427,101 @@ static uint8_t stub_block_caps(EffCtx *c, const Iron_ObjectDecl *od) {
     return 0;
 }
 
-static void type_blocks(EffCtx *c, const Iron_Type *t, TypeBlocks *out, const Iron_Type ***seen,
-                        int depth) {
-    if (!t || depth > 16) return;
-    for (int i = 0; i < (int)arrlen(*seen); i++)
-        if ((*seen)[i] == t) return;
-    arrput(*seen, t);
-    switch ((int)t->kind) {
-        case IRON_TYPE_NULLABLE: type_blocks(c, t->nullable.inner, out, seen, depth + 1); break;
-        case IRON_TYPE_RC:       type_blocks(c, t->rc.inner, out, seen, depth + 1); break;
-        case IRON_TYPE_WEAK_RC:  type_blocks(c, t->weak_rc.inner, out, seen, depth + 1); break;
-        case IRON_TYPE_ARRAY:    type_blocks(c, t->array.elem, out, seen, depth + 1); break;
-        case IRON_TYPE_TUPLE:
-            for (int i = 0; i < t->tuple.elem_count; i++)
-                type_blocks(c, t->tuple.elem_types[i], out, seen, depth + 1);
-            break;
-        case IRON_TYPE_ENUM:
-            for (int i = 0; i < t->enu.type_arg_count; i++)
-                type_blocks(c, t->enu.type_args[i], out, seen, depth + 1);
-            if (t->enu.decl && t->enu.variant_payload_types) {
-                for (int i = 0; i < t->enu.decl->variant_count; i++) {
-                    const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
-                    for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
-                        type_blocks(c, t->enu.variant_payload_types[i][k], out, seen, depth + 1);
-                }
-            }
-            break;
-        case IRON_TYPE_OBJECT: {
-            const Iron_ObjectDecl *od = t->object.decl;
-            if (!od || !od->name) break;
-            if (iron_origin_is_library_stub(od->span.filename)) {
-                uint8_t lib = stub_block_caps(c, od);
-                if (lib & ~out->lib) out->lib_type = od->name;
-                out->lib |= lib;
-            }
-            ptrdiff_t at = shgeti(c->blocks, od->name);
-            for (int i = 0; at >= 0 && i < (int)arrlen(c->blocks[at].value); i++)
-                arrput(out->nodes, c->blocks[at].value[i]);
-            type_blocks(c, t->object.elem, out, seen, depth + 1);
-            type_blocks(c, t->object.elem2, out, seen, depth + 1);
-            for (int i = 0; i < od->field_count; i++) {
-                const Iron_Field *fd = (const Iron_Field *)od->fields[i];
-                if (!fd) continue;
-                type_blocks(c, fd->resolved_type ? fd->resolved_type : fd->field_type_cached, out,
-                            seen, depth + 1);
-            }
-            break;
+/* The blocks a value of type `first` may run: its own and those of every
+ * type it holds, through fields, elements, payloads and handles. A list of
+ * types still to look at and a set of those met, not recursion with a
+ * limit: a long chain of types is followed to its end, since a block left
+ * out is a capability nobody checked (#1617). The list is a stack whose
+ * entries are taken in the order they are written, so blocks come out as
+ * a walk by recursion would give them. */
+static void type_blocks(EffCtx *c, const Iron_Type *first, TypeBlocks *out) {
+    /* The set of types met: a short list, and past TYPES_LISTED of them a
+     * table too, so that neither the usual small type nor a long chain
+     * pays for the other. */
+    enum { TYPES_LISTED = 24 };
+    const Iron_Type **met = c->walk_met;
+    struct { const Iron_Type *key; bool value; } *seen = NULL;
+    const Iron_Type **todo = c->walk_todo;
+    if (met) arrsetlen(met, 0);
+    if (todo) arrsetlen(todo, 0);
+    #define HELD(x) do { const Iron_Type *x_ = (x); if (x_) arrput(todo, x_); } while (0)
+    HELD(first);
+    while (arrlen(todo) > 0) {
+        const Iron_Type *t = arrpop(todo);
+        bool again = false;
+        if (seen) {
+            again = hmgeti(seen, t) >= 0;
+        } else {
+            for (int i = 0; !again && i < (int)arrlen(met); i++) again = met[i] == t;
         }
-        default: break;
+        if (again) continue;
+        if (seen) {
+            hmput(seen, t, true);
+        } else {
+            arrput(met, t);
+            if (arrlen(met) > TYPES_LISTED)
+                for (int i = 0; i < (int)arrlen(met); i++) hmput(seen, met[i], true);
+        }
+        ptrdiff_t base = arrlen(todo);
+        switch ((int)t->kind) {
+            case IRON_TYPE_NULLABLE: HELD(t->nullable.inner); break;
+            case IRON_TYPE_RC:       HELD(t->rc.inner); break;
+            case IRON_TYPE_WEAK_RC:  HELD(t->weak_rc.inner); break;
+            case IRON_TYPE_ARRAY:    HELD(t->array.elem); break;
+            case IRON_TYPE_TUPLE:
+                for (int i = 0; i < t->tuple.elem_count; i++) HELD(t->tuple.elem_types[i]);
+                break;
+            case IRON_TYPE_ENUM:
+                for (int i = 0; i < t->enu.type_arg_count; i++) HELD(t->enu.type_args[i]);
+                if (t->enu.decl && t->enu.variant_payload_types) {
+                    for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                        const Iron_EnumVariant *ev =
+                            (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                        for (int k = 0;
+                             ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                            HELD(t->enu.variant_payload_types[i][k]);
+                    }
+                }
+                break;
+            case IRON_TYPE_OBJECT: {
+                const Iron_ObjectDecl *od = t->object.decl;
+                if (!od || !od->name) break;
+                if (iron_origin_is_library_stub(od->span.filename)) {
+                    uint8_t lib = stub_block_caps(c, od);
+                    if (lib & ~out->lib) out->lib_type = od->name;
+                    out->lib |= lib;
+                }
+                ptrdiff_t at = shgeti(c->blocks, od->name);
+                for (int i = 0; at >= 0 && i < (int)arrlen(c->blocks[at].value); i++)
+                    arrput(out->nodes, c->blocks[at].value[i]);
+                HELD(t->object.elem);
+                HELD(t->object.elem2);
+                for (int i = 0; i < od->field_count; i++) {
+                    const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                    if (!fd) continue;
+                    HELD(fd->resolved_type ? fd->resolved_type : fd->field_type_cached);
+                }
+                break;
+            }
+            default: break;
+        }
+        for (ptrdiff_t i = base, k = arrlen(todo) - 1; i < k; i++, k--) {
+            const Iron_Type *swap = todo[i];
+            todo[i] = todo[k];
+            todo[k] = swap;
+        }
     }
+    #undef HELD
+    c->walk_todo = todo;
+    c->walk_met = met;
+    hmfree(seen);
 }
 
 static const TypeBlocks *blocks_of(EffCtx *c, const Iron_Type *t) {
     ptrdiff_t at = hmgeti(c->of_type, t);
     if (at < 0) {
         TypeBlocks b = { NULL, 0, NULL };
-        const Iron_Type **seen = NULL;
-        type_blocks(c, t, &b, &seen, 0);
-        arrfree(seen);
+        type_blocks(c, t, &b);
         hmput(c->of_type, t, b);
         at = hmgeti(c->of_type, t);
     }
@@ -972,6 +1011,8 @@ done:
     shfree(c.blocks);
     for (int i = 0; i < (int)hmlen(c.of_type); i++) arrfree(c.of_type[i].value.nodes);
     hmfree(c.of_type);
+    arrfree(c.walk_todo);
+    arrfree(c.walk_met);
     arrfree(c.hinted);
     arrfree(c.reported);
     return result;

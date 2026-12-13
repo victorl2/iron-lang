@@ -60,6 +60,10 @@ typedef struct {
     int arity;
 } ValueSource;
 
+/* The walk of the types a value holds (type_units). */
+typedef struct { const Iron_Type *type; bool key; } HeldType;   /* key: of a Map or a Set */
+typedef struct { const Iron_Type *type; int how; } MetType;
+
 typedef struct {
     Iron_BorrowResult          *result;
     const Iron_BorrowSummaries *table;
@@ -71,6 +75,8 @@ typedef struct {
     int          cur;
     /* Inserted calls. */
     struct { const char *key; int *value; }      *blocks;    /* type name -> drop, copy units */
+    HeldType                    *walk_todo;   /* type_units: kept between walks */
+    MetType                     *walk_met;
     struct { const Iron_Type *key; int *value; } *of_type;   /* type -> units it may run */
     struct { int key; bool value; }              *cur_seen;  /* units the current one has */
     const char ***builtins;  /* per unit, stb_ds: built-in functions it calls */
@@ -149,9 +155,9 @@ static int field_call_arity(const Iron_Node *n) {
     return -1;
 }
 
-/* The units a value of type `t` may run without a call being written:
+/* The units a value of type `first` may run without a call being written:
  * the `drop` and `copy` blocks of every object in it, and `hash` and
- * `equals` of the key of a Map or a Set. `key`: `t` is such a key.
+ * `equals` of the key of a Map or a Set.
  *
  * A pointer is not followed (#1445): destroying or copying a `*T` or a
  * `*unchecked T` leaves the `T` alone, and a pointer has no operation
@@ -162,63 +168,113 @@ static int field_call_arity(const Iron_Node *n) {
  * there. `free` takes a `heap` binding, whose
  * type is the object, and a `Box[T]` names `T` as its argument. The same
  * holds in `type_blocks` of effects.c and of borrow_stub.c. */
-static void type_units(Reach *x, const Iron_Type *t, bool key, int **out, const Iron_Type ***seen,
-                       int depth) {
-    if (!t || depth > 16) return;
-    for (int i = 0; i < (int)arrlen(*seen); i++)
-        if ((*seen)[i] == t) return;
-    arrput(*seen, t);
-    switch ((int)t->kind) {
-        case IRON_TYPE_NULLABLE: type_units(x, t->nullable.inner, key, out, seen, depth + 1); break;
-        case IRON_TYPE_RC:       type_units(x, t->rc.inner, false, out, seen, depth + 1); break;
-        case IRON_TYPE_WEAK_RC:  type_units(x, t->weak_rc.inner, false, out, seen, depth + 1); break;
-        case IRON_TYPE_ARRAY:    type_units(x, t->array.elem, false, out, seen, depth + 1); break;
-        case IRON_TYPE_TUPLE:
-            for (int i = 0; i < t->tuple.elem_count; i++)
-                type_units(x, t->tuple.elem_types[i], false, out, seen, depth + 1);
-            break;
-        case IRON_TYPE_ENUM:
-            for (int i = 0; i < t->enu.type_arg_count; i++)
-                type_units(x, t->enu.type_args[i], false, out, seen, depth + 1);
-            if (t->enu.decl && t->enu.variant_payload_types) {
-                for (int i = 0; i < t->enu.decl->variant_count; i++) {
-                    const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
-                    for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
-                        type_units(x, t->enu.variant_payload_types[i][k], false, out, seen, depth + 1);
-                }
-            }
-            break;
-        case IRON_TYPE_OBJECT: {
-            const Iron_ObjectDecl *od = t->object.decl;
-            if (!od || !od->name) break;
-            ptrdiff_t at = shgeti(x->blocks, od->name);
-            for (int i = 0; at >= 0 && i < (int)arrlen(x->blocks[at].value); i++)
-                arrput(*out, x->blocks[at].value[i]);
-            if (key) {
-                static const char *const names[] = { "hash", "equals" };
-                for (int i = 0; i < 2; i++) {
-                    int u = unit_index(x, iron_borrow_method_decl(x->table, od->name, names[i]));
-                    if (u >= 0) arrput(*out, u);
-                }
-                ptrdiff_t kat = shgeti(x->key_blocks, od->name);
-                for (int i = 0; kat >= 0 && i < (int)arrlen(x->key_blocks[kat].value); i++)
-                    arrput(*out, x->key_blocks[kat].value[i]);
-            }
-            /* Map[K, V], Set[K], Box[T]: the first argument of a keyed
-             * collection is hashed and compared. */
-            bool keyed = strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0;
-            type_units(x, t->object.elem, keyed, out, seen, depth + 1);
-            type_units(x, t->object.elem2, false, out, seen, depth + 1);
-            for (int i = 0; i < od->field_count; i++) {
-                const Iron_Field *fd = (const Iron_Field *)od->fields[i];
-                if (!fd) continue;
-                type_units(x, fd->resolved_type ? fd->resolved_type : fd->field_type_cached, false,
-                           out, seen, depth + 1);
-            }
-            break;
+static void type_units(Reach *x, const Iron_Type *first, int **out) {
+    /* A list of types still to look at and a set of those met, not
+     * recursion with a limit: a long chain of types is followed to its
+     * end, since a block left out is a unit nobody looked at (#1617). The
+     * list is a stack whose entries are taken in the order they are
+     * written. A type met as a key after it was met as something else is
+     * looked at again for what a key adds. */
+    enum { MET = 1, MET_AS_KEY = 2 };
+    /* The set of types met and how: a short list, and past TYPES_LISTED of
+     * them a table from a type to its place in the list, so that neither
+     * the usual small type nor a long chain pays for the other. */
+    enum { TYPES_LISTED = 24 };
+    MetType *met = x->walk_met;
+    struct { const Iron_Type *key; int value; } *seen = NULL;
+    HeldType *todo = x->walk_todo;
+    if (met) arrsetlen(met, 0);
+    if (todo) arrsetlen(todo, 0);
+    #define HELD(x, k) do { HeldType h_ = { (x), (k) }; if (h_.type) arrput(todo, h_); } while (0)
+    HELD(first, false);
+    while (arrlen(todo) > 0) {
+        HeldType h = arrpop(todo);
+        const Iron_Type *t = h.type;
+        int at = -1;
+        if (seen) {
+            ptrdiff_t k = hmgeti(seen, t);
+            if (k >= 0) at = seen[k].value;
+        } else {
+            for (int i = 0; at < 0 && i < (int)arrlen(met); i++)
+                if (met[i].type == t) at = i;
         }
-        default: break;
+        int before = at >= 0 ? met[at].how : 0;
+        if ((before & MET) && (!h.key || (before & MET_AS_KEY))) continue;
+        if (at >= 0) {
+            met[at].how |= MET_AS_KEY;
+        } else {
+            MetType m = { t, MET | (h.key ? MET_AS_KEY : 0) };
+            arrput(met, m);
+            int n = (int)arrlen(met);
+            if (seen) hmput(seen, t, n - 1);
+            else if (n > TYPES_LISTED)
+                for (int i = 0; i < n; i++) hmput(seen, met[i].type, i);
+        }
+        bool again = (before & MET) != 0;   /* only what a key adds */
+        ptrdiff_t base = arrlen(todo);
+        switch ((int)t->kind) {
+            case IRON_TYPE_NULLABLE: HELD(t->nullable.inner, h.key); break;
+            case IRON_TYPE_RC:       if (!again) HELD(t->rc.inner, false); break;
+            case IRON_TYPE_WEAK_RC:  if (!again) HELD(t->weak_rc.inner, false); break;
+            case IRON_TYPE_ARRAY:    if (!again) HELD(t->array.elem, false); break;
+            case IRON_TYPE_TUPLE:
+                for (int i = 0; !again && i < t->tuple.elem_count; i++)
+                    HELD(t->tuple.elem_types[i], false);
+                break;
+            case IRON_TYPE_ENUM:
+                if (again) break;
+                for (int i = 0; i < t->enu.type_arg_count; i++) HELD(t->enu.type_args[i], false);
+                if (t->enu.decl && t->enu.variant_payload_types) {
+                    for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                        const Iron_EnumVariant *ev =
+                            (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                        for (int k = 0;
+                             ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                            HELD(t->enu.variant_payload_types[i][k], false);
+                    }
+                }
+                break;
+            case IRON_TYPE_OBJECT: {
+                const Iron_ObjectDecl *od = t->object.decl;
+                if (!od || !od->name) break;
+                ptrdiff_t at = again ? -1 : shgeti(x->blocks, od->name);
+                for (int i = 0; at >= 0 && i < (int)arrlen(x->blocks[at].value); i++)
+                    arrput(*out, x->blocks[at].value[i]);
+                if (h.key) {
+                    static const char *const names[] = { "hash", "equals" };
+                    for (int i = 0; i < 2; i++) {
+                        int u = unit_index(x, iron_borrow_method_decl(x->table, od->name, names[i]));
+                        if (u >= 0) arrput(*out, u);
+                    }
+                    ptrdiff_t kat = shgeti(x->key_blocks, od->name);
+                    for (int i = 0; kat >= 0 && i < (int)arrlen(x->key_blocks[kat].value); i++)
+                        arrput(*out, x->key_blocks[kat].value[i]);
+                }
+                if (again) break;
+                /* Map[K, V], Set[K], Box[T]: the first argument of a keyed
+                 * collection is hashed and compared. */
+                bool keyed = strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0;
+                HELD(t->object.elem, keyed);
+                HELD(t->object.elem2, false);
+                for (int i = 0; i < od->field_count; i++) {
+                    const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                    if (!fd) continue;
+                    HELD(fd->resolved_type ? fd->resolved_type : fd->field_type_cached, false);
+                }
+                break;
+            }
+            default: break;
+        }
+        for (ptrdiff_t i = base, k = arrlen(todo) - 1; i < k; i++, k--) {
+            HeldType swap = todo[i];
+            todo[i] = todo[k];
+            todo[k] = swap;
+        }
     }
+    #undef HELD
+    x->walk_todo = todo;
+    x->walk_met = met;
+    hmfree(seen);
 }
 
 /* ── Dropping run-time checks (#1133) ─────────────────────────────────────
@@ -348,9 +404,7 @@ static void implicit_site(Reach *x, const Iron_Node *n) {
     ptrdiff_t at = hmgeti(x->of_type, t);
     if (at < 0) {
         int *units = NULL;
-        const Iron_Type **seen = NULL;
-        type_units(x, t, false, &units, &seen, 0);
-        arrfree(seen);
+        type_units(x, t, &units);
         hmput(x->of_type, t, units);
         at = hmgeti(x->of_type, t);
     }
@@ -1174,6 +1228,8 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     shfree(x.blocks);
     for (int i = 0; i < (int)hmlen(x.of_type); i++) arrfree(x.of_type[i].value);
     hmfree(x.of_type);
+    arrfree(x.walk_todo);
+    arrfree(x.walk_met);
     for (int i = 0; i < (int)shlen(x.key_blocks); i++) arrfree(x.key_blocks[i].value);
     shfree(x.key_blocks);
     arrfree(x.stub_units);

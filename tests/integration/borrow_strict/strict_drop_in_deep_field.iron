@@ -1,0 +1,174 @@
+-- Strict: the blocks of a value are those of every type it holds, however
+-- far down: the 30th link of a chain of fields has the `drop` (#1617).
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read() -> Int {
+    val buf = heap Buffer(99)
+    free buf
+    return buf.id
+}
+
+pub object Link30 {
+    pub val id: Int
+    drop {
+        println("{bad_read()}")
+    }
+}
+
+pub object Link29 {
+    pub val next: Link30
+    pub val n: Int
+}
+
+pub object Link28 {
+    pub val next: Link29
+    pub val n: Int
+}
+
+pub object Link27 {
+    pub val next: Link28
+    pub val n: Int
+}
+
+pub object Link26 {
+    pub val next: Link27
+    pub val n: Int
+}
+
+pub object Link25 {
+    pub val next: Link26
+    pub val n: Int
+}
+
+pub object Link24 {
+    pub val next: Link25
+    pub val n: Int
+}
+
+pub object Link23 {
+    pub val next: Link24
+    pub val n: Int
+}
+
+pub object Link22 {
+    pub val next: Link23
+    pub val n: Int
+}
+
+pub object Link21 {
+    pub val next: Link22
+    pub val n: Int
+}
+
+pub object Link20 {
+    pub val next: Link21
+    pub val n: Int
+}
+
+pub object Link19 {
+    pub val next: Link20
+    pub val n: Int
+}
+
+pub object Link18 {
+    pub val next: Link19
+    pub val n: Int
+}
+
+pub object Link17 {
+    pub val next: Link18
+    pub val n: Int
+}
+
+pub object Link16 {
+    pub val next: Link17
+    pub val n: Int
+}
+
+pub object Link15 {
+    pub val next: Link16
+    pub val n: Int
+}
+
+pub object Link14 {
+    pub val next: Link15
+    pub val n: Int
+}
+
+pub object Link13 {
+    pub val next: Link14
+    pub val n: Int
+}
+
+pub object Link12 {
+    pub val next: Link13
+    pub val n: Int
+}
+
+pub object Link11 {
+    pub val next: Link12
+    pub val n: Int
+}
+
+pub object Link10 {
+    pub val next: Link11
+    pub val n: Int
+}
+
+pub object Link9 {
+    pub val next: Link10
+    pub val n: Int
+}
+
+pub object Link8 {
+    pub val next: Link9
+    pub val n: Int
+}
+
+pub object Link7 {
+    pub val next: Link8
+    pub val n: Int
+}
+
+pub object Link6 {
+    pub val next: Link7
+    pub val n: Int
+}
+
+pub object Link5 {
+    pub val next: Link6
+    pub val n: Int
+}
+
+pub object Link4 {
+    pub val next: Link5
+    pub val n: Int
+}
+
+pub object Link3 {
+    pub val next: Link4
+    pub val n: Int
+}
+
+pub object Link2 {
+    pub val next: Link3
+    pub val n: Int
+}
+
+pub object Link1 {
+    pub val next: Link2
+    pub val n: Int
+}
+
+-- @file: src/main.iron
+func size(h: Link1) -> Int {
+    return h.n
+}
+
+func main() {
+    println("ok")
+}

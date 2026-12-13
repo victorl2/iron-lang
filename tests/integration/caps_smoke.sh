@@ -212,4 +212,64 @@ out="$("${IRONC}" check --packed-source package.iron 2>&1)" && { echo "${out}"; 
 grep -q '`measure` may use `io`, `net`, `spawn`, `time`, `random`, `ffi` and `panic`' <<< "${out}" \
     || { echo "${out}"; fail "format 4 stub: every capability"; }
 
+# ── A long chain of types (#1617) ────────────────────────────────────────
+# The blocks of a value are those of every type it holds, however far down:
+# the 40th link's `drop` prints, and so does whoever holds the first.
+chain() {   # $1: `pub ` or nothing
+    printf '%sobject Link40 {\n    %sval id: Int\n    drop {\n        println("x")\n    }\n}\n' "$1" "$1"
+    for i in $(seq 39 -1 1); do
+        printf '%sobject Link%d {\n    %sval next: Link%d?\n    %sval n: Int\n}\n' "$1" "$i" "$1" "$((i + 1))" "$1"
+    done
+}
+{
+    chain ''
+    cat <<'IRON'
+func make() -> Link1 {
+    return Link1(null, 1)
+}
+
+//iron:caps none
+func far() -> Int {
+    val d = make()
+    return d.n
+}
+
+//iron:caps none
+func near() -> Int {
+    val d = Link40(1)
+    return d.id
+}
+
+func main() {
+    println("{far() + near()}")
+}
+IRON
+} > chain.iron
+out="$("${IRONC}" check chain.iron 2>&1)" && { echo "${out}"; fail "chain: a holder 40 types up is accepted"; }
+for f in far near; do
+    grep -qF "\`${f}\` may use \`io\`, which its \`//iron:caps none\` does not allow: it uses a value for which the compiler runs \`Link40.drop\`, which calls \`println\`" <<< "${out}" \
+        || { echo "${out}"; fail "chain: no E0384 for \`${f}\`"; }
+done
+[ "$(grep -c 'error\[' <<< "${out}")" = 2 ] || { echo "${out}"; fail "chain: other errors"; }
+# The same through a library: the stub states the capability for each
+# public holder, and a consumer bound to none is told.
+mkdir -p chainlib/src
+cd chainlib
+printf '[package]\nname = "chain"\nversion = "0.1.0"\ntype = "lib"\n' > iron.toml
+{
+    chain ''
+    printf 'pub object Deep {\n    pub val next: Link1?\n    pub val n: Int\n}\npub object Shallow {\n    pub val next: Link36?\n    pub val n: Int\n}\n'
+    printf 'pub func deep() -> Deep {\n    return Deep(null, 1)\n}\n'
+} > src/lib.iron
+"${IRON}" build > build.log 2>&1 || { cat build.log; fail "chain library build"; }
+STUB=target/chain.iron-stub
+above 'pub object Deep ' '//iron:caps blocks io'
+above 'pub object Shallow ' '//iron:caps blocks io'
+cd "${WORK}"
+printf '//iron:caps none\nfunc hold() -> Int {\n    val d = deep()\n    return d.n\n}\n\nfunc main() {\n    println("{hold()}")\n}\n' > chain_use.iron
+pack chainlib/target/chain.iron-stub chain_use.iron
+out="$("${IRONC}" check --packed-source package.iron 2>&1)" && { echo "${out}"; fail "chain: a consumer bound to none holds a library value that prints"; }
+grep -q '`hold` may use `io`, which its `//iron:caps none` does not allow: it uses a value of the library type `Deep`' <<< "${out}" \
+    || { echo "${out}"; fail "chain: stub block capabilities"; }
+
 echo "caps_smoke OK"
