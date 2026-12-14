@@ -71,4 +71,17 @@ if(Python3_FOUND AND NOT WIN32)
     )
     set_tests_properties(test_quick_tools PROPERTIES
         LABELS "unit;ci" TIMEOUT 60)
+    # The file-list check of quick.sh (#1778): a tree of an older main
+    # committed on top of the new one is refused, a rebased change is not.
+    find_package(Git QUIET)
+    if(Git_FOUND)
+        add_test(
+            NAME test_undo_check
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_undo_check.py
+                    ${CMAKE_SOURCE_DIR}/scripts/ci/undo_check.py
+        )
+        set_tests_properties(test_undo_check PROPERTIES
+            LABELS "unit;ci" TIMEOUT 120)
+    endif()
 endif()

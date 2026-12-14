@@ -32,6 +32,8 @@ For code changes, add or update relevant tests when practical, especially for bu
 
 Before a pull request merges, the quick subset must pass on the exact commit being merged: run `scripts/ci/quick.sh` locally after your last rebase on `main`, and wait for the `quick` check on the pull request. It takes a few minutes at most. A push or a rebase after a pass means running it again. The full suite is still run once per pull request. See [docs/dev/quick-tests.md](docs/dev/quick-tests.md).
 
+Bring a branch up to date with `git fetch origin && git rebase origin/main` (or by merging `origin/main` into it), never by committing your tree on top of a newer `main`. Before merging, read the file list of the pull request (`gh pr diff <n> --name-only`): every file in it should be one you meant to change. `scripts/ci/quick.sh` fails when the branch takes back what `main` merged shortly before it; a change that means to do so says `Undoes: <path>` in a commit message.
+
 If you cannot run a test or are unsure how to test something, say so in the PR. That is a good place to ask for guidance, not a reason to avoid contributing.
 
 ## Working together

@@ -13,7 +13,8 @@
 # The subset's own tests: a sample of the run fixtures in four shards (the first
 # fixture of each directory of tests/integration/v4 and every second after it,
 # and the pinned programs of each list layout), one program through check, build,
-# --release, --no-optimize and run, and the guard on the five-minute limit.
+# --release, --no-optimize and run, the guard on the five-minute limit, and the
+# check that a branch takes back nothing merged shortly before it (#1778).
 test_quick_backend_paths
 test_quick_budget
 test_quick_fixture_sample
@@ -22,6 +23,7 @@ test_quick_fixtures_2
 test_quick_fixtures_3
 test_quick_fixtures_4
 test_quick_tools
+test_undo_check
 
 # Unit tests of the front end: lexer, parser, resolver, type checker, analyzer.
 test_analyzer_addr_of_codegen
