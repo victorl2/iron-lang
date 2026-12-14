@@ -2449,6 +2449,21 @@ if(Python3_FOUND)
         TIMEOUT 900
     )
 endif()
+# A C library named with -L and -l, linked into a program that is built
+# without the runtime bundle (#1460). That build exists on a Windows host
+# only: the runtime is compiled with clang-cl against the SDK.
+if(WIN32 AND Python3_FOUND)
+    add_test(
+        NAME test_windows_no_bundle_link
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/no_bundle_link.py
+                $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_windows_no_bundle_link PROPERTIES
+        LABELS "integration"
+        SKIP_RETURN_CODE 77
+        TIMEOUT 900
+    )
+endif()
 # Exercise the real mixer thread without an audio device or a window system.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(raylib_headless STATIC src/stdlib/iron_raylib.c
