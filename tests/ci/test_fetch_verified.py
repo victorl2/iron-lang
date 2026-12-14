@@ -76,6 +76,16 @@ with tempfile.TemporaryDirectory() as d:
     p = run(sha, root / "y")
     expect("no address is a usage error", p.returncode == 2, f"exit {p.returncode}")
 
+# The Linux bundle's libc is not taken from one server only: both names of
+# the musl site are the same machine, and when it does not answer no
+# release is built (#1904).
+import re
+bundle = (Path(sys.argv[1]).resolve() / "scripts" / "rt" / "build_linux_bundle.sh").read_text()
+hosts = set(re.findall(r'"https://([^/"]+)/[^"]*musl-\$musl\.tar\.gz"', bundle))
+mirrors = {h for h in hosts if not re.search(r"(^|\.)musl(-libc)?\.(libc\.)?org$", h)}
+expect("the musl tarball has addresses outside the musl site", len(mirrors) >= 2,
+       f"addresses: {sorted(hosts)}")
+
 if failures:
     print("\n".join("FAIL: " + f for f in failures))
     sys.exit(1)

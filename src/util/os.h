@@ -10,6 +10,7 @@
 #ifndef IRON_UTIL_OS_H
 #define IRON_UTIL_OS_H
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -120,7 +121,24 @@
       DIR *d = (DIR *)calloc(1, sizeof(DIR));
       if (!d) return NULL;
       d->h = FindFirstFileA(pattern, &d->data);
-      if (d->h == INVALID_HANDLE_VALUE) { free(d); return NULL; }
+      if (d->h == INVALID_HANDLE_VALUE) {
+          /* FindFirstFileA reports through GetLastError; callers read
+           * errno, as after the POSIX call. */
+          DWORD error = GetLastError();
+          free(d);
+          switch (error) {
+              case ERROR_FILE_NOT_FOUND:
+              case ERROR_PATH_NOT_FOUND:
+              case ERROR_INVALID_NAME:
+              case ERROR_BAD_PATHNAME:    errno = ENOENT; break;
+              case ERROR_DIRECTORY:       errno = ENOTDIR; break;
+              case ERROR_ACCESS_DENIED:   errno = EACCES; break;
+              case ERROR_NOT_ENOUGH_MEMORY:
+              case ERROR_OUTOFMEMORY:     errno = ENOMEM; break;
+              default:                    errno = EIO; break;
+          }
+          return NULL;
+      }
       d->first = true;
       return d;
   }

@@ -46,7 +46,9 @@ extern int  Iron_pool_leaked_count(const Iron_Pool *p);
 
 /* ── Unity boilerplate ───────────────────────────────────────────────────── */
 
-void setUp(void)    { iron_threads_init(); }
+static void gate_init(void);
+
+void setUp(void)    { iron_threads_init(); gate_init(); }
 void tearDown(void) { iron_threads_shutdown(); }
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
@@ -58,19 +60,32 @@ static void noop_work_fn(void *arg) {
 
 /* Work that stays on its worker until the test opens the gate: the test
  * reads the pool while a worker is known to be alive, whatever the speed
- * of the machine (#1825). */
-static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t  g_gate_cv = PTHREAD_COND_INITIALIZER;
+ * of the machine (#1825).
+ *
+ * The gate uses the runtime's own mutex and condition variable, which exist
+ * on every platform: the Windows shim for pthread in tests has threads and
+ * mutexes but no condition variables (#1904). They have no static
+ * initializer, so setUp initializes them once, before any worker exists. */
+static iron_mutex_t g_gate_mu;
+static iron_cond_t  g_gate_cv;
+static int g_gate_ready;
 static int g_gate_open;
 static int g_gate_entered;
 
+static void gate_init(void) {
+    if (g_gate_ready) return;
+    iron_mutex_init(&g_gate_mu);
+    iron_cond_init(&g_gate_cv);
+    g_gate_ready = 1;
+}
+
 static void gated_work_fn(void *arg) {
     (void)arg;
-    pthread_mutex_lock(&g_gate_mu);
+    iron_mutex_lock(&g_gate_mu);
     g_gate_entered++;
-    pthread_cond_broadcast(&g_gate_cv);
-    while (!g_gate_open) pthread_cond_wait(&g_gate_cv, &g_gate_mu);
-    pthread_mutex_unlock(&g_gate_mu);
+    iron_cond_broadcast(&g_gate_cv);
+    while (!g_gate_open) iron_cond_wait(&g_gate_cv, &g_gate_mu);
+    iron_mutex_unlock(&g_gate_mu);
 }
 
 /* A wait that only a hang ends: no test result depends on it being short. */
@@ -105,24 +120,24 @@ void test_elastic_grow_shrink(void) {
 
     /* Submit three items that wait on the gate: elastic math should spawn
      * at least one worker, and that worker is alive while it waits. */
-    pthread_mutex_lock(&g_gate_mu);
+    iron_mutex_lock(&g_gate_mu);
     g_gate_open = 0;
     g_gate_entered = 0;
-    pthread_mutex_unlock(&g_gate_mu);
+    iron_mutex_unlock(&g_gate_mu);
     Iron_pool_submit(p, gated_work_fn, NULL);
     Iron_pool_submit(p, gated_work_fn, NULL);
     Iron_pool_submit(p, gated_work_fn, NULL);
 
-    pthread_mutex_lock(&g_gate_mu);
-    while (g_gate_entered == 0) pthread_cond_wait(&g_gate_cv, &g_gate_mu);
-    pthread_mutex_unlock(&g_gate_mu);
+    iron_mutex_lock(&g_gate_mu);
+    while (g_gate_entered == 0) iron_cond_wait(&g_gate_cv, &g_gate_mu);
+    iron_mutex_unlock(&g_gate_mu);
 
     int peak = Iron_pool_live_thread_count(p);
 
-    pthread_mutex_lock(&g_gate_mu);
+    iron_mutex_lock(&g_gate_mu);
     g_gate_open = 1;
-    pthread_cond_broadcast(&g_gate_cv);
-    pthread_mutex_unlock(&g_gate_mu);
+    iron_cond_broadcast(&g_gate_cv);
+    iron_mutex_unlock(&g_gate_mu);
 
     /* The barrier returns once pending == 0. */
     Iron_pool_barrier(p);

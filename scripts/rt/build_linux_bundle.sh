@@ -64,16 +64,23 @@ musl_prefix="$work/musl"
 if [ ! -f "$musl_prefix/lib/libc.a" ]; then
     echo "== musl $musl"
     rm -rf "$work/musl-$musl"
-    # The release tarball, from either name of the musl site, accepted only
-    # with the SHA-256 recorded here (the bundle links this libc into every
-    # program). Another MUSL_VERSION needs its MUSL_SHA256.
+    # The release tarball, accepted only with the SHA-256 recorded here
+    # (the bundle links this libc into every program). Another MUSL_VERSION
+    # needs its MUSL_SHA256. Both names of the musl site are one server,
+    # and when it does not answer no release can be built (two of three
+    # development releases on 2026-12-14, #1904): the source mirrors of
+    # three distributions that keep the same file follow. The checksum is
+    # what makes a mirror as good as the site.
     case "$musl" in
         1.2.5) musl_sha256=${MUSL_SHA256:-a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4};;
         *)     musl_sha256=${MUSL_SHA256:?set MUSL_SHA256 to the SHA-256 of musl-$musl.tar.gz};;
     esac
     "$here/scripts/rt/fetch_verified.sh" "$musl_sha256" "$work/musl-$musl.tar.gz" \
         "https://musl.libc.org/releases/musl-$musl.tar.gz" \
-        "https://www.musl-libc.org/releases/musl-$musl.tar.gz"
+        "https://www.musl-libc.org/releases/musl-$musl.tar.gz" \
+        "https://sources.buildroot.net/musl/musl-$musl.tar.gz" \
+        "https://sources.openwrt.org/musl-$musl.tar.gz" \
+        "https://distfiles.macports.org/musl/musl-$musl.tar.gz"
     tar -xzf "$work/musl-$musl.tar.gz" -C "$work"
     ( cd "$work/musl-$musl" &&
       CC="$clang --target=$triple" AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" \
