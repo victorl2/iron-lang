@@ -201,7 +201,8 @@ comm -23 "$work/undefined.txt" "$work/defined.txt" | comm -23 - "$work/builtins.
 # error, UTF-8/UTF-16 conversion, the performance counter, SRW locks and the
 # process queries the repository's adapters use. Each must be exported by
 # kernel32.dll itself. tests/windows/adapter_imports.c calls every name, and
-# tests/windows/adapter_imports.py reads this array: keep one name per word.
+# tests/windows/adapter_imports.py reads this array and checks it against the
+# list in docs/foreign-libraries.md: keep one name per word.
 adapter_kernel32=(LoadLibraryW LoadLibraryExW GetProcAddress FreeLibrary GetLastError
     MultiByteToWideChar WideCharToMultiByte QueryPerformanceCounter QueryPerformanceFrequency
     InitializeSRWLock AcquireSRWLockExclusive AcquireSRWLockShared ReleaseSRWLockExclusive

@@ -8581,7 +8581,8 @@ functions a C adapter needs to load a foreign DLL at run time, whether or
 not the runtime calls them: library loading (`LoadLibraryW`,
 `LoadLibraryExW`, `GetProcAddress`, `FreeLibrary`), the last error, UTF-8
 and UTF-16 conversion, the performance counter, SRW locks and a few process
-queries, so such an adapter links with only `-L` and `-l` for itself. Any
+queries ([the foreign-library guide](foreign-libraries.md#building) lists
+them), so such an adapter links with only `-L` and `-l` for itself. Any
 other Win32 function needs an import library of its own, made with
 `llvm-dlltool` from a `.def` file. Each release publishes
 `iron-rt-<version>-<target>.tar.gz` with a `.sha256` sidecar; `ironc`

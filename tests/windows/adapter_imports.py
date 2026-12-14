@@ -3,7 +3,8 @@
 scripts/rt/build_windows_bundle.sh ships a fixed list of kernel32 functions
 for C adapters (adapter_kernel32) and links tests/windows/adapter_imports.c
 against the bundle it builds. That script runs on Windows only. This test
-needs no bundle: it checks that the probe imports exactly the listed names,
+needs no bundle: it checks that the probe imports exactly the listed names
+and docs/foreign-libraries.md names exactly them,
 links the probe against an import library made from the list alone, and runs
 it natively on Windows or under Wine on Linux, which catches a name the
 Windows build host exports and Wine does not.
@@ -21,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SCRIPT = ROOT / "scripts/rt/build_windows_bundle.sh"
 PROBE = HERE / "adapter_imports.c"
+GUIDE = ROOT / "docs/foreign-libraries.md"
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 
@@ -38,6 +40,17 @@ def adapter_list():
     if len(names) != len(set(names)):
         fail(f"adapter_kernel32 repeats a name: {sorted(n for n in names if names.count(n) > 1)}")
     return names
+
+
+def guide_list():
+    """The names the foreign-library guide promises, from its paragraph on
+    the runtime's kernel32 import library."""
+    text = GUIDE.read_text()
+    start = text.find("The Windows runtime's `kernel32` import library carries")
+    if start < 0:
+        fail(f"{GUIDE} no longer has the paragraph listing the adapter kernel32 functions")
+    paragraph = text[start:text.find("\n\n", start)]
+    return {n for n in re.findall(r"`(\w+)`", paragraph) if n != "kernel32"}
 
 
 def run_probe(exe, work):
@@ -63,6 +76,10 @@ def main():
     tool = lambda name: str(tc / f"{name}{EXE}")
 
     names = adapter_list()
+    if guide_list() != set(names):
+        fail("docs/foreign-libraries.md and adapter_kernel32 differ:\n"
+             f"  listed, not in the guide: {sorted(set(names) - guide_list())}\n"
+             f"  in the guide, not listed: {sorted(guide_list() - set(names))}")
     with tempfile.TemporaryDirectory(prefix="iron adapter imports ") as temp:
         work = Path(temp)
         obj = work / "probe.obj"
