@@ -39,6 +39,19 @@ class Fixture:
         self.env = dict(os.environ)
         if not WINDOWS:
             self.env.setdefault("WINEDEBUG", "-all")
+            # A prefix of its own unless the caller names one: stopping
+            # Wine's server at the end then stops nothing but this test.
+            self.env.setdefault("WINEPREFIX", str(work / "wine prefix"))
+
+    def boot(self):
+        """Start Wine's server and services before the first program, with
+        no pipe of ours: started by a program they would inherit its output
+        pipes and hold them open after it exits."""
+        if WINDOWS:
+            return
+        quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["wineserver", "-p"], env=self.env, **quiet)
+        subprocess.run(["wine", "wineboot", "--init"], env=self.env, timeout=300, **quiet)
 
     def build(self):
         args, work = self.args, self.work
@@ -230,6 +243,60 @@ def soak(fx, args):
         raise Failure("soak: the handle count grew")
 
 
+RELEASE = "https://github.com/victorl2/iron-lang/releases/download/dev/"
+RUNTIME_SOURCES = ["src/runtime", "src/stdlib", "src/util", "src/vendor", "scripts/rt/build_windows_bundle.sh"]
+
+
+def fetch_runtime(cache):
+    """The Windows runtime of the development release, for a Linux checkout
+    whose runtime sources are the ones that release was built from. Returns
+    the directory to use as IRON_RT_DIR, or None with the reason printed."""
+    import hashlib
+    import json
+    import tarfile
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(RELEASE + "manifest.json", timeout=60) as response:
+            manifest = json.load(response)
+        asset = next(a for a in manifest["assets"]
+                     if re.fullmatch(r"iron-rt-.*-windows-x86_64\.tar\.gz", a["name"]))
+        commit = manifest["commit"]
+    except Exception as error:  # no network, no release, no such asset
+        print(f"skipped: cannot read the development release: {error}")
+        return None
+    # The runtime and the generated C must agree. The bundle is used only
+    # when nothing it was compiled from differs in this checkout.
+    same = subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", commit, "--", *RUNTIME_SOURCES],
+                          capture_output=True)
+    if same.returncode != 0:
+        print(f"skipped: this checkout's runtime sources differ from {commit[:8]}, the commit of the "
+              "published Windows runtime (or that commit is not in this clone); "
+              "the Windows job builds the matching runtime and runs this test natively")
+        return None
+    root = cache / asset["sha256"][:16]
+    if not (root / "windows-x86_64" / "rt.txt").is_file():
+        try:
+            with urllib.request.urlopen(RELEASE + asset["name"], timeout=300) as response:
+                data = response.read()
+        except Exception as error:
+            print(f"skipped: cannot download {asset['name']}: {error}")
+            return None
+        if hashlib.sha256(data).hexdigest() != asset["sha256"]:
+            raise Failure(f"{asset['name']}: the checksum differs from the release manifest")
+        staging = Path(tempfile.mkdtemp(prefix="rt-", dir=cache))
+        archive = staging / "bundle.tar.gz"
+        archive.write_bytes(data)
+        with tarfile.open(archive) as tar:
+            tar.extractall(staging, filter="data")
+        archive.unlink()
+        (unpacked,) = [d for d in staging.iterdir() if d.is_dir()]
+        root.mkdir(exist_ok=True)
+        unpacked.rename(root / "windows-x86_64")
+        staging.rmdir()
+    return root
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("ironc", type=Path)
@@ -241,6 +308,9 @@ def main():
     parser.add_argument("--soak-rate", default=0, type=int,
                         help="quotes per second and thread in the soak; 0 is unthrottled")
     parser.add_argument("--keep", type=Path, help="build in this directory and leave it")
+    parser.add_argument("--fetch-runtime", type=Path, metavar="CACHE",
+                        help="without IRON_RT_DIR, use the development release's Windows runtime "
+                             "(kept in CACHE) when this checkout's runtime sources match it")
     args = parser.parse_args()
     if not WINDOWS and not shutil.which("wine"):
         print("skipped: wine is not installed")
@@ -252,6 +322,16 @@ def main():
             print(f"skipped: {args.mingw} is not installed")
             return SKIP
     rt = os.environ.get("IRON_RT_DIR")
+    if not rt and args.fetch_runtime:
+        args.fetch_runtime.mkdir(parents=True, exist_ok=True)
+        try:
+            fetched = fetch_runtime(args.fetch_runtime.resolve())
+        except Failure as failure:
+            print(f"FAILED: {failure}", file=sys.stderr)
+            return 1
+        if fetched is None:
+            return SKIP
+        rt = os.environ["IRON_RT_DIR"] = str(fetched)
     if not rt or not (Path(rt) / "windows-x86_64" / "rt.txt").is_file():
         # The Windows runtime is compiled on Windows (scripts/rt/build_windows_bundle.sh).
         print("skipped: IRON_RT_DIR does not name a directory holding a windows-x86_64 runtime bundle")
@@ -262,6 +342,7 @@ def main():
         fx = Fixture(args, work)
         try:
             fx.build()
+            fx.boot()
             cases(fx, args)
             if args.soak:
                 soak(fx, args)
@@ -273,6 +354,7 @@ def main():
                 # Wine's server and services outlive the program by a few
                 # seconds; stop them so nothing is left running.
                 subprocess.run(["wineserver", "-k"], env=fx.env, capture_output=True)
+                subprocess.run(["wineserver", "-w"], env=fx.env, capture_output=True, timeout=60)
     print("broker stand-in: all cases passed")
     return 0
 

@@ -6,6 +6,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       sudo jq unzip zip xz-utils file ca-certificates gnupg lsb-release locales tzdata \
       libasound2-dev libgl1-mesa-dev libssl-dev libx11-dev libxcursor-dev libxi-dev libxinerama-dev libxrandr-dev \
       llvm ninja-build pkg-config xvfb gdb neovim clang python3-pip python3-venv mysql-server \
+      wine64 gcc-mingw-w64-x86-64 \
     && /opt/runner-dist/bin/installdependencies.sh \
     && rm -rf /var/lib/apt/lists/*
 # GitHub's images also provide `python`, the libraries Electron (VS Code e2e)

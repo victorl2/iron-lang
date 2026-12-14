@@ -2470,6 +2470,20 @@ if(WIN32 AND Python3_FOUND)
     set_tests_properties(test_windows_no_bundle_link PROPERTIES
         LABELS "integration"
         SKIP_RETURN_CODE 77
+# A stand-in market-data and order-routing DLL driven by an Iron program
+# (#1783): under Wine on Linux, natively on Windows. Skipped (77) without
+# Wine, the MinGW-w64 compiler or a Windows runtime that matches this
+# checkout. RUN_SERIAL: it measures callback rates and delays.
+if(Python3_FOUND AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    add_test(
+        NAME test_windows_broker_standin
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/broker/run.py
+                $<TARGET_FILE:ironc> --fetch-runtime ${CMAKE_BINARY_DIR}/windows-runtime
+    )
+    set_tests_properties(test_windows_broker_standin PROPERTIES
+        LABELS "integration"
+        SKIP_RETURN_CODE 77
+        RUN_SERIAL TRUE
         TIMEOUT 900
     )
 endif()
