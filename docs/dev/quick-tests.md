@@ -40,7 +40,10 @@ change.
 `tests/quick/tests.txt` is the list, one test name per line, grouped by
 area. `cmake/QuickTests.cmake` adds the label `quick` to each of them, on
 top of the labels they have. A name that is not a registered test stops the
-configure step on Linux.
+configure step of `scripts/ci/quick.sh` on Linux (it configures with
+`-DIRON_QUICK_STRICT=ON`). Other configurations register fewer tests (the
+sanitizer builds, a build without pytest-lsp or with `IRON_BUILD_LSP=OFF`)
+and only print the names they passed over (#1789).
 
 The script builds the programs that the tests of the list name in their
 commands and environments, and `ironc`, `iron` and `ironls`. A test whose
