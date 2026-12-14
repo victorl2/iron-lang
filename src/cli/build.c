@@ -739,6 +739,13 @@ static bool write_debug_natvis(const char *c_file, char *out, size_t out_cap) {
 }
 #endif
 
+#ifdef _WIN32
+/* Defined with link_windows below. */
+static char *windows_library_arg(Iron_Arena *arena, IronBuildOpts opts, const char *arg);
+/* Holds the library arguments of the one clang-cl command a build runs. */
+static Iron_Arena s_fallback_lib_args;
+#endif
+
 static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
                            const char *clang_path,
                            const char *c_file, const char *output,
@@ -936,10 +943,20 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     argv_buf[ai++] = src_i_flag;
     argv_buf[ai++] = vendor_i_flag;
     argv_buf[ai++] = stdlib_i_flag;
-    /* Phase 94 LIB-03: extra -L<dir> / -l<name> flags passed to
-     * `ironc build`, in command-line order. */
+    /* The -l<name> libraries passed to `ironc build`, in command-line
+     * order. clang-cl ignores -L and -l (#1460): a library is named as a
+     * file, which the driver hands to the linker, found in the -L
+     * directories as link_windows finds it; the directories themselves
+     * follow /link at the end of the command line. */
+    if (!s_fallback_lib_args.head) s_fallback_lib_args = iron_arena_create(1024);
     for (int li = 0; li < opts.extra_link_flag_count; li++) {
-        argv_buf[ai++] = opts.extra_link_flags[li];
+        if (opts.extra_link_flags[li][1] != 'l') continue;
+        char *lib = windows_library_arg(&s_fallback_lib_args, opts, opts.extra_link_flags[li]);
+        if (!lib) {
+            fprintf(stderr, "error: out of memory building Windows link arguments\n");
+            return 1;
+        }
+        argv_buf[ai++] = lib;
     }
     /* Phase 59 P01c: iron_net_init.c calls WSAStartup/WSACleanup/socket(), so
      * user-facing ironc-compiled binaries must link ws2_32.lib. Phase 59 P02
@@ -1214,10 +1231,22 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     }
 #ifdef _WIN32
     /* /link hands everything after it to the linker, so it comes last. */
+    bool link_section = false;
+    for (int li = 0; li < opts.extra_link_flag_count; li++) {
+        if (opts.extra_link_flags[li][1] != 'L') continue;
+        char *dir = windows_library_arg(&s_fallback_lib_args, opts, opts.extra_link_flags[li]);
+        if (!dir) {
+            fprintf(stderr, "error: out of memory building Windows link arguments\n");
+            return 1;
+        }
+        if (!link_section) argv_buf[ai++] = "/link";
+        link_section = true;
+        argv_buf[ai++] = dir;
+    }
     if (opts.debug_info && !opts.release) {
         static char natvis_path[4200];
         static char natvis_flag[4300];
-        argv_buf[ai++] = "/link";
+        if (!link_section) argv_buf[ai++] = "/link";
         argv_buf[ai++] = "/DEBUG";
         /* /DEBUG turns on incremental linking, which routes every call
          * through a jump table; LLDB cannot step into a function through
