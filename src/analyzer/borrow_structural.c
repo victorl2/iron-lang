@@ -37,7 +37,9 @@
  * The same list is recognized by its name: a binding followed by fields of
  * objects stored in place and by elements of lists and arrays stored in
  * place (`gs[i].list`, `rows.get(i)`, a list of the variable of a loop
- * over `gs`); a `val` that copies a handle names what the handle names. An
+ * over `gs`); a `val` that copies a handle names what the handle names
+ * (a copy of a global `var` while nothing may assign the global: see
+ * global_copy_followed). An
  * element is named without its index, so two elements of one list are one
  * place. A list inside an element ends when the list around it is replaced
  * or loses the element, and when the element is assigned: a hold on it is
@@ -192,6 +194,8 @@ static const char ELEMENT[] = "[..]";
 static bool is_element_step(const char *step) { return step == ELEMENT; }
 
 static bool place_of(const Iron_Node *e, Place *out);
+static bool global_copy_followed(const Iron_Node *copy_decl, const Iron_Symbol *copy,
+                                 const Iron_Symbol *global);
 
 /* The variable of `for g in xs`, with `xs` a list or an array whose
  * elements are stored in place and that has a place of its own: `g` is
@@ -274,19 +278,23 @@ static bool place_of(const Iron_Node *e, Place *out) {
                                    depth > 0 && strcmp(rev[depth - 1], "items") == 0;
     }
     /* `val r2 = r` with `r` a handle that is never pointed elsewhere: both
-     * name the same object. */
+     * name the same object. So do a global `val` and the global `val` it
+     * copies. A local `val` that copies a global `var` names the global's
+     * object for as long as the global is not assigned: it is followed when
+     * nothing that runs while the copy is in use may assign the global
+     * (global_copy_followed, #1769). */
     for (int i = 0; out->root && out->root_is_handle && i < 8; i++) {
         const Iron_Node *d = out->root->decl_node;
         if (!d || d->kind != IRON_NODE_VAL_DECL) break;
         const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
-        if (vd->binding_count > 0 || vd->is_global || !vd->init ||
-            vd->init->kind != IRON_NODE_IDENT)
-            break;
+        if (vd->binding_count > 0 || !vd->init || vd->init->kind != IRON_NODE_IDENT) break;
         const Iron_Ident *src = (const Iron_Ident *)vd->init;
-        if (!src->resolved_sym || src->resolved_sym->is_mutable || !src->name ||
-            !is_handle(src->resolved_type) ||
+        if (!src->resolved_sym || !src->name || !is_handle(src->resolved_type) ||
             (src->resolved_sym->sym_kind != IRON_SYM_VARIABLE &&
              src->resolved_sym->sym_kind != IRON_SYM_PARAM))
+            break;
+        if (src->resolved_sym->is_mutable &&
+            (vd->is_global || !global_copy_followed(d, out->root, src->resolved_sym)))
             break;
         out->root = src->resolved_sym;
         out->root_name = src->name;
@@ -817,6 +825,190 @@ static _Thread_local bool                        g_cycle;
 static void global_loops_forget(void);
 static void clashes_forget(void);
 
+/* ── A local copy of a global handle (#1769) ─────────────────────────────── */
+
+/* `val k = h` with `h` a global `var` that holds a handle: `k` is a second
+ * name of the object `h` names, until `h` is assigned. The copy is followed
+ * (place_of gives `k.list` the root `h`) when no assignment of `h` may run
+ * while `k` is in use, and that is read from the function itself:
+ *
+ *   - `k` is used in the statements that follow its declaration in its
+ *     block, and nowhere else. None of them may assign `h`: not directly,
+ *     not through a call (what the callee changes, itself or through what
+ *     it calls; a function value, an interface method or a function without
+ *     a body that does not say), not through a `drop` or `copy` block that
+ *     may run there (iron_borrow_operand_may_assign_global). Every one of
+ *     them is taken to run, lambdas included;
+ *   - no lambda, task, parallel loop or `defer` among them mentions `k` or
+ *     a `val` that copies it: such code may run after the block is left;
+ *   - none of them awaits a task, which may have assigned `h` meanwhile.
+ *
+ * One answer for each declaration, so that every mention of `k` has the
+ * same root: a copy that fails is a root of its own, as before, and what
+ * is changed through `h` under a hold on it is not seen (BORROW-CHECK.md,
+ * "Not followed"). A copy that is followed rejects nothing that is right
+ * to run: the two names are one object wherever `k` is used. */
+typedef struct {
+    const Iron_Node  *key;     /* the declaration of the copy */
+    const Iron_Block *block;   /* the block it is a statement of */
+    int               at;      /* its index there */
+} CopySite;
+typedef struct { const Iron_Node *key; char value; } CopyVerdict;
+
+static _Thread_local CopySite    *g_copy_sites;      /* stb_ds map, built on the first copy met */
+static _Thread_local bool         g_copy_sites_built;
+static _Thread_local CopyVerdict *g_copy_verdicts;   /* stb_ds map */
+/* While the changes of functions are being computed, the answer is not
+ * known: what a callee changes is not final. Copies are then left alone,
+ * and the effects are computed again once the changes stand (effects_of). */
+static _Thread_local bool         g_copy_pending;
+static _Thread_local bool         g_copy_met;
+
+static void global_copies_forget(void) {
+    hmfree(g_copy_sites);
+    hmfree(g_copy_verdicts);
+    g_copy_sites = NULL;
+    g_copy_verdicts = NULL;
+    g_copy_sites_built = false;
+    g_copy_pending = false;
+    g_copy_met = false;
+}
+
+static bool is_global_var_decl(const Iron_Node *d) {
+    return d && d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global;
+}
+
+/* `val k = h`, a statement of a block, with `h` a global `var` that holds a
+ * `shared` handle. Not a pointer: replacing one gives back no memory, so
+ * the list of changes of the operand rule, which the answer is read from,
+ * does not record an assignment of it by a callee. */
+static bool is_global_copy(const Iron_Node *n) {
+    if (!n || n->kind != IRON_NODE_VAL_DECL) return false;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)n;
+    if (vd->is_global || vd->binding_count > 0 || !vd->init || vd->init->kind != IRON_NODE_IDENT)
+        return false;
+    const Iron_Ident *src = (const Iron_Ident *)vd->init;
+    const Iron_Type *t = src->resolved_type;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return src->resolved_sym && src->resolved_sym->sym_kind == IRON_SYM_VARIABLE &&
+           is_global_var_decl(src->resolved_sym->decl_node) && t && t->kind == IRON_TYPE_RC;
+}
+
+static bool copy_site_visit(Iron_Visitor *v, Iron_Node *n) {
+    (void)v;
+    if (n->kind != IRON_NODE_BLOCK) return true;
+    const Iron_Block *blk = (const Iron_Block *)n;
+    for (int i = 0; i < blk->stmt_count; i++) {
+        if (!is_global_copy(blk->stmts[i])) continue;
+        CopySite site = { blk->stmts[i], blk, i };
+        hmputs(g_copy_sites, site);
+    }
+    return true;
+}
+
+typedef struct {
+    const Iron_Symbol *copy;
+    const Iron_Node   *global;    /* the declaration of the global */
+    int                later;     /* lambdas, tasks, parallel loops and `defer`s entered */
+    bool               fails;
+    const Iron_Node  **lambdas;   /* stb_ds: bound to a `val`, read where they are named */
+} CopyScan;
+
+/* Is `sym` the copy, or a `val` that copies it? */
+static bool names_copy(const Iron_Symbol *sym, const Iron_Symbol *copy) {
+    for (int i = 0; sym && i < 8; i++) {
+        if (sym == copy) return true;
+        const Iron_Node *d = sym->decl_node;
+        if (!d || d->kind != IRON_NODE_VAL_DECL) return false;
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (vd->binding_count > 0 || !vd->init || vd->init->kind != IRON_NODE_IDENT) return false;
+        sym = ((const Iron_Ident *)vd->init)->resolved_sym;
+    }
+    return false;
+}
+
+static bool runs_later(const Iron_Node *n) {
+    return n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
+           n->kind == IRON_NODE_DEFER ||
+           (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel);
+}
+
+static bool copy_scan_visit(Iron_Visitor *v, Iron_Node *n) {
+    CopyScan *x = (CopyScan *)v->ctx;
+    if (x->fails) return false;
+    if (n->kind == IRON_NODE_AWAIT ||
+        (n->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)n)->is_task_take)) {
+        x->fails = true;
+        return false;
+    }
+    if (runs_later(n)) x->later++;
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Ident *id = (const Iron_Ident *)n;
+        if (x->later > 0 && names_copy(id->resolved_sym, x->copy)) {
+            x->fails = true;
+            return false;
+        }
+        /* A lambda bound to a `val` runs where the name is called or given
+         * to a callee: its body is read as code of this place. */
+        const Iron_Node *lambda = iron_borrow_bound_lambda(n);
+        bool seen = false;
+        for (int i = 0; lambda && i < (int)arrlen(x->lambdas); i++)
+            if (x->lambdas[i] == lambda) seen = true;
+        if (lambda && !seen && ((const Iron_LambdaExpr *)lambda)->body) {
+            arrput(x->lambdas, lambda);
+            x->later++;
+            iron_ast_walk(((const Iron_LambdaExpr *)lambda)->body, v);
+            x->later--;
+            if (x->fails) return false;
+        }
+    }
+    if (iron_borrow_operand_may_assign_global(g_effect_summaries, n, x->global)) {
+        x->fails = true;
+        return false;
+    }
+    return true;
+}
+
+static void copy_scan_leave(Iron_Visitor *v, Iron_Node *n) {
+    CopyScan *x = (CopyScan *)v->ctx;
+    /* A node whose visit failed is not left: the count is not read again. */
+    if (!x->fails && runs_later(n)) x->later--;
+}
+
+static bool global_copy_followed(const Iron_Node *copy_decl, const Iron_Symbol *copy,
+                                 const Iron_Symbol *global) {
+    if (!g_effect_summaries || !g_effect_program || !is_global_copy(copy_decl) ||
+        !global->decl_node)
+        return false;
+    if (g_copy_pending) {
+        g_copy_met = true;
+        return false;
+    }
+    ptrdiff_t at = hmgeti(g_copy_verdicts, copy_decl);
+    if (at >= 0) return g_copy_verdicts[at].value != 0;
+    if (!g_copy_sites_built) {
+        g_copy_sites_built = true;
+        Iron_Visitor v = { NULL, copy_site_visit, NULL };
+        int count = g_effect_program->decl_count + g_effect_program->prelude_decl_count;
+        for (int i = 0; i < count; i++)
+            if (g_effect_program->decls[i]) iron_ast_walk(g_effect_program->decls[i], &v);
+    }
+    bool followed = false;
+    at = hmgeti(g_copy_sites, copy_decl);
+    if (at >= 0) {
+        const Iron_Block *blk = g_copy_sites[at].block;
+        int first = g_copy_sites[at].at + 1;
+        CopyScan x = { copy, global->decl_node, 0, false, NULL };
+        Iron_Visitor v = { &x, copy_scan_visit, copy_scan_leave };
+        for (int i = first; i < blk->stmt_count && !x.fails; i++)
+            if (blk->stmts[i]) iron_ast_walk(blk->stmts[i], &v);
+        arrfree(x.lambdas);
+        followed = !x.fails;
+    }
+    hmput(g_copy_verdicts, copy_decl, followed ? 1 : 0);
+    return followed;
+}
+
 void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     for (int i = 0; i < (int)hmlen(g_effects); i++) {
         arrfree(g_effects[i].effects);
@@ -829,6 +1021,7 @@ void iron_borrow_structural_begin(const Iron_BorrowSummaries *summaries) {
     g_library_globals = NULL;
     iron_borrow_operand_forget();
     global_loops_forget();
+    global_copies_forget();
     g_effect_program = NULL;
     g_effects = NULL;
     iron_method_index_free(g_methods);
@@ -1604,6 +1797,17 @@ static const Effect *effects_of(const Iron_Node *decl) {
      * many to find: a root is a parameter, the receiver, a global or a
      * shared list of some element type, and a path has at most PLACE_MAX
      * field names of the program. So this ends. */
+    /* A local copy of a global handle is followed or not by what the
+     * functions called after it change (global_copy_followed), which these
+     * passes are computing: they leave every copy alone. What a function
+     * changes does not depend on the answer, so once the passes end it
+     * stands, and when a copy was met the effects are computed again, with
+     * the answers, until none changes. A copy that is followed only adds
+     * effects, so this ends as the passes do. */
+    bool was_pending = g_copy_pending, was_met = g_copy_met;
+    g_copy_pending = true;
+    g_copy_met = false;
+    bool answered = false;
     for (int pass = 0;; pass++) {
         g_generation++;
         g_grew = false;
@@ -1623,8 +1827,14 @@ static const Effect *effects_of(const Iron_Node *decl) {
         }
         /* Every function read was computed earlier in this pass: one pass
          * saw everything. */
-        if ((pass == 0 && !g_cycle) || (pass > 0 && !g_grew)) break;
+        if (!answered && !((pass == 0 && !g_cycle) || (pass > 0 && !g_grew))) continue;
+        if (answered && g_grew) continue;
+        if (answered || !g_copy_met) break;
+        answered = true;
+        g_copy_pending = false;
     }
+    g_copy_pending = was_pending;
+    g_copy_met = was_met;
     for (int i = 0; i < (int)arrlen(order); i++) {
         ptrdiff_t slot = hmgeti(g_effects, order[i]);
         g_effects[slot].open = false;

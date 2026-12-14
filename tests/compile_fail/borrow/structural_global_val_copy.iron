@@ -1,0 +1,21 @@
+-- B3 (#1769): a global `val` that copies a global `val` handle names the same object
+-- for good: a loop over the list behind the one calls a function that replaces it
+-- through the other.
+object G {
+    var list: [Int]
+    var other: [Int]
+    init() {
+        self.list = [1, 2]
+        self.other = [3]
+    }
+}
+val h: shared G = shared G()
+val k: shared G = h
+func hw() { h.list = [] }
+//iron:borrow
+func main() {
+    for x in k.list {
+        hw()
+        println("{x}")
+    }
+}

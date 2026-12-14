@@ -1,0 +1,26 @@
+-- @expect-panic: list changed
+-- A local copy of a global handle is a second name of the global's object
+-- until the global is assigned (#1769). A copy that a lambda mentions is
+-- not followed: the lambda may run after the block is left, when the
+-- global names another object. Here it runs under the loop over the list
+-- behind the global and replaces it through the copy
+-- (docs/dev/BORROW-CHECK.md, gap table): a known gap.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var h: shared G = shared G()
+func run(f: func() -> Void) {
+    f()
+}
+func main() {
+    val k = h
+    for x in h.list {
+        run(func() {
+            k.list = []
+        })
+        println("{x}")
+    }
+}

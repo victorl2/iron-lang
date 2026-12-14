@@ -4506,6 +4506,18 @@ its parameter `f`. A function given by name to a callee that calls it
 counts for the function that gives it as a call of it. Any other function
 value is not followed here (6.9.12).
 
+A `val` that copies a handle is a second name of the object the handle
+names: after `val k = h`, a loop over `k.items` whose body changes
+`h.items` is rejected as a loop over `h.items` is, and so is a call that
+gives `k` to a function which loops over the list behind its parameter and
+changes it through `h`. This holds for a copy of a local `val`, of a
+parameter that is never assigned and of a global `val`. A local copy of a
+global `var` names the global's object until the global is assigned: it is
+a second name when no statement after the copy in its block may assign the
+global (itself, through a function it calls or a function value it runs),
+none of them awaits a task, and no lambda, task or `defer` mentions the
+copy. Otherwise the copy is a name of its own (6.9.12).
+
 A list inside an element of another list or of an array (`rows[i]`,
 `groups[i].items`, `rows.get(i)`, or a list of the variable of a loop over
 `groups`) is borrowed together with the element it is in. While a loop runs
@@ -5910,6 +5922,13 @@ body. It is not a proof about the program, for these reasons:
     over a list is accepted when such a value changes the list, and stops
     at the list's run-time check; a task that calls one is accepted when
     it touches a global another thread writes, which is a data race.
+  - A second name of an object that is not a followed copy of a handle
+    (6.9.7): a local copy of a global `var` handle when a statement after
+    it in its block may assign the global, awaits a task, or mentions the
+    copy in a lambda, a task or a `defer`; a global `val` that copies a
+    global `var`; a handle read out of a field or an element. A loop over
+    the list behind one name is accepted when the list is changed through
+    the other, and stops at the list's run-time check.
   - What a closure does when it runs later: one that a callee keeps, one
     reached through a field or a parameter, one that a callee passes on to
     another function before it is called. Only a lambda written at the

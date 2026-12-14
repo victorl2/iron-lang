@@ -47,6 +47,16 @@ typedef struct Iron_OperandWrite {
 void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Iron_Node *decl,
                                      Iron_Node *n, Iron_OperandWrite **found);
 
+/* May the node `n` of a body (itself, not the nodes under it) assign the
+ * global `global` as a whole (`g = v`): directly, by giving it to a `var`
+ * parameter or to a function value, through what its callee does
+ * (iron_borrow_structural_writes_of), through a `drop` or `copy` block that
+ * may run there, or by running a function value or code the list of changes
+ * cannot name? An answer that errs is true. A lambda written in `n` is not
+ * read: the caller walks its body. */
+bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                           const Iron_Node *global);
+
 /* What a declaration without an Iron body changes, from its summary; for
  * the signature of an interface method, what its implementations change. */
 void iron_borrow_operand_write_summary(const Iron_BorrowSummaries *table, const Iron_Node *decl,
