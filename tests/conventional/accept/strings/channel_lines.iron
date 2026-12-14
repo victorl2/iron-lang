@@ -10,11 +10,15 @@ func parse_tick(line: String) -> Tick? {
     if parts.len() != 2 {
         return null
     }
-    val price = parts[1].trim().to_int()
-    if price <= 0 {
-        return null
+    match parts[1].to_int() {
+        Result.Ok(price) -> {
+            if price <= 0 {
+                return null
+            }
+            return Tick(parts[0].trim().upper(), price)
+        }
+        Result.Err(_) -> return null
     }
-    return Tick(parts[0].trim().upper(), price)
 }
 
 func main() {

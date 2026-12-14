@@ -232,7 +232,7 @@ func loaders() {
 // The four idx files of MNIST's test set (10000 images of 28 x 28), with
 // pixel (i + 3p) % 256 of image i and label i % 10.
 func write_mnist(dir: String) {
-    IO.create_dir(dir)
+    IO.create_dir(dir).expect("the MNIST fixture directory can be created")
     var images = StringBuilder.with_capacity(16 + 10000 * 784)
     write_be(images, 2051)
     write_be(images, 10000)
@@ -243,14 +243,14 @@ func write_mnist(dir: String) {
             images.push_byte(UInt8((i + 3 * p) % 256))
         }
     }
-    IO.write_bytes(IO.join_path(dir, "t10k-images-idx3-ubyte"), images.finish())
+    IO.write_file(IO.join_path(dir, "t10k-images-idx3-ubyte"), images.finish()).expect("the MNIST image file is writable")
     var labels = StringBuilder.with_capacity(8 + 10000)
     write_be(labels, 2049)
     write_be(labels, 10000)
     for i in range(10000) {
         labels.push_byte(UInt8(i % 10))
     }
-    IO.write_bytes(IO.join_path(dir, "t10k-labels-idx1-ubyte"), labels.finish())
+    IO.write_file(IO.join_path(dir, "t10k-labels-idx1-ubyte"), labels.finish()).expect("the MNIST label file is writable")
 }
 
 func write_be(var sb: StringBuilder, v: Int) {

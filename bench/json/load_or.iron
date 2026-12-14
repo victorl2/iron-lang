@@ -16,7 +16,7 @@ func count_matches(data: Bytes, needle: UInt8) -> Int {
 }
 
 func main(args: [String]) {
-    val input = IO.read_bytes(args[0], 40000000).data
+    val input = IO.read_file_max(args[0], 40000000).expect("cannot read the corpus file")
     val data = input.bytes()
     var check = 0
     for i in range(55) {

@@ -11,6 +11,6 @@ object 'Dog' does not declare `impl Named`: write `object Dog impl Named { ... }
 did you mean 'x'?
 fields of 'P': x
 a list has no text form
-parse the text with s.to_int()
-parse the text with s.to_float()
+parse the text: s.to_int() gives a Result, s.to_int_or(default) a number
+parse the text: s.to_float() gives a Result, s.to_float_or(default) a number
 make text of it with interpolation

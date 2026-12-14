@@ -21,7 +21,7 @@ func tokenize(s: String) -> [Tok] {
         if "0123456789".contains(c) {
             var n = 0
             while i < cs.len() and "0123456789".contains(cs[i]) {
-                n = n * 10 + cs[i].to_int()
+                n = n * 10 + cs[i].to_int_or(0)
                 i += 1
             }
             out.push(Tok.Num(n))

@@ -21,10 +21,15 @@ What it shows:
   input: it is identical between runs, between a debug and a `--release`
   build, and between bars read as text and as binary records. The test
   `tests/integration/backtester_example.sh` holds the program to that.
-- **Every failure is a value.** A missing file, a malformed line (with its
-  line number), a binary file cut in the middle of a record, a time that
-  goes backwards and a full disk are all reported on standard error with
-  exit status 1; nothing is ignored and nothing panics.
+- **Every failure is a value.** Reading and writing return a `Result`
+  whose error is an `IOError`, so a missing file, a directory, a file
+  without permission and a full disk (with the bytes that reached the
+  file) are told apart. A field that is not a number is a `ParseError`:
+  empty, the character that is wrong, or out of range. The loader returns
+  `Result[[Bar], LoadError]`, where `LoadError` is the program's own enum
+  holding the path, the line and the field. Each failure is reported on
+  standard error with exit status 1 (`letter.csv:3: field 4 is not a
+  number: character 3 of '2.x'`); nothing is ignored and nothing panics.
 - **Parsing at speed.** The text is scanned once as bytes (`text.bytes()`),
   without a `String` per line or per field. Binary records are read with
   `load_u64_le_or`.

@@ -1,5 +1,6 @@
--- #1622: the `drop` of a `FileHandle`, an object of the standard library,
--- closes the file (`io`): removing the block moves it past the `println`.
+-- #1622: the `drop` of a `FileHandle`, an object of the standard library
+-- held here by the Result of `FileHandle.open`, closes the file (`io`):
+-- removing the block moves it past the `println`.
 object P {
     val hp: Int
 }

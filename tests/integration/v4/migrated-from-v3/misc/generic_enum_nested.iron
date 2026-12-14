@@ -5,13 +5,13 @@ enum Option[T] {
   None,
 }
 
-enum Result[T, E] {
+enum Outcome[T, E] {
   Ok(T),
   Err(E),
 }
 
 func main() {
   val inner: Option[Int] = Option.Some(99)
-  val outer: Result[Option[Int], String] = Result.Ok(inner)
+  val outer: Outcome[Option[Int], String] = Outcome.Ok(inner)
   println("nested: ok")
 }

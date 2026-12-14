@@ -160,7 +160,7 @@ func echo_conn(s: TcpSocket) -> Int {
             going = false
             served = -100 - served
         } else {
-            val n = h.to_int()
+            val n = h.to_int_or(0)
             if n == 0 {
                 going = false
             } else {

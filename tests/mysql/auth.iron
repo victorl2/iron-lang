@@ -171,7 +171,7 @@ func main() {
         val pem = key.text(0, 1)
         if pem != null {
             val key_path = "/tmp/iron_mysql_test_pubkey.pem"
-            IO.write_file(key_path, pem)
+            IO.write_file(key_path, pem).expect("the server key file is writable")
             admin.run("FLUSH PRIVILEGES")
             var file_cfg = user_config(base, "iron_sha2", "sha2_pw")
             file_cfg.tls = MysqlTls.Disabled

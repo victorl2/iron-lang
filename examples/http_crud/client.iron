@@ -71,7 +71,7 @@ func status_of(resp: String) -> Int {
     if resp.byte_len() < 12 {
         return 0
     }
-    return resp.byte_slice(9, 12).to_int()
+    return resp.byte_slice(9, 12).to_int_or(0)
 }
 
 func body_of(resp: String) -> String {
@@ -98,12 +98,12 @@ func main() {
     // create
     val r1 = http_request("POST", "/records", "alpha\nfirst note")
     check("create alpha -> 201", status_of(r1) == 201)
-    val id1 = body_of(r1).trim().to_int()
+    val id1 = body_of(r1).trim().to_int_or(0)
     check("alpha id == 1", id1 == 1)
 
     val r2 = http_request("POST", "/records", "beta\nsecond note")
     check("create beta -> 201", status_of(r2) == 201)
-    val id2 = body_of(r2).trim().to_int()
+    val id2 = body_of(r2).trim().to_int_or(0)
     check("beta id == 2", id2 == 2)
 
     // list
@@ -144,7 +144,7 @@ func main() {
     bin_note = bin_note + "Z"
     val r10 = http_request("POST", "/records", "binrec\n" + bin_note)
     check("create binrec -> 201", status_of(r10) == 201)
-    val id3 = body_of(r10).trim().to_int()
+    val id3 = body_of(r10).trim().to_int_or(0)
     val r11 = http_request("GET", "/records/{id3}", "")
     check("read binrec -> 200", status_of(r11) == 200)
     val expected_bin = "{id3}\nbinrec\n" + bin_note + "\n"

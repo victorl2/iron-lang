@@ -71,13 +71,29 @@ object Level impl Model {
     }
 }
 
+// A parameter of a specification line, or null when it is not a number.
+func parameter(word: String) -> Int? {
+    match word.to_int() {
+        Result.Ok(n) -> return n
+        Result.Err(_) -> return null
+    }
+}
+
 func build(spec: String) -> Model? {
     val words = spec.split(" ")
-    if words[0] == "trend" and words.len() == 2 and words[1].to_int() > 1 {
-        return Trend(words[1].to_int())
+    if words[0] == "trend" and words.len() == 2 {
+        val span = parameter(words[1])
+        if span != null and span > 1 {
+            return Trend(span)
+        }
+        return null
     }
     if words[0] == "level" and words.len() == 3 {
-        return Level(words[1].to_int(), words[2].to_int())
+        val floor = parameter(words[1])
+        val ceiling = parameter(words[2])
+        if floor != null and ceiling != null {
+            return Level(floor, ceiling)
+        }
     }
     return null
 }

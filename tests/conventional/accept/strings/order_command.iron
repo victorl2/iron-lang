@@ -35,14 +35,20 @@ func parse_price(s: String) -> Int? {
         if not is_digits(s) {
             return null
         }
-        return s.to_int() * 100
+        match s.to_int() {
+            Result.Ok(n) -> return n * 100
+            Result.Err(_) -> return null
+        }
     }
     val whole = s.substring(0, dot)
     val frac = s.substring(dot + 1, s.len())
     if not is_digits(whole) or not is_digits(frac) or frac.len() != 2 {
         return null
     }
-    return whole.to_int() * 100 + frac.to_int()
+    match whole.to_int() {
+        Result.Ok(n) -> return n * 100 + frac.to_int().expect("two digits")
+        Result.Err(_) -> return null
+    }
 }
 
 func parse(cmd: String) -> Parsed {
@@ -65,9 +71,14 @@ func parse(cmd: String) -> Parsed {
     if not is_digits(words[1]) {
         return Parsed.Err("bad quantity '{words[1]}'")
     }
+    var qty = 0
+    match words[1].to_int() {
+        Result.Ok(n) -> qty = n
+        Result.Err(_) -> return Parsed.Err("bad quantity '{words[1]}'")
+    }
     val symbol = words[2].upper()
     if words.len() == 3 {
-        return Parsed.Ok(Order(side, words[1].to_int(), symbol, null))
+        return Parsed.Ok(Order(side, qty, symbol, null))
     }
     if words[3] != "@" {
         return Parsed.Err("expected '@' before the price")
@@ -76,7 +87,7 @@ func parse(cmd: String) -> Parsed {
     if price == null {
         return Parsed.Err("bad price '{words[4]}'")
     }
-    return Parsed.Ok(Order(side, words[1].to_int(), symbol, price))
+    return Parsed.Ok(Order(side, qty, symbol, price))
 }
 
 func describe(o: Order) -> String {

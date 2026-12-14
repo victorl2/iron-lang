@@ -35,5 +35,6 @@ Additional compiler-tested examples:
   `ws://`, text/binary messages, and a graceful close.
 - `websocket_echo_secure_server.iron` serves the same protocol over verified
   `wss://`.
-- `file_operations.iron` demonstrates bounded, binary-safe read/write,
-  metadata, copy, and move.
+- `file_operations.iron` demonstrates binary-safe whole-file read/write,
+  a read with a limit, metadata, copy, and move, and how each failure is
+  reported as an `IOError`.

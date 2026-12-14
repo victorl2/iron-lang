@@ -12,7 +12,7 @@ func main() {
     }
     var numbers = 0
     for t in tokens {
-        if t.to_int() > 0 {
+        if t.to_int_or(0) > 0 {
             numbers += 1
         }
     }

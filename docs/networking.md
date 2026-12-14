@@ -20,8 +20,9 @@ live in [examples/networking](../examples/networking/).
 Timeouts are integer milliseconds. A timeout is a single monotonic budget for
 the complete operation, including connect, TLS handshake, all partial writes,
 header parsing, and body/frame decoding. Transport errors use codes
-`1000..1999`, TLS uses `3000..3099`, HTTP uses `5000..5099`, WebSocket uses
-`6000..6099`, and file I/O uses `8000..8099`.
+`1000..1999`, TLS uses `3000..3099`, HTTP uses `5000..5099` and WebSocket
+uses `6000..6099`. File operations do not use codes: they return a `Result`
+with an `IOError` (see [Text and binary file operations](#text-and-binary-file-operations)).
 
 ## Your first HTTP client
 
@@ -58,13 +59,13 @@ Reading the result:
 
 ## Result ownership
 
-HTTP, WebSocket, and explicit file operations return model values that own
-their string fields. Those strings are freed with the value that holds them,
+HTTP and WebSocket operations return model values that own their string
+fields. Those strings are freed with the value that holds them,
 like any other Iron string: nothing needs to be released by hand.
 
 The `release` helpers (`HttpRequest.release`, `HttpResponse.release`,
-`WebSocketMessage.release`, `FileReadResult.release`, `value.release()` on a
-string, and the other `*Result.release` functions) remain for source
+`WebSocketMessage.release`, `value.release()` on a string, and the other
+`*Result.release` functions) remain for source
 compatibility and do nothing.
 
 Resource handles have a separate lifetime: close or transfer the server,
@@ -353,33 +354,55 @@ also false once a close frame was received or a receive failed.
 
 ## Text and binary file operations
 
-Iron `String` values preserve embedded zero and arbitrary bytes. The byte APIs
-therefore use `String` without losing binary data:
+Iron `String` values preserve embedded zero and arbitrary bytes, so the same
+functions read and write text and binary files. Each returns a `Result`
+whose error is an `IOError`: which failure it was, and the path.
 
 ```iron
 import io
 
-val written = IO.write_bytes("asset.bin", "Iron\0binary")
-val loaded = IO.read_bytes("asset.bin", 1048576)
-val info = IO.file_info("asset.bin")
-if loaded.error == 0 {
-    println("loaded {info.size} bytes")
+IO.write_file("asset.bin", "Iron\0binary").expect("asset.bin is writable")
+match IO.read_file_max("asset.bin", 1048576) {
+    Result.Ok(data) -> println("loaded {data.byte_len()} bytes")
+    Result.Err(e) -> {
+        match e {
+            IOError.NotFound(path) -> println("{path} does not exist")
+            IOError.TooLarge(path, limit) -> println("{path} is larger than {limit} bytes")
+            else -> println("asset.bin cannot be read")
+        }
+    }
+}
+match IO.file_info("asset.bin") {
+    Result.Ok(info) -> println("{info.size} bytes, modified at {info.modified_unix}")
+    Result.Err(_) -> println("asset.bin cannot be examined")
 }
 
-val appended = IO.append_bytes("asset.bin", "\0suffix")
+IO.append_file("asset.bin", "\0suffix").expect("asset.bin takes an append")
 val copied = IO.copy_file("asset.bin", "asset-copy.bin", false)
-val moved = IO.move_file("asset-copy.bin", "archive.bin", false)
+println("copied {copied.value_or(0)} bytes")
+match IO.move_file("asset-copy.bin", "archive.bin", false) {
+    Result.Ok(_) -> println("moved")
+    Result.Err(e) -> {
+        match e {
+            IOError.AlreadyExists(path) -> println("{path} is already there")
+            else -> println("the move failed")
+        }
+    }
+}
 ```
 
-Available result-returning operations are `read_text`, `read_bytes`,
-`write_text`, `write_bytes`, `append_text`, `append_bytes`, `file_info`,
-`copy_file`, and `move_file`. Reads reject a file larger than the caller's
-limit before allocating. Writes report the committed byte count and surface
-open, write, flush, and close errors. Copy/move take an explicit `overwrite`
-flag. See [file_operations.iron](../examples/networking/file_operations.iron).
+The operations are `read_file`, `read_file_max`, `read_lines`, `write_file`,
+`append_file`, `file_info`, `copy_file`, `move_file`, `create_dir`,
+`delete_file` and `list_files`. `read_file_max` refuses a file larger than
+the caller's limit before allocating (`IOError.TooLarge`, with the limit).
+Writes surface open, write, flush, and close errors; a full disk is
+`IOError.DiskFull` with the number of bytes that reached the file. `copy_file`
+gives the number of bytes copied. `file_info` of a path that does not exist
+is `Ok` with `exists` false. Copy/move take an explicit `overwrite` flag.
+See [file_operations.iron](../examples/networking/file_operations.iron).
 With `overwrite=false`, move commits the destination atomically: if another
 task or process creates that path first, the move returns
-`IRON_ERR_IO_ALREADY_EXISTS` and preserves both the source and the winning
+`IOError.AlreadyExists` and preserves both the source and the winning
 destination. POSIX filesystems use an atomic hard-link commit (including after
 a cross-device temporary copy); Windows uses `MoveFileEx` without replacement.
 Filesystems that cannot provide that primitive return an error instead of

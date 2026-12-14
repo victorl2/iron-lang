@@ -64,7 +64,8 @@ pub func builders() -> Map[String, func(Int) -> Signal] {
 }
 
 // Builds the signals of a configuration such as "above:3,busy:1500";
-// `unknown` is told every entry that names no builder.
+// `unknown` is told every entry that names no builder or whose argument is
+// not a number.
 pub func from_config(config: String, unknown: func(String) -> Void) -> [Signal] {
     val table = builders()
     var out: [Signal] = []
@@ -72,7 +73,10 @@ pub func from_config(config: String, unknown: func(String) -> Void) -> [Signal] 
         val parts = entry.split(":")
         if parts.len() == 2 and table.has(parts[0]) {
             val build = table.get(parts[0])
-            out.push(build(parts[1].to_int()))
+            match parts[1].to_int() {
+                Result.Ok(argument) -> out.push(build(argument))
+                Result.Err(_) -> unknown(entry)
+            }
         } else {
             unknown(entry)
         }

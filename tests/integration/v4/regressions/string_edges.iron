@@ -1,8 +1,31 @@
 -- String positions clamp instead of panicking, and to_int / to_float accept
--- surrounding whitespace (manual 9.2, #323).
+-- surrounding whitespace but not whitespace inside the number (manual 9.2,
+-- #323).
+func why(e: ParseError) -> String {
+    match e {
+        ParseError.Empty -> { return "Empty" }
+        ParseError.Invalid(position) -> { return "Invalid({position})" }
+        ParseError.OutOfRange -> { return "OutOfRange" }
+    }
+}
+
+func int_of(text: String) -> String {
+    match text.to_int() {
+        Result.Ok(n) -> { return "{n}" }
+        Result.Err(e) -> { return why(e) }
+    }
+}
+
+func float_of(text: String) -> String {
+    match text.to_float() {
+        Result.Ok(x) -> { return "{x}" }
+        Result.Err(e) -> { return why(e) }
+    }
+}
+
 func main() {
     val s = "hello"
     println("[{s.substring(3, 10)}] [{s.substring(-2, 2)}] [{s.substring(4, 1)}] [{s.char_at(9)}] [{s.char_at(-1)}]")
-    println("{" 42 ".to_int()} {"4 2".to_int()} {"\t7\n".to_int()} {" 2.5 ".to_float()}")
+    println("{int_of(" 42 ")} {int_of("4 2")} {int_of("\t7\n")} {float_of(" 2.5 ")}")
     println("{s.byte_at(99)}")
 }

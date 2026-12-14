@@ -102,12 +102,12 @@ func main() {
         println("set BENCH_URL or IRON_MYSQL_URL")
         return
     }
-    val ops = OS.env_or("BENCH_OPS", "50000").to_int()
-    var threads = OS.env_or("BENCH_THREADS", "8").to_int()
+    val ops = OS.env_or("BENCH_OPS", "50000").to_int().expect("BENCH_OPS is a whole number")
+    var threads = OS.env_or("BENCH_THREADS", "8").to_int().expect("BENCH_THREADS is a whole number")
     if threads > 16 {
         threads = 16
     }
-    val rows = OS.env_or("BENCH_ROWS", "10000").to_int()
+    val rows = OS.env_or("BENCH_ROWS", "10000").to_int().expect("BENCH_ROWS is a whole number")
 
     var conn = Mysql.connect_url(url)
     if conn.error.failed() {

@@ -69,14 +69,14 @@ object Band impl Strategy {
     }
 }
 
-object Result {
+object RunResult {
     val name: String
     val trades: Int
     val pnl: Int
 }
 
 // One unit long or flat; the open position is closed at the last price.
-func run(var s: Strategy, prices: [Int]) -> Result {
+func run(var s: Strategy, prices: [Int]) -> RunResult {
     var holding = false
     var entry = 0
     var pnl = 0
@@ -103,13 +103,13 @@ func run(var s: Strategy, prices: [Int]) -> Result {
     if holding {
         pnl += prices[prices.len() - 1] - entry
     }
-    return Result(s.name(), trades, pnl)
+    return RunResult(s.name(), trades, pnl)
 }
 
 func main() {
     val prices = [100, 98, 95, 97, 101, 104, 103, 99, 96, 102]
     var strategies: [Strategy] = [BuyAndHold(), Momentum(), Band(96, 103)]
-    var best = Result("none", 0, -1000000)
+    var best = RunResult("none", 0, -1000000)
     var i = 0
     while i < strategies.len() {
         val r = run(strategies[i], prices)

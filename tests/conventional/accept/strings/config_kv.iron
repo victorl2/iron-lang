@@ -38,7 +38,7 @@ object Config {
         if v == null {
             return fallback
         }
-        return v.to_int()
+        return v.to_int_or(fallback)
     }
 
     readonly func get_bool(key: String) -> Bool? {

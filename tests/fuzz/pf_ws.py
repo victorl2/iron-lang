@@ -517,7 +517,7 @@ class WsModel:
 # --------------------------------------------------------------- generator
 
 HELPERS = r'''func ws_report(nonce: String) -> String {
-    val (c, e) = Net.tcp_dial("127.0.0.1", OS.env_or("IRONFZ_WS_CTL", "1").to_int(), 5000)
+    val (c, e) = Net.tcp_dial("127.0.0.1", OS.env_or("IRONFZ_WS_CTL", "1").to_int_or(0), 5000)
     if e.code != 0 {
         return "noctl {e.code}"
     }
@@ -540,7 +540,7 @@ HELPERS = r'''func ws_report(nonce: String) -> String {
 }
 
 func ws_serve(port: Int, script: String, nonce: String) -> Int {
-    val (c, e) = Net.tcp_dial("127.0.0.1", OS.env_or("IRONFZ_WS_CTL", "1").to_int(), 5000)
+    val (c, e) = Net.tcp_dial("127.0.0.1", OS.env_or("IRONFZ_WS_CTL", "1").to_int_or(0), 5000)
     if e.code != 0 {
         return e.code
     }

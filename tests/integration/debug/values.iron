@@ -9,11 +9,6 @@ enum Shape {
     Empty,
 }
 
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 object Point {
     var x: Int
     var y: Int

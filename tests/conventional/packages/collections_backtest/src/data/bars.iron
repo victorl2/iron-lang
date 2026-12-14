@@ -13,6 +13,17 @@ pub object LoadResult {
     pub val rejected: [String]
 }
 
+// The number a field holds, or null when it is not digits or is too large.
+func number(field: String) -> Int? {
+    if not is_number(field) {
+        return null
+    }
+    match field.to_int() {
+        Result.Ok(n) -> return n
+        Result.Err(_) -> return null
+    }
+}
+
 pub func load_bars(text: String) -> LoadResult {
     var bars: [Bar] = []
     var rejected: [String] = []
@@ -21,19 +32,22 @@ pub func load_bars(text: String) -> LoadResult {
             rejected.push("line {row.line}: expected 4 fields, found {row.fields.len()}")
             continue
         }
-        if not is_number(row.fields[0]) {
+        val day = number(row.fields[0])
+        if day == null {
             rejected.push("line {row.line}: bad day")
             continue
         }
-        if not is_number(row.fields[2]) or row.fields[2].to_int() == 0 {
+        val close = number(row.fields[2])
+        if close == null or close == 0 {
             rejected.push("line {row.line}: bad close")
             continue
         }
-        if not is_number(row.fields[3]) {
+        val volume = number(row.fields[3])
+        if volume == null {
             rejected.push("line {row.line}: bad volume")
             continue
         }
-        bars.push(Bar(row.fields[0].to_int(), row.fields[1], row.fields[2].to_int(), row.fields[3].to_int()))
+        bars.push(Bar(day, row.fields[1], close, volume))
     }
     return LoadResult(bars.take(), rejected.take())
 }

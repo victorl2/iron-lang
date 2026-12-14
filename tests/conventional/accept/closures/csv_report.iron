@@ -14,9 +14,20 @@ object Fill {
     }
 }
 
-func parse_fill(line: String) -> Fill {
+func parse_fill(line: String) -> Result[Fill, String] {
     val cols = line.split(",")
-    return Fill(cols[0], cols[1], cols[2], cols[3].to_int(), cols[4].to_int())
+    if cols.len() != 5 {
+        return Result.Err("expected 5 columns, found {cols.len()}")
+    }
+    match cols[3].to_int() {
+        Result.Err(_) -> return Result.Err("qty '{cols[3]}' is not a number")
+        Result.Ok(qty) -> {
+            match cols[4].to_int() {
+                Result.Err(_) -> return Result.Err("price '{cols[4]}' is not a number")
+                Result.Ok(price) -> return Result.Ok(Fill(cols[0], cols[1], cols[2], qty, price))
+            }
+        }
+    }
 }
 
 func sum_by(fills: [Fill], key: func(Fill) -> String, value: func(Fill) -> Int) -> Map[String, Int] {
@@ -48,7 +59,13 @@ func main() {
     val lines = text.split("\n")
     val header = lines[0].split(",")
     val body = lines[1..lines.len()]
-    val fills = body.map(func(line: String) -> Fill { return parse_fill(line) })
+    var fills: [Fill] = []
+    for line in body {
+        match parse_fill(line) {
+            Result.Ok(f) -> fills.push(f)
+            Result.Err(why) -> println("line skipped ({why}): {line}")
+        }
+    }
     println("{header.len()} columns, {fills.len()} fills")
 
     val position = sum_by(fills, func(f) { return f.symbol }, func(f) { return f.signed_qty() })

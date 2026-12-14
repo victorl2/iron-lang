@@ -20,9 +20,15 @@ object Adder impl Handler {
         self.total = 0
     }
     func run(args: [String]) -> String {
+        // nothing is added when one argument is not a number
+        var sum = 0
         for a in args {
-            self.total += a.to_int()
+            match a.to_int() {
+                Result.Ok(n) -> sum += n
+                Result.Err(_) -> return "not a number: {a}"
+            }
         }
+        self.total += sum
         return "total {self.total}"
     }
     readonly func usage() -> String {

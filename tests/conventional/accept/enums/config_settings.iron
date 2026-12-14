@@ -33,7 +33,11 @@ func parse_value(raw: String) -> Setting {
         return Setting.Switch(false)
     }
     if is_number(v) {
-        return Setting.Number(v.to_int())
+        match v.to_int() {
+            Result.Ok(n) -> return Setting.Number(n)
+            // digits that do not fit an Int are kept as text
+            Result.Err(_) -> return Setting.Text(v)
+        }
     }
     if v.contains("|") {
         var options: [String] = []

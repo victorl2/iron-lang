@@ -60,11 +60,15 @@ func int_param(params: Map[String, String], key: String, lo: Int, hi: Int) -> In
     if text == null {
         return null
     }
-    val n = text.to_int()
-    if n.to_string() != text or n < lo or n > hi {
-        return null
+    match text.to_int() {
+        Result.Ok(n) -> {
+            if n.to_string() != text or n < lo or n > hi {
+                return null
+            }
+            return n
+        }
+        Result.Err(_) -> return null
     }
-    return n
 }
 
 func main() {

@@ -358,6 +358,9 @@ def run_batch(exe, outdir, seeds, valgrind):
         if verdict == 'roundtrip':
             failures.append((name, 'iron round trip failed: ' + rest.decode()))
             continue
+        if verdict == 'unreadable':
+            failures.append((name, 'the driver could not read the case'))
+            continue
         exp = python_parse(data)
         deep = depth_of(data) >= MAX_DEPTH - 2
         if verdict == 'reject':

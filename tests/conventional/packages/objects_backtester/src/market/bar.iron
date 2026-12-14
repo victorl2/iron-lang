@@ -21,7 +21,14 @@ pub object Bar {
         if fields.len() != 5 {
             return null
         }
-        val b = Bar(fields[0].to_int(), fields[1].to_int(), fields[2].to_int(), fields[3].to_int(), fields[4].to_int())
+        var n: [Int] = []
+        for field in fields {
+            match field.to_int() {
+                Result.Ok(value) -> n.push(value)
+                Result.Err(_) -> return null
+            }
+        }
+        val b = Bar(n[0], n[1], n[2], n[3], n[4])
         if not b.is_valid() {
             return null
         }

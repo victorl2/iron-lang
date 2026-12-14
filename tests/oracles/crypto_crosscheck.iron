@@ -11,6 +11,10 @@ func arg(fields: [String], i: Int) -> String {
     return d.data
 }
 
+func num(text: String) -> Int {
+    return text.to_int().expect("a number in the case file")
+}
+
 func hash_alg(name: String) -> HashAlgorithm {
     if name == "sha1" {
         return HashAlgorithm.Sha1
@@ -65,8 +69,8 @@ func run(line: String) -> String {
         var h = Hasher.new(hash_alg(kind[1]))
         var at = 0
         for size in f[2].split(",") {
-            h.update(data.byte_slice(at, at + size.to_int()))
-            at += size.to_int()
+            h.update(data.byte_slice(at, at + num(size)))
+            at += num(size)
         }
         h.update(data.byte_slice(at, data.byte_len()))
         return Hex.encode(h.finish())
@@ -75,17 +79,17 @@ func run(line: String) -> String {
         var h = Hasher.hmac(hash_alg(kind[1]), arg(f, 1))
         var at = 0
         for size in f[3].split(",") {
-            h.update(data.byte_slice(at, at + size.to_int()))
-            at += size.to_int()
+            h.update(data.byte_slice(at, at + num(size)))
+            at += num(size)
         }
         h.update(data.byte_slice(at, data.byte_len()))
         return Hex.encode(h.finish())
     } elif kind[0] == "hkdf" {
-        return result(Crypto.hkdf(hash_alg(kind[1]), arg(f, 1), arg(f, 2), arg(f, 3), f[4].to_int()))
+        return result(Crypto.hkdf(hash_alg(kind[1]), arg(f, 1), arg(f, 2), arg(f, 3), num(f[4])))
     } elif kind[0] == "pbkdf2" {
-        return result(Crypto.pbkdf2(hash_alg(kind[1]), arg(f, 1), arg(f, 2), f[3].to_int(), f[4].to_int()))
+        return result(Crypto.pbkdf2(hash_alg(kind[1]), arg(f, 1), arg(f, 2), num(f[3]), num(f[4])))
     } elif kind[0] == "scrypt" {
-        return result(Crypto.scrypt(arg(f, 1), arg(f, 2), f[3].to_int(), f[4].to_int(), f[5].to_int(), f[6].to_int()))
+        return result(Crypto.scrypt(arg(f, 1), arg(f, 2), num(f[3]), num(f[4]), num(f[5]), num(f[6])))
     } elif kind[0] == "seal" {
         return result(Crypto.seal(aead_alg(kind[1]), arg(f, 1), arg(f, 2), arg(f, 3), arg(f, 4)))
     } elif kind[0] == "open" {
@@ -115,9 +119,8 @@ func run(line: String) -> String {
 }
 
 func main(args: [String]) {
-    val input = IO.read_text(args[0], 1 << 30)
-    assert(input.error == 0, "cannot read the case file")
-    for line in input.data.split("\n") {
+    val input = IO.read_file_max(args[0], 1 << 30).expect("cannot read the case file")
+    for line in input.split("\n") {
         if line.byte_len() > 0 {
             println(run(line))
         }

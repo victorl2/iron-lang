@@ -19,11 +19,6 @@ enum Fault {
     StepLimit,
 }
 
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 func needs(i: Instr) -> Int {
     match i {
         Instr.Add -> return 2

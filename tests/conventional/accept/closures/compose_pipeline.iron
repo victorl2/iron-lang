@@ -32,16 +32,25 @@ func run_steps(steps: [func(Int) -> Int], x: Int) -> Int {
     return v
 }
 
-func parse_step(text: String) -> func(Int) -> Int {
+// A step is `name:argument`; an argument that is not a number is an error,
+// not a step with argument 0.
+func parse_step(text: String) -> Result[func(Int) -> Int, String] {
     val parts = text.split(":")
-    val arg = parts[1].to_int()
-    if parts[0] == "scale" {
-        return scale(arg)
+    if parts.len() != 2 {
+        return Result.Err("'{text}' is not name:argument")
     }
-    if parts[0] == "shift" {
-        return shift(arg)
+    match parts[1].to_int() {
+        Result.Ok(arg) -> {
+            if parts[0] == "scale" {
+                return Result.Ok(scale(arg))
+            }
+            if parts[0] == "shift" {
+                return Result.Ok(shift(arg))
+            }
+            return Result.Ok(func(x: Int) -> Int { return x })
+        }
+        Result.Err(_) -> return Result.Err("'{parts[1]}' in '{text}' is not a number")
     }
-    return func(x: Int) -> Int { return x }
 }
 
 func main() {
@@ -64,7 +73,10 @@ func main() {
 
     var configured: [func(Int) -> Int] = []
     for text in "scale:10,shift:7,noop:0,scale:-1".split(",") {
-        configured.push(parse_step(text))
+        match parse_step(text) {
+            Result.Ok(step) -> configured.push(step)
+            Result.Err(why) -> println("step skipped: {why}")
+        }
     }
     println("{configured.len()} steps: {run_steps(configured, 3)}")
 

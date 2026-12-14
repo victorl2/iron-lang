@@ -1,11 +1,6 @@
 // expect: E0377
 // A dispatcher walks its queue of results; a failed send is put back on
 // the queue by a method, while the loop over that queue is running.
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 object Dispatcher {
     var queue: [Result[Int, String]]
     var sent: Int

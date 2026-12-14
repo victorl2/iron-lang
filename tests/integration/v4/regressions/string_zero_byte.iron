@@ -2,15 +2,38 @@
 -- 1.4). The search methods used strstr and stopped at it (contains,
 -- index_of, count, split, replace); count of a pattern starting with it
 -- ran past the end of the string; to_int / to_float stopped parsing there
--- and accepted "12\0x"; trim removed it as whitespace; println and
--- interpolation printed up to it only. (#479)
+-- and accepted "12\0x" (the zero byte is Invalid at its position); trim
+-- removed it as whitespace; println and interpolation printed up to it
+-- only. (#479)
+func why(e: ParseError) -> String {
+    match e {
+        ParseError.Empty -> { return "Empty" }
+        ParseError.Invalid(position) -> { return "Invalid({position})" }
+        ParseError.OutOfRange -> { return "OutOfRange" }
+    }
+}
+
+func int_of(text: String) -> String {
+    match text.to_int() {
+        Result.Ok(n) -> { return "{n}" }
+        Result.Err(e) -> { return why(e) }
+    }
+}
+
+func float_of(text: String) -> String {
+    match text.to_float() {
+        Result.Ok(x) -> { return "{x}" }
+        Result.Err(e) -> { return why(e) }
+    }
+}
+
 func main() {
     val z = String.from_byte(0)
     val s = "a" + z + "b" + z + "b"
     println("{s.len()} {s.byte_len()} {s.contains("b")} {s.index_of("b")} {s.rindex_of("b")}")
     println("{s.count("b")} {s.count(z + "b")} {s.split("b").len()} {s.split(z).len()}")
     println("{s.replace("b", "cc").byte_len()} {s.replace(z, "-")}")
-    println("{("12" + z).to_int()} {(z + "3").to_int()} {("1.5" + z).to_float()} {(" 7 ").to_int()}")
+    println("{int_of("12" + z)} {int_of(z + "3")} {float_of("1.5" + z)} {int_of(" 7 ")}")
     println("{(z + " x " + z).trim().byte_len()} {(" \t" + z + "\n").trim().byte_len()}")
     val t = "[" + s + "]"
     println("{t.byte_len()} {"<{s}>".byte_len()}")

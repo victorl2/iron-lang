@@ -53,7 +53,10 @@ pub func parse_count(text: String) -> Int? {
     if not all_digits(t) or t.len() > 9 {
         return null
     }
-    return t.to_int()
+    match t.to_int() {
+        Result.Ok(n) -> return n
+        Result.Err(_) -> return null
+    }
 }
 
 // "12.50", "7" or "0.5" as cents, or null when it is not a price.
@@ -72,5 +75,5 @@ pub func parse_cents(text: String) -> Int? {
     if whole == null or not all_digits(frac) or frac.len() > 2 {
         return null
     }
-    return whole * 100 + frac.pad_right(2, "0").to_int()
+    return whole * 100 + frac.pad_right(2, "0").to_int().expect("two digits")
 }

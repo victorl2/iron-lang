@@ -1,9 +1,4 @@
 // A task that can fail returns a Result; the caller matches on it.
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 object Order {
     val id: Int
     val symbol: String

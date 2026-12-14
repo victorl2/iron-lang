@@ -176,18 +176,33 @@ func bool_setting(file: Map[String, String], key: String, current: Bool, var err
     return current
 }
 
+-- Why the config file could not be read, starting with its path.
+func read_failure(e: IOError) -> String {
+    match e {
+        IOError.NotFound(path) -> { return "{path}: no such file" }
+        IOError.PermissionDenied(path) -> { return "{path}: permission denied" }
+        IOError.IsDirectory(path) -> { return "{path}: is a directory" }
+        IOError.NotDirectory(path) -> { return "{path}: a part of the path is not a directory" }
+        IOError.AlreadyExists(path) -> { return "{path}: already exists" }
+        IOError.InvalidPath(path) -> { return "'{path}': not a usable path" }
+        IOError.TooLarge(path, limit) -> { return "{path}: larger than {limit} bytes" }
+        IOError.DiskFull(path, written) -> { return "{path}: no space left after {written} bytes" }
+        IOError.Other(path, code, message) -> { return "{path}: {message} (system error {code})" }
+    }
+}
+
 -- Load the configuration. `path` is the config file ("" for none).
 pub func load_config(path: String) -> ConfigResult {
     var errors: [String] = []
     var c = Config()
     var file = Map[String, String]()
     if path.len() > 0 {
-        val read = IO.read_text(path, 1048576)
-        if read.error != 0 {
-            errors.push("config file {path}: {read.error_message}")
-        } else {
-            file = parse_config_text(read.data, errors)
-            c.source = path
+        match IO.read_file_max(path, 1048576) {
+            Result.Ok(text) -> {
+                file = parse_config_text(text, errors)
+                c.source = path
+            }
+            Result.Err(why) -> { errors.push("config file {read_failure(why)}") }
         }
     }
     c.host = str_setting(file, "host", c.host)

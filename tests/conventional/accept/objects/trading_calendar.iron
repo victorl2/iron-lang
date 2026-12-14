@@ -27,7 +27,13 @@ object Date {
         if parts.len() != 3 {
             return null
         }
-        val d = Date(parts[0].to_int(), parts[1].to_int(), parts[2].to_int())
+        val year = parts[0].to_int()
+        val month = parts[1].to_int()
+        val day = parts[2].to_int()
+        if year.is_err() or month.is_err() or day.is_err() {
+            return null
+        }
+        val d = Date(year.expect("a year"), month.expect("a month"), day.expect("a day"))
         if d.month < 1 or d.month > 12 or d.day < 1 or d.day > Date.days_in(d.year, d.month) {
             return null
         }

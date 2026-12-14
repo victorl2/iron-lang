@@ -126,10 +126,10 @@ func main(args: [String]) {
     var mb = 4
     var runs = 7
     if args.len() > 0 {
-        mb = args[0].to_int()
+        mb = args[0].to_int().expect("the first argument is the size in megabytes")
     }
     if args.len() > 1 {
-        runs = args[1].to_int()
+        runs = args[1].to_int().expect("the second argument is the number of runs")
     }
     val text = make_text(mb * 1000000)
     val xs = to_bytes(text)

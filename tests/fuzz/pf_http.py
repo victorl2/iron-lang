@@ -33,7 +33,7 @@ HELPERS = '''func checksum(s: String) -> Int {
 
 func status_of(path: String) -> Int {
     if path.starts_with("/s/") {
-        return path.substring(3, path.len()).to_int()
+        return path.substring(3, path.len()).to_int_or(0)
     }
     return 200
 }
@@ -52,11 +52,11 @@ func handle(c: HttpConnection) -> Int {
         } else {
             n += 1
             if req.path.starts_with("/slow/") {
-                Time.sleep(req.path.substring(6, req.path.len()).to_int())
+                Time.sleep(req.path.substring(6, req.path.len()).to_int_or(0))
             }
             var body = "{req.method} {req.path} q={req.query} n={req.body.byte_len()} c={checksum(req.body)} x={Http.header(req.headers, "x-echo")}"
             if req.path.starts_with("/big/") {
-                body = "z".repeat(req.path.substring(5, req.path.len()).to_int())
+                body = "z".repeat(req.path.substring(5, req.path.len()).to_int_or(0))
             }
             val st = status_of(req.path)
             val resp = Http.response(st, "Content-Type: text/plain\\u{d}\\nX-Reply: r{st}", body)

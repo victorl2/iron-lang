@@ -11,19 +11,22 @@ import json
 func main(args: [String]) {
     for path in args {
         val name = IO.basename(path)
-        val file = IO.read_bytes(path, 268435456)
-        if file.error != 0 {
-            println("{name} unreadable {file.error_message}")
-            continue
+        var source = ""
+        match IO.read_file_max(path, 268435456) {
+            Result.Ok(data) -> source = data
+            Result.Err(e) -> {
+                println("{name} unreadable {e}")
+                continue
+            }
         }
-        val res = Json.parse(file.data)
-        val doc = JsonDoc.vector(file.data)
+        val res = Json.parse(source)
+        val doc = JsonDoc.vector(source)
         if doc.error() != res.error or doc.offset() != res.offset or
            (res.error == 0 and doc.value().to_string() != res.value.to_string()) {
             println("{name} roundtrip-fail tape differs from tree parser")
             continue
         }
-        if Json.validate(file.data) != (res.error == 0) {
+        if Json.validate(source) != (res.error == 0) {
             println("{name} roundtrip-fail validator disagrees with parser")
             continue
         }

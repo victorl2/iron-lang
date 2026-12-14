@@ -1,5 +1,7 @@
-42 -7 0 0 0
-0 9223372036854775807
-2.5 1000 0
+42 -7 Invalid(1) Invalid(2) Empty Empty Invalid(1)
+OutOfRange 9223372036854775807 -9223372036854775808 OutOfRange
+2.5 1000 Invalid(3) Empty Invalid(2) OutOfRange 0
+0 -1 12 0 2.5
+9 3 true true
 0 3 5 0
 4 -1

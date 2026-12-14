@@ -88,17 +88,33 @@ pub object MeanRevert impl Strategy {
     }
 }
 
+// A parameter of a specification, or null when it is not a number.
+func parameter(text: String) -> Int? {
+    match text.to_int() {
+        Result.Ok(n) -> return n
+        Result.Err(_) -> return null
+    }
+}
+
 // "hold", "breakout:N" or "revert:N:B"; null for anything else.
 pub func make_strategy(spec: String) -> Strategy? {
     val parts = spec.split(":")
     if parts[0] == "hold" and parts.len() == 1 {
         return BuyAndHold()
     }
-    if parts[0] == "breakout" and parts.len() == 2 and parts[1].to_int() > 0 {
-        return Breakout(parts[1].to_int())
+    if parts[0] == "breakout" and parts.len() == 2 {
+        val lookback = parameter(parts[1])
+        if lookback != null and lookback > 0 {
+            return Breakout(lookback)
+        }
+        return null
     }
-    if parts[0] == "revert" and parts.len() == 3 and parts[1].to_int() > 0 {
-        return MeanRevert(parts[1].to_int(), parts[2].to_int())
+    if parts[0] == "revert" and parts.len() == 3 {
+        val window = parameter(parts[1])
+        val band = parameter(parts[2])
+        if window != null and band != null and window > 0 {
+            return MeanRevert(window, band)
+        }
     }
     return null
 }

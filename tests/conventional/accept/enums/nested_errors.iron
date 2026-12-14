@@ -1,19 +1,14 @@
 // Errors of two layers: a low-level parse error is wrapped into an
 // application error that also covers business rules. The report takes the
 // outer error apart, then the inner one in a second match.
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
-enum ParseError {
+enum AmountError {
     Empty,
     BadDigit(String),
     TooLong(Int),
 }
 
 enum AppError {
-    Parse(String, ParseError),
+    Parse(String, AmountError),
     Insufficient(Int, Int),
     UnknownAccount(String),
 }
@@ -23,19 +18,19 @@ object Request {
     val text: String
 }
 
-func parse_amount(text: String) -> Result[Int, ParseError] {
+func parse_amount(text: String) -> Result[Int, AmountError] {
     if text.len() == 0 {
-        return Result.Err(ParseError.Empty)
+        return Result.Err(AmountError.Empty)
     }
     if text.len() > 6 {
-        return Result.Err(ParseError.TooLong(text.len()))
+        return Result.Err(AmountError.TooLong(text.len()))
     }
     for ch in text.chars() {
         if ch < "0" or ch > "9" {
-            return Result.Err(ParseError.BadDigit(ch))
+            return Result.Err(AmountError.BadDigit(ch))
         }
     }
-    return Result.Ok(text.to_int())
+    return Result.Ok(text.to_int().expect("up to six digits are an Int"))
 }
 
 func withdraw(balances: Map[String, Int], who: String, text: String) -> Result[Int, AppError] {
@@ -54,11 +49,11 @@ func withdraw(balances: Map[String, Int], who: String, text: String) -> Result[I
     }
 }
 
-func parse_text(e: ParseError) -> String {
+func parse_text(e: AmountError) -> String {
     match e {
-        ParseError.Empty -> return "nothing to read"
-        ParseError.BadDigit(ch) -> return "'{ch}' is not a digit"
-        ParseError.TooLong(n) -> return "{n} characters is too long"
+        AmountError.Empty -> return "nothing to read"
+        AmountError.BadDigit(ch) -> return "'{ch}' is not a digit"
+        AmountError.TooLong(n) -> return "{n} characters is too long"
     }
 }
 

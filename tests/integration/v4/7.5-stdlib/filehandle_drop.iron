@@ -2,31 +2,67 @@ import io
 -- section: 7.5-stdlib
 -- @req: STDLIB-09
 -- @expected-pass-after: phase-33 (Wave 5 FileHandle nocopy + drop closes fd)
--- A single FileHandle dropped at scope exit closes its fd: the next open
--- gets the same descriptor back (POSIX hands out the lowest free one).
--- Opening keeps an existing file's contents.
+-- A FileHandle is the Ok value of FileHandle.open. Dropped with its Result
+-- at scope exit it closes its fd: the next open gets the same descriptor
+-- back (POSIX hands out the lowest free one). Opening keeps an existing
+-- file's contents. A path that cannot be opened is an Err that carries it.
 
 func main() {
-    IO.write_text("iron_fh_drop.txt", "kept")
+    IO.write_file("iron_fh_drop.txt", "kept").expect("iron_fh_drop.txt is writable")
     var first = -1
     {
-        var fh = FileHandle.open("iron_fh_drop.txt")
-        first = fh.fd
-        println("opened {fh.fd >= 0}")
-        -- scope exit: FileHandle drop closes fd
+        val opened = FileHandle.open("iron_fh_drop.txt")
+        match opened {
+            Result.Ok(fh) -> {
+                first = fh.fd
+                println("opened {fh.fd >= 0}")
+            }
+            Result.Err(_) -> { println("open failed") }
+        }
+        -- scope exit: the Result drops its FileHandle, which closes fd
     }
     var second = -1
-    {
-        var fh = FileHandle.open("iron_fh_drop.txt")
-        second = fh.fd
-        fh.close()
-        fh.close()
-        println("closed twice {fh.fd}")
+    match FileHandle.open("iron_fh_drop.txt") {
+        Result.Ok(fh) -> {
+            second = fh.fd
+            fh.close()
+            fh.close()
+            println("closed twice {fh.fd}")
+        }
+        Result.Err(_) -> { println("open failed") }
     }
     println("reused {first == second}")
-    println("contents {IO.read_file("iron_fh_drop.txt")}")
-    val bad = FileHandle.open("")
-    println("empty path {bad.fd}")
+    var third = -1
+    match FileHandle.open("iron_fh_drop.txt") {
+        Result.Ok(fh) -> { third = fh.fd }
+        Result.Err(_) -> { println("open failed") }
+    }
+    -- the matched temporary was dropped at the end of the match
+    var fourth = -1
+    match FileHandle.open("iron_fh_drop.txt") {
+        Result.Ok(fh) -> { fourth = fh.fd }
+        Result.Err(_) -> { println("open failed") }
+    }
+    println("temporary reused {first == third and third == fourth}")
+    println("contents {IO.read_file("iron_fh_drop.txt").expect("iron_fh_drop.txt is readable")}")
+    match FileHandle.open("") {
+        Result.Ok(fh) -> { println("empty path opened {fh.fd}") }
+        Result.Err(e) -> {
+            match e {
+                IOError.InvalidPath(path) -> { println("empty path InvalidPath <{path}>") }
+                else -> { println("empty path: another error") }
+            }
+        }
+    }
+    match FileHandle.open("iron_fh_drop_missing_dir/x.txt") {
+        Result.Ok(fh) -> { println("missing directory opened {fh.fd}") }
+        Result.Err(e) -> {
+            match e {
+                IOError.NotFound(path) -> { println("missing directory NotFound {path}") }
+                else -> { println("missing directory: another error") }
+            }
+        }
+    }
     println("done")
     IO.delete_file("iron_fh_drop.txt")
 }

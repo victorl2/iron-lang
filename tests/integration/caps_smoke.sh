@@ -42,7 +42,7 @@ func double(n: Int) -> Int {
 }
 
 func load() -> String {
-    return IO.read_file("missing.txt")
+    return IO.read_file("missing.txt").value_or("")
 }
 
 func main() {

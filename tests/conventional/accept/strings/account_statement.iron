@@ -31,7 +31,10 @@ func parse(line: String) -> Entry? {
     if cols.len() != 4 {
         return null
     }
-    return Entry(cols[0].trim(), cols[1].trim(), cols[2].trim(), cols[3].trim().to_int())
+    match cols[3].to_int() {
+        Result.Ok(cents) -> return Entry(cols[0].trim(), cols[1].trim(), cols[2].trim(), cents)
+        Result.Err(_) -> return null
+    }
 }
 
 func clip(text: String, width: Int) -> String {

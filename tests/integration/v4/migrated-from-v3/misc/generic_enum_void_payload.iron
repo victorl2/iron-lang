@@ -1,22 +1,22 @@
--- Generic enum with a Void payload instantiation: Result[Void, Int].
+-- Generic enum with a Void payload instantiation: Outcome[Void, Int].
 -- A generic enum's type parameter may be Void. The emitter skips the
 -- Void-typed payload field in the per-variant struct body (and emits
 -- `char _dummy;` if that leaves the variant with zero fields).
 --
--- The Ok variant is not constructed here (that is `Result.Ok()`, see
+-- The Ok variant is not constructed here (that is `Outcome.Ok()`, see
 -- regressions/void_variant_no_argument.iron). The match arm skips the
 -- payload with `_`. The Err variant is constructed at a site with a
 -- concrete type annotation so the generic-enum completion fills in T=Void.
 
-enum Result[T, E] {
+enum Outcome[T, E] {
   Ok(T),
   Err(E),
 }
 
 func main() {
-  val r: Result[Void, Int] = Result.Err(42)
+  val r: Outcome[Void, Int] = Outcome.Err(42)
   match r {
-    Result.Ok(_) -> { println("ok") }
-    Result.Err(code) -> { println("err") }
+    Outcome.Ok(_) -> { println("ok") }
+    Outcome.Err(code) -> { println("err") }
   }
 }

@@ -8,9 +8,20 @@ object Trade {
     val last: Bool
 }
 
-func parse_row(row: String) -> Trade {
+func parse_row(row: String) -> Result[Trade, String] {
     val cols = row.split(",")
-    return Trade(cols[0].trim(), cols[1].trim(), cols[2].to_int(), cols[3].to_int(), false)
+    if cols.len() != 4 {
+        return Result.Err("expected 4 columns, found {cols.len()}")
+    }
+    var qty = 0
+    match cols[2].to_int() {
+        Result.Ok(n) -> qty = n
+        Result.Err(_) -> return Result.Err("quantity '{cols[2].trim()}' is not a number")
+    }
+    match cols[3].to_int() {
+        Result.Ok(price) -> return Result.Ok(Trade(cols[0].trim(), cols[1].trim(), qty, price, false))
+        Result.Err(_) -> return Result.Err("price '{cols[3].trim()}' is not a number")
+    }
 }
 
 func main() {
@@ -37,8 +48,13 @@ func main() {
                 trades.send(Trade("", "", 0, 0, true))
                 more = false
             } else {
-                trades.send(parse_row(row))
-                n += 1
+                match parse_row(row) {
+                    Result.Ok(t) -> {
+                        trades.send(t)
+                        n += 1
+                    }
+                    Result.Err(why) -> println("row skipped ({why}): {row}")
+                }
             }
         }
         return n

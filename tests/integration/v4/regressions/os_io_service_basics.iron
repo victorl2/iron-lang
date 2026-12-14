@@ -8,13 +8,13 @@ import time
 
 func main() {
     println("first, through println's buffer")
-    val n = IO.write_stdout("second, written at once\n")
-    println("third: wrote {n} bytes")
+    val wrote = IO.write_stdout("second, written at once\n")
+    println("third: written {wrote.is_ok()}")
     val now = Time.unix_ms()
     println("unix_ms after 2024: {now > 1704067200000}")
     println("monotonic and wall clock differ: {Time.now_ms() != now}")
     println("cpus: {OS.cpu_count() >= 1}, pid: {OS.pid() > 0}")
     OS.trap_shutdown_signals()
     println("no signal yet: {OS.shutdown_signal()}")
-    IO.write_stderr("")
+    IO.write_stderr("").expect("standard error is open")
 }

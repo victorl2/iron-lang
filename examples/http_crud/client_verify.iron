@@ -70,7 +70,7 @@ func status_of(resp: String) -> Int {
     if resp.byte_len() < 12 {
         return 0
     }
-    return resp.byte_slice(9, 12).to_int()
+    return resp.byte_slice(9, 12).to_int_or(0)
 }
 
 func body_of(resp: String) -> String {
