@@ -1,0 +1,31 @@
+matched temporaries
+  ticket 1
+  drop ticket 1
+  no ticket 2
+  refused with ticket 3
+  drop ticket 3
+bindings
+  true 4
+  true -1
+never looked at
+  drop ticket 6
+  drop ticket 7
+lists and strings
+  ann error 4 3 0
+  3 names
+  4 codes, last 4
+  IRN 2 2.5
+  no bars: feed down
+  table 2 2
+  no table
+optionals and Void
+  nothing found
+  true true
+  done
+  not done: first reason, second reason
+stored
+  2 of 3 open
+end of main
+  drop ticket 8
+  drop ticket 10
+  drop ticket 4

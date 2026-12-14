@@ -1,0 +1,57 @@
+-- String.to_int() and to_float(): a number, or why the text is not one.
+
+func why(e: ParseError) -> String {
+    match e {
+        ParseError.Empty -> return "empty"
+        ParseError.Invalid(at) -> return "invalid at {at}"
+        ParseError.OutOfRange -> return "out of range"
+    }
+    return ""
+}
+
+func int_of(s: String) -> String {
+    match s.to_int() {
+        Result.Ok(n) -> return "{n}"
+        Result.Err(e) -> return why(e)
+    }
+    return ""
+}
+
+func float_of(s: String) -> String {
+    match s.to_float() {
+        Result.Ok(x) -> return "{x}"
+        Result.Err(e) -> return why(e)
+    }
+    return ""
+}
+
+func main() {
+    println("to_int")
+    val ints = ["42", " 42\n", "\t-7 ", "+7", "-0", "00012", "", "   ", "\n", "3x", "x3", "4 2", "-", "+",
+                "- 1", "1.5", "0x10", "1e3", "1_000", "é1", "12é", "１２",
+                "9223372036854775807", "9223372036854775808", "-9223372036854775808",
+                "-9223372036854775809", "99999999999999999999999999", "99999999999999999999999999x"]
+    for s in ints {
+        println("  '{s.replace("\n", "\\n").replace("\t", "\\t")}' -> {int_of(s)}")
+    }
+    println("  zero byte -> {int_of("1" + String.from_byte(0) + "2")}")
+
+    println("to_float")
+    val floats = ["1.5", " 2.5 ", ".5", "5.", "-.5e-2", "1e3", "1E3", "1e+3", "0", "-0.0", "", "  ", ".", "-",
+                  "e3", "1e", "1e+", "1.2.3", "1,5", "inf", "-inf", "nan", "infinity", "0x1p3", "1.5f", "ab",
+                  "1e308", "1.7976931348623157e308", "1e309", "-1e309", "1e-400", "4.9e-324", "0.1"]
+    for s in floats {
+        println("  '{s}' -> {float_of(s)}")
+    }
+
+    println("fallbacks")
+    println("  {"12".to_int_or(-1)} {"x".to_int_or(-1)} {"".to_int_or(-1)} {"99999999999999999999".to_int_or(-1)}")
+    println("  {"1.25".to_float_or(0.5)} {"".to_float_or(0.5)} {"1e999".to_float_or(0.5)} {"one".to_float_or(0.5)}")
+    println("  {"77".to_int().value_or(0)} {"7 7".to_int().value_or(0)} {"3".to_int().expect("a number") + 1}")
+    println("  {"8".to_int().is_ok()} {"".to_int().is_err()} {"2.5".to_float().expect("a number") * 2.0}")
+
+    -- A slice of a longer text parses as itself, not as what follows it.
+    val line = "17,250.5,9"
+    val fields = line.split(",")
+    println("  {int_of(fields[0])} {float_of(fields[1])} {int_of(line.substring(0, 2))} {float_of(line.substring(3, 8))} {int_of(line.byte_slice(9, 10))}")
+}

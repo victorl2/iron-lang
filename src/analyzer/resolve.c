@@ -429,9 +429,23 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
             /* Phase 93 VIS-02/03: propagate is_pub onto the enum symbol. */
             enum_sym->is_pub = ed->is_pub;
             if (!iron_scope_define_type(ctx->global_scope, ctx->arena, enum_sym)) {
+                /* An enum the standard library declares (Result, in the
+                 * prelude since #1868): say so, a program that declared
+                 * its own before then sees this once. */
+                Iron_Symbol *first = ed->name ? iron_scope_lookup(ctx->global_scope, ed->name) : NULL;
+                bool library = first && first->span.filename &&
+                               iron_stdlib_origin_classify(first->span.filename) == 1 &&
+                               iron_stdlib_origin_classify(ed->span.filename) != 1;
+                char msg[256];
+                snprintf(msg, sizeof(msg),
+                         library ? "'%s' is declared by the standard library"
+                                 : "duplicate enum declaration", ed->name ? ed->name : "?");
+                const char *mc = iron_arena_strdup(ctx->arena, msg, strlen(msg));
                 iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
                                IRON_ERR_DUPLICATE_DECL, ed->span,
-                               "duplicate enum declaration", NULL);
+                               mc ? mc : "duplicate enum declaration",
+                               library ? "remove this declaration and use the library's, "
+                                         "or choose another name" : NULL);
             }
             /* Register each variant as SYM_ENUM_VARIANT in global scope */
             for (int i = 0; i < ed->variant_count; i++) {

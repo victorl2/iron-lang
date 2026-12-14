@@ -5,7 +5,7 @@
 --
 -- Binary data is a String. Iron strings hold arbitrary bytes, including
 -- zero, so digests, keys, nonces and ciphertexts are Strings, exactly like
--- IO.read_bytes and TcpSocket.read payloads. Measure and slice them with
+-- IO.read_file and TcpSocket.read payloads. Measure and slice them with
 -- byte_len() and byte_slice(); len() and substring() count UTF-8
 -- characters. Hex and Base64 (import encoding) turn bytes into text.
 --

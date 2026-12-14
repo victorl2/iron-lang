@@ -1,0 +1,64 @@
+write: ok
+append: ok
+append new: ok
+read: 13 bytes
+read missing: NotFound(missing.txt)
+read directory: IsDirectory(.)
+read empty path: InvalidPath(0 bytes)
+read zero byte: InvalidPath(6 bytes)
+read through a file: NotDirectory(a.txt/inside)
+read missing directory: NotFound(nowhere/a.txt)
+lines: 3 lines, NotFound(missing.txt), IsDirectory(.)
+read max 13: 13 bytes
+read max 12: TooLarge(a.txt, 12)
+read max -1: TooLarge(a.txt, 0)
+read max missing: NotFound(missing.txt)
+write directory: IsDirectory(.)
+write missing directory: NotFound(nowhere/a.txt)
+write empty path: InvalidPath(0 bytes)
+append through a file: NotDirectory(a.txt/inside)
+copy: 13 bytes
+copy again: AlreadyExists(copy.txt)
+copy over: 1 bytes
+copy missing: NotFound(missing.txt)
+copy directory: IsDirectory(.)
+copy onto itself: InvalidPath(5 bytes)
+copy to missing directory: NotFound(nowhere/c.txt)
+move: ok
+move missing: NotFound(copy.txt)
+move onto existing: AlreadyExists(moved.txt)
+move over: ok
+move to missing directory: NotFound(nowhere/m.txt)
+info: exists true file true dir false size 13
+info directory: exists true file false dir true size 0
+info missing: exists false file false dir false size 0
+info through a file: NotDirectory(a.txt/inside)
+info empty path: InvalidPath(0 bytes)
+create: ok
+create again: ok
+create on a file: AlreadyExists(a.txt)
+create without parent: NotFound(nowhere/d)
+list: y.txt,z.txt
+list a file: NotDirectory(a.txt)
+list missing: NotFound(nowhere)
+delete a directory that is not empty: true
+delete: ok ok ok
+delete again: NotFound(d)
+delete empty path: InvalidPath(0 bytes)
+exists: true false false true false
+open: true
+open missing directory: NotFound(nowhere/handle.txt)
+open directory: IsDirectory(.)
+open empty path: InvalidPath(0 bytes)
+written at once
+stdout: ok
+full disk: DiskFull(/dev/full, 0)
+full disk append: DiskFull(/dev/full, 0)
+copy to full disk: DiskFull(/dev/full, 0)
+read-only: PermissionDenied(/proc/version)
+proc file: true
+other: /proc/self/mem true true
+line 1: 'first'
+line 2: ''
+line 3: 'last without newline'
+end of input after 3 lines: true

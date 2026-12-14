@@ -747,8 +747,9 @@ static IoWrite io_copy(Iron_String source, Iron_String destination, bool overwri
         return (IoWrite){ total, IRON_ERR_IO_READ };
     }
     if (failed) {
+        /* The destination was removed: nothing of the copy is left. */
         io_on_destination = true;
-        return io_write_failed(total, saved);
+        return io_write_failed(0, saved);
     }
     return io_write_result(total, 0);
 }

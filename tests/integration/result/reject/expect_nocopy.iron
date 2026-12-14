@@ -1,0 +1,6 @@
+-- expect: E0286
+-- A nocopy value has one owner: it is used in the Ok arm of a match.
+func main() {
+    val h = FileHandle.open("/tmp/iron_result_reject.txt").expect("a file")
+    h.close()
+}

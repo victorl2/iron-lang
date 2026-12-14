@@ -4,7 +4,9 @@
 #include "stdlib/iron_time.h"
 #include "stdlib/iron_log.h"
 #include "runtime/iron_runtime.h"
+#include "runtime/iron_errors.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -129,23 +131,28 @@ void test_io_write_and_read(void) {
     Iron_String path    = make_str(s_tmp_file);
     Iron_String content = make_str("hello, world!");
 
-    Iron_Error werr = Iron_io_write_file(path, content);
-    TEST_ASSERT_EQUAL_INT(0, werr.code);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(path, content));
+    TEST_ASSERT_EQUAL_INT64(0, iron_io_error_code());
 
-    Iron_Result_String_Error result = Iron_io_read_file_result(path);
-    TEST_ASSERT_EQUAL_INT(0, result.v1.code);
-    TEST_ASSERT_EQUAL_STRING("hello, world!", iron_string_cstr(&result.v0));
+    Iron_String text = Iron_io__read(path, INT64_MAX);
+    TEST_ASSERT_EQUAL_INT64(0, iron_io_error_code());
+    TEST_ASSERT_EQUAL_STRING("hello, world!", iron_string_cstr(&text));
 
     /* Clean up */
     remove(s_tmp_file);
-    /* Free heap string if needed */
-    iron_string_release(&result.v0);
+    iron_string_release(&text);
 }
 
 void test_io_read_nonexistent(void) {
+    /* "" with the reason in the thread's last file error: its kind, and
+     * the system's error number. */
     Iron_String path = make_str(IRON_TEST_TMP "/iron_test_nonexistent_xyz123.txt");
-    Iron_Result_String_Error result = Iron_io_read_file_result(path);
-    TEST_ASSERT_NOT_EQUAL_INT(0, result.v1.code);
+    Iron_String text = Iron_io__read(path, INT64_MAX);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&text));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, iron_io_error_code());
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_filehandle__error_code());
+    TEST_ASSERT_EQUAL_INT64(ENOENT, Iron_filehandle__error_errno());
+    iron_string_release(&text);
 }
 
 void test_io_file_exists(void) {
@@ -155,7 +162,7 @@ void test_io_file_exists(void) {
     /* Should not exist before write */
     TEST_ASSERT_FALSE(Iron_io_file_exists(path));
 
-    Iron_io_write_file(path, content);
+    Iron_io__write(path, content);
     TEST_ASSERT_TRUE(Iron_io_file_exists(path));
 
     remove(s_tmp_file2);
@@ -168,26 +175,42 @@ void test_io_create_dir(void) {
     /* Remove if it already exists from a previous test run */
     rmdir(s_tmp_dir);
 
-    Iron_Error err = Iron_io_create_dir(dir);
-    TEST_ASSERT_EQUAL_INT(0, err.code);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__create_dir(dir));
+    TEST_ASSERT_EQUAL_INT64(0, iron_io_error_code());
 
     struct stat st;
     TEST_ASSERT_EQUAL_INT(0, stat(s_tmp_dir, &st));
     TEST_ASSERT_TRUE(S_ISDIR(st.st_mode));
 
+    /* A directory that is already there is success. */
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__create_dir(dir));
+    TEST_ASSERT_EQUAL_INT64(0, iron_io_error_code());
+
     rmdir(s_tmp_dir);
+
+    /* A file of that name is not. */
+    Iron_String file = make_str(s_tmp_file);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(file, make_str("a file")));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, Iron_io__create_dir(file));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, iron_io_error_code());
+    remove(s_tmp_file);
 }
 
 void test_io_delete_file(void) {
     Iron_String path    = make_str(s_tmp_file);
     Iron_String content = make_str("to be deleted");
 
-    Iron_io_write_file(path, content);
+    Iron_io__write(path, content);
     TEST_ASSERT_TRUE(Iron_io_file_exists(path));
 
-    Iron_Error err = Iron_io_delete_file(path);
-    TEST_ASSERT_EQUAL_INT(0, err.code);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__delete(path));
+    TEST_ASSERT_EQUAL_INT64(0, iron_io_error_code());
     TEST_ASSERT_FALSE(Iron_io_file_exists(path));
+
+    /* Deleting it again: there is no such file. */
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_io__delete(path));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, iron_io_error_code());
+    TEST_ASSERT_EQUAL_INT64(ENOENT, Iron_filehandle__error_errno());
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

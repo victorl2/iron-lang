@@ -89,7 +89,8 @@ static bool decimal_text(const char *p, size_t n) {
 
 static void fuzz_numbers(const uint8_t *data, size_t n) {
     Iron_String s = iron_string_from_cstr((const char *)data, n);
-    double f = Iron_string_to_float(s);
+    double f = Iron_string__parse_float(s);
+    int64_t f_status = Iron_string__parse_status();
     if (decimal_text((const char *)data, n) && memchr(data, 0, n) == NULL) {
         char *copy = (char *)malloc(n + 1);
         CHECK(copy);
@@ -97,20 +98,35 @@ static void fuzz_numbers(const uint8_t *data, size_t n) {
         copy[n] = 0;
         double want = strtod(copy, NULL);
         free(copy);
-        CHECK(f == want || (isnan(f) && isnan(want)));
+        if (isinf(want)) {
+            /* Past the largest Float: out of range, not infinity. */
+            CHECK(f_status == 2 && f == 0.0);
+        } else {
+            CHECK(f_status == 0 && f == want);
+        }
     } else {
+        /* Not a number: no text, or a character that is not part of one
+         * at a position inside the text or at its end. */
         CHECK(f == 0.0);
+        CHECK(f_status == 1 || (f_status >= 3 && f_status <= 3 + (int64_t)n));
     }
-    if (isfinite(f)) {
+    CHECK(Iron_string_to_float_or(s, -1.5) == (f_status == 0 ? f : -1.5));
+    if (f_status == 0) {
         Iron_String t = Iron_float_to_string(f);
-        double back = Iron_string_to_float(t);
+        double back = Iron_string__parse_float(t);
+        CHECK(Iron_string__parse_status() == 0);
         CHECK(back == f || (f == 0.0 && back == 0.0));
         iron_string_release(&t);
     }
-    int64_t v = Iron_string_to_int(s);
-    if (v != 0) {
+    int64_t v = Iron_string__parse_int(s);
+    int64_t v_status = Iron_string__parse_status();
+    CHECK(v_status >= 0 && v_status <= 3 + (int64_t)n);
+    CHECK(v_status == 0 || v == 0);
+    CHECK(Iron_string_to_int_or(s, -7) == (v_status == 0 ? v : -7));
+    if (v_status == 0) {
         Iron_String t = Iron_int_to_string(v);
-        CHECK(Iron_string_to_int(t) == v);
+        CHECK(Iron_string__parse_int(t) == v);
+        CHECK(Iron_string__parse_status() == 0);
         iron_string_release(&t);
     }
     iron_string_release(&s);

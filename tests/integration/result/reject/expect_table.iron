@@ -1,0 +1,9 @@
+-- expect: E0328
+func table() -> Result[Map[String, Int], String] {
+    return Result.Err("none")
+}
+
+func main() {
+    val m = table().expect("a table")
+    println("{m.len()}")
+}

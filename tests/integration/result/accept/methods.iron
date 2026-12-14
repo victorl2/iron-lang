@@ -1,0 +1,110 @@
+-- The four methods of a Result, on every kind of value they accept, and
+-- on a Result that is a temporary, a binding, a parameter and a field.
+
+object Point {
+    val x: Int
+    val y: Float
+}
+
+enum Side {
+    Buy,
+    Sell(Int),
+}
+
+object Holder {
+    val last: Result[Int, String]
+}
+
+func number(ok: Bool) -> Result[Int, String] {
+    if ok { return Result.Ok(4) }
+    return Result.Err("no number")
+}
+
+func text(ok: Bool) -> Result[String, Int] {
+    if ok { return Result.Ok("text") }
+    return Result.Err(3)
+}
+
+func maybe(ok: Bool) -> Result[Int?, Int] {
+    if ok { return Result.Ok(null) }
+    return Result.Err(3)
+}
+
+func point(ok: Bool) -> Result[Point, [String]] {
+    if ok { return Result.Ok(Point(1, 2.5)) }
+    return Result.Err(["a", "b"])
+}
+
+func side(ok: Bool) -> Result[Side, String] {
+    if ok { return Result.Ok(Side.Sell(7)) }
+    return Result.Err("no side")
+}
+
+func pair(ok: Bool) -> Result[(Int, String), String] {
+    if ok { return Result.Ok((1, "one")) }
+    return Result.Err("no pair")
+}
+
+func nothing(ok: Bool) -> Result[Void, Int] {
+    if ok { return Result.Ok() }
+    return Result.Err(3)
+}
+
+func items(ok: Bool) -> Result[[Int], String] {
+    if ok { return Result.Ok([1, 2, 3]) }
+    return Result.Err("no items")
+}
+
+-- A generic function calls the methods of a Result of its own type
+-- parameter.
+func or_default[T](r: Result[T, String], d: T) -> T {
+    if r.is_err() { return d }
+    return r.value_or(d)
+}
+
+func describe(r: Result[Int, String]) -> String {
+    if r.is_ok() { return "ok {r.value_or(0)}" }
+    return "err"
+}
+
+func main() {
+    val r = number(true)
+    println("{r.is_ok()} {r.is_err()} {r.value_or(9)} {r.expect("a number")}")
+    println("{number(false).is_ok()} {number(false).is_err()} {number(false).value_or(9)}")
+    println("{text(true).value_or("fallback")} {text(false).value_or("fallback")} {text(true).expect("text").len()}")
+    val absent = maybe(true).value_or(5)
+    val present = maybe(false).value_or(5)
+    println("{absent == null} {present}")
+    val p = point(true).value_or(Point(0, 0.0))
+    val q = point(false).value_or(Point(0, 0.0))
+    println("{p.x} {p.y} {q.x} {point(false).is_err()}")
+    val s = side(true).value_or(Side.Buy)
+    match s {
+        Side.Buy -> println("buy")
+        Side.Sell(n) -> println("sell {n}")
+    }
+    val (n, name) = pair(true).expect("a pair")
+    println("{n} {name}")
+    println("{nothing(true).is_ok()} {nothing(false).is_err()} {nothing(false).is_ok()}")
+    nothing(true).expect("nothing went wrong")
+    -- is_ok and is_err read no value: a list is fine.
+    println("{items(true).is_ok()} {items(false).is_err()}")
+    println("{or_default(number(false), 11)} {or_default(number(true), 11)} {or_default(side(false), Side.Buy) == Side.Buy}")
+    println("{describe(r)} {describe(number(false))}")
+    val h = Holder(number(true))
+    println("{h.last.is_ok()} {h.last.value_or(0)}")
+    val many = [number(true), number(false), number(true)]
+    var total = 0
+    for one in many {
+        total += one.value_or(100)
+    }
+    println("{total} {many[1].is_err()}")
+    if number(true).is_ok() and not number(false).is_ok() {
+        println("conditions")
+    }
+    var count = 0
+    while number(count < 3).is_ok() {
+        count += 1
+    }
+    println("{count}")
+}

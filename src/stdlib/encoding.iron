@@ -1,7 +1,7 @@
 -- encoding.iron -- hex and base64 (RFC 4648) encoders and decoders.
 --
 -- Binary data is a String: Iron strings hold arbitrary bytes, including
--- zero, so the same type carries text, file contents (IO.read_bytes),
+-- zero, so the same type carries text, file contents (IO.read_file),
 -- socket payloads and digests. Use byte_len() and byte_slice() on binary
 -- data; len() and substring() count UTF-8 characters.
 --

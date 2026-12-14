@@ -569,6 +569,7 @@ static inline bool iron_cancel_requested(const _Atomic bool *flag) {
 
 /* ── Forward declarations ────────────────────────────────────────────────── */
 
+static bool is_prelude_result(const Iron_Type *t);
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node);
 static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
                                             Iron_Type *expected);
@@ -1830,6 +1831,12 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
                  "inside), or use get_or(key, default) for a map", es);
     } else if (got->kind == IRON_TYPE_VOID) {
         snprintf(buf, sizeof(buf), "the expression produces no value (Void)");
+    } else if (is_prelude_result(got) != is_prelude_result(expected)) {
+        /* `val n: Int = s.to_int()`, `s.to_int() + 1`: the operation can
+         * fail, and its Result is not the value. */
+        snprintf(buf, sizeof(buf),
+                 "a Result is the value or an error: `match` on it, or use "
+                 "value_or(default) or expect(message)");
     } else if (iron_type_is_numeric(expected) && iron_type_is_numeric(got)) {
         snprintf(buf, sizeof(buf), "convert it explicitly: %s(x)%s", es,
                  iron_type_is_integer(expected) && !iron_type_is_integer(got)
@@ -1838,9 +1845,9 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
                (iron_type_is_numeric(got) || got->kind == IRON_TYPE_BOOL)) {
         snprintf(buf, sizeof(buf), "make text of it with interpolation, \"{x}\", or x.to_string()");
     } else if (got->kind == IRON_TYPE_STRING && iron_type_is_integer(expected)) {
-        snprintf(buf, sizeof(buf), "parse the text with s.to_int() (0 when it is not a number)");
+        snprintf(buf, sizeof(buf), "parse the text: s.to_int() gives a Result, s.to_int_or(default) a number");
     } else if (got->kind == IRON_TYPE_STRING && iron_type_is_numeric(expected)) {
-        snprintf(buf, sizeof(buf), "parse the text with s.to_float() (0 when it is not a number)");
+        snprintf(buf, sizeof(buf), "parse the text: s.to_float() gives a Result, s.to_float_or(default) a number");
     } else if (got->kind == IRON_TYPE_WEAK_RC && expected->kind == IRON_TYPE_RC) {
         snprintf(buf, sizeof(buf),
                  "call w.shared() first to obtain a shared handle or null");
@@ -8363,9 +8370,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                     const char *chelp = NULL;
                                     if (src_type->kind == IRON_TYPE_STRING)
                                         chelp = iron_type_is_float(target_t)
-                                            ? "parse the text with s.to_float() (0 when it is not a number)"
+                                            ? "parse the text: s.to_float() gives a Result, s.to_float_or(default) a number"
                                             : iron_type_is_integer(target_t)
-                                                ? "parse the text with s.to_int() (0 when it is not a number)"
+                                                ? "parse the text: s.to_int() gives a Result, s.to_int_or(default) a number"
                                                 : NULL;
                                     emit_error(ctx, IRON_ERR_INVALID_CAST, ce->span, msg, chelp);
                                 }
