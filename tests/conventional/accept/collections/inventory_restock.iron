@@ -1,0 +1,76 @@
+// Ship orders against an inventory list, then restock what ran low.
+object Item {
+    val sku: String
+    var on_hand: Int
+    var reorder_at: Int
+    var restocks: Int
+
+    init(sku: String, on_hand: Int, reorder_at: Int) {
+        self.sku = sku
+        self.on_hand = on_hand
+        self.reorder_at = reorder_at
+        self.restocks = 0
+    }
+
+    func ship(n: Int) -> Bool {
+        if n > self.on_hand {
+            return false
+        }
+        self.on_hand -= n
+        return true
+    }
+
+    func restock(n: Int) {
+        self.on_hand += n
+        self.restocks += 1
+    }
+
+    readonly func low() -> Bool {
+        return self.on_hand <= self.reorder_at
+    }
+}
+
+func index_of(items: [Item], sku: String) -> Int {
+    for i in range(items.len()) {
+        if items[i].sku == sku {
+            return i
+        }
+    }
+    return -1
+}
+
+func restock_low(var items: [Item], amount: Int) -> Int {
+    var n = 0
+    for i in range(items.len()) {
+        if items[i].low() {
+            items[i].restock(amount)
+            n += 1
+        }
+    }
+    return n
+}
+
+func main() {
+    var items = [Item("bolt", 40, 10), Item("nut", 12, 10), Item("gear", 5, 2)]
+    val orders = ["bolt", "nut", "gear", "bolt", "washer", "gear"]
+    val amounts = [35, 4, 3, 10, 1, 4]
+    var rejected: [String] = []
+    for k in range(orders.len()) {
+        val i = index_of(items, orders[k])
+        if i < 0 {
+            rejected.push("{orders[k]}: unknown")
+        } elif not items[i].ship(amounts[k]) {
+            rejected.push("{orders[k]}: short by {amounts[k] - items[i].on_hand}")
+        }
+    }
+    for r in rejected {
+        println(r)
+    }
+    val restocked = restock_low(items, 50)
+    println("restocked {restocked}")
+    for it in items {
+        println("{it.sku} {it.on_hand} {it.restocks}")
+    }
+    items[2].reorder_at = 60
+    println("gear low now: {items[2].low()}")
+}

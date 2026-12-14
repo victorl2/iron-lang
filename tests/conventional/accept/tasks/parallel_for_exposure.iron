@@ -1,0 +1,54 @@
+// A parallel `for` over positions: each iteration values one position and
+// adds it to totals kept behind a Mutex.
+object Position {
+    val symbol: String
+    val qty: Int
+    val price: Int
+}
+
+object Totals {
+    var long_value: Int
+    var short_value: Int
+    var count: Int
+
+    init() {
+        self.long_value = 0
+        self.short_value = 0
+        self.count = 0
+    }
+}
+
+func main() {
+    val book: [Position] = [
+        Position("ACME", 100, 52),
+        Position("ZETA", -40, 110),
+        Position("BOLT", 250, 8),
+        Position("DYNE", -10, 300),
+        Position("ECHO", 75, 20),
+        Position("FLUX", 0, 999),
+    ]
+    val totals = Mutex(Totals())
+    for p in book parallel {
+        val value = p.qty * p.price
+        val g = totals.lock()
+        var t = g.get()
+        if value > 0 {
+            t.long_value += value
+        } elif value < 0 {
+            t.short_value -= value
+        }
+        t.count += 1
+        g.set(t)
+    }
+    val t: Totals = totals.lock().get()
+    println("positions {t.count}")
+    println("long {t.long_value} short {t.short_value}")
+    println("net {t.long_value - t.short_value} gross {t.long_value + t.short_value}")
+
+    val squares = Mutex(0)
+    for i in range(10) parallel {
+        val g = squares.lock()
+        g.set(g.get() + i * i)
+    }
+    println("sum of squares {squares.lock().get()}")
+}

@@ -1,0 +1,94 @@
+// A portfolio owns a map from symbol to a holding object and a cash
+// balance; it is valued against a map of marks.
+object Holding {
+    val symbol: String
+    var qty: Int
+    var cost: Int
+
+    init(symbol: String) {
+        self.symbol = symbol
+        self.qty = 0
+        self.cost = 0
+    }
+
+    readonly func value(mark: Int) -> Int {
+        return self.qty * mark
+    }
+
+    readonly func profit(mark: Int) -> Int {
+        return self.value(mark) - self.cost
+    }
+}
+
+object Portfolio {
+    var cash: Int
+    var holdings: Map[String, Holding]
+
+    init(cash: Int) {
+        self.cash = cash
+        self.holdings = Map()
+    }
+
+    func buy(symbol: String, qty: Int, price: Int) -> Bool {
+        val cost = qty * price
+        if cost > self.cash {
+            return false
+        }
+        var h = self.holdings.get_or(symbol, Holding(symbol))
+        h.qty += qty
+        h.cost += cost
+        self.holdings.put(symbol, h)
+        self.cash -= cost
+        return true
+    }
+
+    func sell_all(symbol: String, price: Int) -> Int {
+        if not self.holdings.has(symbol) {
+            return 0
+        }
+        val h = self.holdings.get(symbol)
+        self.holdings.remove(symbol)
+        self.cash += h.qty * price
+        return h.profit(price)
+    }
+
+    readonly func equity(marks: Map[String, Int]) -> Int {
+        var total = self.cash
+        for (symbol, h) in self.holdings {
+            total += h.value(marks.get_or(symbol, 0))
+        }
+        return total
+    }
+
+    readonly func lines(marks: Map[String, Int]) -> [String] {
+        var symbols = self.holdings.keys()
+        symbols.sort()
+        var out: [String] = []
+        for s in symbols {
+            val h = self.holdings.get(s)
+            val mark = marks.get_or(s, 0)
+            out.push("{s} {h.qty} cost={h.cost} value={h.value(mark)} profit={h.profit(mark)}")
+        }
+        return out
+    }
+}
+
+func main() {
+    var marks = Map[String, Int]()
+    marks.put("ACME", 120)
+    marks.put("ZETA", 45)
+    marks.put("OMNI", 300)
+
+    var pf = Portfolio(10000)
+    println("{pf.buy("ACME", 20, 100)} {pf.buy("ZETA", 100, 50)} {pf.buy("OMNI", 20, 300)} {pf.buy("ACME", 10, 130)}")
+    println("cash={pf.cash} equity={pf.equity(marks)}")
+    for line in pf.lines(marks) {
+        println(line)
+    }
+    println("sold ZETA profit={pf.sell_all("ZETA", 45)} again={pf.sell_all("ZETA", 45)}")
+    marks.put("ACME", 90)
+    println("cash={pf.cash} holdings={pf.holdings.len()} equity={pf.equity(marks)}")
+    for line in pf.lines(marks) {
+        println(line)
+    }
+}

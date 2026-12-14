@@ -1,0 +1,123 @@
+// A chain of validations for an incoming order request. Each check
+// returns Result[Void, String]; the chain stops at the first failure.
+enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+enum Side {
+    Buy,
+    Sell,
+}
+
+object Request {
+    val symbol: String
+    val side: Side
+    val qty: Int
+    val price: Int
+}
+
+object Limits {
+    val max_qty: Int
+    val max_notional: Int
+    val cash: Int
+    val held: Int
+}
+
+func check_symbol(r: Request) -> Result[Void, String] {
+    if r.symbol.len() < 1 or r.symbol.len() > 5 {
+        return Result.Err("symbol length")
+    }
+    if r.symbol != r.symbol.upper() {
+        return Result.Err("symbol must be upper case")
+    }
+    return Result.Ok()
+}
+
+func check_size(r: Request, lim: Limits) -> Result[Void, String] {
+    if r.qty <= 0 {
+        return Result.Err("quantity must be positive")
+    }
+    if r.qty > lim.max_qty {
+        return Result.Err("quantity {r.qty} above {lim.max_qty}")
+    }
+    if r.price <= 0 {
+        return Result.Err("price must be positive")
+    }
+    if r.qty * r.price > lim.max_notional {
+        return Result.Err("notional {r.qty * r.price} above {lim.max_notional}")
+    }
+    return Result.Ok()
+}
+
+func check_funds(r: Request, lim: Limits) -> Result[Void, String] {
+    match r.side {
+        Side.Buy -> {
+            if r.qty * r.price > lim.cash {
+                return Result.Err("not enough cash")
+            }
+        }
+        Side.Sell -> {
+            if r.qty > lim.held {
+                return Result.Err("selling {r.qty}, holding {lim.held}")
+            }
+        }
+    }
+    return Result.Ok()
+}
+
+func failed(r: Result[Void, String]) -> Bool {
+    match r {
+        Result.Ok(_) -> return false
+        Result.Err(_) -> return true
+    }
+}
+
+func validate(r: Request, lim: Limits) -> Result[Void, String] {
+    val a = check_symbol(r)
+    if failed(a) {
+        return a
+    }
+    val b = check_size(r, lim)
+    if failed(b) {
+        return b
+    }
+    return check_funds(r, lim)
+}
+
+// The accepted request's notional, or the reason it was refused.
+func accept(r: Request, lim: Limits) -> Result[Int, String] {
+    match validate(r, lim) {
+        Result.Ok(_) -> return Result.Ok(r.qty * r.price)
+        Result.Err(why) -> return Result.Err("{r.symbol}: {why}")
+    }
+}
+
+func main() {
+    val lim = Limits(1000, 50000, 20000, 300)
+    val requests = [
+        Request("ABC", Side.Buy, 100, 150),
+        Request("abc", Side.Buy, 100, 150),
+        Request("TOOLONG", Side.Sell, 1, 1),
+        Request("ABC", Side.Buy, 0, 150),
+        Request("ABC", Side.Buy, 2000, 1),
+        Request("ABC", Side.Sell, 10, 0),
+        Request("XY", Side.Buy, 400, 200),
+        Request("XY", Side.Buy, 400, 60),
+        Request("XY", Side.Sell, 400, 60),
+        Request("XY", Side.Sell, 300, 60),
+    ]
+    var accepted = 0
+    var notional = 0
+    for r in requests {
+        match accept(r, lim) {
+            Result.Ok(n) -> {
+                accepted += 1
+                notional += n
+                println("accepted {r.side} {r.qty} {r.symbol} for {n}")
+            }
+            Result.Err(why) -> println("refused {why}")
+        }
+    }
+    println("{accepted} accepted, notional {notional}")
+}

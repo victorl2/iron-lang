@@ -1,0 +1,89 @@
+// Walk parent links that may be absent: an instrument tree where each
+// node names its parent, or has none.
+object Tree {
+    var parent: Map[String, String?]
+
+    init() {
+        self.parent = Map[String, String?]()
+    }
+
+    func add(name: String, parent: String?) {
+        self.parent.put(name, parent)
+    }
+
+    readonly func parent_of(name: String) -> String? {
+        if not self.parent.has(name) {
+            return null
+        }
+        return self.parent.get(name)
+    }
+
+    readonly func path(name: String) -> String {
+        var out = name
+        var cur = self.parent_of(name)
+        while cur != null {
+            out = cur + " > " + out
+            cur = self.parent_of(cur)
+        }
+        return out
+    }
+
+    readonly func depth(name: String) -> Int {
+        var d = 0
+        var cur: String? = name
+        while cur != null {
+            d += 1
+            cur = self.parent_of(cur)
+        }
+        return d
+    }
+
+    readonly func root(name: String) -> String {
+        var top = name
+        var up = self.parent_of(top)
+        while up != null {
+            top = up
+            up = self.parent_of(top)
+        }
+        return top
+    }
+
+    readonly func is_under(name: String, ancestor: String) -> Bool {
+        var cur = self.parent_of(name)
+        while cur != null {
+            if cur == ancestor {
+                return true
+            }
+            cur = self.parent_of(cur)
+        }
+        return false
+    }
+}
+
+func main() {
+    var tree = Tree()
+    tree.add("assets", null)
+    tree.add("equities", "assets")
+    tree.add("futures", "assets")
+    tree.add("tech", "equities")
+    tree.add("ACME", "tech")
+    tree.add("CL", "futures")
+    tree.add("cash", null)
+    for name in ["ACME", "CL", "cash", "assets"] {
+        println("{tree.path(name)} (depth {tree.depth(name)}, root {tree.root(name)})")
+    }
+    println("{tree.is_under("ACME", "equities")} {tree.is_under("ACME", "futures")} {tree.is_under("cash", "assets")} {tree.is_under("assets", "assets")}")
+    println("{tree.parent_of("ACME")} {tree.parent_of("assets")} {tree.parent_of("unknown")} {tree.depth("unknown")}")
+    var best = ""
+    var deepest = 0
+    var names = tree.parent.keys()
+    names.sort()
+    for name in names {
+        val d = tree.depth(name)
+        if d > deepest {
+            deepest = d
+            best = name
+        }
+    }
+    println("deepest {best} at {deepest} of {names.len()}")
+}

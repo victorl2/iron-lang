@@ -1,0 +1,6 @@
+ABC: 200 shares = 6000 (Equity)
+ESZ4: 2 x 50, expires Z4 = 400000 (Derivative)
+USD: 12500 USD = 12500 (Money)
+XYZ: 10 shares = 9500 (Equity)
+equity 15500 derivative 400000 money 12500
+total 428000

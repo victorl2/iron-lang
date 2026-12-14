@@ -1,0 +1,86 @@
+// Lists of optional values: a price series with gaps, and lookups that may find nothing.
+object Tick {
+    val sym: String
+    val price: Int
+}
+
+func forward_fill(prices: [Int?]) -> [Int] {
+    var out: [Int] = []
+    var last = 0
+    for p in prices {
+        if p != null {
+            last = p
+        }
+        out.push(last)
+    }
+    return out
+}
+
+func first_known(prices: [Int?]) -> Int? {
+    for p in prices {
+        if p != null {
+            return p
+        }
+    }
+    return null
+}
+
+func count_missing(prices: [Int?]) -> Int {
+    var n = 0
+    for p in prices {
+        if p == null {
+            n += 1
+        }
+    }
+    return n
+}
+
+func find_tick(ticks: [Tick], sym: String) -> Tick? {
+    for t in ticks {
+        if t.sym == sym {
+            return t
+        }
+    }
+    return null
+}
+
+func summary(prices: [Int?]) -> String {
+    val f = first_known(prices)
+    if f != null {
+        return "missing {count_missing(prices)} first {f}"
+    }
+    return "missing {count_missing(prices)} first unknown"
+}
+
+func main() {
+    var raw: [Int?] = [null, 100, null, null, 103, 101, null]
+    println(summary(raw))
+    var parts: [String] = []
+    for v in forward_fill(raw) {
+        parts.push("{v}")
+    }
+    println("filled {" ".join(parts)}")
+    raw[0] = 99
+    println(summary(raw))
+
+    val ticks = [Tick("A", 5), Tick("B", 7)]
+    var lookups: [Tick?] = []
+    for s in ["B", "Z", "A"] {
+        val t = find_tick(ticks, s)
+        if t != null {
+            println("{t.sym} {t.price}")
+        } else {
+            println("{s} not found")
+        }
+        lookups.push(t)
+    }
+    var found = 0
+    var sum = 0
+    for t in lookups {
+        if t != null {
+            found += 1
+            sum += t.price
+        }
+    }
+    println("found {found} of {lookups.len()} sum {sum}")
+}

@@ -1,0 +1,123 @@
+// Text lines to commands. A line that is not a command is a DeskError.
+import order
+import result
+
+pub enum Command {
+    New(String, Side, Int, Kind),
+    Fill(Int, Int),
+    Cancel(Int),
+    Amend(Int, Int),
+    Reject(Int, String),
+}
+
+func positive(what: String, text: String) -> Result[Int, DeskError] {
+    if text.len() == 0 {
+        return Result.Err(DeskError.BadNumber(what, text))
+    }
+    for ch in text.chars() {
+        if ch < "0" or ch > "9" {
+            return Result.Err(DeskError.BadNumber(what, text))
+        }
+    }
+    val n = text.to_int()
+    if n <= 0 {
+        return Result.Err(DeskError.BadNumber(what, text))
+    }
+    return Result.Ok(n)
+}
+
+func parse_side(word: String) -> Result[Side, DeskError] {
+    if word == "buy" {
+        return Result.Ok(Side.Buy)
+    }
+    if word == "sell" {
+        return Result.Ok(Side.Sell)
+    }
+    return Result.Err(DeskError.BadSide(word))
+}
+
+// `market`, `limit <price>` or `stop <price>`: the words from index 4 on.
+func parse_kind(line: String, words: [String]) -> Result[Kind, DeskError] {
+    val word = words[4]
+    if word == "market" {
+        if words.len() != 5 {
+            return Result.Err(DeskError.Syntax(line))
+        }
+        return Result.Ok(Kind.Market)
+    }
+    if word != "limit" and word != "stop" {
+        return Result.Err(DeskError.BadKind(word))
+    }
+    if words.len() != 6 {
+        return Result.Err(DeskError.Syntax(line))
+    }
+    match positive("price", words[5]) {
+        Result.Err(e) -> return Result.Err(e)
+        Result.Ok(price) -> {
+            if word == "limit" {
+                return Result.Ok(Kind.Limit(price))
+            }
+            return Result.Ok(Kind.Stop(price))
+        }
+    }
+}
+
+// new <owner> <side> <qty> <kind> [price]
+func parse_new(line: String, words: [String]) -> Result[Command, DeskError] {
+    if words.len() < 5 {
+        return Result.Err(DeskError.Syntax(line))
+    }
+    match parse_side(words[2]) {
+        Result.Err(e) -> return Result.Err(e)
+        Result.Ok(side) -> {
+            match positive("quantity", words[3]) {
+                Result.Err(e2) -> return Result.Err(e2)
+                Result.Ok(qty) -> {
+                    match parse_kind(line, words) {
+                        Result.Err(e3) -> return Result.Err(e3)
+                        Result.Ok(kind) -> return Result.Ok(Command.New(words[1], side, qty, kind))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The order id that every command but `new` starts with.
+func parse_id(text: String) -> Result[Int, DeskError] {
+    return positive("order id", text)
+}
+
+pub func parse_line(line: String) -> Result[Command, DeskError] {
+    val words = line.trim().split(" ")
+    val verb = words[0]
+    if verb == "new" {
+        return parse_new(line, words)
+    }
+    if words.len() < 2 {
+        return Result.Err(DeskError.Syntax(line))
+    }
+    var id = 0
+    match parse_id(words[1]) {
+        Result.Err(e) -> return Result.Err(e)
+        Result.Ok(n) -> id = n
+    }
+    if verb == "cancel" and words.len() == 2 {
+        return Result.Ok(Command.Cancel(id))
+    }
+    if verb == "reject" and words.len() >= 3 {
+        return Result.Ok(Command.Reject(id, " ".join(words[2..])))
+    }
+    if (verb == "fill" or verb == "amend") and words.len() == 3 {
+        match positive("quantity", words[2]) {
+            Result.Err(e) -> return Result.Err(e)
+            Result.Ok(qty) -> {
+                if verb == "fill" {
+                    return Result.Ok(Command.Fill(id, qty))
+                }
+                return Result.Ok(Command.Amend(id, qty))
+            }
+        }
+    }
+    return Result.Err(DeskError.Syntax(line))
+}

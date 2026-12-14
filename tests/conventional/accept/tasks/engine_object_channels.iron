@@ -1,0 +1,71 @@
+// An engine object owns its channels and exposes methods; a task runs its
+// loop while the main thread submits commands and reads acknowledgements.
+enum Command {
+    Place(Int, Int),
+    Cancel(Int),
+    Stop,
+}
+
+enum Ack {
+    Placed(Int),
+    Cancelled(Int),
+    Unknown(Int),
+}
+
+object Engine {
+    val commands: shared Channel[Command]
+    val acks: shared Channel[Ack]
+
+    readonly func submit(c: Command) -> Ack {
+        self.commands.send(c)
+        return self.acks.recv()
+    }
+
+    readonly func run() -> Int {
+        var open = Map[Int, Int]()
+        var handled = 0
+        while true {
+            val c: Command = self.commands.recv()
+            match c {
+                Command.Place(id, qty) -> {
+                    open.put(id, qty)
+                    self.acks.send(Ack.Placed(id))
+                }
+                Command.Cancel(id) -> {
+                    if open.remove(id) {
+                        self.acks.send(Ack.Cancelled(id))
+                    } else {
+                        self.acks.send(Ack.Unknown(id))
+                    }
+                }
+                Command.Stop -> return open.len()
+            }
+            handled += 1
+        }
+        return open.len()
+    }
+}
+
+func describe(a: Ack) -> String {
+    match a {
+        Ack.Placed(id) -> return "placed {id}"
+        Ack.Cancelled(id) -> return "cancelled {id}"
+        Ack.Unknown(id) -> return "unknown {id}"
+    }
+    return "?"
+}
+
+func main() {
+    val engine = Engine(shared Channel[Command](1), shared Channel[Ack](1))
+    val loop = spawn("engine") {
+        return engine.run()
+    }
+    println(describe(engine.submit(Command.Place(1, 100))))
+    println(describe(engine.submit(Command.Place(2, 50))))
+    println(describe(engine.submit(Command.Cancel(1))))
+    println(describe(engine.submit(Command.Cancel(7))))
+    println(describe(engine.submit(Command.Place(3, 25))))
+    engine.commands.send(Command.Stop)
+    val still_open = await loop
+    println("open orders at stop: {still_open}")
+}

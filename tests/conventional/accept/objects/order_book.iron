@@ -1,0 +1,128 @@
+// A limit order book: an object holding two lists of price levels, kept
+// sorted on insert, matched by a market order.
+object Level {
+    val price: Int
+    var qty: Int
+
+    init(price: Int, qty: Int) {
+        self.price = price
+        self.qty = qty
+    }
+}
+
+object Book {
+    val symbol: String
+    var bids: [Level]
+    var asks: [Level]
+    var traded: Int
+
+    init(symbol: String) {
+        self.symbol = symbol
+        self.bids = []
+        self.asks = []
+        self.traded = 0
+    }
+
+    func add_bid(price: Int, qty: Int) {
+        var i = 0
+        while i < self.bids.len() and self.bids[i].price > price {
+            i += 1
+        }
+        if i < self.bids.len() and self.bids[i].price == price {
+            self.bids[i].qty += qty
+        } else {
+            self.bids.insert(i, Level(price, qty))
+        }
+    }
+
+    func add_ask(price: Int, qty: Int) {
+        var i = 0
+        while i < self.asks.len() and self.asks[i].price < price {
+            i += 1
+        }
+        if i < self.asks.len() and self.asks[i].price == price {
+            self.asks[i].qty += qty
+        } else {
+            self.asks.insert(i, Level(price, qty))
+        }
+    }
+
+    readonly func best_bid() -> Int? {
+        if self.bids.len() == 0 {
+            return null
+        }
+        return self.bids[0].price
+    }
+
+    readonly func best_ask() -> Int? {
+        if self.asks.len() == 0 {
+            return null
+        }
+        return self.asks[0].price
+    }
+
+    readonly func spread() -> Int {
+        val b = self.best_bid()
+        val a = self.best_ask()
+        if b != null and a != null {
+            return a - b
+        }
+        return -1
+    }
+
+    // Buys `qty` from the asks; returns the cost of what was filled.
+    func market_buy(qty: Int) -> Int {
+        var left = qty
+        var cost = 0
+        while left > 0 and self.asks.len() > 0 {
+            val take = min(left, self.asks[0].qty)
+            cost += take * self.asks[0].price
+            self.asks[0].qty -= take
+            left -= take
+            if self.asks[0].qty == 0 {
+                self.asks.remove(0)
+            }
+        }
+        self.traded += qty - left
+        return cost
+    }
+
+    readonly func depth(levels: [Level]) -> Int {
+        var t = 0
+        for l in levels {
+            t += l.qty
+        }
+        return t
+    }
+
+    readonly func show() -> String {
+        var s = self.symbol + " bids"
+        for l in self.bids {
+            s += " {l.qty}@{l.price}"
+        }
+        s += " | asks"
+        for l in self.asks {
+            s += " {l.qty}@{l.price}"
+        }
+        return s
+    }
+}
+
+func main() {
+    var book = Book("ACME")
+    println("{book.spread()} {book.best_bid() == null}")
+    book.add_bid(100, 5)
+    book.add_bid(102, 3)
+    book.add_bid(101, 4)
+    book.add_bid(102, 2)
+    book.add_ask(105, 6)
+    book.add_ask(104, 2)
+    book.add_ask(107, 10)
+    println(book.show())
+    println("spread {book.spread()} bid depth {book.depth(book.bids)} ask depth {book.depth(book.asks)}")
+    val cost = book.market_buy(5)
+    println("bought 5 for {cost}")
+    println(book.show())
+    val cost2 = book.market_buy(100)
+    println("bought {book.traded - 5} for {cost2}, asks left {book.asks.len()}, spread {book.spread()}")
+}

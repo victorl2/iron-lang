@@ -1,0 +1,50 @@
+// A price alert whose trigger and action are public function-valued
+// fields, as they would be when the object is shared between files.
+pub object Alert {
+    pub val name: String
+    pub val triggers: func(Int) -> Bool
+    pub val action: func(String, Int) -> Void
+    pub var fired: Int
+
+    pub init(name: String, triggers: func(Int) -> Bool, action: func(String, Int) -> Void) {
+        self.name = name
+        self.triggers = triggers
+        self.action = action
+        self.fired = 0
+    }
+}
+
+func feed(var alerts: [Alert], prices: [Int]) {
+    for price in prices {
+        for i in range(alerts.len()) {
+            if alerts[i].triggers(price) {
+                alerts[i].action(alerts[i].name, price)
+                alerts[i].fired += 1
+            }
+        }
+    }
+}
+
+func main() {
+    val messages: shared [String] = shared []
+    var worst = 0
+    val notify = func(name: String, price: Int) { messages.push("{name} at {price}") }
+    var alerts = [
+        Alert("above 110", func(p: Int) -> Bool { return p > 110 }, notify),
+        Alert("below 95", func(p: Int) -> Bool { return p < 95 }, func(name: String, price: Int) {
+            if worst == 0 or price < worst {
+                worst = price
+            }
+            notify(name, price)
+        }),
+        Alert("round number", func(p: Int) -> Bool { return p % 50 == 0 }, notify),
+    ]
+    feed(alerts, [100, 112, 94, 108, 90, 150, 111])
+    for m in messages {
+        println(m)
+    }
+    for a in alerts {
+        println("{a.name}: fired {a.fired}")
+    }
+    println("worst {worst}")
+}

@@ -1,0 +1,43 @@
+// expect: E0377
+// Formats the pending messages of an outbox and "flushes" when the batch
+// is large enough, which clears the list the loop is still reading.
+object Outbox {
+    var pending: [String]
+    var batch: String
+    var sent: Int
+
+    init() {
+        self.pending = []
+        self.batch = ""
+        self.sent = 0
+    }
+
+    func queue(symbol: String, qty: Int) {
+        self.pending.push("{symbol.upper()}:{qty}")
+    }
+
+    func flush() {
+        self.sent += self.batch.count(";")
+        self.batch = ""
+        self.pending.clear()
+    }
+
+    func send_all() {
+        for msg in self.pending {
+            self.batch += msg + ";"
+            if self.batch.len() > 20 {
+                self.flush()
+            }
+        }
+    }
+}
+
+func main() {
+    var box = Outbox()
+    box.queue("acme", 100)
+    box.queue("zed", -40)
+    box.queue("qq", 8)
+    box.queue("oat", 5)
+    box.send_all()
+    println("sent {box.sent}, pending {box.pending.len()}, batch [{box.batch}]")
+}

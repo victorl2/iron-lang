@@ -1,0 +1,129 @@
+// A table read from text where every cell is typed by what it holds.
+// Column summaries skip empty cells and report cells of the wrong kind.
+enum Cell {
+    Empty,
+    Whole(Int),
+    Money(Int),
+    Word(String),
+}
+
+enum ColumnKind {
+    Numbers,
+    Amounts,
+    Words,
+    Mixed,
+    Blank,
+}
+
+func all_digits(s: String) -> Bool {
+    if s.len() == 0 {
+        return false
+    }
+    for ch in s.chars() {
+        if ch < "0" or ch > "9" {
+            return false
+        }
+    }
+    return true
+}
+
+func parse_cell(raw: String) -> Cell {
+    val t = raw.trim()
+    if t == "" {
+        return Cell.Empty
+    }
+    if all_digits(t) {
+        return Cell.Whole(t.to_int())
+    }
+    val dot = t.index_of(".")
+    if dot > 0 and t.len() - dot == 3 {
+        val units = t.substring(0, dot)
+        val cents = t.substring(dot + 1, t.len())
+        if all_digits(units) and all_digits(cents) {
+            return Cell.Money(units.to_int() * 100 + cents.to_int())
+        }
+    }
+    return Cell.Word(t)
+}
+
+func parse_table(text: String) -> [[Cell]] {
+    var rows: [[Cell]] = []
+    for line in text.split("\n") {
+        var row: [Cell] = []
+        for raw in line.split(";") {
+            row.push(parse_cell(raw))
+        }
+        rows.push(row.take())
+    }
+    return rows
+}
+
+func kind_of_column(rows: [[Cell]], col: Int) -> ColumnKind {
+    var whole = 0
+    var money = 0
+    var words = 0
+    for row in rows {
+        if col >= row.len() {
+            continue
+        }
+        match row[col] {
+            Cell.Empty -> {}
+            Cell.Whole(_) -> whole += 1
+            Cell.Money(_) -> money += 1
+            Cell.Word(_) -> words += 1
+        }
+    }
+    if whole + money + words == 0 {
+        return ColumnKind.Blank
+    }
+    if money == 0 and words == 0 {
+        return ColumnKind.Numbers
+    }
+    if words == 0 {
+        return ColumnKind.Amounts
+    }
+    if whole == 0 and money == 0 {
+        return ColumnKind.Words
+    }
+    return ColumnKind.Mixed
+}
+
+// The column total in cents; whole numbers count as units of money.
+func column_total(rows: [[Cell]], col: Int) -> Int {
+    var cents = 0
+    for row in rows {
+        if col >= row.len() {
+            continue
+        }
+        match row[col] {
+            Cell.Whole(n) -> cents += n * 100
+            Cell.Money(c) -> cents += c
+            else -> {}
+        }
+    }
+    return cents
+}
+
+func money_text(cents: Int) -> String {
+    return "{cents / 100}." + "{cents % 100}".pad_left(2, "0")
+}
+
+func main() {
+    val text = "ABC;10;12.50;buy\nXYZ;;7.05;sell\nQQQ;3;4;n/a\n;;;\nGLD;x;100.00"
+    val rows = parse_table(text)
+    println("{rows.len()} rows")
+    for col in range(5) {
+        val kind = kind_of_column(rows, col)
+        match kind {
+            ColumnKind.Numbers -> println("column {col}: numbers, total {column_total(rows, col) / 100}")
+            ColumnKind.Amounts -> println("column {col}: amounts, total {money_text(column_total(rows, col))}")
+            else -> println("column {col}: {kind}")
+        }
+    }
+    var widths = ""
+    for row in rows {
+        widths += "{row.len()} "
+    }
+    println("cells per row: {widths.trim()}")
+    println("{parse_cell(" 42 ") == Cell.Whole(42)} {parse_cell("1.5") == Cell.Word("1.5")} {parse_cell("0.07") == Cell.Money(7)}")
+}

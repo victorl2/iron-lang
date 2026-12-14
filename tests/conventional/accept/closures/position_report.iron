@@ -1,0 +1,92 @@
+// A report over positions: reduce into an object and into a map,
+// formatters chosen per column, and a closure that captured an object.
+object Position {
+    val symbol: String
+    val sector: String
+    val qty: Int
+    val cost: Int
+    val price: Int
+
+    readonly func value() -> Int {
+        return self.qty * self.price
+    }
+
+    readonly func pnl() -> Int {
+        return self.qty * (self.price - self.cost)
+    }
+}
+
+object Totals {
+    val value: Int
+    val pnl: Int
+    val winners: Int
+}
+
+object Column {
+    val title: String
+    val width: Int
+    val cell: func(Position) -> String
+}
+
+func money(cents: Int) -> String {
+    var sign = ""
+    var n = cents
+    if n < 0 {
+        sign = "-"
+        n = 0 - n
+    }
+    return "{sign}{n / 100}.{(n % 100).to_string().pad_left(2, "0")}"
+}
+
+func render(columns: [Column], rows: [Position]) -> [String] {
+    var lines: [String] = []
+    lines.push(" ".join(columns.map(func(c: Column) -> String { return c.title.pad_right(c.width, " ") })).trim())
+    for r in rows {
+        val cells = columns.map(func(c: Column) -> String { return c.cell(r).pad_right(c.width, " ") })
+        lines.push(" ".join(cells).trim())
+    }
+    return lines
+}
+
+func main() {
+    val book = [
+        Position("ACME", "tools", 100, 2000, 2150),
+        Position("BOLT", "tools", 10, 30000, 28800),
+        Position("CRUX", "energy", 1000, 310, 325),
+        Position("DYNE", "energy", 40, 5000, 5000),
+    ]
+    val totals = book.reduce(Totals(0, 0, 0), func(acc: Totals, p: Position) -> Totals {
+        var winners = acc.winners
+        if p.pnl() > 0 {
+            winners += 1
+        }
+        return Totals(acc.value + p.value(), acc.pnl + p.pnl(), winners)
+    })
+    println("value {money(totals.value)} pnl {money(totals.pnl)} winners {totals.winners}")
+
+    val by_sector = book.reduce(Map[String, Int](), func(acc: Map[String, Int], p: Position) -> Map[String, Int] {
+        var next = acc.copy()
+        next.put(p.sector, next.get_or(p.sector, 0) + p.value())
+        return next
+    })
+    var sectors = by_sector.keys()
+    sectors.sort()
+    for s in sectors {
+        println("{s}: {money(by_sector.get(s))} ({by_sector.get(s) * 100 / totals.value}%)")
+    }
+
+    val benchmark = book[1]
+    val beats = func(p: Position) -> Bool { return p.pnl() > benchmark.pnl() }
+    val better = book.filter(beats).map(func(p: Position) -> String { return p.symbol })
+    println("better than {benchmark.symbol}: {better.len()} {",".join(better)}")
+
+    val columns = [
+        Column("symbol", 6, func(p: Position) -> String { return p.symbol }),
+        Column("qty", 5, func(p: Position) -> String { return "{p.qty}" }),
+        Column("value", 9, func(p: Position) -> String { return money(p.value()) }),
+        Column("pnl", 8, func(p: Position) -> String { return money(p.pnl()) }),
+    ]
+    for line in render(columns, book) {
+        println(line)
+    }
+}

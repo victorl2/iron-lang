@@ -1,0 +1,4 @@
+accepted, reserves 1200
+rejected, order 2: quantity must be positive
+rejected, order 3: needs 7500, have 5000
+reserved 1200 of 5000

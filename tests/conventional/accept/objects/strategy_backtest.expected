@@ -1,0 +1,5 @@
+buy-and-hold: trades=1 pnl=2
+momentum: trades=3 pnl=6
+band 96-103: trades=3 pnl=15
+best: band 96-103
+buy-and-hold: trades=0 pnl=0

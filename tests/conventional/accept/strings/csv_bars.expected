@@ -1,0 +1,7 @@
+skipped: bad line,1,2
+bars: 3
+high 12.5 low 10 volume 3900
+sum close 35
+2024-01-02 up range 1.25
+2024-01-03 up range 1.75
+2024-01-04 down range 1

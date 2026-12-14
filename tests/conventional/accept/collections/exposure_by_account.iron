@@ -1,0 +1,54 @@
+// A map of maps: exposure per account and symbol, totalled both ways.
+func add_exposure(var book: Map[String, Map[String, Int]], account: String, symbol: String, amount: Int) {
+    var inner = Map[String, Int]()
+    if book.has(account) {
+        inner = book.get(account)
+    }
+    inner.put(symbol, inner.get_or(symbol, 0) + amount)
+    book.put(account, inner.take())
+}
+
+func account_total(book: Map[String, Map[String, Int]], account: String) -> Int {
+    var t = 0
+    for v in book.get(account).values() {
+        t += v
+    }
+    return t
+}
+
+func by_symbol(book: Map[String, Map[String, Int]]) -> Map[String, Int] {
+    var out = Map[String, Int]()
+    for (account, inner) in book {
+        for (symbol, amount) in inner {
+            out.put(symbol, out.get_or(symbol, 0) + amount)
+        }
+    }
+    return out
+}
+
+func main() {
+    var book = Map[String, Map[String, Int]]()
+    add_exposure(book, "fund-a", "ES", 500)
+    add_exposure(book, "fund-b", "ES", -200)
+    add_exposure(book, "fund-a", "NQ", 300)
+    add_exposure(book, "fund-a", "ES", 250)
+    add_exposure(book, "fund-b", "CL", 90)
+    add_exposure(book, "fund-c", "NQ", -300)
+    var accounts = book.keys()
+    accounts.sort()
+    for a in accounts {
+        var syms = book.get(a).keys()
+        syms.sort()
+        var parts: [String] = []
+        for s in syms {
+            parts.push("{s}={book.get(a).get(s)}")
+        }
+        println("{a}: {" ".join(parts)} (total {account_total(book, a)})")
+    }
+    val totals = by_symbol(book)
+    var syms = totals.keys()
+    syms.sort()
+    for s in syms {
+        println("{s} {totals.get(s)}")
+    }
+}

@@ -1,0 +1,88 @@
+// A small value object: money in cents with a currency. Values are built,
+// combined and compared; nothing is changed in place.
+object Money {
+    val cents: Int
+    val currency: String
+
+    static func of(units: Int, cents: Int, currency: String) -> Self {
+        return Money(units * 100 + cents, currency)
+    }
+
+    static func zero(currency: String) -> Self {
+        return Money(0, currency)
+    }
+
+    readonly func plus(o: Money) -> Money {
+        assert(o.currency == self.currency, "currency mismatch")
+        return Money(self.cents + o.cents, self.currency)
+    }
+
+    readonly func minus(o: Money) -> Money {
+        assert(o.currency == self.currency, "currency mismatch")
+        return Money(self.cents - o.cents, self.currency)
+    }
+
+    readonly func times(n: Int) -> Money {
+        return Money(self.cents * n, self.currency)
+    }
+
+    // Splits into n parts that add up to the whole; the first parts get the
+    // spare cents.
+    readonly func split(n: Int) -> [Money] {
+        val base = self.cents / n
+        val spare = self.cents % n
+        var out: [Money] = []
+        for i in range(n) {
+            if i < spare {
+                out.push(Money(base + 1, self.currency))
+            } else {
+                out.push(Money(base, self.currency))
+            }
+        }
+        return out
+    }
+
+    readonly func is_negative() -> Bool {
+        return self.cents < 0
+    }
+
+    readonly func same(o: Money) -> Bool {
+        return self.cents == o.cents and self.currency == o.currency
+    }
+
+    readonly func to_string() -> String {
+        val a = abs(self.cents)
+        var sign = ""
+        if self.cents < 0 {
+            sign = "-"
+        }
+        return "{sign}{a / 100}.{(a % 100).to_string().pad_left(2, "0")} {self.currency}"
+    }
+}
+
+func sum(xs: [Money], currency: String) -> Money {
+    var total = Money.zero(currency)
+    for x in xs {
+        total = total.plus(x)
+    }
+    return total
+}
+
+func main() {
+    val price = Money.of(19, 99, "USD")
+    val shipping = Money.of(4, 5, "USD")
+    val order = price.times(3).plus(shipping)
+    println("{price} x3 + {shipping} = {order}")
+    val parts = order.split(7)
+    for p in parts {
+        print("{p.cents} ")
+    }
+    println("")
+    println("{sum(parts, "USD")} {sum(parts, "USD").same(order)}")
+    val refund = shipping.minus(order)
+    println("{refund} {refund.is_negative()} {Money.zero("EUR")} {Money(-5, "EUR")}")
+    var wallet = Money.of(100, 0, "USD")
+    val before = wallet
+    wallet = wallet.minus(order)
+    println("{before} -> {wallet} {before.same(wallet)}")
+}

@@ -1,0 +1,110 @@
+// The farm: a fixed number of worker tasks take jobs from one channel and put
+// outcomes on another. A job with a negative id tells a worker to stop.
+import atomic
+import bars
+import sim
+import strategies
+
+pub object Job {
+    pub val id: Int
+    pub val symbol: String
+    pub val spec: String
+}
+
+pub enum Outcome {
+    Finished(Int, RunResult),
+    Failed(Int, String),
+}
+
+pub func outcome_id(o: Outcome) -> Int {
+    match o {
+        Outcome.Finished(id, r) -> return id
+        Outcome.Failed(id, why) -> return id
+    }
+    return -1
+}
+
+pub object FarmStats {
+    pub val bars_seen: AtomicInt
+    pub val trips_by_symbol: shared Mutex[Map[String, Int]]
+}
+
+func find_series(data: shared [Series], symbol: String) -> Int {
+    for i in range(data.len()) {
+        if data[i].symbol == symbol {
+            return i
+        }
+    }
+    return -1
+}
+
+func run_job(job: Job, data: shared [Series], fee: Int, stats: FarmStats) -> Outcome {
+    val at = find_series(data, job.symbol)
+    if at < 0 {
+        return Outcome.Failed(job.id, "no data for {job.symbol}")
+    }
+    val strategy = make_strategy(job.spec)
+    if strategy == null {
+        return Outcome.Failed(job.id, "unknown strategy '{job.spec}'")
+    }
+    val result = simulate(data[at], strategy, fee)
+    stats.bars_seen.add(data[at].bars.len())
+    val g = stats.trips_by_symbol.lock()
+    var trips = g.get()
+    trips.put(job.symbol, trips.get_or(job.symbol, 0) + result.round_trips)
+    g.set(trips.take())
+    return Outcome.Finished(job.id, result)
+}
+
+func worker(jobs: shared Channel[Job], outcomes: shared Channel[Outcome], data: shared [Series], fee: Int, stats: FarmStats) -> Int {
+    var handled = 0
+    while true {
+        val job: Job = jobs.recv()
+        if job.id < 0 {
+            return handled
+        }
+        outcomes.send(run_job(job, data, fee, stats))
+        handled += 1
+    }
+    return handled
+}
+
+// Runs every job on `workers` tasks and returns the outcomes ordered by job id.
+// The workers outlive the block that starts them, so they read a snapshot of
+// the market data that they share.
+pub func run_farm(job_list: [Job], market: [Series], workers: Int, fee: Int, stats: FarmStats) -> [Outcome] {
+    val data: shared [Series] = shared market.copy()
+    val jobs = shared Channel[Job](4)
+    val outcomes = shared Channel[Outcome](4)
+    var handles: [Task[Int]] = []
+    for w in range(workers) {
+        val h = spawn("worker") {
+            return worker(jobs, outcomes, data, fee, stats)
+        }
+        handles.push(h.take())
+    }
+    val feeder = spawn("feeder") {
+        for job in job_list {
+            jobs.send(job)
+        }
+        for w in range(workers) {
+            jobs.send(Job(-1, "", ""))
+        }
+        return job_list.len()
+    }
+    var slots: [Outcome] = []
+    for i in range(job_list.len()) {
+        slots.push(Outcome.Failed(i, "no outcome"))
+    }
+    for i in range(job_list.len()) {
+        val o: Outcome = outcomes.recv()
+        slots[outcome_id(o)] = o
+    }
+    val fed = await feeder
+    var handled = 0
+    for i in range(handles.len()) {
+        handled += await handles[i]
+    }
+    assert(fed == handled, "every job is handled once")
+    return slots
+}

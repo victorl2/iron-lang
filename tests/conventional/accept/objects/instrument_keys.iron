@@ -1,0 +1,91 @@
+// A value object used as a map key (it implements Hashable), with a map
+// from it to quote objects and a set of instruments seen.
+object Instrument impl Hashable {
+    val symbol: String
+    val venue: String
+
+    pure func hash() -> Int {
+        return self.symbol.len() * 31 + self.venue.len()
+    }
+
+    pure func equals(other: Hashable) -> Bool {
+        if other is Instrument {
+            return self.symbol == other.symbol and self.venue == other.venue
+        }
+        return false
+    }
+
+    readonly func to_string() -> String {
+        return "{self.symbol}@{self.venue}"
+    }
+}
+
+object Quote {
+    val bid: Int
+    val ask: Int
+
+    readonly func mid2() -> Int {
+        return self.bid + self.ask
+    }
+
+    readonly func spread() -> Int {
+        return self.ask - self.bid
+    }
+}
+
+object QuoteBoard {
+    var quotes: Map[Instrument, Quote]
+    var updates: Int
+
+    init() {
+        self.quotes = Map()
+        self.updates = 0
+    }
+
+    func update(i: Instrument, bid: Int, ask: Int) {
+        self.quotes.put(i, Quote(bid, ask))
+        self.updates += 1
+    }
+
+    readonly func spread_of(i: Instrument) -> Int {
+        if not self.quotes.has(i) {
+            return -1
+        }
+        return self.quotes.get(i).spread()
+    }
+
+    // The venue with the highest bid for a symbol.
+    readonly func best_venue(symbol: String) -> String {
+        var best = ""
+        var best_bid = -1
+        for (i, q) in self.quotes {
+            if i.symbol == symbol and q.bid > best_bid {
+                best_bid = q.bid
+                best = i.venue
+            }
+        }
+        return best
+    }
+}
+
+func main() {
+    var board = QuoteBoard()
+    val acme_x = Instrument("ACME", "XNYS")
+    val acme_a = Instrument("ACME", "ARCX")
+    val zeta_x = Instrument("ZETA", "XNYS")
+    board.update(acme_x, 1000, 1004)
+    board.update(acme_a, 1001, 1003)
+    board.update(zeta_x, 500, 510)
+    board.update(Instrument("ACME", "XNYS"), 1002, 1005)
+    println("{board.quotes.len()} quotes after {board.updates} updates")
+    println("{acme_x}: {board.spread_of(acme_x)} {board.quotes.get(acme_x).mid2()}")
+    println("{acme_a}: {board.spread_of(acme_a)}")
+    println("{board.spread_of(Instrument("ZETA", "ARCX"))} {board.best_venue("ACME")} {board.best_venue("ZETA")} [{board.best_venue("NONE")}]")
+    println("{acme_x.equals(Instrument("ACME", "XNYS"))} {acme_x.equals(acme_a)} {acme_x.hash() == acme_a.hash()}")
+
+    var seen = Set[Instrument]()
+    for i in [acme_x, acme_a, acme_x, zeta_x, acme_a] {
+        seen.add(i)
+    }
+    println("{seen.len()} {seen.has(zeta_x)} {seen.has(Instrument("ZETA", "BATS"))}")
+}

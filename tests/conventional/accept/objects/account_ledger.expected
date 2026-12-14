@@ -1,0 +1,11 @@
+true
+true
+false
+false
+false
+cash: 600
+fees: 25
+margin: 375
+margin 400 (from cash)
+margin -25 (to fees)
+entries=6 refused=3 total=1000

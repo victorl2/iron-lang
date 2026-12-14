@@ -1,0 +1,76 @@
+// Daily bars: loading them from CSV rows and grouping them by symbol.
+import csv
+
+pub object Bar {
+    pub val day: Int
+    pub val symbol: String
+    pub val close: Int
+    pub val volume: Int
+}
+
+pub object LoadResult {
+    pub val bars: [Bar]
+    pub val rejected: [String]
+}
+
+pub func load_bars(text: String) -> LoadResult {
+    var bars: [Bar] = []
+    var rejected: [String] = []
+    for row in read_rows(text) {
+        if row.fields.len() != 4 {
+            rejected.push("line {row.line}: expected 4 fields, found {row.fields.len()}")
+            continue
+        }
+        if not is_number(row.fields[0]) {
+            rejected.push("line {row.line}: bad day")
+            continue
+        }
+        if not is_number(row.fields[2]) or row.fields[2].to_int() == 0 {
+            rejected.push("line {row.line}: bad close")
+            continue
+        }
+        if not is_number(row.fields[3]) {
+            rejected.push("line {row.line}: bad volume")
+            continue
+        }
+        bars.push(Bar(row.fields[0].to_int(), row.fields[1], row.fields[2].to_int(), row.fields[3].to_int()))
+    }
+    return LoadResult(bars.take(), rejected.take())
+}
+
+// Symbols in the order they first appear.
+pub func symbols_of(bars: [Bar]) -> [String] {
+    var seen = Set[String]()
+    var out: [String] = []
+    for b in bars {
+        if seen.add(b.symbol) {
+            out.push(b.symbol)
+        }
+    }
+    return out
+}
+
+pub func group_by_symbol(bars: [Bar]) -> Map[String, [Bar]] {
+    var groups = Map[String, [Bar]]()
+    for b in bars {
+        var group: [Bar] = []
+        if groups.has(b.symbol) {
+            group = groups.get(b.symbol)
+        }
+        group.push(b)
+        groups.put(b.symbol, group.take())
+    }
+    return groups
+}
+
+pub func last_day(bars: [Bar]) -> Int {
+    var last = 0
+    for b in bars {
+        last = max(last, b.day)
+    }
+    return last
+}
+
+pub func bars_of_day(bars: [Bar], day: Int) -> [Bar] {
+    return bars.filter(func(b: Bar) -> Bool { return b.day == day })
+}

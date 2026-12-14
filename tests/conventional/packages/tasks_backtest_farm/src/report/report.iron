@@ -1,0 +1,68 @@
+// The text report of a farm run.
+import farm
+import sim
+
+func pad(text: String, width: Int) -> String {
+    return text.pad_right(width, " ")
+}
+
+func num(n: Int, width: Int) -> String {
+    return "{n}".pad_left(width, " ")
+}
+
+pub func result_line(id: Int, r: RunResult) -> String {
+    return "{num(id, 2)} {pad(r.symbol, 5)}{pad(r.strategy, 13)} trips {r.round_trips} wins {r.wins} pnl {num(r.pnl, 5)} drawdown {num(r.max_drawdown, 4)}"
+}
+
+pub func print_outcomes(outcomes: [Outcome]) {
+    for o in outcomes {
+        match o {
+            Outcome.Finished(id, r) -> println(result_line(id, r))
+            Outcome.Failed(id, why) -> println("{num(id, 2)} failed: {why}")
+        }
+    }
+}
+
+// The finished runs, best pnl first; equal pnl keeps job order.
+pub func ranking(outcomes: [Outcome]) -> [RunResult] {
+    var ranked: [RunResult] = []
+    for o in outcomes {
+        match o {
+            Outcome.Finished(id, r) -> {
+                var at = ranked.len()
+                while at > 0 and ranked[at - 1].pnl < r.pnl {
+                    at -= 1
+                }
+                ranked.insert(at, r)
+            }
+            Outcome.Failed(id, why) -> {}
+        }
+    }
+    return ranked
+}
+
+pub func print_summary(outcomes: [Outcome], top: Int) {
+    val ranked = ranking(outcomes)
+    println("top {top} of {ranked.len()} finished runs")
+    for i in range(min(top, ranked.len())) {
+        println("  {i + 1}. {ranked[i].symbol} {ranked[i].strategy} {ranked[i].pnl}")
+    }
+    var best = Map[String, Int]()
+    var total = 0
+    var profitable = 0
+    for r in ranked {
+        if not best.has(r.symbol) {
+            best.put(r.symbol, r.pnl)
+        }
+        total += r.pnl
+        if r.pnl > 0 {
+            profitable += 1
+        }
+    }
+    var symbols = best.keys()
+    symbols.sort()
+    for s in symbols {
+        println("  best for {s}: {best.get(s)}")
+    }
+    println("profitable {profitable} of {ranked.len()}, total pnl {total}, failed {outcomes.len() - ranked.len()}")
+}

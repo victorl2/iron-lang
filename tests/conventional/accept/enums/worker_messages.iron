@@ -1,0 +1,67 @@
+// Tasks talk through a channel of messages. The producer sends work and
+// then Stop; the consumer folds the messages into totals. The output does
+// not depend on scheduling: one producer, one consumer, ordered channel.
+enum Message {
+    Deposit(String, Int),
+    Withdraw(String, Int),
+    Note(String),
+    Stop,
+}
+
+object Totals {
+    var deposits: Int
+    var withdrawals: Int
+    var notes: Int
+    var messages: Int
+
+    init() {
+        self.deposits = 0
+        self.withdrawals = 0
+        self.notes = 0
+        self.messages = 0
+    }
+}
+
+func describe(m: Message) -> String {
+    match m {
+        Message.Deposit(who, n) -> return "{who} +{n}"
+        Message.Withdraw(who, n) -> return "{who} -{n}"
+        Message.Note(text) -> return "note: {text}"
+        Message.Stop -> return "stop"
+    }
+}
+
+func main() {
+    val ch = Channel[Message](2)
+    val producer = spawn("producer") {
+        ch.send(Message.Deposit("ann", 100))
+        ch.send(Message.Note("opening day"))
+        ch.send(Message.Deposit("bob", 250))
+        ch.send(Message.Withdraw("ann", 30))
+        ch.send(Message.Withdraw("bob", 50))
+        ch.send(Message.Deposit("ann", 5))
+        ch.send(Message.Stop)
+        return 7
+    }
+    var totals = Totals()
+    var log: [String] = []
+    var running = true
+    while running {
+        val m = ch.recv()
+        totals.messages += 1
+        log.push(describe(m))
+        match m {
+            Message.Deposit(_, n) -> totals.deposits += n
+            Message.Withdraw(_, n) -> totals.withdrawals += n
+            Message.Note(_) -> totals.notes += 1
+            Message.Stop -> running = false
+        }
+    }
+    val sent = await producer
+    for line in log {
+        println(line)
+    }
+    println("sent {sent} received {totals.messages}")
+    println("deposits {totals.deposits} withdrawals {totals.withdrawals} notes {totals.notes}")
+    println("net {totals.deposits - totals.withdrawals}")
+}

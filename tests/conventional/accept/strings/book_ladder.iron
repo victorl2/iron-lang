@@ -1,0 +1,65 @@
+// Draw an order book ladder: strings built by concatenation in loops.
+object Level {
+    val price: Int
+    val size: Int
+}
+
+func bar(size: Int, unit: Int) -> String {
+    var out = ""
+    var left = size
+    while left >= unit {
+        out += "#"
+        left -= unit
+    }
+    if left > 0 {
+        out += "+"
+    }
+    return out
+}
+
+func render(bids: [Level], asks: [Level], unit: Int) -> String {
+    var text = ""
+    var i = asks.len() - 1
+    while i >= 0 {
+        text += "      " + " ".repeat(8) + " | " + asks[i].price.to_string() + " | " + bar(asks[i].size, unit) + "\n"
+        i -= 1
+    }
+    text += "-".repeat(30) + "\n"
+    for b in bids {
+        val left = bar(b.size, unit)
+        text += left.pad_left(14, " ") + " | " + b.price.to_string() + " |\n"
+    }
+    return text
+}
+
+func depth_line(levels: [Level]) -> String {
+    var line = ""
+    var running = 0
+    for lv in levels {
+        running += lv.size
+        if line.len() > 0 {
+            line += " "
+        }
+        line += "{lv.price}:{running}"
+    }
+    return line
+}
+
+func main() {
+    val bids = [Level(100, 500), Level(99, 250), Level(98, 1200)]
+    val asks = [Level(101, 300), Level(102, 100), Level(103, 950)]
+    val picture = render(bids, asks, 100)
+    print(picture)
+    println("lines {picture.count("\n")} hashes {picture.count("#")} partial {picture.count("+")}")
+    println("bid depth {depth_line(bids)}")
+    println("ask depth {depth_line(asks)}")
+    var ruler = ""
+    for i in range(30) {
+        if i % 10 == 0 {
+            ruler += (i / 10).to_string()
+        } else {
+            ruler += "."
+        }
+    }
+    println(ruler)
+}

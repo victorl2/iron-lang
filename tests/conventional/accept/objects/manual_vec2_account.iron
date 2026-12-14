@@ -1,0 +1,94 @@
+// The object example of the manual (5.3), extended with a small ledger run.
+import math
+
+object Vec2 {
+    val x: Float
+    val y: Float
+
+    init(x: Float, y: Float) {
+        self.x = x
+        self.y = y
+    }
+
+    init zero() {
+        self.x = 0.0
+        self.y = 0.0
+    }
+
+    static func unit_x() -> Self {
+        return Vec2(1.0, 0.0)
+    }
+
+    readonly func length() -> Float {
+        return Math.sqrt(self.x * self.x + self.y * self.y)
+    }
+
+    readonly func scaled(k: Float) -> Self {
+        return Vec2(self.x * k, self.y * k)
+    }
+
+    readonly func plus(o: Vec2) -> Vec2 {
+        return Vec2(self.x + o.x, self.y + o.y)
+    }
+}
+
+object Account {
+    pub var balance: Int
+    pub val id: Int
+    var history: Int
+
+    init(id: Int) {
+        self.id = id
+        self.balance = 0
+        self.history = 0
+    }
+
+    func deposit(amount: Int) {
+        self.balance += amount
+        self.history += 1
+    }
+
+    func withdraw(amount: Int) -> Bool {
+        if amount > self.balance {
+            return false
+        }
+        self.balance -= amount
+        self.history += 1
+        return true
+    }
+
+    readonly func moves() -> Int {
+        return self.history
+    }
+
+    pure func fee(amount: Int) -> Int {
+        return amount / 100
+    }
+}
+
+object Point {
+    val x: Int
+    val y: Int
+}
+
+func main() {
+    val v = Vec2(3.0, 4.0)
+    val origin = Vec2.zero()
+    val p = Point(1, 2)
+    println("{v.length()} {v.scaled(2.0).x} {origin.y} {Vec2.unit_x().x} {p.x},{p.y}")
+    val w = v.plus(Vec2.unit_x()).scaled(0.5)
+    println("{w.x} {w.y}")
+
+    var acc = Account(7)
+    acc.deposit(50)
+    acc.balance = 60
+    acc.set_balance(acc.balance + 5)
+    println("{acc.id} {acc.balance} {acc.fee(250)}")
+    var copy_of_acc = acc
+    copy_of_acc.deposit(1)
+    println("{acc.balance} {copy_of_acc.balance}")
+
+    val ok = acc.withdraw(40)
+    val refused = acc.withdraw(40)
+    println("{ok} {refused} {acc.balance} {acc.moves()} {copy_of_acc.moves()}")
+}

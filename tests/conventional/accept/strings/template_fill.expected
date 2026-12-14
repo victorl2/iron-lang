@@ -1,0 +1,8 @@
+7 placeholders: client, id, side, qty, symbol, price, desk
+Dear Ms. Lovelace,
+your order A-17 to buy 250 ACME was filled.
+250 ACME at 12.5. Ref A-17/<<desk>>.
+unfilled: 1 (desk)
+2 2 24 63 false
+YOUR_ORDER_A-17_TO_BUY_250_ACME_WAS_FILLED.
+true true 3

@@ -1,0 +1,146 @@
+// Objects holding objects three deep: an engine owns one book per symbol,
+// a book owns resting orders, and matching produces fill objects.
+object Resting {
+    val id: Int
+    val price: Int
+    var qty: Int
+
+    init(id: Int, price: Int, qty: Int) {
+        self.id = id
+        self.price = price
+        self.qty = qty
+    }
+}
+
+object Fill {
+    val maker: Int
+    val taker: Int
+    val price: Int
+    val qty: Int
+
+    readonly func to_string() -> String {
+        return "{self.qty}@{self.price} maker=#{self.maker} taker=#{self.taker}"
+    }
+}
+
+object Side {
+    val is_bid: Bool
+    var orders: [Resting]
+
+    init(is_bid: Bool) {
+        self.is_bid = is_bid
+        self.orders = []
+    }
+
+    // Price priority, then time: a new order goes behind equal prices.
+    func rest(o: Resting) {
+        var i = 0
+        while i < self.orders.len() and not self.better(o.price, self.orders[i].price) {
+            i += 1
+        }
+        self.orders.insert(i, o)
+    }
+
+    readonly func better(a: Int, b: Int) -> Bool {
+        if self.is_bid {
+            return a > b
+        }
+        return a < b
+    }
+
+    readonly func crosses(limit: Int) -> Bool {
+        if self.orders.len() == 0 {
+            return false
+        }
+        if self.is_bid {
+            return self.orders[0].price >= limit
+        }
+        return self.orders[0].price <= limit
+    }
+
+    readonly func total() -> Int {
+        var t = 0
+        for o in self.orders {
+            t += o.qty
+        }
+        return t
+    }
+}
+
+object Book {
+    var bids: Side
+    var asks: Side
+
+    init() {
+        self.bids = Side(true)
+        self.asks = Side(false)
+    }
+}
+
+object Engine {
+    var books: Map[String, Book]
+    var fills: [Fill]
+    var next_id: Int
+
+    init() {
+        self.books = Map()
+        self.fills = []
+        self.next_id = 1
+    }
+
+    func submit(symbol: String, is_buy: Bool, price: Int, qty: Int) -> Int {
+        val id = self.next_id
+        self.next_id += 1
+        var book = self.books.get_or(symbol, Book())
+        var left = qty
+        if is_buy {
+            left = self.take(book.asks, id, price, qty)
+            if left > 0 {
+                book.bids.rest(Resting(id, price, left))
+            }
+        } else {
+            left = self.take(book.bids, id, price, qty)
+            if left > 0 {
+                book.asks.rest(Resting(id, price, left))
+            }
+        }
+        self.books.put(symbol, book.copy())
+        return qty - left
+    }
+
+    func take(var side: Side, taker: Int, limit: Int, qty: Int) -> Int {
+        var left = qty
+        while left > 0 and side.crosses(limit) {
+            val n = min(left, side.orders[0].qty)
+            self.fills.push(Fill(side.orders[0].id, taker, side.orders[0].price, n))
+            side.orders[0].qty -= n
+            left -= n
+            if side.orders[0].qty == 0 {
+                side.orders.remove(0)
+            }
+        }
+        return left
+    }
+
+    readonly func depth(symbol: String) -> String {
+        if not self.books.has(symbol) {
+            return "{symbol}: no book"
+        }
+        val b = self.books.get(symbol)
+        return "{symbol}: {b.bids.total()} bid in {b.bids.orders.len()}, {b.asks.total()} offered in {b.asks.orders.len()}"
+    }
+}
+
+func main() {
+    var engine = Engine()
+    println("{engine.submit("ACME", false, 101, 50)} {engine.submit("ACME", false, 100, 30)} {engine.submit("ACME", false, 100, 20)}")
+    println("{engine.submit("ACME", true, 99, 40)} {engine.submit("ZETA", true, 10, 5)}")
+    println(engine.depth("ACME"))
+    println("{engine.submit("ACME", true, 100, 45)} {engine.submit("ACME", true, 105, 100)} {engine.submit("ACME", false, 99, 60)}")
+    for f in engine.fills {
+        println("{f}")
+    }
+    println(engine.depth("ACME"))
+    println(engine.depth("ZETA"))
+    println(engine.depth("NONE"))
+}

@@ -1,0 +1,6 @@
+120 3628800
+0 1 1 2 3 5 8 13 21 34 55
+collatz 8 111
+tree 180
+depth 3
+7 root/src/main.iron root/docs/guide.md

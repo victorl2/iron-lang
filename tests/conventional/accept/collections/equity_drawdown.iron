@@ -1,0 +1,64 @@
+// Running aggregates over a list of daily results: equity curve, running peak, drawdown.
+func equity_curve(start: Int, pnl: [Int]) -> [Int] {
+    var curve = [start]
+    for p in pnl {
+        curve.push(curve[curve.len() - 1] + p)
+    }
+    return curve
+}
+
+func running_peak(curve: [Int]) -> [Int] {
+    var peaks: [Int] = []
+    var peak = curve[0]
+    for v in curve {
+        peak = max(peak, v)
+        peaks.push(peak)
+    }
+    return peaks
+}
+
+func max_drawdown(curve: [Int]) -> (Int, Int) {
+    val peaks = running_peak(curve)
+    var worst = 0
+    var at = 0
+    for i in range(curve.len()) {
+        val dd = peaks[i] - curve[i]
+        if dd > worst {
+            worst = dd
+            at = i
+        }
+    }
+    return (worst, at)
+}
+
+func longest_losing_streak(pnl: [Int]) -> Int {
+    var best = 0
+    var run = 0
+    for p in pnl {
+        if p < 0 {
+            run += 1
+            best = max(best, run)
+        } else {
+            run = 0
+        }
+    }
+    return best
+}
+
+func main() {
+    val pnl = [120, -40, -35, 80, 60, -150, -20, -10, 90, 45]
+    val curve = equity_curve(1000, pnl)
+    val peaks = running_peak(curve)
+    println("final {curve[curve.len() - 1]} peak {peaks[peaks.len() - 1]}")
+    val (dd, day) = max_drawdown(curve)
+    println("max drawdown {dd} on day {day}")
+    println("longest losing streak {longest_losing_streak(pnl)}")
+    val wins = pnl.filter(func(p: Int) -> Bool { return p > 0 })
+    val losses = pnl.filter(func(p: Int) -> Bool { return p < 0 })
+    println("wins {wins.len()} sum {wins.sum()} losses {losses.len()} sum {losses.sum()}")
+    var line: [String] = []
+    for v in curve {
+        line.push("{v}")
+    }
+    println(" ".join(line))
+}

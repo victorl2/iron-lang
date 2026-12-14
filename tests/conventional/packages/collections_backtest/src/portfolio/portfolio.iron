@@ -1,0 +1,104 @@
+// Cash, open positions, the list of trades and realized results per symbol.
+
+pub object Trade {
+    pub val day: Int
+    pub val side: String
+    pub val symbol: String
+    pub val qty: Int
+    pub val price: Int
+}
+
+pub object Position {
+    pub val symbol: String
+    pub var qty: Int
+    pub var cost: Int
+
+    pub init(symbol: String) {
+        self.symbol = symbol
+        self.qty = 0
+        self.cost = 0
+    }
+
+    pub readonly func average() -> Int {
+        if self.qty == 0 {
+            return 0
+        }
+        return self.cost / self.qty
+    }
+}
+
+pub object Portfolio {
+    pub var cash: Int
+    var positions: Map[String, Position]
+    var trades: [Trade]
+    var realized: Map[String, Int]
+    var marks: Map[String, Int]
+
+    pub init(cash: Int) {
+        self.cash = cash
+        self.positions = Map()
+        self.trades = []
+        self.realized = Map()
+        self.marks = Map()
+    }
+
+    pub func mark(symbol: String, price: Int) {
+        self.marks.put(symbol, price)
+    }
+
+    pub func buy(day: Int, symbol: String, qty: Int, price: Int) -> Bool {
+        if qty <= 0 or qty * price > self.cash {
+            return false
+        }
+        var p = Position(symbol)
+        if self.positions.has(symbol) {
+            p = self.positions.get(symbol)
+        }
+        p.qty += qty
+        p.cost += qty * price
+        self.positions.put(symbol, p)
+        self.cash -= qty * price
+        self.trades.push(Trade(day, "BUY", symbol, qty, price))
+        return true
+    }
+
+    // Sells the whole position; returns the quantity sold.
+    pub func sell_all(day: Int, symbol: String, price: Int) -> Int {
+        if not self.positions.has(symbol) {
+            return 0
+        }
+        val p = self.positions.get(symbol)
+        self.positions.remove(symbol)
+        self.cash += p.qty * price
+        self.realized.put(symbol, self.realized.get_or(symbol, 0) + p.qty * price - p.cost)
+        self.trades.push(Trade(day, "SELL", symbol, p.qty, price))
+        return p.qty
+    }
+
+    pub readonly func equity() -> Int {
+        var total = self.cash
+        for (symbol, p) in self.positions {
+            total += p.qty * self.marks.get_or(symbol, 0)
+        }
+        return total
+    }
+
+    pub readonly func trade_list() -> [Trade] {
+        return self.trades.copy()
+    }
+
+    // Open positions in symbol order.
+    pub readonly func open_positions() -> [Position] {
+        var symbols = self.positions.keys()
+        symbols.sort()
+        var out: [Position] = []
+        for s in symbols {
+            out.push(self.positions.get(s))
+        }
+        return out
+    }
+
+    pub readonly func realized_by_symbol() -> Map[String, Int] {
+        return self.realized.copy()
+    }
+}

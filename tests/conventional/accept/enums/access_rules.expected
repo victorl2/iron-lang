@@ -1,0 +1,9 @@
+Viewer: A------
+Trader: AA?A---
+RiskManager: A--AA?-
+Admin: A--AAAA
+allowed 12 denied 14 pending 2
+trader, place order of 5000: needs approval from RiskManager
+risk, change limit to 2500: needs approval from Admin
+viewer, shutdown: denied: only admins shut down
+admin, read book: allowed

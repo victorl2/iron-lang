@@ -1,0 +1,47 @@
+// Tasks that start tasks: one task per account, which starts one task per
+// asset class and awaits them. Each level returns a tuple.
+object Holding {
+    val kind: String
+    val qty: Int
+    val price: Int
+}
+
+func value_kind(holdings: [Holding], kind: String) -> (Int, Int) {
+    var value = 0
+    var count = 0
+    for h in holdings {
+        if h.kind == kind {
+            value += h.qty * h.price
+            count += 1
+        }
+    }
+    return (value, count)
+}
+
+func value_account(holdings: [Holding]) -> (Int, Int, Int) {
+    val stocks = spawn("stocks") {
+        return value_kind(holdings, "stock")
+    }
+    val bonds = spawn("bonds") {
+        return value_kind(holdings, "bond")
+    }
+    val (sv, sc) = await stocks
+    val (bv, bc) = await bonds
+    return (sv, bv, sc + bc)
+}
+
+func main() {
+    val alice: [Holding] = [Holding("stock", 10, 150), Holding("bond", 5, 1000), Holding("stock", 3, 40)]
+    val bob: [Holding] = [Holding("bond", 2, 990), Holding("cash", 1, 500)]
+    val ta = spawn("alice") {
+        return value_account(alice)
+    }
+    val tb = spawn("bob") {
+        return value_account(bob)
+    }
+    val (as, ab, an) = await ta
+    val (bs, bb, bn) = await tb
+    println("alice stocks {as} bonds {ab} positions {an}")
+    println("bob stocks {bs} bonds {bb} positions {bn}")
+    println("firm {as + ab + bs + bb}")
+}

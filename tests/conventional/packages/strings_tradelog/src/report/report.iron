@@ -1,0 +1,69 @@
+// The report: a trade table and a position table as text.
+import fmt
+import trade
+import book
+
+pub val TABLE_WIDTH = 51
+
+pub func trade_header(show_fees: Bool) -> String {
+    var line = right("ID", 3) + " " + left("SYMBOL", 7) + left("SIDE", 5) + right("QTY", 5) + right("PRICE", 10) + right("NOTIONAL", 12)
+    if show_fees {
+        line += right("FEE", 8)
+    }
+    return line
+}
+
+pub func fee_for(t: Trade, fee_bps: Int) -> Int {
+    return t.notional() * fee_bps / 10000
+}
+
+pub func trade_row(t: Trade, fee_bps: Int, show_fees: Bool) -> String {
+    var side = "BUY"
+    if t.side == Side.Sell {
+        side = "SELL"
+    }
+    var out = StringBuilder.with_capacity(80)
+    out.push_str(right(t.id.to_string(), 3))
+    out.push_str(" ")
+    out.push_str(left(t.symbol, 7))
+    out.push_str(left(side, 5))
+    out.push_str(right(t.qty.to_string(), 5))
+    out.push_str(right(money(t.price_cents), 10))
+    out.push_str(right(money(t.notional()), 12))
+    if show_fees {
+        out.push_str(right(money(fee_for(t, fee_bps)), 8))
+    }
+    val note = t.note
+    if note != null {
+        out.push_str("  ")
+        out.push_str(note)
+    }
+    return out.finish()
+}
+
+pub func position_header() -> String {
+    return left("SYMBOL", 7) + right("POS", 5) + right("AVG", 10) + right("MARK", 10) + right("UNREAL", 11)
+}
+
+// One line per open position; symbols without a mark are added to `unmarked`.
+pub func position_rows(book: Book, marks: Map[String, Int], var unmarked: [String]) -> [String] {
+    var rows: [String] = []
+    for symbol in book.symbols() {
+        val p = book.position(symbol)
+        if p == null {
+            continue
+        }
+        var mark: Int? = null
+        if marks.has(symbol) {
+            mark = marks.get(symbol)
+        }
+        var unreal = "n/a"
+        if mark != null {
+            unreal = signed((mark - p.avg_cents) * p.qty)
+        } else {
+            unmarked.push(symbol)
+        }
+        rows.push(left(symbol, 7) + right(p.qty.to_string(), 5) + right(money(p.avg_cents), 10) + right(money_or(mark, "n/a"), 10) + right(unreal, 11))
+    }
+    return rows
+}

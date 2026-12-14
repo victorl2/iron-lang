@@ -1,0 +1,59 @@
+// A sorted list of distinct prices: binary search, sorted insert, range count.
+func lower_bound(xs: [Int], target: Int) -> Int {
+    var lo = 0
+    var hi = xs.len()
+    while lo < hi {
+        val mid = (lo + hi) / 2
+        if xs[mid] < target {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo
+}
+
+func find(xs: [Int], target: Int) -> Int? {
+    val i = lower_bound(xs, target)
+    if i < xs.len() and xs[i] == target {
+        return i
+    }
+    return null
+}
+
+func insert_sorted(var xs: [Int], v: Int) -> Bool {
+    val i = lower_bound(xs, v)
+    if i < xs.len() and xs[i] == v {
+        return false
+    }
+    xs.insert(i, v)
+    return true
+}
+
+func count_between(xs: [Int], lo: Int, hi: Int) -> Int {
+    return lower_bound(xs, hi + 1) - lower_bound(xs, lo)
+}
+
+func main() {
+    var ticks: [Int] = []
+    for p in [1010, 1000, 1025, 1005, 1010, 990, 1025, 1015] {
+        if not insert_sorted(ticks, p) {
+            println("duplicate {p}")
+        }
+    }
+    var parts: [String] = []
+    for t in ticks {
+        parts.push("{t}")
+    }
+    println("{ticks.len()}: {" ".join(parts)}")
+    for probe in [1005, 1007, 980, 1025] {
+        val i = find(ticks, probe)
+        if i != null {
+            println("{probe} at {i}")
+        } else {
+            println("{probe} missing, would go at {lower_bound(ticks, probe)}")
+        }
+    }
+    println("between 1000 and 1015: {count_between(ticks, 1000, 1015)}")
+    println("between 1026 and 2000: {count_between(ticks, 1026, 2000)}")
+}

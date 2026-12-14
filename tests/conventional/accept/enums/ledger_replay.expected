@@ -1,0 +1,13 @@
+clean, 5 events
+  ann: 600
+  bob: 250
+  total 850
+event 1 skipped: ann already open
+event 2 skipped: deposit to unknown cy
+event 3 skipped: bob cannot withdraw 300
+event 5 skipped: ann still holds 850
+event 7 skipped: transfer ann -> dan names an unknown account
+3 applied, 5 skipped
+  ann: 850
+  cy: 0
+  total 850

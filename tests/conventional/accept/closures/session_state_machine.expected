@@ -1,0 +1,8 @@
+final closed, orders 3, errors 1
+closed>open open>halted halted>open open>closed closed>open open>halted halted>closed
+market opened
+halted after 2 orders
+order refused while halted
+closed with 3 orders
+market opened
+halted after 3 orders

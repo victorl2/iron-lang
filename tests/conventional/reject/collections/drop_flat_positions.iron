@@ -1,0 +1,26 @@
+// expect: E0377
+// Removes flat positions from the position table while iterating the table,
+// through a helper that takes the table as `var`.
+func drop_if_flat(var positions: Map[String, Int], symbol: String) -> Bool {
+    if positions.get(symbol) == 0 {
+        positions.remove(symbol)
+        return true
+    }
+    return false
+}
+
+func main() {
+    var positions = Map[String, Int]()
+    positions.put("VALE3", 100)
+    positions.put("PETR4", 0)
+    positions.put("ITUB4", 0)
+    positions.put("BBDC4", -50)
+    positions.put("ABEV3", 0)
+    var dropped = 0
+    for (symbol, qty) in positions {
+        if drop_if_flat(positions, symbol) {
+            dropped += 1
+        }
+    }
+    println("dropped {dropped}, left {positions.len()}")
+}

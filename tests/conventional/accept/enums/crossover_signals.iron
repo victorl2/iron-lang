@@ -1,0 +1,78 @@
+// A moving-average crossover: each bar produces a signal, and the signals
+// drive a one-position backtest.
+enum Signal {
+    Hold,
+    Enter(Int),
+    Exit(Int),
+}
+
+enum Trend {
+    Up,
+    Down,
+    Flat,
+}
+
+func average(xs: [Int], end: Int, n: Int) -> Int {
+    var sum = 0
+    var i = end - n + 1
+    while i <= end {
+        sum += xs[i]
+        i += 1
+    }
+    return sum / n
+}
+
+func trend_at(closes: [Int], i: Int) -> Trend {
+    if i < 3 {
+        return Trend.Flat
+    }
+    val fast = average(closes, i, 2)
+    val slow = average(closes, i, 4)
+    if fast > slow {
+        return Trend.Up
+    }
+    if fast < slow {
+        return Trend.Down
+    }
+    return Trend.Flat
+}
+
+func signal(prev: Trend, now: Trend, price: Int, in_position: Bool) -> Signal {
+    if now == Trend.Up and prev != Trend.Up and not in_position {
+        return Signal.Enter(price)
+    }
+    if now == Trend.Down and in_position {
+        return Signal.Exit(price)
+    }
+    return Signal.Hold
+}
+
+func main() {
+    val closes = [10, 10, 10, 10, 12, 14, 15, 13, 9, 8, 8, 11, 14, 14, 10, 6]
+    var prev = Trend.Flat
+    var in_position = false
+    var entry = 0
+    var pnl = 0
+    var trades = 0
+    var holds = 0
+    for i in range(closes.len()) {
+        val now = trend_at(closes, i)
+        match signal(prev, now, closes[i], in_position) {
+            Signal.Enter(p) -> {
+                in_position = true
+                entry = p
+                println("bar {i}: enter at {p}")
+            }
+            Signal.Exit(p) -> {
+                in_position = false
+                pnl += p - entry
+                trades += 1
+                println("bar {i}: exit at {p}, trade {p - entry}")
+            }
+            Signal.Hold -> holds += 1
+        }
+        prev = now
+    }
+    println("trades {trades} holds {holds} pnl {pnl} open {in_position}")
+    println("last trend {prev}")
+}

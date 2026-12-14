@@ -1,0 +1,18 @@
+// expect: E0379
+// Mistake: a counting closure over a plain var is called from a task and
+// from main at the same time.
+func main() {
+    var processed = 0
+    val bump = func() { processed += 1 }
+    val worker = spawn("worker") {
+        for i in range(1000) {
+            bump()
+        }
+        return 0
+    }
+    for i in range(1000) {
+        bump()
+    }
+    await worker
+    println("{processed}")
+}

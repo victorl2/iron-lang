@@ -1,0 +1,81 @@
+// A position that is changed by fills: average price, realized profit,
+// flips from long to short. Prices are in cents.
+object Fill {
+    val qty: Int
+    val price: Int
+}
+
+object Position {
+    val symbol: String
+    var qty: Int
+    var cost: Int
+    var realized: Int
+    var fills: Int
+
+    init(symbol: String) {
+        self.symbol = symbol
+        self.qty = 0
+        self.cost = 0
+        self.realized = 0
+        self.fills = 0
+    }
+
+    readonly func is_flat() -> Bool {
+        return self.qty == 0
+    }
+
+    readonly func avg_price() -> Int {
+        if self.qty == 0 {
+            return 0
+        }
+        return self.cost / self.qty
+    }
+
+    readonly func unrealized(mark: Int) -> Int {
+        return self.qty * mark - self.cost
+    }
+
+    func apply(f: Fill) {
+        self.fills += 1
+        val same_side = self.qty == 0 or (self.qty > 0) == (f.qty > 0)
+        if same_side {
+            self.qty += f.qty
+            self.cost += f.qty * f.price
+            return
+        }
+        val avg = self.avg_price()
+        val closing = min(abs(f.qty), abs(self.qty))
+        if self.qty > 0 {
+            self.realized += closing * (f.price - avg)
+            self.qty -= closing
+        } else {
+            self.realized += closing * (avg - f.price)
+            self.qty += closing
+        }
+        self.cost = self.qty * avg
+        val rest = abs(f.qty) - closing
+        if rest > 0 {
+            if f.qty > 0 {
+                self.qty = rest
+            } else {
+                self.qty = 0 - rest
+            }
+            self.cost = self.qty * f.price
+        }
+    }
+
+    readonly func summary(mark: Int) -> String {
+        return "{self.symbol} qty={self.qty} avg={self.avg_price()} realized={self.realized} unrealized={self.unrealized(mark)}"
+    }
+}
+
+func main() {
+    var pos = Position("ACME")
+    println("{pos.is_flat()} {pos.avg_price()}")
+    val fills = [Fill(10, 1000), Fill(10, 1200), Fill(-5, 1300), Fill(-25, 1000), Fill(10, 900)]
+    for f in fills {
+        pos.apply(f)
+        println(pos.summary(1100))
+    }
+    println("{pos.is_flat()} fills={pos.fills}")
+}

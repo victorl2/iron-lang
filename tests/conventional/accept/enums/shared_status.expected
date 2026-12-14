@@ -1,0 +1,8 @@
+starting
+handled 3
+done after 3
+handled 4
+failed: negative item -1
+handled 0
+starting
+counter 300

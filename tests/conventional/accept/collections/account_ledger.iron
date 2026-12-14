@@ -1,0 +1,83 @@
+// A map of account objects: entries are posted by reading, changing and writing back.
+object Account {
+    val owner: String
+    var balance: Int
+    var entries: Int
+
+    init(owner: String) {
+        self.owner = owner
+        self.balance = 0
+        self.entries = 0
+    }
+
+    func post(amount: Int) {
+        self.balance += amount
+        self.entries += 1
+    }
+}
+
+object Entry {
+    val owner: String
+    val amount: Int
+}
+
+func post_all(var accounts: Map[String, Account], entries: [Entry]) -> Int {
+    var opened = 0
+    for e in entries {
+        if not accounts.has(e.owner) {
+            accounts.put(e.owner, Account(e.owner))
+            opened += 1
+        }
+        var acc = accounts.get(e.owner)
+        acc.post(e.amount)
+        accounts.put(e.owner, acc)
+    }
+    return opened
+}
+
+func transfer(var accounts: Map[String, Account], from: String, to: String, amount: Int) -> Bool {
+    if not accounts.has(from) or not accounts.has(to) {
+        return false
+    }
+    var src = accounts.get(from)
+    if src.balance < amount {
+        return false
+    }
+    var dst = accounts.get(to)
+    src.post(-amount)
+    dst.post(amount)
+    accounts.put(from, src)
+    accounts.put(to, dst)
+    return true
+}
+
+func report(accounts: Map[String, Account]) {
+    var owners = accounts.keys()
+    owners.sort()
+    var total = 0
+    for o in owners {
+        val a = accounts.get(o)
+        println("{a.owner}: {a.balance} in {a.entries} entries")
+        total += a.balance
+    }
+    println("total {total}")
+}
+
+func main() {
+    var accounts = Map[String, Account]()
+    val entries = [Entry("ana", 500), Entry("bob", 120), Entry("ana", -200), Entry("cid", 75), Entry("bob", 30)]
+    println("opened {post_all(accounts, entries)}")
+    report(accounts)
+    println("ana->cid 250: {transfer(accounts, "ana", "cid", 250)}")
+    println("bob->ana 500: {transfer(accounts, "bob", "ana", 500)}")
+    println("bob->dan 10: {transfer(accounts, "bob", "dan", 10)}")
+    report(accounts)
+    var rich: [String] = []
+    for (name, acc) in accounts {
+        if acc.balance >= 150 {
+            rich.push(name)
+        }
+    }
+    rich.sort()
+    println("at least 150: {", ".join(rich)}")
+}

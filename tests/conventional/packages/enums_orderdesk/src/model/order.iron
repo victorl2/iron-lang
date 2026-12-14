@@ -1,0 +1,83 @@
+// The order model: sides, kinds, the state of an order and the order.
+
+pub enum Side {
+    Buy,
+    Sell,
+}
+
+pub enum Kind {
+    Market,
+    Limit(Int),
+    Stop(Int),
+}
+
+// Working carries the quantity filled so far, Cancelled the quantity that
+// was filled before the cancel, Rejected the reason.
+pub enum State {
+    Working(Int),
+    Filled,
+    Cancelled(Int),
+    Rejected(String),
+}
+
+pub object Order {
+    pub val id: Int
+    pub val owner: String
+    pub val side: Side
+    pub val kind: Kind
+    pub var qty: Int
+    pub var state: State
+
+    pub init(id: Int, owner: String, side: Side, qty: Int, kind: Kind) {
+        self.id = id
+        self.owner = owner
+        self.side = side
+        self.kind = kind
+        self.qty = qty
+        self.state = State.Working(0)
+    }
+
+    // The quantity filled so far, whatever the state.
+    pub readonly func filled() -> Int {
+        match self.state {
+            State.Working(done) -> return done
+            State.Filled -> return self.qty
+            State.Cancelled(done) -> return done
+            State.Rejected(_) -> return 0
+        }
+    }
+
+    pub readonly func is_working() -> Bool {
+        match self.state {
+            State.Working(_) -> return true
+            else -> return false
+        }
+    }
+}
+
+pub func kind_text(k: Kind) -> String {
+    match k {
+        Kind.Market -> return "market"
+        Kind.Limit(price) -> return "limit {price}"
+        Kind.Stop(price) -> return "stop {price}"
+    }
+}
+
+// One word for a state, as used in messages: "order 2 is cancelled".
+pub func state_word(s: State) -> String {
+    match s {
+        State.Working(_) -> return "working"
+        State.Filled -> return "filled"
+        State.Cancelled(_) -> return "cancelled"
+        State.Rejected(_) -> return "rejected"
+    }
+}
+
+pub func state_text(s: State) -> String {
+    match s {
+        State.Working(done) -> return "working ({done} filled)"
+        State.Filled -> return "filled"
+        State.Cancelled(done) -> return "cancelled ({done} filled)"
+        State.Rejected(why) -> return "rejected ({why})"
+    }
+}

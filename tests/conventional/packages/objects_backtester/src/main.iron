@@ -1,0 +1,98 @@
+// Backtests four strategies over two symbols and prints the comparison.
+import account
+import engine
+import feed
+import fees
+import strategy
+import table
+import take_profit
+import trend
+
+val ACME_BARS = [
+    "# day,open,high,low,close", "1,100,102,99,101", "2,101,104,100,103", "3,103,106,102,105",
+    "4,105,105,100,101", "not a bar", "5,101,102,96,97", "6,97,99,95,98",
+    "7,98,104,98,103", "8,103,108,102,107", "9,107,110,105,109", "10,109,109,103,104",
+    "11,100,90,95,92",
+]
+
+val ZETA_BARS = [
+    "1,50,51,49,50", "2,50,52,50,52", "3,52,55,52,54", "4,54,58,54,57",
+    "5,57,60,56,60", "6,60,61,55,56", "6,60,61,55,56", "7,56,57,50,51",
+    "8,51,53,50,52",
+]
+
+// A fresh set of strategies: each keeps state, so every run gets its own.
+func lineup() -> [Strategy] {
+    return [BuyAndHold(), Crossover(2, 4), Breakout(3), TakeProfit(5)]
+}
+
+func load(symbol: String, lines: [String]) -> Feed {
+    var feed = Feed(symbol)
+    val n = feed.load("\n".join(lines))
+    println("{symbol}: {n} bars loaded, {feed.rejected} rejected, last close {feed.last_close()}")
+    return feed
+}
+
+func run_all(var bt: Backtester, feed: Feed, fees: FeeModel, var results: [RunResult]) {
+    var strategies = lineup()
+    var i = 0
+    while i < strategies.len() {
+        results.push(bt.run(strategies[i], feed, fees))
+        i += 1
+    }
+    println("{feed.symbol}: {strategies.len()} strategies at {fees.label()}, longest warm-up {longest_warmup(strategies)}")
+}
+
+func longest_warmup(strategies: [Strategy]) -> Int {
+    var w = 0
+    for s in strategies {
+        w = max(w, s.warmup())
+    }
+    return w
+}
+
+func main() {
+    val acme = load("ACME", ACME_BARS)
+    val zeta = load("ZETA", ZETA_BARS)
+    var bt = Backtester(10000)
+    var results: [RunResult] = []
+    run_all(bt, acme, FlatFee(5), results)
+    run_all(bt, zeta, BpsFee(10), results)
+
+    var table = Table()
+    table.text("strategy")
+    table.text("symbol")
+    table.number("trades")
+    table.number("W/L")
+    table.number("fees")
+    table.number("max dd")
+    table.number("final")
+    var fees_by_symbol = Map[String, Int]()
+    var best = 0
+    var worst = 0
+    var i = 0
+    for r in results {
+        table.add([r.strategy, r.symbol, "{r.trades()}", "{r.wins}/{r.losses}", "{r.fees}", "{r.max_drawdown}", "{r.final_equity}"])
+        fees_by_symbol.put(r.symbol, fees_by_symbol.get_or(r.symbol, 0) + r.fees)
+        if r.final_equity > results[best].final_equity {
+            best = i
+        }
+        if r.final_equity < results[worst].final_equity {
+            worst = i
+        }
+        i += 1
+    }
+    println("")
+    for line in table.render() {
+        println(line)
+    }
+    println("")
+    println("{bt.runs} runs, {table.row_count()} rows")
+    println("best: {results[best].strategy} on {results[best].symbol} ({results[best].final_equity})")
+    println("worst: {results[worst].strategy} on {results[worst].symbol} ({results[worst].final_equity})")
+    println("fees by symbol: ACME={fees_by_symbol.get("ACME")} ZETA={fees_by_symbol.get("ZETA")}")
+    println("fills of {results[7].strategy} on {results[7].symbol}:")
+    for f in results[7].fills {
+        println("  {f}")
+    }
+}

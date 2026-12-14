@@ -1,0 +1,60 @@
+// A fixed-size window over a price stream: running mean and high, kept in an object with a list.
+object Window {
+    val size: Int
+    var values: [Float]
+    var sum: Float
+
+    init(size: Int) {
+        self.size = size
+        self.values = []
+        self.sum = 0.0
+    }
+
+    func add(v: Float) {
+        self.values.push(v)
+        self.sum += v
+        if self.values.len() > self.size {
+            self.sum -= self.values.remove(0)
+        }
+    }
+
+    readonly func full() -> Bool {
+        return self.values.len() == self.size
+    }
+
+    readonly func mean() -> Float {
+        return self.sum / Float(self.values.len())
+    }
+
+    readonly func high() -> Float {
+        var h = self.values[0]
+        for v in self.values {
+            if v > h {
+                h = v
+            }
+        }
+        return h
+    }
+}
+
+func main() {
+    val prices = [10.0, 10.5, 11.0, 10.25, 9.75, 12.0, 12.5]
+    var w = Window(4)
+    var above: [Int] = []
+    for day in range(prices.len()) {
+        w.add(prices[day])
+        if not w.full() {
+            continue
+        }
+        println("day {day} mean {w.mean()} high {w.high()}")
+        if prices[day] > w.mean() {
+            above.push(day)
+        }
+    }
+    var parts: [String] = []
+    for d in above {
+        parts.push("{d}")
+    }
+    println("above mean on {above.len()} days: {" ".join(parts)}")
+    println("window holds {w.values.len()} last {w.values[w.values.len() - 1]}")
+}

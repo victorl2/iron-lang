@@ -1,0 +1,8 @@
+circle: area 3 perimeter 6 Small
+rect: area 7 perimeter 11 Medium
+square: area 25 perimeter 20 Large
+empty: area 0 perimeter 0 Small
+circle: area 18.75 perimeter 15 Medium
+total 53.75
+small 2 medium 2 large 1
+true false true

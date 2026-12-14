@@ -1,0 +1,64 @@
+// Wrap and justify the text of a trade note for a fixed-width report.
+func words_of(text: String) -> [String] {
+    var out: [String] = []
+    for w in text.replace("\n", " ").split(" ") {
+        if w.len() > 0 {
+            out.push(w)
+        }
+    }
+    return out
+}
+
+func wrap(text: String, width: Int) -> [String] {
+    var lines: [String] = []
+    var line = ""
+    for w in words_of(text) {
+        if line.len() == 0 {
+            line = w
+        } elif line.len() + 1 + w.len() <= width {
+            line += " " + w
+        } else {
+            lines.push(line)
+            line = w
+        }
+    }
+    if line.len() > 0 {
+        lines.push(line)
+    }
+    return lines
+}
+
+func center(text: String, width: Int) -> String {
+    if text.len() >= width {
+        return text
+    }
+    val left = (width - text.len()) / 2
+    return (" ".repeat(left) + text).pad_right(width, " ")
+}
+
+func boxed(lines: [String], width: Int) -> String {
+    val edge = "+" + "-".repeat(width + 2) + "+\n"
+    var out = edge
+    for l in lines {
+        out += "| " + l.pad_right(width, " ") + " |\n"
+    }
+    return out + edge
+}
+
+func main() {
+    val note = """Bought ACME on the open after  the earnings
+beat; trimmed half into strength and left a stop under the gap."""
+    val lines = wrap(note, 24)
+    for l in lines {
+        println("{l.len().to_string().pad_left(2, " ")} {l}")
+    }
+    print(boxed(lines, 24))
+    println("[" + center("NOTE", 10) + "]")
+    println("[" + center("odd", 10) + "]")
+    println("[" + center("far too long a title", 10) + "]")
+    var longest = 0
+    for w in words_of(note) {
+        longest = max(longest, w.len())
+    }
+    println("{words_of(note).len()} words, longest {longest}, {wrap(note, 200).len()} line when wide, {wrap("", 10).len()} when empty")
+}

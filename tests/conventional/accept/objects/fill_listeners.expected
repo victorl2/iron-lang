@@ -1,0 +1,4 @@
+volume: 860 shares in 5 fills
+positions: ACME=-250 OMNI=10 ZETA=-300
+alerts: ACME -400@51; OMNI 10@2500
+published 5 to 3 listeners

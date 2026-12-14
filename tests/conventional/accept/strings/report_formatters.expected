@@ -1,0 +1,18 @@
+symbol;qty;price
+ACME;100;12.5
+ZED;-40;49.25
+QQ;8;7
+-- 4 lines, 52 chars
+SYMBOL     QTY   PRICE
+ACME       100    12.5
+ZED        -40   49.25
+QQ           8       7
+3 trades, notional -664
+-- 5 lines, 116 chars
+>B100acme@12.5
+>S40zed@49.25
+>B8qq@7
+>>>
+-- 4 lines, 41 chars
+SYMBOL   QTY   PRICE
+0 trades, notional 0

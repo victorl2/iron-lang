@@ -1,0 +1,23 @@
+// expect: E0377
+// Mistake: a "keep it sorted" helper taking a comparator is called on the
+// list from inside a loop over that list.
+func insert_sorted(var xs: [Int], v: Int, less: func(Int, Int) -> Bool) {
+    var at = xs.len()
+    for i in range(xs.len()) {
+        if less(v, xs[i]) {
+            at = i
+            break
+        }
+    }
+    xs.insert(at, v)
+}
+
+func main() {
+    var levels = [10, 20, 30]
+    val ascending = func(a: Int, b: Int) -> Bool { return a < b }
+    for level in levels {
+        // add the midpoint above every level
+        insert_sorted(levels, level + 5, ascending)
+    }
+    println("{levels.len()}")
+}

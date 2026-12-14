@@ -1,0 +1,111 @@
+// The position in one instrument as an enum: flat, long or short with
+// its quantity and average price. Each fill gives the next position and
+// the profit it realised.
+enum Side {
+    Buy,
+    Sell,
+}
+
+enum Position {
+    Flat,
+    Long(Int, Int),
+    Short(Int, Int),
+}
+
+object Fill {
+    val side: Side
+    val qty: Int
+    val price: Int
+}
+
+object Step {
+    val position: Position
+    val realised: Int
+}
+
+func open(side: Side, qty: Int, price: Int) -> Position {
+    match side {
+        Side.Buy -> return Position.Long(qty, price)
+        Side.Sell -> return Position.Short(qty, price)
+    }
+}
+
+func apply(p: Position, f: Fill) -> Step {
+    match p {
+        Position.Flat -> return Step(open(f.side, f.qty, f.price), 0)
+        Position.Long(qty, avg) -> {
+            if f.side == Side.Buy {
+                val total = qty + f.qty
+                return Step(Position.Long(total, (qty * avg + f.qty * f.price) / total), 0)
+            }
+            val closed = min(qty, f.qty)
+            val gain = closed * (f.price - avg)
+            if f.qty < qty {
+                return Step(Position.Long(qty - f.qty, avg), gain)
+            }
+            if f.qty == qty {
+                return Step(Position.Flat, gain)
+            }
+            return Step(Position.Short(f.qty - qty, f.price), gain)
+        }
+        Position.Short(qty, avg) -> {
+            if f.side == Side.Sell {
+                val total = qty + f.qty
+                return Step(Position.Short(total, (qty * avg + f.qty * f.price) / total), 0)
+            }
+            val closed = min(qty, f.qty)
+            val gain = closed * (avg - f.price)
+            if f.qty < qty {
+                return Step(Position.Short(qty - f.qty, avg), gain)
+            }
+            if f.qty == qty {
+                return Step(Position.Flat, gain)
+            }
+            return Step(Position.Long(f.qty - qty, f.price), gain)
+        }
+    }
+}
+
+func show(p: Position) -> String {
+    match p {
+        Position.Flat -> return "flat"
+        Position.Long(qty, avg) -> return "long {qty} @ {avg}"
+        Position.Short(qty, avg) -> return "short {qty} @ {avg}"
+    }
+}
+
+func unrealised(p: Position, mark: Int) -> Int {
+    match p {
+        Position.Flat -> return 0
+        Position.Long(qty, avg) -> return qty * (mark - avg)
+        Position.Short(qty, avg) -> return qty * (avg - mark)
+    }
+}
+
+func main() {
+    val fills = [
+        Fill(Side.Buy, 100, 50),
+        Fill(Side.Buy, 100, 60),
+        Fill(Side.Sell, 50, 65),
+        Fill(Side.Sell, 250, 58),
+        Fill(Side.Sell, 100, 52),
+        Fill(Side.Buy, 200, 50),
+        Fill(Side.Buy, 30, 51),
+    ]
+    var pos = Position.Flat
+    var realised = 0
+    var flips = 0
+    for f in fills {
+        val step = apply(pos, f)
+        val was_long = unrealised(pos, 0) < 0
+        val is_long = unrealised(step.position, 0) < 0
+        if pos != Position.Flat and step.position != Position.Flat and was_long != is_long {
+            flips += 1
+        }
+        pos = step.position
+        realised += step.realised
+        println("{f.side} {f.qty} @ {f.price}: {show(pos)}, realised {step.realised}")
+    }
+    println("realised {realised}, flips {flips}")
+    println("unrealised at 55: {unrealised(pos, 55)}")
+}

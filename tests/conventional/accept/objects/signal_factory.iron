@@ -1,0 +1,148 @@
+// A factory that builds interface values from configuration lines, a
+// registry that hands out copies, and one model shared between two users.
+interface Model {
+    func observe(price: Int)
+    readonly func signal() -> Int
+    readonly func describe() -> String
+}
+
+object Trend impl Model {
+    val span: Int
+    var prices: [Int]
+
+    init(span: Int) {
+        self.span = span
+        self.prices = []
+    }
+
+    func observe(price: Int) {
+        self.prices.push(price)
+        if self.prices.len() > self.span {
+            self.prices.remove(0)
+        }
+    }
+    readonly func signal() -> Int {
+        if self.prices.len() < self.span {
+            return 0
+        }
+        val first = self.prices[0]
+        val last = self.prices[self.prices.len() - 1]
+        if last > first {
+            return 1
+        }
+        if last < first {
+            return -1
+        }
+        return 0
+    }
+    readonly func describe() -> String {
+        return "trend({self.span}) seen {self.prices.len()}"
+    }
+}
+
+object Level impl Model {
+    val floor: Int
+    val ceiling: Int
+    var last: Int
+
+    init(floor: Int, ceiling: Int) {
+        self.floor = floor
+        self.ceiling = ceiling
+        self.last = 0
+    }
+
+    func observe(price: Int) {
+        self.last = price
+    }
+    readonly func signal() -> Int {
+        if self.last == 0 {
+            return 0
+        }
+        if self.last < self.floor {
+            return 1
+        }
+        if self.last > self.ceiling {
+            return -1
+        }
+        return 0
+    }
+    readonly func describe() -> String {
+        return "level({self.floor}..{self.ceiling}) at {self.last}"
+    }
+}
+
+func build(spec: String) -> Model? {
+    val words = spec.split(" ")
+    if words[0] == "trend" and words.len() == 2 and words[1].to_int() > 1 {
+        return Trend(words[1].to_int())
+    }
+    if words[0] == "level" and words.len() == 3 {
+        return Level(words[1].to_int(), words[2].to_int())
+    }
+    return null
+}
+
+object Registry {
+    var models: Map[String, Model]
+    var failed: [String]
+
+    init() {
+        self.models = Map()
+        self.failed = []
+    }
+
+    func register(name: String, spec: String) {
+        val m = build(spec)
+        if m == null {
+            self.failed.push(name)
+            return
+        }
+        self.models.put(name, m.copy())
+    }
+
+    // A fresh copy for the caller to feed; the registered one is untouched.
+    readonly func instance(name: String) -> Model? {
+        if not self.models.has(name) {
+            return null
+        }
+        return self.models.get(name).copy()
+    }
+}
+
+func feed(var m: Model, prices: [Int]) -> Int {
+    var net = 0
+    for p in prices {
+        m.observe(p)
+        net += m.signal()
+    }
+    return net
+}
+
+func main() {
+    var reg = Registry()
+    reg.register("fast", "trend 2")
+    reg.register("slow", "trend 4")
+    reg.register("band", "level 95 105")
+    reg.register("bad", "trend one")
+    reg.register("worse", "martingale 2")
+    println("{reg.models.len()} registered, failed: {", ".join(reg.failed)}")
+
+    val prices = [100, 102, 101, 104, 108, 94, 93]
+    var names = reg.models.keys()
+    names.sort()
+    for n in names {
+        var m = reg.instance(n)
+        if m != null {
+            val net = feed(m, prices)
+            println("{n}: net {net}, {m.describe()}")
+        }
+    }
+    println("registered copy: {reg.models.get("band").describe()}; missing: {reg.instance("none") == null}")
+
+    // One model seen by two owners through a shared handle.
+    val live: Model = Level(95, 105)
+    val a = shared live.copy()
+    val b = a
+    a.observe(110)
+    println("{b.signal()} {b.describe()} | {live.describe()}")
+}

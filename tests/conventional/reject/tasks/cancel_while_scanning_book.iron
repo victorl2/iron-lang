@@ -1,0 +1,50 @@
+// expect: E0377
+// A book task receives cancel requests and, for each, scans its open orders
+// and removes the matching one, through a helper, inside the loop that is
+// scanning them.
+object Order {
+    val id: Int
+    val qty: Int
+}
+
+func remove_order(var open: [Order], id: Int) -> Int {
+    var i = 0
+    while i < open.len() {
+        if open[i].id == id {
+            return open.remove(i).qty
+        }
+        i += 1
+    }
+    return 0
+}
+
+func cancel(var open: [Order], id: Int) -> Int {
+    var removed = 0
+    for o in open {
+        if o.id == id {
+            removed += remove_order(open, o.id)
+        }
+    }
+    return removed
+}
+
+func main() {
+    val cancels = Channel[Int](4)
+    val book = spawn("book") {
+        var open: [Order] = [Order(1, 10), Order(2, 20), Order(3, 30), Order(4, 40)]
+        var cancelled = 0
+        while true {
+            val id: Int = cancels.recv()
+            if id == 0 {
+                return cancelled * 1000 + open.len()
+            }
+            cancelled += cancel(open, id)
+        }
+        return 0
+    }
+    cancels.send(2)
+    cancels.send(4)
+    cancels.send(0)
+    val r = await book
+    println("cancelled qty {r / 1000}, still open {r % 1000}")
+}

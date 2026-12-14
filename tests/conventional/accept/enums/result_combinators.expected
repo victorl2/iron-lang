@@ -1,0 +1,9 @@
+12.50: ok 1250 | ok 1275 | 12 units | true
+0.00: error price must be positive | error price must be positive | n/a | false
+7: error '7' is not a price | error '7' is not a price | n/a | false
+3.5: error '3.5' is not a price | error '3.5' is not a price | n/a | false
+100.01: ok 10001 | ok 10026 | 100 units | true
+total 1375 of 3
+failed: 'oops' is not a price
+total 0 of 0
+error 999 above 500

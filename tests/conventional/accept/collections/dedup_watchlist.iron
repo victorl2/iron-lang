@@ -1,0 +1,57 @@
+// Remove duplicates from a watch list, keeping first-seen order, and report the repeats.
+func dedup(xs: [String]) -> [String] {
+    var seen = Set[String]()
+    var out: [String] = []
+    for x in xs {
+        if seen.add(x) {
+            out.push(x)
+        }
+    }
+    return out
+}
+
+func repeats(xs: [String]) -> Map[String, Int] {
+    var counts = Map[String, Int]()
+    for x in xs {
+        counts.put(x, counts.get_or(x, 0) + 1)
+    }
+    var out = Map[String, Int]()
+    for (k, n) in counts {
+        if n > 1 {
+            out.put(k, n)
+        }
+    }
+    return out
+}
+
+// In place, for a sorted list.
+func dedup_sorted(var xs: [Int]) {
+    var i = 1
+    while i < xs.len() {
+        if xs[i] == xs[i - 1] {
+            xs.remove(i)
+        } else {
+            i += 1
+        }
+    }
+}
+
+func main() {
+    val watch = ["VALE3", "PETR4", "VALE3", "ITUB4", "PETR4", "VALE3", "BBDC4"]
+    val unique = dedup(watch)
+    println("{watch.len()} -> {unique.len()}: {" ".join(unique)}")
+    val rep = repeats(watch)
+    var names = rep.keys()
+    names.sort()
+    for n in names {
+        println("{n} appears {rep.get(n)} times")
+    }
+    var prices = [105, 101, 103, 101, 105, 105, 99]
+    prices.sort()
+    dedup_sorted(prices)
+    var parts: [String] = []
+    for p in prices {
+        parts.push("{p}")
+    }
+    println("distinct prices {prices.len()}: {" ".join(parts)}")
+}

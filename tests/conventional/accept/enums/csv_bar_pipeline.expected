@@ -1,0 +1,9 @@
+line 2: inconsistent bar: open outside range
+line 3: high is not a number: 'x12'
+line 5: expected 6 fields, found 3
+line 6: inconsistent bar: close outside range
+line 7: inconsistent bar: no volume
+2024-01-02 close 105
+2024-01-05 close 120
+2024-01-11 close 129
+3 bars, volume 17000, widest range 20

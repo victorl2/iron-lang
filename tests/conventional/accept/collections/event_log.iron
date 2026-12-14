@@ -1,0 +1,83 @@
+// A list of enum values with payloads: counted by kind, summed, cut at a halt.
+enum Event {
+    Fill(String, Int, Int),
+    Cancel(Int),
+    Reject(Int, String),
+    Halt,
+}
+
+func kind(e: Event) -> String {
+    match e {
+        Event.Fill(_, _, _) -> return "fill"
+        Event.Cancel(_) -> return "cancel"
+        Event.Reject(_, _) -> return "reject"
+        Event.Halt -> return "halt"
+    }
+    return ""
+}
+
+func count_kinds(events: [Event]) -> Map[String, Int] {
+    var counts = Map[String, Int]()
+    for e in events {
+        val k = kind(e)
+        counts.put(k, counts.get_or(k, 0) + 1)
+    }
+    return counts
+}
+
+func notional(events: [Event]) -> Int {
+    var total = 0
+    for e in events {
+        match e {
+            Event.Fill(_, qty, price) -> total += qty * price
+            else -> {}
+        }
+    }
+    return total
+}
+
+func until_halt(events: [Event]) -> [Event] {
+    var out: [Event] = []
+    for e in events {
+        if e == Event.Halt {
+            break
+        }
+        out.push(e)
+    }
+    return out
+}
+
+func reasons(events: [Event]) -> [String] {
+    var out: [String] = []
+    for e in events {
+        match e {
+            Event.Reject(id, why) -> out.push("#{id} {why}")
+            else -> {}
+        }
+    }
+    return out
+}
+
+func main() {
+    val events = [
+        Event.Fill("VALE3", 100, 68),
+        Event.Cancel(4),
+        Event.Fill("PETR4", 50, 37),
+        Event.Reject(7, "price band"),
+        Event.Fill("VALE3", -30, 69),
+        Event.Halt,
+        Event.Fill("ITUB4", 10, 33),
+        Event.Reject(9, "halted"),
+    ]
+    println("events {events.len()}")
+    val counts = count_kinds(events)
+    var kinds = counts.keys()
+    kinds.sort()
+    for k in kinds {
+        println("{k} {counts.get(k)}")
+    }
+    println("notional {notional(events)}")
+    val before = until_halt(events)
+    println("before halt {before.len()} notional {notional(before)}")
+    println("; ".join(reasons(events)))
+}

@@ -1,0 +1,7 @@
+6 entries, 1 bad
+09:30:05 filled 100 at 12.5
+09:31:15 filled 40 at 12.75 on X
+09:31:20 fill without quantity (id 10)
+filled 140 notional 1760
+warning at 09:30:09: reject limit null
+session 6h30m, 3 fields in first fill

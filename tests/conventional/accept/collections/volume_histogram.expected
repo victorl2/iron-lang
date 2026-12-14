@@ -1,0 +1,7 @@
+ 0- 9 ### 3
+10-19 ## 2
+20-29 ## 2
+30-39 ## 2
+40+   ### 3
+cumulative 3 5 7 9 12
+median in bucket 2, mode bucket 0

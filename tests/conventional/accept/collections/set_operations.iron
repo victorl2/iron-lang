@@ -1,0 +1,89 @@
+// Sets of symbols combined three ways, a set of ids, and a map keyed by an object.
+object Key impl Hashable {
+    val venue: String
+    val symbol: String
+
+    pure func hash() -> Int {
+        return self.venue.len() * 31 + self.symbol.len()
+    }
+
+    pure func equals(other: Hashable) -> Bool {
+        if other is Key {
+            return self.venue == other.venue and self.symbol == other.symbol
+        }
+        return false
+    }
+}
+
+func to_set(xs: [String]) -> Set[String] {
+    var s = Set[String]()
+    for x in xs {
+        s.add(x)
+    }
+    return s
+}
+
+func union(a: Set[String], b: Set[String]) -> Set[String] {
+    var out = a.copy()
+    for x in b {
+        out.add(x)
+    }
+    return out
+}
+
+func intersection(a: Set[String], b: Set[String]) -> Set[String] {
+    var out = Set[String]()
+    for x in a {
+        if b.has(x) {
+            out.add(x)
+        }
+    }
+    return out
+}
+
+func difference(a: Set[String], b: Set[String]) -> Set[String] {
+    var out = Set[String]()
+    for x in a {
+        if not b.has(x) {
+            out.add(x)
+        }
+    }
+    return out
+}
+
+func sorted(s: Set[String]) -> String {
+    var v = s.values()
+    v.sort()
+    return " ".join(v)
+}
+
+func main() {
+    val a = to_set(["VALE3", "PETR4", "ITUB4", "VALE3"])
+    val b = to_set(["PETR4", "BBDC4", "ITUB4", "ABEV3"])
+    println("a {a.len()} b {b.len()}")
+    val u = union(a, b)
+    println("union {u.len()}: {sorted(u)}")
+    val both = intersection(a, b)
+    println("both {both.len()}: {sorted(both)}")
+    println("only a: {sorted(difference(a, b))}")
+    println("only b: {sorted(difference(b, a))}")
+
+    var volume = Map[Key, Int]()
+    val venues = ["B3", "NYSE", "B3", "B3"]
+    val symbols = ["VALE3", "VALE", "VALE3", "PETR4"]
+    val amounts = [100, 40, 50, 10]
+    for i in range(venues.len()) {
+        val k = Key(venues[i], symbols[i])
+        volume.put(k, volume.get_or(k, 0) + amounts[i])
+    }
+    println("keys {volume.len()} B3/VALE3 {volume.get(Key("B3", "VALE3"))} has NYSE/PETR4 {volume.has(Key("NYSE", "PETR4"))}")
+
+    var ids = Set[Int]()
+    for id in [3, 1, 3, 2, 1] {
+        ids.add(id)
+    }
+    val before = ids.len()
+    val r1 = ids.remove(3)
+    val r2 = ids.remove(9)
+    println("ids {before} {r1} {r2} {ids.len()}")
+}

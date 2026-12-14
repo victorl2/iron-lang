@@ -1,0 +1,14 @@
+0 7 999 1,000 65,536 1,234,567 -1,234,567 -100 
+3.14 2.50 -0.13 1000.00 0.01
+'42' -> 42
+' -17 ' -> -17
+'+8' -> 8
+'4 2' is not a number (to_int gives 0)
+'' is not a number (to_int gives 0)
+'-' is not a number (to_int gives 0)
+'12x' is not a number (to_int gives 0)
+'0' -> 0
+sum 33
+102 3 12
+16 true 1000 0.5
+21/2/0.1

@@ -1,0 +1,13 @@
+'1h30m': 5400s = 1h30m
+'45s': 45s = 45s
+'2h5s': 7205s = 2h5s
+' 90m ': 5400s = 1h30m
+'1h30': invalid
+'m5': invalid
+'': invalid
+'3d': invalid
+'0s': 0s = 0s
+sum 5h50s
+session 6h30m, midpoint 12:45:00
+open + 1h30m15s = 11:00:15
+null null 59

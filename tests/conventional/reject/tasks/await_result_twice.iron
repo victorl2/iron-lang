@@ -1,0 +1,22 @@
+// expect: E0325
+// The result of a pricing task is awaited once for the report and again for
+// the total: a handle gives its result once.
+func price_basket(qtys: [Int], prices: [Int]) -> Int {
+    var total = 0
+    for i in range(qtys.len()) {
+        total += qtys[i] * prices[i]
+    }
+    return total
+}
+
+func main() {
+    val qtys = [10, 20, 5]
+    val prices = [100, 50, 400]
+    val cash = 1500
+    val basket = spawn("basket") {
+        return price_basket(qtys, prices)
+    }
+    println("basket value {await basket}")
+    val total = cash + await basket
+    println("account value {total}")
+}

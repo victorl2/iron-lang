@@ -1,0 +1,59 @@
+// expect: E0377
+// A publisher delivers an event to its listeners; one kind of listener
+// reacts by registering another listener, through a helper that is given
+// the publisher: the list grows while the loop over it runs.
+interface Listener {
+    readonly func wants_more() -> Bool
+    readonly func name() -> String
+}
+
+object Logger impl Listener {
+    readonly func wants_more() -> Bool {
+        return false
+    }
+    readonly func name() -> String {
+        return "logger"
+    }
+}
+
+object Fanout impl Listener {
+    val copies: Int
+    readonly func wants_more() -> Bool {
+        return self.copies > 0
+    }
+    readonly func name() -> String {
+        return "fanout {self.copies}"
+    }
+}
+
+object Publisher {
+    var listeners: [Listener]
+    var delivered: Int
+
+    init() {
+        self.listeners = []
+        self.delivered = 0
+    }
+}
+
+func subscribe(var p: Publisher, l: Listener) {
+    p.listeners.push(l.copy())
+}
+
+func publish(var p: Publisher, event: String) {
+    for l in p.listeners {
+        p.delivered += 1
+        if l.wants_more() {
+            subscribe(p, Logger())
+        }
+        println("{event} -> {l.name()}")
+    }
+}
+
+func main() {
+    var p = Publisher()
+    subscribe(p, Fanout(1))
+    subscribe(p, Logger())
+    publish(p, "open")
+    println("{p.delivered} deliveries to {p.listeners.len()} listeners")
+}

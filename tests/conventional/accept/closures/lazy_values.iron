@@ -1,0 +1,67 @@
+// Deferred work: a generic value that runs its function on first use and
+// remembers the result, and a list of deferred report sections.
+object Lazy[T] {
+    val make: func() -> T
+    var value: T?
+    var runs: Int
+
+    init(make: func() -> T) {
+        self.make = make
+        self.value = null
+        self.runs = 0
+    }
+
+    func get() -> T {
+        val have = self.value
+        if have != null {
+            return have
+        }
+        val made = self.make()
+        self.runs += 1
+        self.value = made
+        return made
+    }
+}
+
+object Section {
+    val title: String
+    val body: func() -> String
+}
+
+func main() {
+    var computed = 0
+    var total = Lazy[Int](func() -> Int {
+        computed += 1
+        var sum = 0
+        for i in range(101) {
+            sum += i
+        }
+        return sum
+    })
+    println("before: computed {computed}")
+    println("{total.get()} {total.get()} {total.get()}")
+    println("after: computed {computed}, runs {total.runs}")
+
+    var banner = Lazy[String](func() -> String { return "=".repeat(12) })
+    println(banner.get())
+
+    val trades: shared [Int] = shared [120, -40, 310, -15, 60]
+    val sections = [
+        Section("count", func() -> String { return "{trades.len()} trades" }),
+        Section("net", func() -> String { return "net {trades.sum()}" }),
+        Section("wins", func() -> String {
+            val wins = trades.filter(func(t) { return t > 0 })
+            return "{wins.len()} wins worth {wins.sum()}"
+        }),
+    ]
+    val wanted = ["net", "wins"]
+    for s in sections {
+        if wanted.contains(s.title) {
+            println("{s.title}: {s.body()}")
+        } else {
+            println("{s.title}: skipped")
+        }
+    }
+    println(banner.get())
+    println("banner runs {banner.runs}")
+}

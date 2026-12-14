@@ -1,0 +1,115 @@
+// Parse order commands typed as text, reporting precise errors.
+enum Side {
+    Buy,
+    Sell,
+}
+
+object Order {
+    val side: Side
+    val qty: Int
+    val symbol: String
+    val limit_cents: Int?
+}
+
+enum Parsed {
+    Ok(Order),
+    Err(String),
+}
+
+func is_digits(s: String) -> Bool {
+    if s.len() == 0 {
+        return false
+    }
+    for i in range(s.byte_len()) {
+        val b = s.byte_at(i)
+        if b < 48 or b > 57 {
+            return false
+        }
+    }
+    return true
+}
+
+func parse_price(s: String) -> Int? {
+    val dot = s.index_of(".")
+    if dot < 0 {
+        if not is_digits(s) {
+            return null
+        }
+        return s.to_int() * 100
+    }
+    val whole = s.substring(0, dot)
+    val frac = s.substring(dot + 1, s.len())
+    if not is_digits(whole) or not is_digits(frac) or frac.len() != 2 {
+        return null
+    }
+    return whole.to_int() * 100 + frac.to_int()
+}
+
+func parse(cmd: String) -> Parsed {
+    var words: [String] = []
+    for w in cmd.trim().split(" ") {
+        if w.len() > 0 {
+            words.push(w)
+        }
+    }
+    if words.len() != 3 and words.len() != 5 {
+        return Parsed.Err("expected 3 or 5 words, got {words.len()}")
+    }
+    var side = Side.Buy
+    val verb = words[0].upper()
+    if verb == "SELL" {
+        side = Side.Sell
+    } elif verb != "BUY" {
+        return Parsed.Err("unknown verb '{words[0]}'")
+    }
+    if not is_digits(words[1]) {
+        return Parsed.Err("bad quantity '{words[1]}'")
+    }
+    val symbol = words[2].upper()
+    if words.len() == 3 {
+        return Parsed.Ok(Order(side, words[1].to_int(), symbol, null))
+    }
+    if words[3] != "@" {
+        return Parsed.Err("expected '@' before the price")
+    }
+    val price = parse_price(words[4])
+    if price == null {
+        return Parsed.Err("bad price '{words[4]}'")
+    }
+    return Parsed.Ok(Order(side, words[1].to_int(), symbol, price))
+}
+
+func describe(o: Order) -> String {
+    var text = "{o.side} {o.qty} {o.symbol}"
+    val limit = o.limit_cents
+    if limit != null {
+        text += " limit {limit} cents"
+    } else {
+        text += " at market"
+    }
+    return text
+}
+
+func main() {
+    val commands = [
+        "buy 100 acme @ 12.50",
+        "  SELL   25 zed  ",
+        "hold 5 qq",
+        "buy ten acme",
+        "sell 3 qq @ 1.5",
+        "buy 1 qq for 7",
+        "sell 9 qq @ 7",
+        "buy",
+    ]
+    var ok = 0
+    for cmd in commands {
+        match parse(cmd) {
+            Parsed.Ok(order) -> {
+                ok += 1
+                println("ok:  {describe(order)}")
+            }
+            Parsed.Err(why) -> println("err: {why}")
+        }
+    }
+    println("{ok} of {commands.len()} accepted")
+}

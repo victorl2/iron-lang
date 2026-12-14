@@ -1,0 +1,50 @@
+// expect: E0377
+// A portfolio method walks its holdings and calls another method that removes
+// the flat ones from the same list.
+object Holding {
+    val symbol: String
+    var qty: Int
+
+    init(symbol: String, qty: Int) {
+        self.symbol = symbol
+        self.qty = qty
+    }
+}
+
+object Portfolio {
+    var holdings: [Holding]
+    var closed: [String]
+
+    init() {
+        self.holdings = []
+        self.closed = []
+    }
+
+    func close(symbol: String) {
+        for i in range(self.holdings.len()) {
+            if self.holdings[i].symbol == symbol {
+                self.holdings.remove(i)
+                self.closed.push(symbol)
+                return
+            }
+        }
+    }
+
+    func sweep() {
+        for h in self.holdings {
+            if h.qty == 0 {
+                self.close(h.symbol)
+            }
+        }
+    }
+}
+
+func main() {
+    var p = Portfolio()
+    p.holdings.push(Holding("VALE3", 0))
+    p.holdings.push(Holding("PETR4", 100))
+    p.holdings.push(Holding("ITUB4", 0))
+    p.holdings.push(Holding("BBDC4", 30))
+    p.sweep()
+    println("{p.holdings.len()} open, closed {", ".join(p.closed)}")
+}

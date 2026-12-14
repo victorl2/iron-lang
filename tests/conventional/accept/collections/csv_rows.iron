@@ -1,0 +1,61 @@
+// Parse CSV text into rows of fields, total a column and print an aligned table.
+func parse(text: String) -> [[String]] {
+    var rows: [[String]] = []
+    for line in text.split("\n") {
+        val trimmed = line.trim()
+        if trimmed.len() == 0 {
+            continue
+        }
+        rows.push(trimmed.split(","))
+    }
+    return rows
+}
+
+func column(rows: [[String]], name: String) -> Int {
+    for i in range(rows[0].len()) {
+        if rows[0][i] == name {
+            return i
+        }
+    }
+    return -1
+}
+
+func column_total(rows: [[String]], col: Int) -> Int {
+    var total = 0
+    var r = 1
+    while r < rows.len() {
+        total += rows[r][col].to_int()
+        r += 1
+    }
+    return total
+}
+
+func widest(rows: [[String]]) -> [Int] {
+    var w = fill(rows[0].len(), 0)
+    for row in rows {
+        for i in range(row.len()) {
+            w[i] = max(w[i], row[i].len())
+        }
+    }
+    return w
+}
+
+func main() {
+    val text = "date,symbol,qty,price\n2024-01-02,VALE3,100,6850\n2024-01-02,PETR4,300,3712\n\n2024-01-03,VALE3,50,6901\n"
+    var rows = parse(text)
+    println("rows {rows.len()} columns {rows[0].len()}")
+    val qty = column(rows, "qty")
+    println("qty column {qty} total {column_total(rows, qty)}")
+    println("missing column {column(rows, "fee")}")
+    val w = widest(rows)
+    for row in rows {
+        var cells: [String] = []
+        for i in range(row.len()) {
+            cells.push(row[i].pad_right(w[i], " "))
+        }
+        println("|" + "|".join(cells) + "|")
+    }
+    rows[1][2] = "150"
+    rows.push(["2024-01-04", "ITUB4", "10", "3300"])
+    println("after edit: rows {rows.len()} total {column_total(rows, qty)}")
+}

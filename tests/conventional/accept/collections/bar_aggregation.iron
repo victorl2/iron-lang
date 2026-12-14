@@ -1,0 +1,56 @@
+// Aggregate one-minute bars into larger bars with slices of the bar list.
+object Bar {
+    val open: Int
+    val high: Int
+    val low: Int
+    val close: Int
+    val volume: Int
+}
+
+func merge(chunk: [Bar]) -> Bar {
+    var high = chunk[0].high
+    var low = chunk[0].low
+    var volume = 0
+    for b in chunk {
+        high = max(high, b.high)
+        low = min(low, b.low)
+        volume += b.volume
+    }
+    return Bar(chunk[0].open, high, low, chunk[chunk.len() - 1].close, volume)
+}
+
+func aggregate(bars: [Bar], size: Int) -> [Bar] {
+    var out: [Bar] = []
+    var start = 0
+    while start < bars.len() {
+        val stop = min(start + size, bars.len())
+        out.push(merge(bars[start..stop]))
+        start = stop
+    }
+    return out
+}
+
+func typical(bars: [Bar]) -> [Int] {
+    return bars.map(func(b: Bar) -> Int { return (b.high + b.low + b.close) / 3 })
+}
+
+func main() {
+    val minute = [
+        Bar(100, 103, 99, 102, 10),
+        Bar(102, 106, 101, 105, 20),
+        Bar(105, 105, 100, 101, 15),
+        Bar(101, 102, 97, 98, 30),
+        Bar(98, 99, 95, 96, 25),
+        Bar(96, 101, 96, 100, 5),
+        Bar(100, 104, 100, 103, 12),
+    ]
+    val three = aggregate(minute, 3)
+    println("{minute.len()} bars -> {three.len()}")
+    for b in three {
+        println("o {b.open} h {b.high} l {b.low} c {b.close} v {b.volume}")
+    }
+    val tp = typical(three)
+    println("typical {tp[0]} {tp[1]} {tp[2]}")
+    val whole = aggregate(minute, 100)
+    println("day o {whole[0].open} h {whole[0].high} l {whole[0].low} c {whole[0].close} v {whole[0].volume}")
+}

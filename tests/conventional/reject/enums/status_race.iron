@@ -1,0 +1,32 @@
+// expect: E0379
+// A worker task reports its progress by assigning a status variable that
+// the main task reads at the same time, without a mutex.
+enum Status {
+    Starting,
+    Running(Int),
+    Done(Int),
+}
+
+func show(s: Status) -> String {
+    match s {
+        Status.Starting -> return "starting"
+        Status.Running(n) -> return "running {n}"
+        Status.Done(n) -> return "done {n}"
+    }
+}
+
+func main() {
+    var status = Status.Starting
+    val worker = spawn("worker") {
+        var total = 0
+        for i in range(1000) {
+            total += i
+            status = Status.Running(i)
+        }
+        status = Status.Done(total)
+        return total
+    }
+    println(show(status))
+    val total = await worker
+    println("{total} {show(status)}")
+}

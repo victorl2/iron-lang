@@ -1,0 +1,22 @@
+// expect: E0379
+// A task appends fills to a list while the code that started it reads the same list.
+object Fill {
+    val qty: Int
+    val price: Int
+}
+
+func main() {
+    var fills: [Fill] = [Fill(10, 100)]
+    val feed = spawn("feed") {
+        for i in range(1000) {
+            fills.push(Fill(i, 100 + i))
+        }
+        return 1000
+    }
+    var seen = 0
+    for f in fills {
+        seen += f.qty
+    }
+    val n = await feed
+    println("fed {n}, saw {seen}, have {fills.len()}")
+}

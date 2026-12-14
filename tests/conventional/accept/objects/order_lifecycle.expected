@@ -1,0 +1,10 @@
+0 false #1 New 0/100 avg=0
+true false
+30 0 70 0
+#1 Filled 100/100 avg=49 cancel=false
+true 0 #2 Cancelled 4/10 avg=20
+false false #3 Rejected 0/0 avg=0
+#1: working, fill 30@49, fill 70@50
+#2: working, fill 4@20, cancelled with 6 left, audited
+#3: rejected: bad quantity
+3 4

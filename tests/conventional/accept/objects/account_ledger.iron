@@ -1,0 +1,76 @@
+// A ledger object owns its entries and a map of balances per account;
+// transfers either post two entries or are refused.
+object Entry {
+    val account: String
+    val amount: Int
+    val memo: String
+}
+
+object Ledger {
+    var entries: [Entry]
+    var balances: Map[String, Int]
+    var refused: Int
+
+    init() {
+        self.entries = []
+        self.balances = Map()
+        self.refused = 0
+    }
+
+    func post(account: String, amount: Int, memo: String) {
+        self.entries.push(Entry(account, amount, memo))
+        self.balances.put(account, self.balances.get_or(account, 0) + amount)
+    }
+
+    readonly func balance(account: String) -> Int {
+        return self.balances.get_or(account, 0)
+    }
+
+    func transfer(from: String, to: String, amount: Int) -> Bool {
+        if amount <= 0 or self.balance(from) < amount {
+            self.refused += 1
+            return false
+        }
+        self.post(from, 0 - amount, "to {to}")
+        self.post(to, amount, "from {from}")
+        return true
+    }
+
+    readonly func history(account: String) -> [String] {
+        var out: [String] = []
+        for e in self.entries {
+            if e.account == account {
+                out.push("{e.amount} ({e.memo})")
+            }
+        }
+        return out
+    }
+
+    readonly func total() -> Int {
+        var t = 0
+        for e in self.entries {
+            t += e.amount
+        }
+        return t
+    }
+}
+
+func main() {
+    var ledger = Ledger()
+    ledger.post("cash", 1000, "opening")
+    ledger.post("fees", 0, "opening")
+    println("{ledger.transfer("cash", "margin", 400)}")
+    println("{ledger.transfer("margin", "fees", 25)}")
+    println("{ledger.transfer("margin", "cash", 500)}")
+    println("{ledger.transfer("nobody", "cash", 1)}")
+    println("{ledger.transfer("cash", "fees", 0)}")
+    var names = ledger.balances.keys()
+    names.sort()
+    for n in names {
+        println("{n}: {ledger.balance(n)}")
+    }
+    for line in ledger.history("margin") {
+        println("margin {line}")
+    }
+    println("entries={ledger.entries.len()} refused={ledger.refused} total={ledger.total()}")
+}

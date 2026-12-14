@@ -1,0 +1,85 @@
+// Commands as enum values whose payloads hold function values; a queue of
+// them is run in order against an account.
+object Account {
+    var cash: Int
+    var log: [String]
+
+    init(cash: Int) {
+        self.cash = cash
+        self.log = []
+    }
+}
+
+enum Command {
+    Adjust(String, func(Int) -> Int),
+    Check(String, func(Int) -> Bool),
+    Note(String),
+}
+
+func deposit(n: Int) -> Command {
+    return Command.Adjust("deposit {n}", func(cash: Int) -> Int { return cash + n })
+}
+
+func withdraw(n: Int) -> Command {
+    return Command.Adjust("withdraw {n}", func(cash: Int) -> Int { return cash - n })
+}
+
+func interest(percent: Int) -> Command {
+    return Command.Adjust("interest {percent}%", func(cash: Int) -> Int { return cash + cash * percent / 100 })
+}
+
+func at_least(n: Int) -> Command {
+    return Command.Check("at least {n}", func(cash: Int) -> Bool { return cash >= n })
+}
+
+func run(var account: Account, commands: [Command]) -> Int {
+    var failed = 0
+    for c in commands {
+        match c {
+            Command.Adjust(name, change) -> {
+                val before = account.cash
+                account.cash = change(before)
+                account.log.push("{name}: {before} -> {account.cash}")
+            }
+            Command.Check(name, holds) -> {
+                if holds(account.cash) {
+                    account.log.push("{name}: ok")
+                } else {
+                    failed += 1
+                    account.log.push("{name}: FAILED at {account.cash}")
+                }
+            }
+            Command.Note(text) -> account.log.push("# {text}")
+        }
+    }
+    return failed
+}
+
+func main() {
+    var account = Account(1000)
+    var queue: [Command] = [
+        Command.Note("month start"),
+        deposit(500),
+        at_least(1200),
+        withdraw(1300),
+        at_least(1200),
+        interest(10),
+    ]
+    queue.push(Command.Note("month end"))
+    queue.push(at_least(220))
+
+    val failed = run(account, queue)
+    for line in account.log {
+        println(line)
+    }
+    println("cash {account.cash}, {failed} failed of {queue.len()} commands")
+
+    val adjustments = queue.filter(func(c) {
+        match c {
+            Command.Adjust(name, change) -> return true
+            else -> return false
+        }
+        return false
+    })
+    println("{adjustments.len()} adjustments")
+}

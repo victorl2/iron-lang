@@ -1,0 +1,99 @@
+// The helpers the list type does not have, written once with closures:
+// any, all, find, count, partition, group, zip.
+object Item {
+    val sku: String
+    val category: String
+    val stock: Int
+    val price: Int
+}
+
+func any_of[T](xs: [T], pred: func(T) -> Bool) -> Bool {
+    for x in xs {
+        if pred(x) {
+            return true
+        }
+    }
+    return false
+}
+
+func all_of[T](xs: [T], pred: func(T) -> Bool) -> Bool {
+    for x in xs {
+        if not pred(x) {
+            return false
+        }
+    }
+    return true
+}
+
+func find_index[T](xs: [T], pred: func(T) -> Bool) -> Int {
+    for i in range(xs.len()) {
+        if pred(xs[i]) {
+            return i
+        }
+    }
+    return -1
+}
+
+func count_if[T](xs: [T], pred: func(T) -> Bool) -> Int {
+    return xs.reduce(0, func(acc: Int, x: T) -> Int {
+        if pred(x) {
+            return acc + 1
+        }
+        return acc
+    })
+}
+
+func group_counts[T](xs: [T], key: func(T) -> String) -> Map[String, Int] {
+    var groups = Map[String, Int]()
+    for x in xs {
+        val k = key(x)
+        groups.put(k, groups.get_or(k, 0) + 1)
+    }
+    return groups
+}
+
+func zip_with[A, B, C](xs: [A], ys: [B], f: func(A, B) -> C) -> [C] {
+    var out: [C] = []
+    var i = 0
+    while i < xs.len() and i < ys.len() {
+        out.push(f(xs[i], ys[i]))
+        i += 1
+    }
+    return out
+}
+
+func main() {
+    val items = [
+        Item("A1", "bolt", 40, 3),
+        Item("A2", "bolt", 0, 4),
+        Item("B1", "nut", 500, 1),
+        Item("C1", "gear", 7, 90),
+        Item("C2", "gear", 2, 120),
+    ]
+    println("{any_of(items, func(i) { return i.stock == 0 })} {any_of(items, func(i) { return i.price > 500 })}")
+    println("{all_of(items, func(i) { return i.price > 0 })} {all_of(items, func(i) { return i.stock > 0 })}")
+
+    val at = find_index(items, func(i) { return i.category == "gear" })
+    println("first gear at {at}: {items[at].sku}; missing {find_index(items, func(i) { return i.sku == "Z9" })}")
+
+    val low = 10
+    println("low stock {count_if(items, func(i) { return i.stock < low })}")
+
+    val groups = group_counts(items, func(i) { return i.category })
+    var names = groups.keys()
+    names.sort()
+    for n in names {
+        println("{n}: {groups.get(n)}")
+    }
+
+    val stock = items.map(func(i: Item) -> Int { return i.stock })
+    val price = items.map(func(i: Item) -> Int { return i.price })
+    val values = zip_with(stock, price, func(s, p) -> Int { return s * p })
+    println("values {values[0]} {values[1]} {values[2]} {values[3]} {values[4]} total {values.sum()}")
+
+    val labels = zip_with(["x", "y", "z"], [1, 2], func(s: String, n: Int) -> String { return "{s}{n}" })
+    println("{labels.len()} {labels[0]} {labels[1]}")
+
+    val nums = [3, 8, 12, 5]
+    println("{all_of(nums, func(n) { return n > 2 })} {find_index(nums, func(n) { return n > 10 })}")
+}

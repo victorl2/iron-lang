@@ -1,0 +1,103 @@
+// Generic helpers over a result enum: map, and_then, unwrap_or and
+// collecting a list of results, used for reading a small price table.
+enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+func map_ok[T, U, E](r: Result[T, E], f: func(T) -> U) -> Result[U, E] {
+    match r {
+        Result.Ok(v) -> return Result.Ok(f(v))
+        Result.Err(e) -> return Result.Err(e)
+    }
+}
+
+func and_then[T, U, E](r: Result[T, E], f: func(T) -> Result[U, E]) -> Result[U, E] {
+    match r {
+        Result.Ok(v) -> return f(v)
+        Result.Err(e) -> return Result.Err(e)
+    }
+}
+
+func unwrap_or[T, E](r: Result[T, E], fallback: T) -> T {
+    match r {
+        Result.Ok(v) -> return v
+        Result.Err(_) -> return fallback
+    }
+}
+
+func is_ok[T, E](r: Result[T, E]) -> Bool {
+    match r {
+        Result.Ok(_) -> return true
+        Result.Err(_) -> return false
+    }
+}
+
+// All the values, or the first error.
+func collect(rs: [Result[Int, String]]) -> Result[[Int], String] {
+    var out: [Int] = []
+    for r in rs {
+        match r {
+            Result.Ok(v) -> out.push(v)
+            Result.Err(e) -> return Result.Err(e)
+        }
+    }
+    return Result.Ok(out.take())
+}
+
+func parse_cents(text: String) -> Result[Int, String] {
+    val parts = text.split(".")
+    if parts.len() != 2 or parts[1].len() != 2 {
+        return Result.Err("'{text}' is not a price")
+    }
+    return Result.Ok(parts[0].to_int() * 100 + parts[1].to_int())
+}
+
+func positive(n: Int) -> Result[Int, String] {
+    if n <= 0 {
+        return Result.Err("price must be positive")
+    }
+    return Result.Ok(n)
+}
+
+func read_price(text: String) -> Result[Int, String] {
+    return and_then(parse_cents(text), positive)
+}
+
+func show(r: Result[Int, String]) -> String {
+    match r {
+        Result.Ok(v) -> return "ok {v}"
+        Result.Err(e) -> return "error {e}"
+    }
+}
+
+func total_of(texts: [String]) -> String {
+    var rs: [Result[Int, String]] = []
+    for t in texts {
+        rs.push(read_price(t))
+    }
+    match collect(rs) {
+        Result.Ok(values) -> return "total {values.sum()} of {values.len()}"
+        Result.Err(e) -> return "failed: {e}"
+    }
+}
+
+func main() {
+    for text in ["12.50", "0.00", "7", "3.5", "100.01"] {
+        val r = read_price(text)
+        val with_fee = map_ok(r, func(c: Int) -> Int { return c + 25 })
+        val label = map_ok(r, func(c: Int) -> String { return "{c / 100} units" })
+        println("{text}: {show(r)} | {show(with_fee)} | {unwrap_or(label, "n/a")} | {is_ok(r)}")
+    }
+    println(total_of(["1.00", "2.50", "10.25"]))
+    println(total_of(["1.00", "oops", "0.00"]))
+    println(total_of([]))
+    val limit = 500
+    val capped = and_then(read_price("9.99"), func(c: Int) -> Result[Int, String] {
+        if c > limit {
+            return Result.Err("{c} above {limit}")
+        }
+        return Result.Ok(c)
+    })
+    println(show(capped))
+}

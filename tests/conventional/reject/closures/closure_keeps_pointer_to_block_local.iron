@@ -1,0 +1,18 @@
+// expect: E0376
+// Mistake: a closure that holds a pointer to a local of an inner block is
+// called after the block has ended.
+object Quote {
+    val bid: Int
+    val ask: Int
+}
+
+func main() {
+    var spread: func() -> Int = func() -> Int { return 0 }
+    {
+        val latest = Quote(100, 103)
+        val p: *Quote = latest
+        spread = func() -> Int { return p.ask - p.bid }
+        println("inside {spread()}")
+    }
+    println("outside {spread()}")
+}

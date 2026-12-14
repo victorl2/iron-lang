@@ -1,0 +1,9 @@
+hello there
+total 6
+count 2
+total 16
+unknown command: nope
+count 4
+add N...; count; echo WORDS...
+trimmed
+8 commands, 3 handlers, original counter calls=0

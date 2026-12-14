@@ -1,0 +1,76 @@
+// Callbacks that may be absent: a transfer job whose progress and
+// completion handlers start as do-nothing functions and can be replaced
+// (an optional function type cannot be written, so "absent" is a no-op).
+object Transfer {
+    val name: String
+    val chunks: [Int]
+    var on_progress: func(Int, Int) -> Void
+    var on_done: func(String) -> Void
+
+    init(name: String, chunks: [Int]) {
+        self.name = name
+        self.chunks = chunks.copy()
+        self.on_progress = func(sent: Int, total: Int) {}
+        self.on_done = func(text: String) {}
+    }
+
+    func run() -> Int {
+        var total = 0
+        for c in self.chunks {
+            total += c
+        }
+        var sent = 0
+        for c in self.chunks {
+            sent += c
+            self.on_progress(sent, total)
+        }
+        self.on_done("{self.name}: {sent} bytes")
+        return sent
+    }
+}
+
+func ignore_progress(sent: Int, total: Int) {
+}
+
+func first_handler(handlers: [func(Int) -> Int], wanted: Int, fallback: func(Int) -> Int) -> func(Int) -> Int {
+    for h in handlers {
+        if h(0) == wanted {
+            return h
+        }
+    }
+    return fallback
+}
+
+func main() {
+    var quiet = Transfer("quiet.bin", [10, 20])
+    println("quiet sent {quiet.run()}")
+
+    var messages = 0
+    var last = ""
+    var t = Transfer("bars.csv", [100, 300, 400, 200])
+    val steps = shared [0]
+    t.on_progress = func(sent: Int, total: Int) {
+        steps.push(sent * 100 / total)
+    }
+    t.on_done = func(text: String) {
+        messages += 1
+        last = text
+    }
+    println("sent {t.run()}")
+    println("progress {steps[1]}% {steps[2]}% {steps[3]}% {steps[4]}%")
+    println("{messages} message: {last}")
+
+    t.on_progress = ignore_progress
+    t.run()
+    println("{steps.len()} marks, {messages} messages")
+
+    val handlers: [func(Int) -> Int] = [
+        func(x: Int) -> Int { return x + 1 },
+        func(x: Int) -> Int { return x + 2 },
+    ]
+    val zero = func(x: Int) -> Int { return 0 }
+    val two = first_handler(handlers, 2, zero)
+    val nine = first_handler(handlers, 9, zero)
+    println("found {two(40)}")
+    println("missing {nine(40)}")
+}

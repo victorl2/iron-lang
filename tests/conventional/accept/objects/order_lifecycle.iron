@@ -1,0 +1,111 @@
+// An order object with an enum state; methods move it through its life
+// and refuse transitions that are not allowed.
+enum Status {
+    New,
+    Working,
+    PartFilled,
+    Filled,
+    Cancelled,
+    Rejected,
+}
+
+object Order {
+    val id: Int
+    val qty: Int
+    val limit: Int
+    var filled: Int
+    var paid: Int
+    var status: Status
+    var events: [String]
+
+    init(id: Int, qty: Int, limit: Int) {
+        self.id = id
+        self.qty = qty
+        self.limit = limit
+        self.filled = 0
+        self.paid = 0
+        self.status = Status.New
+        self.events = []
+    }
+
+    readonly func is_open() -> Bool {
+        return self.status == Status.Working or self.status == Status.PartFilled
+    }
+
+    readonly func remaining() -> Int {
+        return self.qty - self.filled
+    }
+
+    readonly func avg_price() -> Int {
+        if self.filled == 0 {
+            return 0
+        }
+        return self.paid / self.filled
+    }
+
+    func accept() -> Bool {
+        if self.status != Status.New {
+            return false
+        }
+        if self.qty <= 0 {
+            self.status = Status.Rejected
+            self.events.push("rejected: bad quantity")
+            return false
+        }
+        self.status = Status.Working
+        self.events.push("working")
+        return true
+    }
+
+    func fill(qty: Int, price: Int) -> Int {
+        if not self.is_open() or price > self.limit {
+            return 0
+        }
+        val n = min(qty, self.remaining())
+        self.filled += n
+        self.paid += n * price
+        if self.remaining() == 0 {
+            self.status = Status.Filled
+        } else {
+            self.status = Status.PartFilled
+        }
+        self.events.push("fill {n}@{price}")
+        return n
+    }
+
+    func cancel() -> Bool {
+        if not self.is_open() {
+            return false
+        }
+        self.status = Status.Cancelled
+        self.events.push("cancelled with {self.remaining()} left")
+        return true
+    }
+
+    readonly func summary() -> String {
+        return "#{self.id} {self.status} {self.filled}/{self.qty} avg={self.avg_price()}"
+    }
+}
+
+func main() {
+    var a = Order(1, 100, 50)
+    println("{a.fill(10, 49)} {a.cancel()} {a.summary()}")
+    println("{a.accept()} {a.accept()}")
+    println("{a.fill(30, 49)} {a.fill(30, 51)} {a.fill(100, 50)} {a.fill(1, 1)}")
+    println("{a.summary()} cancel={a.cancel()}")
+
+    var b = Order(2, 10, 20)
+    b.accept()
+    b.fill(4, 20)
+    println("{b.cancel()} {b.fill(1, 20)} {b.summary()}")
+
+    var c = Order(3, 0, 20)
+    println("{c.accept()} {c.is_open()} {c.summary()}")
+
+    var orders = [a.copy(), b.copy(), c.copy()]
+    orders[1].events.push("audited")
+    for o in orders {
+        println("#{o.id}: {", ".join(o.events)}")
+    }
+    println("{b.events.len()} {orders[1].events.len()}")
+}

@@ -1,0 +1,69 @@
+// Positions built from trades: average cost and realized profit.
+import trade
+
+pub object Position {
+    pub var qty: Int
+    pub var avg_cents: Int
+
+    pub init() {
+        self.qty = 0
+        self.avg_cents = 0
+    }
+}
+
+pub object Book {
+    var positions: Map[String, Position]
+    pub var realized: Int
+
+    pub init() {
+        self.positions = Map[String, Position]()
+        self.realized = 0
+    }
+
+    // Applies a trade. Returns the profit it realized, or null when it only
+    // opened or added to a position.
+    pub func apply(t: Trade) -> Int? {
+        var p = Position()
+        if self.positions.has(t.symbol) {
+            p = self.positions.get(t.symbol)
+        }
+        val delta = t.signed_qty()
+        var result: Int? = null
+        if p.qty == 0 or (p.qty > 0) == (delta > 0) {
+            val cost = abs(p.qty) * p.avg_cents + t.qty * t.price_cents
+            p.qty += delta
+            p.avg_cents = cost / abs(p.qty)
+        } else {
+            val closed = min(abs(p.qty), t.qty)
+            var pnl = (t.price_cents - p.avg_cents) * closed
+            if p.qty < 0 {
+                pnl = -pnl
+            }
+            self.realized += pnl
+            result = pnl
+            p.qty += delta
+            if t.qty > closed {
+                p.avg_cents = t.price_cents
+            }
+        }
+        if p.qty == 0 {
+            self.positions.remove(t.symbol)
+        } else {
+            self.positions.put(t.symbol, p)
+        }
+        return result
+    }
+
+    pub readonly func symbols() -> [String] {
+        var names = self.positions.keys()
+        names.sort()
+        return names
+    }
+
+    pub readonly func position(symbol: String) -> Position? {
+        if not self.positions.has(symbol) {
+            return null
+        }
+        return self.positions.get(symbol)
+    }
+}

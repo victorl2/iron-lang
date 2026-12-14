@@ -1,0 +1,92 @@
+// Generic functions constrained by an interface, used with two unrelated
+// object types; the functions are instantiated per type, not dispatched.
+interface Scored {
+    readonly func score() -> Int
+    readonly func label() -> String
+}
+
+object Stock impl Scored {
+    val symbol: String
+    val momentum: Int
+    val volatility: Int
+
+    readonly func score() -> Int {
+        return self.momentum * 10 - self.volatility
+    }
+    readonly func label() -> String {
+        return self.symbol
+    }
+}
+
+object Venue impl Scored {
+    val name: String
+    val fill_rate: Int
+    val fee: Int
+
+    readonly func score() -> Int {
+        return self.fill_rate - self.fee * 3
+    }
+    readonly func label() -> String {
+        return "venue {self.name}"
+    }
+}
+
+func best[T: Scored](xs: [T]) -> T {
+    var b = 0
+    for i in range(xs.len()) {
+        if xs[i].score() > xs[b].score() {
+            b = i
+        }
+    }
+    return xs[b]
+}
+
+func above[T: Scored](xs: [T], floor: Int) -> [T] {
+    var out: [T] = []
+    for x in xs {
+        if x.score() >= floor {
+            out.push(x)
+        }
+    }
+    return out
+}
+
+// Insertion sort by score, highest first; equal scores keep their order.
+func ranked[T: Scored](xs: [T]) -> [T] {
+    var out: [T] = []
+    for x in xs {
+        var i = 0
+        while i < out.len() and out[i].score() >= x.score() {
+            i += 1
+        }
+        out.insert(i, x)
+    }
+    return out
+}
+
+func labels[T: Scored](xs: [T]) -> String {
+    var parts: [String] = []
+    for x in xs {
+        parts.push("{x.label()}={x.score()}")
+    }
+    return " ".join(parts)
+}
+
+func main() {
+    val stocks = [
+        Stock("ACME", 5, 20),
+        Stock("ZETA", 9, 70),
+        Stock("OMNI", 2, 5),
+        Stock("KILO", 6, 40),
+        Stock("PICO", 3, 10),
+    ]
+    println(labels(stocks))
+    println(labels(ranked(stocks)))
+    val top = best(stocks)
+    println("best {top.symbol} momentum={top.momentum}")
+    println("{labels(above(stocks, 20))} | {above(stocks, 1000).len()}")
+
+    val venues = [Venue("A", 90, 10), Venue("B", 75, 2), Venue("C", 60, 0)]
+    println(labels(ranked(venues)))
+    println("best {best(venues).label()} fee={best(venues).fee}")
+}

@@ -1,0 +1,77 @@
+// A reader task sends raw lines over a channel and null at the end; the
+// main task parses and totals them. One producer, so the order is fixed.
+object Tick {
+    val symbol: String
+    val price: Int
+}
+
+func parse_tick(line: String) -> Tick? {
+    val parts = line.split("=")
+    if parts.len() != 2 {
+        return null
+    }
+    val price = parts[1].trim().to_int()
+    if price <= 0 {
+        return null
+    }
+    return Tick(parts[0].trim().upper(), price)
+}
+
+func main() {
+    val feed = "acme=100\nzed = 49\nbroken\nacme=102\nqq=0\n zed=51\nacme=101"
+    val lines = Channel[String?](2)
+    val reader = spawn("reader") {
+        var sent = 0
+        for line in feed.split("\n") {
+            lines.send(line)
+            sent += 1
+        }
+        lines.send(null)
+        return sent
+    }
+    var last = Map[String, Int]()
+    var history = Map[String, String]()
+    var rejected: [String] = []
+    while true {
+        val line = lines.recv()
+        if line == null {
+            break
+        }
+        val tick = parse_tick(line)
+        if tick == null {
+            rejected.push("'" + line + "'")
+            continue
+        }
+        last.put(tick.symbol, tick.price)
+        var trail = history.get_or(tick.symbol, "")
+        if trail.len() > 0 {
+            trail += ">"
+        }
+        trail += tick.price.to_string()
+        history.put(tick.symbol, trail)
+    }
+    val sent = await reader
+    println("lines {sent}, rejected {rejected.len()}: {", ".join(rejected)}")
+    var symbols = last.keys()
+    symbols.sort()
+    for s in symbols {
+        println("{s}: last {last.get(s)} path {history.get(s)}")
+    }
+
+    val results = Channel[String](4)
+    val formatter = spawn("formatter") {
+        for s in symbols {
+            results.send("{s.lower()}@{last.get(s)}")
+        }
+        return symbols.len()
+    }
+    val count = await formatter
+    var joined = ""
+    for i in range(count) {
+        if i > 0 {
+            joined += " "
+        }
+        joined += results.recv()
+    }
+    println(joined)
+}

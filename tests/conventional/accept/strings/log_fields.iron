@@ -1,0 +1,95 @@
+// Pull fields out of log lines: "time level event key=value ..." where any
+// key may be absent.
+object Entry {
+    val time: String
+    val level: String
+    val event: String
+    val fields: Map[String, String]
+}
+
+func parse_entry(line: String) -> Entry? {
+    val words = line.trim().split(" ")
+    if words.len() < 3 {
+        return null
+    }
+    var fields = Map[String, String]()
+    var i = 3
+    while i < words.len() {
+        val eq = words[i].index_of("=")
+        if eq > 0 {
+            fields.put(words[i].substring(0, eq), words[i].substring(eq + 1, words[i].len()))
+        }
+        i += 1
+    }
+    return Entry(words[0], words[1], words[2], fields.take())
+}
+
+func field(e: Entry, key: String) -> String? {
+    if e.fields.has(key) {
+        return e.fields.get(key)
+    }
+    return null
+}
+
+func int_field(e: Entry, key: String) -> Int? {
+    val text = field(e, key)
+    if text == null or text.len() == 0 {
+        return null
+    }
+    return text.to_int()
+}
+
+func seconds(time: String) -> Int {
+    val parts = time.split(":")
+    return parts[0].to_int() * 3600 + parts[1].to_int() * 60 + parts[2].to_int()
+}
+
+func main() {
+    val log = """09:30:00 INFO open
+09:30:05 INFO fill id=7 qty=100 px=12.5
+09:30:09 WARN reject id=8 reason=limit
+garbage
+09:31:15 INFO fill id=9 qty=40 px=12.75 venue=X
+09:31:20 INFO fill id=10 qty= px=13
+16:00:00 INFO close"""
+    var entries: [Entry] = []
+    var bad = 0
+    for line in log.split("\n") {
+        val e = parse_entry(line)
+        if e == null {
+            bad += 1
+        } else {
+            entries.push(e.copy())
+        }
+    }
+    println("{entries.len()} entries, {bad} bad")
+    var filled = 0
+    var notional = 0.0
+    for e in entries {
+        if e.event != "fill" {
+            continue
+        }
+        val qty = int_field(e, "qty")
+        val px = field(e, "px")
+        if qty == null or px == null {
+            println("{e.time} fill without quantity (id {field(e, "id")})")
+            continue
+        }
+        filled += qty
+        notional += Float(qty) * px.to_float()
+        val venue = field(e, "venue")
+        var at = ""
+        if venue != null {
+            at = " on " + venue
+        }
+        println("{e.time} filled {qty} at {px}{at}")
+    }
+    println("filled {filled} notional {notional}")
+    for e in entries {
+        if e.level == "WARN" {
+            println("warning at {e.time}: {e.event} {field(e, "reason")} {field(e, "qty")}")
+        }
+    }
+    val span = seconds(entries[entries.len() - 1].time) - seconds(entries[0].time)
+    println("session {span / 3600}h{(span % 3600) / 60}m, {entries[1].fields.len()} fields in first fill")
+}

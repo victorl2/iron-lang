@@ -1,0 +1,41 @@
+// One day of prices for one symbol.
+pub object Bar {
+    pub val day: Int
+    pub val open: Int
+    pub val high: Int
+    pub val low: Int
+    pub val close: Int
+
+    pub init(day: Int, open: Int, high: Int, low: Int, close: Int) {
+        self.day = day
+        self.open = open
+        self.high = high
+        self.low = low
+        self.close = close
+    }
+
+    // A bar from the fields of a line `day,open,high,low,close`, or null
+    // when the line is not a bar.
+    pub static func parse(line: String) -> Self? {
+        val fields = line.split(",")
+        if fields.len() != 5 {
+            return null
+        }
+        val b = Bar(fields[0].to_int(), fields[1].to_int(), fields[2].to_int(), fields[3].to_int(), fields[4].to_int())
+        if not b.is_valid() {
+            return null
+        }
+        return b
+    }
+
+    pub readonly func is_valid() -> Bool {
+        if self.day <= 0 or self.low <= 0 or self.high < self.low {
+            return false
+        }
+        return self.open >= self.low and self.open <= self.high and self.close >= self.low and self.close <= self.high
+    }
+
+    pub readonly func is_up() -> Bool {
+        return self.close > self.open
+    }
+}

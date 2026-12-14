@@ -1,0 +1,86 @@
+// Optional parameters and returns: an order ticket where limit, stop and
+// tag may each be left out, with defaults filled in one place.
+object Ticket {
+    val symbol: String
+    val qty: Int
+    val limit: Float?
+    val stop: Float?
+    val tag: String?
+}
+
+func order_type(limit: Float?, stop: Float?) -> String {
+    if limit != null and stop != null {
+        return "stop-limit"
+    }
+    if limit != null {
+        return "limit"
+    }
+    if stop != null {
+        return "stop"
+    }
+    return "market"
+}
+
+func make(symbol: String, qty: Int, limit: Float?, stop: Float?, tag: String?) -> Ticket? {
+    if qty == 0 or symbol.len() == 0 {
+        return null
+    }
+    if limit != null and limit <= 0.0 {
+        return null
+    }
+    return Ticket(symbol, qty, limit, stop, tag)
+}
+
+func or_default(tag: String?, fallback: String) -> String {
+    if tag == null {
+        return fallback
+    }
+    return tag
+}
+
+func worst_price(t: Ticket, last: Float) -> Float {
+    val limit = t.limit
+    if limit != null {
+        return limit
+    }
+    val stop = t.stop
+    if stop != null {
+        return stop
+    }
+    return last
+}
+
+func summary(t: Ticket?) -> String {
+    if t == null {
+        return "rejected"
+    }
+    var side = "buy"
+    if t.qty < 0 {
+        side = "sell"
+    }
+    return "{side} {abs(t.qty)} {t.symbol} {order_type(t.limit, t.stop)} [{or_default(t.tag, "untagged")}] limit={t.limit} stop={t.stop}"
+}
+
+func main() {
+    val tickets = [
+        make("ACME", 100, null, null, null),
+        make("ACME", -50, 12.5, null, "take-profit"),
+        make("ZED", 10, null, 48.25, "breakout"),
+        make("ZED", -10, 47.0, 47.5, null),
+        make("", 5, null, null, null),
+        make("QQ", 5, -1.0, null, "typo"),
+    ]
+    var good = 0
+    var exposure = 0.0
+    for t in tickets {
+        println(summary(t))
+        if t != null {
+            good += 1
+            exposure += worst_price(t, 20.0) * Float(t.qty)
+        }
+    }
+    println("{good} of {tickets.len()} valid, exposure {exposure}")
+    val first = tickets[0]
+    val tagged = tickets[2]
+    println("{first != null and first.tag == null} {tagged != null and tagged.tag != null} {tickets[4] == null}")
+}

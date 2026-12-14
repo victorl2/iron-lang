@@ -1,0 +1,32 @@
+// expect: E0376
+// Remembers a pointer to the busiest day's trade list; each day's value is gone when
+// its loop iteration ends.
+object Day {
+    val number: Int
+    var qtys: [Int]
+
+    init(number: Int) {
+        self.number = number
+        self.qtys = []
+        for i in range(number + 2) {
+            self.qtys.push(100 * (i + 1))
+        }
+    }
+
+    readonly func count() -> Int {
+        return self.qtys.len()
+    }
+}
+
+func main() {
+    var busiest: ?*Day = null
+    for n in range(3) {
+        val day = Day(n)
+        if busiest == null or day.count() > busiest.count() {
+            busiest = day
+        }
+    }
+    if busiest != null {
+        println("busiest day {busiest.number} had {busiest.count()} trades")
+    }
+}

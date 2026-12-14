@@ -1,0 +1,112 @@
+// Errors of two layers: a low-level parse error is wrapped into an
+// application error that also covers business rules. The report takes the
+// outer error apart, then the inner one in a second match.
+enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+enum ParseError {
+    Empty,
+    BadDigit(String),
+    TooLong(Int),
+}
+
+enum AppError {
+    Parse(String, ParseError),
+    Insufficient(Int, Int),
+    UnknownAccount(String),
+}
+
+object Request {
+    val who: String
+    val text: String
+}
+
+func parse_amount(text: String) -> Result[Int, ParseError] {
+    if text.len() == 0 {
+        return Result.Err(ParseError.Empty)
+    }
+    if text.len() > 6 {
+        return Result.Err(ParseError.TooLong(text.len()))
+    }
+    for ch in text.chars() {
+        if ch < "0" or ch > "9" {
+            return Result.Err(ParseError.BadDigit(ch))
+        }
+    }
+    return Result.Ok(text.to_int())
+}
+
+func withdraw(balances: Map[String, Int], who: String, text: String) -> Result[Int, AppError] {
+    if not balances.has(who) {
+        return Result.Err(AppError.UnknownAccount(who))
+    }
+    match parse_amount(text) {
+        Result.Err(e) -> return Result.Err(AppError.Parse(text, e))
+        Result.Ok(amount) -> {
+            val have = balances.get(who)
+            if amount > have {
+                return Result.Err(AppError.Insufficient(amount, have))
+            }
+            return Result.Ok(have - amount)
+        }
+    }
+}
+
+func parse_text(e: ParseError) -> String {
+    match e {
+        ParseError.Empty -> return "nothing to read"
+        ParseError.BadDigit(ch) -> return "'{ch}' is not a digit"
+        ParseError.TooLong(n) -> return "{n} characters is too long"
+    }
+}
+
+func explain(e: AppError) -> String {
+    match e {
+        AppError.Parse(text, inner) -> return "cannot read '{text}': {parse_text(inner)}"
+        AppError.Insufficient(want, have) -> return "wants {want}, has {have}"
+        AppError.UnknownAccount(who) -> return "no account for {who}"
+    }
+}
+
+func is_user_error(e: AppError) -> Bool {
+    match e {
+        AppError.Parse(_, _) -> return true
+        else -> return false
+    }
+}
+
+func main() {
+    var balances = Map[String, Int]()
+    balances.put("ann", 500)
+    balances.put("bob", 80)
+    val requests = [
+        Request("ann", "120"),
+        Request("bob", "120"),
+        Request("cy", "5"),
+        Request("ann", "12o"),
+        Request("ann", ""),
+        Request("bob", "1000000"),
+        Request("ann", "380"),
+        Request("ann", "1"),
+    ]
+    var user_errors = 0
+    for r in requests {
+        val who = r.who
+        val text = r.text
+        match withdraw(balances, who, text) {
+            Result.Ok(left) -> {
+                balances.put(who, left)
+                println("{who} -{text}: left {left}")
+            }
+            Result.Err(e) -> {
+                if is_user_error(e) {
+                    user_errors += 1
+                }
+                println("{who} -{text}: {explain(e)}")
+            }
+        }
+    }
+    println("ann {balances.get("ann")} bob {balances.get("bob")} user errors {user_errors}")
+}

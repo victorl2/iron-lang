@@ -1,0 +1,82 @@
+// An elevator controller: the state says where the car is and what it is
+// doing; each tick moves it one step towards the next requested floor.
+enum Direction {
+    Up,
+    Down,
+}
+
+enum Car {
+    Parked(Int),
+    Moving(Int, Direction),
+    DoorsOpen(Int, Int),
+}
+
+func floor_of(c: Car) -> Int {
+    match c {
+        Car.Parked(f) -> return f
+        Car.Moving(f, _) -> return f
+        Car.DoorsOpen(f, _) -> return f
+    }
+}
+
+func tick(c: Car, var requests: [Int]) -> Car {
+    match c {
+        Car.Parked(f) -> {
+            if requests.len() == 0 {
+                return c
+            }
+            val target = requests[0]
+            if target == f {
+                requests.remove(0)
+                return Car.DoorsOpen(f, 2)
+            }
+            if target > f {
+                return Car.Moving(f, Direction.Up)
+            }
+            return Car.Moving(f, Direction.Down)
+        }
+        Car.Moving(f, dir) -> {
+            var next = f
+            match dir {
+                Direction.Up -> next = f + 1
+                Direction.Down -> next = f - 1
+            }
+            if next == requests[0] {
+                requests.remove(0)
+                return Car.DoorsOpen(next, 2)
+            }
+            return Car.Moving(next, dir)
+        }
+        Car.DoorsOpen(f, left) -> {
+            if left > 1 {
+                return Car.DoorsOpen(f, left - 1)
+            }
+            return Car.Parked(f)
+        }
+    }
+}
+
+func show(c: Car) -> String {
+    match c {
+        Car.Parked(f) -> return "parked at {f}"
+        Car.Moving(f, dir) -> return "at {f} going {dir}"
+        Car.DoorsOpen(f, left) -> return "doors open at {f} ({left})"
+    }
+}
+
+func main() {
+    var requests = [2, 0, 0, 1]
+    var car = Car.Parked(0)
+    var ticks = 0
+    var travelled = 0
+    while requests.len() > 0 or car != Car.Parked(floor_of(car)) {
+        val before = floor_of(car)
+        car = tick(car, requests)
+        ticks += 1
+        travelled += abs(floor_of(car) - before)
+        println("{ticks}: {show(car)}")
+    }
+    println("{ticks} ticks, {travelled} floors travelled")
+    val idle = tick(car, requests)
+    println("idle stays {idle == car}")
+}

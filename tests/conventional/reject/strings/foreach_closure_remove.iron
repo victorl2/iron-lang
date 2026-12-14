@@ -1,0 +1,16 @@
+// expect: E0377
+// Strips the comment lines of a position file from inside a forEach
+// closure: the closure removes from the list forEach is walking, so
+// lines are skipped.
+func main() {
+    var lines: [String] = ["# header", "# units: lots", "ACME 100", "# note", "ZED 40"]
+    var at = 0
+    lines.forEach(func(s: String) {
+        if s.starts_with("#") {
+            lines.remove(at)
+        } else {
+            at += 1
+        }
+    })
+    println("{lines.len()}: {"|".join(lines)}")
+}

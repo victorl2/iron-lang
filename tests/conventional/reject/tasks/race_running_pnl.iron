@@ -1,0 +1,26 @@
+// expect: E0379
+// A task adds each fill's profit to a running total that the starter prints
+// as "progress" before the task is awaited: both threads use `pnl` at once.
+object Fill {
+    val qty: Int
+    val entry: Int
+    val exit: Int
+}
+
+func profit(f: Fill) -> Int {
+    return f.qty * (f.exit - f.entry)
+}
+
+func main() {
+    val fills: [Fill] = [Fill(10, 100, 104), Fill(5, 50, 47), Fill(20, 10, 11)]
+    var pnl = 0
+    val worker = spawn("pnl") {
+        for f in fills {
+            pnl += profit(f)
+        }
+        return fills.len()
+    }
+    println("progress: pnl so far {pnl}")
+    val n = await worker
+    println("{n} fills, pnl {pnl}")
+}

@@ -1,0 +1,10 @@
+symbol,qty,cost
+ACME,120,10.05
+ZED,-30,2500.00
+QQ,7,0.09
+bytes 57 lines 4
+total qty 97
+built 10 bytes
+0|1|4|9|16
+after finish 0
+reused

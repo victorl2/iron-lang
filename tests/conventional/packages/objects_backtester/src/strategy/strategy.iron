@@ -1,0 +1,37 @@
+// What a strategy is: it sees one bar at a time and answers with a signal.
+import bar
+
+pub enum Signal {
+    Enter,
+    Exit,
+    Stay,
+}
+
+pub interface Strategy {
+    func on_bar(bar: Bar) -> Signal
+    readonly func name() -> String
+    // How many bars it needs before it can answer anything but Stay.
+    readonly func warmup() -> Int {
+        return 0
+    }
+}
+
+pub object BuyAndHold impl Strategy {
+    var entered: Bool
+
+    pub init() {
+        self.entered = false
+    }
+
+    pub func on_bar(bar: Bar) -> Signal {
+        if self.entered {
+            return Signal.Stay
+        }
+        self.entered = true
+        return Signal.Enter
+    }
+
+    pub readonly func name() -> String {
+        return "buy-and-hold"
+    }
+}

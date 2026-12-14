@@ -1,0 +1,80 @@
+// A status shared between tasks through a mutex: workers report progress
+// and the main task reads the final status after joining them.
+enum Status {
+    Starting,
+    Running(Int),
+    Failed(String),
+    Done(Int),
+}
+
+func show(s: Status) -> String {
+    match s {
+        Status.Starting -> return "starting"
+        Status.Running(n) -> return "running, {n} done"
+        Status.Failed(why) -> return "failed: {why}"
+        Status.Done(n) -> return "done after {n}"
+    }
+}
+
+func advance(s: Status, item: Int) -> Status {
+    match s {
+        Status.Starting -> return Status.Running(1)
+        Status.Running(n) -> {
+            if item < 0 {
+                return Status.Failed("negative item {item}")
+            }
+            return Status.Running(n + 1)
+        }
+        else -> return s
+    }
+}
+
+func finish(s: Status) -> Status {
+    match s {
+        Status.Running(n) -> return Status.Done(n)
+        else -> return s
+    }
+}
+
+func process(items: [Int]) -> Status {
+    val status: Mutex[Status] = Mutex(Status.Starting)
+    val worker = spawn("worker") {
+        var handled = 0
+        for item in items {
+            val g = status.lock()
+            g.set(advance(g.get(), item))
+            handled += 1
+        }
+        return handled
+    }
+    val handled = await worker
+    val g = status.lock()
+    g.set(finish(g.get()))
+    println("handled {handled}")
+    return g.get()
+}
+
+func main() {
+    println(show(Status.Starting))
+    println(show(process([3, 4, 5])))
+    println(show(process([3, -1, 5, 6])))
+    println(show(process([])))
+    val counter: Mutex[Int] = Mutex(0)
+    val a = spawn("a") {
+        for i in range(100) {
+            val g = counter.lock()
+            g.set(g.get() + 1)
+        }
+        return 0
+    }
+    val b = spawn("b") {
+        for i in range(100) {
+            val g = counter.lock()
+            g.set(g.get() + 2)
+        }
+        return 0
+    }
+    await a
+    await b
+    println("counter {counter.lock().get()}")
+}

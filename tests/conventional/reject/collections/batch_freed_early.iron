@@ -1,0 +1,32 @@
+// expect: E0375
+// A heap-allocated batch of orders is freed on the early-exit path of the loop and
+// then summarised after the loop.
+object Batch {
+    var ids: [Int]
+    var total: Int
+
+    init() {
+        self.ids = []
+        self.total = 0
+    }
+
+    func add(id: Int, qty: Int) {
+        self.ids.push(id)
+        self.total += qty
+    }
+}
+
+func main() {
+    var batch = heap Batch()
+    val qtys = [100, 250, 0, 75]
+    for i in range(qtys.len()) {
+        if qtys[i] == 0 {
+            println("empty order {i}, dropping the batch")
+            free batch
+            break
+        }
+        batch.add(i, qtys[i])
+    }
+    println("batch of {batch.ids.len()} orders, total {batch.total}")
+    free batch
+}

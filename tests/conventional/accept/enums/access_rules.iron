@@ -1,0 +1,125 @@
+// Who may do what: a role and an action decide a verdict. The variant
+// names are written without the enum's name where they are unambiguous.
+enum Role {
+    Viewer,
+    Trader,
+    RiskManager,
+    Admin,
+}
+
+enum Action {
+    ReadBook,
+    PlaceOrder(Int),
+    CancelOrder,
+    ChangeLimit(Int),
+    Shutdown,
+}
+
+enum Verdict {
+    Allow,
+    Deny(String),
+    NeedsApproval(Role),
+}
+
+func decide(role: Role, action: Action, limit: Int) -> Verdict {
+    match action {
+        ReadBook -> return Verdict.Allow
+        PlaceOrder(notional) -> {
+            match role {
+                Viewer -> return Verdict.Deny("viewers cannot trade")
+                Trader -> {
+                    if notional > limit {
+                        return Verdict.NeedsApproval(Role.RiskManager)
+                    }
+                    return Verdict.Allow
+                }
+                RiskManager -> return Verdict.Deny("risk does not trade")
+                Admin -> return Verdict.Deny("admins do not trade")
+            }
+        }
+        CancelOrder -> {
+            if role == Role.Viewer {
+                return Verdict.Deny("viewers cannot cancel")
+            }
+            return Verdict.Allow
+        }
+        ChangeLimit(to) -> {
+            match role {
+                RiskManager -> {
+                    if to > limit * 2 {
+                        return Verdict.NeedsApproval(Role.Admin)
+                    }
+                    return Verdict.Allow
+                }
+                Admin -> return Verdict.Allow
+                else -> return Verdict.Deny("only risk changes limits")
+            }
+        }
+        Shutdown -> {
+            if role == Role.Admin {
+                return Verdict.Allow
+            }
+            return Verdict.Deny("only admins shut down")
+        }
+    }
+}
+
+func action_text(a: Action) -> String {
+    match a {
+        ReadBook -> return "read book"
+        PlaceOrder(n) -> return "place order of {n}"
+        CancelOrder -> return "cancel order"
+        ChangeLimit(n) -> return "change limit to {n}"
+        Shutdown -> return "shutdown"
+    }
+}
+
+func verdict_text(v: Verdict) -> String {
+    match v {
+        Allow -> return "allowed"
+        Deny(why) -> return "denied: {why}"
+        NeedsApproval(who) -> return "needs approval from {who}"
+    }
+}
+
+func main() {
+    val limit = 1000
+    val roles = [Role.Viewer, Role.Trader, Role.RiskManager, Role.Admin]
+    val actions = [
+        Action.ReadBook,
+        Action.PlaceOrder(500),
+        Action.PlaceOrder(5000),
+        Action.CancelOrder,
+        Action.ChangeLimit(1500),
+        Action.ChangeLimit(2500),
+        Action.Shutdown,
+    ]
+    var allowed = 0
+    var denied = 0
+    var pending = 0
+    for role in roles {
+        var row = ""
+        for action in actions {
+            match decide(role, action, limit) {
+                Allow -> {
+                    allowed += 1
+                    row += "A"
+                }
+                Deny(_) -> {
+                    denied += 1
+                    row += "-"
+                }
+                NeedsApproval(_) -> {
+                    pending += 1
+                    row += "?"
+                }
+            }
+        }
+        println("{role}: {row}")
+    }
+    println("allowed {allowed} denied {denied} pending {pending}")
+    println("trader, {action_text(actions[2])}: {verdict_text(decide(Role.Trader, actions[2], limit))}")
+    println("risk, {action_text(actions[5])}: {verdict_text(decide(Role.RiskManager, actions[5], limit))}")
+    println("viewer, {action_text(actions[6])}: {verdict_text(decide(Role.Viewer, actions[6], limit))}")
+    println("admin, {action_text(actions[0])}: {verdict_text(decide(Role.Admin, actions[0], limit))}")
+}

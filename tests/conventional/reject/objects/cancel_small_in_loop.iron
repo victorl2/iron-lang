@@ -1,0 +1,68 @@
+// expect: E0377
+// A book cancels its small orders while it loops over them: the method it
+// calls removes from the list the loop is reading.
+object Order {
+    val id: Int
+    val price: Int
+    var qty: Int
+
+    init(id: Int, price: Int, qty: Int) {
+        self.id = id
+        self.price = price
+        self.qty = qty
+    }
+}
+
+object Book {
+    var orders: [Order]
+    var cancelled: Int
+
+    init() {
+        self.orders = []
+        self.cancelled = 0
+    }
+
+    func add(id: Int, price: Int, qty: Int) {
+        self.orders.push(Order(id, price, qty))
+    }
+
+    func cancel(id: Int) -> Bool {
+        var i = 0
+        while i < self.orders.len() {
+            if self.orders[i].id == id {
+                self.orders.remove(i)
+                self.cancelled += 1
+                return true
+            }
+            i += 1
+        }
+        return false
+    }
+
+    func cancel_smaller_than(qty: Int) {
+        for o in self.orders {
+            if o.qty < qty {
+                self.cancel(o.id)
+            }
+        }
+    }
+
+    readonly func open_qty() -> Int {
+        var t = 0
+        for o in self.orders {
+            t += o.qty
+        }
+        return t
+    }
+}
+
+func main() {
+    var book = Book()
+    book.add(1, 100, 5)
+    book.add(2, 101, 500)
+    book.add(3, 102, 7)
+    book.add(4, 103, 9)
+    book.add(5, 104, 300)
+    book.cancel_smaller_than(10)
+    println("{book.orders.len()} open, {book.cancelled} cancelled, {book.open_qty()} shares")
+}

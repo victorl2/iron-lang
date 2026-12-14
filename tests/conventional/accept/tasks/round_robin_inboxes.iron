@@ -1,0 +1,48 @@
+// Round-robin dispatch: every worker has its own inbox channel, and the
+// worker objects keep the inbox and the task handle together.
+object Job {
+    val id: Int
+    val cost: Int
+}
+object Worker {
+    val name: String
+    val inbox: shared Channel[Job]
+    val handle: Task[Int]
+}
+func run(inbox: shared Channel[Job]) -> Int {
+    var total = 0
+    while true {
+        val j: Job = inbox.recv()
+        if j.id < 0 {
+            return total
+        }
+        total += j.cost
+    }
+    return total
+}
+func start(name: String) -> Worker {
+    val inbox = shared Channel[Job](2)
+    val h = spawn("worker") {
+        return run(inbox)
+    }
+    return Worker(name, inbox, h.take())
+}
+func main() {
+    var workers: [Worker] = []
+    for i in range(3) {
+        workers.push(start("w{i}"))
+    }
+    for i in range(10) {
+        workers[i % 3].inbox.send(Job(i, i * 10))
+    }
+    for i in range(3) {
+        workers[i].inbox.send(Job(-1, 0))
+    }
+    var sum = 0
+    for i in range(3) {
+        val t = await workers[i].handle
+        println("{workers[i].name} cost {t}")
+        sum += t
+    }
+    println("total cost {sum}")
+}

@@ -1,0 +1,110 @@
+// Listeners behind an interface registered with a publisher object; every
+// fill is delivered to each, and the listeners keep their own totals.
+object Fill {
+    val symbol: String
+    val qty: Int
+    val price: Int
+}
+
+interface Listener {
+    func on_fill(f: Fill)
+    readonly func report() -> String
+}
+
+object VolumeMeter impl Listener {
+    var shares: Int
+    var fills: Int
+    init() {
+        self.shares = 0
+        self.fills = 0
+    }
+    func on_fill(f: Fill) {
+        self.shares += abs(f.qty)
+        self.fills += 1
+    }
+    readonly func report() -> String {
+        return "volume: {self.shares} shares in {self.fills} fills"
+    }
+}
+
+object PositionKeeper impl Listener {
+    var net: Map[String, Int]
+    init() {
+        self.net = Map()
+    }
+    func on_fill(f: Fill) {
+        self.net.put(f.symbol, self.net.get_or(f.symbol, 0) + f.qty)
+    }
+    readonly func report() -> String {
+        var names = self.net.keys()
+        names.sort()
+        var parts: [String] = []
+        for n in names {
+            parts.push("{n}={self.net.get(n)}")
+        }
+        return "positions: " + " ".join(parts)
+    }
+}
+
+object LargeFillAlert impl Listener {
+    val threshold: Int
+    var alerts: [String]
+    init(threshold: Int) {
+        self.threshold = threshold
+        self.alerts = []
+    }
+    func on_fill(f: Fill) {
+        if abs(f.qty) * f.price >= self.threshold {
+            self.alerts.push("{f.symbol} {f.qty}@{f.price}")
+        }
+    }
+    readonly func report() -> String {
+        if self.alerts.len() == 0 {
+            return "alerts: none"
+        }
+        return "alerts: " + "; ".join(self.alerts)
+    }
+}
+
+object Publisher {
+    var listeners: [Listener]
+    var published: Int
+
+    init() {
+        self.listeners = []
+        self.published = 0
+    }
+
+    func publish(f: Fill) {
+        var i = 0
+        while i < self.listeners.len() {
+            self.listeners[i].on_fill(f)
+            i += 1
+        }
+        self.published += 1
+    }
+
+    readonly func reports() -> [String] {
+        var out: [String] = []
+        for l in self.listeners {
+            out.push(l.report())
+        }
+        return out
+    }
+}
+
+func main() {
+    var bus = Publisher()
+    bus.listeners.push(VolumeMeter())
+    bus.listeners.push(PositionKeeper())
+    bus.publish(Fill("ACME", 100, 50))
+    bus.listeners.push(LargeFillAlert(20000))
+    val fills = [Fill("ZETA", -300, 10), Fill("ACME", -400, 51), Fill("OMNI", 10, 2500), Fill("ACME", 50, 49)]
+    for f in fills {
+        bus.publish(f)
+    }
+    for line in bus.reports() {
+        println(line)
+    }
+    println("published {bus.published} to {bus.listeners.len()} listeners")
+}

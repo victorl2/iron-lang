@@ -1,0 +1,126 @@
+// Strategy objects behind one interface, run by a backtester that owns a
+// position. The strategies keep their own state between bars.
+enum Signal {
+    Buy,
+    Sell,
+    Hold,
+}
+
+interface Strategy {
+    func on_price(price: Int) -> Signal
+    readonly func name() -> String
+}
+
+object BuyAndHold impl Strategy {
+    var bought: Bool
+    init() {
+        self.bought = false
+    }
+    func on_price(price: Int) -> Signal {
+        if self.bought {
+            return Signal.Hold
+        }
+        self.bought = true
+        return Signal.Buy
+    }
+    readonly func name() -> String {
+        return "buy-and-hold"
+    }
+}
+
+object Momentum impl Strategy {
+    var last: Int
+    init() {
+        self.last = 0
+    }
+    func on_price(price: Int) -> Signal {
+        val prev = self.last
+        self.last = price
+        if prev == 0 {
+            return Signal.Hold
+        }
+        if price > prev {
+            return Signal.Buy
+        }
+        if price < prev {
+            return Signal.Sell
+        }
+        return Signal.Hold
+    }
+    readonly func name() -> String {
+        return "momentum"
+    }
+}
+
+object Band impl Strategy {
+    val low: Int
+    val high: Int
+    readonly func name() -> String {
+        return "band {self.low}-{self.high}"
+    }
+    func on_price(price: Int) -> Signal {
+        if price <= self.low {
+            return Signal.Buy
+        }
+        if price >= self.high {
+            return Signal.Sell
+        }
+        return Signal.Hold
+    }
+}
+
+object Result {
+    val name: String
+    val trades: Int
+    val pnl: Int
+}
+
+// One unit long or flat; the open position is closed at the last price.
+func run(var s: Strategy, prices: [Int]) -> Result {
+    var holding = false
+    var entry = 0
+    var pnl = 0
+    var trades = 0
+    for p in prices {
+        match s.on_price(p) {
+            Signal.Buy -> {
+                if not holding {
+                    holding = true
+                    entry = p
+                    trades += 1
+                }
+            }
+            Signal.Sell -> {
+                if holding {
+                    holding = false
+                    pnl += p - entry
+                    trades += 1
+                }
+            }
+            Signal.Hold -> {}
+        }
+    }
+    if holding {
+        pnl += prices[prices.len() - 1] - entry
+    }
+    return Result(s.name(), trades, pnl)
+}
+
+func main() {
+    val prices = [100, 98, 95, 97, 101, 104, 103, 99, 96, 102]
+    var strategies: [Strategy] = [BuyAndHold(), Momentum(), Band(96, 103)]
+    var best = Result("none", 0, -1000000)
+    var i = 0
+    while i < strategies.len() {
+        val r = run(strategies[i], prices)
+        println("{r.name}: trades={r.trades} pnl={r.pnl}")
+        if r.pnl > best.pnl {
+            best = r
+        }
+        i += 1
+    }
+    println("best: {best.name}")
+    // The strategies kept their state: a second run of buy-and-hold never buys.
+    val again = run(strategies[0], prices)
+    println("{again.name}: trades={again.trades} pnl={again.pnl}")
+}

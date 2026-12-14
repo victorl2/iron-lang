@@ -1,0 +1,12 @@
+acme 1,2
+buys 1,3,4
+big 1,3,5
+acme buys 1
+acme or big 1,2,3,5
+small sells 2
+acme: 2
+buys: 3
+big: 3
+not acme: 3
+true false
+true false

@@ -1,0 +1,76 @@
+// A small pipeline over price bars: map, filter, reduce and forEach.
+object Bar {
+    val day: Int
+    val open: Int
+    val high: Int
+    val low: Int
+    val close: Int
+    val volume: Int
+
+    readonly func range() -> Int {
+        return self.high - self.low
+    }
+
+    readonly func is_up() -> Bool {
+        return self.close > self.open
+    }
+}
+
+func sample_bars() -> [Bar] {
+    return [
+        Bar(1, 100, 110, 95, 105, 1000),
+        Bar(2, 105, 108, 101, 102, 1500),
+        Bar(3, 102, 120, 102, 118, 4000),
+        Bar(4, 118, 119, 110, 111, 2500),
+        Bar(5, 111, 125, 109, 124, 3000),
+    ]
+}
+
+func main() {
+    val bars = sample_bars()
+    val closes = bars.map(func(b: Bar) -> Int { return b.close })
+    println("closes {closes[0]} {closes[1]} {closes[2]} {closes[3]} {closes[4]}")
+
+    val up_days = bars.filter(func(b) { return b.is_up() })
+    val up_names = up_days.map(func(b: Bar) -> String { return "d{b.day}" })
+    println("up {up_days.len()}: {",".join(up_names)}")
+
+    val volume = bars.reduce(0, func(acc: Int, b: Bar) -> Int { return acc + b.volume })
+    println("volume {volume}")
+
+    val widest = bars.reduce(0, func(acc: Int, b: Bar) -> Int {
+        if b.range() > acc {
+            return b.range()
+        }
+        return acc
+    })
+    println("widest range {widest}")
+
+    val threshold = 2000
+    val busy_up_volume = bars
+        .filter(func(b) { return b.volume > threshold })
+        .filter(func(b) { return b.is_up() })
+        .map(func(b: Bar) -> Int { return b.volume })
+        .sum()
+    println("busy up volume {busy_up_volume}")
+
+    var gains = 0
+    var losses = 0
+    bars.forEach(func(b) {
+        if b.is_up() {
+            gains += b.close - b.open
+        } else {
+            losses += b.open - b.close
+        }
+    })
+    println("gains {gains} losses {losses}")
+
+    val report = bars.map(func(b: Bar) -> String {
+        var mark = "-"
+        if b.is_up() {
+            mark = "+"
+        }
+        return "{b.day}{mark}{b.range()}"
+    })
+    println(" ".join(report))
+}

@@ -1,0 +1,76 @@
+// An inventory object that holds a map and a list, behind a Mutex. Tasks
+// receive and ship stock through it; a shipment larger than the stock is
+// refused and recorded. The lock holds a `shared` handle so that the object is
+// changed in place under the guard instead of copied out and set back.
+object Inventory {
+    var stock: Map[String, Int]
+    var refused: [String]
+
+    init() {
+        self.stock = Map()
+        self.refused = []
+    }
+
+    func receive(item: String, qty: Int) {
+        self.stock.put(item, self.stock.get_or(item, 0) + qty)
+    }
+
+    func ship(item: String, qty: Int) -> Bool {
+        val have = self.stock.get_or(item, 0)
+        if have < qty {
+            self.refused.push("{item} x{qty}")
+            return false
+        }
+        self.stock.put(item, have - qty)
+        return true
+    }
+}
+
+func receive(inv: Mutex[shared Inventory], item: String, qty: Int) {
+    val g = inv.lock()
+    g.get().receive(item, qty)
+}
+
+func ship(inv: Mutex[shared Inventory], item: String, qty: Int) -> Bool {
+    val g = inv.lock()
+    return g.get().ship(item, qty)
+}
+
+func main() {
+    val inv = Mutex(shared Inventory())
+    receive(inv, "bolt", 500)
+    receive(inv, "nut", 500)
+    val dock = spawn("dock") {
+        for n in range(20) {
+            receive(inv, "bolt", 10)
+            receive(inv, "washer", 5)
+        }
+        return 40
+    }
+    val shipping = spawn("shipping") {
+        var shipped = 0
+        for n in range(25) {
+            if ship(inv, "bolt", 8) {
+                shipped += 1
+            }
+            if ship(inv, "nut", 20) {
+                shipped += 1
+            }
+        }
+        if ship(inv, "gear", 1) {
+            shipped += 1
+        }
+        return shipped
+    }
+    val received = await dock
+    val shipped = await shipping
+    println("received {received} shipped {shipped}")
+    val g = inv.lock()
+    val now = g.get()
+    var items = now.stock.keys()
+    items.sort()
+    for item in items {
+        println("{item} {now.stock.get(item)}")
+    }
+    println("refused: {", ".join(now.refused)}")
+}

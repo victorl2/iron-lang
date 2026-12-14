@@ -1,0 +1,84 @@
+// The interface example of the manual (5.5): a default method, two
+// implementors that override or inherit it, a list of interface values.
+interface Shape {
+    readonly func area() -> Int
+    readonly func perimeter() -> Int
+    readonly func name() -> String {
+        return "shape"
+    }
+    readonly func describe() -> String {
+        return "{self.name()} area={self.area()} perimeter={self.perimeter()}"
+    }
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+    readonly func perimeter() -> Int {
+        return 4 * self.side
+    }
+}
+
+object Rect impl Shape {
+    val w: Int
+    val h: Int
+    readonly func area() -> Int {
+        return self.w * self.h
+    }
+    readonly func perimeter() -> Int {
+        return 2 * (self.w + self.h)
+    }
+    readonly func name() -> String {
+        return "rect"
+    }
+}
+
+object RightTriangle impl Shape {
+    val a: Int
+    val b: Int
+    val c: Int
+    readonly func area() -> Int {
+        return self.a * self.b / 2
+    }
+    readonly func perimeter() -> Int {
+        return self.a + self.b + self.c
+    }
+    readonly func name() -> String {
+        return "triangle"
+    }
+    readonly func describe() -> String {
+        return "triangle {self.a}-{self.b}-{self.c}"
+    }
+}
+
+func total_area(shapes: [Shape]) -> Int {
+    var t = 0
+    for s in shapes {
+        t += s.area()
+    }
+    return t
+}
+
+func largest(shapes: [Shape]) -> String {
+    var best = 0
+    var i = 1
+    while i < shapes.len() {
+        if shapes[i].area() > shapes[best].area() {
+            best = i
+        }
+        i += 1
+    }
+    return shapes[best].name()
+}
+
+func main() {
+    var shapes: [Shape] = [Square(2), Rect(3, 5), RightTriangle(3, 4, 5)]
+    for s in shapes {
+        println(s.describe())
+    }
+    println("total {total_area(shapes)} largest {largest(shapes)}")
+    shapes.push(Square(6))
+    println("total {total_area(shapes)} largest {largest(shapes)} count {shapes.len()}")
+}

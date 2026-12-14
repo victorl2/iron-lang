@@ -1,0 +1,61 @@
+// Risk limits read by many checks and replaced rarely: an RWLock. The
+// checkers run before and after an update that the main thread makes
+// between two rounds of tasks.
+object Limits {
+    val max_qty: Int
+    val max_notional: Int
+}
+
+object Order {
+    val id: Int
+    val qty: Int
+    val price: Int
+}
+
+func allowed(limits: RWLock[Limits], o: Order) -> Bool {
+    val g = limits.read()
+    val l: Limits = g.get()
+    return o.qty <= l.max_qty and o.qty * o.price <= l.max_notional
+}
+
+func count_allowed(limits: RWLock[Limits], orders: [Order]) -> Int {
+    var n = 0
+    for o in orders {
+        if allowed(limits, o) {
+            n += 1
+        }
+    }
+    return n
+}
+
+func main() {
+    val limits = RWLock(Limits(100, 5000))
+    val orders: [Order] = [
+        Order(1, 50, 90),
+        Order(2, 120, 10),
+        Order(3, 100, 60),
+        Order(4, 10, 480),
+        Order(5, 200, 30),
+    ]
+    val r1 = spawn("r1") {
+        return count_allowed(limits, orders)
+    }
+    val r2 = spawn("r2") {
+        return count_allowed(limits, orders)
+    }
+    val a1 = await r1
+    val a2 = await r2
+    println("before: {a1} {a2} of {orders.len()}")
+    {
+        val w = limits.write()
+        val old: Limits = w.get()
+        w.set(Limits(old.max_qty * 2, old.max_notional + 1000))
+    }
+    val r3 = spawn("r3") {
+        return count_allowed(limits, orders)
+    }
+    val a3 = await r3
+    val now: Limits = limits.read().get()
+    println("limits now {now.max_qty} / {now.max_notional}")
+    println("after: {a3} of {orders.len()}")
+}

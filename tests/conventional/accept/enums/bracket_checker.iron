@@ -1,0 +1,95 @@
+// Checks that brackets in a line of text are balanced. The verdict is an
+// enum that says what is wrong and where.
+enum Verdict {
+    Balanced(Int),
+    Unexpected(String, Int),
+    Mismatch(String, String, Int),
+    Unclosed(String, Int),
+}
+
+enum Kind {
+    Open,
+    Close,
+    Other,
+}
+
+func kind_of(ch: String) -> Kind {
+    if ch == "(" or ch == "[" or ch == "<" {
+        return Kind.Open
+    }
+    if ch == ")" or ch == "]" or ch == ">" {
+        return Kind.Close
+    }
+    return Kind.Other
+}
+
+func partner(open: String) -> String {
+    if open == "(" {
+        return ")"
+    }
+    if open == "[" {
+        return "]"
+    }
+    return ">"
+}
+
+func check(text: String) -> Verdict {
+    var stack: [String] = []
+    var deepest = 0
+    var pos = 0
+    for ch in text.chars() {
+        match kind_of(ch) {
+            Kind.Open -> {
+                stack.push(ch)
+                deepest = max(deepest, stack.len())
+            }
+            Kind.Close -> {
+                if stack.len() == 0 {
+                    return Verdict.Unexpected(ch, pos)
+                }
+                val open = stack.pop()
+                if partner(open) != ch {
+                    return Verdict.Mismatch(open, ch, pos)
+                }
+            }
+            Kind.Other -> {}
+        }
+        pos += 1
+    }
+    if stack.len() > 0 {
+        return Verdict.Unclosed(stack[stack.len() - 1], stack.len())
+    }
+    return Verdict.Balanced(deepest)
+}
+
+func show(v: Verdict) -> String {
+    match v {
+        Verdict.Balanced(depth) -> return "balanced, depth {depth}"
+        Verdict.Unexpected(ch, at) -> return "unexpected '{ch}' at {at}"
+        Verdict.Mismatch(open, close, at) -> return "'{open}' closed by '{close}' at {at}"
+        Verdict.Unclosed(ch, n) -> return "'{ch}' never closed ({n} open)"
+    }
+}
+
+func main() {
+    val lines = [
+        "sum(a[1], b[2])",
+        "plain text",
+        "((x)",
+        "f(a]) + 1",
+        ") early",
+        "<[()]>",
+        "a[b(c<d",
+        "",
+    ]
+    var good = 0
+    for line in lines {
+        val v = check(line)
+        match v {
+            Verdict.Balanced(_) -> good += 1
+            else -> {}
+        }
+        println("{line.pad_right(16, " ")}| {show(v)}")
+    }
+    println("{good} of {lines.len()} balanced")
+}

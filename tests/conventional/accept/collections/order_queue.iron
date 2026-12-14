@@ -1,0 +1,40 @@
+// A list used as a queue (remove at the front, push at the back) and as a stack (pop).
+object Order {
+    val id: Int
+    val qty: Int
+}
+
+func main() {
+    var queue: [Order] = []
+    var done: [Int] = []
+    var next_id = 1
+    val incoming = [30, 5, 45, 10, 60]
+    for q in incoming {
+        queue.push(Order(next_id, q))
+        next_id += 1
+    }
+    var capacity = 50
+    var round = 1
+    var deferred = 0
+    while queue.len() > 0 {
+        val o = queue.remove(0)
+        if o.qty <= capacity {
+            capacity -= o.qty
+            done.push(o.id)
+            println("round {round}: filled {o.id} ({o.qty}), capacity left {capacity}")
+        } elif o.qty > 50 {
+            println("round {round}: rejected {o.id} ({o.qty})")
+        } else {
+            queue.push(o)
+            deferred += 1
+            round += 1
+            capacity = 50
+        }
+    }
+    println("filled {done.len()} deferred {deferred} rounds {round}")
+    var undone: [Int] = []
+    while undone.len() < 2 and done.len() > 0 {
+        undone.push(done.pop())
+    }
+    println("undone {undone[0]} {undone[1]} kept {done.len()}")
+}
