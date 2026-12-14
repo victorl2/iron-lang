@@ -46,6 +46,23 @@ interface I3 {
     readonly func table(m: Map[String, [[D3]]]) -> Int
 }
 
+object D5 {
+    var f0: String
+    init(a0: String) {
+        self.f0 = a0
+    }
+}
+object G[T] {
+    var x: T
+    init(x: T) {
+        self.x = x
+    }
+}
+interface I5 {
+    func grow(var xs: [[D5]]) -> Int
+    func boxes(xs: [[G[D5]]]) -> Int
+    func tables(xs: Set[Int], ys: [Map[String, [D5]]]) -> Int
+}
 // An implementor called through the interface.
 interface I4 {
     readonly func cnt(xs: [[D4]]) -> Int
