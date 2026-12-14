@@ -1,0 +1,14 @@
+-- @expected-error: E0286
+-- A nocopy binding given to an optional binding is a second owner: the
+-- drop block ran twice (#1828).
+nocopy object Token {
+    val id: Int
+    drop {
+        println("drop {self.id}")
+    }
+}
+func main() {
+    val t = Token(1)
+    val o: Token? = t
+    println("{t.id}")
+}

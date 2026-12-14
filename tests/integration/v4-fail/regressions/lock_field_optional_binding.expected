@@ -1,0 +1,1 @@
+'m' is a nocopy Mutex[Int]; assignment would copy it
