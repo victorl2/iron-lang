@@ -3504,9 +3504,14 @@ that is not surely awaited, is `E0286`. The rule covers a `val` binding or
 parameter whose type is a `nocopy` object or holds one by value (in a
 field, a fixed array, an optional, a tuple or an enum payload). It does not
 cover a `var` binding, which a closure shares through its counted cell
-(3.7), a `heap` binding, `shared` values and pointers, or `Mutex`, `Channel`,
-`RWLock` and `Arena`: these are reference counted handles, and a closure or
-thread holds its own reference to them (7.1). To share a `nocopy` value
+(3.7), a `heap` binding, `shared` values and pointers, or a binding that is
+itself a `Mutex`, a `Channel`, an `RWLock` or an `Arena` (or an optional of
+one): these are reference counted handles, and a closure or
+thread holds its own reference to them (7.1). A lock or a channel held
+inside another value (`object Counter { val n: Mutex[Int] }`) is covered
+like any other `nocopy` part: the object has a single owner, so a closure
+or a thread can only borrow it, and `val d = c`, `xs.push(c)` and a stored
+closure that captures `c` are `E0286`. To share a `nocopy` value
 with a closure that is stored or returned, or with a thread that may
 outlive the block, make it reference counted, `val h = shared FileHandle.open(p)`:
 each closure then holds its own reference and the value is dropped once,

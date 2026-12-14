@@ -95,6 +95,10 @@ class Val:
             'hasher': f'val {n} = Hasher.new(HashAlgorithm.Sha256)',
         }[self.kind]
 
+    def fresh(self):
+        """A fresh value of the `param` negative's type."""
+        return f'Res({self.id})'
+
     def value(self):
         return 0 if self.kind == 'hasher' else self.id
 
@@ -137,6 +141,17 @@ class NocopyGen(SegProgram):
     HELPERS = HELPERS
     IMPORTS = ('crypto',)
     NSEGS = (1, 4)
+    # What a subclass (pf_lockfield) replaces: the value class, the kinds a
+    # positive segment and a negative program draw from, the kinds whose
+    # read is one expression, the kinds a stored closure may capture, and
+    # the type and constructor of the parameter in the `param` negative.
+    VAL = Val
+    KINDS = ('res', 'res', 'holder', 'opt', 'slot', 'var', 'rc', 'hasher')
+    NEG_KINDS = ('res', 'res', 'holder', 'opt', 'slot', 'hasher', 'param')
+    EXPR_KINDS = EXPR_KINDS
+    SHARED_KINDS = ('var', 'rc')
+    PARAM_KIND = 'res'
+    PARAM_TYPE = 'Res'
 
     def __init__(self, rng):
         super().__init__(rng)
@@ -158,8 +173,8 @@ class NocopyGen(SegProgram):
     # ------------------------------------------------------------- positive
     def add_segment(self):
         r = self.r
-        kinds = ['res', 'res', 'holder', 'opt', 'slot', 'var', 'rc', 'hasher']
-        vals = [Val(self, r.choice(kinds)) for _ in range(r.randint(1, 3))]
+        kinds = list(self.KINDS)
+        vals = [self.VAL(self, r.choice(kinds)) for _ in range(r.randint(1, 3))]
         body, out = [], []
         for v in vals:
             body.append(v.decl())
@@ -176,9 +191,9 @@ class NocopyGen(SegProgram):
         r = self.r
         k = r.randint(1, 9)
         forms = ['twice', 'relay', 'nested', 'spawn', 'spawn_gap', 'loop']
-        if v.kind in EXPR_KINDS:
+        if v.kind in self.EXPR_KINDS:
             forms += ['map', 'apply', 'filter']
-        if v.kind in ('var', 'rc'):
+        if v.kind in self.SHARED_KINDS:
             forms += ['stored', 'stored', 'keeper']
         form = r.choice(forms)
         val = v.value() * k
@@ -231,14 +246,14 @@ class NocopyGen(SegProgram):
     # ------------------------------------------------------------- negative
     def seg_negative(self):
         r = self.r
-        kind = r.choice(['res', 'res', 'holder', 'opt', 'slot', 'hasher', 'param'])
-        v = Val(self, 'res' if kind == 'param' else kind)
+        kind = r.choice(list(self.NEG_KINDS))
+        v = self.VAL(self, self.PARAM_KIND if kind == 'param' else kind)
         form = r.choice(['bound', 'returned', 'field', 'field_assign', 'list', 'push', 'keeper',
                          'keeper_relay', 'nested_stored', 'spawn_stmt', 'spawn_unawaited',
                          'spawn_if', 'spawn_return', 'parallel'])
         if kind == 'param' and form == 'returned':
             form = 'bound'
-        if form == 'parallel' and v.kind not in EXPR_KINDS:
+        if form == 'parallel' and v.kind not in self.EXPR_KINDS:
             form = 'bound'
         self.bad = (kind, form)
         top = []
@@ -246,8 +261,9 @@ class NocopyGen(SegProgram):
         if kind == 'param':
             fn = self.fresh('pf')
             fbody = self.bad_capture(v, form, k, fn, top)
-            top.append('\n'.join([f'func {fn}({v.name}: Res) -> Int {{'] + ind(fbody + ['return 0']) + ['}']))
-            body = [f'println("{{{fn}(Res({v.id}))}}")']
+            top.append('\n'.join([f'func {fn}({v.name}: {self.PARAM_TYPE}) -> Int {{'] +
+                                 ind(fbody + ['return 0']) + ['}']))
+            body = [f'println("{{{fn}({v.fresh()})}}")']
         elif form == 'returned':
             fn = self.fresh('mk')
             fbody = [v.decl()] + self.bad_capture(v, form, k, fn, top)

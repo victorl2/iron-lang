@@ -1,0 +1,1 @@
+'c' holds a nocopy Mutex[Int]; capture by the spawn would copy it

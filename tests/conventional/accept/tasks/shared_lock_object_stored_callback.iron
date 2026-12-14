@@ -1,0 +1,51 @@
+// A statistics object that holds its own lock is made `shared`, so a stored
+// callback and a detached worker can each hold it; the lock is destroyed
+// once, with the last holder.
+object Stats {
+    val label: String
+    val fills: Mutex[Int]
+
+    readonly func record(n: Int) {
+        val g = self.fills.lock()
+        g.set(g.get() + n)
+    }
+
+    readonly func total() -> Int {
+        return self.fills.lock().get()
+    }
+}
+
+object Feed {
+    var handlers: [func(Int) -> Void]
+
+    init() {
+        self.handlers = []
+    }
+
+    func subscribe(h: func(Int) -> Void) {
+        self.handlers.push(h)
+    }
+
+    func emit(n: Int) {
+        for h in self.handlers {
+            h(n)
+        }
+    }
+}
+
+func main() {
+    val stats = shared Stats("fills", Mutex(0))
+    var feed = Feed()
+    feed.subscribe(func(n: Int) {
+        stats.record(n)
+    })
+    feed.emit(3)
+    feed.emit(4)
+    val done = Channel[Int](1)
+    spawn("worker") {
+        stats.record(10)
+        done.send(1)
+    }
+    done.recv()
+    println("{stats.label}: {stats.total()}")
+}

@@ -100,7 +100,10 @@ in a stored or returned closure, or hand it to a task that is not awaited,
 create it with `shared` (`val h = shared FileHandle.open(path)`); guard it with a
 `Mutex(shared ...)` when several threads use it. A parallel `for` cannot capture
 a `nocopy` value; use that `Mutex(shared ...)` form. A captured `var` is shared,
-not copied, so it is not affected.
+not copied, so it is not affected. A `Mutex`, `Channel` or `RWLock` binding is
+shared by any closure or task, but an object that holds one in a field
+(`object Counter { val n: Mutex[Int] }`) is a `nocopy` holder like the others:
+borrow it, or create it with `shared Counter(Mutex(0))`.
 
 ```iron
 func make_counter() -> func() -> Int {

@@ -405,9 +405,12 @@ static void require_fresh(ListOwnCtx *c, Iron_Node *value, const char *operation
 }
 
 /* A binding initializer: the type checker reports `val b = a` of a nocopy
- * object itself. */
-static void require_fresh_list(ListOwnCtx *c, Iron_Node *value) {
-    require_fresh_nocopy(c, value, true, "assignment",
+ * object itself, but only when the binding has that object type. One
+ * declared with another type that holds it (`val o: Token? = t`) is
+ * reported here (#1828). */
+static void require_fresh_list(ListOwnCtx *c, Iron_Node *value, const Iron_Type *declared) {
+    bool tc_covers = !declared || declared->kind == IRON_TYPE_OBJECT;
+    require_fresh_nocopy(c, value, tc_covers, "assignment",
                          "read the original value through a pointer (`*T`), or allocate it with `shared`");
     require_fresh_list_only(c, value);
 }
@@ -600,7 +603,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *vd = (Iron_ValDecl *)n;
             if (declared_primitive(vd->declared_type)) break;
-            if (vd->binding_count == 0) require_fresh_list(c, vd->init);
+            if (vd->binding_count == 0) require_fresh_list(c, vd->init, vd->declared_type);
             else if (iron_report_lent_use(c->arena, c->diags, vd->init, "destructuring", "copy")) break;
             /* `val (a, b) = t` copies each element of a tuple that has an
              * owner: a nocopy element would get a second one (#1313). A
@@ -642,7 +645,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)n;
             if (declared_primitive(vd->declared_type)) break;
-            require_fresh_list(c, vd->init);
+            require_fresh_list(c, vd->init, vd->declared_type);
             break;
         }
         case IRON_NODE_ASSIGN: {

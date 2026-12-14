@@ -1,0 +1,7 @@
+-- @expected-error: E0286
+-- A lock binding given to an optional binding is a second owner (#1828).
+func main() {
+    val m = Mutex(1)
+    val o: Mutex[Int]? = m
+    println("{m.lock().get()}")
+}

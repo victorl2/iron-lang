@@ -1,0 +1,1 @@
+'p' holds a nocopy Channel[Int]; capture by the closure would copy it

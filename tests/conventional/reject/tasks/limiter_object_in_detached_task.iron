@@ -1,0 +1,33 @@
+// expect: E0286
+// A rate limiter that keeps its own lock in a field is handed to a task
+// that nobody awaits: the task would need its own copy of the limiter, and
+// each copy would destroy the lock.
+object Limiter {
+    val name: String
+    val limit: Int
+    val used: Mutex[Int]
+
+    readonly func try_take(n: Int) -> Bool {
+        val g = self.used.lock()
+        val cur: Int = g.get()
+        if cur + n > self.limit {
+            return false
+        }
+        g.set(cur + n)
+        return true
+    }
+
+    readonly func remaining() -> Int {
+        return self.limit - self.used.lock().get()
+    }
+}
+
+func main() {
+    val limiter = Limiter("orders/sec", 100, Mutex(0))
+    spawn("background") {
+        for i in range(30) {
+            limiter.try_take(1)
+        }
+    }
+    println("{limiter.name}: remaining {limiter.remaining()}")
+}

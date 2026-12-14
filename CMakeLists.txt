@@ -3046,6 +3046,24 @@ if(Python3_EXECUTABLE)
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_nocopy nocopy)
     set_tests_properties(prog_fuzz_nocopy PROPERTIES
         LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    # The same over values that hold a Mutex, an RWLock or a Channel in a
+    # field, an optional or an enum payload (#1828). Nothing prints when a
+    # lock is destroyed, so the second entry runs the programs under
+    # valgrind, which sees a lock destroyed once per copy of its holder.
+    add_test(NAME prog_fuzz_lockfield
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_lockfield lockfield)
+    set_tests_properties(prog_fuzz_lockfield PROPERTIES
+        LABELS "codegen" PROCESSORS 4 TIMEOUT 1800)
+    find_program(IRON_VALGRIND_PROGRAM valgrind)
+    if(IRON_VALGRIND_PROGRAM)
+        add_test(NAME prog_fuzz_lockfield_memcheck
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                lockfield $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_lockfield_memcheck
+                1 48 -j4 --valgrind)
+        set_tests_properties(prog_fuzz_lockfield_memcheck PROPERTIES
+            LABELS "codegen;memcheck" PROCESSORS 4 TIMEOUT 3600)
+    endif()
     # Programs using the json, crypto, encoding and http modules (a server
     # and its clients in one program on 127.0.0.1).
     add_test(NAME prog_fuzz_stdlib

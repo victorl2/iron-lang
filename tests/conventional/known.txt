@@ -62,7 +62,6 @@ reject/closures/price_callback_clears_feed.iron accepted:strict #1740
 
 // Wrong at run time
 accept/objects/command_handlers.iron run:output #1832
-accept/tasks/lock_in_object_field.iron run:exit #1828
 
 // Valgrind (the memcheck run only)
 accept/closures/position_report.iron valgrind #1841

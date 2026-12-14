@@ -1,0 +1,13 @@
+-- @expected-error: E0286
+-- The rule is the same for a Channel held in a field (#1828).
+object Pipe {
+    val ch: Channel[Int]
+}
+func main() {
+    val p = Pipe(Channel[Int](2))
+    val f = func() -> Int {
+        p.ch.send(1)
+        return p.ch.recv()
+    }
+    println("{f()}")
+}

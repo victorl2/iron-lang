@@ -1,0 +1,42 @@
+// expect: E0286
+// A callback kept for later reads a statistics object that holds its own
+// lock. The stored closure would own a second copy of the object, and the
+// lock would be destroyed once for each.
+object Stats {
+    val label: String
+    val fills: Mutex[Int]
+
+    readonly func record(n: Int) {
+        val g = self.fills.lock()
+        g.set(g.get() + n)
+    }
+}
+
+object Feed {
+    var handlers: [func(Int) -> Void]
+
+    init() {
+        self.handlers = []
+    }
+
+    func subscribe(h: func(Int) -> Void) {
+        self.handlers.push(h)
+    }
+
+    func emit(n: Int) {
+        for h in self.handlers {
+            h(n)
+        }
+    }
+}
+
+func main() {
+    val stats = Stats("fills", Mutex(0))
+    var feed = Feed()
+    feed.subscribe(func(n: Int) {
+        stats.record(n)
+    })
+    feed.emit(3)
+    feed.emit(4)
+    println("{stats.label}: {stats.fills.lock().get()}")
+}

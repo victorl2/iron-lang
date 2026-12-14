@@ -1,0 +1,11 @@
+-- @expected-error: E0286
+-- A closure that is bound cannot capture an object holding a lock: its
+-- environment would be a second owner of the lock (#1828).
+object Counter {
+    val n: Mutex[Int]
+}
+func main() {
+    val c = Counter(Mutex(0))
+    val f = func() -> Int { return c.n.lock().get() + 1 }
+    println("{f()}")
+}

@@ -183,6 +183,13 @@ static const struct Iron_Type *capture_nocopy_part(const Iron_CaptureEntry *c) {
         Iron_ValDecl *vd = (Iron_ValDecl *)c->sym->decl_node;
         if (vd->init && vd->init->kind == IRON_NODE_HEAP) return NULL;
     }
+    /* A binding that is itself a counted handle, or an optional of one:
+     * the env takes its own reference. A handle held inside another value
+     * (a field, a tuple, a fixed array, an enum payload) is copied bitwise
+     * with its holder and would be destroyed once per copy (#1828). */
+    const struct Iron_Type *t = c->type;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (iron_type_is_shared_handle(t)) return NULL;
     return iron_type_nocopy_part(c->type);
 }
 

@@ -932,7 +932,10 @@ const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface
 
 /* The nocopy object type `t` is or holds by value (through fields, fixed
  * arrays, optionals, tuples and enum payloads), or NULL. A dynamic list is
- * left to the list rule (E0328); rc, weak rc and pointers share. An
+ * left to the list rule (E0328); rc, weak rc and pointers share. The
+ * counted handles (Mutex, Channel, RWLock) are nocopy like any other: only
+ * a capture of a binding that is itself one shares it, and that exception
+ * is the capture rule's (capture.c), not this function's (#1828). An
  * interface counts as the nocopy part when one of its declared
  * implementors is or holds one (#1341): its values are move-only. The
  * parameter ABI (include_handles, iron_type_lent_part) leaves interfaces
@@ -971,7 +974,7 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const Iron_Type **path, 
             }
             return NULL;
         case IRON_TYPE_OBJECT: {
-            if (!t->object.decl || (!include_handles && iron_type_is_shared_handle(t))) return NULL;
+            if (!t->object.decl) return NULL;
             Iron_ObjectDecl *od = t->object.decl;
             if (od->is_nocopy) return t;
             if (through_containers && t->object.elem && od->name &&

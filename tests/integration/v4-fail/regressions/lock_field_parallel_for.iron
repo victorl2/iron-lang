@@ -1,0 +1,13 @@
+-- @expected-error: E0286
+-- A parallel for has several workers and borrows nothing: share the
+-- object with `shared` (#1828).
+object Counter {
+    val n: Mutex[Int]
+}
+func main() {
+    val c = Counter(Mutex(0))
+    for i in range(4) parallel {
+        c.n.lock().set(i)
+    }
+    println("{c.n.lock().get()}")
+}
