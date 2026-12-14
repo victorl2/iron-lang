@@ -1966,6 +1966,36 @@ if(NOT WIN32)
     # The runner reports failures by exit status and prints the program's
     # output for diagnosis. Give the suite room for the per-program deadlines.
     set_tests_properties(test_borrow_corpus PROPERTIES TIMEOUT 1200)
+    # The corpus of conventional programs (#1782): ordinary application code
+    # is accepted in the default mode, with --borrow-check=on and with strict,
+    # builds, runs and prints what it should; ordinary mistakes are rejected.
+    # The run prints the rate of wrongly rejected programs; known.txt holds
+    # the failures that are filed. The memcheck run adds valgrind (errors and
+    # leaks) and is skipped where valgrind is not installed.
+    add_test(
+        NAME test_conventional_corpus
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/conventional/run_corpus.py
+                $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}/tests/conventional --jobs 4
+    )
+    set_tests_properties(test_conventional_corpus PROPERTIES
+        LABELS "integration;borrow;conventional" PROCESSORS 4 TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "conventional corpus OK")
+    add_test(
+        NAME test_conventional_generated
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/conventional/generate.py --check
+                ${CMAKE_SOURCE_DIR}/tests/conventional
+    )
+    set_tests_properties(test_conventional_generated PROPERTIES LABELS "integration;conventional")
+    if(NOT WIN32)
+        add_test(
+            NAME test_conventional_corpus_memcheck
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/conventional/run_corpus.py
+                    $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}/tests/conventional --jobs 4 --valgrind
+        )
+        set_tests_properties(test_conventional_corpus_memcheck PROPERTIES
+            LABELS "integration;conventional;memcheck" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "conventional corpus (OK|SKIPPED)")
+    endif()
     # An operand changed by a later operand of the same operation (#1522):
     # the rejected programs read freed memory when the checker is off, the
     # accepted ones run clean, both under valgrind where it is installed.
