@@ -228,19 +228,29 @@ def soak(fx, args):
     if summary["sent"] != summary["received"]:
         raise Failure("soak: callbacks sent and received differ")
     # Memory and handles: the first tenth of the run is warm-up. After it
-    # the working set may not grow by more than a tenth plus 4 MiB, and the
-    # handle count may not grow at all.
+    # the samples are split into an early and a late half. A leak shows as
+    # a late half above the early one: the late median working set may not
+    # exceed the early median by more than a twentieth plus 1 MiB, and the
+    # lowest handle count may not rise (a sample can catch the heartbeat
+    # thread's handle, so the lowest is compared, not the last).
     steady = samples[max(1, len(samples) // 10):]
-    first, last = steady[0], steady[-1]
+    early, late = steady[:len(steady) // 2] or steady, steady[len(steady) // 2:]
+
+    def median(values):
+        return sorted(values)[len(values) // 2]
+
+    ws_early, ws_late = (median([x["working_set"] for x in part]) for part in (early, late))
+    handles_early, handles_late = (min(x["handles"] for x in part) for part in (early, late))
+    rss = [x["host_rss_kb"] for x in steady]
     print(f"soak: {seconds} s, {summary['sent']} callbacks, {summary['per_second']} per second; "
-          f"working set {first['working_set']} -> {last['working_set']}, "
-          f"handles {first['handles']} -> {last['handles']}, "
-          f"host resident {first['host_rss_kb']} -> {last['host_rss_kb']} kB "
-          f"(from second {first['sec']} to second {last['sec']})")
-    if last["working_set"] > first["working_set"] * 1.1 + (4 << 20):
+          f"working set median {ws_early} -> {ws_late} (lowest {min(x['working_set'] for x in steady)}, "
+          f"highest {max(x['working_set'] for x in steady)}), handles {handles_early} -> {handles_late}, "
+          f"host resident {rss[0]} -> {rss[-1]} kB, from second {steady[0]['sec']} to second {steady[-1]['sec']}")
+    if ws_late > ws_early * 1.05 + (1 << 20):
         raise Failure("soak: the working set grew")
-    if last["handles"] > first["handles"]:
+    if handles_late > handles_early:
         raise Failure("soak: the handle count grew")
+
 
 
 RELEASE = "https://github.com/victorl2/iron-lang/releases/download/dev/"
