@@ -342,8 +342,10 @@ static CallArgs call_args(const Iron_BorrowSummaries *table, const Iron_Node *n)
     } else if (n->kind == IRON_NODE_METHOD_CALL) {
         args.args = ((const Iron_MethodCallExpr *)n)->args;
         argc = ((const Iron_MethodCallExpr *)n)->arg_count;
-        /* `T.m(x, a)`: the first argument is the receiver. */
-        if (call_receiver(n, d) != ((const Iron_MethodCallExpr *)n)->object) {
+        /* `T.m(x, a)`: the first argument is the receiver. A static
+         * method has none. */
+        const Iron_Node *recv = call_receiver(n, d);
+        if (recv && recv != ((const Iron_MethodCallExpr *)n)->object) {
             args.args++;
             argc--;
         }
