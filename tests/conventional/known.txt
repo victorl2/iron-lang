@@ -1,0 +1,68 @@
+// Failures of the conventional corpus that are filed (run_corpus.py):
+// `<path> <failure> #<issue>`. Remove a line when its issue is fixed; the
+// run fails on a line that no longer happens.
+
+// Correct programs the checker rejects
+accept/closures/generic_helpers.iron rejected:on:E0377 #1540
+accept/closures/generic_helpers.iron rejected:strict:E0377 #1540
+accept/closures/pricer_adapters.iron rejected:on:E0377 #1540
+accept/closures/pricer_adapters.iron rejected:strict:E0377 #1540
+accept/collections/merge_accounts.iron rejected:on:E0377 #1540
+accept/collections/merge_accounts.iron rejected:strict:E0377 #1540
+accept/closures/pub_callback_field.iron rejected:default:E0280 #1835
+accept/closures/pub_callback_field.iron rejected:on:E0280 #1835
+accept/closures/pub_callback_field.iron rejected:strict:E0280 #1835
+accept/objects/signal_factory.iron rejected:default:E0280 #1834
+accept/objects/signal_factory.iron rejected:on:E0280 #1834
+accept/objects/signal_factory.iron rejected:strict:E0280 #1834
+accept/closures/readonly_summaries.iron rejected:default:E0277 #1836
+accept/closures/readonly_summaries.iron rejected:on:E0277 #1836
+accept/closures/readonly_summaries.iron rejected:strict:E0277 #1836
+accept/enums/quote_cache.iron rejected:default:E0202 #1695
+accept/enums/quote_cache.iron rejected:on:E0202 #1695
+accept/enums/quote_cache.iron rejected:strict:E0202 #1695
+accept/strings/pending_flush.iron rejected:default:E0202 #1837
+accept/strings/pending_flush.iron rejected:on:E0202 #1837
+accept/strings/pending_flush.iron rejected:strict:E0202 #1837
+accept/strings/var_field_narrowing.iron rejected:default:E0202 #1838
+accept/strings/var_field_narrowing.iron rejected:on:E0202 #1838
+accept/strings/var_field_narrowing.iron rejected:strict:E0202 #1838
+accept/tasks/shared_market_snapshot.iron rejected:on:E0379 #1839
+accept/tasks/shared_market_snapshot.iron rejected:strict:E0379 #1839
+packages/tasks_backtest_farm rejected:on:E0379 #1839
+packages/tasks_backtest_farm rejected:strict:E0379 #1839
+accept/tasks/per_worker_stats_handles.iron rejected:on:E0379 #1840
+accept/tasks/per_worker_stats_handles.iron rejected:strict:E0379 #1840
+accept/tasks/shared_prices_helper_joins.iron rejected:on:E0379 #1840
+accept/tasks/shared_prices_helper_joins.iron rejected:strict:E0379 #1840
+
+// Programs with an ordinary mistake that the checker accepts
+reject/tasks/race_ledger_method_on_var.iron accepted:on #1829
+reject/tasks/race_ledger_method_on_var.iron accepted:strict #1829
+reject/objects/position_race.iron accepted:on #1829
+reject/objects/position_race.iron accepted:strict #1829
+reject/tasks/parallel_for_shared_ledger.iron accepted:on #1830
+reject/tasks/parallel_for_shared_ledger.iron accepted:strict #1830
+reject/collections/position_update_lost.iron accepted:on #1831
+reject/collections/position_update_lost.iron accepted:strict #1831
+reject/objects/lost_update_map_value.iron accepted:on #1831
+reject/objects/lost_update_map_value.iron accepted:strict #1831
+reject/collections/add_alerts_in_map_loop.iron accepted:on #1833
+reject/collections/add_alerts_in_map_loop.iron accepted:strict #1833
+reject/enums/match_replaces_state.iron accepted:on #1571
+reject/enums/match_replaces_state.iron accepted:strict #1571
+reject/enums/match_reset_through_method.iron accepted:on #1571
+reject/enums/match_reset_through_method.iron accepted:strict #1571
+reject/strings/narrowed_field_cleared_by_call.iron accepted:on #1672
+reject/strings/narrowed_field_cleared_by_call.iron accepted:strict #1672
+reject/closures/handler_subscribes_during_emit.iron accepted:on #1740
+reject/closures/handler_subscribes_during_emit.iron accepted:strict #1740
+reject/closures/price_callback_clears_feed.iron accepted:on #1740
+reject/closures/price_callback_clears_feed.iron accepted:strict #1740
+
+// Wrong at run time
+accept/objects/command_handlers.iron run:output #1832
+accept/tasks/lock_in_object_field.iron run:exit #1828
+
+// Valgrind (the memcheck run only)
+accept/closures/position_report.iron valgrind #1841

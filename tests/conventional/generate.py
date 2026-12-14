@@ -310,7 +310,7 @@ func main() {
 
 def t_generic(k):
     # A generic body cannot store a parameter of a type that is never copied
-    # implicitly, and cannot write `.copy()` for the types that are (GENERIC_ISSUE).
+    # implicitly, and cannot write `.copy()` for the types that are (#1846).
     if k.copy:
         return None
     s = k.shown

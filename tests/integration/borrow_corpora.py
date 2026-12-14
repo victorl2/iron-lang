@@ -63,7 +63,13 @@ SKIP_PARTS = {".iron-build", "node_modules", "target"}
 SKIP_PREFIXES = (os.path.join("tests", "compile_fail", "borrow") + os.sep,
                  # Multi-file fixtures of strict mode, run with their own flags
                  # by borrow_strict.sh; each holds a deliberate failure.
-                 os.path.join("tests", "integration", "borrow_strict") + os.sep)
+                 os.path.join("tests", "integration", "borrow_strict") + os.sep,
+                 # The corpus of conventional programs has its own runner
+                 # (tests/conventional/run_corpus.py) and its own list of the
+                 # correct programs that are rejected (known.txt); its
+                 # programs with a mistake are rejected on purpose, and its
+                 # packages are checked as packages.
+                 os.path.join("tests", "conventional") + os.sep)
 
 # The rules' codes. E0373 and E0382 are errors in the hints themselves.
 BORROW_CODE = re.compile(r"\bE03(?:7[4-9]|8[01])\b")
