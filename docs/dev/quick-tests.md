@@ -79,8 +79,11 @@ The subset is chosen for what it covers per second:
 Left out: fuzzers, sanitizer and valgrind runs, the leak check, soak, the
 ml library, the optimizer and elision parity oracles, the whole-corpus
 borrow runs, anything that needs the network (the `npm install` of the
-grammar tests) and any test over about ten seconds unless nothing else
-covers its area. Those run in the full suite.
+grammar tests), any test over about ten seconds unless nothing else
+covers its area, and tests that pass or fail by a wall-clock time:
+`test_borrow_why_time` was in the subset and failed one of four runs on the
+hosted runner, twice in that run, with `--why` at 5.4 times its calibration
+against a limit of 5 (#1794). Those run in the full suite.
 
 ## A skipped test is not a failed one
 
@@ -91,7 +94,7 @@ as failed (#1792). Its report says how many tests were skipped and gives
 each with its reason, the line of its output that says `SKIP`:
 
 ```
-quick: skipped 2 of 671, which checked nothing here:
+quick: skipped 2 of 670, which checked nothing here:
 quick:   test_check_field_scaling: check_field_scaling SKIP: no valgrind
 quick:   test_diagnostic_budget: SKIP_RETURN_CODE=77
 ```
@@ -251,7 +254,10 @@ load average 10 to 15 during the measurements), `ctest` only:
 
 The record in `tests/quick/times.txt` was taken again on 2026-12-14, when
 `test_undo_check` joined the list (#1778), on another machine (16
-processors): 671 tests, 52.6 s, 282 test-seconds.
+processors): 671 tests, 52.6 s, 282 test-seconds; and once more the same
+day when `test_borrow_why_time` left it (#1792), on a machine of 24
+processors that was not idle (load average 20): 670 tests, 74.6 s, 547
+test-seconds.
 
 Building what the subset needs from an empty build directory took 32 s
 with eight workers.

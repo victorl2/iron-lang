@@ -104,7 +104,6 @@ test_borrow_summary
 test_borrow_switches_smoke
 test_borrow_threads
 test_borrow_why
-test_borrow_why_time
 test_borrow_witness_runs
 test_caps_accept
 test_caps_smoke
