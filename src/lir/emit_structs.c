@@ -1446,6 +1446,27 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
                 ensure_lists_in_type(ctx, blk->instrs[ii]->type, 0);
         }
     }
+    /* An interface method's signature is no function of the module, and its
+     * dispatcher (emit_interface_dispatchers) spells the parameter and
+     * return types all the same: `func cnt(xs: [E4]) -> Int` named
+     * Iron_List_Iron_E4 with no declaration when nothing else used the
+     * list, and `xs: [[D1]]` left Iron_List_Iron_D1_clone undefined
+     * (#1803, #1804). */
+    for (int ri = 0; ctx->iface_reg && ri < shlen(ctx->iface_reg->map); ri++) {
+        Iron_IfaceEntry *entry = &ctx->iface_reg->map[ri].value;
+        if (!entry->iface_decl) continue;
+        for (int mi = 0; mi < entry->iface_decl->method_count; mi++) {
+            Iron_Node *sig_node = entry->iface_decl->method_sigs[mi];
+            if (!sig_node || sig_node->kind != IRON_NODE_FUNC_DECL) continue;
+            Iron_FuncDecl *sig = (Iron_FuncDecl *)sig_node;
+            if (!iron_iface_sig_dispatchable(sig)) continue;
+            for (int pi = 0; pi < sig->param_count; pi++) {
+                Iron_Param *p = (Iron_Param *)sig->params[pi];
+                if (p) ensure_lists_in_type(ctx, p->resolved_type, 0);
+            }
+            ensure_lists_in_type(ctx, sig->resolved_return_type, 0);
+        }
+    }
 }
 
 /* Check if any type_decl's object extends the given name */

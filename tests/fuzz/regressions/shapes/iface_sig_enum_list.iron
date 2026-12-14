@@ -1,0 +1,75 @@
+// #1803: a list of an enum named only in an interface method's signature
+// had no declaration: the interface's dispatcher spells the type and no
+// function of the program does (unknown type name 'Iron_List_Iron_E4').
+enum E1 {
+    V0,
+}
+
+enum E2 {
+    V0,
+    V1,
+}
+
+enum E3 {
+    V0,
+}
+
+enum E4 {
+    V0,
+}
+
+enum E5 {
+    V0,
+}
+
+enum E6 {
+    A(Int),
+    B(String),
+}
+
+enum E7 {
+    V0,
+    V1,
+}
+
+// No implementor: only the dispatchers name these lists.
+interface I1 {
+    readonly func cnt(xs: [E1]) -> Int
+}
+
+interface I2 {
+    func all() -> [E2]
+}
+
+interface I3 {
+    func opt(xs: [E3]?) -> Int
+    func pair(t: ([E4], Int)) -> Int
+    func table(m: Map[String, [E5]]) -> Int
+}
+
+interface I4 {
+    readonly func cnt(xs: [E6]) -> Int
+    readonly func nested(xs: [[E6]]) -> Int
+}
+
+// An implementor called through the interface.
+interface I5 {
+    readonly func cnt(xs: [E7]) -> Int
+    readonly func both() -> [E7]
+}
+
+object A impl I5 {
+    val v: Int
+    readonly func cnt(xs: [E7]) -> Int {
+        return len(xs) + self.v
+    }
+    readonly func both() -> [E7] {
+        return [E7.V0, E7.V1]
+    }
+}
+
+func main() {
+    val s: I5 = A(10)
+    println("{s.cnt(s.both())}")
+    println("{s.cnt([])}")
+}
