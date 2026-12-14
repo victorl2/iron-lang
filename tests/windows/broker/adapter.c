@@ -1,0 +1,429 @@
+/* adapter.c: the only code that knows both the library's ABI (standin.h)
+ * and Iron's (runtime/iron_runtime.h). It loads the DLL at run time, binds
+ * its exports, turns each callback into one call of an Iron function value
+ * and converts text between UTF-16 and UTF-8.
+ *
+ * It needs no Windows SDK: the Win32 functions it calls are declared here
+ * and imported through an import library made from winapi.def. Build:
+ *   clang --target=x86_64-pc-windows-msvc -std=gnu17 -O2 -nostdinc \
+ *         -isystem "$(clang -print-resource-dir)/include" -I <iron>/lib \
+ *         -c adapter.c -o adapter.obj
+ *   llvm-ar rcs adapter.lib adapter.obj
+ *   llvm-dlltool -m i386:x86-64 -d winapi.def -l sbwinapi.lib
+ *   llvm-dlltool -m i386:x86-64 -d ntapi.def -l sbntapi.lib      (the handle count only) */
+#include "standin.h"
+#include "runtime/iron_runtime.h"
+
+typedef void *HANDLE;
+#define WINAPI __stdcall
+__declspec(dllimport) HANDLE WINAPI LoadLibraryW(const SbWide *path);
+__declspec(dllimport) void *WINAPI GetProcAddress(HANDLE module, const char *name);
+__declspec(dllimport) int WINAPI FreeLibrary(HANDLE module);
+__declspec(dllimport) uint32_t WINAPI GetLastError(void);
+__declspec(dllimport) int WINAPI WideCharToMultiByte(uint32_t cp, uint32_t flags, const SbWide *in, int units,
+                                                     char *out, int cap, const char *def, int *used);
+__declspec(dllimport) int WINAPI MultiByteToWideChar(uint32_t cp, uint32_t flags, const char *in, int bytes,
+                                                     SbWide *out, int cap);
+__declspec(dllimport) int WINAPI QueryPerformanceCounter(int64_t *ticks);
+__declspec(dllimport) int WINAPI QueryPerformanceFrequency(int64_t *ticks);
+__declspec(dllimport) HANDLE WINAPI GetCurrentProcess(void);
+typedef struct { void *opaque; } Lock;                         /* SRWLOCK */
+__declspec(dllimport) void WINAPI AcquireSRWLockShared(Lock *lock);
+__declspec(dllimport) void WINAPI ReleaseSRWLockShared(Lock *lock);
+__declspec(dllimport) void WINAPI AcquireSRWLockExclusive(Lock *lock);
+__declspec(dllimport) void WINAPI ReleaseSRWLockExclusive(Lock *lock);
+__declspec(dllimport) int WINAPI GetProcessHandleCount(HANDLE process, uint32_t *count);
+__declspec(dllimport) uint32_t WINAPI GetCurrentProcessId(void);
+__declspec(dllimport) int32_t WINAPI NtQuerySystemInformation(int32_t cls, void *out, uint32_t size, uint32_t *needed);
+void *malloc(size_t size);
+void free(void *p);
+typedef struct {
+    uint32_t cb, PageFaultCount;
+    size_t PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+           QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage,
+           PrivateUsage;
+} ProcessMemory;
+__declspec(dllimport) int WINAPI K32GetProcessMemoryInfo(HANDLE process, ProcessMemory *out, uint32_t size);
+#define CP_UTF8 65001u
+#define MB_ERR_INVALID_CHARS 0x08u
+#define WC_ERR_INVALID_CHARS 0x80u
+
+enum { OPEN_OK = 0, OPEN_NO_LIBRARY = 1, OPEN_NO_EXPORT = 2, OPEN_REFUSED = 3, OPEN_TWICE = 4,
+       OPEN_BAD_PATH = 5 };
+
+/* The Iron handler: threadsafe func(Int, Int, Int, Int, Int, Float, String, Int) -> Void
+ * (kind, thread, sequence, a, b, price, text, tick). An Iron function value
+ * is a code pointer that takes its environment first. */
+typedef void (*Handler)(void *env, int64_t kind, int64_t thread, int64_t sequence, int64_t a,
+                        int64_t b, double price, Iron_String text, int64_t tick);
+
+static HANDLE g_module;
+/* Every call into the library holds this shared; sbClose takes it
+ * exclusively before the DLL is unloaded. A call made by another thread
+ * after, or while, the library closes is answered SB_ERR_STATE instead of
+ * jumping into unmapped code. */
+static Lock g_calls;
+static volatile int g_open;
+static int call_begin(void) {
+    AcquireSRWLockShared(&g_calls);
+    if (g_open) return 1;
+    ReleaseSRWLockShared(&g_calls);
+    return 0;
+}
+static void call_end(void) { ReleaseSRWLockShared(&g_calls); }
+static SbSubscribeFn g_subscribe;
+static SbSetLabelFn g_set_label;
+static SbGetLabelFn g_get_label;
+static SbSnapshotFn g_snapshot;
+static SbSendOrderFn g_send_order;
+static SbCancelOrderFn g_cancel_order;
+static SbGetStatsFn g_get_stats;
+static SbFinalizeFn g_finalize;
+static Iron_Closure g_handler;
+static SbStats g_stats;
+static char g_error[200];
+/* Read by the library's threads, written by the thread that opens and closes. */
+static volatile int g_active;
+static volatile int64_t g_delivered, g_stray, g_adopt_failed, g_convert_failed;
+static int64_t g_frequency;
+static int64_t g_order_thread;       /* the thread number order callbacks carry */
+
+static int64_t ticks(void) {
+    int64_t t = 0;
+    QueryPerformanceCounter(&t);
+    return t;
+}
+
+static void set_error(const char *what, const char *name, uint32_t code) {
+    size_t n = 0;
+    for (const char *p = what; *p && n < sizeof g_error - 1; p++) g_error[n++] = *p;
+    for (const char *p = name; p && *p && n < sizeof g_error - 1; p++) g_error[n++] = *p;
+    if (code) {
+        char digits[12];
+        int d = 0;
+        do { digits[d++] = (char)('0' + code % 10); code /= 10; } while (code);
+        const char *label = " (Windows error ";
+        for (const char *p = label; *p && n < sizeof g_error - 14; p++) g_error[n++] = *p;
+        while (d) g_error[n++] = digits[--d];
+        g_error[n++] = ')';
+    }
+    g_error[n] = 0;
+}
+
+/* Every callback comes through here, on a thread the library owns (or, for
+ * the last status, on the thread inside sbClose). `text` is UTF-16 that
+ * belongs to the library: it is converted to an owned Iron string before
+ * the handler runs, and nothing of the library's is kept afterwards. */
+static void deliver(int64_t kind, int64_t thread, int64_t sequence, int64_t a, int64_t b,
+                    double price, const SbWide *text, int units, int64_t tick) {
+    if (!g_active) {
+        /* Before sbOpen published the handler or after sbClose withdrew it:
+         * the handler may be gone, so Iron is not entered. */
+        __atomic_fetch_add(&g_stray, 1, __ATOMIC_RELAXED);
+        return;
+    }
+    if (!iron_thread_adopt()) {
+        __atomic_fetch_add(&g_adopt_failed, 1, __ATOMIC_RELAXED);
+        return;
+    }
+    char utf8[256];
+    int bytes = 0;
+    if (units > 0) {
+        bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, units, utf8, sizeof utf8, NULL, NULL);
+        if (bytes <= 0) {
+            __atomic_fetch_add(&g_convert_failed, 1, __ATOMIC_RELAXED);
+            bytes = 0;
+        }
+    }
+    Iron_String s = iron_string_from_cstr(utf8, (size_t)bytes);
+    Handler fn = (Handler)(void *)g_handler.fn;
+    fn(g_handler.env, kind, thread, sequence, a, b, price, s, tick);
+    iron_string_release(&s);
+    __atomic_fetch_add(&g_delivered, 1, __ATOMIC_RELAXED);
+}
+
+static int wide_length(const SbWide *s, int limit) {
+    int n = 0;
+    while (n < limit && s[n]) n++;
+    return n;
+}
+
+static void SB_CALL on_quote(const SbQuote *quote, SbSource source, SbInstrument instrument,
+                             const SbWide *symbol) {
+    int64_t tick = ticks();
+    /* The packed record is read here, through the C declaration. The
+     * by-value copy of the instrument must agree with the one at offset 1. */
+    SbQuote q = *quote;
+    int64_t code = q.version == 1 && q.instrument.code == instrument.code
+                   && q.instrument.tick_size == instrument.tick_size ? instrument.code : -1;
+    deliver(source.kind, source.thread, q.sequence, code,
+            (int64_t)q.quantity | (int64_t)q.flags << 32, q.price, symbol, wide_length(symbol, 64), tick);
+}
+
+static void SB_CALL on_text(SbSource source, int64_t sequence, const SbWide *text, int32_t units) {
+    deliver(source.kind, source.thread, sequence, units, 0, 0.0, text, units, ticks());
+}
+
+static void SB_CALL on_order(SbOrderState state, const SbWide *account) {
+    int64_t tick = ticks();
+    deliver(2, g_order_thread, state.sequence, state.order_id,
+            (int64_t)state.state | (int64_t)state.filled << 8, state.average_price,
+            account, wide_length(account, 8), tick);
+}
+
+static void SB_CALL on_status(SbSource source, int32_t code, int64_t sequence) {
+    deliver(source.kind, source.thread, sequence, code, 0, 0.0, NULL, 0, ticks());
+}
+
+static void *bind(const char *name, int *missing) {
+    void *p = GetProcAddress(g_module, name);
+    if (!p && !*missing) {
+        *missing = 1;
+        set_error("the library has no export ", name, GetLastError());
+    }
+    return p;
+}
+
+int64_t sbOpen(const char *path, Iron_Closure handler, int64_t threads, int64_t rate,
+               int64_t text_every, int64_t heartbeat_ms) {
+    if (g_module) return OPEN_TWICE;        /* the first open's error text is left alone */
+    SbWide wide[260];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 260)) {
+        set_error("the library path is not valid UTF-8 or is too long", NULL, GetLastError());
+        return OPEN_BAD_PATH;
+    }
+    g_module = LoadLibraryW(wide);
+    if (!g_module) {
+        set_error("cannot load ", path, GetLastError());
+        return OPEN_NO_LIBRARY;
+    }
+    int missing = 0;
+    SbInitializeFn initialize = (SbInitializeFn)bind("SbInitialize", &missing);
+    g_subscribe = (SbSubscribeFn)bind("SbSubscribe", &missing);
+    g_set_label = (SbSetLabelFn)bind("SbSetLabel", &missing);
+    g_get_label = (SbGetLabelFn)bind("SbGetLabel", &missing);
+    g_snapshot = (SbSnapshotFn)bind("SbSnapshot", &missing);
+    g_send_order = (SbSendOrderFn)bind("SbSendOrder", &missing);
+    g_cancel_order = (SbCancelOrderFn)bind("SbCancelOrder", &missing);
+    g_get_stats = (SbGetStatsFn)bind("SbGetStats", &missing);
+    g_finalize = (SbFinalizeFn)bind("SbFinalize", &missing);
+    if (missing) {
+        FreeLibrary(g_module);
+        g_module = NULL;
+        return OPEN_NO_EXPORT;
+    }
+    QueryPerformanceFrequency(&g_frequency);
+    SbCallbacks callbacks = { sizeof callbacks, on_quote, on_text, on_order, on_status };
+    SbConfig config = { sizeof config, (int32_t)threads, (int32_t)rate, (int32_t)text_every,
+                        (int32_t)heartbeat_ms };
+    /* The registration owns a share of the handler from before the first
+     * callback can arrive until after the last one has returned. */
+    g_handler = handler;
+    iron_closure_retain(g_handler);
+    g_order_thread = threads;
+    g_delivered = g_stray = g_adopt_failed = g_convert_failed = 0;
+    __atomic_store_n(&g_active, 1, __ATOMIC_SEQ_CST);
+    /* Open for calls before SbInitialize: callbacks begin before it
+     * returns, and a callback may call the library. */
+    AcquireSRWLockExclusive(&g_calls);
+    g_open = 1;
+    ReleaseSRWLockExclusive(&g_calls);
+    int32_t rc = initialize(&callbacks, &config);
+    if (rc != SB_OK) {
+        AcquireSRWLockExclusive(&g_calls);
+        g_open = 0;
+        ReleaseSRWLockExclusive(&g_calls);
+        __atomic_store_n(&g_active, 0, __ATOMIC_SEQ_CST);
+        iron_closure_release(g_handler);
+        FreeLibrary(g_module);
+        g_module = NULL;
+        set_error("SbInitialize refused the configuration", NULL, 0);
+        return OPEN_REFUSED;
+    }
+    return OPEN_OK;
+}
+
+const char *sbLastError(void) { return g_error; }
+
+/* SbFinalize joins the library's threads; callbacks keep arriving, and are
+ * delivered, until it returns. Only then is the handler released and the
+ * DLL unloaded. Returns the library's result, or 1 when the unload failed. */
+int64_t sbClose(void) {
+    if (!g_module) return SB_ERR_STATE;
+    /* Not under the lock: a callback that is running may be inside a call
+     * to the library, and SbFinalize waits for that callback. */
+    int32_t rc = g_finalize(&g_stats);
+    if (rc != SB_OK) return rc;
+    AcquireSRWLockExclusive(&g_calls);
+    g_open = 0;
+    ReleaseSRWLockExclusive(&g_calls);
+    __atomic_store_n(&g_active, 0, __ATOMIC_SEQ_CST);
+    iron_closure_release(g_handler);
+    g_handler.env = NULL;
+    g_handler.fn = NULL;
+    int unloaded = FreeLibrary(g_module);
+    g_module = NULL;
+    return unloaded ? SB_OK : 1;
+}
+
+int64_t sbSubscribe(const char *symbol) {
+    SbWide wide[64];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, symbol, -1, wide, 64)) return SB_ERR_ARGUMENT;
+    if (!call_begin()) return SB_ERR_STATE;
+    int32_t rc = g_subscribe(wide);
+    call_end();
+    return rc;
+}
+
+/* A counted buffer out: the units without the terminator. */
+int64_t sbSetLabel(const char *text) {
+    SbWide wide[64];
+    int bytes = 0;
+    while (text[bytes]) bytes++;
+    int units = bytes ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, bytes, wide, 64) : 0;
+    if (bytes && units <= 0) return SB_ERR_ARGUMENT;
+    if (!call_begin()) return SB_ERR_STATE;
+    int32_t rc = g_set_label(wide, units);
+    call_end();
+    return rc;
+}
+
+/* A counted buffer in: ask for the size, then fill exactly that. The
+ * result is copied by Iron before this thread can call again. */
+const char *sbLabel(void) {
+    static _Thread_local char utf8[200];
+    SbWide wide[64];
+    utf8[0] = 0;
+    if (!call_begin()) return utf8;
+    int units = g_get_label(NULL, 0);
+    /* The label can change between the two calls: only a fill of the size
+     * that was asked for is used. */
+    int filled = units > 0 && units <= 64 && g_get_label(wide, units) == units;
+    call_end();
+    if (!filled) return utf8;
+    int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, units, utf8, sizeof utf8 - 1, NULL, NULL);
+    utf8[bytes > 0 ? bytes : 0] = 0;
+    return utf8;
+}
+
+/* Legal only inside a callback: the sequence of the calling thread's last
+ * quote, or the library's error. */
+int64_t sbSnapshot(void) {
+    SbQuote q;
+    if (!call_begin()) return SB_ERR_STATE;
+    int32_t rc = g_snapshot(&q);
+    call_end();
+    return rc == SB_OK ? q.sequence : rc;
+}
+
+int64_t sbSendOrder(int64_t side, int64_t code, double price, int64_t quantity, const char *account) {
+    SbOrder order = {0};
+    order.side = (uint8_t)side;
+    order.code = code;
+    order.price = price;
+    order.quantity = (int32_t)quantity;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, account, -1, order.account, 8))
+        return SB_ERR_ARGUMENT;
+    if (!call_begin()) return SB_ERR_STATE;
+    int64_t id = g_send_order(&order);
+    call_end();
+    return id;
+}
+
+int64_t sbCancelOrder(int64_t id) {
+    if (!call_begin()) return SB_ERR_STATE;
+    int32_t rc = g_cancel_order(id);
+    call_end();
+    return rc;
+}
+
+/* The library's own counts: live while it runs, final after sbClose. */
+int64_t sbStat(int64_t which, int64_t index) {
+    SbStats live;
+    const SbStats *s = &g_stats;
+    if (call_begin()) {
+        if (g_get_stats(&live) == SB_OK) s = &live;
+        call_end();
+    }
+    switch (which) {
+    case 0: return index >= 0 && index < SB_MAX_THREADS ? s->sent[index] : -1;
+    case 1: return s->quotes;
+    case 2: return s->texts;
+    case 3: return s->order_events;
+    case 4: return s->statuses;
+    case 5: return s->during_finalize;
+    case 6: return s->refused_in_callback;
+    case 7: return s->refused_outside_callback;
+    case 8: return s->orders_taken;
+    case 9: return s->orders_terminal;
+    case 10: return s->callback_ns_total;
+    case 11: return s->callback_ns_max;
+    case 12: return index >= 0 && index < SB_LATENCY_BUCKETS ? s->callback_latency[index] : -1;
+    case 13: return s->run_ns;
+    case 20: return __atomic_load_n(&g_delivered, __ATOMIC_RELAXED);
+    case 21: return __atomic_load_n(&g_stray, __ATOMIC_RELAXED);
+    case 22: return __atomic_load_n(&g_adopt_failed, __ATOMIC_RELAXED);
+    case 23: return __atomic_load_n(&g_convert_failed, __ATOMIC_RELAXED);
+    }
+    return -1;
+}
+
+/* Wine 9 answers GetProcessHandleCount with 0; the system handle table,
+ * which it does implement, is counted for this process instead. */
+typedef struct { void *object; size_t pid; size_t handle; uint32_t access; uint16_t trace, type;
+                 uint32_t attributes, reserved; } SystemHandle;
+static int64_t count_handles(void) {
+    uint32_t size = 1u << 16, needed = 0;
+    size_t pid = GetCurrentProcessId();
+    for (int attempt = 0; attempt < 8; attempt++) {
+        size_t *table = malloc(size);
+        if (!table) return -1;
+        int32_t status = NtQuerySystemInformation(64 /* SystemExtendedHandleInformation */, table, size, &needed);
+        if (status == 0) {
+            const SystemHandle *h = (const SystemHandle *)(table + 2);
+            int64_t mine = 0;
+            for (size_t i = 0; i < table[0]; i++) mine += h[i].pid == pid;
+            free(table);
+            return mine;
+        }
+        free(table);
+        if ((uint32_t)status != 0xC0000004u) return -1;       /* STATUS_INFO_LENGTH_MISMATCH */
+        size = needed > size ? needed + 4096 : size * 2;
+    }
+    return -1;
+}
+
+/* 0 working set, 1 private bytes, 2 open handles. */
+int64_t sbProcess(int64_t which) {
+    if (which == 2) {
+        uint32_t handles = 0;
+        if (GetProcessHandleCount(GetCurrentProcess(), &handles) && handles) return (int64_t)handles;
+        return count_handles();
+    }
+    ProcessMemory m = {0};
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof m)) return -1;
+    return (int64_t)(which == 0 ? m.WorkingSetSize : m.PrivateUsage);
+}
+
+/* Delivery delay, callback entry to receipt by the consumer, in
+ * microseconds. One thread records; read after it has finished. */
+#define DELAY_BINS 100000
+static uint64_t g_delay[DELAY_BINS + 1], g_delay_samples, g_delay_max;
+
+void sbRecordDelay(int64_t tick) {
+    uint64_t us = (uint64_t)((double)(ticks() - tick) * 1e6 / (double)g_frequency);
+    g_delay[us < DELAY_BINS ? us : DELAY_BINS]++;
+    if (us > g_delay_max) g_delay_max = us;
+    g_delay_samples++;
+}
+
+/* Nearest-rank percentile; 100 is the exact maximum. */
+int64_t sbDelay(int64_t percent) {
+    if (percent >= 100 || !g_delay_samples) return (int64_t)g_delay_max;
+    uint64_t rank = (g_delay_samples * (uint64_t)percent + 99) / 100, seen = 0;
+    for (unsigned i = 0; i <= DELAY_BINS; i++) {
+        seen += g_delay[i];
+        if (seen >= rank) return i < DELAY_BINS ? (int64_t)i : (int64_t)g_delay_max;
+    }
+    return (int64_t)g_delay_max;
+}

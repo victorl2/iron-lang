@@ -1,0 +1,41 @@
+-- The binding: every raw call into the adapter is here, behind checked
+-- methods. The application above it needs no borrow annotation.
+extern func sbOpen(path: String,
+                   handler: threadsafe func(Int, Int, Int, Int, Int, Float, String, Int) -> Void,
+                   threads: Int, rate: Int, textEvery: Int, heartbeatMs: Int) -> Int
+extern func sbLastError() -> String
+extern func sbClose() -> Int
+extern func sbSubscribe(symbol: String) -> Int
+extern func sbSetLabel(text: String) -> Int
+extern func sbLabel() -> String
+extern func sbSnapshot() -> Int
+extern func sbSendOrder(side: Int, code: Int, price: Float, quantity: Int, account: String) -> Int
+extern func sbCancelOrder(id: Int) -> Int
+extern func sbStat(which: Int, index: Int) -> Int
+extern func sbProcess(which: Int) -> Int
+extern func sbRecordDelay(tick: Int)
+extern func sbDelay(percent: Int) -> Int
+
+//iron:noborrow: The adapter holds its own share of the handler from open until close has joined every library thread.
+pub object Broker {
+    -- 0 on success; otherwise the reason is in `error()`.
+    pub static func open(path: String,
+                         handler: threadsafe func(Int, Int, Int, Int, Int, Float, String, Int) -> Void,
+                         threads: Int, rate: Int, textEvery: Int, heartbeatMs: Int) -> Int {
+        return sbOpen(path, handler, threads, rate, textEvery, heartbeatMs)
+    }
+    pub static func error() -> String { return sbLastError() }
+    pub static func close() -> Int { return sbClose() }
+    pub static func subscribe(symbol: String) -> Int { return sbSubscribe(symbol) }
+    pub static func setLabel(text: String) -> Int { return sbSetLabel(text) }
+    pub static func label() -> String { return sbLabel() }
+    pub static func snapshot() -> Int { return sbSnapshot() }
+    pub static func sendOrder(side: Int, code: Int, price: Float, quantity: Int, account: String) -> Int {
+        return sbSendOrder(side, code, price, quantity, account)
+    }
+    pub static func cancelOrder(id: Int) -> Int { return sbCancelOrder(id) }
+    pub static func stat(which: Int, index: Int) -> Int { return sbStat(which, index) }
+    pub static func process(which: Int) -> Int { return sbProcess(which) }
+    pub static func recordDelay(tick: Int) { sbRecordDelay(tick) }
+    pub static func delay(percent: Int) -> Int { return sbDelay(percent) }
+}
