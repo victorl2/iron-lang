@@ -35,10 +35,16 @@
  * (`remove`, `clear`, `take`, replacing it).
  *
  * The same list is recognized by its name: a binding followed by fields of
- * objects stored in place; a `val` that copies a handle names what the
- * handle names. Nothing is assumed about a list reached another way (an
- * `rc` handle stored in a field, an element of a list). A pointer into the
- * payload of a nullable is followed by the loan model (borrow_loans.c). */
+ * objects stored in place and by elements of lists and arrays stored in
+ * place (`gs[i].list`, `rows.get(i)`, a list of the variable of a loop
+ * over `gs`); a `val` that copies a handle names what the handle names. An
+ * element is named without its index, so two elements of one list are one
+ * place. A list inside an element ends when the list around it is replaced
+ * or loses the element, and when the element is assigned: a hold on it is
+ * a hold on those too (#1764). The list around it may grow. Nothing is
+ * assumed about a list reached another way (an `rc` handle stored in a
+ * field). A pointer into the payload of a nullable is followed by the loan
+ * model (borrow_loans.c). */
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_operands.h"
@@ -175,13 +181,63 @@ static bool is_handle(const Iron_Type *t) {
 
 /* ── Places ──────────────────────────────────────────────────────────────── */
 
-/* `x`, `x.a.b`: a binding and fields of objects stored in place. False for
- * anything else, and for a path that goes through a pointer or an `rc`
- * handle after the first step, which may name another object later. */
+/* A step of a path from a list, or from an array of fixed size, to one of
+ * its elements: `xs[i]`, and the variable of a `for` loop over `xs`. The
+ * index is not part of the place. One element is not told from another:
+ * `xs[0]` and `xs[1]` are the same place, since a loop variable is some
+ * element and an index names another element once the list has grown. No
+ * field has this name. */
+static const char ELEMENT[] = "[..]";
+
+static bool is_element_step(const char *step) { return step == ELEMENT; }
+
+static bool place_of(const Iron_Node *e, Place *out);
+
+/* The variable of `for g in xs`, with `xs` a list or an array whose
+ * elements are stored in place and that has a place of its own: `g` is
+ * the element the loop is at, so `g.list` is a list inside `xs`. Not for
+ * elements that are handles: the object behind one is not inside `xs`. */
+static bool loop_variable_place(const Iron_Ident *id, Place *out) {
+    const Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+    if (!d || d->kind != IRON_NODE_FOR) return false;
+    const Iron_ForStmt *fs = (const Iron_ForStmt *)d;
+    if (fs->is_comptime || !fs->iterable || !fs->var_name || fs->var_name2 ||
+        strcmp(fs->var_name, id->name) != 0)
+        return false;
+    const Iron_Type *t = expr_type(fs->iterable);
+    if (!t || t->kind != IRON_TYPE_ARRAY || is_handle(t->array.elem) ||
+        (t->array.elem && t->array.elem->kind == IRON_TYPE_NULLABLE))
+        return false;
+    if (!place_of(fs->iterable, out) || out->depth >= PLACE_MAX) return false;
+    out->path[out->depth++] = ELEMENT;
+    return true;
+}
+
+/* `x`, `x.a.b`, `x.a[i].b`: a binding, fields of objects stored in place
+ * and elements of lists stored in place. False for anything else, and for
+ * a path that goes through a pointer or an `rc` handle after the first
+ * step, which may name another object later. */
 static bool place_of(const Iron_Node *e, Place *out) {
     const char *rev[PLACE_MAX];
     int depth = 0;
-    while (e && e->kind == IRON_NODE_FIELD_ACCESS) {
+    while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX ||
+                 e->kind == IRON_NODE_METHOD_CALL)) {
+        if (e->kind != IRON_NODE_FIELD_ACCESS) {
+            /* `xs[i]`, and `xs.get(i)`, which reads the same element. */
+            const Iron_Node *list = NULL;
+            if (e->kind == IRON_NODE_INDEX) {
+                list = ((const Iron_IndexExpr *)e)->object;
+            } else {
+                const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+                if (mc->method && strcmp(mc->method, "get") == 0 && mc->arg_count == 1)
+                    list = mc->object;
+            }
+            const Iron_Type *ot = list ? expr_type(list) : NULL;
+            if (!ot || ot->kind != IRON_TYPE_ARRAY || depth >= PLACE_MAX) return false;
+            rev[depth++] = ELEMENT;
+            e = list;
+            continue;
+        }
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
         if (!fa->object || !fa->field || depth >= PLACE_MAX) return false;
         const Iron_Type *ot = expr_type(fa->object);
@@ -197,6 +253,12 @@ static bool place_of(const Iron_Node *e, Place *out) {
     const Iron_Ident *id = (const Iron_Ident *)e;
     if (!id->name) return false;
     if (!id->resolved_sym && strcmp(id->name, "self") != 0) return false;
+    if (loop_variable_place(id, out)) {
+        if (out->depth + depth > PLACE_MAX) return false;
+        for (int i = depth - 1; i >= 0; i--) out->path[out->depth++] = rev[i];
+        return true;
+    }
+    memset(out, 0, sizeof(*out));
     out->root = id->resolved_sym;
     out->root_name = id->name;
     out->root_is_handle = is_handle(id->resolved_type);
@@ -257,11 +319,18 @@ static bool same_place(const Place *a, const Place *b) {
     return a->depth == b->depth && is_prefix(a, b);
 }
 
+/* `a` is a list that `b` is reached through an element of: `gs` for
+ * `gs[i].list`. The element, and with it `b`, ends when `a` loses it. */
+static bool holds_element_to(const Place *a, const Place *b) {
+    return a->depth < b->depth && is_prefix(a, b) && is_element_step(b->path[a->depth]);
+}
+
 static void place_text(const Place *p, char *buf, size_t size) {
     size_t at = (size_t)snprintf(buf, size, "%s", p->root_name);
     /* `r.items` is how the list behind an `rc` list handle is reached. */
     for (int i = p->root_is_list_handle ? 1 : 0; i < p->depth && at < size; i++)
-        at += (size_t)snprintf(buf + at, size - at, ".%s", p->path[i]);
+        at += (size_t)snprintf(buf + at, size - at, is_element_step(p->path[i]) ? "%s" : ".%s",
+                               p->path[i]);
 }
 
 /* The pointee of a pointer field of a local `val` holder. A direct
@@ -337,22 +406,32 @@ static bool local_place(Structural *c, const Iron_Node *e, Place *out) {
     return place_of(e, out);
 }
 
-/* The growable list an element expression is read out of: `xs` for
- * `xs[i]`, `xs[i].field`, `xs[i].fixed[0]`. */
-static bool element_list(Structural *c, const Iron_Node *e, Place *out, const Iron_Type **elem) {
+/* The growable lists an element expression is read out of: `xs` for
+ * `xs[i]`, `xs[i].field`, `xs[i].fixed[0]`; `xs[i].ys` and `xs` for
+ * `xs[i].ys[k]`. The pointer is into the innermost one, which is inside an
+ * element of the next. Each is appended to `holds` as a copy of `proto`. */
+static void element_lists(Structural *c, const Iron_Node *e, const Hold *proto, Hold **holds) {
+    int first = (int)arrlen(*holds);
     while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX)) {
         if (e->kind == IRON_NODE_INDEX) {
             const Iron_Node *obj = ((const Iron_IndexExpr *)e)->object;
-            if (obj && is_growable_list(expr_type(obj)) && local_place(c, obj, out)) {
-                *elem = reached(expr_type(obj))->array.elem;
-                return out->depth == 0 || !is_handle(expr_type(obj));
+            Hold h = *proto;
+            if (obj && is_growable_list(expr_type(obj)) && local_place(c, obj, &h.place) &&
+                (h.place.depth == 0 || !is_handle(expr_type(obj)))) {
+                h.elem = reached(expr_type(obj))->array.elem;
+                arrput(*holds, h);
             }
             e = obj;
         } else {
             e = ((const Iron_FieldAccess *)e)->object;
         }
     }
-    return false;
+    /* Outermost first: a change of that one is reported by its own name. */
+    for (int i = first, k = (int)arrlen(*holds) - 1; i < k; i++, k--) {
+        Hold t = (*holds)[i];
+        (*holds)[i] = (*holds)[k];
+        (*holds)[k] = t;
+    }
 }
 
 /* ── Callees ─────────────────────────────────────────────────────────────── */
@@ -496,9 +575,9 @@ typedef struct {
     int               depth;
     int               nested;   /* lambdas and spawns entered */
     int              *loops;    /* the parameter each enclosing `for` iterates, or -1 */
-    const Iron_Node **self_loops; /* the iterable of each enclosing `for` over `self.f`, or NULL */
+    const Iron_Node **self_loops; /* the iterable of each enclosing `for` under `self`, or NULL */
     uint64_t          mask;
-    const Iron_Node  *self_field; /* `self.f` iterated around a call of `fparam` */
+    const Iron_Node **self_found; /* stb_ds: those iterated around a call of `fparam` */
     NodeSet          *run_now;    /* lambdas a callee runs before it returns */
     BoundWalk         bound;      /* lambdas bound to a `val`, read where they run */
 } IterDuring;
@@ -508,11 +587,13 @@ static void bound_lambdas_walk(const Iron_BorrowSummaries *table, const Iron_Nod
                                Iron_Visitor *v, BoundWalk *walk, const void *ctx, size_t size);
 
 /* `self.f`, a field of the method's own receiver. */
+/* `self.f`, `self.a.f`, `self.rows[i]`, and `r` in a loop over
+ * `self.rows`: a list or a table stored in place under the receiver. */
 static bool is_self_field(const Iron_Node *decl, const Iron_Node *e) {
-    if (decl->kind != IRON_NODE_METHOD_DECL || !e || e->kind != IRON_NODE_FIELD_ACCESS) return false;
-    const Iron_Node *o = ((const Iron_FieldAccess *)e)->object;
-    return o && o->kind == IRON_NODE_IDENT && ((const Iron_Ident *)o)->name &&
-           strcmp(((const Iron_Ident *)o)->name, "self") == 0;
+    Place p;
+    if (decl->kind != IRON_NODE_METHOD_DECL || ((const Iron_MethodDecl *)decl)->is_static || !e)
+        return false;
+    return place_of(e, &p) && p.depth > 0 && strcmp(p.root_name, "self") == 0;
 }
 
 static uint64_t iterated_during_at(const Iron_BorrowSummaries *table, const Iron_Node *decl,
@@ -545,8 +626,12 @@ static uint64_t active_loops(IterDuring *x) {
     uint64_t m = 0;
     for (int i = 0; i < (int)arrlen(x->loops); i++)
         if (x->loops[i] >= 0) m |= (uint64_t)1 << x->loops[i];
-    for (int i = 0; !x->self_field && i < (int)arrlen(x->self_loops); i++)
-        if (x->self_loops[i]) x->self_field = x->self_loops[i];
+    for (int i = 0; i < (int)arrlen(x->self_loops); i++) {
+        bool known = !x->self_loops[i];
+        for (int k = 0; !known && k < (int)arrlen(x->self_found); k++)
+            known = x->self_found[k] == x->self_loops[i];
+        if (!known) arrput(x->self_found, x->self_loops[i]);
+    }
     return m;
 }
 
@@ -624,13 +709,15 @@ static uint64_t iterated_during_at(const Iron_BorrowSummaries *table, const Iron
     bound_free(&x.bound);
     arrfree(x.loops);
     arrfree(x.self_loops);
+    arrfree(x.self_found);
     hmfree(x.run_now);
     return x.mask;
 }
 
-/* `self.f` when the method runs a `for` loop over that field of its own
- * receiver and calls `fparam` in the loop's body; NULL otherwise. */
-static const Iron_Node *self_iterated_during(const Iron_BorrowSummaries *table,
+/* The lists and tables under its own receiver that the method runs a `for`
+ * loop over while it calls `fparam` in the loop's body: the iterables, as
+ * the method writes them (stb_ds, the caller frees it; NULL for none). */
+static const Iron_Node **self_iterated_during(const Iron_BorrowSummaries *table,
                                              const Iron_Node *decl, const Iron_Node *fparam) {
     if (!decl || decl->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)decl)->body)
         return NULL;
@@ -641,7 +728,18 @@ static const Iron_Node *self_iterated_during(const Iron_BorrowSummaries *table,
     arrfree(x.loops);
     arrfree(x.self_loops);
     hmfree(x.run_now);
-    return x.self_field;
+    return x.self_found;
+}
+
+/* The place a loop of a method over `own`, under its receiver, holds in
+ * the caller: the receiver's place and the path from `self` to the list. */
+static bool self_loop_place(const Iron_Node *receiver, const Iron_Node *own, Place *out) {
+    Place under;
+    if (is_handle(expr_type(receiver)) || !place_of(receiver, out) || !place_of(own, &under) ||
+        out->depth + under.depth > PLACE_MAX)
+        return false;
+    for (int i = 0; i < under.depth; i++) out->path[out->depth++] = under.path[i];
+    return true;
 }
 
 /* Bit j: the function runs a `for` loop over its list, map or set parameter params[j]
@@ -655,7 +753,10 @@ uint64_t iron_borrow_param_iterated_during(const Iron_BorrowSummaries *table, co
 
 bool iron_borrow_param_self_iterated_during(const Iron_BorrowSummaries *table, const Iron_Node *decl,
                                             const Iron_Node *fparam) {
-    return self_iterated_during(table, decl, fparam) != NULL;
+    const Iron_Node **own = self_iterated_during(table, decl, fparam);
+    bool any = arrlen(own) > 0;
+    arrfree(own);
+    return any;
 }
 
 /* ── What a callee changes ───────────────────────────────────────────────── */
@@ -677,6 +778,10 @@ typedef struct {
     const char        *path[PLACE_MAX];
     int                depth;
     bool               replaced;   /* the place is assigned: everything under it changes */
+    /* The list may lose an element, which ends every list inside that
+     * element: `pop`, `remove`, `clear`, `take`, or a change a summary
+     * does not name. `push` and `insert` move the elements and end none. */
+    bool               shrinks;
     bool               is_table;
     bool               whole;      /* from a summary alone: the argument itself, list or table */
     bool               handle;     /* the place is a field that holds an `rc` handle (B1) */
@@ -785,7 +890,7 @@ static void call_args(const Iron_Node *call, const Iron_Node **receiver, Iron_No
 static bool same_effect(const Effect *a, const Effect *b) {
     if (a->root != b->root || a->global != b->global || a->depth != b->depth ||
         a->replaced != b->replaced || a->is_table != b->is_table || a->whole != b->whole ||
-        a->handle != b->handle)
+        a->handle != b->handle || a->shrinks != b->shrinks)
         return false;
     if (a->root == ROOT_SHARED && !iron_type_equals(a->elem, b->elem)) return false;
     for (int i = 0; i < a->depth; i++)
@@ -812,7 +917,8 @@ static uint64_t effect_key(const Effect *e) {
     uint64_t h = 0xcbf29ce484222325ull;
     uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
                  (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
-                 (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0);
+                 (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0) |
+                 (e->shrinks ? 1ull << 44 : 0);
     h = (h ^ x) * 0x100000001b3ull;
     h = (h ^ (uint64_t)(uintptr_t)e->global) * 0x100000001b3ull;
     for (int i = 0; i < e->depth; i++) {
@@ -877,6 +983,7 @@ static bool effect_root(const Place *place, const Iron_Node *decl, Effect *e) {
 }
 
 static bool is_change(const char *m, bool table);
+static bool is_shrink(const char *m);
 static const Effect *effects_of(const Iron_Node *decl);
 static bool effect_decl(const Iron_Node *decl);
 
@@ -1209,6 +1316,7 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
             e.depth = place.depth;
             for (int i = 0; i < place.depth; i++) e.path[i] = place.path[i];
             e.is_table = table;
+            e.shrinks = !table && is_shrink(mc->method);
             add_effect(&w->found, &e);
             return true;
         }
@@ -1340,6 +1448,7 @@ static Effect *summary_effects(const Iron_Node *decl) {
         memset(&e, 0, sizeof(e));
         e.root = i < 0 ? ROOT_SELF : i;
         e.whole = true;
+        e.shrinks = true;
         e.cause = ps->cause[IRON_BORROW_FACT_RESTRUCTURES];
         add_effect(&found, &e);
     }
@@ -1753,16 +1862,17 @@ static bool global_loop_visit(Iron_Visitor *v, Iron_Node *n) {
             for (int j = 0; theirs && j < arg_count && j < 64; j++)
                 if (((theirs >> j) & 1u) && global_loop_of(args[j], &g)) global_loop_add(x->found, &g);
         }
-        const Iron_Node *own = receiver && body ? self_iterated_during(x->table, callee, params[recv + i])
-                                                : NULL;
-        if (own && !is_handle(expr_type(receiver)) && place_of(receiver, &g.place) &&
-            place_is_global(&g.place) && g.place.depth < PLACE_MAX) {
-            g.place.path[g.place.depth++] = ((const Iron_FieldAccess *)own)->field;
+        const Iron_Node **own = receiver && body
+                                    ? self_iterated_during(x->table, callee, params[recv + i]) : NULL;
+        for (int k = 0; k < (int)arrlen(own); k++) {
+            memset(&g, 0, sizeof(g));
+            if (!self_loop_place(receiver, own[k], &g.place) || !place_is_global(&g.place)) continue;
             g.span = receiver->span;
-            g.is_table = is_table(expr_type(own));
-            g.elem = g.is_table ? NULL : reached(expr_type(own))->array.elem;
+            g.is_table = is_table(expr_type(own[k]));
+            g.elem = g.is_table ? NULL : reached(expr_type(own[k]))->array.elem;
             global_loop_add(x->found, &g);
         }
+        arrfree(own);
     }
     return true;
 }
@@ -2050,12 +2160,13 @@ static void clash_add(Structural *c, const Effect *hold, HoldKind kind, Iron_Spa
 
 /* A change of `place` was reached while the function is listed: a clash
  * with every hold in force that has another root. */
-static void note_clashes(Structural *c, const Place *place, bool replaced, bool table,
-                         Iron_Span cause, const Hold *own, int own_count) {
+static void note_clashes(Structural *c, const Place *place, bool replaced, bool shrinks,
+                         bool table, Iron_Span cause, const Hold *own, int own_count) {
     if (!c->collect || c->later > 0) return;
     Effect change;
     if (!place_effect(place, c->decl, &change)) return;
     change.replaced = replaced;
+    change.shrinks = shrinks;
     change.is_table = table;
     change.cause = cause;
     for (int k = (int)arrlen(c->holds) - 1 + own_count; k >= 0; k--) {
@@ -2108,6 +2219,7 @@ static bool call_clashes(Structural *c, const Iron_Node *call, const Iron_Node *
             continue;
         hold.is_table = h.is_table;
         change.replaced = k->change.replaced;
+        change.shrinks = k->change.shrinks;
         change.is_table = table;
         change.cause = k->change.cause;
         clash_add(c, &hold, k->kind, k->span, k->holder, &change);
@@ -2158,10 +2270,15 @@ static void report(Structural *c, const Iron_Node *at, const Hold *hold, const c
 /* A change of `place` was reached: is it held? `direct` when E0346 looks
  * at this kind of change. */
 static void changed(Structural *c, const Iron_Node *at, const Place *place, bool replaced,
-                    bool table, const char *what) {
-    note_clashes(c, place, replaced, table, at->span, NULL, 0);
+                    bool shrinks, bool table, const char *what) {
+    note_clashes(c, place, replaced, shrinks, table, at->span, NULL, 0);
     for (int i = (int)arrlen(c->holds) - 1; i >= c->barrier; i--) {
         const Hold *h = &c->holds[i];
+        /* A list that loses an element ends the lists inside it. */
+        if (!replaced && shrinks && !table && holds_element_to(place, &h->place)) {
+            report(c, at, h, "remove an element on the way to");
+            return;
+        }
         if (replaced ? !is_prefix(place, &h->place) : !same_place(place, &h->place)) continue;
         if (!replaced && h->is_table != table) continue;
         /* The body of a loop over a plain binding is E0346's. */
@@ -2289,7 +2406,7 @@ static bool already_e0330(const Structural *c, const Hold *hold) {
 
 /* A change the callee of `call` makes was found to land on `hold`. */
 static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *callee,
-                        const Effect *e, const Hold *hold) {
+                        const Effect *e, const Hold *hold, const Place *place) {
     if (c->collect || hmgeti(c->reported, call) >= 0) return;
     hmput(c->reported, call, 1);
     if (already_e0330(c, hold)) return;
@@ -2308,6 +2425,9 @@ static void report_call(Structural *c, const Iron_Node *call, const Iron_Node *c
     if (e->root == ROOT_SHARED)
         snprintf(label, sizeof(label),
                  "`%s` adds to or removes from a shared list of this type%s", who, where);
+    else if (place && !e->replaced && holds_element_to(place, &hold->place))
+        snprintf(label, sizeof(label), "`%s` removes from a list it is an element of%s", who,
+                 where);
     else
         snprintf(label, sizeof(label), "`%s` %s it%s", who,
                  e->replaced ? "replaces" : hold->is_table ? "removes entries from"
@@ -2454,6 +2574,7 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
 static bool effect_hits(const Effect *e, const Place *place, bool table, const Hold *h) {
     if (e->handle) return false;    /* no list changes: the loan rule's */
     if (e->replaced) return is_prefix(place, &h->place);
+    if (e->shrinks && !table && holds_element_to(place, &h->place)) return true;
     return same_place(place, &h->place) && h->is_table == table;
 }
 
@@ -2475,7 +2596,8 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
         Place place;
         bool table;
         if (effects[i].handle || !effect_place(&effects[i], call, callee, &place, &table)) continue;
-        note_clashes(c, &place, effects[i].replaced, table, effects[i].cause, own, own_count);
+        note_clashes(c, &place, effects[i].replaced, effects[i].shrinks, table, effects[i].cause,
+                     own, own_count);
     }
     for (int i = 0; i < (int)arrlen(effects); i++) {
         Place place;
@@ -2483,12 +2605,12 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
         if (!effect_place(&effects[i], call, callee, &place, &table)) continue;
         for (int k = 0; k < own_count; k++)
             if (effect_hits(&effects[i], &place, table, &own[k])) {
-                report_call(c, call, callee, &effects[i], &own[k]);
+                report_call(c, call, callee, &effects[i], &own[k], &place);
                 return true;
             }
         for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--)
             if (effect_hits(&effects[i], &place, table, &c->holds[k])) {
-                report_call(c, call, callee, &effects[i], &c->holds[k]);
+                report_call(c, call, callee, &effects[i], &c->holds[k], &place);
                 return true;
             }
     }
@@ -2503,7 +2625,7 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
             if (h->is_table || !h->elem || !h->place.root_is_rc ||
                 !iron_type_equals(h->elem, effects[i].elem))
                 continue;
-            report_call(c, call, callee, &effects[i], h);
+            report_call(c, call, callee, &effects[i], h, NULL);
             return true;
         }
     }
@@ -2531,7 +2653,7 @@ static void block_changes(Structural *c, const Iron_Node *n) {
                 place.root_name = e->global->name ? e->global->name : "?";
                 place.depth = e->depth;
                 for (int d = 0; d < e->depth; d++) place.path[d] = e->path[d];
-                note_clashes(c, &place, e->replaced, e->is_table, e->cause, NULL, 0);
+                note_clashes(c, &place, e->replaced, e->shrinks, e->is_table, e->cause, NULL, 0);
             }
             for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--) {
                 const Hold *h = &c->holds[k];
@@ -2610,6 +2732,22 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
         it.lambda_depth = c->lambda_depth;
         arrput(held, it);
     }
+    /* The lists under its receiver the method iterates meanwhile. */
+    const Iron_Node **under =
+        receiver && params ? self_iterated_during(c->summaries, decl, params[i]) : NULL;
+    for (int k = 0; k < (int)arrlen(under); k++) {
+        Hold it;
+        memset(&it, 0, sizeof(it));
+        if (!self_loop_place(receiver, under[k], &it.place)) continue;
+        it.kind = HOLD_FOR;
+        it.iterator = decl;
+        it.span = receiver->span;
+        it.is_table = is_table(expr_type(under[k]));
+        it.elem = it.is_table ? NULL : reached(expr_type(under[k]))->array.elem;
+        it.lambda_depth = c->lambda_depth;
+        arrput(held, it);
+    }
+    arrfree(under);
     /* And the globals it iterates meanwhile. */
     global_loop_holds(c, decl, i, &held);
     own = held;
@@ -2622,16 +2760,17 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
         if (effects[e].root != ROOT_GLOBAL || !effect_place(&effects[e], call, fn, &place, &table))
             continue;
         if (!effects[e].handle)
-            note_clashes(c, &place, effects[e].replaced, table, effects[e].cause, own, own_count);
+            note_clashes(c, &place, effects[e].replaced, effects[e].shrinks, table,
+                         effects[e].cause, own, own_count);
         for (int k = 0; k < own_count; k++)
             if (effect_hits(&effects[e], &place, table, &own[k])) {
-                report_call(c, call, fn, &effects[e], &own[k]);
+                report_call(c, call, fn, &effects[e], &own[k], &place);
                 arrfree(held);
                 return;
             }
         for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--)
             if (effect_hits(&effects[e], &place, table, &c->holds[k])) {
-                report_call(c, call, fn, &effects[e], &c->holds[k]);
+                report_call(c, call, fn, &effects[e], &c->holds[k], &place);
                 arrfree(held);
                 return;
             }
@@ -2646,7 +2785,7 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
             if (h->is_table || !h->elem || !h->place.root_is_rc ||
                 !iron_type_equals(h->elem, effects[e].elem))
                 continue;
-            report_call(c, call, fn, &effects[e], h);
+            report_call(c, call, fn, &effects[e], h, NULL);
             arrfree(held);
             return;
         }
@@ -2757,9 +2896,9 @@ static void start_call(Structural *c, Iron_Node *call) {
     memset(&h, 0, sizeof(h));
     h.kind = HOLD_ELEMENT;
     h.lambda_depth = c->lambda_depth;
-    if (decl && receiver && element_list(c, receiver, &h.place, &h.elem)) {
+    if (decl && receiver) {
         h.span = receiver->span;
-        arrput(elements, h);
+        element_lists(c, receiver, &h, &elements);
     }
     for (int i = 0; i < arg_count; i++) {
         const Iron_Node *a = args[i];
@@ -2775,9 +2914,9 @@ static void start_call(Structural *c, Iron_Node *call) {
             if (p && (p->is_var || iron_type_lent_part(pt)))
                 place = a;
         }
-        if (place && element_list(c, place, &h.place, &h.elem)) {
+        if (place) {
             h.span = a->span;
-            arrput(elements, h);
+            element_lists(c, place, &h, &elements);
         }
     }
     call_restructures(c, call, elements, (int)arrlen(elements));
@@ -2871,21 +3010,23 @@ static void start_call(Structural *c, Iron_Node *call) {
             arrput(given, it);
         }
         /* A list field of the receiver the method iterates meanwhile. */
-        const Iron_Node *own =
+        const Iron_Node **own =
             receiver && decl ? self_iterated_during(c->summaries, decl, params[i]) : NULL;
-        Hold it;
-        memset(&it, 0, sizeof(it));
-        if (own && place_of(receiver, &it.place) && it.place.depth < PLACE_MAX &&
-            !is_handle(expr_type(receiver)) && body && root_is_stable(&it.place, body)) {
-            it.place.path[it.place.depth++] = ((const Iron_FieldAccess *)own)->field;
+        for (int k = 0; k < (int)arrlen(own); k++) {
+            Hold it;
+            memset(&it, 0, sizeof(it));
+            if (!self_loop_place(receiver, own[k], &it.place) || !body ||
+                !root_is_stable(&it.place, body))
+                continue;
             it.kind = HOLD_FOR;
             it.iterator = decl;
             it.span = receiver->span;
-            it.is_table = is_table(expr_type(own));
-            it.elem = it.is_table ? NULL : reached(expr_type(own))->array.elem;
+            it.is_table = is_table(expr_type(own[k]));
+            it.elem = it.is_table ? NULL : reached(expr_type(own[k]))->array.elem;
             it.lambda_depth = c->lambda_depth;
             arrput(given, it);
         }
+        arrfree(own);
         /* A global list the callee iterates while it runs the lambda. */
         global_loop_holds(c, runner, i, &given);
         if (lambda != args[i]) {
@@ -2912,6 +3053,12 @@ static bool is_change(const char *m, bool table) {
     return strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "insert") == 0;
 }
 
+/* A change of a list that may end one of its elements. */
+static bool is_shrink(const char *m) {
+    return strcmp(m, "remove") == 0 || strcmp(m, "clear") == 0 || strcmp(m, "take") == 0 ||
+           strcmp(m, "pop") == 0;
+}
+
 static void direct_change(Structural *c, Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_METHOD_CALL: {
@@ -2922,7 +3069,7 @@ static void direct_change(Structural *c, Iron_Node *n) {
             if ((!table && !is_growable_list(t)) || !is_change(mc->method, table)) break;
             Place place;
             if (!local_place(c, mc->object, &place)) break;
-            changed(c, n, &place, false, table,
+            changed(c, n, &place, false, is_shrink(mc->method), table,
                     strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0
                         ? "add to" : "remove from");
             break;
@@ -2935,7 +3082,7 @@ static void direct_change(Structural *c, Iron_Node *n) {
             if (!local_place(c, as->target, &place)) break;
             /* Pointing a handle elsewhere replaces no list. */
             if (is_handle(expr_type(as->target))) break;
-            changed(c, n, &place, true, false, "replace");
+            changed(c, n, &place, true, false, false, "replace");
             break;
         }
         default: break;
@@ -3017,7 +3164,8 @@ static void walk_leave(Iron_Visitor *v, Iron_Node *n) {
 /* An effect as a number that is the same in every run. */
 static uint64_t effect_hash(uint64_t h, const Effect *e) {
     uint64_t x = (uint64_t)(uint32_t)e->root | ((uint64_t)e->depth << 32) |
-                 (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0);
+                 (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
+                 (e->shrinks ? 1ull << 44 : 0);
     h = (h ^ x) * 0x100000001b3ull;
     for (const char *s = e->global && e->global->name ? e->global->name : ""; *s; s++)
         h = (h ^ (unsigned char)*s) * 0x100000001b3ull;

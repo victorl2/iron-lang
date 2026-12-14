@@ -1,0 +1,19 @@
+-- B3 (#1764): a local list of objects; the loop runs over a list inside its
+-- first element and a closure the body runs replaces the local.
+object In {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+func run(f: func() -> Void) { f() }
+//iron:borrow
+func main() {
+    var ls: [In] = [In()]
+    for x in ls[0].list {
+        run(func() {
+            ls = []
+        })
+        println("{x}")
+    }
+}

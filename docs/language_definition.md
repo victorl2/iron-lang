@@ -4506,6 +4506,35 @@ its parameter `f`. A function given by name to a callee that calls it
 counts for the function that gives it as a call of it. Any other function
 value is not followed here (6.9.12).
 
+A list inside an element of another list or of an array (`rows[i]`,
+`groups[i].items`, `rows.get(i)`, or a list of the variable of a loop over
+`groups`) is borrowed together with the element it is in. While a loop runs
+over it, or a call holds a pointer to one of its elements, the list around
+it is not replaced and loses no element, and the element is not assigned;
+the list around it may grow, which moves its elements and ends none. One
+element is not told from another: a change of `rows[1]` under a loop over
+`rows[0]` is reported too.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+object Group {
+    var items: [Int]
+    init() {
+        self.items = [1, 2]
+    }
+}
+
+var groups: [Group] = [Group()]
+
+//iron:borrow
+func main() {
+    for x in groups[0].items {
+        groups = []
+        println("{x}")
+    }
+}
+```
+
 <!-- doctest-expect-error: E0377 -->
 ```iron
 object Bag {
