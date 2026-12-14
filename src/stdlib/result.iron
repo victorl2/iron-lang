@@ -12,7 +12,6 @@ enum Result[T, E] {
     Err(E),
 }
 
-//iron:caps none
 func __result_is_ok[T, E](r: Result[T, E]) -> Bool {
     match r {
         Result.Ok(_) -> return true
@@ -21,7 +20,6 @@ func __result_is_ok[T, E](r: Result[T, E]) -> Bool {
     return false
 }
 
-//iron:caps none
 func __result_is_err[T, E](r: Result[T, E]) -> Bool {
     match r {
         Result.Ok(_) -> return false
@@ -33,7 +31,6 @@ func __result_is_err[T, E](r: Result[T, E]) -> Bool {
 -- A copy of the value, or `default`. The checker lets it be called only
 -- for a value that is copied implicitly (no list, table, interface value
 -- or nocopy part).
-//iron:caps none
 func __result_value_or[T, E](r: Result[T, E], default: T) -> T {
     match r {
         Result.Ok(v) -> return v
@@ -43,7 +40,6 @@ func __result_value_or[T, E](r: Result[T, E], default: T) -> T {
 }
 
 -- A copy of the value; on Err the program stops with `message`.
-//iron:caps panic
 func __result_expect[T, E](r: Result[T, E], message: String) -> T {
     match r {
         Result.Ok(v) -> return v
@@ -54,7 +50,6 @@ func __result_expect[T, E](r: Result[T, E], message: String) -> T {
 
 -- The same for a Result[Void, E]. No type parameter of a function can be
 -- Void (manual 2.1.1), so these name it.
-//iron:caps none
 func __result_void_is_ok[E](r: Result[Void, E]) -> Bool {
     match r {
         Result.Ok(_) -> return true
@@ -63,7 +58,6 @@ func __result_void_is_ok[E](r: Result[Void, E]) -> Bool {
     return false
 }
 
-//iron:caps none
 func __result_void_is_err[E](r: Result[Void, E]) -> Bool {
     match r {
         Result.Ok(_) -> return false
@@ -72,7 +66,6 @@ func __result_void_is_err[E](r: Result[Void, E]) -> Bool {
     return false
 }
 
-//iron:caps panic
 func __result_void_expect[E](r: Result[Void, E], message: String) {
     match r {
         Result.Ok(_) -> {}

@@ -28,55 +28,41 @@ static char *io_path_cstr(Iron_String path) {
     return copy;
 }
 
-static FILE *io_fopen(Iron_String path, const char *mode) {
-    char *p = io_path_cstr(path);
-    if (!p) return NULL;
-    FILE *f = fopen(p, mode);
-    int saved = errno;
-    free(p);
-    errno = saved;
-    return f;
+/* ── Failure (#1868) ─────────────────────────────────────────────────────
+ *
+ * Every function of this file that Iron calls for an operation that can
+ * fail starts by clearing this thread's last file error (iron_os.c) and
+ * leaves the failure there: its kind (IRON_ERR_IO_*), the system's error
+ * number when the system refused, and a count. io.iron reads it right
+ * after the call and returns it as the IOError of the operation's Result.
+ * For a copy or a move, io_on_destination says which of the two paths the
+ * failure is about. */
+static _Thread_local bool io_on_destination = false;
+
+static void io_begin(void) {
+    iron_io_error_set(0, 0, 0);
+    io_on_destination = false;
 }
 
-static Iron_FileReadResult io_read_bounded(Iron_String path, int64_t max_bytes);
-
-/* ── File I/O ────────────────────────────────────────────────────────────── */
-
-Iron_Result_String_Error Iron_io_read_file_result(Iron_String path) {
-    Iron_FileReadResult r = io_read_bounded(path, (int64_t)(SIZE_MAX / 2));
-    iron_string_release(&r.error_message);
-    if (r.error != 0) {
-        iron_string_release(&r.data);
-        Iron_String empty = iron_string_from_cstr("", 0);
-        return (Iron_Result_String_Error){ empty, iron_error_new(1, "file not found") };
-    }
-    return (Iron_Result_String_Error){ r.data, iron_error_none() };
+/* The failure for a system error number; returns its kind. */
+static int64_t io_error_from_errno(int error) {
+    int64_t code = iron_io_error_kind(error);
+    iron_io_error_set(code, error, 0);
+    return code;
 }
 
-static Iron_Error io_put(Iron_String path, const uint8_t *data, size_t len,
-                         const char *mode) {
-    FILE *f = io_fopen(path, mode);
-    if (!f) return iron_error_new(1, "could not open file for writing");
-    size_t written = len ? fwrite(data, 1, len, f) : 0;
-    int failed = written != len || fflush(f) != 0;
-    if (fclose(f) != 0) failed = 1;
-    if (failed) return iron_error_new(5, "write incomplete");
-    return iron_error_none();
+/* A failure that is not the system's (or whose number was already kept by
+ * io_error_from_errno). */
+static void io_fail(int64_t code, int64_t count) {
+    if (iron_io_error_code() != code) iron_io_error_set(code, 0, count);
 }
 
-Iron_Error Iron_io_write_file(Iron_String path, Iron_String content) {
-    return io_put(path, (const uint8_t *)iron_string_cstr(&content),
-                  iron_string_byte_len(&content), "wb");
-}
+bool Iron_io__error_on_destination(void) { return io_on_destination; }
 
-Iron_Result_String_Error Iron_io_read_bytes_result(Iron_String path) {
-    /* Same as read_file — binary mode is already used */
-    return Iron_io_read_file_result(path);
-}
+typedef struct { Iron_String data; int64_t error; } IoRead;
+typedef struct { int64_t bytes; int64_t error; } IoWrite;
 
-Iron_Error Iron_io_write_bytes_raw(Iron_String path, const uint8_t *data, size_t len) {
-    return io_put(path, data, len, "wb");
-}
+static IoRead io_read_bounded(Iron_String path, int64_t max_bytes);
 
 /* ── File system ─────────────────────────────────────────────────────────── */
 
@@ -89,58 +75,73 @@ bool Iron_io_file_exists(Iron_String path) {
     return exists;
 }
 
-Iron_Error Iron_io_create_dir(Iron_String path) {
+/* Makes the directory. One that is already there is success; a file of
+ * that name is ALREADY_EXISTS. Parents are not created. */
+int64_t Iron_io__create_dir(Iron_String path) {
+    io_begin();
     char *p = io_path_cstr(path);
-    if (!p) return iron_error_new(6, "could not create directory");
+    if (!p) return io_error_from_errno(errno);
     /* WINDOWS-TODO: mkdir(path, mode) is POSIX. On Windows use _mkdir(path) from <direct.h> (no mode arg). */
     int result = mkdir(p, 0755);
     int saved = errno;
-    free(p);
-    if (result != 0 && saved != EEXIST) {
-        return iron_error_new(6, "could not create directory");
+    if (result != 0 && saved == EEXIST) {
+        struct stat st;
+        if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) result = 0;
     }
-    return iron_error_none();
+    free(p);
+    if (result != 0) return io_error_from_errno(saved);
+    return 0;
 }
 
-Iron_Error Iron_io_delete_file(Iron_String path) {
+/* Removes the file, or the empty directory. */
+int64_t Iron_io__delete(Iron_String path) {
+    io_begin();
     char *p = io_path_cstr(path);
-    if (!p) return iron_error_new(7, "could not delete file");
+    if (!p) return io_error_from_errno(errno);
     int result = remove(p);
+    int saved = errno;
 #ifdef _WIN32
     /* The CRT remove() only unlinks files. POSIX remove() also removes
      * empty directories, which IO.delete_file has always supported. */
-    if (result != 0 && errno == EACCES) {
+    if (result != 0 && saved == EACCES) {
         struct stat st;
-        if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) result = rmdir(p);
+        if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) {
+            result = rmdir(p);
+            saved = errno;
+        }
     }
 #endif
     free(p);
-    if (result != 0) {
-        return iron_error_new(7, "could not delete file");
-    }
-    return iron_error_none();
+    if (result != 0) return io_error_from_errno(saved);
+    return 0;
 }
 
-Iron_Result_String_Error Iron_io_list_files_result(Iron_String dir_path) {
+/* The entries of the directory, one per line, without "." and "..". */
+Iron_String Iron_io__list(Iron_String dir_path) {
+    io_begin();
     char *p = io_path_cstr(dir_path);
+    if (!p) {
+        io_error_from_errno(errno);
+        return iron_string_from_cstr("", 0);
+    }
     /* WINDOWS-TODO: opendir/readdir/closedir are POSIX. On Windows replace this block with
      * FindFirstFileA/FindNextFileA/FindClose from <windows.h>. WIN32_FIND_DATAA carries
      * the entry name in cFileName. */
-    DIR *dir = p ? opendir(p) : NULL;
+    DIR *dir = opendir(p);
+    int saved = errno;
     free(p);
     if (!dir) {
-        Iron_String empty = iron_string_from_cstr("", 0);
-        return (Iron_Result_String_Error){ empty, iron_error_new(8, "could not open directory") };
+        io_error_from_errno(saved);
+        return iron_string_from_cstr("", 0);
     }
 
-    /* Build a newline-separated list of filenames */
     size_t buf_cap = 1024;
     size_t buf_len = 0;
     char *buf = (char *)malloc(buf_cap);
     if (!buf) {
         closedir(dir);
-        Iron_String empty = iron_string_from_cstr("", 0);
-        return (Iron_Result_String_Error){ empty, iron_error_new(4, "out of memory") };
+        io_fail(IRON_ERR_IO_NO_MEMORY, 0);
+        return iron_string_from_cstr("", 0);
     }
     buf[0] = '\0';
 
@@ -161,8 +162,8 @@ Iron_Result_String_Error Iron_io_list_files_result(Iron_String dir_path) {
             if (!new_buf) {
                 free(buf);
                 closedir(dir);
-                Iron_String empty = iron_string_from_cstr("", 0);
-                return (Iron_Result_String_Error){ empty, iron_error_new(4, "out of memory") };
+                io_fail(IRON_ERR_IO_NO_MEMORY, 0);
+                return iron_string_from_cstr("", 0);
             }
             buf = new_buf;
         }
@@ -176,39 +177,47 @@ Iron_Result_String_Error Iron_io_list_files_result(Iron_String dir_path) {
 
     Iron_String result = iron_string_from_cstr(buf, buf_len);
     free(buf);
-
-    return (Iron_Result_String_Error){ result, iron_error_none() };
+    return result;
 }
 
 /* ── Phase 39 additions ──────────────────────────────────────────────────── */
 
 /* One line of standard input without its line ending (LF or CRLF), of any
- * length and with its bytes as read (a zero byte included); "" at end of
- * input. */
-Iron_String Iron_io_read_line(void) {
+ * length and with its bytes as read (a zero byte included). At the end of
+ * the input there is no line: Iron_io__input_ended() then says so, and
+ * IO.read_line() is null. A last line without a line ending is a line. */
+static _Thread_local bool io_input_ended = false;
+
+Iron_String Iron_io__read_line(void) {
+    io_input_ended = false;
     size_t cap = 256, len = 0;
     char *buf = (char *)malloc(cap);
-    if (!buf) return iron_string_from_cstr("", 0);
+    if (!buf) iron_oom_abort("iron_io.c:Iron_io__read_line");
     int c;
     while ((c = getchar()) != EOF && c != '\n') {
         if (len + 1 >= cap) {
             char *grown = (char *)realloc(buf, cap * 2);
-            if (!grown) break;
+            if (!grown) { free(buf); iron_oom_abort("iron_io.c:Iron_io__read_line"); }
             buf = grown;
             cap *= 2;
         }
         buf[len++] = (char)c;
     }
+    if (c == EOF && len == 0) io_input_ended = true;
     if (len > 0 && buf[len - 1] == '\r') len--;
     Iron_String line = iron_string_from_cstr(buf, len);
     free(buf);
     return line;
 }
 
+bool Iron_io__input_ended(void) { return io_input_ended; }
+
 /* Unbuffered whole-string writes to fd 1 / fd 2 (IO.write_stdout and
  * IO.write_stderr). stdout's stdio buffer is flushed first so output from
- * println and from these calls stays in program order. */
+ * println and from these calls stays in program order. Returns 0, or the
+ * kind of the failure (a closed or broken stream). */
 static int64_t io_write_fd(int fd, Iron_String s) {
+    io_begin();
     const char *data = iron_string_cstr(&s);
     size_t len = iron_string_byte_len(&s);
     fflush(stdout);
@@ -224,21 +233,22 @@ static int64_t io_write_fd(int fd, Iron_String s) {
 #ifndef _WIN32
             if (errno == EINTR) continue;
 #endif
-            return -1;
+            int saved = errno;
+            int64_t code = iron_io_error_kind(saved);
+            iron_io_error_set(code, saved, (int64_t)done);
+            return code;
         }
-        if (n == 0) return -1;
+        if (n == 0) {
+            iron_io_error_set(IRON_ERR_IO_WRITE, 0, (int64_t)done);
+            return IRON_ERR_IO_WRITE;
+        }
         done += (size_t)n;
     }
-    return (int64_t)done;
+    return 0;
 }
 
-int64_t Iron_io_write_stdout(Iron_String s) { return io_write_fd(1, s); }
-int64_t Iron_io_write_stderr(Iron_String s) { return io_write_fd(2, s); }
-
-Iron_Error Iron_io_append_file(Iron_String path, Iron_String content) {
-    return io_put(path, (const uint8_t *)iron_string_cstr(&content),
-                  iron_string_byte_len(&content), "ab");
-}
+int64_t Iron_io__write_stdout(Iron_String s) { return io_write_fd(1, s); }
+int64_t Iron_io__write_stderr(Iron_String s) { return io_write_fd(2, s); }
 
 /* The path helpers work on the bytes of the path (a zero byte is an
  * ordinary byte here, not the end), always with '/' as the separator. */
@@ -313,12 +323,18 @@ bool Iron_io_is_dir(Iron_String path) {
     return dir;
 }
 
-Iron_List_Iron_String Iron_io_read_lines(Iron_String path) {
+/* The lines of the file, without their line endings (LF or CRLF). An
+ * empty list with a file error set when the file cannot be read. */
+Iron_List_Iron_String Iron_io__read_lines(Iron_String path) {
+    io_begin();
     Iron_List_Iron_String lines = Iron_List_Iron_String_create();
-    Iron_Result_String_Error res = Iron_io_read_file_result(path);
-    if (!iron_error_is_ok(res.v1)) return lines;
-    const char *start = iron_string_cstr(&res.v0);
-    const char *end = start + iron_string_byte_len(&res.v0);
+    IoRead res = io_read_bounded(path, INT64_MAX);
+    if (res.error != 0) {
+        iron_string_release(&res.data);
+        return lines;
+    }
+    const char *start = iron_string_cstr(&res.data);
+    const char *end = start + iron_string_byte_len(&res.data);
     while (start < end) {
         const char *lf = memchr(start, '\n', (size_t)(end - start));
         const char *line_end = lf ? lf : end;
@@ -327,81 +343,48 @@ Iron_List_Iron_String Iron_io_read_lines(Iron_String path) {
         if (!lf) break;
         start = lf + 1;
     }
-    iron_string_release(&res.v0);
+    iron_string_release(&res.data);
     return lines;
 }
 
 /* ── Bounded, binary-safe file API ─────────────────────────────────────── */
 
-static const char *io_error_message(int64_t code) {
-    switch (code) {
-        case 0: return "";
-        case IRON_ERR_IO_NOT_FOUND: return "file not found";
-        case IRON_ERR_IO_PERMISSION: return "file permission denied";
-        case IRON_ERR_IO_INVALID_ARGUMENT: return "invalid file argument";
-        case IRON_ERR_IO_TOO_LARGE: return "file exceeds byte limit";
-        case IRON_ERR_IO_READ: return "file read failed";
-        case IRON_ERR_IO_WRITE: return "file write failed";
-        case IRON_ERR_IO_SEEK: return "file seek failed";
-        case IRON_ERR_IO_ALREADY_EXISTS: return "destination already exists";
-        case IRON_ERR_IO_NOT_DIRECTORY: return "path is not a directory";
-        case IRON_ERR_IO_IS_DIRECTORY: return "path is a directory";
-        case IRON_ERR_IO_NO_MEMORY: return "out of memory while processing file";
-        default: return "file operation failed";
-    }
-}
-
-static int64_t io_error_from_errno(int error) {
-    switch (error) {
-        case ENOENT: return IRON_ERR_IO_NOT_FOUND;
-        case EACCES:
-        case EPERM: return IRON_ERR_IO_PERMISSION;
-        case EEXIST: return IRON_ERR_IO_ALREADY_EXISTS;
-        case ENOTDIR: return IRON_ERR_IO_NOT_DIRECTORY;
-        case EISDIR: return IRON_ERR_IO_IS_DIRECTORY;
-        case EINVAL:
-        case ENAMETOOLONG: return IRON_ERR_IO_INVALID_ARGUMENT;
-        default: return IRON_ERR_IO_OTHER;
-    }
-}
-
-static Iron_String io_message(int64_t code) {
-    const char *message = io_error_message(code);
-    return iron_string_from_cstr(message, strlen(message));
-}
-
-static Iron_FileReadResult io_read_error(int64_t code) {
-    Iron_FileReadResult out;
+static IoRead io_read_error(int64_t code) {
+    io_fail(code, 0);
+    IoRead out;
     out.data = iron_string_from_cstr("", 0);
     out.error = code;
-    out.error_message = io_message(code);
     return out;
 }
 
-static Iron_FileWriteResult io_write_result(int64_t bytes, int64_t code) {
-    Iron_FileWriteResult out;
+static IoWrite io_write_result(int64_t bytes, int64_t code) {
+    if (code != 0) io_fail(code, bytes);
+    IoWrite out;
     out.bytes = bytes;
     out.error = code;
-    out.error_message = io_message(code);
     return out;
 }
 
-void Iron_filereadresult_release(Iron_FileReadResult result) {
-    /* Strings are released by the value's own drop glue (#182); kept
-     * for source compatibility. */
-    (void)result;
+/* A write that stopped after `bytes` with the system's error `saved` (0
+ * when the system named none): a full disk is its own kind, and the count
+ * is kept either way. */
+static IoWrite io_write_failed(int64_t bytes, int saved) {
+    int64_t code = saved != 0 ? iron_io_error_kind(saved) : IRON_ERR_IO_WRITE;
+    if (code == IRON_ERR_IO_OTHER) code = IRON_ERR_IO_WRITE;
+    iron_io_error_set(code, saved, bytes);
+    IoWrite out;
+    out.bytes = bytes;
+    out.error = code;
+    return out;
 }
 
-void Iron_filewriteresult_release(Iron_FileWriteResult result) {
-    /* Strings are released by the value's own drop glue (#182); kept
-     * for source compatibility. */
-    (void)result;
-}
-
-void Iron_fileinfo_release(Iron_FileInfo info) {
-    /* Strings are released by the value's own drop glue (#182); kept
-     * for source compatibility. */
-    (void)info;
+/* A read that the system stopped. */
+static IoRead io_read_failed(int saved) {
+    iron_io_error_set(IRON_ERR_IO_READ, saved, 0);
+    IoRead out;
+    out.data = iron_string_from_cstr("", 0);
+    out.error = IRON_ERR_IO_READ;
+    return out;
 }
 
 static int io_path_copy(Iron_String path, char **output) {
@@ -430,12 +413,13 @@ static int io_path_copy(Iron_String path, char **output) {
  * the result is what was read. When the guess is right (the usual case)
  * the bytes are read once, straight into the String's own storage: a file
  * is never held twice in memory. */
-static Iron_FileReadResult io_read_to_end(FILE *file, int64_t max_bytes,
-                                           uint64_t expected) {
+static IoRead io_read_to_end(FILE *file, int64_t max_bytes,
+                              uint64_t expected) {
     uint64_t limit = (uint64_t)max_bytes;
     if (limit > IO_STRING_MAX_BYTES) limit = IO_STRING_MAX_BYTES;
     if (expected > limit) {
         fclose(file);
+        io_fail(IRON_ERR_IO_TOO_LARGE, (int64_t)limit);
         return io_read_error(IRON_ERR_IO_TOO_LARGE);
     }
     /* stdio's buffer would be a second copy of every byte on its way. */
@@ -452,6 +436,7 @@ static Iron_FileReadResult io_read_to_end(FILE *file, int64_t max_bytes,
         length += got;
     }
     int failed = ferror(file);
+    int saved = failed ? errno : 0;
     if (!failed && length == cap) {
         /* The String is full. Usually this is the end of the file; if more
          * follows (the size was unknown, or the file grew), the rest is
@@ -473,13 +458,14 @@ static Iron_FileReadResult io_read_to_end(FILE *file, int64_t max_bytes,
             if ((uint64_t)length + (uint64_t)more_len > limit) { too_large = 1; break; }
         }
         failed = ferror(file);
+        if (failed) saved = errno;
         if (too_large || no_memory || failed) {
             free(more);
             iron_string_release(&text);
             fclose(file);
-            return io_read_error(too_large ? IRON_ERR_IO_TOO_LARGE
-                               : no_memory ? IRON_ERR_IO_NO_MEMORY
-                                           : IRON_ERR_IO_READ);
+            if (too_large) io_fail(IRON_ERR_IO_TOO_LARGE, (int64_t)limit);
+            if (!too_large && !no_memory) return io_read_failed(saved);
+            return io_read_error(too_large ? IRON_ERR_IO_TOO_LARGE : IRON_ERR_IO_NO_MEMORY);
         }
         if (more_len > 0) {
             Iron_String whole;
@@ -493,23 +479,26 @@ static Iron_FileReadResult io_read_to_end(FILE *file, int64_t max_bytes,
         }
         free(more);
     }
-    if (fclose(file) != 0 || failed) {
+    if (fclose(file) != 0 && !failed) {
+        failed = 1;
+        saved = errno;
+    }
+    if (failed) {
         iron_string_release(&text);
-        return io_read_error(IRON_ERR_IO_READ);
+        return io_read_failed(saved);
     }
     iron_string_seal_text(&text, length);
-    Iron_FileReadResult out;
+    IoRead out;
     out.data = text;
     out.error = 0;
-    out.error_message = io_message(0);
     return out;
 }
 
-static Iron_FileReadResult io_read_bounded(Iron_String path,
-                                            int64_t max_bytes) {
-    if (max_bytes < 0 || (uint64_t)max_bytes > (uint64_t)(SIZE_MAX - 1)) {
-        return io_read_error(IRON_ERR_IO_INVALID_ARGUMENT);
-    }
+static IoRead io_read_bounded(Iron_String path, int64_t max_bytes) {
+    /* A negative limit lets nothing through; one past what the platform
+     * can address is no limit beyond the String's own. */
+    if (max_bytes < 0) max_bytes = 0;
+    if ((uint64_t)max_bytes > (uint64_t)(SIZE_MAX - 1)) max_bytes = (int64_t)IO_STRING_MAX_BYTES;
     char *path_text = NULL;
     int path_status = io_path_copy(path, &path_text);
     if (path_status <= 0) {
@@ -555,17 +544,15 @@ static Iron_FileReadResult io_read_bounded(Iron_String path,
     return io_read_to_end(file, max_bytes, expected);
 }
 
-Iron_FileReadResult Iron_io_read_text(Iron_String path, int64_t max_bytes) {
-    return io_read_bounded(path, max_bytes);
+/* The whole file, read to its end; "" with a file error set when it
+ * cannot be read or holds more than max_bytes. */
+Iron_String Iron_io__read(Iron_String path, int64_t max_bytes) {
+    io_begin();
+    return io_read_bounded(path, max_bytes).data;
 }
 
-Iron_FileReadResult Iron_io_read_bytes(Iron_String path, int64_t max_bytes) {
-    return io_read_bounded(path, max_bytes);
-}
-
-static Iron_FileWriteResult io_write_string(Iron_String path,
-                                             Iron_String content,
-                                             const char *mode) {
+static IoWrite io_write_string(Iron_String path, Iron_String content,
+                                const char *mode) {
     char *path_text = NULL;
     int path_status = io_path_copy(path, &path_text);
     if (path_status <= 0) {
@@ -586,43 +573,41 @@ static Iron_FileWriteResult io_write_string(Iron_String path,
     const uint8_t *data = (const uint8_t *)iron_string_cstr(&content);
     size_t length = iron_string_byte_len(&content);
     size_t written = 0;
+    int failed = 0, saved = 0;
     while (written < length) {
+        errno = 0;
         size_t count = fwrite(data + written, 1, length - written, file);
-        if (count == 0) break;
+        if (count == 0) { failed = 1; saved = errno; break; }
         written += count;
     }
-    int failed = written != length || ferror(file) || fflush(file) != 0;
-    if (fclose(file) != 0) failed = 1;
-    return io_write_result((int64_t)written,
-                           failed ? IRON_ERR_IO_WRITE : 0);
+    if (!failed && (ferror(file) || fflush(file) != 0)) { failed = 1; saved = errno; }
+    if (fclose(file) != 0 && !failed) { failed = 1; saved = errno; }
+    if (failed) return io_write_failed((int64_t)written, saved);
+    return io_write_result((int64_t)written, 0);
 }
 
-Iron_FileWriteResult Iron_io_write_text(Iron_String path, Iron_String content) {
-    return io_write_string(path, content, "wb");
+/* Replace the file's contents with `content`, or add it at the end.
+ * Returns 0, or the kind of the failure. */
+int64_t Iron_io__write(Iron_String path, Iron_String content) {
+    io_begin();
+    return io_write_string(path, content, "wb").error;
 }
 
-Iron_FileWriteResult Iron_io_write_bytes(Iron_String path, Iron_String content) {
-    return io_write_string(path, content, "wb");
+int64_t Iron_io__append(Iron_String path, Iron_String content) {
+    io_begin();
+    return io_write_string(path, content, "ab").error;
 }
 
-Iron_FileWriteResult Iron_io_append_text(Iron_String path, Iron_String content) {
-    return io_write_string(path, content, "ab");
-}
-
-Iron_FileWriteResult Iron_io_append_bytes(Iron_String path, Iron_String content) {
-    return io_write_string(path, content, "ab");
-}
-
-Iron_FileInfo Iron_io_file_info(Iron_String path) {
+/* What the system knows about the path. A path that does not exist is not
+ * a failure: `exists` is false. */
+Iron_FileInfo Iron_io__info(Iron_String path) {
+    io_begin();
     Iron_FileInfo out;
     memset(&out, 0, sizeof(out));
-    out.error_message = io_message(0);
     char *path_text = NULL;
     int path_status = io_path_copy(path, &path_text);
     if (path_status <= 0) {
-        out.error = path_status < 0 ? IRON_ERR_IO_NO_MEMORY
-                                    : IRON_ERR_IO_INVALID_ARGUMENT;
-        out.error_message = io_message(out.error);
+        io_fail(path_status < 0 ? IRON_ERR_IO_NO_MEMORY : IRON_ERR_IO_INVALID_ARGUMENT, 0);
         return out;
     }
     struct stat status;
@@ -630,8 +615,7 @@ Iron_FileInfo Iron_io_file_info(Iron_String path) {
         int saved_error = errno;
         free(path_text);
         if (saved_error == ENOENT) return out;
-        out.error = io_error_from_errno(saved_error);
-        out.error_message = io_message(out.error);
+        io_error_from_errno(saved_error);
         return out;
     }
     free(path_text);
@@ -674,9 +658,7 @@ static bool io_same_file(const char *a, const char *b,
 #endif
 }
 
-Iron_FileWriteResult Iron_io_copy_file(Iron_String source,
-                                        Iron_String destination,
-                                        bool overwrite) {
+static IoWrite io_copy(Iron_String source, Iron_String destination, bool overwrite) {
     char *source_text = NULL;
     char *destination_text = NULL;
     int source_status = io_path_copy(source, &source_text);
@@ -684,6 +666,7 @@ Iron_FileWriteResult Iron_io_copy_file(Iron_String source,
     if (source_status <= 0 || destination_status <= 0) {
         free(source_text);
         free(destination_text);
+        io_on_destination = source_status > 0;
         return io_write_result(0,
             source_status < 0 || destination_status < 0
                 ? IRON_ERR_IO_NO_MEMORY : IRON_ERR_IO_INVALID_ARGUMENT);
@@ -707,11 +690,13 @@ Iron_FileWriteResult Iron_io_copy_file(Iron_String source,
                          &source_info, &destination_info)) {
             free(source_text);
             free(destination_text);
+            io_on_destination = true;
             return io_write_result(0, IRON_ERR_IO_INVALID_ARGUMENT);
         }
         if (!overwrite) {
             free(source_text);
             free(destination_text);
+            io_on_destination = true;
             return io_write_result(0, IRON_ERR_IO_ALREADY_EXISTS);
         }
     }
@@ -725,6 +710,7 @@ Iron_FileWriteResult Iron_io_copy_file(Iron_String source,
     FILE *output = fopen(destination_text, overwrite ? "wb" : "wbx");
     if (!output) {
         int64_t code = io_error_from_errno(errno);
+        io_on_destination = true;
         fclose(input);
         free(source_text);
         free(destination_text);
@@ -732,34 +718,49 @@ Iron_FileWriteResult Iron_io_copy_file(Iron_String source,
     }
     uint8_t buffer[64 * 1024];
     int64_t total = 0;
-    int failed = 0;
+    int failed = 0, saved = 0, read_failed = 0;
     for (;;) {
+        errno = 0;
         size_t received = fread(buffer, 1, sizeof(buffer), input);
         if (received == 0) {
-            if (ferror(input)) failed = 1;
+            if (ferror(input)) { failed = 1; read_failed = 1; saved = errno; }
             break;
         }
         size_t written = 0;
         while (written < received) {
+            errno = 0;
             size_t count = fwrite(buffer + written, 1, received - written, output);
-            if (count == 0) { failed = 1; break; }
+            if (count == 0) { failed = 1; saved = errno; break; }
             written += count;
             total += (int64_t)count;
         }
         if (failed) break;
     }
-    if (fflush(output) != 0) failed = 1;
-    if (fclose(input) != 0) failed = 1;
-    if (fclose(output) != 0) failed = 1;
+    if (fflush(output) != 0 && !failed) { failed = 1; saved = errno; }
+    if (fclose(input) != 0 && !failed) { failed = 1; read_failed = 1; saved = errno; }
+    if (fclose(output) != 0 && !failed) { failed = 1; saved = errno; }
     if (failed) remove(destination_text);
     free(source_text);
     free(destination_text);
-    return io_write_result(total, failed ? IRON_ERR_IO_WRITE : 0);
+    if (failed && read_failed) {
+        iron_io_error_set(IRON_ERR_IO_READ, saved, 0);
+        return (IoWrite){ total, IRON_ERR_IO_READ };
+    }
+    if (failed) {
+        io_on_destination = true;
+        return io_write_failed(total, saved);
+    }
+    return io_write_result(total, 0);
 }
 
-Iron_FileWriteResult Iron_io_move_file(Iron_String source,
-                                        Iron_String destination,
-                                        bool overwrite) {
+/* Copies the file; returns the bytes copied, with a file error set on
+ * failure (the destination is then removed). */
+int64_t Iron_io__copy(Iron_String source, Iron_String destination, bool overwrite) {
+    io_begin();
+    return io_copy(source, destination, overwrite).bytes;
+}
+
+static IoWrite io_move(Iron_String source, Iron_String destination, bool overwrite) {
     char *source_text = NULL;
     char *destination_text = NULL;
     int source_status = io_path_copy(source, &source_text);
@@ -767,6 +768,7 @@ Iron_FileWriteResult Iron_io_move_file(Iron_String source,
     if (source_status <= 0 || destination_status <= 0) {
         free(source_text);
         free(destination_text);
+        io_on_destination = source_status > 0;
         return io_write_result(0,
             source_status < 0 || destination_status < 0
                 ? IRON_ERR_IO_NO_MEMORY : IRON_ERR_IO_INVALID_ARGUMENT);
@@ -789,11 +791,13 @@ Iron_FileWriteResult Iron_io_move_file(Iron_String source,
                          &source_info, &destination_info)) {
             free(source_text);
             free(destination_text);
+            io_on_destination = true;
             return io_write_result(0, IRON_ERR_IO_INVALID_ARGUMENT);
         }
         if (!overwrite) {
             free(source_text);
             free(destination_text);
+            io_on_destination = true;
             return io_write_result(0, IRON_ERR_IO_ALREADY_EXISTS);
         }
     }
@@ -827,8 +831,7 @@ Iron_FileWriteResult Iron_io_move_file(Iron_String source,
         if (overwrite) {
             free(source_text);
             free(destination_text);
-            Iron_FileWriteResult copied = Iron_io_copy_file(
-                source, destination, true);
+            IoWrite copied = io_copy(source, destination, true);
             if (copied.error != 0) return copied;
             char *source_again = NULL;
             if (io_path_copy(source, &source_again) <= 0 ||
@@ -860,6 +863,7 @@ Iron_FileWriteResult Iron_io_move_file(Iron_String source,
             free(temporary);
             free(source_text);
             free(destination_text);
+            io_on_destination = true;
             return io_write_result(0, io_error_from_errno(temporary_error));
         }
         (void)fchmod(temporary_fd, source_info.st_mode & 0777);
@@ -902,6 +906,7 @@ Iron_FileWriteResult Iron_io_move_file(Iron_String source,
             free(temporary);
             free(source_text);
             free(destination_text);
+            io_on_destination = true;
             return io_write_result(0, io_error_from_errno(commit_error));
         }
         unlink(temporary);
@@ -918,6 +923,9 @@ Iron_FileWriteResult Iron_io_move_file(Iron_String source,
 #endif
     free(source_text);
     free(destination_text);
+    /* The source was there a moment ago: what the system refused is the
+     * destination (its directory is missing, it cannot be written). */
+    io_on_destination = true;
     return io_write_result(0, io_error_from_errno(rename_error));
 #else
     /* MoveFileEx without MOVEFILE_REPLACE_EXISTING is Windows' atomic
@@ -942,4 +950,10 @@ Iron_FileWriteResult Iron_io_move_file(Iron_String source,
     }
     return io_write_result(0, IRON_ERR_IO_OTHER);
 #endif
+}
+
+/* Moves the file; returns 0, or the kind of the failure. */
+int64_t Iron_io__move(Iron_String source, Iron_String destination, bool overwrite) {
+    io_begin();
+    return io_move(source, destination, overwrite).error;
 }

@@ -3381,7 +3381,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = "Iron_RWLock_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "FileHandle") == 0 &&
-                       strcmp(expr->method_call.method, "open") == 0 &&
+                       strcmp(expr->method_call.method, "_open") == 0 &&
                        strcmp(on, "FileHandle") == 0) {
                 fname = "Iron_FileHandle_open";
             }

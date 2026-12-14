@@ -9438,7 +9438,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                             { "Mutex",      "new",  true  },
                             { "RWLock",     "new",  true  },
                             { "Channel",    "new",  true  },
-                            { "FileHandle", "open", false },
+                            { "FileHandle", "_open", false },
                         };
                     for (size_t ci = 0;
                          ci < sizeof(ctors) / sizeof(ctors[0]); ci++) {

@@ -10,6 +10,7 @@
   #define _GNU_SOURCE 1   /* sched_getaffinity / CPU_COUNT for OS.cpu_count */
 #endif
 #include "runtime/iron_runtime.h"
+#include "runtime/iron_errors.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -211,18 +212,100 @@ bool iron_debug_panic_stop(const char *site_file, int site_line, const char *fmt
     return true;
 }
 
+/* ── The last file error of this thread (#1868) ─────────────────────────────
+ * A file operation of the runtime or of the io module that fails leaves
+ * here what is known: the kind of failure (an IRON_ERR_IO_* code), the
+ * system's error number (0 when the failure is not the system's) and a
+ * count (the limit a file exceeded, or the bytes that reached a file
+ * before a write failed). The Iron side of the operation reads it at once
+ * and builds the IOError its Result carries (stdlib/filehandle.iron). */
+static _Thread_local struct { int64_t code; int64_t sys; int64_t count; } iron_io_last;
+
+int64_t iron_io_error_kind(int sys_errno) {
+    switch (sys_errno) {
+        case ENOENT: return IRON_ERR_IO_NOT_FOUND;
+        case EACCES:
+        case EPERM:
+#ifdef EROFS
+        case EROFS:
+#endif
+            return IRON_ERR_IO_PERMISSION;
+        case EEXIST: return IRON_ERR_IO_ALREADY_EXISTS;
+        case ENOTDIR: return IRON_ERR_IO_NOT_DIRECTORY;
+        case EISDIR: return IRON_ERR_IO_IS_DIRECTORY;
+        case EINVAL:
+        case ENAMETOOLONG: return IRON_ERR_IO_INVALID_ARGUMENT;
+        case ENOSPC:
+#ifdef EDQUOT
+        case EDQUOT:
+#endif
+            return IRON_ERR_IO_DISK_FULL;
+        default: return IRON_ERR_IO_OTHER;
+    }
+}
+
+void iron_io_error_set(int64_t code, int sys_errno, int64_t count) {
+    iron_io_last.code = code;
+    iron_io_last.sys = sys_errno;
+    iron_io_last.count = count;
+}
+
+int64_t iron_io_error_code(void) { return iron_io_last.code; }
+
+int64_t Iron_filehandle__error_code(void)  { return iron_io_last.code; }
+int64_t Iron_filehandle__error_errno(void) { return iron_io_last.sys; }
+int64_t Iron_filehandle__error_count(void) { return iron_io_last.count; }
+
+/* The system's message for the error number, or what the runtime knows
+ * when the failure was not the system's. */
+Iron_String Iron_filehandle__error_message(void) {
+    const char *text;
+    if (iron_io_last.sys != 0) {
+        text = strerror((int)iron_io_last.sys);
+    } else {
+        switch (iron_io_last.code) {
+            case IRON_ERR_IO_READ:      text = "the read stopped before the end of the file"; break;
+            case IRON_ERR_IO_WRITE:     text = "the write did not complete"; break;
+            case IRON_ERR_IO_NO_MEMORY: text = "out of memory"; break;
+            default:                    text = "the operation failed"; break;
+        }
+    }
+    if (!text) text = "the operation failed";
+    return iron_string_from_cstr(text, strlen(text));
+}
+
 /* ── FileHandle ─────────────────────────────────────────────────────────────
  * Opens the file for reading and writing, creating it when it does not
  * exist; an existing file keeps its contents (it used to be opened with
  * fopen "w", which truncated it, and the FILE was never freed). A path
- * that is empty or holds a zero byte opens nothing (-1). */
+ * that is empty or holds a zero byte opens nothing (-1). On failure the
+ * reason is this thread's last file error. */
 int iron_filehandle_open(const char *path, size_t len) {
-    if (!path || len == 0 || memchr(path, '\0', len) != NULL) return -1;
+    if (!path || len == 0 || memchr(path, '\0', len) != NULL) {
+        iron_io_error_set(IRON_ERR_IO_INVALID_ARGUMENT, 0, 0);
+        return -1;
+    }
 #ifdef _WIN32
-    return _open(path, _O_RDWR | _O_CREAT | _O_BINARY, _S_IREAD | _S_IWRITE);
+    int fd = _open(path, _O_RDWR | _O_CREAT | _O_BINARY, _S_IREAD | _S_IWRITE);
 #else
-    return open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
 #endif
+    if (fd < 0) {
+        int saved = errno;
+        int64_t code = iron_io_error_kind(saved);
+#ifdef _WIN32
+        /* The Windows CRT refuses a directory with EACCES. */
+        if (code == IRON_ERR_IO_PERMISSION) {
+            struct _stat64 st;
+            if (_stat64(path, &st) == 0 && (st.st_mode & _S_IFDIR)) code = IRON_ERR_IO_IS_DIRECTORY;
+        }
+#endif
+        iron_io_error_set(code, saved, 0);
+    }
+    return fd;
+}
+int64_t Iron_filehandle__open_fd(Iron_String path) {
+    return iron_filehandle_open(iron_string_cstr(&path), iron_string_byte_len(&path));
 }
 void iron_filehandle_close(int fd) {
     if (fd < 0) return;

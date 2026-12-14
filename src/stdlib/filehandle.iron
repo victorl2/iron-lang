@@ -1,36 +1,89 @@
--- filehandle.iron -- FileHandle: nocopy owning wrapper around an OS file descriptor.
--- Phase 33 STDLIB-09 (Plan 33-05): Iron-side declaration surface for FileHandle.
+-- filehandle.iron -- FileHandle, and IOError: why a file operation failed.
 --
--- Actual implementations are provided by the C runtime (iron_filehandle_open /
--- iron_filehandle_close in src/runtime/iron_filehandle.c). The compiler recognizes
--- FileHandle.open / fh.close by name and intercepts them in typecheck.c (Box[T]
--- precedent — Plan 33-07). FileHandle is NOT generic, so no [T].
---
--- FileHandle is nocopy (Phase 24 substrate): copying a FileHandle binding is a
--- compile error (E0286) — an fd is a unique owned resource; copying it would alias
--- the descriptor and double-close. The synthesized drop block closes the fd at scope
--- exit (Phase 24 drop synthesis + Phase 32 defer/scope-exit substrate). FileHandle's
--- od_has_drop_lir is true, so a List[FileHandle] per-element drop loop (Wave 4)
--- closes each contained fd.
+-- Both are part of the prelude. The operations of the io module
+-- (stdlib/io.iron) report the same IOError.
 
+-- What a failed file operation knows. Every variant starts with the path
+-- the operation was given (for a copy or a move, the one of the two that
+-- failed).
+enum IOError {
+    -- The file, or a directory on its path, does not exist.
+    NotFound(String),
+    -- The system refused access (also a read-only file system).
+    PermissionDenied(String),
+    -- The path is a directory where a file is needed.
+    IsDirectory(String),
+    -- A part of the path that must be a directory is a file.
+    NotDirectory(String),
+    -- The destination exists (copy or move without overwrite, create_dir).
+    AlreadyExists(String),
+    -- The path names no file: it is empty, holds a zero byte or is too
+    -- long; or the destination of a copy or move is its source.
+    InvalidPath(String),
+    -- The file holds more than the limit, the second value: the
+    -- max_bytes of the read, or what a String can hold.
+    TooLarge(String, Int),
+    -- No space left. The second value is the number of bytes that
+    -- reached the file before the write stopped.
+    DiskFull(String, Int),
+    -- Anything else: the system's error number and its message.
+    Other(String, Int, String),
+}
+
+-- The IOError for the file error the runtime recorded last on this
+-- thread; the operation that failed calls it at once.
+func __io_error(path: String) -> IOError {
+    val code = FileHandle._error_code()
+    if code == 8000 { return IOError.NotFound(path) }
+    if code == 8001 { return IOError.PermissionDenied(path) }
+    if code == 8002 { return IOError.InvalidPath(path) }
+    if code == 8003 { return IOError.TooLarge(path, FileHandle._error_count()) }
+    if code == 8007 { return IOError.AlreadyExists(path) }
+    if code == 8008 { return IOError.NotDirectory(path) }
+    if code == 8009 { return IOError.IsDirectory(path) }
+    if code == 8012 { return IOError.DiskFull(path, FileHandle._error_count()) }
+    return IOError.Other(path, FileHandle._error_errno(), FileHandle._error_message())
+}
+
+-- An open file. It owns its descriptor: a FileHandle is nocopy, and it
+-- closes the file when it is dropped. The compiler provides `close` and
+-- the drop (emit_ensure_filehandle).
 //iron:caps io
 nocopy object FileHandle {
-    val fd: Int  -- owned OS file descriptor (-1 == closed/invalid)
+    val fd: Int  -- the descriptor, -1 once closed
 
     drop {
-        -- Synthesized drop block: invokes iron_filehandle_close(self->fd).
-        -- Phase 24 drop synthesis fires because FileHandle owns an fd resource.
+        -- Synthesized: closes the descriptor.
     }
 }
 
 patch object FileHandle {
-    -- FileHandle.open(path: String) -> FileHandle
-    -- Opens (creating if needed) `path` and returns an owning FileHandle.
+    -- Opens `path` for reading and writing, creating the file when it
+    -- does not exist; an existing file keeps its contents.
     //iron:caps io
-    static func open(path: String) -> FileHandle {}
+    static func open(path: String) -> Result[FileHandle, IOError] {
+        val fd = FileHandle._open_fd(path)
+        if fd < 0 {
+            return Result.Err(__io_error(path))
+        }
+        return Result.Ok(FileHandle(fd))
+    }
 
-    -- fh.close()   (receiver-form): explicitly closes the fd. After close(), drop is a
-    -- no-op (fd set to -1). Faster than relying on the implicit scope-exit drop.
+    -- The runtime's open: the descriptor, or -1.
+    //iron:caps io
+    static func _open_fd(path: String) -> Int {}
+
+    -- Closes the file now. The drop then does nothing, and a second close
+    -- does nothing.
     //iron:caps io
     func close() {}
+
+    //iron:caps none
+    static func _error_code() -> Int {}
+    //iron:caps none
+    static func _error_errno() -> Int {}
+    //iron:caps none
+    static func _error_count() -> Int {}
+    //iron:caps none
+    static func _error_message() -> String {}
 }

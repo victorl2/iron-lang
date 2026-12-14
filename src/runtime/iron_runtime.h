@@ -193,6 +193,11 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_null_box(void) {
 }
 #define iron_panic_null_box() iron_dbg_panic_null_box()
 #endif
+/* The last file error of this thread (iron_os.c): the kind for a system
+ * error number, set and read. */
+int64_t iron_io_error_kind(int sys_errno);
+void    iron_io_error_set(int64_t code, int sys_errno, int64_t count);
+int64_t iron_io_error_code(void);
 /* FileHandle.open(path) (write mode) / close: the descriptor, or -1. */
 int    iron_filehandle_open(const char *path, size_t len);
 void   iron_filehandle_close(int fd);
@@ -2657,6 +2662,11 @@ Iron_String           Iron_string_replace(Iron_String self, Iron_String old_s, I
 Iron_String           Iron_string_substring(Iron_String self, int64_t start, int64_t end_idx);
 int64_t               Iron_string_index_of(Iron_String self, Iron_String sub);
 Iron_String           Iron_string_char_at(Iron_String self, int64_t i);
+int64_t               Iron_filehandle__open_fd(Iron_String path);
+int64_t               Iron_filehandle__error_code(void);
+int64_t               Iron_filehandle__error_errno(void);
+int64_t               Iron_filehandle__error_count(void);
+Iron_String           Iron_filehandle__error_message(void);
 int64_t               Iron_string__parse_int(Iron_String self);
 double                Iron_string__parse_float(Iron_String self);
 int64_t               Iron_string__parse_status(void);

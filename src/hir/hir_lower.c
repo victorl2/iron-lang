@@ -3480,7 +3480,12 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                  strcmp(md->type_name, "RWReadGuard") == 0 ||
                  strcmp(md->type_name, "RWWriteGuard") == 0 ||
                  strcmp(md->type_name, "Channel") == 0 ||
-                 strcmp(md->type_name, "FileHandle") == 0)) {
+                 /* FileHandle.open and the functions behind it are
+                  * ordinary library code (#1868); close and the drop are
+                  * the builtins. */
+                 (strcmp(md->type_name, "FileHandle") == 0 &&
+                  md->method_name && (strcmp(md->method_name, "close") == 0 ||
+                                      strcmp(md->method_name, "drop") == 0)))) {
                 break;
             }
 

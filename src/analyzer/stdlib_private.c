@@ -26,6 +26,7 @@ static const char *const k_private_decls[] = {
     "__result_void_is_err",
     "__result_void_expect",
     "__parse_error",
+    "__io_error",
     /* END PRIVATE DECLS */
     NULL
 };
