@@ -77,7 +77,7 @@ The cases:
 | paced | 4 threads at 25,000 quotes a second each; sent equals received; orders complete |
 | unthrottled | 8 threads as fast as the consumer lets them; sent equals received |
 | blocked consumer | the consumer sleeps one second; nothing is lost and the library's threads are held inside their callbacks for that time |
-| teardown | 40 open, run and close cycles in one process; callbacks race every close; the handle count does not grow |
+| teardown | 40 open, run and close cycles in one process; callbacks race every close; the handle count does not grow with the cycles |
 | missing DLL | the program reports `cannot load absent.dll (Windows error 126)` and exits 3 |
 | missing export | the program reports `the library has no export SbCancelOrder (Windows error 127)` and exits 3 |
 | killed | the process is killed mid-run; the next run passes |

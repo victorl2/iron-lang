@@ -158,7 +158,9 @@ def cases(fx, args):
     print(lines["sessions"][0])
     if sessions["during_finalize"] < 40:
         raise Failure("teardown: fewer callbacks raced finalise than there were sessions")
-    if sessions["handles_end"] > sessions["handles_after_5"]:
+    # A handle leaked per session would add 35. Windows itself opens a
+    # few lazily, so a handful is allowed.
+    if sessions["handles_end"] > sessions["handles_after_5"] + 8:
         raise Failure("teardown: handles grew from session 5 to session 40")
 
     # The DLL is missing; an export is missing. Both are reported by the
