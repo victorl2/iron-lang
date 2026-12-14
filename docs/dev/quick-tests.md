@@ -79,8 +79,32 @@ The subset is chosen for what it covers per second:
 Left out: fuzzers, sanitizer and valgrind runs, the leak check, soak, the
 ml library, the optimizer and elision parity oracles, the whole-corpus
 borrow runs, anything that needs the network (the `npm install` of the
-grammar tests) and any test over about ten seconds unless nothing else
-covers its area. Those run in the full suite.
+grammar tests), any test over about ten seconds unless nothing else
+covers its area, and tests that pass or fail by a wall-clock time:
+`test_borrow_why_time` was in the subset and failed one of four runs on the
+hosted runner, twice in that run, with `--why` at 5.4 times its calibration
+against a limit of 5 (#1794). Those run in the full suite.
+
+## A skipped test is not a failed one
+
+A test that cannot check anything where it runs says so and is skipped
+(exit status 77 under `SKIP_RETURN_CODE`, as `test_check_field_scaling` and
+`test_diagnostic_budget` do without valgrind). `quick.sh` does not count it
+as failed (#1792). Its report says how many tests were skipped and gives
+each with its reason, the line of its output that says `SKIP`:
+
+```
+quick: skipped 2 of 670, which checked nothing here:
+quick:   test_check_field_scaling: check_field_scaling SKIP: no valgrind
+quick:   test_diagnostic_budget: SKIP_RETURN_CODE=77
+```
+
+A test that was not run for any other reason (its program is not built, it
+is missing from the run) is a failure, as before. A run that skipped a test
+is not recorded by `--record`: the time of that test was not measured. Read
+the skipped lines of a passing run: a test skipped on the hosted runner
+checks nothing there, and the pull request check installs valgrind so that
+these two run.
 
 ## The file list comes first
 
@@ -172,6 +196,9 @@ and other inputs are the same as when it last passed is not built or run
 again. The quick sample and the acceptance shards of the full suite share
 their records, so a fixture that passed in one is skipped in the other.
 `IRON_TEST_NO_RESULT_CACHE=1` runs everything.
+The report of `quick.sh` says how many fixtures were left out this way; it
+reads the counts the runners end their output with from the JUnit file,
+where `quick.sh` has CTest keep the output of passing tests whole.
 
 ## What it catches
 
@@ -230,12 +257,46 @@ load average 10 to 15 during the measurements), `ctest` only:
 
 The record in `tests/quick/times.txt` was taken again on 2026-12-14, when
 `test_undo_check` joined the list (#1778), on another machine (16
-processors): 671 tests, 52.6 s, 282 test-seconds.
+processors): 671 tests, 52.6 s, 282 test-seconds; and once more the same
+day when `test_borrow_why_time` left it (#1792), on a machine of 24
+processors that was not idle (load average 20): 670 tests, 74.6 s, 547
+test-seconds.
 
 Building what the subset needs from an empty build directory took 32 s
-with eight workers. The run on a GitHub-hosted runner has not been
-measured: the workflow has to be pushed first. The four-processor run above
-is the nearest measurement.
+with eight workers.
+
+On the GitHub-hosted runner (`ubuntu-latest`, four processors, `--jobs 4`),
+the pull request check of #1791 on 2026-12-14:
+
+| run | build | tests | test-seconds | whole job |
+|---|---|---|---|---|
+| 49203042460, passed: no record of passes to restore | 51 s | 154.5 s | 555 | 4 min 36 s |
+| 49203658067, failed on `test_borrow_why_time` (#1794): record of the run above | 54 s | 140.6 s | 484 | 4 min 12 s |
+| 49204454485, passed, 670 tests: record of the first run | 73 s | 196.2 s | 719 | 5 min 28 s |
+| 49205743857, passed, 670 tests: record of the run above | 72 s | 187.0 s | 675 | 4 min 56 s |
+
+The last two are the two passes in a row before #1791 merged. The second of
+them restored the record of passes the first had saved, and it saved
+nothing:
+
+```
+quick: 0 of 2087 fixtures were unchanged since they last passed and were not run
+```
+
+(the fixtures of every runner of the subset: the sample and the tests
+registered one by one; the report prints this line since #1792). On the
+development machine the same line read 366 of 2087 for a run after a run
+with every fixture. A record names the C compiler by the inode of its
+binary and the host by its kernel and processor
+([test-result-cache.md](test-result-cache.md)), and every hosted job is a
+new machine; which of these differs has not been measured (#1798). So on
+the hosted runner the check takes what a run without a record takes: 155
+to 196 s of tests so far, by the machine the job lands on (the same 269
+targets built in 51 s on one and 73 s on another). The four fixture shards
+took 36 to 39 s each in the run that failed, 55 to 58 s in the one before
+it and 70 to 80 s in the two after it; with no count printed then, that
+run cannot be told from a faster machine. A run that fails saves no
+record.
 
 ## The pull request check
 

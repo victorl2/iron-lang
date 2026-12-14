@@ -101,9 +101,17 @@ class Files(unittest.TestCase):
         return path
 
     def write_junit(self, suffix, cases):
-        body = "".join(
-            f'<testcase name="{name}" time="{seconds}" status="{status}"/>'
-            for name, seconds, status in cases)
+        """Each case is (name, seconds, status), or with a fourth and fifth
+        entry the message of CTest's <skipped> element and the output."""
+        body = ""
+        for name, seconds, status, *rest in cases:
+            inner = ""
+            if rest:
+                inner = f'<skipped message="{rest[0]}"/>'
+                if len(rest) > 1:
+                    inner += f"<system-out>{rest[1]}</system-out>"
+            body += (f'<testcase name="{name}" time="{seconds}" '
+                     f'status="{status}">{inner}</testcase>')
         (self.dir / f"r{suffix}").write_text(f"<testsuite>{body}</testsuite>")
 
     def test_record_then_read_round_trips(self):
@@ -140,13 +148,87 @@ class Files(unittest.TestCase):
     def test_two_tests_of_one_name_fail_when_either_does(self):
         tests = self.write_tests(["a", "a"])
         self.write_junit("-first.xml", [("a", 1.0, "fail"), ("a", 2.0, "run")])
-        times, failed = quick_tools.junit_times(str(self.dir / "r"))
+        times, failed, _ = quick_tools.junit_times(str(self.dir / "r"))
         self.assertEqual(times, {"a": 3.0})
         self.assertEqual(failed, {"a"})
         self.write_junit("-retry.xml", [("a", 1.0, "run")])
-        times, failed = quick_tools.junit_times(str(self.dir / "r"))
+        times, failed, _ = quick_tools.junit_times(str(self.dir / "r"))
         self.assertEqual(failed, set())
         self.assertEqual(times, {"a": 4.0})
+
+    def test_a_skipped_test_is_not_a_failed_one_and_the_report_says_why(self):
+        # What CTest wrote on the hosted runner without valgrind (#1792).
+        tests = self.write_tests(["a", "b", "c", "d"])
+        self.write_junit("-first.xml", [
+            ("a", 1.0, "run"),
+            ("b", 0.0, "notrun", "SKIP_RETURN_CODE=77", "b SKIP: no valgrind\n"),
+            ("c", 0.0, "notrun", "SKIP_RETURN_CODE=77"),
+            ("d", 0.0, "notrun", "Disabled"),
+        ])
+        times, failed, skipped = quick_tools.junit_times(str(self.dir / "r"))
+        self.assertEqual(failed, set())
+        self.assertEqual(skipped, {
+            "b": "b SKIP: no valgrind", "c": "SKIP_RETURN_CODE=77", "d": "disabled"})
+        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("failed", done.stdout + done.stderr)
+        self.assertIn("skipped 3 of 4", done.stdout)
+        self.assertIn("b: b SKIP: no valgrind", done.stdout)
+        self.assertIn("c: SKIP_RETURN_CODE=77", done.stdout)
+
+    def test_a_test_that_could_not_be_run_is_a_failed_one(self):
+        # A program that is not built is "notrun" too, and no skip.
+        self.write_tests(["a", "b"])
+        self.write_junit("-first.xml", [
+            ("a", 0.0, "notrun", "Unable to find executable"),
+            ("b", 0.0, "notrun"),
+        ])
+        _, failed, skipped = quick_tools.junit_times(str(self.dir / "r"))
+        self.assertEqual(failed, {"a", "b"})
+        self.assertEqual(skipped, {})
+
+    def test_a_failed_test_of_a_skipped_name_fails_and_a_second_pass_decides(self):
+        self.write_tests(["a", "a"])
+        self.write_junit("-first.xml", [
+            ("a", 1.0, "fail"), ("a", 0.0, "notrun", "SKIP_RETURN_CODE=77")])
+        _, failed, skipped = quick_tools.junit_times(str(self.dir / "r"))
+        self.assertEqual(failed, {"a"})
+        self.assertEqual(skipped, {})
+        self.write_junit("-retry.xml", [("a", 0.0, "notrun", "SKIP_RETURN_CODE=77")])
+        _, failed, skipped = quick_tools.junit_times(str(self.dir / "r"))
+        self.assertEqual(failed, set())
+        self.assertEqual(skipped, {"a": "SKIP_RETURN_CODE=77"})
+
+    def test_a_run_that_skipped_a_test_is_not_recorded(self):
+        tests = self.write_tests(["a", "b"])
+        times = self.dir / "times.txt"
+        self.write_junit("-first.xml", [
+            ("a", 1.0, "run"), ("b", 0.0, "notrun", "SKIP_RETURN_CODE=77")])
+        done = self.run_tool("record", tests, self.dir / "r", 1000, 8, times)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("skipped", done.stderr)
+        self.assertFalse(times.exists())
+
+    def test_the_report_counts_the_fixtures_the_record_of_passes_left_out(self):
+        tests = self.write_tests(["s1", "s2", "u"])
+        (self.dir / "r-first.xml").write_text(
+            "<testsuite>"
+            '<testcase name="s1" time="1" status="run"><system-out>[RUN ] a ... [SAME]\n\n'
+            "=== Summary ===\nPASS=3 FAIL=0 XFAIL=1 TOTAL=10\n"
+            "UNCHANGED=6 (passed before with the same generated C and inputs; not run.)\n"
+            "</system-out></testcase>"
+            '<testcase name="s2" time="1" status="run"><system-out>'
+            "=== Summary ===\nPASS=5 FAIL=0 XFAIL=0 TOTAL=5\n</system-out></testcase>"
+            '<testcase name="u" time="1" status="run"><system-out>ok</system-out></testcase>'
+            "</testsuite>")
+        self.assertEqual(quick_tools.fixture_counts(str(self.dir / "r")), (15, 6))
+        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("6 of 15 fixtures were unchanged", done.stdout)
+        # No runner in the run: nothing is said.
+        self.write_junit("-first.xml", [("s1", 1, "run"), ("s2", 1, "run"), ("u", 1, "run")])
+        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4)
+        self.assertNotIn("unchanged", done.stdout)
 
     def test_report_is_3_over_the_limit_and_0_within(self):
         tests = self.write_tests(["a"])

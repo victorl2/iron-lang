@@ -9,7 +9,10 @@ the test_quick_budget test.
       build directory that a test names in its command or environment and
       that the build knows how to make.
   report  TESTS_JSON RESULT_PREFIX WALL_MS LIMIT_SECONDS JOBS
-      Summarise a run from its JUnit files. Exit 3 when it went over the limit.
+      Summarise a run from its JUnit files: the time, the slowest tests,
+      how many fixtures the record of passes left out, the tests that
+      were skipped and why, the tests that failed. Exit 3
+      when it went over the limit.
   record  TESTS_JSON RESULT_PREFIX WALL_MS JOBS TIMES_FILE
       Write the measured times of a passing run to TIMES_FILE.
   check   TIMES_FILE CTEST BUILD_DIR
@@ -132,11 +135,41 @@ def cmd_targets(argv):
         print(name)
 
 
+# What CTest writes in <skipped message="..."> for a test that chose not to
+# run: its exit status was its SKIP_RETURN_CODE, its output matched its
+# SKIP_REGULAR_EXPRESSION, or it carries the DISABLED property. Any other
+# test that was not run (a program that is not built, a fixture that is
+# missing) did not pass.
+SKIP_MESSAGES = ("SKIP_RETURN_CODE=", "SKIP_REGULAR_EXPRESSION_MATCHED", "Disabled")
+
+
+def skip_reason(case):
+    """Why CTest did not run this test of its own accord, or None when the
+    test ran or was left out for a reason that is a failure."""
+    if case.attrib.get("status") != "notrun":
+        return None
+    skipped = case.find("skipped")
+    if skipped is None:
+        return None
+    message = skipped.attrib.get("message", "")
+    if not message.startswith(SKIP_MESSAGES):
+        return None
+    # The test's own word for it, when it printed one: the last line of its
+    # output that says SKIP.
+    output = case.findtext("system-out") or ""
+    said = [line.strip() for line in output.splitlines() if "SKIP" in line.upper()]
+    if said:
+        return said[-1][:200]
+    return "disabled" if message == "Disabled" else message
+
+
 def junit_times(result_prefix):
-    """Seconds per test, the first pass and the second pass added up, and
-    the tests that did not pass in the end."""
+    """Seconds per test, the first pass and the second pass added up; the
+    tests that did not pass in the end; and the tests that were skipped,
+    each with its reason. A skipped test is not a failed one."""
     times = {}
     failed = set()
+    skipped = {}
     for suffix in ("-first.xml", "-retry.xml"):
         path = Path(result_prefix + suffix)
         if not path.is_file():
@@ -147,22 +180,61 @@ def junit_times(result_prefix):
         # passed in this file only when every test of that name did.
         passed_here = set()
         failed_here = set()
+        skipped_here = {}
         for case in ET.parse(path).iter("testcase"):
             name = case.attrib["name"]
             times[name] = times.get(name, 0.0) + float(case.attrib.get("time", 0.0))
-            if case.attrib.get("status") == "run":
+            reason = skip_reason(case)
+            if reason is not None:
+                skipped_here[name] = reason
+            elif case.attrib.get("status") == "run":
                 passed_here.add(name)
             else:
                 failed_here.add(name)
-        failed -= passed_here - failed_here
+        failed -= (passed_here | set(skipped_here)) - failed_here
         failed |= failed_here
-    return times, failed
+        for name in passed_here | failed_here:
+            skipped.pop(name, None)
+        for name, reason in skipped_here.items():
+            if name not in failed_here:
+                skipped[name] = reason
+    return times, failed, skipped
+
+
+RUNNER_TOTAL = re.compile(r"^PASS=\d+ FAIL=\d+ XFAIL=\d+ TOTAL=(\d+)\s*$", re.M)
+RUNNER_UNCHANGED = re.compile(r"^UNCHANGED=(\d+) ", re.M)
+
+
+def fixture_counts(result_prefix):
+    """What the record of passes saved (docs/dev/test-result-cache.md): the
+    fixtures of the run and how many of them were unchanged since they last
+    passed and so were not run, added up from the counts the fixture
+    runners end their output with. A test of the second pass replaces its
+    counts of the first."""
+    counts = {}
+    for suffix in ("-first.xml", "-retry.xml"):
+        path = Path(result_prefix + suffix)
+        if not path.is_file():
+            continue
+        here = {}
+        for case in ET.parse(path).iter("testcase"):
+            output = case.findtext("system-out") or ""
+            totals = RUNNER_TOTAL.findall(output)
+            if not totals:
+                continue
+            unchanged = RUNNER_UNCHANGED.findall(output)
+            total, same = here.get(case.attrib["name"], (0, 0))
+            here[case.attrib["name"]] = (
+                total + int(totals[-1]), same + (int(unchanged[-1]) if unchanged else 0))
+        counts.update(here)
+    return (sum(total for total, _ in counts.values()),
+            sum(same for _, same in counts.values()))
 
 
 def cmd_report(argv):
     tests_json, result_prefix, wall_ms, limit, jobs = argv
     names = test_names(load_tests(tests_json))
-    times, failed = junit_times(result_prefix)
+    times, failed, skipped = junit_times(result_prefix)
     wall = int(wall_ms) / 1000.0
     limit = int(limit)
     total = sum(times.get(name, 0.0) for name in names)
@@ -172,6 +244,14 @@ def cmd_report(argv):
     slowest = sorted(names, key=lambda name: -times.get(name, 0.0))[:8]
     print("quick: slowest: " + ", ".join(
         f"{name} {times.get(name, 0.0):.1f}" for name in slowest))
+    fixtures, unchanged = fixture_counts(result_prefix)
+    if fixtures:
+        print(f"quick: {unchanged} of {fixtures} fixtures were unchanged since they "
+              "last passed and were not run")
+    if skipped:
+        print(f"quick: skipped {len(skipped)} of {len(names)}, which checked nothing here:")
+        for name in sorted(skipped):
+            print(f"quick:   {name}: {skipped[name]}")
     if failed:
         print("quick: failed: " + ", ".join(sorted(failed)), file=sys.stderr)
     if not_run:
@@ -186,9 +266,12 @@ def cmd_record(argv):
     if int(jobs) != RECORD_JOBS:
         fail(f"the record is taken with --jobs {RECORD_JOBS}, not {jobs}")
     names = test_names(load_tests(tests_json))
-    times, failed = junit_times(result_prefix)
+    times, failed, skipped = junit_times(result_prefix)
     if failed or any(name not in times for name in names):
         fail("only a run in which every test passed is recorded")
+    if skipped:
+        fail("a run that skipped tests is not recorded, their times are not "
+             "measured: " + ", ".join(sorted(skipped)))
     if Path(result_prefix + "-retry.xml").is_file():
         fail("a run that needed a second pass is not recorded; run it again")
     wall = int(wall_ms) / 1000.0
