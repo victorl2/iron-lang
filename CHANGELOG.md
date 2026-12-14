@@ -3,6 +3,34 @@
 All notable changes to Iron are published as [GitHub releases](https://github.com/victorl2/iron-lang/releases).
 This file is generated from those release notes automatically on each publish.
 
+## v8.0.0-alpha: `Simd[T, N]` Written Out, Library Globals That Work, and Loop Rules That Follow Function Values (2026-12-14)
+
+- **Breaking, for every program:** the simd short names (`U8x64` and
+  every other) are removed: write `Simd[UInt8, 64]` and
+  `Mask[UInt8, 16]`, which need no import (E0200, E0202); a private enum
+  of another file cannot be constructed or matched (E0320); a
+  `Type.Name(...)` in a reflection loop is judged by the file of the
+  loop (E0320); a method without `pub` of a library's generic object is
+  private to the library (E0320), and a function named like a private
+  function a library's generic code calls is E0201; libraries built by
+  v7.0.0-alpha must be rebuilt. No migration tool.
+- **Breaking, borrow checker only:** rules B1, B3 and the thread rule
+  (E0376, E0377, E0379, E0380) reject programs that stopped at a
+  run-time check or raced: functions a callee calls and keeps, functions
+  that change more than 48 lists, a handle released by a method of its
+  holder, `drop`, `copy` and `init` blocks, one list under two names at
+  a call, function values held by a local `val`, loops over a list
+  inside an element, and a library's globals read by tasks. Rules
+  version 147.
+- **Libraries:** a library's globals are initialized in the programs
+  that use it (they read as zero before); the stub declares `pub`
+  globals and the private functions and methods its generic code calls.
+- **Tooling:** a quick subset of the suite (`scripts/ci/quick.sh`, five
+  minutes at most) runs on every pull request. Editors accept ironls
+  6.x, 7.x and 8.x.
+- **Verified on Linux x86-64 only**, apart from CI's builds and tests on
+  macOS and Windows.
+
 ## v7.0.0-alpha: Explicit Interface Copies, Checked Lock Guards, and Training in ml (2026-12-13)
 
 - **Breaking, for every program:** a function type states its return type
