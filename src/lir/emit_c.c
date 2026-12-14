@@ -1107,6 +1107,21 @@ static bool emit_call_param_is_arena(EmitCtx *ctx, IronLIR_Func *fn,
  *
  * cap_type is the Iron_Type of the capture (from CaptureEntry.type); may be NULL.
  */
+/* A `val` capture whose env field is a copy the env owns: fixed up when
+ * the env is filled and dropped with the env. Strings, closures and rc
+ * handles are counted at the same places by their own calls; these are the
+ * types that hold such values inline. A tuple was missing here (#1785): the
+ * env held a bitwise copy of `(String, Int)` whose string the enclosing
+ * function released at its end, and the closure or the task then read and
+ * released freed memory. */
+static bool capture_env_owns_copy(const Iron_Type *t) {
+    if (!t) return false;
+    return t->kind == IRON_TYPE_OBJECT || t->kind == IRON_TYPE_INTERFACE ||
+           t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_ENUM ||
+           t->kind == IRON_TYPE_TUPLE ||
+           (t->kind == IRON_TYPE_ARRAY && t->array.is_bounded);
+}
+
 /* A spawned body's env owns a share of each captured string (#182):
  * released after the body ran, before the env block is freed. */
 /* A val capture a spawned task must keep alive: an rc handle, or a Mutex,
@@ -9836,9 +9851,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (cap_meta[ci].is_mutable) continue;
                     if (cap_meta[ci].is_borrowed || cap_meta[ci].is_heap_handle) continue;
                     Iron_Type *ct = cap_meta[ci].type;
-                    if (!ct || !(ct->kind == IRON_TYPE_OBJECT || ct->kind == IRON_TYPE_INTERFACE ||
-                                 ct->kind == IRON_TYPE_NULLABLE || ct->kind == IRON_TYPE_ENUM ||
-                                 (ct->kind == IRON_TYPE_ARRAY && ct->array.is_bounded)))
+                    if (!capture_env_owns_copy(ct))
                         continue;
                     char lv[300];
                     snprintf(lv, sizeof(lv), "_env->%s", cap_c_name(cap_meta[ci].name, ctx));
@@ -10026,11 +10039,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * copy the env owns: fix it up like any other copy (#257). */
                 if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed &&
                         !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
-                    (cap_meta[ci].type->kind == IRON_TYPE_OBJECT ||
-                     cap_meta[ci].type->kind == IRON_TYPE_INTERFACE ||
-                     cap_meta[ci].type->kind == IRON_TYPE_NULLABLE ||
-                     cap_meta[ci].type->kind == IRON_TYPE_ENUM ||
-                     (cap_meta[ci].type->kind == IRON_TYPE_ARRAY && cap_meta[ci].type->array.is_bounded))) {
+                    capture_env_owns_copy(cap_meta[ci].type)) {
                     char lv[300];
                     snprintf(lv, sizeof(lv), "_env_%u->%s", instr->id, cap_c_name(cap_meta[ci].name, ctx));
                     emit_copy_fixup_lvalue(sb, ind, ctx, cap_meta[ci].type, lv);
@@ -10153,9 +10162,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (cap_meta[ci].is_mutable) continue;
                 if (cap_meta[ci].is_borrowed || cap_meta[ci].is_heap_handle) continue;
                 Iron_Type *ct = cap_meta[ci].type;
-                if (!ct || !(ct->kind == IRON_TYPE_OBJECT || ct->kind == IRON_TYPE_INTERFACE ||
-                             ct->kind == IRON_TYPE_NULLABLE || ct->kind == IRON_TYPE_ENUM ||
-                             (ct->kind == IRON_TYPE_ARRAY && ct->array.is_bounded)))
+                if (!capture_env_owns_copy(ct))
                     continue;
                 char lv[300];
                 snprintf(lv, sizeof(lv), "_e->%s", cap_c_name(cap_meta[ci].name, ctx));
@@ -10256,11 +10263,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* A captured val object is the env's own copy (#262). */
                     if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed &&
                         !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
-                        (cap_meta[ci].type->kind == IRON_TYPE_OBJECT ||
-                         cap_meta[ci].type->kind == IRON_TYPE_INTERFACE ||
-                         cap_meta[ci].type->kind == IRON_TYPE_NULLABLE ||
-                         cap_meta[ci].type->kind == IRON_TYPE_ENUM ||
-                         (cap_meta[ci].type->kind == IRON_TYPE_ARRAY && cap_meta[ci].type->array.is_bounded))) {
+                        capture_env_owns_copy(cap_meta[ci].type)) {
                         char lv[300];
                         snprintf(lv, sizeof(lv), "_env_%u->%s", instr->id, cap_c_name(cap_meta[ci].name, ctx));
                         emit_copy_fixup_lvalue(sb, ind, ctx, cap_meta[ci].type, lv);
@@ -10339,11 +10342,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* A captured val object is the env's own copy (#262). */
                     if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_borrowed &&
                         !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
-                        (cap_meta[ci].type->kind == IRON_TYPE_OBJECT ||
-                         cap_meta[ci].type->kind == IRON_TYPE_INTERFACE ||
-                         cap_meta[ci].type->kind == IRON_TYPE_NULLABLE ||
-                         cap_meta[ci].type->kind == IRON_TYPE_ENUM ||
-                         (cap_meta[ci].type->kind == IRON_TYPE_ARRAY && cap_meta[ci].type->array.is_bounded))) {
+                        capture_env_owns_copy(cap_meta[ci].type)) {
                         char lv[300];
                         snprintf(lv, sizeof(lv), "_env_%u->%s", instr->id, cap_c_name(cap_meta[ci].name, ctx));
                         emit_copy_fixup_lvalue(sb, ind, ctx, cap_meta[ci].type, lv);
@@ -10371,9 +10370,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         if (cap_meta[ci].is_mutable) continue;
                         if (cap_meta[ci].is_borrowed || cap_meta[ci].is_heap_handle) continue;
                         Iron_Type *ct = cap_meta[ci].type;
-                        if (!ct || !(ct->kind == IRON_TYPE_OBJECT || ct->kind == IRON_TYPE_INTERFACE ||
-                                     ct->kind == IRON_TYPE_NULLABLE || ct->kind == IRON_TYPE_ENUM ||
-                                     (ct->kind == IRON_TYPE_ARRAY && ct->array.is_bounded)))
+                        if (!capture_env_owns_copy(ct))
                             continue;
                         char lv[300];
                         snprintf(lv, sizeof(lv), "_e->%s", cap_c_name(cap_meta[ci].name, ctx));
