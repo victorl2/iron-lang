@@ -2810,6 +2810,18 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_values PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=values")
+    # A list inside an element of another list, changed under a loop over it
+    # (#1764): the outer list replaced or shrunk, the element assigned, the
+    # inner list replaced or cleared, through an index, `get`, a loop
+    # variable, a callee's or a method's loop. Seeds of their own. A break
+    # that is accepted and a near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_elempath
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elempath 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elempath_runtime)
+    set_tests_properties(prog_fuzz_borrow_elempath PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=elempath")
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

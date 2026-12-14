@@ -96,6 +96,19 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            to a function that never calls it; drawn only when
            PF_BORROW_AREAS names it.
 
+  elempath  a list reached through an element of another list (#1764):
+           a row of a list of lists, a list in a field of an element of a
+           list or of an array of fixed size, the outer list a global, a
+           local or a field. It is iterated as `xs[i]`, `xs.get(i)`, a
+           field of the variable of a loop over `xs`, or by a function or
+           a method that runs what it is given in such a loop; the body, a
+           function it calls, a closure it runs or the function given
+           replaces or shrinks the outer list, assigns the element, or
+           replaces or clears the inner list. Near misses, which are
+           exact: the twin list is changed, the outer list only grows, the
+           statement comes after the loop; drawn only when
+           PF_BORROW_AREAS names it.
+
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
   - a program the generator built so that a rule is broken on every run
@@ -2867,6 +2880,179 @@ def area_values(g):
     return b
 
 
+def area_elempath(g):
+    """A list inside an element of another list, changed under a loop over
+    it (#1764).
+
+    `kind` is what the outer list holds and where it is: `rows` (a list of
+    lists), `objs` (a list of objects with a list field), `field` (that
+    list in a field of an object), `fixed` (an array of fixed size of such
+    objects). `shape` is how the inner list is iterated: `index`, `get`,
+    `loopvar` (a field of the variable of a loop over the outer list),
+    `callee` (a function runs what it is given in its loop over a global)
+    and `method` (a method does, over a list of its receiver). `op` is the
+    change: the outer list replaced, cleared, an element removed or popped,
+    the element assigned, the inner list replaced or cleared.
+
+    Every break aborts at the run-time check of the inner list on the first
+    pass. Near misses (`g.safe`), which are exact: the same change of the
+    twin list (`other`), after the loop (`after`), and the outer list grown
+    (`push`), which moves the elements and ends none."""
+    g.family = 'elempath'
+    kind = g.pick('rows', 'objs', 'objs', 'field', 'fixed')
+    shape = g.pick('index', 'index', 'get', 'loopvar', 'loopvar', 'callee', 'method')
+    if kind == 'fixed' and shape in ('get', 'method'):
+        shape = 'index'
+    if kind == 'field' and shape == 'method':
+        shape = 'loopvar'
+    scope = 'global' if shape == 'callee' else g.pick('global', 'global', 'local')
+    ops = ['replace', 'elem', 'inner_clear']
+    if kind != 'fixed':
+        ops += ['clear', 'remove', 'pop']
+    if kind != 'rows':
+        ops.append('inner_replace')
+    op = g.pick(*ops)
+    nears = [None, None, None, 'other', 'after']
+    if kind != 'fixed' and shape != 'loopvar':
+        nears.append('push')
+    near = g.pick(*nears)
+
+    rows = kind == 'rows'
+    if not rows:
+        g.tops.append('object EIn {\n    var list: [Int]\n    init() {\n        self.list = [1, 2, 3]\n    }\n}')
+    elem_t = '[Int]' if rows else 'EIn'
+    fresh = '[7, 8]' if rows else 'EIn()'
+    two = '[[1, 2, 3], [4, 5, 6]]' if rows else '[EIn(), EIn()]'
+    list_t = f'[{elem_t}; 2]' if kind == 'fixed' else f'[{elem_t}]'
+    sub = '' if rows else '.list'
+    g.tops.append('func ebeat(n: Int) {\n}')
+    g.tops.append('func erun(f: func() -> Void) {\n    f()\n}')
+    b = Body()
+
+    # the outer list and its twin, as the scenario names them
+    if shape == 'method':
+        nested = g.pick(False, True)
+        at = 1 if op == 'pop' and not nested else 0
+        if nested:
+            loop = f'for r in self.items {{\n            for x in r{sub} {{\n                f(x)\n            }}\n        }}'
+        else:
+            loop = f'for x in self.items[{at}]{sub} {{\n            f(x)\n        }}'
+        g.tops.append(f'object EWalk {{\n    var items: {list_t}\n    var quiet: {list_t}\n    init() {{\n'
+                      f'        self.items = {two}\n        self.quiet = {two}\n    }}\n'
+                      f'    func each(f: func(Int) -> Void) {{\n        {loop}\n    }}\n}}')
+        outer, twin = 'ew.items', 'ew.quiet'
+        decl = 'var ew = EWalk()'
+    elif kind == 'field':
+        g.tops.append(f'object EOut {{\n    var ins: [EIn]\n    var quiet: [EIn]\n    init() {{\n'
+                      f'        self.ins = {two}\n        self.quiet = {two}\n    }}\n}}')
+        outer, twin = 'eout.ins', 'eout.quiet'
+        decl = 'var eout = EOut()'
+        at = 0
+    else:
+        outer, twin = 'eouter', 'equiet'
+        decl = f'var eouter: {list_t} = {two}\nvar equiet: {list_t} = {two}'
+        at = 0
+    if shape != 'method':
+        at = 1 if op == 'pop' and shape != 'loopvar' else 0
+    if scope == 'global':
+        g.tops.append(decl)
+    else:
+        for x in decl.split('\n'):
+            b.line(x)
+
+    target = twin if near == 'other' else outer
+    if near == 'push':
+        change = f'{outer}.push({fresh})'
+    elif op == 'replace':
+        change = f'{target} = {two if kind == "fixed" else "[]"}'
+    elif op in ('clear', 'remove', 'pop'):
+        # a near miss runs to its end: the twin may be popped more often
+        # than it has elements
+        change = f'{target}.clear()' if near == 'other' or op == 'clear' else \
+                 f'{target}.remove({at})' if op == 'remove' else f'{target}.pop()'
+    elif op == 'elem':
+        change = f'{target}[{at}] = {fresh}'
+    elif op == 'inner_replace':
+        change = f'{target}[{at}].list = []'
+    else:
+        change = f'{target}[{at}]{sub}.clear()'
+
+    if shape in ('callee', 'method'):
+        given = g.pick('lambda', 'lambda', 'named', 'lambda_call') if scope == 'global' else 'lambda'
+        if shape == 'callee':
+            form = g.pick('index', 'get', 'loopvar')
+            if kind == 'fixed' and form == 'get':
+                form = 'index'
+            if form == 'loopvar':
+                if op == 'pop' or near == 'push':
+                    form = 'index'
+            if form == 'loopvar':
+                loop = f'    for r in {outer} {{\n        for x in r{sub} {{\n            f(x)\n        }}\n    }}'
+            else:
+                it = f'{outer}.get({at})' if form == 'get' else f'{outer}[{at}]'
+                loop = f'    for x in {it}{sub} {{\n        f(x)\n    }}'
+            g.tops.append('func eeach(f: func(Int) -> Void) {\n' + loop + '\n}')
+            run = 'eeach'
+            g.tag(kind, shape, form, op, given, near or 'breaks')
+        else:
+            if nested and near == 'push':
+                # the method's outer loop is over the list that grows
+                change = f'{twin}.push({fresh})'
+            run = 'ew.each'
+            g.tag(kind, shape, 'nested' if nested else 'index', scope, op, given, near or 'breaks')
+        inside = '' if near == 'after' else f'    {change}\n'
+        if given == 'named':
+            g.tops.append(f'func echange_it(x: Int) {{\n{inside}}}')
+            b.line(f'{run}(echange_it)')
+        elif given == 'lambda_call':
+            g.tops.append(f'func echange() {{\n{inside}}}')
+            b.line(f'{run}(func(x: Int) {{\n    echange()\n}})')
+        else:
+            b.line(f'{run}(func(x: Int) {{\n{inside}}})')
+        if near == 'after':
+            b.line(change)
+        b.line('println("done")')
+        g.safe = near is not None
+        g.must = False
+        return b
+
+    depth = g.pick('body', 'body', 'callee', 'callee2', 'closure') if scope == 'global' else \
+            g.pick('body', 'body', 'closure')
+    if depth == 'closure' and kind == 'fixed' and scope == 'local':
+        # a closure that changes a list inside an element of a captured
+        # array of fixed size does not compile (#1768)
+        depth = 'body'
+    stmts = [change]
+    if depth in ('callee', 'callee2'):
+        g.tops.append(f'func ework() {{\n    {change}\n}}')
+        if depth == 'callee2':
+            g.tops.append('func ework2() {\n    ework()\n}')
+        stmts = ['ework2()' if depth == 'callee2' else 'ework()']
+    elif depth == 'closure':
+        stmts = [f'erun(func() {{\n    {change}\n}})']
+    g.tag(kind, shape, scope, op, depth, near or 'breaks')
+    if shape == 'loopvar':
+        b.open(f'for r in {outer}')
+        b.open(f'for x in r{sub}')
+    else:
+        it = f'{outer}.get({at})' if shape == 'get' else f'{outer}[{at}]'
+        b.open(f'for x in {it}{sub}')
+    if near != 'after':
+        for x in stmts:
+            b.line(x)
+    b.line('ebeat(x)')
+    b.close()
+    if shape == 'loopvar':
+        b.close()
+    if near == 'after':
+        for x in stmts:
+            b.line(x)
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -2876,7 +3062,8 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
-       'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values}
+       'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
+       'elempath': area_elempath}
 
 
 def choose(g):
@@ -2923,7 +3110,7 @@ def settle(g, res):
             st = res['status'] = 'clean'
         elif g.safe and st == 'false_reject':
             res['status'] = 'over_reject'
-    if g.family in ('wide', 'blocks', 'clash', 'values'):
+    if g.family in ('wide', 'blocks', 'clash', 'values', 'elempath'):
         # the run-time checks see every break drawn and the near misses are
         # exact: a break that is not rejected and a near miss that is fail
         if g.safe and st == 'false_reject':

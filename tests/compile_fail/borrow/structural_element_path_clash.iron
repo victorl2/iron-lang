@@ -1,0 +1,26 @@
+-- B3 (#1764, #1765): the function loops over a list inside an element of a
+-- list of the object it is given by pointer, and pops that element off the
+-- same list of the global, which is the object it is given.
+object In {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+object Out {
+    var ins: [In]
+    init() {
+        self.ins = [In()]
+    }
+}
+var go: Out = Out()
+func drain(p: *Out) {
+    for x in p.ins[0].list {
+        go.ins.pop()
+        println("{x}")
+    }
+}
+//iron:borrow
+func main() {
+    drain(go)
+}

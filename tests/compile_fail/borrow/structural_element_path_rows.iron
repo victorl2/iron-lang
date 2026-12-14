@@ -1,0 +1,10 @@
+-- B3 (#1764): a loop over one row of a global list of lists, which the body
+-- replaces.
+var gl: [[Int]] = [[1, 2], [3]]
+//iron:borrow
+func main() {
+    for x in gl[0] {
+        gl = []
+        println("{x}")
+    }
+}
