@@ -209,6 +209,27 @@ class Files(unittest.TestCase):
         self.assertIn("skipped", done.stderr)
         self.assertFalse(times.exists())
 
+    def test_the_report_counts_the_fixtures_the_record_of_passes_left_out(self):
+        tests = self.write_tests(["s1", "s2", "u"])
+        (self.dir / "r-first.xml").write_text(
+            "<testsuite>"
+            '<testcase name="s1" time="1" status="run"><system-out>[RUN ] a ... [SAME]\n\n'
+            "=== Summary ===\nPASS=3 FAIL=0 XFAIL=1 TOTAL=10\n"
+            "UNCHANGED=6 (passed before with the same generated C and inputs; not run.)\n"
+            "</system-out></testcase>"
+            '<testcase name="s2" time="1" status="run"><system-out>'
+            "=== Summary ===\nPASS=5 FAIL=0 XFAIL=0 TOTAL=5\n</system-out></testcase>"
+            '<testcase name="u" time="1" status="run"><system-out>ok</system-out></testcase>'
+            "</testsuite>")
+        self.assertEqual(quick_tools.fixture_counts(str(self.dir / "r")), (15, 6))
+        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("6 of 15 fixtures were unchanged", done.stdout)
+        # No runner in the run: nothing is said.
+        self.write_junit("-first.xml", [("s1", 1, "run"), ("s2", 1, "run"), ("u", 1, "run")])
+        done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4)
+        self.assertNotIn("unchanged", done.stdout)
+
     def test_report_is_3_over_the_limit_and_0_within(self):
         tests = self.write_tests(["a"])
         self.write_junit("-first.xml", [("a", 1.0, "run")])

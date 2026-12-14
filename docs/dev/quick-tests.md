@@ -196,6 +196,9 @@ and other inputs are the same as when it last passed is not built or run
 again. The quick sample and the acceptance shards of the full suite share
 their records, so a fixture that passed in one is skipped in the other.
 `IRON_TEST_NO_RESULT_CACHE=1` runs everything.
+The report of `quick.sh` says how many fixtures were left out this way; it
+reads the counts the runners end their output with from the JUnit file,
+where `quick.sh` has CTest keep the output of passing tests whole.
 
 ## What it catches
 
@@ -267,7 +270,24 @@ the pull request check of #1791 on 2026-12-14:
 
 | run | build | tests | test-seconds | whole job |
 |---|---|---|---|---|
-| first green run (49203042460): no record of passes to restore | 51 s | 154.5 s | 555 | 4 min 36 s |
+| 49203042460, passed: no record of passes to restore | 51 s | 154.5 s | 555 | 4 min 36 s |
+| 49203658067, failed on `test_borrow_why_time` (#1794): record of the run above | 54 s | 140.6 s | 484 | 4 min 12 s |
+| 49204454485, passed, 670 tests: record of the first run | 73 s | 196.2 s | 719 | 5 min 28 s |
+
+The four fixture shards took 55 to 58 s each in the first run and 36 to 39 s
+in the second, which had the record of the first. The third had the same
+record and took 74 to 80 s a shard, on a machine that also built the same
+targets in 73 s instead of 51 s: hosted runners differ by that much, and
+one run against another says little about the record. Since #1792 the
+report prints what the record saved in the run itself:
+
+```
+quick: 366 of 2087 fixtures were unchanged since they last passed and were not run
+```
+
+(the fixtures of every runner of the subset, the sample and the tests
+registered one by one). A run that fails saves no record: the next one
+starts from the last run that passed.
 
 ## The pull request check
 

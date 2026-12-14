@@ -10,7 +10,8 @@ the test_quick_budget test.
       that the build knows how to make.
   report  TESTS_JSON RESULT_PREFIX WALL_MS LIMIT_SECONDS JOBS
       Summarise a run from its JUnit files: the time, the slowest tests,
-      the tests that were skipped and why, the tests that failed. Exit 3
+      how many fixtures the record of passes left out, the tests that
+      were skipped and why, the tests that failed. Exit 3
       when it went over the limit.
   record  TESTS_JSON RESULT_PREFIX WALL_MS JOBS TIMES_FILE
       Write the measured times of a passing run to TIMES_FILE.
@@ -200,6 +201,36 @@ def junit_times(result_prefix):
     return times, failed, skipped
 
 
+RUNNER_TOTAL = re.compile(r"^PASS=\d+ FAIL=\d+ XFAIL=\d+ TOTAL=(\d+)\s*$", re.M)
+RUNNER_UNCHANGED = re.compile(r"^UNCHANGED=(\d+) ", re.M)
+
+
+def fixture_counts(result_prefix):
+    """What the record of passes saved (docs/dev/test-result-cache.md): the
+    fixtures of the run and how many of them were unchanged since they last
+    passed and so were not run, added up from the counts the fixture
+    runners end their output with. A test of the second pass replaces its
+    counts of the first."""
+    counts = {}
+    for suffix in ("-first.xml", "-retry.xml"):
+        path = Path(result_prefix + suffix)
+        if not path.is_file():
+            continue
+        here = {}
+        for case in ET.parse(path).iter("testcase"):
+            output = case.findtext("system-out") or ""
+            totals = RUNNER_TOTAL.findall(output)
+            if not totals:
+                continue
+            unchanged = RUNNER_UNCHANGED.findall(output)
+            total, same = here.get(case.attrib["name"], (0, 0))
+            here[case.attrib["name"]] = (
+                total + int(totals[-1]), same + (int(unchanged[-1]) if unchanged else 0))
+        counts.update(here)
+    return (sum(total for total, _ in counts.values()),
+            sum(same for _, same in counts.values()))
+
+
 def cmd_report(argv):
     tests_json, result_prefix, wall_ms, limit, jobs = argv
     names = test_names(load_tests(tests_json))
@@ -213,6 +244,10 @@ def cmd_report(argv):
     slowest = sorted(names, key=lambda name: -times.get(name, 0.0))[:8]
     print("quick: slowest: " + ", ".join(
         f"{name} {times.get(name, 0.0):.1f}" for name in slowest))
+    fixtures, unchanged = fixture_counts(result_prefix)
+    if fixtures:
+        print(f"quick: {unchanged} of {fixtures} fixtures were unchanged since they "
+              "last passed and were not run")
     if skipped:
         print(f"quick: skipped {len(skipped)} of {len(names)}, which checked nothing here:")
         for name in sorted(skipped):
