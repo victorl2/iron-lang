@@ -132,6 +132,7 @@ the invalid internal state being reported.
 | E0386 | `IRON_ERR_GUARD_STORED` | A lock guard kept anywhere but a local, a parameter or a temporary: its lock would have no place to be released (manual 7.3). | `object Holder { val g: MutexGuard[Int] }`; `func take(m: Mutex[Int]) -> MutexGuard[Int]`; `[m.lock()]`. | emitted |
 | E0387 | `IRON_ERR_LOCK_HELD` | A lock taken while a guard of it, named and in scope or unnamed in the same full expression, is still held: locks are not reentrant (manual 7.3). | `println("{m.lock().get()} {m.lock().get()}")`; `val g = m.lock()` then `m.lock()` in the same block. | emitted |
 | E0388 | `IRON_ERR_VOID_POSITION` | `Void` outside the positions it is allowed in (a result type, the pointee of `*unchecked Void`, a type argument of an enum whose parameter is the whole payload of each variant using it), written or inferred, and a call that returns nothing used as a value. | `func g(x: Void) {}`, `val x: Void? = null`, `p: *Void`, `Map[String, Void]`, `val x = f()` for an `f` that returns nothing. | emitted |
+| E0389 | `IRON_ERR_ASSIGN_TARGET` | The target of an assignment, plain or compound, is not a variable, a field or an element (#1814). | `(a, b) = pair()`, `one() = 5`, `5 = x`, `xs[0..1] = [5]`, `x + y = 5`. | emitted |
 | E0296 | `IRON_ERR_PTR_ADDRESS_OF_HANDLE` | Address is taken from a `shared` or `weak` handle. | `val p: *P = owner` where `owner` is `shared P`. | emitted |
 | E0297 | `IRON_ERR_RC_BAD_POSITION` | A binding uses `shared` as a modifier. | `shared val p = P()` | emitted |
 | E0298 | `IRON_ERR_CLOSED_POLICY_KEYWORD` | Unsupported lifecycle keyword is used. | `pool P()` | emitted |
@@ -204,7 +205,7 @@ the invalid internal state being reported.
 | E0391 | `IRON_ERR_BORROW_CONTRACT_FILE` | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date: written for other borrow rules, or differing from the package's public functions. | `iron check` after a body edit that narrows a contract, or after a compiler update that bumps the borrow rules. | emitted |
 | E0400 | `IRON_ERR_LOWER_UNSUPPORTED` | Lowering received an unsupported analyzed construct. | Compiler bug while lowering a valid AST node. | emitted |
 | E0401 | `IRON_ERR_LOWER_UNRESOLVED_IDENT` | Reserved lowering check for unresolved identifiers. | No current trigger. | reserved |
-| E0402 | `IRON_ERR_LOWER_INVALID_ASSIGN` | Reserved lowering check for invalid assignment targets. | No current trigger. | reserved |
+| E0402 | `IRON_ERR_LOWER_INVALID_ASSIGN` | Lowering received an assignment whose target is not a place (a compiler bug: the type checker rejects these with E0389). | None while E0389 holds. | emitted |
 | E0403 | `IRON_ERR_LOWER_INVALID_MATCH` | Reserved lowering check for invalid match forms. | No current trigger. | reserved |
 | E0501 | `IRON_ERR_WEB_AWAIT` | Web target reaches an `await`. | Build a program that awaits a task with `--target=web`. | emitted |
 | E0502 | `IRON_ERR_WEB_TOP_LEVEL_LOADER` | Web target loads a raylib asset during global initialization. | Initialize a global with `LoadTexture` for the web target. | emitted |

@@ -22,6 +22,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_void_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # E0389: one diagnostic on each marked line of the assign_target_*
+    # fixtures (an assignment target that is not a place, #1814).
+    add_test(
+        NAME test_assign_target_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/assign_target_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_assign_target_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # E0202: an unknown name in an impl list or a bound, once, at the name.
     add_test(
         NAME test_interface_name_positions

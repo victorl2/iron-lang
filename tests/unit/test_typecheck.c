@@ -578,6 +578,73 @@ static int count_error_at(int code, uint32_t *line, uint32_t *col) {
     return n;
 }
 
+/* #1814: an assignment target that is not a variable, a field or an
+ * element is E0389, once, at the target, and nothing else. */
+static void assert_one_assign_target_error(const char *src, uint32_t want_line) {
+    parse_and_resolve(src);
+    uint32_t line = 0, col = 0;
+    TEST_ASSERT_EQUAL_INT(1, count_error_at(IRON_ERR_ASSIGN_TARGET, &line, &col));
+    TEST_ASSERT_EQUAL_UINT32(want_line, line);
+    TEST_ASSERT_EQUAL_UINT32(3, col);
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+}
+
+void test_tc_assign_target_tuple(void) {
+    assert_one_assign_target_error(
+        "var a: Int = 0\n"
+        "var b: Int = 0\n"
+        "func pair() -> (Int, Int) { return (1, 2) }\n"
+        "func main() {\n"
+        "  (a, b) = pair()\n"
+        "}\n", 5);
+}
+
+void test_tc_assign_target_tuple_compound(void) {
+    assert_one_assign_target_error(
+        "var a: Int = 0\n"
+        "var b: Int = 0\n"
+        "func pair() -> (Int, Int) { return (1, 2) }\n"
+        "func main() {\n"
+        "  (a, b) += pair()\n"
+        "}\n", 5);
+}
+
+void test_tc_assign_target_call(void) {
+    assert_one_assign_target_error(
+        "func one() -> Int { return 1 }\n"
+        "func main() {\n"
+        "  one() = 5\n"
+        "}\n", 3);
+}
+
+void test_tc_assign_target_literal(void) {
+    assert_one_assign_target_error(
+        "func main() {\n"
+        "  var x = 1\n"
+        "  5 = x\n"
+        "}\n", 3);
+}
+
+void test_tc_assign_target_places_ok(void) {
+    parse_and_resolve(
+        "object P {\n"
+        "  var x: Int\n"
+        "  init(x: Int) { self.x = x }\n"
+        "}\n"
+        "func main() {\n"
+        "  var x = 1\n"
+        "  var p = P(1)\n"
+        "  var xs = [1, 2]\n"
+        "  x = 2\n"
+        "  p.x = 3\n"
+        "  xs[0] = 4\n"
+        "  x += 1\n"
+        "  println(\"{x} {p.x} {xs[0]}\")\n"
+        "}\n");
+    TEST_ASSERT_FALSE(has_error(IRON_ERR_ASSIGN_TARGET));
+    TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
+}
+
 void test_tc_nested_pattern_arity_error(void) {
     const char *src =
         "enum In { X(Int, Int) }\n"
@@ -3990,6 +4057,11 @@ int main(void) {
     RUN_TEST(test_v96_int_plus_string_emits_narrowed_e0202);
     RUN_TEST(test_v96_string_minus_string_emits_generic_e0202);
     RUN_TEST(test_v96_int_plus_int_unchanged_no_string_concat_bit);
+    RUN_TEST(test_tc_assign_target_tuple);
+    RUN_TEST(test_tc_assign_target_tuple_compound);
+    RUN_TEST(test_tc_assign_target_call);
+    RUN_TEST(test_tc_assign_target_literal);
+    RUN_TEST(test_tc_assign_target_places_ok);
 
     return UNITY_END();
 }

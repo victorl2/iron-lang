@@ -1,0 +1,10 @@
+-- #1814: `(a, b) = pair()` was accepted and stored nothing.
+var a: Int = 0
+var b: Int = 0
+func pair() -> (Int, Int) {
+    return (1, 2)
+}
+func main() {
+    (a, b) = pair() // E0389
+    println("{a} {b}")
+}

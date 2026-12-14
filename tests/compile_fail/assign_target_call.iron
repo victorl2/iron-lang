@@ -1,0 +1,26 @@
+-- The result of a call is not an assignment target.
+object P {
+    var x: Int
+    init(x: Int) {
+        self.x = x
+    }
+}
+func one() -> Int {
+    return 1
+}
+func mk() -> P {
+    return P(1)
+}
+func pair() -> (Int, Int) {
+    return (1, 2)
+}
+func main() {
+    var p = P(0)
+    var xs = [1, 2, 3]
+    one() = 5 // E0389
+    mk() = P(2) // E0389
+    P(3) = p // E0389
+    xs.get(0) = 5 // E0389
+    pair() = (3, 4) // E0389
+    println("{p.x} {xs[0]}")
+}

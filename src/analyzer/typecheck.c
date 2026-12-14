@@ -1006,9 +1006,10 @@ static void check_array_mutable(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
 }
 
 /* Phase 20 PTR-07 (Plan 20-02a): true when `expr` is a syntactic lvalue
- * that auto-address can target (named binding, field, or array element).
- * Function-call results, literals, binops, and explicit `&` are all
- * rvalues for the purposes of auto-address insertion. */
+ * (named binding, field, or array element). Auto-address insertion targets
+ * only these, and they are the only assignment targets (E0389, #1814).
+ * Function-call results, literals, binops, tuples, slices and explicit `&`
+ * are all rvalues. */
 static bool is_lvalue_expression(const Iron_Node *expr) {
     if (!expr) return false;
     switch ((int)expr->kind) {
@@ -13071,6 +13072,66 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)node;
+
+            /* Only a variable, a field or an element is a place to store
+             * into. Any other target (a tuple of names, a call result, a
+             * literal, a slice, an operator expression) used to pass when
+             * its type happened to fit the value and lowering then dropped
+             * the store (#1814). An error node already carries its parse
+             * error. Plain and compound assignment alike. */
+            if (as->target && as->target->kind != IRON_NODE_ERROR &&
+                !is_lvalue_expression(as->target)) {
+                const char *msg;
+                const char *help = "assign to a `var` binding, a field `obj.f` "
+                                   "or an element `xs[i]`";
+                bool is_tuple = false;
+                if (as->target->kind == IRON_NODE_ARRAY_LIT) {
+                    Iron_ArrayLit *al = (Iron_ArrayLit *)as->target;
+                    is_tuple = al->type_ann &&
+                               al->type_ann->kind == IRON_NODE_TYPE_ANNOTATION &&
+                               ((Iron_TypeAnnotation *)al->type_ann)->is_tuple;
+                }
+                switch ((int)as->target->kind) {
+                    case IRON_NODE_ARRAY_LIT:
+                        msg = is_tuple
+                            ? "cannot assign to a tuple: an assignment target is "
+                              "a variable, a field or an element"
+                            : "cannot assign to a literal: an assignment target is "
+                              "a variable, a field or an element";
+                        if (is_tuple)
+                            help = "there is no assignment to several places at once: "
+                                   "write `val (x, y) = expr`, then `a = x` and `b = y`";
+                        break;
+                    case IRON_NODE_CALL:
+                    case IRON_NODE_METHOD_CALL:
+                        msg = "cannot assign to a call result: an assignment target "
+                              "is a variable, a field or an element";
+                        break;
+                    case IRON_NODE_INT_LIT:
+                    case IRON_NODE_FLOAT_LIT:
+                    case IRON_NODE_STRING_LIT:
+                    case IRON_NODE_INTERP_STRING:
+                    case IRON_NODE_BOOL_LIT:
+                    case IRON_NODE_NULL_LIT:
+                        msg = "cannot assign to a literal: an assignment target is "
+                              "a variable, a field or an element";
+                        break;
+                    case IRON_NODE_SLICE:
+                        msg = "cannot assign to a slice: an assignment target is "
+                              "a variable, a field or an element";
+                        break;
+                    default:
+                        msg = "cannot assign to an expression: an assignment target "
+                              "is a variable, a field or an element";
+                        break;
+                }
+                emit_error(ctx, IRON_ERR_ASSIGN_TARGET, as->target->span, msg, help);
+                /* Keep the sub-nodes typed for later passes and the editor. */
+                (void)check_expr(ctx, as->target);
+                if (as->value) (void)check_expr(ctx, as->value);
+                break;
+            }
+
             (void)iterated_collection_changed(ctx, as->target, as->span, "replace");
 
             /* Strings are immutable: `s[i] = ...` used to pass check and

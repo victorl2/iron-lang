@@ -1488,7 +1488,11 @@ The initializer of a `val` or `var` may be a `spawn` expression (section
 
 `target = expr` stores into a `var` binding, a field of a `var` object or
 of a `var` parameter, an element `xs[i]` of a `var` list, or a field
-reached through a pointer, `shared` handle or `heap` binding. The compound
+reached through a pointer, `shared` handle or `heap` binding. Any other
+target (a tuple of names, a call result, a literal, a slice or another
+expression) is an error (`E0389`), with a plain `=` and with a compound
+operator alike. There is no assignment to several places at once: bind
+with `val (x, y) = expr` (section 4.2), then assign each place. The compound
 forms `+= -= *= /= &= |= ^= <<= >>=` compute `target op expr` and store
 it; they are statements, not expressions, and are only defined for numeric
 operands. A plain assignment evaluates `expr` before the index or receiver
@@ -8661,6 +8665,7 @@ codes cited in this manual:
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |
 | E0388 | `Void` outside a result type, `*unchecked Void` and a type argument of an enum (2.1.1) |
+| E0389 | an assignment whose target is not a variable, a field or an element (4.3) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
 | E0384 | a function can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |

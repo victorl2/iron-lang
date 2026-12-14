@@ -1,0 +1,9 @@
+-- Compound assignment to a call result or to an expression containing one.
+func one() -> Int {
+    return 1
+}
+func main() {
+    one() += 5 // E0389
+    one() + 1 += 2 // E0389
+    println("{one()}")
+}

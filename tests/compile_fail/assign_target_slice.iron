@@ -1,0 +1,6 @@
+-- A slice is not an assignment target.
+func main() {
+    var xs = [1, 2, 3]
+    xs[0..1] = [5] // E0389
+    println("{xs[0]}")
+}
