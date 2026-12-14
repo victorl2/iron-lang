@@ -1,0 +1,26 @@
+-- B7: a task writes a global through a method named through its type
+-- (#1829): `Cell.bump(g)` is `g.bump()`.
+object Cell {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+var g = Cell()
+
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        Cell.bump(g)
+        return 1
+    }
+    val n = await t
+    println("{n} {g.v}")
+}

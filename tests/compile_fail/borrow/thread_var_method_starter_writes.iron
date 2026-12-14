@@ -1,0 +1,25 @@
+-- B7: the task reads a captured `var` object through a `readonly` method
+-- while the code that started it writes it through a method (#1829).
+object Cell {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+//iron:borrow
+func main() {
+    var c = Cell()
+    val t = spawn("t") {
+        return c.peek()
+    }
+    c.bump()
+    val n = await t
+    println("{n}")
+}

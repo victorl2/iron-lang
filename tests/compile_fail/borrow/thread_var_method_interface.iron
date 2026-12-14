@@ -1,0 +1,32 @@
+-- B7: a captured `var` that holds an interface value, written through a
+-- method the interface declares with no tier and an implementation
+-- changes `self` in (#1829).
+interface Counter {
+    func bump()
+    func get() -> Int
+}
+
+object Tally impl Counter {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func bump() {
+        self.n += 1
+    }
+    readonly func get() -> Int {
+        return self.n
+    }
+}
+
+//iron:borrow
+func main() {
+    var c: Counter = Tally()
+    val t = spawn("t") {
+        c.bump()
+        return 1
+    }
+    val seen = c.get()
+    val n = await t
+    println("{n} {seen}")
+}

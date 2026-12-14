@@ -37,10 +37,6 @@ accept/tasks/shared_prices_helper_joins.iron rejected:on:E0379 #1840
 accept/tasks/shared_prices_helper_joins.iron rejected:strict:E0379 #1840
 
 // Programs with an ordinary mistake that the checker accepts
-reject/tasks/race_ledger_method_on_var.iron accepted:on #1829
-reject/tasks/race_ledger_method_on_var.iron accepted:strict #1829
-reject/objects/position_race.iron accepted:on #1829
-reject/objects/position_race.iron accepted:strict #1829
 reject/tasks/parallel_for_shared_ledger.iron accepted:on #1830
 reject/tasks/parallel_for_shared_ledger.iron accepted:strict #1830
 reject/collections/position_update_lost.iron accepted:on #1831
