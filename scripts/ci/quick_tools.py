@@ -318,11 +318,13 @@ def read_record(times_file):
     return record
 
 
-def check_record(record, quick_names):
+def check_record(record, quick_names, passed_over=()):
     """The problems of a record against the subset as it is; empty when the
-    record stands."""
+    record stands. `passed_over` are the names of the list that this
+    configuration does not register (a sanitizer build has no cost tests):
+    they are in the record and have not left the subset (#1789)."""
     problems = []
-    recorded = set(record["tests"])
+    recorded = set(record["tests"]) - set(passed_over)
     current = set(quick_names)
     rerecord = ("record the subset again: IRON_TEST_NO_RESULT_CACHE=1 "
                 "scripts/ci/quick.sh --jobs 8 --record")
@@ -384,7 +386,11 @@ def cmd_check(argv):
         print("quick budget: recording; the new record is checked after the run")
         return
     record = read_record(times_file)
-    problems = check_record(record, names)
+    # Written by cmake/QuickTests.cmake at configure time.
+    passed_over_file = Path(build_dir) / "quick-passed-over.txt"
+    passed_over = (passed_over_file.read_text(encoding="utf-8").split()
+                   if passed_over_file.exists() else [])
+    problems = check_record(record, names, passed_over)
     for problem in problems:
         print(f"FAIL: {problem}", file=sys.stderr)
     if problems:

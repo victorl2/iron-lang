@@ -79,6 +79,7 @@ if(Python3_FOUND AND NOT WIN32)
             NAME test_quick_list_configs
             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_quick_list_configs.sh
                     ${CMAKE_COMMAND} ${CMAKE_SOURCE_DIR}
+                    ${CMAKE_CTEST_COMMAND} ${Python3_EXECUTABLE}
         )
         set_tests_properties(test_quick_list_configs PROPERTIES
             LABELS "unit;ci" TIMEOUT 300
