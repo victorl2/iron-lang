@@ -1774,7 +1774,7 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
         Iron_Field *f = (Iron_Field *)od->fields[fi];
         if (!f) continue;
         stub_emit_leading(out, "    ", f->doc_comment, f->directives, f->directive_count);
-        fprintf(out, "    %s%s %s", od->generic_param_count && f->is_pub ? "pub " : "",
+        fprintf(out, "    %s%s %s", f->is_pub ? "pub " : "",
                 f->is_var ? "var" : "val",
                 f->name ? f->name : "_");
         if (f->type_ann) {

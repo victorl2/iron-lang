@@ -1440,17 +1440,16 @@ static Iron_Type *type_bounded_vector_literal(TypeCtx *ctx, Iron_Type *decl_type
  * cloned is resolved wherever its type is needed, so its own span says
  * where it is written. */
 static bool report_private_use(TypeCtx *ctx, Iron_Span decl_span, Iron_Span use_span,
-                               bool in_body, const char *what, bool in_stub) {
+                               bool in_body, const char *what) {
     const char *use_file = in_body && ctx->body_file ? ctx->body_file : use_span.filename;
     if (!decl_span.filename || !use_file) return false;
     if (strcmp(decl_span.filename, use_file) == 0) return false;
-    /* A top-level declaration of a library stub without `pub` is a private
-     * type of the library (#1430), an `init` without `pub` is one the
-     * library keeps to itself (#1611), and a method without `pub` is one
-     * a generic body of the stub calls (#1614): `in_stub` is set for all
-     * three. The fields of a stub's objects stay exempt (#1615). */
+    /* A library stub is a file of another package, not of the standard
+     * library: what it declares without `pub` is private to the library,
+     * a top-level declaration (#1430), an `init` (#1611), a method (#1614)
+     * and a field (#1615) alike. */
     if (iron_stdlib_origin_classify(decl_span.filename) != 0 &&
-        !(in_stub && iron_origin_is_library_stub(decl_span.filename)))
+        !iron_origin_is_library_stub(decl_span.filename))
         return false;
     if (iron_stdlib_origin_classify(use_file) != 0) return false;
     /* Report a use in the expansion of a reflection loop at the function
@@ -1469,10 +1468,21 @@ static bool report_private_use(TypeCtx *ctx, Iron_Span decl_span, Iron_Span use_
 /* A member without `pub`. A default body copied into an implementor is
  * exempt: it reaches the members of the implementor's own file. */
 static bool report_private_member(TypeCtx *ctx, bool is_pub, Iron_Span decl_span,
-                                  Iron_Span use_span, bool in_body, const char *what,
-                                  bool in_stub) {
+                                  Iron_Span use_span, bool in_body, const char *what) {
     if (is_pub || ctx->in_iface_default) return false;
-    return report_private_use(ctx, decl_span, use_span, in_body, what, in_stub);
+    return report_private_use(ctx, decl_span, use_span, in_body, what);
+}
+
+/* Whether the `pub` fields of an object are read and set in place, not
+ * through their accessors: an object of a library stub that is not an
+ * instance of a generic one. Its accessors are in the library's archive,
+ * where a call of one cannot be inlined, and they do what the access does
+ * (#1615). The instances of a generic object of a stub have accessors of
+ * their own, made with the instance. */
+static bool pub_fields_in_place(const Iron_ObjectDecl *od) {
+    return od && od->generic_param_count == 0 && od->name &&
+           iron_origin_is_library_stub(od->span.filename) &&
+           !iron_generics_instance_of(od->name, NULL, NULL);
 }
 
 /* A field the standard library keeps to itself (stdlib_private.h): E0320
@@ -1516,7 +1526,7 @@ static void report_private_interface(TypeCtx *ctx, Iron_Symbol *sym, Iron_Span u
         return;
     char what[256];
     snprintf(what, sizeof(what), "interface '%s'", sym->name);
-    if (report_private_member(ctx, false, sym->span, use_span, in_reflection_body, what, true)) {
+    if (report_private_member(ctx, false, sym->span, use_span, in_reflection_body, what)) {
         ctx->private_iface_file = use_span.filename;
         ctx->private_iface_line = use_span.line;
         ctx->private_iface_col  = use_span.col;
@@ -1536,7 +1546,7 @@ static void report_private_enum(TypeCtx *ctx, Iron_EnumDecl *ed, Iron_Span use_s
     if (!ed || ed->is_pub || !ed->name) return;
     char what[256];
     snprintf(what, sizeof(what), "enum '%s'", ed->name);
-    report_private_use(ctx, ed->span, use_span, true, what, true);
+    report_private_use(ctx, ed->span, use_span, true, what);
 }
 
 /* A name in a type position that names no type, enum or interface: a
@@ -1591,7 +1601,7 @@ static void report_private_field_construction(TypeCtx *ctx, Iron_ObjectDecl *od,
         char what[256];
         snprintf(what, sizeof(what), "field '%s' of '%s' (set by its field-wise constructor)",
                  f->name ? f->name : "?", od->name ? od->name : "?");
-        if (report_private_member(ctx, false, od->span, use_span, true, what, false)) return;
+        if (report_private_member(ctx, false, od->span, use_span, true, what)) return;
     }
 }
 
@@ -8400,7 +8410,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         snprintf(what_init, sizeof(what_init), "init of '%s'",
                                  callee_id->name);
                         report_private_member(ctx, anon_init->is_pub, anon_init->span,
-                                              ce->span, true, what_init, true);
+                                              ce->span, true, what_init);
                         int init_param_count = anon_init->param_count > 0
                             ? anon_init->param_count - 1 : 0;
                         if (ce->arg_count != init_param_count) {
@@ -9946,7 +9956,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                         snprintf(what_ni, sizeof(what_ni), "init '%s.%s'",
                                  obj_id_ni->name, mc->method);
                         report_private_member(ctx, named_init->is_pub,
-                                              named_init->span, mc->span, true, what_ni, true);
+                                              named_init->span, mc->span, true, what_ni);
                         int init_param_count = named_init->param_count > 0
                             ? named_init->param_count - 1 : 0;
                         if (mc->arg_count != init_param_count) {
@@ -10187,7 +10197,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                     md->is_pub ||
                                         method_implements_interface(
                                             ctx, md->type_name, md->method_name),
-                                    md->span, mc->span, true, what_m, true);
+                                    md->span, mc->span, true, what_m);
                             }
                             check_method_call_args(
                                 ctx, mc, md,
@@ -10838,7 +10848,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 snprintf(what_f, sizeof(what_f), "field '%s' of '%s'",
                          matched_field->name, od->name ? od->name : "?");
                 report_private_member(ctx, matched_field->is_pub,
-                                      matched_field->span, fa->span, true, what_f, false);
+                                      matched_field->span, fa->span, true, what_f);
             }
             if (!field_type && od && type_name_declared_twice(ctx, od->name)) {
                 result = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -10883,7 +10893,8 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
              * target's is_pub_access (the target is never lowered — the
              * assign is lowered as set_<field>(value) directly). */
             fa->is_pub_access = (!ctx->in_synth_accessor &&
-                                 matched_field && matched_field->is_pub);
+                                 matched_field && matched_field->is_pub &&
+                                 !pub_fields_in_place(od));
             break;
         }
 
@@ -13567,7 +13578,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                              * list field crashed). */
                         } else if (mf->is_var) {
                             /* pub var: route through synthesized setter. */
-                            as->is_pub_setter = true;
+                            as->is_pub_setter = !pub_fields_in_place(od);
                         } else if (!(ctx->in_init_method && tfa->object &&
                                      tfa->object->kind == IRON_NODE_IDENT &&
                                      ((Iron_Ident *)tfa->object)->name &&

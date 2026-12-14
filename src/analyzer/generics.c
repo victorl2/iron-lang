@@ -543,6 +543,7 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
     Iron_Parser parser = iron_parser_create(tokens, token_count, snippet, file,
                                             arena, diags);
     parser.quiet_hints = true;  /* reported on the original */
+    parser.generic_instance = true;
     Iron_Node *ast = iron_parse(&parser);
     arrfree(tokens);
     if (!ast || ast->kind != IRON_NODE_PROGRAM) return 0;

@@ -2240,6 +2240,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_private_funcs OK"
         TIMEOUT 300
     )
+    # The private fields of a library's objects are private through its stub (#1615).
+    add_test(
+        NAME test_stub_private_members
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_private_members.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_private_members PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_private_members OK"
+        TIMEOUT 300
+    )
     add_test(
         NAME test_borrow_contracts
         COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_contracts.sh $<TARGET_FILE:iron>
