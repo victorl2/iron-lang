@@ -1,0 +1,2414 @@
+#!/usr/bin/env python3
+"""Generator of the leak programs (#1785).
+
+A leak program runs a set of *scenarios* over one *kind* of value, each
+scenario a function `sN(i: Int) -> Int` that creates values of the kind,
+uses, passes, stores, replaces and drops them, and returns to its caller
+with nothing left alive. `main` calls the scenarios in a loop:
+
+    prog ITERS [SCENARIO]
+
+and prints one line when it is done:
+
+    LEAKRUN iters=N early=PAGES late=PAGES made=A dropped=B acc=C
+
+`early` and `late` are the resident pages of the process (the second field
+of /proc/self/statm, -1 where there is none) after a quarter of the
+iterations and after the last one. `made` and `dropped` count the
+constructions and copies of the objects with a `drop` block and the runs of
+that block: they are equal when every value was destroyed exactly once.
+tests/leaks/leak_run.py builds the programs, runs them natively for the
+resident memory and the counts, and under valgrind for what is still
+allocated at exit.
+
+A kind is a type with three operations: `mk_K(i)` makes a fresh value,
+`use_K(x)` reads one and returns an Int, and a way to give a value a second
+owner (`x` where the language copies implicitly, `x.copy()` where it does
+not). Kinds are built from base kinds (strings, objects with and without
+`drop`, an object owning a list and a map, an interface value, an enum with
+payloads, closures, shared and weak handles) by wrappers (list, optional,
+map value, map key, set, object field, generic object, enum payload, tuple,
+shared, closure capture, interface implementor), so the fixed list below
+and the random kinds of `--seed` are compositions the generator did not
+write out by hand.
+
+    leak_gen.py --list                     the names of the fixed programs
+    leak_gen.py NAME                       print the program NAME
+    leak_gen.py --manifest NAME            its scenarios, as JSON
+    leak_gen.py --seed N [--manifest]      a program over a random kind
+"""
+import json
+import random
+import re
+import sys
+
+# ------------------------------------------------------------------ kinds
+
+
+class Kind:
+    """A type of the generated program and how to make, read and copy it."""
+
+    def __init__(self, kid, ty, decls, deps=(), implicit=True, capture=True,
+                 hashable=False, listable=True, obj=False, counted=False,
+                 nullable=False, depth=0, copy=True, optcopy=False, inline=None):
+        self.id = kid
+        self.ty = ty
+        self.own_decls = decls
+        self.deps = list(deps)
+        self.implicit = implicit    # `val b = a` copies
+        self.copy = copy            # otherwise `a.copy()` does, if anything
+        self.optcopy = optcopy      # `a.copy()` also works on a `T?` of it
+        self.inline = inline        # reads a value through a shared handle
+        self.capture = capture      # a stored closure may capture a binding
+        self.hashable = hashable    # may be a map key or a set item
+        self.listable = listable    # may be a list element or a map value
+        self.obj = obj              # an object type (heap, shared T(...))
+        self.counted = counted      # holds an object that counts its drops
+        self.nullable = nullable    # the type is already a `T?`
+        self.depth = depth
+
+    def mk(self, e):
+        return 'mk_%s(%s)' % (self.id, e)
+
+    def use(self, x):
+        return 'use_%s(%s)' % (self.id, x)
+
+    def dup(self, x):
+        """A second owner of the value in x; None when the language has no
+        way to write one (an enum that holds a list has no copy())."""
+        if self.implicit:
+            return x
+        return '%s.copy()' % x if self.copy else None
+
+    def opt_ty(self):
+        return self.ty + '?'
+
+    def optable(self):
+        # `func() -> Int?` returns an optional and there is no way to write
+        # an optional function or an optional weak handle.
+        return not (self.nullable or self.ty.startswith('func') or self.ty.startswith('weak'))
+
+    def decls(self, seen=None):
+        seen = seen if seen is not None else []
+        for d in self.deps:
+            d.decls(seen)
+        for text in self.own_decls:
+            if text not in seen:
+                seen.append(text)
+        return seen
+
+
+PRELUDE = '''import atomic
+import io
+import time
+
+val made = AtomicInt.new(0)
+val dropped = AtomicInt.new(0)
+
+// Tasks that nothing awaits: counted when started and as their last
+// statement, so that main can wait for them before it reads the counts
+// and lets the globals go.
+val expected = AtomicInt.new(0)
+val finished = AtomicInt.new(0)
+
+func text(i: Int) -> String {
+    return "payload-string-number-{i}-{i * 7919}"
+}'''
+
+RES_DECL = '''object Res {
+    val name: String
+    val n: Int
+    copy {
+        made.add(1)
+    }
+    drop {
+        dropped.add(1)
+    }
+}
+
+func mk_res(i: Int) -> Res {
+    made.add(1)
+    return Res(text(i), i)
+}
+
+func use_res(x: Res) -> Int {
+    return x.name.len() + x.n % 7
+}'''
+
+
+def k_str():
+    return Kind('str', 'String', ['''func mk_str(i: Int) -> String {
+    return text(i)
+}
+
+func use_str(x: String) -> Int {
+    return x.len()
+}'''], hashable=True)
+
+
+def k_res():
+    return Kind('res', 'Res', [RES_DECL], obj=True, counted=True, optcopy=True,
+                inline=lambda x: '%s.name.len() + %s.n %% 7' % (x, x))
+
+
+def k_plain():
+    return Kind('plain', 'Plain', ['''object Plain {
+    val a: String
+    val b: String
+    val n: Int
+}
+
+func mk_plain(i: Int) -> Plain {
+    return Plain(text(i), "b{i}", i)
+}
+
+func use_plain(x: Plain) -> Int {
+    return x.a.len() + x.b.len() + x.n % 3
+}'''], obj=True, optcopy=True,
+                inline=lambda x: '%s.a.len() + %s.b.len() + %s.n %% 3' % (x, x, x))
+
+
+def k_bag():
+    return Kind('bag', 'Bag', [RES_DECL, '''object Bag {
+    var label: String
+    var items: [String]
+    var tags: Map[String, Int]
+    var res: Res
+    init(i: Int) {
+        self.label = text(i)
+        self.items = [text(i), text(i + 1)]
+        self.tags = Map()
+        self.tags.put(text(i), i)
+        self.res = mk_res(i)
+    }
+}
+
+func mk_bag(i: Int) -> Bag {
+    return Bag(i)
+}
+
+func use_bag(x: Bag) -> Int {
+    return x.label.len() + x.items.len() + x.tags.len() + use_res(x.res)
+}'''], implicit=False, capture=False, obj=True, counted=True, optcopy=True,
+                inline=lambda x: '%s.label.len() + %s.items.len() + %s.tags.len()' % (x, x, x))
+
+
+def k_shape():
+    return Kind('shape', 'Shape', [RES_DECL, '''interface Shape {
+    readonly func area() -> Int
+}
+
+object Circle impl Shape {
+    val name: String
+    val r: Int
+    readonly func area() -> Int {
+        return self.name.len() + self.r % 5
+    }
+}
+
+object Crate impl Shape {
+    val inner: Res
+    val sides: [Int]
+    readonly func area() -> Int {
+        return use_res(self.inner) + self.sides.len()
+    }
+}
+
+func mk_shape(i: Int) -> Shape {
+    if i % 2 == 0 {
+        return Circle(text(i), i)
+    }
+    return Crate(mk_res(i), [i, i + 1, i + 2])
+}
+
+func use_shape(x: Shape) -> Int {
+    return x.area()
+}'''], implicit=False, capture=False, counted=True, optcopy=True,
+                inline=lambda x: '%s.area()' % x)
+
+
+def k_ev():
+    return Kind('ev', 'Ev', [RES_DECL, '''enum Ev {
+    Quiet,
+    Note(String),
+    Item(Res),
+    Many([String]),
+    Both(String, Res),
+}
+
+func mk_ev(i: Int) -> Ev {
+    if i % 5 == 0 {
+        return Ev.Quiet
+    }
+    if i % 5 == 1 {
+        return Ev.Note(text(i))
+    }
+    if i % 5 == 2 {
+        return Ev.Item(mk_res(i))
+    }
+    if i % 5 == 3 {
+        return Ev.Many([text(i), text(i + 1)])
+    }
+    return Ev.Both(text(i), mk_res(i))
+}
+
+func use_ev(x: Ev) -> Int {
+    match x {
+        Ev.Quiet -> return 1
+        Ev.Note(s) -> return s.len()
+        Ev.Item(r) -> return use_res(r)
+        Ev.Many(xs) -> return xs.len()
+        Ev.Both(s, r) -> return s.len() + use_res(r)
+    }
+    return 0
+}'''], implicit=False, capture=False, counted=True, copy=False)
+
+
+def k_clo():
+    return Kind('clo', 'func() -> Int', [RES_DECL, '''func mk_clo(i: Int) -> func() -> Int {
+    val s = text(i)
+    val r = mk_res(i)
+    val h = shared mk_res(i + 1)
+    var calls = 0
+    return func() -> Int {
+        calls += 1
+        return s.len() + use_res(r) + h.name.len() + calls
+    }
+}
+
+func use_clo(x: func() -> Int) -> Int {
+    return x()
+}'''], counted=True)
+
+
+def k_shres():
+    return Kind('shres', 'shared Res', [RES_DECL, '''func mk_shres(i: Int) -> shared Res {
+    return shared mk_res(i)
+}
+
+func use_shres(x: shared Res) -> Int {
+    return x.name.len() + x.n % 7
+}'''], counted=True)
+
+
+def k_shlist():
+    return Kind('shlist', 'shared [String]', ['''func mk_shlist(i: Int) -> shared [String] {
+    val xs: shared [String] = shared [text(i), text(i + 1)]
+    xs.push(text(i + 2))
+    return xs
+}
+
+func use_shlist(x: shared [String]) -> Int {
+    return x.len() + x[0].len()
+}'''])
+
+
+def k_weak():
+    return Kind('weak', 'weak Res', [RES_DECL, '''func mk_weak(i: Int) -> weak Res {
+    val s = shared mk_res(i)
+    return s.weak()
+}
+
+func use_weak(x: weak Res) -> Int {
+    val s = x.shared()
+    if s != null {
+        return s.name.len()
+    }
+    return 1
+}'''], counted=True)
+
+
+BASE = {
+    'str': k_str, 'res': k_res, 'plain': k_plain, 'bag': k_bag,
+    'shape': k_shape, 'ev': k_ev, 'clo': k_clo, 'shres': k_shres,
+    'shlist': k_shlist, 'weak': k_weak,
+}
+
+
+def w_list(k):
+    kid = 'l_' + k.id
+    ty = '[%s]' % k.ty
+    return Kind(kid, ty, ['''func mk_%(id)s(i: Int) -> %(ty)s {
+    var xs: %(ty)s = []
+    xs.push(%(mk0)s)
+    xs.push(%(mk1)s)
+    xs.push(%(mk2)s)
+    return xs
+}
+
+func use_%(id)s(xs: %(ty)s) -> Int {
+    var t = xs.len()
+    for x in xs {
+        t += %(use)s
+    }
+    return t
+}''' % dict(id=kid, ty=ty, mk0=k.mk('i'), mk1=k.mk('i + 1'), mk2=k.mk('i + 2'),
+            use=k.use('x'))], deps=[k], implicit=False, capture=False,
+                counted=k.counted, depth=k.depth + 1, copy=k.dup('x') is not None,
+                inline=lambda x: '%s.len()' % x)
+
+
+def w_opt(k):
+    kid = 'o_' + k.id
+    ty = k.opt_ty()
+    return Kind(kid, ty, ['''func mk_%(id)s(i: Int) -> %(ty)s {
+    if i %% 3 == 0 {
+        return null
+    }
+    return %(mk)s
+}
+
+func use_%(id)s(x: %(ty)s) -> Int {
+    if x != null {
+        return %(use)s
+    }
+    return 0
+}''' % dict(id=kid, ty=ty, mk=k.mk('i'), use=k.use('x'))], deps=[k],
+                implicit=k.implicit, capture=k.capture, listable=k.listable,
+                counted=k.counted, nullable=True, depth=k.depth + 1, copy=k.optcopy)
+
+
+def w_mapv(k):
+    kid = 'm_' + k.id
+    ty = 'Map[String, %s]' % k.ty
+    return Kind(kid, ty, ['''func mk_%(id)s(i: Int) -> %(ty)s {
+    var m: %(ty)s = Map()
+    m.put(text(i), %(mk0)s)
+    m.put("k{i %% 4}", %(mk1)s)
+    m.put(text(i), %(mk2)s)
+    return m
+}
+
+func use_%(id)s(m: %(ty)s) -> Int {
+    var t = m.len()
+    for (k, v) in m {
+        t += k.len() + %(use)s
+    }
+    return t
+}''' % dict(id=kid, ty=ty, mk0=k.mk('i'), mk1=k.mk('i + 1'), mk2=k.mk('i + 2'),
+            use=k.use('v'))], deps=[k], implicit=False, capture=False,
+                counted=k.counted, depth=k.depth + 1, copy=k.dup('x') is not None,
+                inline=lambda x: '%s.len()' % x)
+
+
+def w_mapk(k):
+    kid = 'mk_' + k.id
+    ty = 'Map[%s, Int]' % k.ty
+    return Kind(kid, ty, ['''func mk_%(id)s(i: Int) -> %(ty)s {
+    var m: %(ty)s = Map()
+    m.put(%(mk0)s, i)
+    m.put(%(mk1)s, i + 1)
+    m.put(%(mk0)s, i + 2)
+    return m
+}
+
+func use_%(id)s(m: %(ty)s) -> Int {
+    var t = m.len()
+    for (k, v) in m {
+        t += %(use)s + v %% 3
+    }
+    return t
+}''' % dict(id=kid, ty=ty, mk0=k.mk('i'), mk1=k.mk('i + 1'), use=k.use('k'))],
+                deps=[k], implicit=False, capture=False, counted=k.counted,
+                depth=k.depth + 1, inline=lambda x: '%s.len()' % x)
+
+
+def w_set(k):
+    kid = 'set_' + k.id
+    ty = 'Set[%s]' % k.ty
+    return Kind(kid, ty, ['''func mk_%(id)s(i: Int) -> %(ty)s {
+    var s: %(ty)s = Set()
+    s.add(%(mk0)s)
+    s.add(%(mk1)s)
+    s.add(%(mk0)s)
+    return s
+}
+
+func use_%(id)s(s: %(ty)s) -> Int {
+    var t = s.len()
+    if s.has(%(mk2)s) {
+        t += 1
+    }
+    return t
+}''' % dict(id=kid, ty=ty, mk0=k.mk('i'), mk1=k.mk('i + 1'), mk2=k.mk('1'))], deps=[k],
+                implicit=False, capture=False, counted=k.counted,
+                depth=k.depth + 1, inline=lambda x: '%s.len()' % x)
+
+
+def w_hold(k):
+    kid = 'h_' + k.id
+    ty = 'Hold_%s' % k.id
+    return Kind(kid, ty, ['''object %(ty)s {
+    val slot: %(kty)s
+    val n: Int
+}
+
+func mk_%(id)s(i: Int) -> %(ty)s {
+    return %(ty)s(%(mk)s, i)
+}
+
+func use_%(id)s(x: %(ty)s) -> Int {
+    return %(use)s + x.n %% 3
+}''' % dict(id=kid, ty=ty, kty=k.ty, mk=k.mk('i'), use=k.use('x.slot'))],
+                deps=[k], implicit=k.implicit, capture=k.capture, obj=True,
+                counted=k.counted, depth=k.depth + 1, copy=k.dup('x') is not None,
+                optcopy=k.dup('x') is not None,
+                inline=lambda x: '%s + %s.n %% 3' % (k.use(x + '.slot'), x))
+
+
+def w_cell(k):
+    kid = 'g_' + k.id
+    ty = 'Cell[%s]' % k.ty
+    return Kind(kid, ty, ['''object Cell[T] {
+    val v: T
+    val n: Int
+}''', '''func mk_%(id)s(i: Int) -> %(ty)s {
+    return Cell(%(mk)s, i)
+}
+
+func use_%(id)s(x: %(ty)s) -> Int {
+    return %(use)s + x.n %% 3
+}''' % dict(id=kid, ty=ty, mk=k.mk('i'), use=k.use('x.v'))], deps=[k],
+                implicit=k.implicit, capture=k.capture, obj=True,
+                counted=k.counted, depth=k.depth + 1, copy=k.dup('x') is not None,
+                optcopy=k.dup('x') is not None,
+                inline=lambda x: '%s + %s.n %% 3' % (k.use(x + '.v'), x))
+
+
+def w_enum(k):
+    kid = 'e_' + k.id
+    ty = 'En_%s' % k.id
+    return Kind(kid, ty, ['''enum %(ty)s {
+    Empty,
+    Full(%(kty)s),
+    Pair(%(kty)s, Int),
+}
+
+func mk_%(id)s(i: Int) -> %(ty)s {
+    if i %% 3 == 0 {
+        return %(ty)s.Empty
+    }
+    if i %% 3 == 1 {
+        return %(ty)s.Full(%(mk)s)
+    }
+    return %(ty)s.Pair(%(mk)s, i)
+}
+
+func use_%(id)s(x: %(ty)s) -> Int {
+    match x {
+        %(ty)s.Empty -> return 1
+        %(ty)s.Full(v) -> return %(use)s
+        %(ty)s.Pair(v, n) -> return %(use)s + n %% 3
+    }
+    return 0
+}''' % dict(id=kid, ty=ty, kty=k.ty, mk=k.mk('i'), use=k.use('v'))], deps=[k],
+                implicit=k.implicit, capture=k.capture, counted=k.counted,
+                depth=k.depth + 1, copy=False)
+
+
+def w_tuple(k):
+    kid = 't_' + k.id
+    ty = '(%s, Int)' % k.ty
+    return Kind(kid, ty, ['''func mk_%(id)s(i: Int) -> %(ty)s {
+    return (%(mk)s, i)
+}
+
+func use_%(id)s(x: %(ty)s) -> Int {
+    val (a, n) = %(dup)s
+    return %(use)s + n %% 3
+}''' % dict(id=kid, ty=ty, mk=k.mk('i'), use=k.use('a'),
+            dup='x' if k.implicit else 'x.copy()')], deps=[k],
+                implicit=k.implicit, capture=k.capture, listable=False,
+                counted=k.counted, depth=k.depth + 1, copy=True, optcopy=True)
+
+
+def w_shared(k):
+    """`shared` of an object or a list kind."""
+    kid = 'sh_' + k.id
+    ty = 'shared %s' % k.ty
+    return Kind(kid, ty, ['''func mk_%(id)s(i: Int) -> %(ty)s {
+    return shared %(mk)s
+}
+
+func use_%(id)s(x: %(ty)s) -> Int {
+    return %(use)s
+}''' % dict(id=kid, ty=ty, mk=k.mk('i'), use=k.inline('x'))], deps=[k],
+                counted=k.counted, depth=k.depth + 1)
+
+
+def w_clo(k):
+    """A closure that captured a value of the kind."""
+    kid = 'c_' + k.id
+    return Kind(kid, 'func() -> Int', ['''func mk_%(id)s(i: Int) -> func() -> Int {
+    val a = %(mk)s
+    return func() -> Int {
+        return %(use)s
+    }
+}
+
+func use_%(id)s(x: func() -> Int) -> Int {
+    return x() + x()
+}''' % dict(id=kid, mk=k.mk('i'), use=k.use('a'))], deps=[k],
+                counted=k.counted, depth=k.depth + 1)
+
+
+def w_iface(k):
+    """An interface value whose implementor holds a value of the kind."""
+    kid = 'i_' + k.id
+    ty = 'Carrier_%s' % k.id
+    return Kind(kid, ty, ['''interface %(ty)s {
+    readonly func weight() -> Int
+}
+
+object Load_%(kid)s impl %(ty)s {
+    val slot: %(kty)s
+    readonly func weight() -> Int {
+        return %(use)s
+    }
+}
+
+object Bare_%(kid)s impl %(ty)s {
+    val n: Int
+    readonly func weight() -> Int {
+        return self.n %% 3
+    }
+}
+
+func mk_%(id)s(i: Int) -> %(ty)s {
+    if i %% 4 == 0 {
+        return Bare_%(kid)s(i)
+    }
+    return Load_%(kid)s(%(mk)s)
+}
+
+func use_%(id)s(x: %(ty)s) -> Int {
+    return x.weight()
+}''' % dict(id=kid, kid=k.id, ty=ty, kty=k.ty, mk=k.mk('i'),
+            use=k.use('self.slot'))], deps=[k], implicit=False, capture=False,
+                counted=k.counted, depth=k.depth + 1, copy=k.dup('x') is not None,
+                optcopy=k.dup('x') is not None, inline=lambda x: '%s.weight()' % x)
+
+
+def wrappers_for(k):
+    """The wrappers that apply to a kind, by the rules of the manual."""
+    out = [w_opt, w_hold, w_cell, w_enum, w_tuple, w_iface]
+    if k.listable:
+        out += [w_list, w_mapv]
+    if k.hashable:
+        out += [w_mapk, w_set]
+    if k.inline is not None and k.dup('x') is not None:
+        out.append(w_shared)
+    if k.capture:
+        out.append(w_clo)
+    if not k.optable():
+        out.remove(w_opt)
+    if k.dup('x') is None:
+        # a tuple is taken apart from a copy of it
+        out.remove(w_tuple)
+    return out
+
+
+WRAP = {
+    'l': w_list, 'o': w_opt, 'm': w_mapv, 'mk': w_mapk, 'set': w_set,
+    'h': w_hold, 'g': w_cell, 'e': w_enum, 't': w_tuple, 'sh': w_shared,
+    'c': w_clo, 'i': w_iface,
+}
+
+
+def kind_by_name(name):
+    """'l_o_res' is a list of optional Res."""
+    parts = name.split('_')
+    k = BASE[parts[-1]]()
+    for w in reversed(parts[:-1]):
+        f = WRAP[w]
+        if f not in wrappers_for(k):
+            raise ValueError('%s does not apply to %s' % (w, k.id))
+        k = f(k)
+    return k
+
+
+def random_kind(seed):
+    rng = random.Random(seed)
+    k = BASE[rng.choice(sorted(BASE))]()
+    for _ in range(rng.randint(2, 3)):
+        ws = wrappers_for(k)
+        k = rng.choice(sorted(ws, key=lambda f: f.__name__))(k)
+    return k
+
+
+# -------------------------------------------------------------- scenarios
+
+class Scenario:
+    def __init__(self, name, body, decls='', when=None, slow=False):
+        self.name = name
+        self.body = body
+        self.decls = decls
+        self.when = when or (lambda k: True)
+        self.slow = slow
+
+
+def any_kind(k):
+    return True
+
+
+def listable(k):
+    return k.listable
+
+
+def capturable(k):
+    return k.capture
+
+
+def implicit(k):
+    return k.implicit
+
+
+SCENARIOS = []
+
+
+def scenario(name, body, decls='', when=None, slow=False):
+    SCENARIOS.append(Scenario(name, body.strip('\n'), decls.strip('\n'), when, slow))
+
+
+# Bindings, calls and results.
+
+scenario('local', '''
+    val a = mk(i)
+    return use(a)
+''')
+
+scenario('temporary', '''
+    return use(mk(i)) + use(mk(i + 1))
+''')
+
+scenario('returned', '''
+    val a = relay_$ID(i)
+    val b = relay_$ID(i + 1)
+    return use(a) + use(b)
+''', decls='''
+func relay_$ID(i: Int) -> $T {
+    val a = mk(i)
+    val spare = mk(i + 1)
+    return a
+}
+''')
+
+scenario('result_unused', '''
+    mk(i)
+    relay2_$ID(i)
+    return 1
+''', decls='''
+func relay2_$ID(i: Int) -> $T {
+    return mk(i)
+}
+''')
+
+scenario('rebind', '''
+    var a = mk(i)
+    a = mk(i + 1)
+    a = mk(i + 2)
+    return use(a)
+''')
+
+scenario('second_owner', '''
+    val a = mk(i)
+    val b = $DUP(a)
+    var c = mk(i + 1)
+    c = $DUP(b)
+    return use(a) + use(b) + use(c)
+''')
+
+scenario('var_param', '''
+    var a = mk(i)
+    swap_in_$ID(a, i)
+    swap_in_$ID(a, i + 1)
+    return use(a)
+''', decls='''
+func swap_in_$ID(var slot: $T, i: Int) {
+    slot = mk(i + 3)
+}
+''')
+
+scenario('shadow_blocks', '''
+    var t = 0
+    {
+        val a = mk(i)
+        {
+            val b = mk(i + 1)
+            t += use(b)
+        }
+        t += use(a)
+    }
+    return t
+''')
+
+# Control flow that leaves a scope owning values.
+
+scenario('early_return', '''
+    val a = mk(i)
+    if i % 2 == 0 {
+        return use(a)
+    }
+    val b = mk(i + 1)
+    if i % 3 == 0 {
+        val c = mk(i + 2)
+        return use(b) + use(c)
+    }
+    return use(a) + use(b)
+''')
+
+scenario('loop_break_continue', '''
+    var t = 0
+    for j in range(5) {
+        val a = mk(i + j)
+        if j == 1 {
+            continue
+        }
+        val b = mk(i + j + 1)
+        if j == 3 {
+            break
+        }
+        t += use(a) + use(b)
+    }
+    var j = 0
+    while true {
+        val a = mk(i + j)
+        j += 1
+        if j % 2 == 0 {
+            continue
+        }
+        val b = mk(j)
+        if j > 4 {
+            break
+        }
+        t += use(b)
+    }
+    return t
+''')
+
+scenario('return_from_loop', '''
+    for j in range(4) {
+        val a = mk(i + j)
+        var held = mk(j)
+        if j == i % 4 {
+            held = mk(j + 1)
+            return use(a) + use(held)
+        }
+    }
+    return 0
+''')
+
+scenario('error_path', '''
+    var t = 0
+    match checked_$ID(i) {
+        Result.Ok(v) -> t += use(v)
+        Result.Err(why) -> t += why.len()
+    }
+    match outer_$ID(i + 1) {
+        Result.Ok(n) -> t += n
+        Result.Err(why) -> t += why.len()
+    }
+    return t
+''', decls='''
+func checked_$ID(i: Int) -> Result[$T, String] {
+    val a = mk(i)
+    val scratch = mk(i + 1)
+    if i % 2 == 0 {
+        return Result.Err("refused {text(i)}")
+    }
+    return Result.Ok($DUP(a))
+}
+
+func outer_$ID(i: Int) -> Result[Int, String] {
+    val before = mk(i)
+    match checked_$ID(i) {
+        Result.Ok(v) -> {
+            val after = mk(i + 2)
+            return Result.Ok(use(v) + use(after) + use(before))
+        }
+        Result.Err(why) -> return Result.Err("outer: {why}")
+    }
+    return Result.Ok(0)
+}
+''')
+
+scenario('match_temporary', '''
+    match checked2_$ID(i) {
+        Result.Ok(v) -> {
+            if i % 4 == 1 {
+                return use(v)
+            }
+        }
+        Result.Err(why) -> return why.len()
+    }
+    for j in range(3) {
+        match checked2_$ID(i + j) {
+            Result.Ok(v) -> {
+                if j == 1 {
+                    break
+                }
+            }
+            Result.Err(why) -> continue
+        }
+    }
+    return 2
+''', decls='''
+func checked2_$ID(i: Int) -> Result[$T, String] {
+    if i % 2 == 0 {
+        return Result.Err(text(i))
+    }
+    return Result.Ok(mk(i))
+}
+''')
+
+scenario('defer', '''
+    val a = mk(i)
+    defer note_$ID(a)
+    val b = mk(i + 1)
+    if i % 2 == 0 {
+        return use(b)
+    }
+    return use(a)
+''', decls='''
+func note_$ID(x: $T) {
+    val n = use(x)
+}
+''')
+
+# Containers.
+
+scenario('list_push_drop', '''
+    var xs: [$T] = []
+    for j in range(6) {
+        xs.push(mk(i + j))
+    }
+    return xs.len() + use(xs[2])
+''', when=listable)
+
+scenario('list_replace', '''
+    var xs: [$T] = [mk(i), mk(i + 1)]
+    xs[0] = mk(i + 2)
+    xs.set(1, mk(i + 3))
+    xs.insert(1, mk(i + 4))
+    xs[2] = $DUP(xs[0])
+    return xs.len() + use(xs[1])
+''', when=listable)
+
+scenario('list_pop_remove', '''
+    var xs: [$T] = [mk(i), mk(i + 1), mk(i + 2), mk(i + 3)]
+    val a = xs.pop()
+    val b = xs.remove(0)
+    xs.remove(0)
+    xs.pop()
+    return use(a) + use(b) + xs.len()
+''', when=listable)
+
+scenario('list_clear_reuse', '''
+    var xs: [$T] = []
+    for round in range(3) {
+        xs.push(mk(i + round))
+        xs.push(mk(i))
+        xs.clear()
+    }
+    xs.push(mk(i))
+    return xs.len()
+''', when=listable)
+
+scenario('list_copy_take', '''
+    var xs: [$T] = [mk(i), mk(i + 1)]
+    val ys = xs.copy()
+    val zs = xs.take()
+    xs.push(mk(i + 2))
+    return xs.len() + ys.len() + zs.len()
+''', when=listable)
+
+scenario('list_loops', '''
+    val xs: [$T] = [mk(i), mk(i + 1), mk(i + 2)]
+    var t = 0
+    for x in xs {
+        if t > 1000000 {
+            break
+        }
+        t += use(x)
+    }
+    for x in xs {
+        if use(x) % 2 == 0 {
+            return t
+        }
+    }
+    return t + 1
+''', when=listable)
+
+scenario('list_of_lists', '''
+    var rows: [[$T]] = []
+    rows.push([mk(i), mk(i + 1)])
+    rows.push([])
+    rows[1].push(mk(i + 2))
+    rows[0] = [mk(i + 3)]
+    val last = rows.pop()
+    return rows.len() + last.len()
+''', when=listable)
+
+scenario('map_put_replace_remove', '''
+    var m: Map[Int, $T] = Map()
+    m.put(1, mk(i))
+    m.put(2, mk(i + 1))
+    m.put(1, mk(i + 2))
+    m.remove(2)
+    m.remove(7)
+    m.put(3, mk(i + 3))
+    return m.len()
+''', when=listable)
+
+scenario('map_grow_clear', '''
+    var m: Map[String, $T] = Map()
+    for j in range(40) {
+        m.put("key-{j}-{i % 5}", mk(i + j))
+    }
+    for j in range(20) {
+        m.remove("key-{j}-{i % 5}")
+    }
+    var t = m.len()
+    m.clear()
+    m.put(text(i), mk(i))
+    for (k, v) in m {
+        t += k.len() + use(v)
+    }
+    return t
+''', when=listable)
+
+scenario('map_lend', '''
+    var m: Map[String, $T] = Map()
+    m.put("a", mk(i))
+    m.put("b", mk(i + 1))
+    var t = 0
+    if m.has("a") {
+        t += use(m.get("a"))
+    }
+    for (k, v) in m {
+        if k == "b" {
+            break
+        }
+        t += use(v)
+    }
+    return t
+''', when=listable)
+
+scenario('map_key', '''
+    var m: Map[$T, String] = Map()
+    m.put(mk(i), text(i))
+    m.put(mk(i + 1), text(i + 1))
+    m.put(mk(i), text(i + 2))
+    m.remove(mk(i + 1))
+    val probe = mk(i)
+    var t = m.len()
+    if m.has(probe) {
+        t += m.get(probe).len()
+    }
+    return t
+''', when=lambda k: k.hashable)
+
+scenario('set_items', '''
+    var s: Set[$T] = Set()
+    for j in range(12) {
+        s.add(mk(i + j % 6))
+    }
+    s.remove(mk(i))
+    s.remove(mk(i + 100))
+    var t = s.len()
+    if s.has(mk(i + 1)) {
+        t += 1
+    }
+    s.clear()
+    s.add(mk(i))
+    return t + s.len()
+''', when=lambda k: k.hashable)
+
+scenario('optional', '''
+    var o: $OPT = null
+    o = mk(i)
+    o = mk(i + 1)
+    var t = 0
+    if o != null {
+        t += use(o)
+    }
+    o = null
+    o = mk(i + 2)
+    return t
+''', when=lambda k: k.optable())
+
+scenario('tuple', '''
+    val (a, n) = pair_$ID(i)
+    val whole = pair_$ID(i + 1)
+    return use(a) + n % 3
+''', decls='''
+func pair_$ID(i: Int) -> ($T, Int) {
+    return (mk(i), i)
+}
+''')
+
+# Objects that own the value.
+
+scenario('field_positional', '''
+    val h = Slot_$ID(mk(i), i)
+    var hs: [Slot_$ID] = []
+    hs.push(Slot_$ID(mk(i + 1), 1))
+    hs[0] = Slot_$ID(mk(i + 2), 2)
+    return use(h.slot) + use(hs[0].slot)
+''', decls='''
+object Slot_$ID {
+    val slot: $T
+    val n: Int
+}
+''', when=listable)
+
+scenario('field_replace', '''
+    var h = Var_$ID(i)
+    h.slot = mk(i + 1)
+    h.slot = mk(i + 2)
+    h.put(i + 3)
+    h.other = $DUP(h.slot)
+    return use(h.slot) + use(h.other)
+''', decls='''
+object Var_$ID {
+    var slot: $T
+    var other: $T
+    init(i: Int) {
+        self.slot = mk(i)
+        self.other = mk(i + 1)
+    }
+    func put(i: Int) {
+        self.slot = mk(i)
+    }
+}
+''')
+
+scenario('field_drop_block', '''
+    val h = Loud_$ID(mk(i), i)
+    var g = Loud_$ID(mk(i + 1), i)
+    g = Loud_$ID(mk(i + 2), i)
+    return use(h.slot) + use(g.slot)
+''', decls='''
+object Loud_$ID {
+    val slot: $T
+    val n: Int
+    drop {
+        dropped.add(self.n - self.n)
+    }
+}
+''')
+
+scenario('heap_free', '''
+    val h = heap Slot2_$ID(mk(i), i)
+    defer free h
+    val g = heap Slot2_$ID(mk(i + 1), i)
+    val t = use(g.slot)
+    free g
+    if i % 2 == 0 {
+        return t
+    }
+    return use(h.slot)
+''', decls='''
+object Slot2_$ID {
+    val slot: $T
+    val n: Int
+}
+''')
+
+scenario('enum_payload', '''
+    val e = Wrap_$ID.Full(mk(i))
+    var f = Wrap_$ID.Empty
+    f = Wrap_$ID.Pair(mk(i + 1), i)
+    f = Wrap_$ID.Full(mk(i + 2))
+    var t = 0
+    match e {
+        Wrap_$ID.Full(x) -> t += use(x)
+        else -> t += 1
+    }
+    match f {
+        Wrap_$ID.Empty -> t += 1
+        Wrap_$ID.Full(x) -> {
+            if i % 2 == 0 {
+                return t + use(x)
+            }
+        }
+        Wrap_$ID.Pair(x, n) -> t += n
+    }
+    return t
+''', decls='''
+enum Wrap_$ID {
+    Empty,
+    Full($T),
+    Pair($T, Int),
+}
+''')
+
+scenario('generic', '''
+    val a = mk(i)
+    val c = Gen_$ID[$T](mk(i + 1), i)
+    var cs: [Gen_$ID[$T]] = []
+    cs.push(Gen_$ID(mk(i + 2), i))
+    return use(a) + use(c.v) + cs.len()
+''', decls='''
+object Gen_$ID[T] {
+    val v: T
+    val n: Int
+}
+''', when=listable)
+
+scenario('interface_holder', '''
+    val a: Hauler_$ID = Truck_$ID(mk(i))
+    var xs: [Hauler_$ID] = []
+    xs.push(Truck_$ID(mk(i + 1)))
+    xs.push(Cart_$ID(i))
+    xs[0] = Cart_$ID(i + 1)
+    var t = a.haul()
+    for x in xs {
+        t += x.haul()
+    }
+    return t
+''', decls='''
+interface Hauler_$ID {
+    readonly func haul() -> Int
+}
+
+object Truck_$ID impl Hauler_$ID {
+    val load: $T
+    readonly func haul() -> Int {
+        return use(self.load)
+    }
+}
+
+object Cart_$ID impl Hauler_$ID {
+    val n: Int
+    readonly func haul() -> Int {
+        return self.n % 3
+    }
+}
+''')
+
+# Closures.
+
+scenario('closure_capture', '''
+    val a = mk(i)
+    val f = func() -> Int {
+        return use(a)
+    }
+    val g = f
+    return f() + g()
+''', when=capturable)
+
+scenario('closure_var_capture', '''
+    var a = mk(i)
+    val f = func() -> Int {
+        a = mk(i + 1)
+        return use(a)
+    }
+    val t = f() + f()
+    a = mk(i + 2)
+    return t + use(a)
+''', when=capturable)
+
+scenario('closure_lent', '''
+    val a = mk(i)
+    return call_$ID(func() -> Int {
+        return use(a)
+    })
+''', decls='''
+func call_$ID(f: func() -> Int) -> Int {
+    return f() + f()
+}
+''')
+
+scenario('closure_stored', '''
+    var fs: [func() -> Int] = []
+    for j in range(3) {
+        fs.push(maker_$ID(i + j))
+    }
+    fs[0] = maker_$ID(i)
+    val b = Button_$ID(maker_$ID(i + 5))
+    var t = b.on()
+    for f in fs {
+        t += f()
+    }
+    return t
+''', decls='''
+func maker_$ID(i: Int) -> func() -> Int {
+    val a = mk(i)
+    var calls = 0
+    return func() -> Int {
+        calls += 1
+        return use(a) + calls
+    }
+}
+
+object Button_$ID {
+    val on: func() -> Int
+}
+''', when=capturable)
+
+# Shared and weak handles.
+
+scenario('shared_handles', '''
+    val h = shared Node_$ID(mk(i), i)
+    val h2 = h
+    var hs: [shared Node_$ID] = [h, h2]
+    hs.push(shared Node_$ID(mk(i + 1), i))
+    hs[0] = hs[2]
+    val w = h.weak()
+    var t = 0
+    val up = w.shared()
+    if up != null {
+        t += use(up.slot)
+    }
+    return t + hs.len()
+''', decls='''
+object Node_$ID {
+    val slot: $T
+    val n: Int
+}
+''')
+
+scenario('weak_outlives', '''
+    var w: weak Node2_$ID = weak null
+    {
+        val h = shared Node2_$ID(mk(i), i)
+        w = h.weak()
+        val live = w.shared()
+        if live == null {
+            return -1
+        }
+    }
+    val gone = w.shared()
+    if gone != null {
+        return -2
+    }
+    return 1
+''', decls='''
+object Node2_$ID {
+    val slot: $T
+    val n: Int
+}
+''')
+
+scenario('weak_cycle', '''
+    val root = shared Tree_$ID(i)
+    for j in range(3) {
+        val kid = shared Tree_$ID(i + j)
+        kid.up = root.weak()
+        root.kids.push(kid)
+    }
+    val grandkid = shared Tree_$ID(i + 9)
+    grandkid.up = root.kids[0].weak()
+    root.kids[0].kids.push(grandkid)
+    var t = root.kids.len()
+    val back = grandkid.up.shared()
+    if back != null {
+        t += use(back.slot)
+    }
+    return t
+''', decls='''
+object Tree_$ID {
+    var slot: $T
+    var kids: [shared Tree_$ID]
+    var up: weak Tree_$ID
+    init(i: Int) {
+        self.slot = mk(i)
+        self.kids = []
+        self.up = weak null
+    }
+}
+''')
+
+# Temporaries: the values no binding names.
+
+scenario('temporaries_in_conditions', '''
+    var t = 0
+    if use(mk(i)) > 0 and use(mk(i + 1)) > 0 {
+        t += 1
+    }
+    if use(mk(i)) < 0 or use(mk(i + 2)) > 0 {
+        t += 1
+    }
+    if use(mk(i)) < 0 and use(mk(i + 3)) > 0 {
+        t += 1
+    }
+    var n = 0
+    while use(mk(i + n)) > 0 and n < 3 {
+        n += 1
+    }
+    return t + n
+''')
+
+scenario('temporaries_as_arguments', '''
+    val a = both_$ID(mk(i), mk(i + 1), i)
+    val b = both_$ID(mk(i + 2), mk(i + 3), i + 1)
+    return a + b + first_$ID(relay3_$ID(mk(i)), mk(i + 4))
+''', decls='''
+func both_$ID(x: $T, y: $T, i: Int) -> Int {
+    if i % 2 == 0 {
+        return use(x)
+    }
+    return use(x) + use(y)
+}
+
+func first_$ID(n: Int, y: $T) -> Int {
+    return n + use(y)
+}
+
+func relay3_$ID(x: $T) -> Int {
+    val mine = mk(1)
+    return use(x) + use(mine)
+}
+''')
+
+scenario('temporary_holders', '''
+    var t = Pack_$ID(mk(i), i).n
+    t += Pack_$ID(mk(i + 1), i).weigh()
+    t += use(Pack_$ID(mk(i + 2), i).slot)
+    t += [mk(i), mk(i + 1)].len()
+    return t
+''', decls='''
+object Pack_$ID {
+    val slot: $T
+    val n: Int
+    readonly func weigh() -> Int {
+        return use(self.slot) + self.n % 3
+    }
+}
+''', when=listable)
+
+scenario('interpolated', '''
+    val a = mk(i)
+    val s = "{use(a)}:{use(mk(i + 1))}:{text(i)}"
+    val t = "{s}/{use(mk(i + 2))}"
+    return s.len() + t.len()
+''')
+
+# Places that outlive the call.
+
+scenario('global_slot', '''
+    slot_$ID = mk(i)
+    slot_$ID = mk(i + 1)
+    store_$ID.push(mk(i))
+    store_$ID.push(mk(i + 1))
+    val t = use(slot_$ID) + store_$ID.len()
+    store_$ID.clear()
+    slot_$ID = mk(0)
+    return t
+''', decls='''
+var slot_$ID: $T = mk(0)
+var store_$ID: [$T] = []
+''', when=listable)
+
+scenario('element_fields', '''
+    var hs: [Cell_$ID] = []
+    hs.push(Cell_$ID(i))
+    hs.push(Cell_$ID(i + 1))
+    hs[0].slot = mk(i + 2)
+    hs[1].refill(i + 3)
+    var m: Map[String, Cell_$ID] = Map()
+    m.put("a", Cell_$ID(i))
+    m.put("a", Cell_$ID(i + 1))
+    var t = 0
+    for h in hs {
+        t += use(h.slot)
+    }
+    return t + m.len()
+''', decls='''
+object Cell_$ID {
+    var slot: $T
+    var n: Int
+    init(i: Int) {
+        self.slot = mk(i)
+        self.n = i
+    }
+    func refill(i: Int) {
+        self.slot = mk(i)
+        self.n += 1
+    }
+}
+''', when=listable)
+
+scenario('shared_field_replace', '''
+    val h = shared Cell2_$ID(i)
+    val other = h
+    h.slot = mk(i + 1)
+    other.slot = mk(i + 2)
+    other.refill(i + 3)
+    val f = func() -> Int {
+        h.slot = mk(i + 4)
+        return h.n
+    }
+    return f() + use(other.slot)
+''', decls='''
+object Cell2_$ID {
+    var slot: $T
+    var n: Int
+    init(i: Int) {
+        self.slot = mk(i)
+        self.n = i
+    }
+    func refill(i: Int) {
+        self.slot = mk(i)
+        self.n += 1
+    }
+}
+''')
+
+scenario('optional_field', '''
+    var h = Maybe_$ID()
+    h.slot = mk(i)
+    h.slot = mk(i + 1)
+    var t = h.peek()
+    h.slot = null
+    t += h.peek()
+    h.slot = mk(i + 2)
+    return t
+''', decls='''
+object Maybe_$ID {
+    var slot: $OPT
+    init() {
+        self.slot = null
+    }
+    func peek() -> Int {
+        val s = self.slot
+        if s != null {
+            return use(s)
+        }
+        return 0
+    }
+}
+''', when=lambda k: k.optable() and k.implicit)
+
+scenario('methods', '''
+    var w = Wrap2_$ID(i)
+    val a = w.make(i + 1)
+    val n = w.take_in(mk(i + 2))
+    w.swap(mk(i + 3), i)
+    return use(a) + n + w.total()
+''', decls='''
+object Wrap2_$ID {
+    var slot: $T
+    init(i: Int) {
+        self.slot = mk(i)
+    }
+    func make(i: Int) -> $T {
+        val fresh = mk(i)
+        return fresh
+    }
+    func take_in(x: $T) -> Int {
+        return use(x) + use(self.slot)
+    }
+    func swap(x: $T, i: Int) {
+        self.slot = $DUP(x)
+    }
+    readonly func total() -> Int {
+        return use(self.slot)
+    }
+}
+''')
+
+scenario('recursion', '''
+    return deep_$ID(i, 6)
+''', decls='''
+func deep_$ID(i: Int, n: Int) -> Int {
+    val a = mk(i + n)
+    if n == 0 {
+        return use(a)
+    }
+    val below = deep_$ID(i, n - 1)
+    if below % 5 == 0 {
+        return below
+    }
+    return below + use(a) % 3
+}
+''')
+
+scenario('defer_in_loops', '''
+    var t = 0
+    for j in range(4) {
+        val a = mk(i + j)
+        defer bump_$ID(a)
+        if j == 2 {
+            continue
+        }
+        if j == 3 {
+            break
+        }
+        t += use(a)
+    }
+    return t
+''', decls='''
+func bump_$ID(x: $T) {
+    val n = use(x)
+}
+''')
+
+scenario('list_rearranged', '''
+    var xs: [$T] = [mk(i), mk(i + 1), mk(i + 2)]
+    xs.push(xs.pop())
+    xs.insert(0, xs.remove(1))
+    xs[0] = xs.pop()
+    xs.reverse()
+    var ys: [$T] = []
+    while xs.len() > 0 {
+        ys.push(xs.pop())
+    }
+    return ys.len() + use(ys[0])
+''', when=listable)
+
+# Locks, channels and tasks.
+
+scenario('mutex', '''
+    val m = Mutex(mk(i))
+    m.lock().set(mk(i + 1))
+    var t = 0
+    {
+        val g = m.lock()
+        g.set(mk(i + 2))
+        val seen = $DUP(g.get())
+        t += use(seen)
+    }
+    val l = RWLock(mk(i))
+    l.write().set(mk(i + 3))
+    val r = $DUP(l.read().get())
+    return t + use(r)
+''')
+
+scenario('channel', '''
+    val ch = Channel[$T](4)
+    ch.send(mk(i))
+    ch.send(mk(i + 1))
+    ch.send(mk(i + 2))
+    val a = ch.recv()
+    val b = ch.recv()
+    return use(a) + use(b)
+''')
+
+scenario('task_result', '''
+    val h = spawn("make") {
+        val scratch = mk(i + 1)
+        return mk(i)
+    }
+    val a = await h
+    return use(a)
+''', slow=True)
+
+scenario('task_capture', '''
+    val a = mk(i)
+    val h = spawn("read") {
+        return use(a)
+    }
+    val n = await h
+    return n + use(a)
+''', slow=True)
+
+scenario('task_channel', '''
+    val ch = Channel[$T](2)
+    val h = spawn("produce") {
+        for j in range(5) {
+            ch.send(mk(i + j))
+        }
+        return 5
+    }
+    var t = 0
+    for j in range(4) {
+        val v = ch.recv()
+        t += use(v)
+    }
+    val sent = await h
+    return t + sent
+''', slow=True)
+
+scenario('task_unawaited_result', '''
+    expected.add(2)
+    val h = spawn("dropped") {
+        val v = mk(i)
+        finished.add(1)
+        return v
+    }
+    val k = spawn("kept") {
+        val v = mk(i + 1)
+        finished.add(1)
+        return v
+    }
+    val jobs = [k.take()]
+    return jobs.len()
+''', slow=True)
+
+scenario('task_mutex', '''
+    val m = Mutex(mk(i))
+    val h = spawn("writer") {
+        m.lock().set(mk(i + 1))
+        return 1
+    }
+    m.lock().set(mk(i + 2))
+    val n = await h
+    val seen = $DUP(m.lock().get())
+    return n + use(seen)
+''', slow=True)
+
+scenario('pool_jobs', '''
+    val done = Channel[$T](8)
+    {
+        val workers = Pool("leak", 2)
+        for j in range(4) {
+            spawn("job", workers) {
+                done.send(mk(i + j))
+            }
+        }
+    }
+    var t = 0
+    for j in range(3) {
+        val v = done.recv()
+        t += use(v)
+    }
+    return t
+''', slow=True)
+
+scenario('parallel_for', '''
+    val total = AtomicInt.new(0)
+    for j in range(8) parallel {
+        val a = mk(i + j)
+        total.add(use(a) % 3)
+    }
+    return total.get()
+''', slow=True)
+
+# ------------------------------------------------- features of one type
+#
+# What is not a holder of an arbitrary value: the operations of strings,
+# of lists, of locks and of arenas. A feature program has its own
+# declarations and scenarios and the same `main`.
+
+FEATURES = {}
+
+
+def feature(name, decls, scenarios):
+    FEATURES[name] = (decls.strip('\n'), [Scenario(n, b.strip('\n'), slow=n.startswith('task_'))
+                                          for n, b in scenarios])
+
+
+feature('strings', RES_DECL + '''
+
+func shout(s: String) -> String {
+    return s.upper() + "!"
+}
+
+object Line {
+    var text: String
+    var parts: [String]
+    init(s: String) {
+        self.text = s
+        self.parts = s.split("-")
+    }
+    func extend(s: String) {
+        self.text += s
+        self.parts.push(s)
+    }
+}''', [
+    ('concat_interpolate', '''
+    val a = text(i)
+    var b = a + "-" + a
+    b += "-tail-{i}"
+    b = "{a}:{b}:{i * 3}:{a.len()}"
+    val c = "{shout(a)} {shout(b)}"
+    return b.len() + c.len()
+'''),
+    ('slices_and_search', '''
+    val a = text(i)
+    val b = a.substring(2, 9) + a[1..4] + a.char_at(3) + a[0]
+    val c = a.byte_slice(0, 5) + String.from_byte(65 + i % 20)
+    var t = a.index_of("number") + a.rindex_of("-") + a.count("-")
+    if a.contains("string") and a.starts_with("pay") and not a.ends_with("zz") {
+        t += 1
+    }
+    return t + b.len() + c.len()
+'''),
+    ('case_trim_pad_replace', '''
+    val a = "  {text(i)}  "
+    val b = a.trim().upper().lower()
+    val c = b.replace("-", "::").replace("payload", "p")
+    val d = c.pad_left(60, "*").pad_right(70, "+")
+    val e = "ab{i}".repeat(6)
+    return b.len() + c.len() + d.len() + e.len()
+'''),
+    ('split_join_chars', '''
+    val a = text(i)
+    val parts = a.split("-")
+    val back = "+".join(parts)
+    val cs = "héllo{i}".chars()
+    val none = a.split("")
+    var t = 0
+    for p in parts {
+        t += p.len()
+    }
+    return t + back.len() + cs.len() + none.len()
+'''),
+    ('parse_and_format', '''
+    val n = "{i}".to_int_or(0)
+    var t = n % 5
+    match " {i} ".to_int() {
+        Result.Ok(v) -> t += v % 3
+        Result.Err(e) -> t += 1
+    }
+    match "{i}x".to_int() {
+        Result.Ok(v) -> t += v
+        Result.Err(e) -> t += 2
+    }
+    match "{i}.5".to_float() {
+        Result.Ok(f) -> t += 1
+        Result.Err(e) -> t += 2
+    }
+    val s = i.to_string() + (Float(i) * 1.5).to_string()
+    return t + s.len() + "x".to_int().value_or(4)
+'''),
+    ('builder', '''
+    var sb = StringBuilder.with_capacity(8)
+    for j in range(12) {
+        sb.push_str(text(i + j))
+        sb.push_int(j)
+        sb.push_byte(UInt8(45))
+    }
+    val first = sb.finish()
+    sb.push_str("again")
+    sb.clear()
+    sb.push_str(text(i))
+    val second = sb.finish()
+    var unused = StringBuilder.new()
+    unused.push_str(text(i))
+    return first.len() + second.len() + unused.len()
+'''),
+    ('string_fields', '''
+    var l = Line(text(i))
+    l.extend("more-{i}")
+    l.text = text(i + 1)
+    l.parts[0] = l.text + "!"
+    var ls: [Line] = []
+    ls.push(Line(text(i)))
+    ls[0].extend("x")
+    return l.text.len() + l.parts.len() + ls[0].parts.len()
+'''),
+    ('string_compare_keys', '''
+    val a = text(i)
+    val b = text(i + 1)
+    var t = 0
+    if a == b or a < b or a != "x" {
+        t += 1
+    }
+    var m: Map[String, String] = Map()
+    m.put(a, b)
+    m.put(a + "", b + b)
+    t += m.get_or(a, "none").len() + m.get_or("zz", a).len()
+    var seen: Set[String] = Set()
+    seen.add(a)
+    seen.add(a.upper().lower())
+    return t + seen.len()
+'''),
+    ('string_in_loops', '''
+    var acc = ""
+    for j in range(20) {
+        acc += "{j},"
+        if j % 7 == 6 {
+            acc = ""
+        }
+    }
+    var words: [String] = []
+    var j = 0
+    while j < 8 {
+        words.push("w{j}-{i}")
+        j += 1
+    }
+    words.sort()
+    words.reverse()
+    return acc.len() + words[0].len()
+'''),
+])
+
+feature('lists', RES_DECL + '''
+
+func double(x: Int) -> Int {
+    return x * 2
+}''', [
+    ('map_filter', '''
+    val xs = [i, i + 1, i + 2, i + 3, i + 4, i + 5]
+    val a = xs.map(func(x: Int) -> Int { return x * 2 })
+    val b = xs.filter(func(x: Int) -> Bool { return x % 2 == 0 })
+    val c = xs.map(func(x: Int) -> String { return text(x) })
+    val d = c.filter(func(s: String) -> Bool { return s.len() > 3 })
+    val e = xs.map(double).filter(func(x: Int) -> Bool { return x > i }).map(func(x: Int) -> String { return "n{x}" })
+    return a.len() + b.len() + c.len() + d.len() + e.len()
+'''),
+    ('reduce_scalars_strings', '''
+    val xs = [i, i + 1, i + 2, i + 3]
+    val total = xs.reduce(0, func(acc: Int, x: Int) -> Int { return acc + x % 7 })
+    val joined = xs.reduce("", func(acc: String, x: Int) -> String { return acc + "{x}," })
+    var t = 0
+    xs.forEach(func(x: Int) { t += x % 3 })
+    return total + joined.len() + t + xs.sum() % 5
+'''),
+    ('map_objects', '''
+    val xs = [i, i + 1, i + 2]
+    val rs = xs.map(func(x: Int) -> Res { return mk_res(x) })
+    val names = rs.map(func(r: Res) -> String { return r.name })
+    val kept = rs.filter(func(r: Res) -> Bool { return r.n % 2 == 0 })
+    var t = 0
+    rs.forEach(func(r: Res) { t += use_res(r) })
+    return names.len() + kept.len() + t
+'''),
+    ('sort_reverse_contains', '''
+    var xs: [String] = []
+    for j in range(9) {
+        xs.push(text((i + j * 7) % 13))
+    }
+    xs.sort()
+    xs.reverse()
+    var t = 0
+    if xs.contains(text(i % 13)) {
+        t += 1
+    }
+    var ns = [5, 3, i % 9, 1]
+    ns.sort()
+    return t + xs.len() + ns[0]
+'''),
+    ('slices_fill', '''
+    val xs = [text(i), text(i + 1), text(i + 2), text(i + 3)]
+    val a = xs[1..3]
+    val b = xs[0..0]
+    val c = fill(5, text(i))
+    val d = fill(3, mk_res(i))
+    var rows = fill(2, [i, i + 1])
+    rows[0].push(i)
+    return a.len() + b.len() + c.len() + d.len() + rows[0].len()
+'''),
+    ('bounded_and_fixed', '''
+    var v: [String; <=4] = [text(i)]
+    v.push(text(i + 1))
+    v.push(text(i + 2))
+    v.pop()
+    v[0] = text(i + 3)
+    val fixed: [String; 3] = [text(i), text(i + 1), text(i + 2)]
+    var rs: [Res; <=3] = [mk_res(i)]
+    rs.push(mk_res(i + 1))
+    rs.clear()
+    rs.push(mk_res(i + 2))
+    val grid: [[String; 2]; 2] = [[text(i), "a"], ["b", text(i + 1)]]
+    return v.len() + fixed[2].len() + rs.len() + grid[1][1].len()
+'''),
+    ('growth', '''
+    var xs: [String] = []
+    for j in range(200) {
+        xs.push(text(j))
+    }
+    while xs.len() > 3 {
+        xs.pop()
+    }
+    for j in range(50) {
+        xs.insert(0, text(j))
+    }
+    for j in range(20) {
+        xs.remove(xs.len() / 2)
+    }
+    var ns: [Int] = []
+    for j in range(1000) {
+        ns.push(j)
+    }
+    ns.clear()
+    return xs.len() + ns.len()
+'''),
+    ('nested_tables', '''
+    var by_name: Map[String, [Res]] = Map()
+    for j in range(6) {
+        val key = "k{j % 3}"
+        var bucket: [Res] = []
+        if by_name.has(key) {
+            bucket = by_name.get(key).copy()
+        }
+        bucket.push(mk_res(i + j))
+        by_name.put(key, bucket.take())
+    }
+    var counts: Map[Int, Map[String, Int]] = Map()
+    var inner: Map[String, Int] = Map()
+    inner.put(text(i), i)
+    counts.put(1, inner.copy())
+    counts.put(2, inner.take())
+    counts.put(1, Map())
+    var t = 0
+    for (k, rs) in by_name {
+        t += rs.len()
+    }
+    val ks = by_name.keys()
+    return t + ks.len() + counts.len()
+'''),
+    ('set_ops', '''
+    var a: Set[String] = Set()
+    var b: Set[Int] = Set()
+    for j in range(30) {
+        a.add("item-{(i + j) % 17}")
+        b.add((i + j) % 11)
+    }
+    for j in range(10) {
+        a.remove("item-{j}")
+        b.remove(j)
+    }
+    val c = a.copy()
+    var t = 0
+    for x in c {
+        t += x.len()
+    }
+    return t + a.len() + b.len()
+'''),
+])
+
+feature('locks', RES_DECL + '''
+
+object Counter {
+    val hits: Mutex[Int]
+    val names: Mutex[[String]]
+    val state: RWLock[Res]
+    val inbox: Channel[String]
+}
+
+func mk_counter(i: Int) -> Counter {
+    return Counter(Mutex(i), Mutex([text(i)]), RWLock(mk_res(i)), Channel[String](4))
+}
+
+object Shared {
+    var n: Int
+    var label: String
+    init(i: Int) {
+        self.n = i
+        self.label = text(i)
+    }
+}''', [
+    ('lock_fields', '''
+    val c = mk_counter(i)
+    c.hits.lock().set(i + 1)
+    c.names.lock().set([text(i), text(i + 1)])
+    c.state.write().set(mk_res(i + 1))
+    c.inbox.send(text(i))
+    c.inbox.send(text(i + 1))
+    val got = c.inbox.recv()
+    return c.hits.lock().get() % 5 + got.len() + use_res(c.state.read().get())
+'''),
+    ('lock_holders_in_list', '''
+    var cs: [Counter] = []
+    cs.push(mk_counter(i))
+    cs.push(mk_counter(i + 1))
+    val last = cs.pop()
+    cs[0].inbox.send(text(i))
+    return cs.len() + last.hits.lock().get() % 3
+'''),
+    ('guard_scopes', '''
+    val m = Mutex([text(i)])
+    {
+        val g = m.lock()
+        var xs = g.get().copy()
+        xs.push(text(i + 1))
+        g.set(xs.take())
+    }
+    val n = m.lock().get().len()
+    val l = RWLock(text(i))
+    var t = 0
+    {
+        val r1 = l.read()
+        val r2 = l.read()
+        t += r1.get().len() + r2.get().len()
+    }
+    l.write().set(text(i + 1))
+    return n + t
+'''),
+    ('shared_under_mutex', '''
+    val store = Mutex(shared Shared(i))
+    val h = store.lock().get()
+    h.n += 1
+    store.lock().get().n += 2
+    store.lock().set(shared Shared(i + 1))
+    return store.lock().get().n % 7 + h.label.len()
+'''),
+    ('channel_leftovers', '''
+    val ch = Channel[[String]](8)
+    for j in range(5) {
+        ch.send([text(i + j), text(j)])
+    }
+    val a = ch.recv()
+    val objs = Channel[Res](4)
+    objs.send(mk_res(i))
+    objs.send(mk_res(i + 1))
+    val fs = Channel[func() -> Int](2)
+    val s = text(i)
+    fs.send(func() -> Int { return s.len() })
+    return a.len()
+'''),
+    ('atomics', '''
+    val n = AtomicInt.new(i)
+    val flag = AtomicBool.new(false)
+    val again = n
+    again.add(2)
+    flag.set(true)
+    var t = 0
+    if flag.get() and n.compare_and_set(i + 2, 1) {
+        t += n.swap(5)
+    }
+    return t
+'''),
+    ('task_lock_fields', '''
+    val c = mk_counter(i)
+    val h = spawn("hit") {
+        val g = c.hits.lock()
+        g.set(g.get() + 1)
+        c.inbox.send(text(i))
+        return 1
+    }
+    val n = await h
+    val got = c.inbox.recv()
+    return n + got.len() + c.hits.lock().get() % 3
+'''),
+    ('task_many_handles', '''
+    var jobs: [Task[String]] = []
+    for j in range(4) {
+        val h = spawn("job") {
+            return text(i + j)
+        }
+        jobs.push(h.take())
+    }
+    var t = 0
+    while jobs.len() > 1 {
+        val s = await jobs.pop()
+        t += s.len()
+    }
+    return t
+'''),
+    ('task_shared_state', '''
+    val state = Mutex(shared Shared(i))
+    val total = AtomicInt.new(0)
+    val a = spawn("a") {
+        val h = state.lock().get()
+        total.add(h.n % 3)
+        return h.label.len()
+    }
+    val b = spawn("b") {
+        state.lock().set(shared Shared(i + 1))
+        return 1
+    }
+    val x = await a
+    val y = await b
+    return x + y + total.get()
+'''),
+])
+
+feature('arenas', RES_DECL + '''
+
+object Particle {
+    var x: Int
+    var y: Int
+    init(x: Int, y: Int) {
+        self.x = x
+        self.y = y
+    }
+}
+
+object Big {
+    var cells: [Int]
+    var name: String
+    init(i: Int) {
+        self.cells = [i, i + 1, i + 2]
+        self.name = text(i)
+    }
+}
+
+//iron:noborrow
+func boxed_len(b: Box[Big]) -> Int {
+    val p: *unchecked Big = b.unwrap()
+    return p.cells.len() + p.name.len()
+}''', [
+    ('arena_block', '''
+    val frame = Arena(4096)
+    var t = 0
+    in frame {
+        val p = heap Particle(i, i + 1)
+        val q = heap Particle(i + 2, i + 3)
+        t += p.x % 3 + q.y % 3
+    }
+    return t + frame.used() % 2
+'''),
+    ('arena_save_restore_reset', '''
+    val a = Arena(8192)
+    val p = heap(in: a) Particle(i, 1)
+    val mark = a.save()
+    for j in range(20) {
+        val q = heap(in: a) Particle(j, i)
+    }
+    a.restore(mark)
+    val t = p.x % 5
+    a.reset()
+    for j in range(20) {
+        val q = heap(in: a) Particle(j, i)
+    }
+    return t + a.capacity() % 2
+'''),
+    ('heap_values', '''
+    val b = heap Big(i)
+    defer free b
+    var c = heap Big(i + 1)
+    c.cells.push(i)
+    c.name = text(i + 2)
+    val t = c.cells.len() + c.name.len()
+    free c
+    val r = heap mk_res(i)
+    free r
+    if i % 2 == 0 {
+        return t
+    }
+    return t + b.cells.len()
+'''),
+    ('heap_arena_value', '''
+    val a = heap Arena(1024)
+    val p = heap(in: a) Particle(i, i)
+    val t = p.x % 3
+    free a
+    return t
+'''),
+    ('box', '''
+    val b = Box(Big(i))
+    val t = boxed_len(b)
+    b.free()
+    val e: Box[Big] = Box.null()
+    if e.is_null() {
+        return t + 1
+    }
+    return t
+'''),
+])
+
+
+# Not a feature: three scenarios that lose memory on purpose, which the
+# runner's --self-test must report (a string no one releases, a handle
+# cycle with no weak link, an object whose drop block never runs).
+SELFTEST = 'selftest_leaks'
+
+feature(SELFTEST, RES_DECL + '''
+
+object Blob {
+    var name: String
+    var cells: [Int]
+    init(i: Int) {
+        self.name = text(i)
+        self.cells = [i, i + 1, i + 2, i + 3]
+    }
+}
+
+object Ring {
+    var next: [shared Ring]
+    var label: String
+    init(i: Int) {
+        self.next = []
+        self.label = text(i)
+    }
+}''', [
+    ('leaked_heap_value', '''
+    val b = heap Blob(i)
+    leak b
+    return b.cells.len()
+'''),
+    ('strong_cycle', '''
+    val a = shared Ring(i)
+    val b = shared Ring(i + 1)
+    a.next.push(b)
+    b.next.push(a)
+    return a.label.len()
+'''),
+    ('drop_never_runs', '''
+    val r = heap mk_res(i)
+    leak r
+    return use_res(r)
+'''),
+])
+
+
+def feature_names():
+    return sorted(n for n in FEATURES if n != SELFTEST)
+
+
+def feature_program(name):
+    decls, scen = FEATURES[name]
+    out = [PRELUDE, decls]
+    for n, s in enumerate(scen):
+        out.append('// %s\nfunc s%d(i: Int) -> Int {\n%s\n}' % (s.name, n, s.body))
+    return finish(out, scen, name, 'feature')
+
+
+FAST_PER_SLOW = 64     # an "all" run calls the slow scenarios this rarely
+
+
+def subst(text, k):
+    out = []
+    pos = 0
+    while True:
+        at = text.find('$DUP(', pos)
+        if at < 0:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:at])
+        depth = 0
+        end = at + 4
+        while True:
+            if text[end] == '(':
+                depth += 1
+            elif text[end] == ')':
+                depth -= 1
+                if depth == 0:
+                    break
+            end += 1
+        out.append(k.dup(text[at + 5:end]) or k.mk('i + 11'))
+        pos = end + 1
+    text = ''.join(out)
+    text = text.replace('$ID', k.id).replace('$OPT', k.opt_ty()).replace('$T', k.ty)
+    text = re.sub(r'\bmk\(', 'mk_%s(' % k.id, text)
+    text = re.sub(r'\buse\(', 'use_%s(' % k.id, text)
+    return text
+
+
+MAIN = '''func rss_pages() -> Int {
+    match IO.read_file("/proc/self/statm") {
+        Result.Ok(t) -> {
+            val parts = t.split(" ")
+            if parts.len() > 1 {
+                return parts[1].to_int_or(-1)
+            }
+        }
+        Result.Err(e) -> return -1
+    }
+    return -1
+}
+
+func main(args: [String]) {
+    var iters = 1000
+    var which = -1
+    if args.len() > 0 {
+        iters = args[0].to_int_or(1000)
+    }
+    if args.len() > 1 {
+        which = args[1].to_int_or(-1)
+    }
+    // What the globals hold when main starts is alive at the end as well.
+    val at_start = made.get() - dropped.get()
+    var acc = 0
+    var early = -1
+    val early_at = iters / 4
+    for it in range(iters) {
+        if it == early_at {
+            early = rss_pages()
+        }
+        if which < 0 {
+            acc += all_fast(it)
+            if it % %(per)d == 0 {
+                acc += all_slow(it)
+            }
+        } else {
+            acc += one(which, it)
+        }
+    }
+    var waited = 0
+    while (finished.get() != expected.get() or made.get() != dropped.get() + at_start) and waited < 5000 {
+        Time.sleep(1)
+        waited += 1
+    }
+    val late = rss_pages()
+    println("LEAKRUN iters={iters} early={early} late={late} made={made.get()} dropped={dropped.get() + at_start} acc={acc}")
+}'''
+
+
+def program(k, only=None):
+    """The text of the program over kind k and its manifest."""
+    scen = [s for s in SCENARIOS if s.when(k)]
+    if only is not None:
+        scen = [s for s in scen if s.name in only]
+    out = [PRELUDE]
+    out += k.decls()
+    funcs = []
+    for n, s in enumerate(scen):
+        if s.decls:
+            out.append(subst(s.decls, k))
+        funcs.append('// %s\nfunc s%d(i: Int) -> Int {\n%s\n}' % (s.name, n, subst(s.body, k)))
+    out += funcs
+    return finish(out, scen, k.id, k.ty)
+
+
+def finish(out, scen, kid, ty):
+    fast = ['    t += s%d(i)' % n for n, s in enumerate(scen) if not s.slow]
+    slow = ['    t += s%d(i)' % n for n, s in enumerate(scen) if s.slow]
+    out.append('func all_fast(i: Int) -> Int {\n    var t = 0\n%s\n    return t\n}' % '\n'.join(fast))
+    out.append('func all_slow(i: Int) -> Int {\n    var t = 0\n%s\n    return t\n}' % '\n'.join(slow))
+    one = ['    if which == %d {\n        return s%d(i)\n    }' % (n, n) for n in range(len(scen))]
+    out.append('func one(which: Int, i: Int) -> Int {\n%s\n    return 0\n}' % '\n'.join(one))
+    out.append(MAIN.replace('%(per)d', str(FAST_PER_SLOW)))
+    manifest = {
+        'kind': kid,
+        'type': ty,
+        'fast_per_slow': FAST_PER_SLOW,
+        'scenarios': [{'index': n, 'name': s.name, 'slow': s.slow} for n, s in enumerate(scen)],
+    }
+    return '\n\n'.join(out) + '\n', manifest
+
+
+def program_by_name(name):
+    """A feature program, a fixed kind or `seedN`."""
+    if name in FEATURES:
+        return feature_program(name)
+    if name.startswith('seed'):
+        return program(random_kind(int(name[4:])))
+    return program(kind_by_name(name))
+
+
+# The fixed programs: every base kind, every wrapper over the kinds it says
+# something new about, and the nestings a trading program is made of (rows
+# of records, tables of lists, optional handles, queues of closures).
+FIXED = [
+    'str', 'res', 'plain', 'bag', 'shape', 'ev', 'clo', 'shres', 'shlist', 'weak',
+    'l_str', 'l_res', 'l_bag', 'l_shape', 'l_ev', 'l_clo', 'l_shres',
+    'o_str', 'o_res', 'o_bag', 'o_shape', 'o_shres',
+    'm_str', 'm_res', 'm_bag', 'm_shape', 'm_clo',
+    'mk_str', 'set_str',
+    'h_str', 'h_res', 'h_bag', 'h_shape', 'h_weak',
+    'g_str', 'g_bag',
+    'e_str', 'e_res', 'e_bag', 'e_shape',
+    't_str', 't_res', 't_bag',
+    'sh_bag', 'sh_plain', 'sh_l_str', 'sh_l_res',
+    'c_str', 'c_res', 'c_shres',
+    'i_str', 'i_res', 'i_bag',
+    'l_l_str', 'm_l_res', 'l_m_str', 'o_l_res', 'l_o_res', 'h_o_bag',
+    'l_h_l_res', 'm_e_res', 'e_l_shape', 'sh_h_l_res', 'h_l_ev', 'l_c_res', 'o_h_shres',
+]
+
+# A few kinds whose programs together reach every scenario and the kinds
+# that have failed before: what a pull request runs.
+QUICK = ['res', 'l_bag', 'm_shape', 'o_ev', 'c_shres', 'set_str']
+
+
+def main(argv):
+    if not argv or argv[0] in ('-h', '--help'):
+        print(__doc__)
+        return 0
+    if argv[0] == '--list':
+        print('\n'.join(feature_names() + FIXED))
+        return 0
+    if argv[0] == '--quick-list':
+        print('\n'.join(QUICK))
+        return 0
+    want_manifest = '--manifest' in argv
+    argv = [a for a in argv if a != '--manifest']
+    if argv[0] == '--seed':
+        text, manifest = program(random_kind(int(argv[1])))
+    else:
+        text, manifest = program_by_name(argv[0])
+    if want_manifest:
+        print(json.dumps(manifest, indent=1))
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
