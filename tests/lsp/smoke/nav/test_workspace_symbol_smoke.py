@@ -11,6 +11,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_workspace_symbol_responds(client, tmp_path):
@@ -40,10 +42,10 @@ async def test_workspace_symbol_responds(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # workspace/symbol with query "greeter". Request shape per LSP 3.17.
     try:
@@ -51,10 +53,10 @@ async def test_workspace_symbol_responds(client, tmp_path):
             client.workspace_symbol_async(
                 types.WorkspaceSymbolParams(query="greeter"),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("workspace/symbol did not respond within 5s")
+        pytest.fail(hung("workspace/symbol response"))
 
     # Response shape: SymbolInformation[] | WorkspaceSymbol[] | None.
     assert result is None or isinstance(result, list), (
@@ -81,20 +83,20 @@ async def test_workspace_symbol_empty_query_returns_list(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
             client.workspace_symbol_async(
                 types.WorkspaceSymbolParams(query=""),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("workspace/symbol did not respond within 5s")
+        pytest.fail(hung("workspace/symbol response"))
 
     assert result is None or isinstance(result, list), (
         f"unexpected workspace/symbol response: {result!r}"

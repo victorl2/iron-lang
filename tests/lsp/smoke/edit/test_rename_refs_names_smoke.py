@@ -8,6 +8,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 SOURCE = """func area(w: Int, h: Int) -> Int {
     val product = w * h
     return product
@@ -37,7 +39,7 @@ async def _open(client, tmp_path):
     client.text_document_did_open(types.DidOpenTextDocumentParams(
         text_document=types.TextDocumentItem(uri=uri, language_id="iron", version=1, text=SOURCE)))
     await asyncio.wait_for(
-        client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS), timeout=5.0)
+        client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS), timeout=REQUEST_TIMEOUT_SECONDS)
     return uri
 
 

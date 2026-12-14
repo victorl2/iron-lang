@@ -38,6 +38,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 # POL-07 trigger: `&` on a shared value.
 # Takes the address of `p` where p: shared Point.
 # Triggers IRON_ERR_PTR_ADDRESS_OF_HANDLE=296 from src/analyzer/typecheck.c
@@ -131,7 +133,7 @@ async def test_e0296_amp_on_rc_via_publishdiagnostics(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -173,7 +175,7 @@ async def test_e0297_rc_bad_position_via_publishdiagnostics(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -222,7 +224,7 @@ async def test_e0298_closed_policy_keyword_via_publishdiagnostics(client, tmp_pa
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (

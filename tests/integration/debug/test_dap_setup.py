@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as directory:
     backend = os.path.join(directory, "missing-debugger")
     proc = subprocess.run([sys.argv[2], "dap", "--adapter", backend],
                           input=dap.frame({"seq": 17, "type": "request", "command": "initialize"}),
-                          capture_output=True, timeout=20)
+                          capture_output=True, timeout=120)
     response = dap.read_message(io.BytesIO(proc.stdout))
     expect("iron dap forwards initialize across redirected standard streams",
            proc.returncode == 0 and isinstance(response, dict) and
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as directory:
 client = Client([sys.argv[2], "dap", "--adapter", sys.argv[2]])
 try:
     seq = client.send("initialize")
-    reply = client.response(seq, "initialize", timeout=10)
+    reply = client.response(seq, "initialize", timeout=120)
     expect("reports a backend that exits before answering initialize",
            reply.get("success") is False and "exited with code" in reply.get("message", ""), reply)
 finally:
@@ -172,13 +172,18 @@ proxy3.request = lambda command, args: {
 }
 stop = {"type": "event", "event": "stopped",
         "body": {"threadId": 1, "reason": "exception"}}
+# The adapter gives the reader thread one second to deliver the line. Here
+# the line must win whatever the machine is doing (#1825), so the wait of
+# this proxy lasts until the line is noted; the limits end a hang.
+_panic_wait = proxy3.panic_text_changed.wait
+proxy3.panic_text_changed.wait = lambda timeout=None: _panic_wait(timeout=120)
 worker = threading.Thread(target=proxy3.finish_stopped, args=(stop,))
 worker.start()
 time.sleep(0.05)
 proxy3.note_output({"type": "event", "event": "output",
                     "body": {"category": "stderr",
                              "output": "iron: out of memory at test-site\n"}})
-worker.join(2)
+worker.join(120)
 expect("panic stop waits for stderr", not worker.is_alive())
 expect("panic stop keeps the runtime message",
        sent and sent[-1]["body"].get("text") == "iron: out of memory at test-site", sent)

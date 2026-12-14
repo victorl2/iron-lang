@@ -322,10 +322,15 @@ cpu)
         exit 77
     fi
     # Every check prints `true`, nothing prints FAIL, no handle survives.
+    # That the GPU is faster than the CPU is a time: the test of the suite
+    # only requires that both were measured, and IRON_PERF_ASSERT=1
+    # (perf_ml_gpu, CTest label perf-manual) requires `true` (#1825).
+    faster="gpu faster than cpu: \(true\|false\)"
+    [ "${IRON_PERF_ASSERT:-0}" = 1 ] && faster="gpu faster than cpu: true"
     for want in "gpu sum of squares: 14" "gpu grad: \[2, 4, 6\]" "gpu grad on cuda:0" \
                 "matmul allclose(rtol 1e-4, atol 1e-3): true" \
                 "backward allclose(rtol 1e-9, atol 1e-9): true" \
-                "gpu faster than cpu: true" \
+                "$faster" \
                 "host copy after the gpu owner is dropped: \[1.5, 2.5, 3.5, 4.5\]" \
                 "missing device: true" "to missing device: true" \
                 "name of missing device: true" "live tensors at exit: 0"; do

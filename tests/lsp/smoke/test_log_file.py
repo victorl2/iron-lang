@@ -15,6 +15,8 @@ import os
 import pathlib
 import pytest
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 
 @pytest.mark.asyncio
 async def test_log_file_lands_under_xdg(lsp_binary, tmp_path):
@@ -35,19 +37,18 @@ async def test_log_file_lands_under_xdg(lsp_binary, tmp_path):
     server_pid = proc.pid
     assert server_pid is not None
 
-    # Give the server a moment to open the log, emit the startup line,
-    # and flush.
-    await asyncio.sleep(0.25)
-
     # Close stdin -> reader hits EOF -> main.c drains + closes log
-    # sink. wait() completes within 2s.
+    # sink. main.c opens the log and emits the startup line before it
+    # starts reading stdin, so the line is in the file once the process
+    # has exited, however early stdin closed.
     proc.stdin.close()
     try:
-        await asyncio.wait_for(proc.wait(), timeout=3.0)
+        await asyncio.wait_for(proc.wait(), timeout=REQUEST_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
-        pytest.fail("ironls did not exit within 3 s")
+        pytest.fail("hung: ironls did not exit within "
+                    f"{REQUEST_TIMEOUT_SECONDS:g} s of stdin close")
 
     # The file must exist under $XDG_STATE_HOME/iron-lsp/server-<pid>.log.
     log_path = xdg / "iron-lsp" / f"server-{server_pid}.log"

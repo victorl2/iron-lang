@@ -9,11 +9,16 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WINDOWS = os.name == "nt"
+# How long a program that must finish may take beyond what it is asked to
+# run for. It ends a hang; the first Wine run of a machine sets up its
+# prefix and a busy machine is slower still, and neither is a failure
+# (#1825).
+HANG_SECONDS = 600
 
 
 def checked_failure(command, expected, cwd):
     result = subprocess.run(command, cwd=cwd, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace", timeout=30)
+                            encoding="utf-8", errors="replace", timeout=HANG_SECONDS)
     if result.returncode == 0 or expected not in result.stderr:
         raise RuntimeError(f"{command}: {result.returncode}\n{result.stdout}\n{result.stderr}")
     return result.returncode
@@ -69,11 +74,11 @@ def exercise(args, work):
                     "-o", str(work / "consumer.exe")], cwd=client, check=True)
     subprocess.run([str(iron), "build", "--target=windows-x86_64", f"-L{work}", "-lanswer",
                     "-o", str(work / "pkg.exe")], cwd=package, check=True)
-    run([*runner, str(work / "pkg.exe")], timeout=30)
-    run([*runner, str(work / "layout.exe")], timeout=30)
+    run([*runner, str(work / "pkg.exe")], timeout=HANG_SECONDS)
+    run([*runner, str(work / "layout.exe")], timeout=HANG_SECONDS)
     exe = [*runner, str(work / "consumer.exe")]
     for adoption in ("adopt", "unadopted"):
-        run([*exe, "run", adoption, str(args.seconds), str(args.rate)], timeout=args.seconds + 45)
+        run([*exe, "run", adoption, str(args.seconds), str(args.rate)], timeout=args.seconds + HANG_SECONDS)
     for mode, message in [("panic", "foreign callback panic"), ("bounds", "index out of bounds")]:
         # Windows CRTs may report abort differently. Compare the same check on
         # the main thread and both DLL threads; an access violation is a failure.

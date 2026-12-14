@@ -8,6 +8,7 @@
  * survive with an error value. Live-server coverage is tests/mysql/run.sh.
  */
 #include "unity.h"
+#include "support/test_timeouts.h"
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 #include "stdlib/iron_mysql.h"
@@ -256,11 +257,11 @@ typedef struct Fake {
 
 static int srv_send(Iron_TcpSocket s, uint8_t seq, const uint8_t *p, size_t n) {
     uint8_t h[4] = { (uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), seq };
-    Iron_Result_Int_Error w = Iron_net_tcp_send_bytes(s, h, 4, 5000);
+    Iron_Result_Int_Error w = Iron_net_tcp_send_bytes(s, h, 4, TEST_IO_TIMEOUT_MS);
     if (w.v1.code || w.v0 != 4) return 0;
     size_t off = 0;
     while (off < n) {
-        w = Iron_net_tcp_send_bytes(s, p + off, (int64_t)(n - off), 5000);
+        w = Iron_net_tcp_send_bytes(s, p + off, (int64_t)(n - off), TEST_IO_TIMEOUT_MS);
         if (w.v1.code || w.v0 <= 0) return 0;
         off += (size_t)w.v0;
     }
@@ -270,7 +271,7 @@ static int srv_send(Iron_TcpSocket s, uint8_t seq, const uint8_t *p, size_t n) {
 static int srv_recv_n(Iron_TcpSocket s, uint8_t *p, size_t n) {
     size_t off = 0;
     while (off < n) {
-        Iron_Result_Int_Error r = Iron_net_tcp_recv_bytes(s, p + off, (int64_t)(n - off), 5000);
+        Iron_Result_Int_Error r = Iron_net_tcp_recv_bytes(s, p + off, (int64_t)(n - off), TEST_IO_TIMEOUT_MS);
         if (r.v1.code || r.v0 <= 0) return 0;
         off += (size_t)r.v0;
     }
@@ -521,7 +522,7 @@ static void serve_scenario(Fake *f, Iron_TcpSocket c) {
 
 static void *fake_main(void *arg) {
     Fake *f = (Fake *)arg;
-    Iron_Result_TcpSocket_Error a = Iron_tcplistener_accept(f->listener, 10000);
+    Iron_Result_TcpSocket_Error a = Iron_tcplistener_accept(f->listener, TEST_IO_TIMEOUT_MS);
     if (a.v1.code == 0) {
         serve_scenario(f, a.v0);
         Iron_tcpsocket_close(a.v0);
@@ -574,8 +575,8 @@ static Iron_MysqlConfig fake_config(int64_t port) {
     c.password = S("secret");
     c.database = S("db");
     c.tls = IRON_MYSQL_TLS_DISABLED;
-    c.connect_timeout = 5000;
-    c.timeout = 5000;
+    c.connect_timeout = TEST_IO_TIMEOUT_MS;
+    c.timeout = TEST_IO_TIMEOUT_MS;
     c.max_allowed_packet = 64 * 1024 * 1024;
     c.ca_file = S("");
     c.server_public_key = S("");

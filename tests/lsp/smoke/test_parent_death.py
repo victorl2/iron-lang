@@ -10,13 +10,17 @@ response). The server must:
      stayed in UNINIT -- any code other than 0 is acceptable per the
      CORE-19 SLO, which only requires a clean exit).
 
-Budget: 2 seconds (spec SLO for parent-death detection in Phase 2).
+Budget: 2 seconds (spec SLO for parent-death detection in Phase 2). The
+budget depends on the machine, so it is applied only when
+IRON_PERF_ASSERT=1; otherwise the wait only catches a hang.
 """
 from __future__ import annotations
 
 import asyncio
 import os
 import pytest
+
+from request_timeout import REQUEST_TIMEOUT_SECONDS
 
 
 @pytest.mark.asyncio
@@ -33,14 +37,20 @@ async def test_stdin_close_triggers_clean_exit(lsp_binary):
     # subprocess's stdin before sending any message.
     proc.stdin.close()
 
-    # Wait up to 2 s for the process to exit. If it doesn't, we kill
-    # it and fail the test.
+    # Wait for the process to exit. If it doesn't, we kill it and fail
+    # the test.
+    perf = os.environ.get("IRON_PERF_ASSERT") == "1"
     try:
-        rc = await asyncio.wait_for(proc.wait(), timeout=2.0)
+        rc = await asyncio.wait_for(
+            proc.wait(), timeout=2.0 if perf else REQUEST_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
-        pytest.fail("ironls did not exit within 2 s of stdin close")
+        if perf:
+            pytest.fail("ironls did not exit within 2 s of stdin close "
+                        "(IRON_PERF_ASSERT=1)")
+        pytest.fail("hung: ironls did not exit within "
+                    f"{REQUEST_TIMEOUT_SECONDS:g} s of stdin close")
 
     # Any non-crash exit is fine. Code 0 or 1 are both acceptable.
     assert rc is not None

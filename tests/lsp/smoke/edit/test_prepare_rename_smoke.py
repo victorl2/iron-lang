@@ -15,6 +15,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_prepare_rename_provider_advertised(raw_client, init_params_factory):
@@ -61,10 +63,10 @@ async def test_prepare_rename_accept_on_user_fn(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # Cursor on "my_fn" at line 4 char 5.
     result = await asyncio.wait_for(
@@ -74,7 +76,7 @@ async def test_prepare_rename_accept_on_user_fn(client, tmp_path):
                 position=types.Position(line=4, character=5),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     # Accept either {range, placeholder} or None (graceful fallback when
     # the resolver doesn't surface use-site symbols in LSP mode). The
@@ -106,10 +108,10 @@ async def test_prepare_rename_reject_on_keyword(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # Cursor on "val" at line 1 char 5 (mid-keyword).
     result = await asyncio.wait_for(
@@ -119,7 +121,7 @@ async def test_prepare_rename_reject_on_keyword(client, tmp_path):
                 position=types.Position(line=1, character=5),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     # D-09 SILENT reject → null response, no window/showMessage.
     assert result is None, f"keyword reject must return null: {result!r}"
@@ -147,10 +149,10 @@ async def test_prepare_rename_reject_on_extern(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # Cursor on "puts" use-site at line 2 char 5.
     result = await asyncio.wait_for(
@@ -160,7 +162,7 @@ async def test_prepare_rename_reject_on_extern(client, tmp_path):
                 position=types.Position(line=2, character=5),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     # Accept either null (extern reject OR silent fallback); both are
     # valid D-09 outcomes for this cursor position.

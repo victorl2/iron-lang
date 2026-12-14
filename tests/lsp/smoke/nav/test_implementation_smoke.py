@@ -12,6 +12,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_implementation_on_iface_name(client, tmp_path):
@@ -36,10 +38,10 @@ async def test_implementation_on_iface_name(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -49,10 +51,10 @@ async def test_implementation_on_iface_name(client, tmp_path):
                     position=types.Position(line=0, character=13),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/implementation did not respond within 5s")
+        pytest.fail(hung("textDocument/implementation response"))
 
     # Server MUST respond. Accept None, list, or tuple -- pygls normalises
     # JSON null to different Python values across versions.  Must NOT be
@@ -82,10 +84,10 @@ async def test_implementation_on_object_returns_empty(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -95,10 +97,10 @@ async def test_implementation_on_object_returns_empty(client, tmp_path):
                     position=types.Position(line=1, character=8),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/implementation did not respond within 5s")
+        pytest.fail(hung("textDocument/implementation response"))
 
     # D-06 Case C: object IS its own implementation -> empty.  Accept
     # None, empty list/tuple.

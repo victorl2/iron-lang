@@ -207,14 +207,14 @@ static void check_thread_visibility(long startup_delay_ms, long signal_delay_ms,
     /* This synchronization precedes cancellation. There is deliberately no
      * producer-to-worker handshake after the store to the cancellation flag:
      * the worker must observe it through the actual relaxed polling primitive. */
-    int ready = wait_for_flag(&wc.ready, 5000);
+    int ready = wait_for_flag(&wc.ready, 120000);
     int delay_error = 0;
     bool signaled = false;
     if (ready == 1 && send_signal) {
         delay_error = delay_ms(signal_delay_ms);
         if (!delay_error) signaled = ilsp_cancel_signal(r, "99");
     }
-    int completed = wait_for_flag(&wc.done, send_signal ? 5000 : 50);
+    int completed = wait_for_flag(&wc.done, send_signal ? 120000 : 50);
 
     /* Stop and join even on failure, before Unity can longjmp. Never free
      * the registry flag while the worker might still read it. CTest provides

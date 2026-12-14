@@ -15,6 +15,8 @@ import pytest
 from lsprotocol import types
 from pytest_lsp import ClientServerConfig
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 def _install_feature_stubs(lsp_client) -> None:
     # Newer pygls (>= 2.1) pre-registers some of these
@@ -89,10 +91,10 @@ async def test_formatting_respects_indent_width(
                 lsp_client.wait_for_notification(
                     types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS,
                 ),
-                timeout=5.0,
+                timeout=REQUEST_TIMEOUT_SECONDS,
             )
         except asyncio.TimeoutError:
-            pass
+            pytest.fail(hung("publishDiagnostics"))
 
         edits = await asyncio.wait_for(
             lsp_client.text_document_formatting_async(
@@ -105,7 +107,7 @@ async def test_formatting_respects_indent_width(
                     ),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
 
         assert isinstance(edits, (list, tuple))

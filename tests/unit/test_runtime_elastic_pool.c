@@ -20,6 +20,7 @@
  */
 
 #include "unity.h"
+#include "support/test_timeouts.h"
 #include "runtime/iron_runtime.h"
 
 #include "support/posix_test.h"
@@ -55,6 +56,26 @@ static void noop_work_fn(void *arg) {
     /* intentionally trivial — just let the worker finish fast */
 }
 
+/* Work that stays on its worker until the test opens the gate: the test
+ * reads the pool while a worker is known to be alive, whatever the speed
+ * of the machine (#1825). */
+static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_gate_cv = PTHREAD_COND_INITIALIZER;
+static int g_gate_open;
+static int g_gate_entered;
+
+static void gated_work_fn(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&g_gate_mu);
+    g_gate_entered++;
+    pthread_cond_broadcast(&g_gate_cv);
+    while (!g_gate_open) pthread_cond_wait(&g_gate_cv, &g_gate_mu);
+    pthread_mutex_unlock(&g_gate_mu);
+}
+
+/* A wait that only a hang ends: no test result depends on it being short. */
+#define HANG_GUARD_MS 120000
+
 static void short_sleep_ms(int ms) {
     struct timespec ts;
     ts.tv_sec  = ms / 1000;
@@ -82,31 +103,50 @@ void test_elastic_grow_shrink(void) {
     TEST_ASSERT_EQUAL_INT(4, Iron_pool_max_threads(p));
     TEST_ASSERT_EQUAL_INT(0, Iron_pool_live_thread_count(p));
 
-    /* Submit three no-ops — elastic math should spawn at least one worker. */
-    Iron_pool_submit(p, noop_work_fn, NULL);
-    Iron_pool_submit(p, noop_work_fn, NULL);
-    Iron_pool_submit(p, noop_work_fn, NULL);
+    /* Submit three items that wait on the gate: elastic math should spawn
+     * at least one worker, and that worker is alive while it waits. */
+    pthread_mutex_lock(&g_gate_mu);
+    g_gate_open = 0;
+    g_gate_entered = 0;
+    pthread_mutex_unlock(&g_gate_mu);
+    Iron_pool_submit(p, gated_work_fn, NULL);
+    Iron_pool_submit(p, gated_work_fn, NULL);
+    Iron_pool_submit(p, gated_work_fn, NULL);
 
-    /* Barrier so we know all submitted work completed before we poll
-     * for shrinkage. The barrier returns once pending == 0. */
-    Iron_pool_barrier(p);
+    pthread_mutex_lock(&g_gate_mu);
+    while (g_gate_entered == 0) pthread_cond_wait(&g_gate_cv, &g_gate_mu);
+    pthread_mutex_unlock(&g_gate_mu);
 
     int peak = Iron_pool_live_thread_count(p);
+
+    pthread_mutex_lock(&g_gate_mu);
+    g_gate_open = 1;
+    pthread_cond_broadcast(&g_gate_cv);
+    pthread_mutex_unlock(&g_gate_mu);
+
+    /* The barrier returns once pending == 0. */
+    Iron_pool_barrier(p);
+
     /* At least one worker must have been spawned to run the work. */
     TEST_ASSERT_TRUE_MESSAGE(peak > 0,
         "elastic pool should grow thread_count > 0 on submit");
     TEST_ASSERT_TRUE_MESSAGE(peak <= 4,
         "elastic pool should not exceed max_threads");
 
-    /* Wait past idle_timeout_ms (100) + margin. Workers retire themselves
-     * from their slots on IRON_TIMEDWAIT_EXPIRED with an empty queue. */
-    short_sleep_ms(350);
-
+    /* Workers retire themselves from their slots on IRON_TIMEDWAIT_EXPIRED
+     * (idle_timeout_ms, 100) with an empty queue. Wait until they have: how
+     * long that takes is the machine's business, and only a pool that never
+     * shrinks runs into the guard. */
+    uint64_t t0 = Iron_monotonic_now_ms();
     int after = Iron_pool_live_thread_count(p);
-    TEST_ASSERT_TRUE_MESSAGE(after <= peak,
-        "elastic pool thread_count should not grow while idle");
+    while (after != 0 && Iron_monotonic_now_ms() - t0 < HANG_GUARD_MS) {
+        TEST_ASSERT_TRUE_MESSAGE(after <= peak,
+            "elastic pool thread_count should not grow while idle");
+        short_sleep_ms(10);
+        after = Iron_pool_live_thread_count(p);
+    }
     TEST_ASSERT_TRUE_MESSAGE(after == 0,
-        "elastic pool should shrink back to 0 after idle_timeout");
+        "hung: elastic pool did not shrink back to 0 within 120 s of idle");
 
     Iron_pool_destroy(p);
 }
@@ -126,8 +166,12 @@ void test_poolwait_timeout(void) {
     uint64_t elapsed = t1 - t0;
     TEST_ASSERT_TRUE_MESSAGE(elapsed >= 50,
         "Iron_poolwait_wait_ms returned too early (< 50ms)");
-    TEST_ASSERT_TRUE_MESSAGE(elapsed <= 400,
-        "Iron_poolwait_wait_ms returned too late (> 400ms)");
+    /* How late a timed wait returns is up to the scheduler: the upper
+     * limit is a performance check (perf-manual). */
+    if (test_perf_assert()) {
+        TEST_ASSERT_TRUE_MESSAGE(elapsed <= 400,
+            "Iron_poolwait_wait_ms returned too late (> 400ms)");
+    }
 
     TEST_ASSERT_FALSE(Iron_poolwait_completed(w));
     Iron_poolwait_destroy(w);
@@ -149,19 +193,12 @@ void test_poolwait_completes(void) {
     int err = pthread_create(&signaler, NULL, signaler_thread_fn, w);
     TEST_ASSERT_EQUAL_INT(0, err);
 
-    uint64_t t0 = Iron_monotonic_now_ms();
-    int rc = Iron_poolwait_wait_ms(w, 2000);
-    uint64_t t1 = Iron_monotonic_now_ms();
+    int rc = Iron_poolwait_wait_ms(w, HANG_GUARD_MS);
 
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, rc,
         "Iron_poolwait_wait_ms should return 1 (completed) once signaled");
     TEST_ASSERT_TRUE_MESSAGE(Iron_poolwait_completed(w),
         "Iron_poolwait_completed should be true after worker_finish");
-
-    /* Should not have burned the full 2s budget. */
-    uint64_t elapsed = t1 - t0;
-    TEST_ASSERT_TRUE_MESSAGE(elapsed < 1500,
-        "wait should return shortly after signal, not hit full timeout");
 
     pthread_join(signaler, NULL);
     Iron_poolwait_destroy(w);

@@ -22,6 +22,14 @@ The language server keeps the analysis only while the text is the same:
 the test also edits the document and checks that the answer follows the
 edit.
 
+The limits are a performance check, and no test of the suite passes or
+fails by a time (#1825, docs/dev/ci-gates.md): they apply only with
+IRON_PERF_ASSERT=1, which the tests of the CTest label `perf-manual` set
+(`scripts/perf_manual.sh`). Without it the script checks what does not
+depend on the machine (`--why` names the function, the language server
+agrees with the command line, the answer follows an edit) and prints the
+times it saw.
+
 Usage: borrow_why_time.py <iron> <ironls> <repo root>
 """
 import json
@@ -44,6 +52,7 @@ CLI_PER_CHECK = 1.5     # `--why` against a warm plain `iron check`
 # a scaled limit of 20. A `--why` twice as slow still fails.
 MACOS_SANITIZER_CLI_PER_WORK = 30
 RUNS = 9
+PERF_ASSERT = os.environ.get("IRON_PERF_ASSERT") == "1"
 
 
 def timed(fn):
@@ -66,6 +75,10 @@ def measure(what, fn, base_name, base, factor):
     that run both one after the other, so a burst of load slows both; a
     second batch when the first is over, since a burst can cover a whole
     batch."""
+    if not PERF_ASSERT:
+        ms, _ = timed(fn)
+        print(f"{what}: {ms:.1f} ms (one run, no limit: IRON_PERF_ASSERT is not set)")
+        return True
     ts, bs = [], []
 
     def batch():

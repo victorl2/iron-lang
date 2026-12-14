@@ -13,6 +13,7 @@
  */
 
 #include "unity.h"
+#include "support/test_timeouts.h"
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 #include "stdlib/iron_net.h"
@@ -83,13 +84,13 @@ void test_udp_sendto_recvfrom_roundtrip(void) {
 
     Iron_IPv4Addr srv_v4 = { 127, 0, 0, 1 };
     Iron_Result_Int_NetError wr = Iron_Net_udp_sendto_v4_result(
-        rc.v0, buf, srv_v4, (int64_t)srv_port, 1000);
+        rc.v0, buf, srv_v4, (int64_t)srv_port, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wr.v1.code, "sendto should succeed");
     TEST_ASSERT_EQUAL_INT_MESSAGE(12, (int)wr.v0, "sendto should report 12 bytes");
 
     /* Server recvfrom. */
     uint8_t rbuf[64] = {0};
-    Iron_UdpRecvResult rr = Iron_UdpSocket_recvfrom_result(rs.v0, rbuf, sizeof(rbuf), 2000);
+    Iron_UdpRecvResult rr = Iron_UdpSocket_recvfrom_result(rs.v0, rbuf, sizeof(rbuf), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, rr.err.code, "recvfrom should succeed");
     TEST_ASSERT_EQUAL_INT_MESSAGE(12, (int)rr.nbytes, "recvfrom should return 12 bytes");
     TEST_ASSERT_EQUAL_MEMORY_MESSAGE(msg_bytes, rbuf, 12, "payload mismatch");
@@ -115,8 +116,12 @@ void test_udp_recvfrom_timeout(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_ERR_NET_TIMEOUT, rr.err.code,
         "empty socket recvfrom(100) should fire TIMEOUT");
     uint64_t elapsed = t1 - t0;
-    TEST_ASSERT_MESSAGE(elapsed >= 50 && elapsed <= 500,
-        "recvfrom timeout elapsed should be in [50, 500]ms");
+    /* Not before the time was up; how late is the scheduler's business. */
+    TEST_ASSERT_MESSAGE(elapsed >= 50,
+        "recvfrom(100) timed out before its timeout (< 50 ms)");
+    if (test_perf_assert()) {   /* perf-manual: an idle machine only */
+        TEST_ASSERT_MESSAGE(elapsed <= 500, "recvfrom(100) timed out after 500 ms");
+    }
 
     Iron_UdpSocket_close(r.v0);
 }
@@ -177,11 +182,11 @@ void test_udp_iron_packet_roundtrip(void) {
     Iron_String body = iron_string_from_cstr((const char *)payload, sizeof(payload));
     Iron_IPv4Addr loopback = { 127, 0, 0, 1 };
     Iron_Result_Int_NetError sent = Iron_Net_udp_sendto_v4_result(
-        sender.v0, body, loopback, udp_bound_port(receiver.v0), 1000);
+        sender.v0, body, loopback, udp_bound_port(receiver.v0), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(0, sent.v1.code);
     TEST_ASSERT_EQUAL_INT((int)sizeof(payload), (int)sent.v0);
 
-    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(receiver.v0, 64, 1000);
+    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(receiver.v0, 64, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(0, packet.error.code);
     TEST_ASSERT_EQUAL_INT(0, packet.truncated);
     TEST_ASSERT_EQUAL_INT((int)sizeof(payload),
@@ -206,10 +211,10 @@ void test_udp_iron_packet_truncation(void) {
     Iron_IPv4Addr loopback = { 127, 0, 0, 1 };
     Iron_Result_Int_NetError sent = Iron_Net_udp_sendto_v4_result(
         sender.v0, make_iron_string("abcdefgh"), loopback,
-        udp_bound_port(receiver.v0), 1000);
+        udp_bound_port(receiver.v0), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(0, sent.v1.code);
 
-    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(receiver.v0, 4, 1000);
+    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(receiver.v0, 4, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_MSG_TOO_LARGE, packet.error.code);
     TEST_ASSERT_EQUAL_INT(1, packet.truncated);
     TEST_ASSERT_EQUAL_INT(4, (int)iron_string_byte_len(&packet.data));
@@ -231,10 +236,10 @@ void test_udp_iron_zero_length_packet(void) {
     Iron_IPv4Addr loopback = { 127, 0, 0, 1 };
     Iron_Result_Int_NetError sent = Iron_Net_udp_sendto_v4_result(
         sender.v0, make_iron_string(""), loopback,
-        udp_bound_port(receiver.v0), 1000);
+        udp_bound_port(receiver.v0), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(0, sent.v1.code);
 
-    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(receiver.v0, 4, 1000);
+    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(receiver.v0, 4, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(0, packet.error.code);
     TEST_ASSERT_EQUAL_INT(0, (int)iron_string_byte_len(&packet.data));
     TEST_ASSERT_EQUAL_INT(9, (int)iron_string_byte_len(&packet.address));

@@ -9,6 +9,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 AREA = "func area(w: Int, h: Int) -> Int { return w * h }\n"
 G = "func g(k: Int) -> Int { return k }\n"
 
@@ -63,7 +65,7 @@ async def test_signature_help_in_body(client, tmp_path, src, label, active):
     result = await asyncio.wait_for(client.text_document_signature_help_async(
         types.SignatureHelpParams(text_document=types.TextDocumentIdentifier(uri=uri),
                                   position=types.Position(line=line, character=character))),
-        timeout=10.0)
+        timeout=REQUEST_TIMEOUT_SECONDS)
     assert result and result.signatures, "no signature"
     sig = result.signatures[result.active_signature or 0]
     assert sig.label.startswith(label), sig.label
@@ -84,5 +86,5 @@ async def test_no_signature_outside_a_call(client, tmp_path):
         text_document=types.TextDocumentItem(uri=uri, language_id="iron", version=1, text=text)))
     result = await asyncio.wait_for(client.text_document_signature_help_async(
         types.SignatureHelpParams(text_document=types.TextDocumentIdentifier(uri=uri),
-                                  position=types.Position(line=3, character=12))), timeout=10.0)
+                                  position=types.Position(line=3, character=12))), timeout=REQUEST_TIMEOUT_SECONDS)
     assert not (result and result.signatures)

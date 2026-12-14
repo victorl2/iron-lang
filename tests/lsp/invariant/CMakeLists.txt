@@ -33,8 +33,8 @@ if(IRON_BUILD_LSP)
         DISABLED TRUE)
 
     # Phase 7 Plan 07-01 Task 02 (HARD-20, D-08) -- test_parent_death_detection.sh:
-    # fork a fake editor that spawns ironls + exits; assert ironls exits within
-    # 5s via SIGTERM delivered by prctl(PR_SET_PDEATHSIG) on Linux. Linux-only:
+    # fork a fake editor that spawns ironls + exits; assert ironls exits
+    # via SIGTERM delivered by prctl(PR_SET_PDEATHSIG) on Linux. Linux-only:
     # macOS's kqueue watcher is identical in intent but the SIGTERM path is
     # routed via a background thread whose shutdown is covered by the per-TU
     # Unity test (test_parent_watch_prctl is Linux-only; macOS coverage is
@@ -44,8 +44,13 @@ if(IRON_BUILD_LSP)
             COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/test_parent_death_detection.sh"
                     $<TARGET_FILE:ironls>)
         set_tests_properties(test_parent_death_detection PROPERTIES
-            LABELS "integration;phase-m6-invariant"
-            TIMEOUT 30)
+            LABELS "integration;phase-m6-invariant")
+        # The five seconds are a time: by hand (#1825). The test of the
+        # suite checks that ironls exits, with a limit that ends a hang.
+        iron_perf_manual_test(perf_parent_death_detection
+            LABELS lsp
+            COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/test_parent_death_detection.sh"
+                    $<TARGET_FILE:ironls>)
     endif()
 
     # Phase 7 Plan 07-02 Task 01 (HARD-15, D-03) -- test_rss_cap_trips_exit_42.sh:

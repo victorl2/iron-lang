@@ -18,6 +18,7 @@
  */
 
 #include "unity.h"
+#include "support/test_timeouts.h"
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 
@@ -53,10 +54,12 @@ void test_deadline_from_negative_timeout(void) {
 }
 
 void test_deadline_from_5000ms(void) {
-    Iron_Deadline d = Iron_deadline_from_timeout_ms(5000);
+    /* Ten minutes, not five seconds: the deadline must still be ahead when
+     * it is read, however long this thread waited for a processor. */
+    Iron_Deadline d = Iron_deadline_from_timeout_ms(600000);
     int rem = Iron_deadline_remaining_ms(d);
     TEST_ASSERT_TRUE_MESSAGE(rem > 0,    "remaining should be > 0");
-    TEST_ASSERT_TRUE_MESSAGE(rem <= 5000, "remaining should be <= 5000");
+    TEST_ASSERT_TRUE_MESSAGE(rem <= 600000, "remaining should be <= 600000");
     TEST_ASSERT_FALSE(Iron_deadline_expired(d));
 }
 
@@ -92,7 +95,11 @@ void test_cond_timedwait_100ms(void) {
 
     uint64_t elapsed = t1 - t0;
     TEST_ASSERT_TRUE_MESSAGE(elapsed >= 50,  "wait returned too early (< 50ms)");
-    TEST_ASSERT_TRUE_MESSAGE(elapsed <= 400, "wait returned too late (> 400ms)");
+    /* How late the wait returns is the scheduler's business: the upper
+     * limit is a performance check (perf-manual). */
+    if (test_perf_assert()) {
+        TEST_ASSERT_TRUE_MESSAGE(elapsed <= 400, "wait returned too late (> 400ms)");
+    }
 
     IRON_MUTEX_DESTROY(lock);
     IRON_COND_DESTROY(cv);

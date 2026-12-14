@@ -34,6 +34,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 # POL-03 trigger: `heap` keyword in binding-declaration position.
 # Triggers IRON_ERR_HEAP_BAD_POSITION=273 from src/parser/parser.c
 # Site 2 (binding-declaration intercept per RESEARCH Pitfall 5:
@@ -98,7 +100,7 @@ async def test_pol_03_heap_bad_position_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -141,7 +143,7 @@ async def test_pol_04_free_not_binding_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (

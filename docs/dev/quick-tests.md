@@ -83,10 +83,15 @@ Left out: fuzzers, sanitizer and valgrind runs, the leak check, soak, the
 ml library, the optimizer and elision parity oracles, the whole-corpus
 borrow runs, anything that needs the network (the `npm install` of the
 grammar tests), any test over about ten seconds unless nothing else
-covers its area, and tests that pass or fail by a wall-clock time:
-`test_borrow_why_time` was in the subset and failed one of four runs on the
-hosted runner, twice in that run, with `--why` at 5.4 times its calibration
-against a limit of 5 (#1794). Those run in the full suite.
+covers its area. A test that passes or fails by a wall-clock time is in
+no suite at all (#1825, [ci-gates.md](ci-gates.md), "No test asserts on
+wall-clock time"): `test_borrow_why_time` was in the subset and failed one
+of four runs on the hosted runner, twice in that run, with `--why` at 5.4
+times its calibration against a limit of 5 (#1794). It is now a
+performance check run by hand (`scripts/perf_manual.sh`), and what it
+checked besides the time is `test_borrow_why_lsp`. `scripts/ci/load_check.sh`
+runs the subset with every processor kept busy and fails when a test fails
+for it.
 
 ## A skipped test is not a failed one
 

@@ -12,6 +12,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_hover_on_function(client, tmp_path):
@@ -30,10 +32,10 @@ async def test_hover_on_function(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -43,10 +45,10 @@ async def test_hover_on_function(client, tmp_path):
                     position=types.Position(line=1, character=5),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/hover did not respond within 5s")
+        pytest.fail(hung("textDocument/hover response"))
 
     # Accept None (no-hover) or a Hover object.  The server MUST not
     # return MethodNotFound — it's registered.
@@ -72,10 +74,10 @@ async def test_hover_on_whitespace_returns_null(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -85,10 +87,10 @@ async def test_hover_on_whitespace_returns_null(client, tmp_path):
                     position=types.Position(line=0, character=50),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/hover did not respond within 5s")
+        pytest.fail(hung("textDocument/hover response"))
 
     # Whitespace cursor must return None.
     assert result is None, f"expected None on whitespace cursor, got {result!r}"
@@ -111,7 +113,7 @@ async def test_hover_on_reflected_field_metadata(client, tmp_path):
     result = await asyncio.wait_for(client.text_document_hover_async(
         types.HoverParams(
             text_document=types.TextDocumentIdentifier(uri=uri),
-            position=types.Position(line=3, character=20))), timeout=5.0)
+            position=types.Position(line=3, character=20))), timeout=REQUEST_TIMEOUT_SECONDS)
     assert result is not None
     markdown = (result.contents.value if hasattr(result.contents, "value")
                 else str(result.contents))
@@ -138,7 +140,7 @@ async def test_hover_on_vector_binding_shows_written_type(client, tmp_path):
         result = await asyncio.wait_for(client.text_document_hover_async(
             types.HoverParams(
                 text_document=types.TextDocumentIdentifier(uri=uri),
-                position=types.Position(line=line, character=character))), timeout=5.0)
+                position=types.Position(line=line, character=character))), timeout=REQUEST_TIMEOUT_SECONDS)
         assert result is not None
         markdown = (result.contents.value if hasattr(result.contents, "value")
                     else str(result.contents))

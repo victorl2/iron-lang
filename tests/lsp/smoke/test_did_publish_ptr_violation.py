@@ -36,6 +36,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 # PTR-11 trigger: pointer arithmetic in checked regime. Triggers
 # IRON_ERR_PTR_NO_ARITH=268 from src/analyzer/typecheck.c IRON_NODE_BINARY
 # handler when either operand resolves to IRON_TYPE_PTR.
@@ -103,7 +105,7 @@ async def test_ptr_11_no_arith_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -147,7 +149,7 @@ async def test_ptr_13_null_to_non_nullable_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (

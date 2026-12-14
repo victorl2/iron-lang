@@ -8,6 +8,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 SOURCE = """import math
 
 object Point {
@@ -56,7 +58,7 @@ async def _open(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     return uri
 
@@ -216,7 +218,7 @@ async def test_opened_stdlib_file_reports_nothing(client, tmp_path):
     for _ in range(10):
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         if target in client.diagnostics:
             break

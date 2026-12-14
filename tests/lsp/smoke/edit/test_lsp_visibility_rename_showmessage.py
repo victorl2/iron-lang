@@ -8,7 +8,9 @@ Cross-module rename refusal:
   * Server MUST return a null WorkspaceEdit (or one with zero edits).
 
 Graceful pytest.skip if fixtures are missing or pytest-lsp is
-unavailable (CI hosts without the python LSP harness).
+unavailable (CI hosts without the python LSP harness), and when the
+server does not resolve the private name across the two files (see the
+test body): then there is no cross-module use-site to refuse.
 """
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ import pathlib
 import pytest
 from lsprotocol import types
 
-from request_timeout import REQUEST_TIMEOUT_SECONDS
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung, must_arrive
 
 
 # Fixtures live under tests/lsp/unit/v3_visibility/ -- shared with the
@@ -82,16 +84,14 @@ async def test_rename_cross_module_private_emits_e03pv_showmessage(client):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
-    # Set up the showMessage notification listener BEFORE sending the
-    # rename so we don't race with the server.
-    showmessage_future = asyncio.create_task(
-        client.wait_for_notification(types.WINDOW_SHOW_MESSAGE),
-    )
+    # pytest-lsp collects window/showMessage notifications in
+    # client.messages.
+    seen_before = len(client.messages)
 
     # Cursor on `private_fn` call site in mod_b.iron.
     # mod_b.iron content (Phase 10 fixture):
@@ -115,33 +115,52 @@ async def test_rename_cross_module_private_emits_e03pv_showmessage(client):
         timeout=REQUEST_TIMEOUT_SECONDS,
     )
 
-    # Either we receive the showMessage notification (ideal: VIS-04 fires)
-    # or the rename gracefully degrades to same-file scope (cross-module
-    # use-sites not picked up by the workspace_index yet -- timing-
-    # dependent on bulk-analyze gate). Skip in the degraded case so the
-    # CI is informative, fail only on a wire-format mismatch.
-    try:
-        msg = await asyncio.wait_for(showmessage_future, timeout=2.0)
-        assert msg is not None
-        # MessageType.Warning == 2 per LSP spec.
-        msg_type = getattr(msg, "type", None)
-        msg_text = getattr(msg, "message", "") or ""
-        assert msg_type == types.MessageType.Warning, (
-            f"VIS-04 must emit MessageType.Warning, got {msg_type}"
+    # The server sends the showMessage while it handles the rename, before
+    # the response, and its output is read in order: a showMessage for this
+    # rename is in client.messages by now or it was never sent. No wait is
+    # needed, and the outcome does not depend on how fast the machine is.
+    shown = client.messages[seen_before:]
+    if not shown:
+        # The rename was not refused. That is expected when the server
+        # could not resolve `private_fn` from mod_b at all (its diagnostics
+        # for mod_b say so): then the workspace has no cross-module
+        # use-site and the VIS-04 gate has nothing to refuse. The Unity
+        # test verifies the apply.c gate logic via the predicate. The
+        # diagnostics are pulled so that they do not depend on which
+        # publish has arrived yet.
+        report = await must_arrive(
+            client.text_document_diagnostic_async(
+                types.DocumentDiagnosticParams(
+                    text_document=types.TextDocumentIdentifier(uri=mod_b_uri),
+                ),
+            ),
+            "textDocument/diagnostic response",
         )
-        assert "E03PV" in msg_text, (
-            f"VIS-04 message must contain 'E03PV', got: {msg_text!r}"
+        unresolved = [
+            d.message for d in getattr(report, "items", None) or []
+            if "private_fn" in d.message or "mod_a" in d.message
+        ]
+        if unresolved:
+            pytest.skip(
+                "VIS-04 showMessage not fired: the server does not resolve "
+                f"the private name across the two files ({unresolved!r})"
+            )
+        pytest.fail(
+            "VIS-04: rename of a private symbol used across modules sent no "
+            f"window/showMessage; result={result!r}"
         )
-        # WorkspaceEdit MUST be null OR have 0 edits.
-        edits = _count_edits(result)
-        assert edits == 0, (
-            f"VIS-04 must return null/empty WorkspaceEdit; got {edits} edits"
-        )
-    except asyncio.TimeoutError:
-        showmessage_future.cancel()
-        pytest.skip(
-            "VIS-04 showMessage not fired (workspace_index may not have "
-            "cross-file coverage yet due to bulk-analyze timing); "
-            "Unity test deterministically verifies the apply.c gate "
-            "logic via the predicate."
-        )
+    msg = shown[0]
+    # MessageType.Warning == 2 per LSP spec.
+    msg_type = getattr(msg, "type", None)
+    msg_text = getattr(msg, "message", "") or ""
+    assert msg_type == types.MessageType.Warning, (
+        f"VIS-04 must emit MessageType.Warning, got {msg_type}"
+    )
+    assert "E03PV" in msg_text, (
+        f"VIS-04 message must contain 'E03PV', got: {msg_text!r}"
+    )
+    # WorkspaceEdit MUST be null OR have 0 edits.
+    edits = _count_edits(result)
+    assert edits == 0, (
+        f"VIS-04 must return null/empty WorkspaceEdit; got {edits} edits"
+    )

@@ -100,9 +100,9 @@ static void test_e2e_parent_death_delivers_sigterm(void) {
             (void)ready_written;
             close(ready_pipe[1]);
 
-            /* Poll up to 5s for the flag; sleep(1) in a loop to let the
-             * SIGTERM interrupt it. */
-            for (int i = 0; i < 5 && !s_got_sigterm; i++) {
+            /* Poll for the flag; sleep(1) in a loop to let the SIGTERM
+             * interrupt it. The two minutes only end a hang. */
+            for (int i = 0; i < 120 && !s_got_sigterm; i++) {
                 sleep(1);
             }
             unsigned char ok = s_got_sigterm ? 1 : 0;
@@ -131,10 +131,10 @@ static void test_e2e_parent_death_delivers_sigterm(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, WEXITSTATUS(s),
                                   "child watcher install handshake completed");
 
-    /* Read the status byte (or EOF) from the pipe within ~8s. Use a
+    /* Read the status byte (or EOF) from the pipe within three minutes (a hang guard). Use a
      * simple polling read with a deadline. */
     unsigned char flag = 0xff;
-    time_t deadline = time(NULL) + 8;
+    time_t deadline = time(NULL) + 180;
     while (time(NULL) < deadline) {
         ssize_t r = read(status_pipe[0], &flag, 1);
         if (r == 1) break;
@@ -144,11 +144,11 @@ static void test_e2e_parent_death_delivers_sigterm(void) {
     close(status_pipe[0]);
 
     /* Kill any lingering grandchild so we don't leave zombies. */
-    /* (We can't easily know C's pid from here; but since C waits at
-     *  most 5s and we gave 8s, it should already be gone.) */
+    /* (We can't easily know C's pid from here; C waits at most two
+     *  minutes and we gave three, so it is gone by now.) */
 
     TEST_ASSERT_EQUAL_MESSAGE(1, flag,
-        "orphaned child received SIGTERM within 5s of parent death");
+        "orphaned child received SIGTERM after parent death");
 }
 
 int main(void) {

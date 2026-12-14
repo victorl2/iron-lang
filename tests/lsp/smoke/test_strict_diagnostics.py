@@ -15,6 +15,8 @@ import subprocess
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 
 _CASES = {
     "E0357": (
@@ -55,7 +57,7 @@ def _ironc_codes(lsp_binary: str, path) -> set[str] | None:
     if not os.path.isfile(ironc):
         return None
     out = subprocess.run([ironc, "check", str(path)], capture_output=True,
-                         text=True, timeout=60)
+                         text=True, timeout=REQUEST_TIMEOUT_SECONDS)
     text = out.stdout + out.stderr
     return {f"E{c}" for c in re.findall(r"error\[E(\d+)\]", text)}
 
@@ -75,7 +77,7 @@ async def test_editor_reports_strict_error(client, lsp_binary, tmp_path, code):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     editor_codes = {

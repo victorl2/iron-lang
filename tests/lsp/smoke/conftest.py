@@ -31,6 +31,7 @@ import pytest
 import pytest_asyncio
 from pytest_lsp import ClientServerConfig
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
 from smoke_client_setup import default_init_params, install_register_capability_handler
 
 
@@ -44,6 +45,26 @@ def pytest_addoption(parser):
         default=None,
         help="Absolute path to the ironls binary under test.",
     )
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_pyfunc_call(pyfuncitem):
+    """A wait that expired is a hang, not a wrong result: report it so.
+
+    The waits of these tests are hang guards (see request_timeout.py). A
+    test that lets one expire without its own message fails here with
+    "hung" instead of a bare TimeoutError.
+    """
+    outcome = yield
+    excinfo = outcome.excinfo
+    if excinfo is not None and isinstance(excinfo[1], asyncio.TimeoutError):
+        try:
+            pytest.fail(
+                "hung: a wait on ironls timed out (the limit for a wait "
+                f"that must complete is {REQUEST_TIMEOUT_SECONDS:g} s)")
+        except pytest.fail.Exception as failure:
+            failure.__cause__ = excinfo[1]
+            outcome.force_exception(failure)
 
 
 @pytest.fixture(scope="session")

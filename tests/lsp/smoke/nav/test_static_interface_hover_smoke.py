@@ -6,6 +6,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 
 SOURCE = """interface Seeded {
     static func seed(n: Int) -> Self
@@ -49,7 +51,7 @@ async def test_static_function_hover(client, tmp_path):
             uri=uri, language_id="iron", version=1, text=SOURCE)))
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0)
+        timeout=REQUEST_TIMEOUT_SECONDS)
     doc = types.TextDocumentIdentifier(uri=uri)
 
     constrained = await client.text_document_hover_async(types.HoverParams(

@@ -121,6 +121,10 @@ FILES = {
 }
 
 
+# A wait only catches a hang: far beyond what a slow machine needs.
+HANG_S = 120.0
+
+
 class Client:
     def __init__(self, ironls, root):
         self.root = root
@@ -164,7 +168,7 @@ class Client:
         elif "id" in msg and "method" in msg:      # a request from the server
             self.send({"jsonrpc": "2.0", "id": msg["id"], "result": None})
 
-    def request(self, method, params, wait=60.0):
+    def request(self, method, params, wait=HANG_S):
         self.next_id += 1
         rid = self.next_id
         self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
@@ -179,9 +183,9 @@ class Client:
                     raise AssertionError("%s failed: %s" % (method, msg["error"]))
                 return msg.get("result")
             self._absorb(msg)
-        raise AssertionError("%s: no response" % method)
+        raise AssertionError("hung: %s: no response within %g s" % (method, wait))
 
-    def pump(self, until, wait=60.0):
+    def pump(self, until, wait=HANG_S):
         """Read notifications until until() holds."""
         end = time.time() + wait
         while time.time() < end:
@@ -206,7 +210,7 @@ class Client:
     def diagnostics(self, rel):
         uri = self.uri(rel)
         if not self.pump(lambda: uri in self.diags):
-            raise AssertionError("no diagnostics published for " + rel)
+            raise AssertionError("hung: no diagnostics published for %s within %g s" % (rel, HANG_S))
         return self.diags[uri]
 
     def at(self, rel, needle, offset=0):

@@ -132,6 +132,18 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
             TIMEOUT 120
             ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}")
 
+        # ironls exits within two seconds of its standard input closing:
+        # a time, so by hand (#1825). lsp_smoke runs the same file with a
+        # limit that only ends a hang.
+        iron_perf_manual_test(perf_lsp_parent_death
+            LABELS lsp
+            ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1" "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}
+                ${Python3_EXECUTABLE} -m pytest
+                ${CMAKE_CURRENT_SOURCE_DIR}/test_parent_death.py
+                --lsp-binary=$<TARGET_FILE:ironls>
+                -v --tb=short -p no:cacheprovider)
+
         # Phase 3 Plan 01 Wave 0: lsp_nav_smoke -- 7 pytest stubs under
         # tests/lsp/smoke/nav/ for the NAV endpoints. Stubs use
         # pytestmark = pytest.mark.skip so the target exits 0 until Plans

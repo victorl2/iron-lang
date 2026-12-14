@@ -12,6 +12,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_prepare_on_object(client, tmp_path):
@@ -33,10 +35,10 @@ async def test_prepare_on_object(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -46,10 +48,10 @@ async def test_prepare_on_object(client, tmp_path):
                     position=types.Position(line=0, character=8),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/prepareTypeHierarchy did not respond within 5s")
+        pytest.fail(hung("textDocument/prepareTypeHierarchy response"))
 
     # Server MUST respond.  Accept None (no item at cursor), list, or
     # tuple (pygls variants).  MethodNotFound would have raised.
@@ -75,10 +77,10 @@ async def test_prepare_on_whitespace_returns_none(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -88,10 +90,10 @@ async def test_prepare_on_whitespace_returns_none(client, tmp_path):
                     position=types.Position(line=0, character=50),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/prepareTypeHierarchy did not respond within 5s")
+        pytest.fail(hung("textDocument/prepareTypeHierarchy response"))
 
     # Cursor far past end-of-line -> no item expected.
     if result is not None:

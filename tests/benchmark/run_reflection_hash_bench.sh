@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# The derived hash of an object equals the hand-written one, and (only with
+# IRON_PERF_ASSERT=1, the CTest label perf-manual: no test of the suite
+# passes or fails by a time, #1825) neither is more than twice as slow as
+# the other, best of five trials.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -9,7 +13,9 @@ trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 "$IRONC" build --release "$SCRIPT_DIR/reflection_hash_bench.iron"
 BEST_RATIO=
-for trial in 1 2 3 4 5; do
+TRIALS="1"
+[ "${IRON_PERF_ASSERT:-0}" = 1 ] && TRIALS="1 2 3 4 5"
+for trial in $TRIALS; do
     OUTPUT=$(./reflection_hash_bench)
 
     DERIVED_HASH=$(printf '%s\n' "$OUTPUT" | sed -n 's/^derived_hash=//p')
@@ -30,7 +36,10 @@ for trial in 1 2 3 4 5; do
     fi
 done
 
-awk -v ratio="$BEST_RATIO" 'BEGIN { exit !(ratio <= 2.0) }'
-
 echo "reflection hash matches manual hash: $DERIVED_HASH"
-echo "best derived/manual slower-side ratio from 5 trials: $BEST_RATIO"
+if [ "${IRON_PERF_ASSERT:-0}" = 1 ]; then
+    awk -v ratio="$BEST_RATIO" 'BEGIN { exit !(ratio <= 2.0) }'
+    echo "best derived/manual slower-side ratio from 5 trials: $BEST_RATIO"
+else
+    echo "derived/manual slower-side ratio, one trial, no limit: $BEST_RATIO"
+fi

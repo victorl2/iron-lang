@@ -449,8 +449,10 @@ option(IRON_BUILD_LSP "Build ironls (Iron language server)" ON)
 # ── Tests ──────────────────────────────────────────────────────────────────
 enable_testing()
 
-# Keep the committed TIMEOUT values useful as hang detectors on a quiet
-# machine, while allowing a contended CI host to scale every row uniformly.
+# A TIMEOUT ends a hang; it is at least ten times what the test usually
+# takes and never under the floor of cmake/TestTimeouts.cmake (#1825). A
+# host that is slower still (a sanitizer build on a hosted Mac) scales
+# every row uniformly with IRON_TEST_TIMEOUT_SCALE.
 # Defining a wrapper at the command boundary avoids scattering arithmetic
 # through hundreds of test declarations. CMake exposes the shadowed built-in
 # command with an underscore prefix.
@@ -461,6 +463,12 @@ if(IRON_TEST_TIMEOUT_SCALE STREQUAL "")
         "Positive integer multiplier applied to every CTest TIMEOUT" FORCE)
 endif()
 
+set(IRON_TEST_TIMEOUT_FLOOR 900 CACHE STRING
+    "Smallest CTest TIMEOUT of any test, in seconds, before IRON_TEST_TIMEOUT_SCALE")
+if(NOT IRON_TEST_TIMEOUT_FLOOR MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR
+        "IRON_TEST_TIMEOUT_FLOOR must be a positive integer; got '${IRON_TEST_TIMEOUT_FLOOR}'")
+endif()
 set(IRON_TEST_JOBS "4" CACHE STRING
     "Worker budget reserved by internally parallel CTest rows")
 if(NOT IRON_TEST_JOBS MATCHES "^[1-9][0-9]*$")
@@ -487,6 +495,46 @@ function(set_tests_properties)
     endforeach()
     string(APPEND _iron_call ")")
     cmake_language(EVAL CODE "${_iron_call}")
+endfunction()
+
+# No test of the suite passes or fails by a wall-clock time (#1825,
+# docs/dev/ci-gates.md). The tests that do assert on an elapsed time, a
+# ratio of times or a throughput are performance checks, run by hand now
+# and then: they carry the label `perf-manual` and are registered only with
+# -DIRON_PERF_TESTS=ON, so no ctest command of a workflow, of the quick
+# subset or of a developer selects them by accident. scripts/perf_manual.sh
+# is the one command that runs them. A script that has both kinds of check
+# keeps its time limits behind IRON_PERF_ASSERT=1, which these tests set.
+option(IRON_PERF_TESTS
+    "Register the performance checks of the CTest label perf-manual (not a gate)" OFF)
+# iron_perf_manual_test(<name> [LABELS l...] [TIMEOUT s] [PASS re] [FAIL re]
+#                       [ENVIRONMENT e...] COMMAND cmd...)
+function(iron_perf_manual_test name)
+    if(NOT IRON_PERF_TESTS)
+        return()
+    endif()
+    cmake_parse_arguments(_pm "" "TIMEOUT;PASS;FAIL" "LABELS;ENVIRONMENT;COMMAND" ${ARGN})
+    if(NOT _pm_COMMAND)
+        message(FATAL_ERROR "iron_perf_manual_test(${name}): no COMMAND")
+    endif()
+    if(NOT _pm_TIMEOUT)
+        set(_pm_TIMEOUT 3600)
+    endif()
+    add_test(NAME ${name} COMMAND ${_pm_COMMAND})
+    set(_pm_labels perf-manual ${_pm_LABELS})
+    set(_pm_env IRON_PERF_ASSERT=1 ${_pm_ENVIRONMENT})
+    # Timings: one at a time, so the tests do not slow each other.
+    set_tests_properties(${name} PROPERTIES
+        LABELS "${_pm_labels}"
+        ENVIRONMENT "${_pm_env}"
+        RUN_SERIAL TRUE
+        TIMEOUT ${_pm_TIMEOUT})
+    if(_pm_PASS)
+        set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${_pm_PASS}")
+    endif()
+    if(_pm_FAIL)
+        set_tests_properties(${name} PROPERTIES FAIL_REGULAR_EXPRESSION "${_pm_FAIL}")
+    endif()
 endfunction()
 
 # The corpus oracles whose subject is the generated program or a result
@@ -616,13 +664,28 @@ if(NOT WIN32)
         LABELS "integration;oracle;reflection"
         TIMEOUT 60)
 
+    # The derived hash equals the hand-written one. That it is no more
+    # than twice as slow is a performance check (#1825): by hand, below.
     add_test(
-        NAME reflection_hash_benchmark
+        NAME reflection_hash_matches_manual
         COMMAND ${CMAKE_SOURCE_DIR}/tests/benchmark/run_reflection_hash_bench.sh
                 $<TARGET_FILE:ironc>)
-    set_tests_properties(reflection_hash_benchmark PROPERTIES
-        LABELS "benchmark;reflection"
-        TIMEOUT 60)
+    set_tests_properties(reflection_hash_matches_manual PROPERTIES
+        LABELS "integration;reflection"
+        PASS_REGULAR_EXPRESSION "reflection hash matches manual hash")
+    iron_perf_manual_test(reflection_hash_benchmark
+        LABELS benchmark reflection
+        PASS "best derived/manual slower-side ratio"
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/benchmark/run_reflection_hash_bench.sh
+                $<TARGET_FILE:ironc>)
+endif()
+# Programs that check a time: by hand (tests/perf, #1825).
+if(NOT WIN32)
+    iron_perf_manual_test(perf_http_keep_alive_latency
+        LABELS networking
+        PASS "answered 400 of 400, connections 48"
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/perf/run_program.sh $<TARGET_FILE:ironc>
+                ${CMAKE_SOURCE_DIR}/tests/perf/http_keep_alive_latency.iron)
 endif()
 add_subdirectory(tests/compile_fail)
 add_subdirectory(tests/algorithms)
@@ -2120,6 +2183,15 @@ if(NOT WIN32)
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
     set_tests_properties(test_ml_backend test_ml_backend_asan test_ml_backend_tsan test_ml_gpu PROPERTIES
         LABELS "integration;ml" SKIP_RETURN_CODE 77 TIMEOUT 1200 PROCESSORS 2)
+    # The same on a CUDA device with "the GPU is faster than the CPU"
+    # required: a time, so by hand (#1825).
+    iron_perf_manual_test(perf_ml_gpu
+        LABELS ml gpu
+        COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
+    if(IRON_PERF_TESTS)
+        set_tests_properties(perf_ml_gpu PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
     # The generated operators (src/ml/gen): regenerating gives no diff, and
     # the inventory lists exactly the pinned LibTorch's overloads; the
     # parity cases compare generated operators with native C++ on the CPU,
@@ -2353,20 +2425,31 @@ if(NOT WIN32)
         ENVIRONMENT "IRON_TEST_TIME_SCALE=${_borrow_time_scale}"
         TIMEOUT ${_borrow_scale_timeout}
     )
+    # The same with its limit of three seconds on each shaped check.
+    iron_perf_manual_test(perf_borrow_scale
+        PASS "borrow_scale OK"
+        ENVIRONMENT "IRON_TEST_TIME_SCALE=${_borrow_time_scale}"
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_scale.sh $<TARGET_FILE:iron>)
     # Strict mode and the fully verified fact (#966).
-    # `--why` on a package with warm results: 100 ms from the command line,
-    # 50 ms from the language server on an unchanged document (#1154).
+    # `--why` on a package with warm results (#1154): it names the
+    # function, the language server agrees with the command line, and the
+    # answer follows an edit. How long it takes is not part of this test
+    # (#1825): test_borrow_why_time holds the times, by hand.
     if(TARGET ironls)
         add_test(
-            NAME test_borrow_why_time
+            NAME test_borrow_why_lsp
             COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_why_time.py
                     $<TARGET_FILE:iron> $<TARGET_FILE:ironls> ${CMAKE_SOURCE_DIR}
         )
-        set_tests_properties(test_borrow_why_time PROPERTIES
+        set_tests_properties(test_borrow_why_lsp PROPERTIES
             PASS_REGULAR_EXPRESSION "borrow_why_time OK"
-            ENVIRONMENT "IRON_TEST_TIME_SCALE=${_borrow_time_scale}"
-            TIMEOUT 300
+            TIMEOUT 900
         )
+        iron_perf_manual_test(test_borrow_why_time
+            PASS "borrow_why_time OK"
+            ENVIRONMENT "IRON_TEST_TIME_SCALE=${_borrow_time_scale}"
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_why_time.py
+                    $<TARGET_FILE:iron> $<TARGET_FILE:ironls> ${CMAKE_SOURCE_DIR})
     endif()
     add_test(
         NAME test_borrow_strict
@@ -2582,9 +2665,20 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 120
         PASS_REGULAR_EXPRESSION "borrow_stdlib_gate OK")
 
-    # The cost of the borrow pass on the standard library and examples/
-    # (#959). The limits are wide: they catch a rule that stops scaling,
-    # not a loaded machine. The measured numbers are in
+    # The borrow pass on the standard library and examples/ (#959): every
+    # file is checked with the pass off, without the cache, cold and warm,
+    # each check succeeds and the pass reports its time. The time itself is
+    # not part of this test (#1825).
+    add_test(NAME test_borrow_cost
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/scripts/bench_borrow_check.py
+            $<TARGET_FILE:ironc> --runs 1)
+    set_tests_properties(test_borrow_cost PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "total: check off"
+        FAIL_REGULAR_EXPRESSION "FAIL:")
+    # The cost of that pass, by hand. The limits are wide: they catch a
+    # rule that stops scaling. The measured numbers are in
     # docs/dev/BORROW-CHECK.md.
     # The absolute time limit holds for an uninstrumented compiler only: a
     # sanitizer build is several times slower, so it keeps the ratio checks.
@@ -2595,17 +2689,13 @@ if(UNIX)
     if(IRON_ENABLE_SANITIZERS)
         set(_borrow_cost_abs "")
     endif()
-    add_test(NAME test_borrow_cost
+    iron_perf_manual_test(perf_borrow_cost
+        LABELS borrow
+        PASS "total: check off" FAIL "FAIL:"
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/scripts/bench_borrow_check.py
             $<TARGET_FILE:ironc> --runs 3 --max-share 0.5 ${_borrow_cost_abs}
             --max-warm-ratio 1.25 --max-cold-ratio 1.75)
-    # Timings: run alone, so the rest of the suite does not skew them.
-    set_tests_properties(test_borrow_cost PROPERTIES
-        RUN_SERIAL TRUE
-        LABELS "integration;borrow" TIMEOUT 300
-        PASS_REGULAR_EXPRESSION "total: check off"
-        FAIL_REGULAR_EXPRESSION "FAIL:")
 
     if(NOT IRON_ENABLE_SANITIZERS AND UNIX)
         add_test(NAME test_diagnostic_budget
@@ -2626,21 +2716,29 @@ if(UNIX)
             PASS_REGULAR_EXPRESSION "check_field_scaling OK")
     endif()
 
-    # The cost of `ironc check` itself on programs that import every module
-    # and only `ml` (#1165): a lookup that scans every declaration once per
-    # call made it quadratic in what a program imports. The limit grows
-    # with the functions the program declares, and with the sanitizer scale.
+    # `ironc check` on programs that import every module and only `ml`,
+    # and on 2000 objects with three methods each (#1165, #1182): each
+    # check succeeds and the functions are counted. The time is not part of
+    # this test (#1825).
     add_test(NAME test_check_cost
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/scripts/bench_check_cost.py
+            $<TARGET_FILE:ironc> --runs 1 --many-methods 2000)
+    set_tests_properties(test_check_cost PROPERTIES
+        LABELS "integration" TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "check_cost OK"
+        FAIL_REGULAR_EXPRESSION "FAIL:")
+    # The cost of those checks, by hand: a lookup that scans every
+    # declaration once per call made it quadratic in what a program
+    # imports. The limit grows with the functions the program declares, and
+    # with the sanitizer scale.
+    iron_perf_manual_test(perf_check_cost
+        PASS "check_cost OK" FAIL "FAIL:"
+        ENVIRONMENT "IRON_TEST_TIME_SCALE=${_borrow_time_scale}"
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/scripts/bench_check_cost.py
             $<TARGET_FILE:ironc> --runs 3 --max-ms 250 --ms-per-function 0.12
             --many-methods 2000)
-    set_tests_properties(test_check_cost PROPERTIES
-        RUN_SERIAL TRUE
-        LABELS "integration" TIMEOUT ${_borrow_scale_timeout}
-        ENVIRONMENT "IRON_TEST_TIME_SCALE=${_borrow_time_scale}"
-        PASS_REGULAR_EXPRESSION "check_cost OK"
-        FAIL_REGULAR_EXPRESSION "FAIL:")
 
     # The checker against existing code: the fixtures written to show a
     # memory error must be rejected as traps.txt says, and every program
@@ -2699,9 +2797,11 @@ if(UNIX)
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_timeout_policy.py
             ${CMAKE_BINARY_DIR}
-            ${IRON_TEST_TIMEOUT_SCALE})
+            ${IRON_TEST_TIMEOUT_SCALE}
+            ${IRON_TEST_TIMEOUT_FLOOR}
+            ${IRON_PERF_TESTS})
     set_tests_properties(test_timeout_policy PROPERTIES
-        LABELS "unit;ci" TIMEOUT 30)
+        LABELS "unit;ci" PASS_REGULAR_EXPRESSION "timeout_policy OK")
 
     add_test(NAME test_aggregate_scheduling
         COMMAND ${Python3_EXECUTABLE}
@@ -2718,11 +2818,12 @@ if(UNIX)
     set_tests_properties(test_opt_parity_scheduling PROPERTIES
         LABELS "unit;oracle" TIMEOUT 30)
 
-    add_test(NAME benchmark_process_regressions
+    # The benchmark harness kills a process within seconds of its limit:
+    # a test of times, so by hand with the benchmarks it serves (#1825).
+    iron_perf_manual_test(benchmark_process_regressions
+        LABELS benchmark harness
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/benchmarks/test_benchmark_process.py)
-    set_tests_properties(benchmark_process_regressions PROPERTIES
-        LABELS "benchmark;harness" TIMEOUT 30)
 endif()
 # How much of the manual the suite exercises (scripts/spec_coverage.py):
 # fails when a syntax form, diagnostic code, library call or example the
@@ -3210,32 +3311,25 @@ if(Python3_EXECUTABLE)
     set_tests_properties(grammar_stdlib PROPERTIES LABELS "spec" TIMEOUT 300)
 endif()
 # run_benchmarks.sh is a POSIX shell script; Windows has no benchmark rows.
+# The benchmarks compare the time of an Iron program with that of its C
+# twin against a limit per problem: performance checks, by hand (#1825).
+# benchmark_smoke takes about 105 s on an idle machine.
 if(UNIX)
-add_test(NAME benchmark_smoke
-         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmarks/run_benchmarks.sh
-         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-# Runs alone (#325): it takes about 105 s on an idle machine and passed its
-# 240 s limit next to a parallel ctest, whose load also skews its timings.
-set_tests_properties(benchmark_smoke PROPERTIES
-    TIMEOUT 240
-    RUN_SERIAL TRUE
-    LABELS "benchmark"
-    ENVIRONMENT "IRONC_BINARY=$<TARGET_FILE:ironc>;IRON_BENCH_PROBLEMS=int32_array_sum,binary_tree_inorder,longest_common_subseq,kmp_pattern_match,heap_sort,closure_call_overhead,concurrency_parallel_sum,word_break")
+    iron_perf_manual_test(benchmark_smoke
+        LABELS benchmark
+        ENVIRONMENT "IRONC_BINARY=$<TARGET_FILE:ironc>"
+                    "IRON_BENCH_PROBLEMS=int32_array_sum,binary_tree_inorder,longest_common_subseq,kmp_pattern_match,heap_sort,closure_call_overhead,concurrency_parallel_sum,word_break"
+        COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmarks/run_benchmarks.sh)
+    if(IRON_BENCH_FULL_ROW)
+        iron_perf_manual_test(benchmark_full
+            LABELS benchmark benchmark-full
+            TIMEOUT 14400
+            ENVIRONMENT "IRONC_BINARY=$<TARGET_FILE:ironc>"
+            COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmarks/run_benchmarks.sh)
+    endif()
 endif()
-
-if(IRON_BENCH_FULL_ROW)
-    set(_bench_full_disabled NO)
-else()
-    set(_bench_full_disabled YES)
-endif()
-add_test(NAME benchmark_full
-         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmarks/run_benchmarks.sh
-         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-set_tests_properties(benchmark_full PROPERTIES
-    TIMEOUT 2700
-    LABELS "benchmark;benchmark-full"
-    DISABLED ${_bench_full_disabled}
-    ENVIRONMENT "IRONC_BINARY=$<TARGET_FILE:ironc>")
 
 # Phase 5 Plan 05-02 (D-10) -- test_fmt_single_call_site grep-invariant.
 #
@@ -4852,3 +4946,7 @@ endif()
 # would replace it.
 add_subdirectory(tests/quick)
 include(cmake/QuickTests.cmake)
+
+# The floor under every test's time limit (#1825): after the last test is
+# registered.
+include(cmake/TestTimeouts.cmake)

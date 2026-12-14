@@ -34,6 +34,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 # PARM-01 trigger: read-only parameter direct rebind. Triggers
 # IRON_ERR_PARM_READ_ONLY=266 from src/analyzer/typecheck.c
 # IRON_NODE_ASSIGN handler when sym_kind == IRON_SYM_PARAM and the
@@ -96,7 +98,7 @@ async def test_parm_read_only_mutation_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -140,7 +142,7 @@ async def test_parm_var_slot_needs_mut_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (

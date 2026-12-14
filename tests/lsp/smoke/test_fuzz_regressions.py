@@ -9,6 +9,7 @@ import os
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
 from smoke_client_setup import default_init_params, install_register_capability_handler
 
 
@@ -18,7 +19,7 @@ def _open(client, uri, text, version=1):
                                              version=version, text=text)))
 
 
-async def _diagnostics_for_version(client, uri, version, timeout=10.0):
+async def _diagnostics_for_version(client, uri, version, timeout=REQUEST_TIMEOUT_SECONDS):
     """The diagnostics published for `uri` at `version`; fails when the
     server publishes no diagnostics with that version."""
     loop = asyncio.get_running_loop()
@@ -36,7 +37,7 @@ async def _diagnostics_for_version(client, uri, version, timeout=10.0):
         seen.append(params.version)
         if params.version == version:
             return params.diagnostics
-    pytest.fail(f"no diagnostics for version {version}; published versions {seen}")
+    pytest.fail(hung(f"diagnostics for version {version}") + f"; published versions {seen}")
 
 
 def _line_units(line, enc):
@@ -173,7 +174,7 @@ async def test_workspace_symbol_uses_current_open_buffer(lsp_binary, tmp_path):
         await _diagnostics_for_version(c, uri, 2)
 
         result = await asyncio.wait_for(c.workspace_symbol_async(
-            types.WorkspaceSymbolParams(query="")), timeout=10.0)
+            types.WorkspaceSymbolParams(query="")), timeout=REQUEST_TIMEOUT_SECONDS)
         own = [s for s in result or [] if s.location.uri == uri]
         assert [s.name for s in own] == ["x"], own
         for symbol in own:
@@ -213,7 +214,7 @@ async def test_pull_diagnostics_always_answered(lsp_binary, tmp_path):
         unknown = (tmp_path / "never_opened.iron").as_uri()
         rep = await asyncio.wait_for(c.text_document_diagnostic_async(
             types.DocumentDiagnosticParams(
-                text_document=types.TextDocumentIdentifier(uri=unknown))), timeout=5.0)
+                text_document=types.TextDocumentIdentifier(uri=unknown))), timeout=REQUEST_TIMEOUT_SECONDS)
         assert rep is not None and len(rep.items) == 0, rep
 
         uri = (tmp_path / "closing.iron").as_uri()
@@ -222,7 +223,7 @@ async def test_pull_diagnostics_always_answered(lsp_binary, tmp_path):
             text_document=types.TextDocumentIdentifier(uri=uri)))
         c.text_document_did_close(types.DidCloseTextDocumentParams(
             text_document=types.TextDocumentIdentifier(uri=uri)))
-        rep = await asyncio.wait_for(fut, timeout=5.0)
+        rep = await asyncio.wait_for(fut, timeout=REQUEST_TIMEOUT_SECONDS)
         assert rep is not None
     finally:
         await _stop(c)
@@ -251,7 +252,7 @@ async def test_defer_free_snippet_with_other_candidates(lsp_binary, tmp_path):
         _open(c, uri, text)
         res = await asyncio.wait_for(c.text_document_completion_async(types.CompletionParams(
             text_document=types.TextDocumentIdentifier(uri=uri),
-            position=types.Position(line=3, character=7))), timeout=10.0)
+            position=types.Position(line=3, character=7))), timeout=REQUEST_TIMEOUT_SECONDS)
         items = res.items if hasattr(res, "items") else res
         labels = [i.label for i in items or []]
         assert "defer free buffer" in labels, labels
@@ -259,7 +260,7 @@ async def test_defer_free_snippet_with_other_candidates(lsp_binary, tmp_path):
         # still alive
         await asyncio.wait_for(c.text_document_hover_async(types.HoverParams(
             text_document=types.TextDocumentIdentifier(uri=uri),
-            position=types.Position(line=2, character=9))), timeout=10.0)
+            position=types.Position(line=2, character=9))), timeout=REQUEST_TIMEOUT_SECONDS)
     finally:
         await _stop(c)
 
@@ -327,7 +328,7 @@ async def test_formatting_edit_ends_at_the_document_end(lsp_binary, tmp_path):
         edits = await asyncio.wait_for(c.text_document_formatting_async(
             types.DocumentFormattingParams(
                 text_document=types.TextDocumentIdentifier(uri=uri),
-                options=types.FormattingOptions(tab_size=4, insert_spaces=True))), timeout=10.0)
+                options=types.FormattingOptions(tab_size=4, insert_spaces=True))), timeout=REQUEST_TIMEOUT_SECONDS)
         assert edits, edits
         assert edits[-1].range.end == types.Position(line=3, character=6), edits[-1].range
     finally:
@@ -347,7 +348,7 @@ async def test_tuple_binding_symbol_has_a_name(client, tmp_path):
     _open(client, uri, text)
     syms = await asyncio.wait_for(client.text_document_document_symbol_async(
         types.DocumentSymbolParams(text_document=types.TextDocumentIdentifier(uri=uri))),
-        timeout=10.0)
+        timeout=REQUEST_TIMEOUT_SECONDS)
 
     def names(ss):
         for s in ss or []:
@@ -387,21 +388,22 @@ async def test_workspace_symbol_uses_unsaved_document_ranges(lsp_binary, tmp_pat
         # makes the test fail on the old implementation instead of passing
         # vacuously when the background index has not finished yet.
         loop = asyncio.get_running_loop()
-        end = loop.time() + 10.0
+        end = loop.time() + REQUEST_TIMEOUT_SECONDS
         while True:
             saved_symbols = await c.workspace_symbol_async(
                 types.WorkspaceSymbolParams(query="alphabeticallyLongName"))
             if saved_symbols:
                 break
             if loop.time() >= end:
-                pytest.fail("workspace index did not expose the saved symbol")
+                pytest.fail("hung: workspace index did not expose the saved symbol "
+                            f"within {REQUEST_TIMEOUT_SECONDS:g} s")
             await asyncio.sleep(0.05)
 
         c.text_document_did_change(types.DidChangeTextDocumentParams(
             text_document=types.VersionedTextDocumentIdentifier(uri=uri, version=2),
             content_changes=[types.TextDocumentContentChangeWholeDocument(text=current)]))
         symbols = await asyncio.wait_for(c.workspace_symbol_async(
-            types.WorkspaceSymbolParams(query="a")), timeout=10.0)
+            types.WorkspaceSymbolParams(query="a")), timeout=REQUEST_TIMEOUT_SECONDS)
         assert symbols
         in_file = [s for s in symbols if s.location.uri == uri]
         assert in_file
@@ -425,7 +427,7 @@ async def test_close_clears_published_diagnostics(client, tmp_path):
     client.text_document_did_close(types.DidCloseTextDocumentParams(
         text_document=types.TextDocumentIdentifier(uri=uri)))
     loop = asyncio.get_running_loop()
-    end = loop.time() + 10.0
+    end = loop.time() + REQUEST_TIMEOUT_SECONDS
     while loop.time() < end:
         params = await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
@@ -433,7 +435,7 @@ async def test_close_clears_published_diagnostics(client, tmp_path):
         if params.uri == uri and params.version is None:
             assert len(params.diagnostics) == 0
             return
-    pytest.fail("no cleared publishDiagnostics after didClose")
+    pytest.fail(hung("cleared publishDiagnostics after didClose"))
 
 
 def _apply_utf16(text, edits):
@@ -472,7 +474,7 @@ async def test_range_formatting_whole_crlf_document(lsp_binary, tmp_path):
                 range=types.Range(start=types.Position(line=0, character=0),
                                   end=types.Position(line=4, character=0)),
                 options=types.FormattingOptions(tab_size=4, insert_spaces=True))),
-            timeout=10.0)
+            timeout=REQUEST_TIMEOUT_SECONDS)
         out = _apply_utf16(text, edits or [])
         assert out.count("\n") == out.count("\r\n"), repr(out)
         assert out.startswith("-- header\r\n"), repr(out)
@@ -502,7 +504,7 @@ async def test_forgotten_free_quickfix_names_the_binding(client, tmp_path):
     assert w, diags
     res = await asyncio.wait_for(client.text_document_code_action_async(types.CodeActionParams(
         text_document=types.TextDocumentIdentifier(uri=uri), range=w[0].range,
-        context=types.CodeActionContext(diagnostics=w))), timeout=10.0)
+        context=types.CodeActionContext(diagnostics=w))), timeout=REQUEST_TIMEOUT_SECONDS)
     titles = [a.title for a in res or []]
     assert "Insert 'defer free buf'" in titles, titles
 
@@ -525,7 +527,7 @@ async def test_signature_help_documentation(client, tmp_path):
     res = await asyncio.wait_for(client.text_document_signature_help_async(
         types.SignatureHelpParams(text_document=types.TextDocumentIdentifier(uri=uri),
                                   position=types.Position(line=6, character=18))),
-        timeout=10.0)
+        timeout=REQUEST_TIMEOUT_SECONDS)
     assert res and res.signatures, res
     doc = res.signatures[0].documentation
     doc = getattr(doc, "value", doc)
@@ -547,7 +549,7 @@ async def test_range_formatting_last_line_without_newline(lsp_binary, tmp_path):
                 range=types.Range(start=types.Position(line=0, character=0),
                                   end=types.Position(line=2, character=4)),
                 options=types.FormattingOptions(tab_size=4, insert_spaces=True))),
-            timeout=10.0)
+            timeout=REQUEST_TIMEOUT_SECONDS)
         assert edits
         for e in edits:
             _assert_in_document(text, e.range, "utf-16")
@@ -583,5 +585,5 @@ async def test_deep_expression_analyzed(client, tmp_path):
     text = ("func main() {\n    val y = 1\n    val x = " + " + ".join(["y"] * 1000)
             + "\n    val bad: Int = \"text\"\n}\n")
     _open(client, uri, text)
-    diags = await _diagnostics_for_version(client, uri, 1, timeout=60.0)
+    diags = await _diagnostics_for_version(client, uri, 1)
     assert any(d.code == "E0202" or "mismatch" in d.message for d in diags), diags

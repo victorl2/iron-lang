@@ -15,6 +15,8 @@ import pytest
 from lsprotocol import types
 from pytest_lsp import ClientServerConfig
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 def _install_feature_stubs(lsp_client) -> None:
     # Newer pygls (>= 2.1) pre-registers some of these
@@ -89,10 +91,10 @@ async def test_formatting_reloads_on_iron_toml_change(
                 lsp_client.wait_for_notification(
                     types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS,
                 ),
-                timeout=5.0,
+                timeout=REQUEST_TIMEOUT_SECONDS,
             )
         except asyncio.TimeoutError:
-            pass
+            pytest.fail(hung("publishDiagnostics"))
 
         # First format: expects 2-space indent from iron.toml.
         edits1 = await asyncio.wait_for(
@@ -106,7 +108,7 @@ async def test_formatting_reloads_on_iron_toml_change(
                     ),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         assert isinstance(edits1, (list, tuple)) and len(edits1) == 1
         body1 = edits1[0].new_text
@@ -131,8 +133,8 @@ async def test_formatting_reloads_on_iron_toml_change(
                 ],
             ),
         )
-        # Small settle window so the reload happens before the next request.
-        await asyncio.sleep(0.2)
+        # The server handles its input in order: it has reloaded the
+        # manifest before it reads the next request.
 
         # Second format: should pick up the new 4-space indent.
         edits2 = await asyncio.wait_for(
@@ -146,7 +148,7 @@ async def test_formatting_reloads_on_iron_toml_change(
                     ),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         assert isinstance(edits2, (list, tuple)) and len(edits2) == 1
         body2 = edits2[0].new_text

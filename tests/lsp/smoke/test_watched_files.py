@@ -11,9 +11,22 @@ notification without crashing.
 """
 from __future__ import annotations
 
-import asyncio
 import pytest
 from lsprotocol import types
+
+from request_timeout import must_arrive
+
+
+async def _round_trip(client) -> None:
+    """Send a request and wait for its answer.
+
+    The server handles its input in order, so when the answer arrives it
+    has handled everything sent before the request, and everything it
+    wrote before the answer has been read.
+    """
+    await must_arrive(
+        client.workspace_symbol_async(types.WorkspaceSymbolParams(query="")),
+        "workspace/symbol response")
 
 
 @pytest.mark.asyncio
@@ -32,8 +45,8 @@ async def test_accepts_watched_files_notification(client, tmp_path):
         ),
     )
     # Notifications don't get a response; we just need the server to
-    # still be alive afterwards.
-    await asyncio.sleep(0.1)
+    # still be alive afterwards: it answers a request sent after them.
+    await _round_trip(client)
     assert client.error is None
 
 
@@ -46,9 +59,10 @@ async def test_register_capability_is_sent_post_initialize(client):
     pygls collects inbound registerCapability requests on the client
     protocol; we inspect the last-seen registrations set.
     """
-    # Give the server a moment to send client/registerCapability if
-    # it hasn't already by now.
-    await asyncio.sleep(0.2)
+    # The server sends client/registerCapability while it handles
+    # `initialized`, so it has been read by the time a later request is
+    # answered.
+    await _round_trip(client)
 
     # pytest-lsp's LanguageClient auto-handles registerCapability via
     # a default responder. The registrations land somewhere on the

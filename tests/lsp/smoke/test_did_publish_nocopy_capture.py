@@ -8,6 +8,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 _SOURCE = (
     "nocopy object Res {\n"
     "    val id: Int\n"
@@ -32,7 +34,7 @@ async def test_nocopy_capture_full_message(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = [d for d in client.diagnostics.get(uri, []) if str(d.code).endswith("286")]
     assert len(diags) == 1, f"expected one E0286, got {client.diagnostics.get(uri, [])!r}"

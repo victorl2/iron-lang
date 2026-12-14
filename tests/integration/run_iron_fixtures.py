@@ -38,8 +38,10 @@ def run_command(command, source, phase, timeout):
 def run(compiler, source):
     with tempfile.TemporaryDirectory() as directory:
         exe = Path(directory) / "fixture"
-        run_command([compiler, "build", source, "-o", exe], source, "build", 120)
-        stdout, stderr = run_command([exe], source, "execution", 20)
+        # Hang guards: ten minutes for a build that takes seconds, five
+        # for a run that takes milliseconds (#1825).
+        run_command([compiler, "build", source, "-o", exe], source, "build", 600)
+        stdout, stderr = run_command([exe], source, "execution", 300)
         expected = source.with_suffix(".expected")
         if expected.exists() and stdout != expected.read_bytes():
             sys.stderr.buffer.write(stdout + stderr)

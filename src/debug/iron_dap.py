@@ -1615,8 +1615,11 @@ class Proxy:
 
     def exit_detail(self):
         # Closing the pipes can precede the OS publishing the exit status.
+        # The wait returns as soon as the status is there; on a busy
+        # machine that took longer than a quarter of a second, and the
+        # message then lost the exit code (#1825).
         try:
-            code = self.child.wait(timeout=0.25)
+            code = self.child.wait(timeout=10)
         except subprocess.TimeoutExpired:
             code = None
         return debugger_exit_message(self.adapter_path, code)

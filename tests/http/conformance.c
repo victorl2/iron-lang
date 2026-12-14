@@ -12,6 +12,10 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+/* The limit of every read, send and accept that must succeed here: it ends
+ * a hang, and a machine busy with other work does not reach it (#1825). */
+#define IO_TIMEOUT_MS 120000
+
 static int failures;
 
 #define CHECK(cond, ...) do { \
@@ -83,7 +87,7 @@ static Iron_HttpRequest parse_request(const char *wire, size_t len,
     }
     Iron_HttpConnection connection = {pair[1]};
     out = Iron_httpconnection_read_request(
-        connection, max_header, max_body, 3000);
+        connection, max_header, max_body, IO_TIMEOUT_MS);
     (void)pthread_join(thread, NULL);
     close(pair[0]);
     Iron_httpconnection_close(connection);
@@ -256,9 +260,9 @@ static void test_pipelined_requests(void) {
     CHECK(write_all(pair[0], (const uint8_t *)wire, strlen(wire)), "pipeline write");
     (void)shutdown(pair[0], SHUT_WR);
     Iron_HttpConnection connection = {pair[1]};
-    Iron_HttpRequest one = Iron_httpconnection_read_request(connection, 4096, 4096, 1000);
-    Iron_HttpRequest two = Iron_httpconnection_read_request(connection, 4096, 4096, 1000);
-    Iron_HttpRequest three = Iron_httpconnection_read_request(connection, 4096, 4096, 1000);
+    Iron_HttpRequest one = Iron_httpconnection_read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
+    Iron_HttpRequest two = Iron_httpconnection_read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
+    Iron_HttpRequest three = Iron_httpconnection_read_request(connection, 4096, 4096, IO_TIMEOUT_MS);
     CHECK(one.error == 0 && string_is(one.path, "/one"), "pipeline first");
     CHECK(two.error == 0 && string_is(two.path, "/two") && string_is(two.body, "two"),
           "pipeline second");
@@ -279,7 +283,7 @@ typedef struct ExpectReader {
 static void *read_expected_request(void *arg) {
     ExpectReader *reader = (ExpectReader *)arg;
     reader->result = Iron_httpconnection_read_request(
-        reader->connection, 4096, 4096, 3000);
+        reader->connection, 4096, 4096, IO_TIMEOUT_MS);
     return NULL;
 }
 
@@ -317,7 +321,7 @@ static void test_body_free_serialization(void) {
             statuses[i], istr("X-Test: yes"), istr("must-not-be-sent"));
         Iron_HttpConnection connection = {pair[1]};
         int64_t error = Iron_httpconnection_send_response(
-            connection, response, 1000);
+            connection, response, IO_TIMEOUT_MS);
         (void)shutdown(pair[1], SHUT_WR);
         char wire[512];
         ssize_t n = recv(pair[0], wire, sizeof(wire) - 1, 0);
@@ -345,13 +349,13 @@ typedef struct RawResponseServer {
 
 static void *serve_raw_response(void *arg) {
     RawResponseServer *server = (RawResponseServer *)arg;
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(server->server, 3000);
+    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(server->server, IO_TIMEOUT_MS);
     if (accepted.error != 0) {
         server->error = accepted.error;
         return NULL;
     }
     Iron_HttpRequest request = Iron_httpconnection_read_request(
-        accepted.connection, 4096, 4096, 3000);
+        accepted.connection, 4096, 4096, IO_TIMEOUT_MS);
     if (request.error != 0) {
         server->error = request.error;
     } else {
@@ -394,7 +398,7 @@ static Iron_HttpResponse parse_response_split(
     (void)snprintf(url, sizeof(url), "http://127.0.0.1:%lld/test",
                    (long long)port);
     out = Iron_http_request(istr(method), istr(url), istr(""), istr(""),
-                            max_body, 3000);
+                            max_body, IO_TIMEOUT_MS);
     (void)pthread_join(thread, NULL);
     CHECK(server.error == 0, "raw response server error %lld",
           (long long)server.error);

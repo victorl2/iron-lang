@@ -26,6 +26,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 def _open(client, uri: str, src: str) -> None:
     client.text_document_did_open(
@@ -37,14 +39,14 @@ def _open(client, uri: str, src: str) -> None:
     )
 
 
-async def _settle(client, timeout: float = 5.0) -> None:
+async def _settle(client, timeout: float = REQUEST_TIMEOUT_SECONDS) -> None:
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
             timeout=timeout,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
 
 @pytest.mark.asyncio
@@ -99,7 +101,7 @@ async def test_on_type_emits_indent_edit(client, tmp_path):
                 ),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
 
     assert isinstance(edits, (list, tuple)), f"expected list, got {type(edits).__name__}"
@@ -142,7 +144,7 @@ async def test_on_type_inside_string_returns_empty(client, tmp_path):
                 ),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
 
     assert isinstance(edits, (list, tuple)), f"expected list, got {type(edits).__name__}"

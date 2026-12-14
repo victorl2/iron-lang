@@ -13,6 +13,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 def _open(client, uri: str, src: str) -> None:
     client.text_document_did_open(
@@ -24,14 +26,14 @@ def _open(client, uri: str, src: str) -> None:
     )
 
 
-async def _settle(client, timeout: float = 5.0) -> None:
+async def _settle(client, timeout: float = REQUEST_TIMEOUT_SECONDS) -> None:
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
             timeout=timeout,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
 
 @pytest.mark.asyncio
@@ -59,24 +61,19 @@ async def test_formatting_refuses_on_parse_error(client, broken_iron_source, tmp
                 ),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
 
     # Spec-compliant refusal: empty list, NOT null, NOT MethodNotFound.
     assert isinstance(edits, (list, tuple)), f"expected list, got {type(edits).__name__}: {edits!r}"
     assert len(edits) == 0, f"expected empty refusal, got {edits!r}"
 
-    # Give the log notification a moment to arrive (it can be out-of-band
-    # with respect to the response).
-    await asyncio.sleep(0.1)
-
-    # At least one Info log message should have arrived. If the transport
-    # delivered the response before the notification we tolerate a small
-    # race (skip if none captured rather than deflake CI).
+    # The server writes the Info log message before the response to the
+    # request it refuses, and its output is read in order, so the message
+    # has arrived by now.
     captured = client.log_messages[log_start:]
     info_msgs = [p for p in captured if getattr(p, "type", None) == types.MessageType.Info]
-    if info_msgs:
-        assert any("format" in (getattr(m, "message", "") or "").lower()
-                   for m in info_msgs), (
-            f"expected a formatting-related Info log, got {info_msgs!r}"
-        )
+    assert any("format" in (getattr(m, "message", "") or "").lower()
+               for m in info_msgs), (
+        f"expected a formatting-related Info log, got {captured!r}"
+    )
