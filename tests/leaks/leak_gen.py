@@ -2310,8 +2310,15 @@ func main(args: [String]) {
             acc += one(which, it)
         }
     }
+    // Tasks nothing awaited: wait for their last statement, then for the
+    // drop of their results, which follows it.
     var waited = 0
-    while (finished.get() != expected.get() or made.get() != dropped.get() + at_start) and waited < 5000 {
+    while finished.get() != expected.get() and waited < 20000 {
+        Time.sleep(1)
+        waited += 1
+    }
+    waited = 0
+    while expected.get() > 0 and made.get() != dropped.get() + at_start and waited < 20000 {
         Time.sleep(1)
         waited += 1
     }
@@ -2382,9 +2389,10 @@ FIXED = [
     'l_h_l_res', 'm_e_res', 'e_l_shape', 'sh_h_l_res', 'h_l_ev', 'l_c_res', 'o_h_shres',
 ]
 
-# A few kinds whose programs together reach every scenario and the kinds
-# that have failed before: what a pull request runs.
-QUICK = ['res', 'l_bag', 'm_shape', 'o_ev', 'c_shres', 'set_str']
+# A few programs that together reach every scenario, and the ones that
+# have failed before (a captured tuple, a cleared bounded vector): what
+# every pull request runs.
+QUICK = ['res', 'l_bag', 'm_shape', 't_str', 'c_shres', 'lists']
 
 
 def main(argv):

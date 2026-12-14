@@ -27,6 +27,8 @@ what to use when measuring one kind closely.
 --quick     the kinds of `leak_gen.py --quick-list`, few iterations: fits
             the quick subset. Resident memory cannot show a small leak in a
             run this short; the counts and valgrind do.
+--suite     every fixed program, 2000 iterations and a run under valgrind:
+            what the full test suite runs.
 --nightly   every fixed kind and 40 random ones, 200000 iterations each
             (several million create, use, store, replace and drop steps per
             scenario family), valgrind on a short run of each.
@@ -184,7 +186,7 @@ def self_test(ironc, outdir, use_valgrind):
     """The program that leaks on purpose: every scenario must be reported."""
     name = leak_gen.SELFTEST
     _, manifest = leak_gen.program_by_name(name)
-    _, fails = one_program(ironc, outdir, name, 200000, 24, use_valgrind, True)
+    _, fails = one_program(ironc, outdir, name, 40000, 24, use_valgrind, True)
     ok = True
     for s in manifest['scenarios']:
         mine = [f for f in fails if 'scenario %s ' % s['name'] in f]
@@ -196,7 +198,7 @@ def self_test(ironc, outdir, use_valgrind):
             seen = seen and by_count
         print('%s self-test scenario %s: resident memory %s, valgrind %s%s'
               % ('ok  ' if seen else 'FAIL', s['name'], 'reported' if by_rss else 'MISSED',
-                 ('reported' if by_valgrind else 'MISSED') if use_valgrind else 'not installed',
+                 ('reported' if by_valgrind else 'MISSED') if use_valgrind else 'not run',
                  ', drop count reported' if by_count else ''))
         ok = ok and seen
     return ok
@@ -220,7 +222,10 @@ def main(argv):
         a = rest[i]
         if a == '--quick':
             names += leak_gen.QUICK
-            iters, viters = 1500, 12
+            iters, viters = 3000, 12
+        elif a == '--suite':
+            names += leak_gen.feature_names() + leak_gen.FIXED
+            iters, viters = 2000, 24
         elif a == '--nightly':
             names += leak_gen.feature_names() + leak_gen.FIXED
             seeds += list(range(1, 41))
