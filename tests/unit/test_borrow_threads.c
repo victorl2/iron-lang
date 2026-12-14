@@ -278,6 +278,96 @@ void test_var_written_by_the_task_and_read_after_the_await(void) {
                     "}\n");
 }
 
+/* A method that may change a captured `var` object writes it (#1829). */
+#define CELL                                                                 \
+    "object Cell {\n"                                                        \
+    "    var v: Int\n"                                                       \
+    "    init() {\n"                                                         \
+    "        self.v = 0\n"                                                   \
+    "    }\n"                                                                \
+    "    func bump() {\n"                                                    \
+    "        self.v += 1\n"                                                  \
+    "    }\n"                                                                \
+    "    readonly func peek() -> Int {\n"                                    \
+    "        return self.v\n"                                                \
+    "    }\n"                                                                \
+    "}\n"
+
+void test_var_object_written_through_a_method_by_the_task(void) {
+    expect_b7(CELL
+              "func f() -> Int {\n"
+              "    var c = Cell()\n"
+              "    val t = spawn(\"t\") {\n"
+              "        c.bump()\n"
+              "        return 1\n"
+              "    }\n"
+              "    val seen = c.peek()\n"
+              "    await t\n"
+              "    return seen\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "task `t` writes the `var` `c` while the code that started it may use it");
+}
+
+void test_var_object_written_through_a_method_named_by_its_type(void) {
+    expect_b7(CELL
+              "func f() -> Int {\n"
+              "    var c = Cell()\n"
+              "    val t = spawn(\"t\") {\n"
+              "        return c.peek()\n"
+              "    }\n"
+              "    Cell.bump(c)\n"
+              "    return await t\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "`c` is written while task `t`, which reads it, may be running");
+}
+
+void test_var_object_read_through_readonly_methods_on_both_sides(void) {
+    expect_verified(CELL
+                    "func f() -> Int {\n"
+                    "    var c = Cell()\n"
+                    "    c.bump()\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        return c.peek() + Cell.peek(c)\n"
+                    "    }\n"
+                    "    val seen = c.peek()\n"
+                    "    val n = await t\n"
+                    "    c.bump()\n"
+                    "    return seen + n\n"
+                    "}\n");
+}
+
+#define METER(tier)                                                          \
+    "interface Meter {\n"                                                    \
+    "    func level() -> Int\n"                                              \
+    "}\n"                                                                    \
+    "object Tally impl Meter {\n"                                            \
+    "    var n: Int\n"                                                       \
+    "    init() {\n"                                                         \
+    "        self.n = 0\n"                                                   \
+    "    }\n"                                                                \
+    "    " tier "func level() -> Int {\n"                                    \
+    "        return self.n\n"                                                \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func f() -> Int {\n"                                                    \
+    "    var m: Meter = Tally()\n"                                           \
+    "    val t = spawn(\"t\") {\n"                                           \
+    "        return m.level()\n"                                             \
+    "    }\n"                                                                \
+    "    val seen = m.level()\n"                                             \
+    "    return seen + await t\n"                                            \
+    "}\n"
+
+/* An interface method with no tier changes its receiver when some
+ * implementation is neither `readonly` nor `pure`, as for E0235. */
+void test_interface_method_with_no_tier_follows_its_implementations(void) {
+    expect_verified(METER("readonly "));
+    expect_b7(METER(""), IRON_ERR_BORROW_NOT_SENDABLE,
+              "task `t` writes the `var` `m` while the code that started it may use it");
+}
+
 void test_var_written_by_the_parent_while_the_task_reads_it(void) {
     expect_b7("func f() -> Int {\n"
               "    var n = 0\n"
@@ -831,6 +921,10 @@ int main(void) {
     RUN_TEST(test_var_written_by_the_parent_while_the_task_reads_it);
     RUN_TEST(test_var_written_on_every_turn_of_a_loop_that_spawns);
     RUN_TEST(test_var_declared_in_the_loop_is_one_per_turn);
+    RUN_TEST(test_var_object_written_through_a_method_by_the_task);
+    RUN_TEST(test_var_object_written_through_a_method_named_by_its_type);
+    RUN_TEST(test_var_object_read_through_readonly_methods_on_both_sides);
+    RUN_TEST(test_interface_method_with_no_tier_follows_its_implementations);
     RUN_TEST(test_enforced_function_gets_the_error_in_place_of_the_warning);
     RUN_TEST(test_task_writes_a_global);
     RUN_TEST(test_task_reads_a_global_another_function_writes);
