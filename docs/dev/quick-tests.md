@@ -254,9 +254,14 @@ The record in `tests/quick/times.txt` was taken again on 2026-12-14, when
 processors): 671 tests, 52.6 s, 282 test-seconds.
 
 Building what the subset needs from an empty build directory took 32 s
-with eight workers. The run on a GitHub-hosted runner has not been
-measured: the workflow has to be pushed first. The four-processor run above
-is the nearest measurement.
+with eight workers.
+
+On the GitHub-hosted runner (`ubuntu-latest`, four processors, `--jobs 4`),
+the pull request check of #1791 on 2026-12-14:
+
+| run | build | tests | test-seconds | whole job |
+|---|---|---|---|---|
+| first green run (49203042460): no record of passes to restore | 51 s | 154.5 s | 555 | 4 min 36 s |
 
 ## The pull request check
 
