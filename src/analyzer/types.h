@@ -308,6 +308,22 @@ bool iron_type_holds_interface(const Iron_Type *t);
  * of `t` would copy an interface value (#1523). */
 bool iron_type_held_interface(const Iron_Type *t);
 bool iron_type_map_value_lends(const Iron_Type *t);
+/* A type that owns a list buffer or a hash table, directly or through
+ * object fields (the E0328 rule, list_ownership.c): copying its bytes
+ * shares the storage, so a second owner would free it twice. */
+bool iron_type_owns_list_storage(const Iron_Type *t);
+/* A recursive enum keeps its recursive payloads in heap cells that the
+ * value owns. */
+bool iron_type_enum_has_boxed_payload(const Iron_Type *t);
+/* Does a `match` arm that binds a payload of type `t` view it where the
+ * subject keeps it, neither copying nor dropping it? A payload that owns
+ * a list, is or holds an interface value (never copied implicitly, #1376)
+ * or a nocopy part (the subject is its single owner). The lowering of a
+ * pattern binding (hir_to_lir.c) and the rule that keeps the subject from
+ * being replaced under such a binding (borrow_operands.c, #1571) both ask
+ * here. A payload of a recursive enum is viewed as well
+ * (iron_type_enum_has_boxed_payload). */
+bool iron_type_pattern_views_payload(const Iron_Type *t);
 const Iron_Type *iron_type_lent_part(const Iron_Type *t);
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t);
 /* The same, also through the elements of dynamic lists, maps and sets: a

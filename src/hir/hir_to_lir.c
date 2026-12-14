@@ -115,23 +115,7 @@ static bool iface_lifecycle(Iron_Type *t, Iron_Program *program,
  * stored in a new value, a binding copied) gets cells of its own through
  * <Enum>_copied; sharing them freed them twice. */
 static bool enum_has_boxed_payload(Iron_Type *t) {
-    if (!t || t->kind != IRON_TYPE_ENUM || !t->enu.decl) return false;
-    Iron_EnumDecl *ed = t->enu.decl;
-    for (int j = 0; j < ed->variant_count; j++) {
-        Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
-        for (int k = 0; k < ev->payload_count; k++) {
-            /* The type checker's flag (plain enums), or structurally: a
-             * payload naming the enum itself (generic ones carry the flag
-             * only on their monomorphized types). */
-            if (ev->payload_is_boxed && ev->payload_is_boxed[k]) return true;
-            Iron_Node *ann = ev->payload_type_anns ? ev->payload_type_anns[k] : NULL;
-            if (ann && ann->kind == IRON_NODE_TYPE_ANNOTATION) {
-                const char *tn = ((Iron_TypeAnnotation *)ann)->name;
-                if (tn && ed->name && strcmp(tn, ed->name) == 0) return true;
-            }
-        }
-    }
-    return false;
+    return iron_type_enum_has_boxed_payload(t);
 }
 
 static bool type_is_owned_list(const Iron_Type *t);
@@ -831,25 +815,6 @@ static void emit_lifecycle_glue_call(HIR_to_LIR_Ctx *ctx, const char *name,
 static void emit_drop_glue_call(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId slot,
                                 Iron_Span span) {
     emit_lifecycle_glue_call(ctx, "$drop", slot, span);
-}
-
-/* A type that owns a list buffer or a hash table, directly or through
- * object fields (the analyzer's E0328 rule, list_ownership.c): copying its
- * bytes shares the storage, so a second owner would free it twice. */
-static bool hir_type_owns_list(const Iron_Type *t, int depth) {
-    if (!t || depth > 16) return false;
-    if (t->kind == IRON_TYPE_ARRAY) return t->array.size < 0 && !t->array.is_bounded;
-    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
-    if (t->object.elem && t->object.decl->name &&
-        (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
-        return true;
-    Iron_ObjectDecl *od = t->object.decl;
-    for (int i = 0; i < od->field_count; i++) {
-        Iron_Field *f = (Iron_Field *)od->fields[i];
-        Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-        if (hir_type_owns_list(ft, depth + 1)) return true;
-    }
-    return false;
 }
 
 /* Fix up the copy stored at `slot` when it was copied out of a place. */
@@ -4959,6 +4924,74 @@ static void tag_arena_ctor_binding(HIR_to_LIR_Ctx *ctx,
     def->call.arena_binding_name = bname;
 }
 
+/* A place that evaluating again does nothing but read: a binding, a field
+ * of one, an element at a constant or a binding. */
+static bool match_place_reads_only(const IronHIR_Expr *e) {
+    for (int depth = 0; e && depth < 32; depth++) {
+        if (e->kind == IRON_HIR_EXPR_IDENT) return true;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            e = e->field_access.object;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            const IronHIR_Expr *ix = e->index.index;
+            if (!ix || (ix->kind != IRON_HIR_EXPR_INT_LIT && ix->kind != IRON_HIR_EXPR_IDENT))
+                return false;
+            e = e->index.array;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+static bool match_growable_list(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded;
+}
+
+/* The growable lists the subject of a match is read out of: `xs` for
+ * `xs[i]`, `xs.get(i)` and `xs[i].state`, both lists for `gs[i].rows[k]`.
+ * Innermost first; at most `max`. A list that is not a place to read
+ * again (the result of a call, an element at a computed index) is left
+ * out: a temporary belongs to the match, and the rest is not pinned. */
+static int match_subject_lists(IronHIR_Expr *e, IronHIR_Expr **out, int max) {
+    int n = 0;
+    for (int depth = 0; e && depth < 32 && n < max; depth++) {
+        IronHIR_Expr *list = NULL;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            e = e->field_access.object;
+        } else if (e->kind == IRON_HIR_EXPR_CAST) {
+            e = e->cast.value;
+        } else if (e->kind == IRON_HIR_EXPR_INDEX) {
+            list = e->index.array;
+            e = list;
+        } else if (e->kind == IRON_HIR_EXPR_METHOD_CALL && iron_hir_expr_is_borrowed_elem(e)) {
+            list = e->method_call.object;
+            e = list;
+        } else {
+            break;
+        }
+        if (list && match_growable_list(list->type) && match_place_reads_only(list)) out[n++] = list;
+    }
+    return n;
+}
+
+/* Does an arm of the match bind a payload it views where the subject
+ * keeps it (the `borrows` bindings lowered as views below)? */
+static bool match_arm_views_payload(const IronHIR_Stmt *stmt) {
+    for (int i = 0; i < stmt->match_stmt.arm_count; i++) {
+        const IronHIR_Block *body = stmt->match_stmt.arms[i].body;
+        for (int k = 0; body && k < body->stmt_count; k++) {
+            const IronHIR_Stmt *st = body->stmts[k];
+            if (!st || st->kind != IRON_HIR_STMT_LET || !st->let.borrows) continue;
+            Iron_Type *t = st->let.type;
+            if (iron_type_pattern_views_payload(t) ||
+                (t && t->kind == IRON_TYPE_ENUM && enum_has_boxed_payload(t)))
+                return true;
+        }
+    }
+    return false;
+}
+
+
 static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     if (!stmt) return;
     if (!ctx->current_block) return; /* dead code after return */
@@ -5205,15 +5238,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * the subject frees. It was copied bytewise and freed at the
              * arm's end, so the next match on the subject, or its own drop,
              * freed the buffer again. */
-            bool pattern_borrows = stmt->let.borrows &&
-                                   (hir_type_owns_list(type, 0) ||
-                                    /* an interface value is never copied
-                                     * implicitly (#1376): the payload is
-                                     * viewed too */
-                                    iron_type_held_interface(type) ||
-                                    /* a nocopy payload has the subject as its
-                                     * single owner, likewise */
-                                    iron_type_held_nocopy_part(type) != NULL);
+            bool pattern_borrows = stmt->let.borrows && iron_type_pattern_views_payload(type);
             /* The temporary of `val (a, b) = f()` or `= (xs, 1)`: its
              * elements move into the bindings, which drop them; the
              * temporary is not dropped. */
@@ -5908,6 +5933,41 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (match_loan_depth > 0) pop_defer_scope(ctx);
             break;
         }
+        /* A subject that is an element of a list, or a part of one: an arm
+         * that views its payload reads the list's buffer until it is done.
+         * The list is pinned for the match as it is for a `for` loop over
+         * it (#734): removing from it, clearing, freeing or replacing it,
+         * or growing it past its capacity, in an arm or in anything an arm
+         * calls, aborts instead of leaving the arm with a payload that was
+         * freed (#1571). The unpin sits on a scope around the match, so it
+         * runs on every way out. A pin with nothing between it and its
+         * unpins that could change a list is removed again
+         * (iron_lir_prune_stack_scopes). */
+        int match_pin_depth = 0;
+        if (!subject_is_copy && match_arm_views_payload(stmt)) {
+            IronHIR_Expr *lists[4];
+            int list_count = match_subject_lists(stmt->match_stmt.scrutinee, lists, 4);
+            for (int li = 0; li < list_count; li++) {
+                IronLIR_ValueId list_val = lower_expr(ctx, lists[li]);
+                if (list_val == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+                    block_is_terminated(ctx->current_block))
+                    continue;
+                IronLIR_Instr *pref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                                        "$iter_pin", NULL, span);
+                if (!pref) continue;
+                IronLIR_ValueId pargs[1] = { list_val };
+                iron_lir_call(ctx->current_func, ctx->current_block, NULL, pref->id,
+                              pargs, 1, NULL, span);
+                if (match_pin_depth == 0) {
+                    push_defer_scope(ctx);
+                    match_pin_depth = ctx->defer_depth;
+                }
+                IronLIR_DropEntry pe = {0};
+                pe.alloca_id = list_val;
+                pe.scope_leave = DROP_ENTRY_ITER_UNPIN;
+                arrput(ctx->drop_stacks[ctx->defer_depth - 1], pe);
+            }
+        }
 
         IronLIR_Block *join_block = new_block(ctx, make_label(ctx, "match_join"));
 
@@ -6110,6 +6170,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         arrfree(case_blocks);
 
         switch_block(ctx, join_block);
+        if (match_pin_depth > 0) {
+            emit_scope_defers(ctx, match_pin_depth - 1, span);
+            pop_defer_scope(ctx);
+        }
         if (match_loan_depth > 0) {
             emit_scope_defers(ctx, match_loan_depth - 1, span);
             pop_defer_scope(ctx);

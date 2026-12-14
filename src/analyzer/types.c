@@ -1087,3 +1087,48 @@ bool iron_type_is_void_pointer(const Iron_Type *t) {
 bool iron_type_is_numeric(const Iron_Type *t) {
     return iron_type_is_integer(t) || iron_type_is_float(t);
 }
+
+static bool owns_list_storage(const Iron_Type *t, int depth) {
+    if (!t || depth > 16) return false;
+    if (t->kind == IRON_TYPE_ARRAY) return t->array.size < 0 && !t->array.is_bounded;
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
+    if (t->object.elem && t->object.decl->name &&
+        (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
+        return true;
+    const Iron_ObjectDecl *od = t->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+        if (owns_list_storage(ft, depth + 1)) return true;
+    }
+    return false;
+}
+
+bool iron_type_owns_list_storage(const Iron_Type *t) {
+    return owns_list_storage(t, 0);
+}
+
+bool iron_type_enum_has_boxed_payload(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_ENUM || !t->enu.decl) return false;
+    const Iron_EnumDecl *ed = t->enu.decl;
+    for (int j = 0; j < ed->variant_count; j++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+        for (int k = 0; k < ev->payload_count; k++) {
+            /* The type checker's flag (plain enums), or structurally: a
+             * payload naming the enum itself (generic ones carry the flag
+             * only on their monomorphized types). */
+            if (ev->payload_is_boxed && ev->payload_is_boxed[k]) return true;
+            const Iron_Node *ann = ev->payload_type_anns ? ev->payload_type_anns[k] : NULL;
+            if (ann && ann->kind == IRON_NODE_TYPE_ANNOTATION) {
+                const char *tn = ((const Iron_TypeAnnotation *)ann)->name;
+                if (tn && ed->name && strcmp(tn, ed->name) == 0) return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool iron_type_pattern_views_payload(const Iron_Type *t) {
+    return iron_type_owns_list_storage(t) || iron_type_held_interface(t) ||
+           iron_type_held_nocopy_part(t) != NULL;
+}

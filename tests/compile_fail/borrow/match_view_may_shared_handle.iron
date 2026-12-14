@@ -1,0 +1,30 @@
+-- B3 (#1571): the subject lies behind a handle, and a function that is
+-- given another handle of the same type replaces a field of that name.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+object Shelf {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+
+func reset(h: shared Shelf) {
+    h.b = Bag.None
+}
+
+//iron:borrow
+func main() {
+    val h = shared Shelf()
+    val k = h
+    match h.b {
+        Bag.Items(xs) -> {
+            reset(k)
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+}

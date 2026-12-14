@@ -2083,6 +2083,19 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
     endif()
+    # A match arm that reads a payload in place after its subject was
+    # replaced (#1571): rejected on every build, and the same programs read
+    # freed memory, or stop at a run-time pin, when built with
+    # --no-borrow-check; the near misses run clean.
+    if(NOT WIN32)
+        add_test(
+            NAME test_borrow_match_view_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_match_view_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_match_view_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "borrow_match_view_memcheck (OK|SKIPPED)")
+    endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

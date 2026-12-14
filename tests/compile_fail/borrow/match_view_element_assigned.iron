@@ -1,0 +1,18 @@
+-- B3 (#1571): the element the match is on is assigned where it is. The
+-- list does not move, so its pin does not stop this.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+func main() {
+    var bs: [Bag] = []
+    bs.push(Bag.Items([1, 2, 3]))
+    match bs[0] {
+        Bag.Items(xs) -> {
+            bs[0] = Bag.None
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+}

@@ -1,0 +1,24 @@
+-- B3 (#1571): the subject is a field of an element, assigned in the arm.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+object Row {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+
+func main() {
+    var rows: [Row] = []
+    rows.push(Row())
+    match rows[0].b {
+        Bag.Items(xs) -> {
+            rows[0].b = Bag.None
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+}

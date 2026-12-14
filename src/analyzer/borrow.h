@@ -46,6 +46,10 @@ typedef struct {
      * two spans above. Arena-owned. */
     const Iron_DiagStep *steps;
     int                  step_count;
+    /* An error on every build, whatever the enforcement of the function,
+     * unless it is vouched: the program reads freed memory and no run-time
+     * check stops it (iron_borrow_violation_always). */
+    bool                 always;
 } Iron_BorrowViolation;
 
 /* Steps a rule notes for the violation it reports next. */
@@ -202,6 +206,15 @@ void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_
                                    int code, Iron_Span span, const char *message,
                                    const char *label, Iron_Span related_span,
                                    const char *related_label, const char *hint);
+
+/* The same for a violation that is an error on every build, with or
+ * without `--borrow-check`: a program that reads freed memory where no
+ * run-time check stops it (#1571). A vouched function is still the
+ * author's word. */
+void iron_borrow_violation_always(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                                  int code, Iron_Span span, const char *message,
+                                  const char *label, Iron_Span related_span,
+                                  const char *related_label, const char *hint);
 
 /* Notes one step of the loan path of the violation the rule reports next:
  * `role` is "creation", "origin", "end", "use" or "related" (a static

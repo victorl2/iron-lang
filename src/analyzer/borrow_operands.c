@@ -54,6 +54,7 @@
 
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_builtins.h"
+#include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/generics.h"
 #include "hir/stdlib_origin.h"
@@ -100,6 +101,8 @@ typedef struct {
     SymSet                     *shared_locals;   /* address taken, or shared with a closure */
     bool                        scanned;
     NodeSet                    *reported;
+    struct ViewMatch           *matches;         /* stb_ds: see "A match arm that views its subject" */
+    struct ViewBinding         *views;           /* stb_ds */
 } Operands;
 
 static bool shared_has(const Operands *c, const Iron_Symbol *sym) {
@@ -2950,9 +2953,513 @@ static void check_blocks(Operands *c, Iron_Node *n) {
         callee_changes(c, c->summaries, n, blocks[i], true, later_sink, &l);
 }
 
+
+/* ── A match arm that views its subject (#1571) ──────────────────────────── */
+
+/* An arm of a `match` that binds a payload does not always copy it. A
+ * payload that owns a list, is or holds an interface value or a nocopy
+ * part, or is a value of a recursive enum, is read where the subject
+ * keeps it (iron_type_pattern_views_payload, hir_to_lir.c), and the
+ * binding of an arm of a type match on a local is the local itself, read
+ * as the type the arm names. Such a binding is a view: replacing the
+ * subject, or a place the subject lies in, frees what it refers to, or
+ * leaves it looking at a value of another type.
+ *
+ * The rule: after the subject of a match may have been changed, no view an
+ * arm of that match bound is read. "After" is the order of evaluation
+ * (borrow_flow.h): a change in one branch does not count in the other, and
+ * a change in a loop counts for the next round. An arm that replaces the
+ * subject last, or that copies what it needs first, is accepted:
+ *
+ *     State.Running(name, steps) -> {
+ *         self.total = steps.sum()
+ *         self.state = State.Idle          the arm is done with `steps`
+ *     }
+ *
+ * What a view is: the binding of such an arm; the bindings of a `match`
+ * on a view or on a part of one, and the variable of a `for` loop over
+ * one; a `val` bound to a lambda that captures one.
+ *
+ * What a change is: what the operand rule above takes for one, against
+ * the subject held by value (change_hits), made by a statement of the arm,
+ * by what it calls and by a lambda written in it.
+ *
+ * How it is reported (the decision recorded on #1571):
+ *   - the subject is a binding or a path of fields, and the change names
+ *     the same variable (itself, or through a callee that is given it):
+ *     an error on every build, with or without `--borrow-check`. Nothing
+ *     stops this program at run time;
+ *   - the subject is an element of a list, or lies in one, and the change
+ *     is of the list or of a place around it: lowering pins the list for
+ *     the match as a `for` loop does (hir_to_lir.c), so the program stops
+ *     at run time; with the borrow checker it is E0377. An element
+ *     assigned where it is (`xs[0] = v` under `match xs[0]`) moves no
+ *     buffer and the pin does not see it: an error on every build;
+ *   - a change that only may reach the subject (through another reference
+ *     to a value of its type, by a function value): E0377 with the borrow
+ *     checker, as for the operands of a call. */
+typedef struct ViewMatch {
+    const Iron_Node *match;
+    Hold             hold;       /* the subject */
+    int              list_steps; /* steps up to the last list the subject is an element of; -1: none */
+    bool             reported;
+    bool             has_cause;
+    Change           cause;      /* the change that last set a bit of this match */
+} ViewMatch;
+
+typedef struct ViewBinding {
+    Iron_FlowBinding binding;
+    int              match;      /* index in Operands.matches */
+    bool             own;        /* bound by an arm of that match itself */
+    bool             loop;       /* the variable of a `for` loop over a view */
+} ViewBinding;
+
+static int view_of(const Operands *c, Iron_FlowBinding b, const ViewBinding **entry) {
+    if (!b.decl || !b.name) return -1;
+    for (int i = 0; i < (int)arrlen(c->views); i++) {
+        const ViewBinding *v = &c->views[i];
+        if (v->binding.decl == b.decl && v->binding.name && strcmp(v->binding.name, b.name) == 0) {
+            if (entry) *entry = v;
+            return v->match;
+        }
+    }
+    return -1;
+}
+
+/* The view an expression is read out of, when it names a place under one:
+ * `j`, `j.steps`, `j.steps[0]`, `xs.get(0)`. A call's result, a slice and
+ * an operator's result are values of their own. */
+static const Iron_Node *view_root(const Operands *c, const Iron_Node *e, int *match) {
+    for (int guard = 0; e && guard < 64; guard++) {
+        switch ((int)e->kind) {
+            case IRON_NODE_IDENT: {
+                int m = view_of(c, iron_flow_ident_binding(e), NULL);
+                if (m < 0) return NULL;
+                *match = m;
+                return e;
+            }
+            case IRON_NODE_FIELD_ACCESS: e = ((const Iron_FieldAccess *)e)->object; break;
+            case IRON_NODE_INDEX: e = ((const Iron_IndexExpr *)e)->object; break;
+            case IRON_NODE_UNARY: e = ((const Iron_UnaryExpr *)e)->operand; break;
+            case IRON_NODE_METHOD_CALL:
+                if (!is_getter(c->summaries, e)) return NULL;
+                e = ((const Iron_MethodCallExpr *)e)->object;
+                break;
+            default: return NULL;
+        }
+    }
+    return NULL;
+}
+
+static void add_view(Operands *c, const Iron_Node *decl, const char *name, int match, bool own,
+                     bool loop) {
+    if (!decl || !name) return;
+    ViewBinding v = { { decl, name }, match, own, loop };
+    arrput(c->views, v);
+}
+
+/* The bindings of `pat`, a pattern of an enum of type `et`, that view the
+ * payload: added as views of `match`. Returns how many. */
+static int pattern_views(Operands *c, const Iron_Node *pat, const Iron_Type *et, int match,
+                         bool own, int depth) {
+    if (!pat || pat->kind != IRON_NODE_PATTERN || !et || et->kind != IRON_TYPE_ENUM ||
+        !et->enu.decl || depth > 16)
+        return 0;
+    const Iron_Pattern *p = (const Iron_Pattern *)pat;
+    const Iron_EnumDecl *ed = et->enu.decl;
+    int variant = -1;
+    for (int i = 0; i < ed->variant_count && variant < 0; i++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[i];
+        if (ev && ev->name && p->variant_name && strcmp(ev->name, p->variant_name) == 0) variant = i;
+    }
+    int found = 0;
+    for (int k = 0; k < p->binding_count; k++) {
+        /* A payload whose type is not known here is taken to be viewed. */
+        const Iron_Type *pt = variant >= 0 && et->enu.variant_payload_types &&
+                              et->enu.variant_payload_types[variant] &&
+                              k < ((const Iron_EnumVariant *)ed->variants[variant])->payload_count
+                                  ? et->enu.variant_payload_types[variant][k] : NULL;
+        const Iron_Node *nested =
+            p->nested_patterns && k < (int)arrlen(p->nested_patterns) ? p->nested_patterns[k] : NULL;
+        if (nested) {
+            found += pattern_views(c, nested, pt, match, own, depth + 1);
+            continue;
+        }
+        const char *name = p->binding_names ? p->binding_names[k] : NULL;
+        if (!name) continue;
+        if (pt && !iron_type_pattern_views_payload(pt) && !iron_type_enum_has_boxed_payload(pt))
+            continue;
+        add_view(c, pat, name, match, own, false);
+        found++;
+    }
+    return found;
+}
+
+/* A local of the function or a parameter of it: what a type match reads
+ * in place (hir_lower.c looks the subject's name up among them). */
+static bool local_ident(const Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_IDENT) return false;
+    const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!sym || !d || is_global_decl(d)) return false;
+    return sym->sym_kind == IRON_SYM_VARIABLE || sym->sym_kind == IRON_SYM_PARAM;
+}
+
+/* `n` is a `match`: note the arms that view its subject. */
+static void note_match(Operands *c, const Iron_Node *n) {
+    const Iron_MatchStmt *ms = (const Iron_MatchStmt *)n;
+    if (ms->is_comptime || !ms->subject || !is_expression(ms->subject)) return;
+    const Iron_Type *st = ((const Iron_ExprNode *)ms->subject)->resolved_type;
+    const Iron_Type *base = strip_null(st);
+    if (!base) return;
+    bool type_match = base->kind == IRON_TYPE_INTERFACE;
+    if (!type_match && (base->kind != IRON_TYPE_ENUM || !base->enu.decl || !base->enu.decl->has_payloads))
+        return;
+    /* A type match on anything but a local is a match on a copy. */
+    if (type_match && !local_ident(ms->subject)) return;
+    /* A match on a view, or on a part of one: its bindings are views of
+     * the same subject. */
+    int outer = -1;
+    bool derived = view_root(c, ms->subject, &outer) != NULL;
+    int at = derived ? outer : (int)arrlen(c->matches);
+    int found = 0;
+    for (int i = 0; i < ms->case_count; i++) {
+        const Iron_MatchCase *mc = (const Iron_MatchCase *)ms->cases[i];
+        if (!mc || mc->kind != IRON_NODE_MATCH_CASE || !mc->pattern ||
+            mc->pattern->kind != IRON_NODE_PATTERN)
+            continue;
+        if (type_match) {
+            const Iron_Pattern *p = (const Iron_Pattern *)mc->pattern;
+            for (int k = 0; k < p->binding_count; k++) {
+                if (!p->binding_names || !p->binding_names[k]) continue;
+                add_view(c, mc->pattern, p->binding_names[k], at, !derived, false);
+                found++;
+            }
+        } else {
+            found += pattern_views(c, mc->pattern, base, at, !derived, 0);
+        }
+    }
+    if (derived || found == 0) return;
+    ViewMatch m;
+    memset(&m, 0, sizeof(m));
+    m.match = n;
+    m.hold.expr = ms->subject;
+    m.list_steps = -1;
+    scan(c);
+    if (!path_of(c, c->summaries, ms->subject, &m.hold.path) ||
+        (!m.hold.path.root && !m.hold.path.self && m.hold.path.depth == 0)) {
+        /* No place: a temporary, which the match keeps until it ends. The
+         * views of its arms are of nothing that can be replaced. */
+        arrsetlen(c->views, arrlen(c->views) - found);
+        return;
+    }
+    m.hold.how = HELD_VALUE;
+    for (int k = 0; k < m.hold.path.depth; k++)
+        if (!m.hold.path.steps[k]) m.list_steps = k;
+    arrput(c->matches, m);
+}
+
+/* `for x in <a view>`: the loop reads the view on every round, and its
+ * variable is an element of it. */
+static void note_for(Operands *c, const Iron_Node *n) {
+    const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
+    int m = -1;
+    if (fs->is_comptime || !fs->iterable || !view_root(c, fs->iterable, &m)) return;
+    add_view(c, n, fs->var_name, m, false, true);
+    add_view(c, n, fs->var_name2, m, false, true);
+}
+
+/* `val f = func() { ... a view ... }`: the closure reads it when it runs. */
+static void note_bound_lambda(Operands *c, const Iron_Node *n) {
+    const Iron_Node *init = n->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)n)->init
+                                                          : ((const Iron_VarDecl *)n)->init;
+    const char *name = n->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)n)->name
+                                                     : ((const Iron_VarDecl *)n)->name;
+    if (!init || init->kind != IRON_NODE_LAMBDA || !name) return;
+    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)init;
+    for (int i = 0; i < le->capture_count; i++) {
+        const Iron_Symbol *sym = le->captures[i].sym;
+        Iron_FlowBinding b = { sym ? sym->decl_node : NULL, sym ? sym->name : NULL };
+        int m = view_of(c, b, NULL);
+        if (m < 0) continue;
+        add_view(c, n, name, m, false, false);
+        return;
+    }
+}
+
+/* The state of the flow: for each match, in this order, a bit for "the
+ * subject was replaced and nothing stops the program" and one for "it may
+ * have been, or a pinned list was changed". */
+typedef struct {
+    Operands *c;
+    int       words;     /* 64-bit words for one bit per match */
+} ViewFlow;
+
+static bool bit_get(const uint64_t *bits, int i) { return (bits[i / 64] >> (i % 64)) & 1u; }
+static void bit_set(uint64_t *bits, int i, bool on) {
+    if (on) bits[i / 64] |= (uint64_t)1 << (i % 64);
+    else bits[i / 64] &= ~((uint64_t)1 << (i % 64));
+}
+
+static void view_init(Iron_Flow *f, void *state) {
+    const ViewFlow *vf = iron_flow_ctx(f);
+    memset(state, 0, sizeof(uint64_t) * 2 * (size_t)vf->words);
+}
+
+static void view_copy(Iron_Flow *f, void *dst, const void *src) {
+    const ViewFlow *vf = iron_flow_ctx(f);
+    memcpy(dst, src, sizeof(uint64_t) * 2 * (size_t)vf->words);
+}
+
+static bool view_join(Iron_Flow *f, void *dst, const void *src) {
+    const ViewFlow *vf = iron_flow_ctx(f);
+    uint64_t *d = dst;
+    const uint64_t *s = src;
+    bool changed = false;
+    for (int i = 0; i < 2 * vf->words; i++) {
+        uint64_t joined = d[i] | s[i];
+        if (joined != d[i]) changed = true;
+        d[i] = joined;
+    }
+    return changed;
+}
+
+/* A view of match `m` is read at `use` after the subject was changed. */
+static void view_report(Iron_Flow *f, uint64_t *state, int m, const Iron_Node *use,
+                        const char *name) {
+    ViewFlow *vf = iron_flow_ctx(f);
+    Operands *c = vf->c;
+    ViewMatch *vm = &c->matches[m];
+    bool always = bit_get(state, m);
+    if (!always && !bit_get(state + vf->words, m)) return;
+    if (!iron_flow_final(f) || vm->reported || !vm->has_cause) return;
+    vm->reported = true;
+    const Change *ch = &vm->cause;
+    /* The older parts of B3 report a change of a pinned list there. */
+    if (iron_borrow_violation_at(c->fn, IRON_ERR_BORROW_STRUCTURAL, ch->at->span)) return;
+    char held[160], what[160], who[160], msg[520], label[520], where[320], used[240];
+    path_text(&vm->hold.path, held, sizeof(held));
+    where[0] = '\0';
+    if (ch->cause.line != 0) {
+        const char *file = ch->cause.filename ? ch->cause.filename : "";
+        const char *slash = strrchr(file, '/');
+        snprintf(where, sizeof(where), ", %s:%u", slash ? slash + 1 : file, (unsigned)ch->cause.line);
+    }
+    who[0] = '\0';
+    if (ch->callee) callee_text(ch->callee, who, sizeof(who));
+    if (ch->kind == IRON_OPW_PARAM && (ch->path.decl || ch->path.self)) {
+        path_text(&ch->path, what, sizeof(what));
+        if (who[0]) snprintf(label, sizeof(label), "`%s` changes `%s`%s", who, what, where);
+        else snprintf(label, sizeof(label), "`%s` is changed here", what);
+    } else if (ch->kind == IRON_OPW_PARAM) {
+        snprintf(label, sizeof(label), "%s%s%s changes a value of this type through a pointer or a handle%s",
+                 who[0] ? "`" : "", who[0] ? who : "this", who[0] ? "`" : "", where);
+    } else if (ch->kind == IRON_OPW_UNKNOWN) {
+        snprintf(label, sizeof(label), "%s%s%s runs a function value, which may change `%s`%s",
+                 who[0] ? "`" : "", who[0] ? who : "this call", who[0] ? "`" : "", held, where);
+    } else {
+        snprintf(label, sizeof(label), "%s%s%s may change `%s`%s", who[0] ? "`" : "",
+                 who[0] ? who : "this call", who[0] ? "`" : "", held, where);
+    }
+    snprintf(msg, sizeof(msg),
+             "`%s` is the subject of a `match` whose arm reads its payload in place, and it is changed before the arm is done with `%s`",
+             held, name ? name : "the payload");
+    snprintf(used, sizeof(used), "`%s` is read here, after the change", name ? name : "the payload");
+    iron_borrow_note_step(c->fn, "origin", vm->hold.expr->span,
+                          "the arm's bindings view the payload of this subject");
+    const char *hint = "finish with the payload before the change, or copy what is needed first (`val kept = xs.copy()`)";
+    if (always)
+        iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                                     ch->at->span, msg, label, use->span, used, hint);
+    else
+        iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
+                                      ch->at->span, msg, label, use->span, used, hint);
+}
+
+typedef struct {
+    ViewFlow *vf;
+    uint64_t *state;
+} ViewSink;
+
+static bool same_variable(const Path *p, const Path *q) {
+    return (p->self && q->self) ||
+           (p->decl && p->decl == q->decl &&
+            (!p->root || !q->root || p->root == q->root ||
+             (p->root->name && q->root->name && strcmp(p->root->name, q->root->name) == 0)));
+}
+
+static void view_sink(void *ctx, const Change *ch) {
+    ViewSink *s = ctx;
+    Operands *c = s->vf->c;
+    /* A lambda or a function named at the call, which the callee runs: the
+     * body of the lambda is read where it is written, and what the
+     * function changes far from its arguments was listed with the call. */
+    if (ch->kind == IRON_OPW_UNKNOWN && ch->arg_known) return;
+    for (int m = 0; m < (int)arrlen(c->matches); m++) {
+        ViewMatch *vm = &c->matches[m];
+        if (!change_hits(c, &vm->hold, ch)) continue;
+        const Path *p = &vm->hold.path;
+        /* The same variable, by name or through a callee that was given
+         * it: the subject is replaced. Anything else may be. */
+        bool sure = ch->kind == IRON_OPW_PARAM && !p->cut && !ch->path.cut &&
+                    same_variable(p, &ch->path);
+        /* The list the subject is an element of, or a place around that
+         * list: pinned for the match. */
+        bool pinned = sure && vm->list_steps >= 0 && ch->path.depth <= vm->list_steps;
+        uint64_t *bits = sure && !pinned ? s->state : s->state + s->vf->words;
+        if (bit_get(bits, m)) continue;
+        bit_set(bits, m, true);
+        vm->cause = *ch;
+        vm->has_cause = true;
+    }
+}
+
+static void view_changes(Iron_Flow *f, uint64_t *state, Iron_Node *n) {
+    ViewFlow *vf = iron_flow_ctx(f);
+    ViewSink s = { vf, state };
+    node_changes(vf->c, vf->c->summaries, n, view_sink, &s);
+}
+
+static bool view_any(const ViewFlow *vf, const uint64_t *state) {
+    for (int i = 0; i < 2 * vf->words; i++)
+        if (state[i]) return true;
+    return false;
+}
+
+/* An operand of `n` that is read out of a view: the operation uses it
+ * when it runs, after every operand was evaluated. */
+static void view_operand(Iron_Flow *f, uint64_t *state, const Iron_Node *operand) {
+    ViewFlow *vf = iron_flow_ctx(f);
+    int m = -1;
+    const Iron_Node *root = operand ? view_root(vf->c, operand, &m) : NULL;
+    if (root) view_report(f, state, m, root, ((const Iron_Ident *)root)->name);
+}
+
+static void view_uses(Iron_Flow *f, uint64_t *state, Iron_Node *n) {
+    ViewFlow *vf = iron_flow_ctx(f);
+    if (!view_any(vf, state)) return;
+    switch ((int)n->kind) {
+        case IRON_NODE_IDENT:
+            view_operand(f, state, n);
+            break;
+        case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_CONSTRUCT: {
+            Iron_Node **args;
+            int argc;
+            const Iron_Node *receiver;
+            call_parts(n, &receiver, &args, &argc);
+            if (n->kind == IRON_NODE_CALL) view_operand(f, state, ((const Iron_CallExpr *)n)->callee);
+            view_operand(f, state, receiver);
+            for (int i = 0; i < argc; i++) view_operand(f, state, args[i]);
+            break;
+        }
+        case IRON_NODE_BINARY:
+            view_operand(f, state, ((const Iron_BinaryExpr *)n)->left);
+            view_operand(f, state, ((const Iron_BinaryExpr *)n)->right);
+            break;
+        case IRON_NODE_INTERP_STRING: {
+            const Iron_InterpString *is = (const Iron_InterpString *)n;
+            for (int i = 0; i < is->part_count; i++) view_operand(f, state, is->parts[i]);
+            break;
+        }
+        case IRON_NODE_INDEX:
+            view_operand(f, state, ((const Iron_IndexExpr *)n)->object);
+            break;
+        case IRON_NODE_SLICE:
+            view_operand(f, state, ((const Iron_SliceExpr *)n)->object);
+            break;
+        case IRON_NODE_ASSIGN:
+            /* A compound assignment reads its place when it runs. */
+            view_operand(f, state, ((const Iron_AssignStmt *)n)->target);
+            view_operand(f, state, ((const Iron_AssignStmt *)n)->value);
+            break;
+        default:
+            break;
+    }
+}
+
+static void view_expr(Iron_Flow *f, void *state, Iron_Node *n) {
+    view_uses(f, state, n);
+    view_changes(f, state, n);
+}
+
+static bool view_spawn_visit(Iron_Visitor *v, Iron_Node *n) {
+    BodyWalk *b = v->ctx;
+    node_changes(b->c, b->table, n, b->sink, b->ctx);
+    return true;
+}
+
+static void view_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
+    ViewFlow *vf = iron_flow_ctx(f);
+    if (n->kind == IRON_NODE_ASSIGN) {
+        view_uses(f, state, n);
+        view_changes(f, state, n);
+    } else if (n->kind == IRON_NODE_SPAWN && ((const Iron_SpawnStmt *)n)->body) {
+        /* A task runs beside the arm: what it changes is changed from here on. */
+        ViewSink s = { vf, state };
+        BodyWalk b = { vf->c, vf->c->summaries, view_sink, &s, 0 };
+        Iron_Visitor v = { &b, view_spawn_visit, NULL };
+        iron_ast_walk(((const Iron_SpawnStmt *)n)->body, &v);
+    }
+}
+
+static void view_declare(Iron_Flow *f, void *state, Iron_FlowBinding binding, const Iron_Node *init) {
+    ViewFlow *vf = iron_flow_ctx(f);
+    (void)init;
+    const ViewBinding *v = NULL;
+    int m = view_of(vf->c, binding, &v);
+    if (m < 0) return;
+    uint64_t *bits = state;
+    if (v->own) {
+        /* The arm is entered: the subject was read just now. */
+        bit_set(bits, m, false);
+        bit_set(bits + vf->words, m, false);
+    } else if (v->loop) {
+        /* Another round of a loop over a view reads the view again. */
+        const Iron_ForStmt *fs = (const Iron_ForStmt *)binding.decl;
+        int rm = -1;
+        const Iron_Node *root = view_root(vf->c, fs->iterable, &rm);
+        if (root) view_report(f, state, m, root, ((const Iron_Ident *)root)->name);
+    }
+}
+
+static Iron_FlowClosureAction view_closure(Iron_Flow *f, void *state, Iron_Node *node,
+                                           Iron_FlowClosureKind kind) {
+    (void)f; (void)state; (void)node;
+    /* A lambda written in the arm is taken to run where it is written, any
+     * number of times; a task is read when it is started (view_stmt). */
+    return kind == IRON_FLOW_CLOSURE_SPAWN ? IRON_FLOW_CLOSURE_SKIP : IRON_FLOW_CLOSURE_INLINE;
+}
+
+static void check_views(Operands *c) {
+    if (arrlen(c->matches) == 0) return;
+    ViewFlow vf = { c, ((int)arrlen(c->matches) + 63) / 64 };
+    Iron_FlowClient client;
+    memset(&client, 0, sizeof(client));
+    client.ctx = &vf;
+    client.state_size = sizeof(uint64_t) * 2 * (size_t)vf.words;
+    client.init = view_init;
+    client.copy = view_copy;
+    client.join = view_join;
+    client.declare = view_declare;
+    client.expr = view_expr;
+    client.stmt = view_stmt;
+    client.closure = view_closure;
+    /* Not checked is not verified. */
+    if (!iron_flow_run(&client, (Iron_Node *)c->fn->decl, c->arena, NULL)) c->fn->incomplete = true;
+}
+
 static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
     Operands *c = v->ctx;
     switch ((int)n->kind) {
+        case IRON_NODE_MATCH:
+            note_match(c, n);
+            break;
+        case IRON_NODE_FOR:
+            if (arrlen(c->views) > 0) note_for(c, n);
+            break;
+        case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL:
+            if (arrlen(c->views) > 0) note_bound_lambda(c, n);
+            break;
         case IRON_NODE_METHOD_CALL: {
             /* A built-in method of a list, a map or a set, and `copy()`:
              * the operation ends or copies the values in its receiver. */
@@ -3032,6 +3539,9 @@ void iron_borrow_rule_operands(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *
     c.diags = diags;
     Iron_Visitor v = { &c, walk_visit, NULL };
     iron_ast_walk((Iron_Node *)fn->decl, &v);
+    check_views(&c);
+    arrfree(c.matches);
+    arrfree(c.views);
     hmfree(c.shared_locals);
     hmfree(c.reported);
 }

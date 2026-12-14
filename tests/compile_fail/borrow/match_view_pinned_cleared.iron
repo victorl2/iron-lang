@@ -1,0 +1,25 @@
+-- B3 (#1571): the list the subject is an element of is cleared in the arm.
+-- At run time the list is pinned for the match and the program stops.
+nocopy object Token {
+    val n: Int
+    val xs: [Int]
+}
+
+enum Slot {
+    Full(Token),
+    Empty
+}
+
+//iron:borrow
+func main() {
+    var xs: [Slot] = []
+    xs.push(Slot.Full(Token(4, [1, 2, 3])))
+    match xs[0] {
+        Slot.Full(t) -> {
+            xs.clear()
+            xs.push(Slot.Empty)
+            println("{t.xs[0]}")
+        }
+        Slot.Empty -> println("empty")
+    }
+}
