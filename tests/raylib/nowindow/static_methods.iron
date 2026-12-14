@@ -1,0 +1,88 @@
+-- The methods of the binding that take no receiver (`Vector3.of`,
+-- `Color.rgb`, `Matrix.translate`, ...) and the three camera methods whose
+-- receiver was declared twice. Before this test existed their C shims and
+-- the compiler disagreed on the arguments, so `Color.rgb(230, 41, 55)` was
+-- (0, 230, 41) and `Vector3.of(1, 2, 3)` was (0, 0, 1): every value below
+-- is one a shifted argument list gets wrong.
+
+import raylib
+
+func v2(label: String, v: Vector2) { println("{label}: {v.x} {v.y}") }
+func v3(label: String, v: Vector3) { println("{label}: {v.x} {v.y} {v.z}") }
+func v4(label: String, v: Vector4) { println("{label}: {v.x} {v.y} {v.z} {v.w}") }
+func q4(label: String, q: Quaternion) { println("{label}: {q.x} {q.y} {q.z} {q.w}") }
+func col(label: String, c: Color) { println("{label}: {c.r} {c.g} {c.b} {c.a}") }
+func mat(label: String, m: Matrix) {
+    println("{label}: [{m.m0} {m.m4} {m.m8} {m.m12}] [{m.m1} {m.m5} {m.m9} {m.m13}] [{m.m2} {m.m6} {m.m10} {m.m14}] [{m.m3} {m.m7} {m.m11} {m.m15}]")
+}
+
+func close_to(a: Float32, b: Float32) -> Bool {
+    val d = a - b
+    return d < Float32(0.001) and d > Float32(-0.001)
+}
+-- Trigonometry is not bit-exact across C libraries: these compare.
+func near3(label: String, v: Vector3, x: Float32, y: Float32, z: Float32) {
+    println("{label}: {close_to(v.x, x) and close_to(v.y, y) and close_to(v.z, z)}")
+}
+func near4(label: String, q: Quaternion, x: Float32, y: Float32, z: Float32, w: Float32) {
+    println("{label}: {close_to(q.x, x) and close_to(q.y, y) and close_to(q.z, z) and close_to(q.w, w)}")
+}
+
+func main() -> Int32 {
+    v2("Vector2.zero", Vector2.zero())
+    v2("Vector2.one", Vector2.one())
+    v2("Vector2.of", Vector2.of(Float32(1.5), Float32(-2.5)))
+    v3("Vector3.zero", Vector3.zero())
+    v3("Vector3.one", Vector3.one())
+    v3("Vector3.of", Vector3.of(Float32(1.0), Float32(2.0), Float32(3.0)))
+    v4("Vector4.zero", Vector4.zero())
+    v4("Vector4.one", Vector4.one())
+
+    mat("Matrix.identity", Matrix.identity())
+    mat("Matrix.translate", Matrix.translate(Float32(1.0), Float32(2.0), Float32(3.0)))
+    mat("Matrix.scale", Matrix.scale(Float32(2.0), Float32(3.0), Float32(4.0)))
+    val quarter = Float32(1.5707964)
+    near3("Matrix.rotate z", Vector3.of(Float32(1.0), Float32(0.0), Float32(0.0)).transform(Matrix.rotate(Vector3.of(Float32(0.0), Float32(0.0), Float32(1.0)), quarter)), Float32(0.0), Float32(1.0), Float32(0.0))
+    near3("Matrix.rotate_x", Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0)).transform(Matrix.rotate_x(quarter)), Float32(0.0), Float32(0.0), Float32(1.0))
+    near3("Matrix.rotate_y", Vector3.of(Float32(0.0), Float32(0.0), Float32(1.0)).transform(Matrix.rotate_y(quarter)), Float32(1.0), Float32(0.0), Float32(0.0))
+    near3("Matrix.rotate_z", Vector3.of(Float32(1.0), Float32(0.0), Float32(0.0)).transform(Matrix.rotate_z(quarter)), Float32(0.0), Float32(1.0), Float32(0.0))
+    near3("Matrix.rotate_xyz", Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0)).transform(Matrix.rotate_xyz(Vector3.of(quarter, Float32(0.0), Float32(0.0)))), Float32(0.0), Float32(0.0), Float32(1.0))
+    near3("Matrix.rotate_zyx", Vector3.of(Float32(1.0), Float32(0.0), Float32(0.0)).transform(Matrix.rotate_zyx(Vector3.of(Float32(0.0), Float32(0.0), quarter))), Float32(0.0), Float32(1.0), Float32(0.0))
+    mat("Matrix.frustum", Matrix.frustum(Float32(-1.0), Float32(1.0), Float32(-1.0), Float32(1.0), Float32(1.0), Float32(3.0)))
+    val persp = Matrix.perspective(quarter, Float32(1.0), Float32(1.0), Float32(3.0))
+    println("Matrix.perspective: {close_to(persp.m0, Float32(1.0)) and close_to(persp.m5, Float32(1.0)) and close_to(persp.m10, Float32(-2.0)) and close_to(persp.m14, Float32(-3.0)) and close_to(persp.m11, Float32(-1.0))}")
+    mat("Matrix.ortho", Matrix.ortho(Float32(0.0), Float32(4.0), Float32(0.0), Float32(2.0), Float32(-1.0), Float32(1.0)))
+    mat("Matrix.look_at", Matrix.look_at(Vector3.of(Float32(0.0), Float32(0.0), Float32(5.0)), Vector3.zero(), Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0))))
+
+    q4("Quaternion.identity", Quaternion.identity())
+    near4("Quaternion.from_axis_angle", Quaternion.from_axis_angle(Vector3.of(Float32(0.0), Float32(0.0), Float32(1.0)), Float32(3.1415927)), Float32(0.0), Float32(0.0), Float32(1.0), Float32(0.0))
+    near4("Quaternion.from_euler", Quaternion.from_euler(Float32(3.1415927), Float32(0.0), Float32(0.0)), Float32(1.0), Float32(0.0), Float32(0.0), Float32(0.0))
+    q4("Quaternion.from_matrix", Quaternion.from_matrix(Matrix.identity()))
+    q4("Quaternion.from_vector3_to_vector3", Quaternion.from_vector3_to_vector3(Vector3.of(Float32(1.0), Float32(0.0), Float32(0.0)), Vector3.of(Float32(1.0), Float32(0.0), Float32(0.0))))
+
+    col("Color.rgb", Color.rgb(UInt8(230), UInt8(41), UInt8(55)))
+    col("Color.rgba", Color.rgba(UInt8(1), UInt8(2), UInt8(3), UInt8(4)))
+    col("Color.from_int", Color.from_int(UInt32(4278190335)))
+    col("Color.from_hsv", Color.from_hsv(Float32(240.0), Float32(1.0), Float32(1.0)))
+    col("Color.from_normalized", Color.from_normalized(Vector4(Float32(1.0), Float32(0.0), Float32(1.0), Float32(0.0))))
+    println("Color.pixel_data_size: {Color.pixel_data_size(Int32(4), Int32(8), PixelFormat.UNCOMPRESSED_R8G8B8A8)}")
+
+    val r = Rectangle.of(Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0))
+    println("Rectangle.of: {r.x} {r.y} {r.width} {r.height}")
+
+    val cam = Camera3D(Vector3.of(Float32(0.0), Float32(0.0), Float32(10.0)), Vector3.zero(),
+                       Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0)), Float32(45.0),
+                       CameraProjection.PERSPECTIVE)
+    -- Both call forms name the same method and the same receiver.
+    val moved = Camera3D.update_pro(cam, Vector3.of(Float32(2.0), Float32(0.0), Float32(0.0)), Vector3.zero(), Float32(0.0))
+    near3("Camera3D.update_pro", moved.position, Float32(0.0), Float32(0.0), Float32(8.0))
+    near3("cam.update_pro", cam.update_pro(Vector3.of(Float32(2.0), Float32(0.0), Float32(0.0)), Vector3.zero(), Float32(0.0)).position, Float32(0.0), Float32(0.0), Float32(8.0))
+    val on_screen = cam.world_to_screen_ex(Vector3.zero(), Int32(800), Int32(600))
+    println("Camera3D.world_to_screen_ex: {close_to(on_screen.x, Float32(400.0)) and close_to(on_screen.y, Float32(300.0))}")
+    val ray = cam.screen_to_world_ray_ex(Vector2.of(Float32(400.0), Float32(300.0)), Int32(800), Int32(600))
+    println("Camera3D.screen_to_world_ray_ex: from {ray.position.z > Float32(9.0)} towards -z {ray.direction.z < Float32(-0.99)}")
+
+    println("Gamepad.get_name: '{Gamepad.get_name(Int32(0))}'")
+    println("Gamepad.set_mappings: {Gamepad.set_mappings("")}")
+    return Int32(0)
+}

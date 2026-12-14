@@ -85,7 +85,7 @@ func main() -> Int32 {
         Draw.begin_texture_mode(rt)
         Draw.clear(RAYWHITE)
         Draw.begin_mode_3d(cam)
-        Model.draw(model, origin, Float32(1.0), WHITE)
+        Model.draw(model, origin, Float32(1.0), RED)
         Draw.end_mode_3d()
         Draw.end_texture_mode()
 

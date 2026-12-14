@@ -1,0 +1,12 @@
+ready true size 320x240 render 320x240
+monitors 1 monitor 0 is 1280x800
+resized 400x300
+clip 'iron clip'
+rt valid true tex 64x64
+img 64x64 valid true
+rect: 230 41 55 255
+circle: 0 228 48 255
+line: 0 121 241 255
+tri: 253 249 0 255
+bg: 0 0 0 255
+text pixels 88

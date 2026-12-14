@@ -1,0 +1,93 @@
+-- Images, textures, render textures, shaders and timing. An image is
+-- written to disk and read back; a texture is drawn whole and by
+-- rectangle; a fragment shader compiled from memory swaps red and blue
+-- and scales by a uniform; frame pacing and Window.wait_time are checked
+-- against the clock with wide margins.
+
+import raylib
+
+func show(label: String, c: Color) {
+    println("{label}: {c.r} {c.g} {c.b} {c.a}")
+}
+
+func main() -> Int32 {
+    -- One shader below is wrong on purpose; the driver's message about it is
+    -- not part of the expected output.
+    Window.set_trace_log_level(TraceLogLevel.NONE)
+    Window.init(Int32(320), Int32(240), "textures_shaders_timing")
+    -- images
+    val img = Image.checked(Int32(16), Int32(16), Int32(8), Int32(8), RED, BLUE)
+    println("img {img.width}x{img.height} mip {img.mipmaps}")
+    println("export {img.export("/tmp/iron_raylib_test_export.png")}")
+    val back = Image.load("/tmp/iron_raylib_test_export.png")
+    println("reload valid {back.is_valid()} {back.width}x{back.height}")
+    show("reload 0,0", back.get_color(Int32(0), Int32(0)))
+    show("reload 8,0", back.get_color(Int32(8), Int32(0)))
+    val cols = back.load_colors()
+    println("colors {cols.len()} last {cols[255].r} {cols[255].b}")
+    val big = back.resize_nn(Int32(32), Int32(32))
+    println("resized {big.width}x{big.height}")
+    -- texture
+    val tex = Image.to_texture(big)
+    println("tex valid {tex.is_valid()} {tex.width}x{tex.height} id>0 {tex.id > UInt32(0)}")
+    tex.set_filter(TextureFilter.POINT)
+    val rt = RenderTexture.load(Int32(64), Int32(64))
+    Draw.begin_texture_mode(rt)
+    Draw.clear(BLACK)
+    tex.draw(Int32(0), Int32(0), WHITE)
+    tex.draw_rec(Rectangle(Float32(0.0), Float32(0.0), Float32(16.0), Float32(16.0)), Vector2(Float32(40.0), Float32(40.0)), WHITE)
+    Draw.end_texture_mode()
+    val shot = Image.from_texture(rt.texture).flip_vertical()
+    show("tex 4,4", shot.get_color(Int32(4), Int32(4)))
+    show("tex 20,4", shot.get_color(Int32(20), Int32(4)))
+    show("rec 44,44", shot.get_color(Int32(44), Int32(44)))
+    show("none 36,36", shot.get_color(Int32(36), Int32(36)))
+    shot.unload()
+    -- shader from memory: swap red and blue
+    val fs = "#version 330\nin vec2 fragTexCoord;\nin vec4 fragColor;\nuniform sampler2D texture0;\nuniform float u_gain;\nout vec4 finalColor;\nvoid main() \{ vec4 c = texture(texture0, fragTexCoord) * fragColor; finalColor = vec4(c.b * u_gain, c.g, c.r, c.a); \}\n"
+    val sh = Shader.load_from_memory("", fs)
+    println("shader valid {sh.is_valid()}")
+    val loc = sh.get_location("u_gain")
+    println("loc found {loc >= Int32(0)} missing {sh.get_location("nope")}")
+    -- Float32(2.0) is 0x40000000, little endian.
+    val two: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(64)]
+    sh.set_value(loc, two, ShaderUniformDataType.FLOAT)
+    Draw.begin_texture_mode(rt)
+    Draw.clear(BLACK)
+    Draw.begin_shader_mode(sh)
+    tex.draw(Int32(0), Int32(0), WHITE)
+    Draw.end_shader_mode()
+    Draw.end_texture_mode()
+    val shot2 = Image.from_texture(rt.texture).flip_vertical()
+    show("shader 4,4", shot2.get_color(Int32(4), Int32(4)))
+    show("shader 20,4", shot2.get_color(Int32(20), Int32(4)))
+    shot2.unload()
+    val badsh = Shader.load_from_memory("", "this is not glsl")
+    println("bad shader valid {badsh.is_valid()}")
+    badsh.unload()
+    sh.unload()
+    rt.unload()
+    tex.unload()
+    big.unload()
+    val missing = Texture.load("/nonexistent.png")
+    println("missing tex valid {missing.is_valid()} id {missing.id}")
+    missing.unload()
+    -- Timing. Only lower bounds: a loaded machine makes everything slower,
+    -- never faster, so these cannot fail because of load.
+    Window.set_target_fps(Int32(100))
+    val t0 = Window.get_time()
+    for i in range(20) {
+        Draw.begin()
+        Draw.clear(BLACK)
+        Draw.end()
+    }
+    val dt = Window.get_time() - t0
+    println("20 frames at 100 fps take at least 0.15 s: {dt > 0.15}")
+    println("frame time at least 5 ms: {Window.get_frame_time() > Float32(0.005)}")
+    println("fps measured: {Window.get_fps() > Int32(0)}")
+    val t1 = Window.get_time()
+    Window.wait_time(0.05)
+    println("wait_time waits: {Window.get_time() - t1 >= 0.05}")
+    Window.close()
+    return Int32(0)
+}

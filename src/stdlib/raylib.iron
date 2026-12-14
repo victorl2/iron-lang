@@ -1073,8 +1073,8 @@ patch object RMath {
 -- the first positional param; static methods (zero, one) take none.
 //iron:caps none
 patch object Vector2 {
-    readonly func zero() -> Vector2 {}
-    readonly func one() -> Vector2 {}
+    static func zero() -> Vector2 {}
+    static func one() -> Vector2 {}
     readonly func add(other: Vector2) -> Vector2 {}
     readonly func add_value(add: Float32) -> Vector2 {}
     readonly func subtract(other: Vector2) -> Vector2 {}
@@ -1106,7 +1106,7 @@ patch object Vector2 {
     readonly func inside_triangle(p1: Vector2, p2: Vector2, p3: Vector2) -> Bool {}
     readonly func inside_polygon(points: [Vector2]) -> Bool {}
     readonly func on_line(p1: Vector2, p2: Vector2, threshold: Int32) -> Bool {}
-    readonly func of(x: Float32, y: Float32) -> Vector2 {}
+    static func of(x: Float32, y: Float32) -> Vector2 {}
 }
 
 
@@ -1118,8 +1118,8 @@ patch object Vector2 {
 -- Iron_ray_hit_mesh precedent (one memcpy per struct-kind arg).
 //iron:caps none
 patch object Vector3 {
-    readonly func zero() -> Vector3 {}
-    readonly func one() -> Vector3 {}
+    static func zero() -> Vector3 {}
+    static func one() -> Vector3 {}
     readonly func add(other: Vector3) -> Vector3 {}
     readonly func add_value(add: Float32) -> Vector3 {}
     readonly func subtract(other: Vector3) -> Vector3 {}
@@ -1159,7 +1159,7 @@ patch object Vector3 {
 -- Float3 exists (Plan 65-03 Task 1).
     readonly func to_float_v() -> Float3 {}
     readonly func ortho_normalize(other: Vector3) -> (Vector3, Vector3) {}
-    readonly func of(x: Float32, y: Float32, z: Float32) -> Vector3 {}
+    static func of(x: Float32, y: Float32, z: Float32) -> Vector3 {}
 }
 
 -- Vector3.ortho_normalize landed in Plan 65-04 below (2-tuple out-param).
@@ -1169,8 +1169,8 @@ patch object Vector3 {
 -- Receiver param `v` (or v1 — E0101 guard; `self` is reserved).
 //iron:caps none
 patch object Vector4 {
-    readonly func zero() -> Vector4 {}
-    readonly func one() -> Vector4 {}
+    static func zero() -> Vector4 {}
+    static func one() -> Vector4 {}
     readonly func add(other: Vector4) -> Vector4 {}
     readonly func add_value(add: Float32) -> Vector4 {}
     readonly func subtract(other: Vector4) -> Vector4 {}
@@ -1215,19 +1215,19 @@ patch object Matrix {
 -- (Iron_Vector3 v0; Iron_Quaternion v1; Iron_Vector3 v2) via the generic
 -- arity-agnostic loop at emit_helpers.c:260-294.
     readonly func decompose() -> (Vector3, Quaternion, Vector3) {}
-    readonly func identity() -> Matrix {}
-    readonly func translate(x: Float32, y: Float32, z: Float32) -> Matrix {}
-    readonly func rotate(axis: Vector3, angle: Float32) -> Matrix {}
-    readonly func rotate_x(angle: Float32) -> Matrix {}
-    readonly func rotate_y(angle: Float32) -> Matrix {}
-    readonly func rotate_z(angle: Float32) -> Matrix {}
-    readonly func rotate_xyz(angle: Vector3) -> Matrix {}
-    readonly func rotate_zyx(angle: Vector3) -> Matrix {}
-    readonly func scale(x: Float32, y: Float32, z: Float32) -> Matrix {}
-    readonly func frustum(left: Float32, right: Float32, bottom: Float32, top: Float32, near: Float32, far: Float32) -> Matrix {}
-    readonly func perspective(fovy: Float32, aspect: Float32, near_plane: Float32, far_plane: Float32) -> Matrix {}
-    readonly func ortho(left: Float32, right: Float32, bottom: Float32, top: Float32, near_plane: Float32, far_plane: Float32) -> Matrix {}
-    readonly func look_at(eye: Vector3, target: Vector3, up: Vector3) -> Matrix {}
+    static func identity() -> Matrix {}
+    static func translate(x: Float32, y: Float32, z: Float32) -> Matrix {}
+    static func rotate(axis: Vector3, angle: Float32) -> Matrix {}
+    static func rotate_x(angle: Float32) -> Matrix {}
+    static func rotate_y(angle: Float32) -> Matrix {}
+    static func rotate_z(angle: Float32) -> Matrix {}
+    static func rotate_xyz(angle: Vector3) -> Matrix {}
+    static func rotate_zyx(angle: Vector3) -> Matrix {}
+    static func scale(x: Float32, y: Float32, z: Float32) -> Matrix {}
+    static func frustum(left: Float32, right: Float32, bottom: Float32, top: Float32, near: Float32, far: Float32) -> Matrix {}
+    static func perspective(fovy: Float32, aspect: Float32, near_plane: Float32, far_plane: Float32) -> Matrix {}
+    static func ortho(left: Float32, right: Float32, bottom: Float32, top: Float32, near_plane: Float32, far_plane: Float32) -> Matrix {}
+    static func look_at(eye: Vector3, target: Vector3, up: Vector3) -> Matrix {}
 }
 
 
@@ -1273,11 +1273,11 @@ patch object Quaternion {
     readonly func to_euler() -> Vector3 {}
     readonly func transform(mat: Matrix) -> Quaternion {}
     readonly func equals(other: Quaternion) -> Bool {}
-    readonly func identity() -> Quaternion {}
-    readonly func from_vector3_to_vector3(from: Vector3, to: Vector3) -> Quaternion {}
-    readonly func from_matrix(mat: Matrix) -> Quaternion {}
-    readonly func from_axis_angle(axis: Vector3, angle: Float32) -> Quaternion {}
-    readonly func from_euler(pitch: Float32, yaw: Float32, roll: Float32) -> Quaternion {}
+    static func identity() -> Quaternion {}
+    static func from_vector3_to_vector3(from: Vector3, to: Vector3) -> Quaternion {}
+    static func from_matrix(mat: Matrix) -> Quaternion {}
+    static func from_axis_angle(axis: Vector3, angle: Float32) -> Quaternion {}
+    static func from_euler(pitch: Float32, yaw: Float32, roll: Float32) -> Quaternion {}
 }
 
 
@@ -1333,14 +1333,14 @@ patch object Color {
     readonly func alpha(alpha: Float32) -> Color {}
     readonly func alpha_blend(src: Color, tint: Color) -> Color {}
     readonly func lerp(other: Color, factor: Float32) -> Color {}
-    readonly func from_normalized(v: Vector4) -> Color {}
-    readonly func from_hsv(hue: Float32, saturation: Float32, value: Float32) -> Color {}
-    readonly func from_int(hex_value: UInt32) -> Color {}
-    readonly func from_pixel_data(data: Int, format: PixelFormat) -> Color {}
-    readonly func to_pixel_data(data: Int, c: Color, format: PixelFormat) {}
-    readonly func pixel_data_size(width: Int32, height: Int32, format: PixelFormat) -> Int32 {}
-    readonly func rgb(r: UInt8, g: UInt8, b: UInt8) -> Color {}
-    readonly func rgba(r: UInt8, g: UInt8, b: UInt8, a: UInt8) -> Color {}
+    static func from_normalized(v: Vector4) -> Color {}
+    static func from_hsv(hue: Float32, saturation: Float32, value: Float32) -> Color {}
+    static func from_int(hex_value: UInt32) -> Color {}
+    static func from_pixel_data(data: Int, format: PixelFormat) -> Color {}
+    static func to_pixel_data(data: Int, c: Color, format: PixelFormat) {}
+    static func pixel_data_size(width: Int32, height: Int32, format: PixelFormat) -> Int32 {}
+    static func rgb(r: UInt8, g: UInt8, b: UInt8) -> Color {}
+    static func rgba(r: UInt8, g: UInt8, b: UInt8, a: UInt8) -> Color {}
 }
 
 
@@ -2826,7 +2826,7 @@ patch object Rectangle {
     readonly func intersection(other: Rectangle) -> Rectangle {}
     readonly func contains_point(point: Vector2) -> Bool {}
     readonly func collides_circle(center: Vector2, radius: Float32) -> Bool {}
-    readonly func of(x: Float32, y: Float32, width: Float32, height: Float32) -> Rectangle {}
+    static func of(x: Float32, y: Float32, width: Float32, height: Float32) -> Rectangle {}
 }
 
 
@@ -3218,9 +3218,9 @@ patch object Camera3D {
     //iron:summary main-thread
     readonly func world_to_screen(position: Vector3) -> Vector2 {}
     readonly func matrix() -> Matrix {}
-    readonly func update_pro(camera: Camera3D, movement: Vector3, rotation: Vector3, zoom: Float32) -> Camera3D {}
-    readonly func screen_to_world_ray_ex(camera: Camera3D, position: Vector2, width: Int32, height: Int32) -> Ray {}
-    readonly func world_to_screen_ex(camera: Camera3D, position: Vector3, width: Int32, height: Int32) -> Vector2 {}
+    readonly func update_pro(movement: Vector3, rotation: Vector3, zoom: Float32) -> Camera3D {}
+    readonly func screen_to_world_ray_ex(position: Vector2, width: Int32, height: Int32) -> Ray {}
+    readonly func world_to_screen_ex(position: Vector3, width: Int32, height: Int32) -> Vector2 {}
 }
 
 

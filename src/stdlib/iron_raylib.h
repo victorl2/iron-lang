@@ -482,7 +482,7 @@ void                 Iron_mouse_set_cursor(int32_t cursor);
 
 /* Gamepad (INPUT-08, INPUT-09, INPUT-10) */
 bool         Iron_gamepad_is_available(int32_t gamepad);
-const char * Iron_gamepad_get_name(int32_t gamepad);
+Iron_String  Iron_gamepad_get_name(int32_t gamepad);
 bool         Iron_gamepad_is_button_pressed(int32_t gamepad, int32_t button);
 bool         Iron_gamepad_is_button_down(int32_t gamepad, int32_t button);
 bool         Iron_gamepad_is_button_released(int32_t gamepad, int32_t button);
@@ -490,7 +490,7 @@ bool         Iron_gamepad_is_button_up(int32_t gamepad, int32_t button);
 int32_t      Iron_gamepad_get_button_pressed(void);   /* returns GamepadButton ordinal or 0 (UNKNOWN) */
 int32_t      Iron_gamepad_get_axis_count(int32_t gamepad);
 float        Iron_gamepad_get_axis_movement(int32_t gamepad, int32_t axis);
-int32_t      Iron_gamepad_set_mappings(const char * mappings);
+int32_t      Iron_gamepad_set_mappings(Iron_String mappings);
 void         Iron_gamepad_set_vibration(int32_t gamepad, float left_motor, float right_motor, float duration);
 
 /* Touch (INPUT-11) */
@@ -528,7 +528,7 @@ void                 Iron_files_unload_dropped(struct Iron_FilePathList files);
 
 /* FilePathList accessors (INPUT-13 iteration clause) */
 int32_t              Iron_filepathlist_count(struct Iron_FilePathList list);
-const char *         Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index);
+Iron_String Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index);
 
 /* ── 2D Drawing (Phase 63) ────────────────────────────────────────── */
 

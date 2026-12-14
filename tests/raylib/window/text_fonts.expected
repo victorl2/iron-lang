@@ -1,0 +1,11 @@
+codepoints 12 bytes 12
+cps 12 first 65 c3 231 euro 8364
+utf8 'Ação €5 → ok' '€'
+default measure 46
+default glyphs 224 base 10 has_ç 199 has_€ 31 q 31
+font valid true glyphs 12 base 32
+idx A 0 ç 1 € 5 missing Z 0
+measure true 32
+lit true
+euro lit true
+bad valid false glyphs 0

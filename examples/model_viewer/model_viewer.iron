@@ -46,7 +46,7 @@ func main() -> Int32 {
         Draw.clear(RAYWHITE)
         Draw.begin_mode_3d(cam)
 
-        Model.draw(model, origin, Float32(1.0), WHITE)
+        Model.draw(model, origin, Float32(1.0), GOLD)
         Model.draw_wires(model, origin, Float32(1.0), BLACK)
         Draw.bounding_box(bbox, GREEN)
         Draw.grid(Int32(10), Float32(1.0))
