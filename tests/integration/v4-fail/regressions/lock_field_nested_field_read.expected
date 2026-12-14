@@ -1,0 +1,1 @@
+'d.c' holds a nocopy Mutex[Int]; assignment would copy it

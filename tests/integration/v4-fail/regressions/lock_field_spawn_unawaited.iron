@@ -1,0 +1,13 @@
+-- @expected-error: E0286
+-- A task that is not awaited in the block that starts it cannot borrow an
+-- object holding a lock (#1828).
+object Counter {
+    val n: Mutex[Int]
+}
+func main() {
+    val c = Counter(Mutex(0))
+    spawn("t") {
+        c.n.lock().set(5)
+    }
+    println("{c.n.lock().get()}")
+}

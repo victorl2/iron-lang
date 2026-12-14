@@ -1,0 +1,8 @@
+-- @expected-error: E0286
+-- A map that took a lock binding would destroy the lock a second time (#1828).
+func main() {
+    val m = Mutex(1)
+    var locks: Map[Int, Mutex[Int]] = Map()
+    locks.put(1, m)
+    println("{locks.len()}")
+}

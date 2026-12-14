@@ -1,0 +1,1 @@
+'m' is a nocopy Channel[Int]; storing it in a list would copy it

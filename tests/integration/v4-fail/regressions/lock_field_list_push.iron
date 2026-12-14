@@ -1,0 +1,11 @@
+-- @expected-error: E0286
+-- Pushing a binding that holds a lock gives the list a second copy (#1828).
+object Counter {
+    val n: Mutex[Int]
+}
+func main() {
+    val c = Counter(Mutex(0))
+    var xs: [Counter] = []
+    xs.push(c)
+    println("{xs.len()}")
+}

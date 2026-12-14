@@ -1,0 +1,1 @@
+'e' holds a nocopy Mutex[Int]; capture by the closure would copy it

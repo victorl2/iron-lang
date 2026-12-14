@@ -1362,13 +1362,13 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
 
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "/* Phase 33 STDLIB-08: Channel[%s] per-T glue */\n"
-        "static void Iron_Channel_%s_send(Iron_Channel **ch, %s value) {\n"
+        "static void Iron_Channel_%s_send(Iron_Channel *const *ch, %s value) {\n"
         "    %s *box = (%s *)iron_mem_alloc(sizeof(%s));\n"
         "    if (!box) iron_oom_abort(\"Channel send\");\n"
         "    *box = value;\n"
         "    Iron_channel_send(*ch, box);\n"
         "}\n"
-        "static %s Iron_Channel_%s_recv(Iron_Channel **ch) {\n"
+        "static %s Iron_Channel_%s_recv(Iron_Channel *const *ch) {\n"
         "    %s *box = (%s *)Iron_channel_recv(*ch);\n"
         "    %s out; iron_mem_set(&out, 0, sizeof(out));\n"
         "    if (box) { out = *box; iron_mem_free(box); }\n"
@@ -1451,11 +1451,11 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         /* _retain */   esc, lock_name,
         /* _destroy */  esc, lock_name, drop_parked);
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static Iron_RWReadGuard_%s Iron_RWReadGuard_%s_read(%s **l) {\n"
+        "static Iron_RWReadGuard_%s Iron_RWReadGuard_%s_read(%s *const *l) {\n"
         "    Iron_RWReadGuard_%s g; g.owner = *l; Iron_RWLock_%s_retain(*l);\n"
         "    IRON_RWLOCK_RDLOCK((*l)->lk); return g;\n"
         "}\n"
-        "static Iron_RWWriteGuard_%s Iron_RWWriteGuard_%s_write(%s **l) {\n"
+        "static Iron_RWWriteGuard_%s Iron_RWWriteGuard_%s_write(%s *const *l) {\n"
         "    Iron_RWWriteGuard_%s g; g.owner = *l; Iron_RWLock_%s_retain(*l);\n"
         "    IRON_RWLOCK_WRLOCK((*l)->lk); return g;\n"
         "}\n"
