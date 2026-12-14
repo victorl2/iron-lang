@@ -223,10 +223,14 @@ load average 10 to 15 during the measurements), `ctest` only:
 
 | run | wall time | test-seconds |
 |---|---|---|
-| new commit: no record of passes, the C object cache cold (the recorded run) | 40.8 s | 288 |
+| new commit: no record of passes, the C object cache cold | 40.8 s | 288 |
 | no record of passes, the C object cache warm | 34.6 s | 231 |
 | unchanged tree, record of passes warm (352 of 617 sampled fixtures skipped) | 30.0 s | 195 |
 | four processors and four workers (`taskset -c 0-3`, `--jobs 4`), no record of passes | 99.8 s | 379 |
+
+The record in `tests/quick/times.txt` was taken again on 2026-12-14, when
+`test_undo_check` joined the list (#1778), on another machine (16
+processors): 671 tests, 52.6 s, 282 test-seconds.
 
 Building what the subset needs from an empty build directory took 32 s
 with eight workers. The run on a GitHub-hosted runner has not been
