@@ -1175,6 +1175,34 @@ CASES = {
         [[('ga', 'cell')]],
         ('spawn', 't', [('acc', 'g:outer', 'ga', 'w')]),
         ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    # #1829: a captured `var` that holds an object, written through a
+    # method, a method of a part, the method named through its type or an
+    # interface method, by a task, by the code around it or by two turns.
+    '1829_method_beside_read': _case(
+        ('decl', 'vobj', 'pos', None),
+        ('spawn', 't', [('acc', 'vo:method', 'pos', 'w')]),
+        ('acc', 'vo:method', 'pos', 'r'), ('await', 't')),
+    '1829_starter_method_writes': _case(
+        ('decl', 'vobj', 'pos', None),
+        ('spawn', 't', [('acc', 'vo:method', 'pos', 'r')]),
+        ('acc', 'vo:method', 'pos', 'w'), ('await', 't')),
+    '1829_two_tasks': _case(
+        ('decl', 'vobj', 'pos', None),
+        ('spawn', 'a', [('acc', 'vo:part', 'pos', 'w')]),
+        ('spawn', 'b', [('acc', 'vo:static', 'pos', 'w')]),
+        ('await', 'a'), ('await', 'b'), ('acc', 'vo:field', 'pos', 'r')),
+    '1829_two_turns': _case(
+        ('decl', 'vobj', 'pos', None),
+        ('loop', [('spawn', None, [('acc', 'vo:method', 'pos', 'w')])])),
+    '1829_interface_value': _case(
+        ('decl', 'viface', 'pos', None),
+        ('spawn', 't', [('acc', 'vo:iface', 'pos', 'w')]),
+        ('acc', 'vo:iface', 'pos', 'r'), ('await', 't')),
+    '1829_awaited_then_read': _case(
+        ('decl', 'vobj', 'pos', None), ('decl', 'viface', 'meter', None),
+        ('spawn', 't', [('acc', 'vo:method', 'pos', 'w'), ('acc', 'vo:iface', 'meter', 'r')]),
+        ('acc', 'vo:iface', 'meter', 'r'), ('await', 't'),
+        ('acc', 'vo:static', 'pos', 'w'), ('acc', 'vo:part', 'pos', 'r')),
     # #1731, not closed: a function given the handle a global holds writes
     # through it, which is no write of the global.
     '1731_global_handle_argument': _gcase(
@@ -1353,7 +1381,8 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
 # Stored cases with no race: what the rule accepts must stay accepted.
 NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '1408_workers_send_new',
            '1505_receiver_beside_new_send', '1505_new_send_after_handle', '1318_readers', '1318_distinct_holders', '1318_signal_then_other_object',
-           '1324_lock_holds_holder', '1343_lock_twice', '1722_destructured_sibling'}
+           '1324_lock_holds_holder', '1343_lock_twice', '1722_destructured_sibling',
+           '1829_awaited_then_read'}
 GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731'}
 
 
