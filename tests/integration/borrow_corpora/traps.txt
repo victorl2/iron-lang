@@ -96,9 +96,9 @@ tests/integration/v4/regressions/list_elem_ptr_rc_list.iron | list-changed | E03
 tests/integration/v4/regressions/list_elem_receiver_grow.iron | list-changed | E0377
 tests/integration/v4/regressions/list_held_through_pointer_field.iron | list-changed | E0377
 tests/integration/v4/regressions/list_held_through_var_pointer_field.iron | list-changed | E0377
-tests/integration/v4/regressions/map_lend_field_payload_match_panics.iron | list-changed | missed: checker-gap
-tests/integration/v4/regressions/nocopy_enum_value_lend_field_match_panics.iron | list-changed | missed: checker-gap
-tests/integration/v4/regressions/nocopy_enum_value_lend_match_panics.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/map_lend_field_payload_match_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/nocopy_enum_value_lend_field_match_panics.iron | list-changed | E0377
+tests/integration/v4/regressions/nocopy_enum_value_lend_match_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/nocopy_list_value_lend_call_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/nocopy_list_value_lend_element_call_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/nocopy_list_value_lend_nested_call_panics.iron | list-changed | E0377

@@ -1114,6 +1114,18 @@ static bool end_assigns(const Cands *c) {
     return false;
 }
 
+/* Is the error about a `match` arm that reads its payload in place after
+ * the subject was replaced (borrow_operands.c, view_emit)? No run-time
+ * check stops that program: it reads freed memory, and a fix that puts
+ * the read first changes what it prints. */
+static bool reads_freed_payload(const Cands *c) {
+    for (int i = 0; c->diag && i < c->diag->step_count; i++) {
+        const char *label = c->diag->steps[i].label;
+        if (label && strstr(label, "view the payload of this subject")) return true;
+    }
+    return false;
+}
+
 /* Does `m` write a binding `t` reads, or the other way around? Against an
  * event of the path only what is declared or assigned counts, as in
  * `independent`, unless the path ends by a call that assigns a handle
@@ -1179,6 +1191,11 @@ static void label_order(Cands *c, const Iron_Node *moved, const Eff *em,
     const char *other = first ? fmt(c->arena, "`%s`", node_text(c->src, first, c->arena))
                               : "the code it is moved past";
     c->behaviour = IRON_FIX_CHANGES_ORDER;
+    if (reads_freed_payload(c)) {
+        c->order = fmt(c->arena, "`%s` now runs %s %s: the payload is read before the change "
+                                 "frees it, not after", what, side, other);
+        return;
+    }
     if (em->sync) {
         c->order = fmt(c->arena, "`%s` (%s) now runs %s %s", what,
                        em->sync_what ? em->sync_what : "synchronizes", side, other);
