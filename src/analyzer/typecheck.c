@@ -9016,6 +9016,19 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     }
                     return check_expr_impl(ctx, node);
                 }
+                /* A shared Result has no methods, and a shared enum cannot
+                 * be matched either: say so, where the call was otherwise
+                 * typed as returning nothing. */
+                if (rt && rt->kind == IRON_TYPE_RC && is_prelude_result(rt->rc.inner)) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "no method '%s' on a shared Result", mc->method);
+                    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                               "a shared enum can be neither asked nor matched: keep the Result in a "
+                               "binding, `match` on it, and share what the `Ok` arm produces");
+                    for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                    result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    break;
+                }
             }
             /* A receiver that is a call returning nothing is reported
              * below, with the method named (E0220). */
