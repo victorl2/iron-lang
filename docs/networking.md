@@ -721,7 +721,7 @@ timeouts. One task may receive from a WebSocket while several tasks send
 | `Net.tcp_dial`, `TcpSocket.read`, `TcpSocket.write`, `TcpSocket.close` | TCP. |
 | `Net.udp_bind`, `Net.udp_sendto_v4`, `UdpSocket.recvfrom`, `UdpSocket.close` | UDP. |
 | `Net.lookup_host`, `IPv4Addr.parse`, `IPv6Addr.parse` | DNS and addresses. |
-| `IO.read_bytes`, `IO.write_bytes`, `IO.append_bytes`, `IO.file_info`, `IO.copy_file`, `IO.move_file` | Bounded binary file operations. |
+| `IO.read_file_max`, `IO.write_file`, `IO.append_file`, `IO.file_info`, `IO.copy_file`, `IO.move_file` | Bounded binary file operations; each returns a `Result` with an `IOError`. |
 
 ## Production checklist
 
