@@ -60,7 +60,12 @@ cmake -S "$repo" -B "$build_dir" "${generator[@]}" \
     cat "$build_dir/perf-configure.log" >&2; echo "perf_manual: configure failed" >&2; exit 2; }
 
 if [ "$list_only" -eq 1 ]; then
-    ctest --test-dir "$build_dir" -L '^perf-manual$' -N "$@"
+    # The names only: before the build, `ctest -N` also prints where it
+    # looked for every program that is not built yet.
+    ctest --test-dir "$build_dir" -L '^perf-manual$' --show-only=json-v1 "$@" |
+        "${PYTHON3:-python3}" -c 'import json, sys
+for test in json.load(sys.stdin)["tests"]:
+    print(test["name"])'
     exit $?
 fi
 

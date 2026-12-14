@@ -20,6 +20,8 @@
 #                     (default: 3)
 #   --burners K       busy loops per processor (default: the factor, which
 #                     gives a test one part in K+1 of its processor)
+#   --load-threads T  busy loops in all, instead of K per processor (for a
+#                     load between two whole numbers per processor)
 #   --idle-seconds S  do not run the tests unloaded; take S as the time of
 #                     that run (from an earlier call on the same machine)
 #
@@ -48,6 +50,7 @@ jobs=8
 runs=3
 factor=3
 burners=
+load_override=
 idle_seconds=
 python_bin=${PYTHON3:-python3}
 
@@ -61,6 +64,7 @@ while [ "$#" -gt 0 ]; do
         --runs)         need "$#" "$1"; runs=$2; shift 2 ;;
         --factor)       need "$#" "$1"; factor=$2; shift 2 ;;
         --burners)      need "$#" "$1"; burners=$2; shift 2 ;;
+        --load-threads) need "$#" "$1"; load_override=$2; shift 2 ;;
         --idle-seconds) need "$#" "$1"; idle_seconds=$2; shift 2 ;;
         --)             shift; break ;;
         -h|--help)      sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -68,7 +72,7 @@ while [ "$#" -gt 0 ]; do
         *)              echo "load_check: unknown option $1" >&2; exit 2 ;;
     esac
 done
-for value in "$jobs" "$runs" "$factor" "${burners:-1}" "${idle_seconds:-1}"; do
+for value in "$jobs" "$runs" "$factor" "${burners:-1}" "${load_override:-1}" "${idle_seconds:-1}"; do
     case "$value" in ''|*[!0-9]*|0) echo "load_check: numbers must be positive integers" >&2; exit 2 ;; esac
 done
 burners=${burners:-$factor}
@@ -97,6 +101,8 @@ if command -v taskset > /dev/null 2>&1; then
 else
     load_threads=$(( burners * cores ))
 fi
+
+[ -n "$load_override" ] && load_threads=$load_override
 
 out="$build_dir/load-check"
 rm -rf "$out"
