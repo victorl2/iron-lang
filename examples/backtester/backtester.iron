@@ -1,0 +1,573 @@
+-- backtester.iron: a small but complete backtester.
+--
+--   backtester gen  BARS.csv ROWS [SEED]     write a deterministic file of bars
+--   backtester pack BARS.csv BARS.bin        convert bars to fixed binary records
+--   backtester run  BARS.csv|BARS.bin OUT_DIR [FAST SLOW]
+--                                            run the strategy; write OUT_DIR/trades.csv,
+--                                            OUT_DIR/equity.csv and OUT_DIR/summary.txt
+--
+-- Every price and every amount of money is an Int counted in ticks of
+-- 1/10000 of the currency unit: sums of money are exact, and the output is
+-- the same bytes on every run, on every machine and in every build mode.
+-- Float is used only for the two statistics at the end of the summary.
+--
+-- Bars as text: a header line, then `ts,open,high,low,close,volume` with
+-- ts in seconds since the Unix epoch and prices with up to four decimals.
+-- Bars as binary: records of six little-endian 64-bit integers (48 bytes),
+-- the same fields with prices in ticks.
+--
+-- Every failure (a missing or unreadable file, a malformed line, a file cut
+-- in the middle of a record, a full disk) is reported on standard error
+-- with exit status 1.
+import io
+import math
+import os
+
+val TICKS = 10000
+val RECORD_BYTES = 48
+val CHUNK_BYTES = 1048576
+val MAX_FILE_BYTES = 4294967294
+
+object Bar {
+    val ts: Int
+    val open: Int
+    val high: Int
+    val low: Int
+    val close: Int
+    val volume: Int
+}
+
+-- The bars of a file, or the reason there are none.
+object Loaded {
+    val bars: [Bar]
+    val error: String
+}
+
+object Trade {
+    val ts: Int
+    val buy: Bool
+    val quantity: Int
+    val price: Int
+    val commission: Int
+    val cash_after: Int
+}
+
+object Outcome {
+    val trades: [Trade]
+    val equity: [Int]
+    val peak_drawdown: Int
+    val mean_return: Float
+    val deviation: Float
+}
+
+-- ── Text and numbers ────────────────────────────────────────────────────
+
+-- The integer written in bytes [start, end) of `b`, or -1 when they are not
+-- one to eighteen decimal digits.
+func parse_digits(b: Bytes, start: Int, end: Int) -> Int {
+    if end <= start or end - start > 18 {
+        return -1
+    }
+    var n = 0
+    var i = start
+    while i < end {
+        val d = Int(b[i]) - 48
+        if d < 0 or d > 9 {
+            return -1
+        }
+        n = n * 10 + d
+        i += 1
+    }
+    return n
+}
+
+-- A price `123`, `123.4` .. `123.4567` in bytes [start, end) as ticks, or
+-- -1 when it is malformed. No Float is involved: 0.1 is exactly 1000 ticks.
+func parse_ticks(b: Bytes, start: Int, end: Int) -> Int {
+    var dot = start
+    while dot < end and b[dot] != UInt8(46) {
+        dot += 1
+    }
+    val whole = parse_digits(b, start, dot)
+    if whole < 0 or whole > 900000000000000 {
+        return -1
+    }
+    if dot == end {
+        return whole * TICKS
+    }
+    val digits = end - dot - 1
+    if digits < 1 or digits > 4 {
+        return -1
+    }
+    var fraction = parse_digits(b, dot + 1, end)
+    if fraction < 0 {
+        return -1
+    }
+    var pad = digits
+    while pad < 4 {
+        fraction = fraction * 10
+        pad += 1
+    }
+    return whole * TICKS + fraction
+}
+
+-- Ticks as a decimal with exactly four places: 1000946 is "100.0946".
+func push_ticks(var out: StringBuilder, ticks: Int) {
+    var t = ticks
+    if t < 0 {
+        out.push_str("-")
+        t = 0 - t
+    }
+    out.push_int(t / TICKS)
+    out.push_str(".")
+    val fraction = t % TICKS
+    if fraction < 1000 { out.push_str("0") }
+    if fraction < 100 { out.push_str("0") }
+    if fraction < 10 { out.push_str("0") }
+    out.push_int(fraction)
+}
+
+func push_i64_le(var out: StringBuilder, value: Int) {
+    var bits = value.to_bits()
+    for i in range(8) {
+        out.push_str(String.from_byte(Int(bits & UInt(255))))
+        bits = bits >> 8
+    }
+}
+
+func fail(message: String) {
+    IO.write_stderr("backtester: {message}\n")
+    OS.exit(1)
+}
+
+-- ── Writing a file of any size ──────────────────────────────────────────
+--
+-- The text is built in a StringBuilder and handed to the file a chunk at
+-- a time, so the memory in use does not grow with the size of the output.
+
+object Writer {
+    val path: String
+    var failed: String
+    var bytes: Int
+
+    init(path: String) {
+        self.path = path
+        self.failed = ""
+        self.bytes = 0
+    }
+}
+
+func writer_open(path: String) -> Writer {
+    var w = Writer(path)
+    val made = IO.write_bytes(path, "")
+    if made.error != 0 {
+        w.failed = "cannot write {path}: {made.error_message}"
+    }
+    return w
+}
+
+-- Hands the builder's text to the file once it is a chunk long, or
+-- whatever it holds when `all` is true.
+func writer_flush(var w: Writer, var out: StringBuilder, all: Bool) {
+    if out.len() == 0 or (not all and out.len() < CHUNK_BYTES) {
+        return
+    }
+    val chunk = out.finish()
+    if w.failed != "" {
+        return
+    }
+    val r = IO.append_bytes(w.path, chunk)
+    w.bytes += r.bytes
+    if r.error != 0 {
+        w.failed = "cannot write {w.path}: {r.error_message} after {w.bytes} bytes"
+    }
+}
+
+-- ── Bars ────────────────────────────────────────────────────────────────
+
+func bar_error(b: Bar) -> String {
+    if b.low > b.open or b.low > b.close or b.high < b.open or b.high < b.close {
+        return "high and low do not bracket open and close"
+    }
+    if b.low <= 0 {
+        return "a price is not positive"
+    }
+    if b.volume < 0 {
+        return "the volume is negative"
+    }
+    return ""
+}
+
+func load_csv(path: String, text: String) -> Loaded {
+    var bars: [Bar] = []
+    val b = text.bytes()
+    val n = b.len()
+    var pos = 0
+    var line = 1
+    var last_ts = -1
+    -- the header
+    while pos < n and b[pos] != UInt8(10) {
+        pos += 1
+    }
+    pos += 1
+    var field = [0, 0, 0, 0, 0, 0]
+    while pos < n {
+        line += 1
+        var end = pos
+        while end < n and b[end] != UInt8(10) {
+            end += 1
+        }
+        var stop = end
+        if stop > pos and b[stop - 1] == UInt8(13) {
+            stop -= 1
+        }
+        if stop == pos {
+            pos = end + 1
+            continue
+        }
+        var column = 0
+        var start = pos
+        var i = pos
+        while i <= stop {
+            if i == stop or b[i] == UInt8(44) {
+                if column > 5 {
+                    return Loaded([], "{path}:{line}: more than 6 fields")
+                }
+                var value = -1
+                if column == 0 or column == 5 {
+                    value = parse_digits(b, start, i)
+                } else {
+                    value = parse_ticks(b, start, i)
+                }
+                if value < 0 {
+                    return Loaded([], "{path}:{line}: field {column + 1} is not a number")
+                }
+                field[column] = value
+                column += 1
+                start = i + 1
+            }
+            i += 1
+        }
+        if column != 6 {
+            return Loaded([], "{path}:{line}: {column} fields where 6 are expected")
+        }
+        val bar = Bar(field[0], field[1], field[2], field[3], field[4], field[5])
+        val wrong = bar_error(bar)
+        if wrong != "" {
+            return Loaded([], "{path}:{line}: {wrong}")
+        }
+        if bar.ts <= last_ts {
+            return Loaded([], "{path}:{line}: the time does not increase")
+        }
+        last_ts = bar.ts
+        bars.push(bar)
+        pos = end + 1
+    }
+    return Loaded(bars.take(), "")
+}
+
+func load_binary(path: String, data: String) -> Loaded {
+    var bars: [Bar] = []
+    val b = data.bytes()
+    val n = b.len()
+    if n % RECORD_BYTES != 0 {
+        return Loaded([], "{path}: {n} bytes is not a whole number of {RECORD_BYTES}-byte records (the file is cut short)")
+    }
+    var last_ts = -1
+    var offset = 0
+    while offset < n {
+        val bar = Bar(
+            Int.from_bits(UInt(b.load_u64_le_or(offset, UInt8(0)))),
+            Int.from_bits(UInt(b.load_u64_le_or(offset + 8, UInt8(0)))),
+            Int.from_bits(UInt(b.load_u64_le_or(offset + 16, UInt8(0)))),
+            Int.from_bits(UInt(b.load_u64_le_or(offset + 24, UInt8(0)))),
+            Int.from_bits(UInt(b.load_u64_le_or(offset + 32, UInt8(0)))),
+            Int.from_bits(UInt(b.load_u64_le_or(offset + 40, UInt8(0)))))
+        val record = offset / RECORD_BYTES
+        val wrong = bar_error(bar)
+        if wrong != "" {
+            return Loaded([], "{path}: record {record}: {wrong}")
+        }
+        if bar.ts <= last_ts {
+            return Loaded([], "{path}: record {record}: the time does not increase")
+        }
+        last_ts = bar.ts
+        bars.push(bar)
+        offset += RECORD_BYTES
+    }
+    return Loaded(bars.take(), "")
+}
+
+func load_bars(path: String) -> Loaded {
+    val file = IO.read_bytes(path, MAX_FILE_BYTES)
+    if file.error != 0 {
+        return Loaded([], "cannot read {path}: {file.error_message}")
+    }
+    if IO.extension(path) == "bin" {
+        return load_binary(path, file.data)
+    }
+    return load_csv(path, file.data)
+}
+
+-- ── The strategy ────────────────────────────────────────────────────────
+--
+-- Two moving averages of the close. Long QUANTITY shares while the fast
+-- average is above the slow one, flat otherwise. A signal seen at the close
+-- of a bar is filled at the open of the next bar. The averages are compared
+-- as sums (fast_sum * slow > slow_sum * fast), so no division rounds.
+
+val QUANTITY = 100
+val START_CASH = 1000000 * TICKS
+-- commission: one hundredth of a percent of the traded value, rounded up
+val COMMISSION_DIVISOR = 10000
+
+func commission(value: Int) -> Int {
+    return (value + COMMISSION_DIVISOR - 1) / COMMISSION_DIVISOR
+}
+
+func run_strategy(bars: [Bar], fast: Int, slow: Int) -> Outcome {
+    var trades: [Trade] = []
+    var equity: [Int] = []
+    var cash = START_CASH
+    var position = 0
+    var want_long = false
+    var fast_sum = 0
+    var slow_sum = 0
+    var peak = START_CASH
+    var drawdown = 0
+    var previous = START_CASH
+    var sum_r = 0.0
+    var sum_r2 = 0.0
+    for i in range(bars.len()) {
+        val bar = bars[i]
+        -- fill the order decided at the previous close
+        if want_long and position == 0 {
+            val value = bar.open * QUANTITY
+            val fee = commission(value)
+            cash = cash - value - fee
+            position = QUANTITY
+            trades.push(Trade(bar.ts, true, QUANTITY, bar.open, fee, cash))
+        } elif not want_long and position > 0 {
+            val value = bar.open * position
+            val fee = commission(value)
+            cash = cash + value - fee
+            trades.push(Trade(bar.ts, false, position, bar.open, fee, cash))
+            position = 0
+        }
+        fast_sum += bar.close
+        slow_sum += bar.close
+        if i >= fast {
+            fast_sum -= bars[i - fast].close
+        }
+        if i >= slow {
+            slow_sum -= bars[i - slow].close
+        }
+        if i >= slow - 1 {
+            want_long = fast_sum * slow > slow_sum * fast
+        }
+        val now = cash + position * bar.close
+        equity.push(now)
+        if now > peak {
+            peak = now
+        }
+        if peak - now > drawdown {
+            drawdown = peak - now
+        }
+        val r = Float(now - previous) / Float(previous)
+        sum_r += r
+        sum_r2 += r * r
+        previous = now
+    }
+    var mean = 0.0
+    var deviation = 0.0
+    if bars.len() > 1 {
+        val count = Float(bars.len())
+        mean = sum_r / count
+        val variance = (sum_r2 - count * mean * mean) / (count - 1.0)
+        if variance > 0.0 {
+            deviation = Math.sqrt(variance)
+        }
+    }
+    return Outcome(trades.take(), equity.take(), drawdown, mean, deviation)
+}
+
+-- ── Commands ────────────────────────────────────────────────────────────
+
+func command_gen(path: String, rows: Int, seed: Int) {
+    var w = writer_open(path)
+    var out = StringBuilder.with_capacity(CHUNK_BYTES + 256)
+    out.push_str("ts,open,high,low,close,volume\n")
+    var state = UInt64(seed) * UInt64(2685821657736338717) + UInt64(88172645463325252)
+    var price = 100 * TICKS
+    for i in range(rows) {
+        state = state ^ (state << 13)
+        state = state ^ (state >> 7)
+        state = state ^ (state << 17)
+        val step = Int(state % UInt64(2001)) - 1000
+        val open = price
+        var close = price + step
+        if close < 1000 {
+            close = 1000
+        }
+        val high = max(open, close) + Int((state >> 20) % UInt64(500))
+        val low = max(1, min(open, close) - Int((state >> 30) % UInt64(500)))
+        out.push_int(1700000000 + i * 60)
+        out.push_str(",")
+        push_ticks(out, open)
+        out.push_str(",")
+        push_ticks(out, high)
+        out.push_str(",")
+        push_ticks(out, low)
+        out.push_str(",")
+        push_ticks(out, close)
+        out.push_str(",")
+        out.push_int(Int((state >> 40) % UInt64(100000)) + 1)
+        out.push_str("\n")
+        price = close
+        writer_flush(w, out, false)
+    }
+    writer_flush(w, out, true)
+    if w.failed != "" {
+        fail(w.failed)
+    }
+    println("wrote {rows} bars, {w.bytes} bytes, to {path}")
+}
+
+func command_pack(source: String, destination: String) {
+    val loaded = load_bars(source)
+    if loaded.error != "" {
+        fail(loaded.error)
+    }
+    var w = writer_open(destination)
+    var out = StringBuilder.with_capacity(CHUNK_BYTES + 256)
+    for bar in loaded.bars {
+        push_i64_le(out, bar.ts)
+        push_i64_le(out, bar.open)
+        push_i64_le(out, bar.high)
+        push_i64_le(out, bar.low)
+        push_i64_le(out, bar.close)
+        push_i64_le(out, bar.volume)
+        writer_flush(w, out, false)
+    }
+    writer_flush(w, out, true)
+    if w.failed != "" {
+        fail(w.failed)
+    }
+    println("packed {loaded.bars.len()} bars, {w.bytes} bytes, to {destination}")
+}
+
+func command_run(source: String, directory: String, fast: Int, slow: Int) {
+    if fast < 1 or slow <= fast {
+        fail("the averages need 1 <= FAST < SLOW, got {fast} and {slow}")
+    }
+    val loaded = load_bars(source)
+    if loaded.error != "" {
+        fail(loaded.error)
+    }
+    val result = run_strategy(loaded.bars, fast, slow)
+
+    IO.create_dir(directory)
+    if not IO.is_dir(directory) {
+        fail("cannot create the directory {directory}")
+    }
+
+    var trades = writer_open(IO.join_path(directory, "trades.csv"))
+    var out = StringBuilder.with_capacity(CHUNK_BYTES + 256)
+    out.push_str("ts,side,quantity,price,commission,cash_after\n")
+    for t in result.trades {
+        out.push_int(t.ts)
+        if t.buy {
+            out.push_str(",buy,")
+        } else {
+            out.push_str(",sell,")
+        }
+        out.push_int(t.quantity)
+        out.push_str(",")
+        push_ticks(out, t.price)
+        out.push_str(",")
+        push_ticks(out, t.commission)
+        out.push_str(",")
+        push_ticks(out, t.cash_after)
+        out.push_str("\n")
+        writer_flush(trades, out, false)
+    }
+    writer_flush(trades, out, true)
+    if trades.failed != "" {
+        fail(trades.failed)
+    }
+
+    var curve = writer_open(IO.join_path(directory, "equity.csv"))
+    out.push_str("ts,equity\n")
+    for i in range(loaded.bars.len()) {
+        out.push_int(loaded.bars[i].ts)
+        out.push_str(",")
+        push_ticks(out, result.equity[i])
+        out.push_str("\n")
+        writer_flush(curve, out, false)
+    }
+    writer_flush(curve, out, true)
+    if curve.failed != "" {
+        fail(curve.failed)
+    }
+
+    var final_equity = START_CASH
+    if loaded.bars.len() > 0 {
+        final_equity = result.equity[loaded.bars.len() - 1]
+    }
+    var summary = writer_open(IO.join_path(directory, "summary.txt"))
+    out.push_str("bars {loaded.bars.len()}\n")
+    out.push_str("fast {fast} slow {slow}\n")
+    out.push_str("trades {result.trades.len()}\n")
+    out.push_str("start_equity ")
+    push_ticks(out, START_CASH)
+    out.push_str("\nfinal_equity ")
+    push_ticks(out, final_equity)
+    out.push_str("\nprofit ")
+    push_ticks(out, final_equity - START_CASH)
+    out.push_str("\nmax_drawdown ")
+    push_ticks(out, result.peak_drawdown)
+    out.push_str("\nmean_bar_return {result.mean_return}\n")
+    out.push_str("bar_return_deviation {result.deviation}\n")
+    writer_flush(summary, out, true)
+    if summary.failed != "" {
+        fail(summary.failed)
+    }
+    println("{loaded.bars.len()} bars, {result.trades.len()} trades, written to {directory}")
+}
+
+func usage() {
+    IO.write_stderr("usage: backtester gen BARS.csv ROWS [SEED]\n       backtester pack BARS.csv BARS.bin\n       backtester run BARS.csv|BARS.bin OUT_DIR [FAST SLOW]\n")
+    OS.exit(2)
+}
+
+func main(args: [String]) {
+    if args.len() < 3 {
+        usage()
+    }
+    val command = args[0]
+    if command == "gen" {
+        var seed = 1
+        if args.len() > 3 {
+            seed = args[3].to_int()
+        }
+        val rows = args[2].to_int()
+        if rows < 1 {
+            usage()
+        }
+        command_gen(args[1], rows, seed)
+    } elif command == "pack" {
+        command_pack(args[1], args[2])
+    } elif command == "run" {
+        var fast = 20
+        var slow = 100
+        if args.len() == 5 {
+            fast = args[3].to_int()
+            slow = args[4].to_int()
+        } elif args.len() != 3 {
+            usage()
+        }
+        command_run(args[1], args[2], fast, slow)
+    } else {
+        usage()
+    }
+}

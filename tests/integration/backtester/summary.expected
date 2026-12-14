@@ -1,0 +1,9 @@
+bars 20000
+fast 20 slow 100
+trades 285
+start_equity 1000000.0000
+final_equity 998916.7681
+profit -1083.2319
+max_drawdown 1307.2679
+mean_bar_return -5.4183128772839535e-8
+bar_return_deviation 0.000003955030913209826

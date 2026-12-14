@@ -1,0 +1,36 @@
+# Backtester
+
+A small but complete backtester in one file: it loads bars from disk, runs
+a moving-average strategy over them and writes the trades, the equity
+curve and a summary.
+
+```sh
+iron build --release backtester.iron
+./backtester gen  bars.csv 1000000        # a deterministic file of bars
+./backtester pack bars.csv bars.bin       # the same bars as 48-byte records
+./backtester run  bars.csv out            # out/trades.csv, out/equity.csv, out/summary.txt
+./backtester run  bars.bin out 5 50       # binary input, other averages
+```
+
+What it shows:
+
+- **Exact money.** Prices and cash are `Int` values counted in ticks of
+  1/10000. Text such as `100.0946` is parsed to ticks and printed from
+  ticks without a `Float` in between, so no sum of money is rounded.
+- **The same bytes every time.** The output of a run depends only on its
+  input: it is identical between runs, between a debug and a `--release`
+  build, and between bars read as text and as binary records. The test
+  `tests/integration/backtester_example.sh` holds the program to that.
+- **Every failure is a value.** A missing file, a malformed line (with its
+  line number), a binary file cut in the middle of a record, a time that
+  goes backwards and a full disk are all reported on standard error with
+  exit status 1; nothing is ignored and nothing panics.
+- **Parsing at speed.** The text is scanned once as bytes (`text.bytes()`),
+  without a `String` per line or per field. Binary records are read with
+  `load_u64_le_or`.
+- **Output of any size.** Text is built in a `StringBuilder` and appended
+  to the file a megabyte at a time.
+
+Limits that come from the standard library today: a file is read whole
+into one `String`, so the input must fit in memory and be smaller than
+4 GiB; there is no way yet to read a file piece by piece.
