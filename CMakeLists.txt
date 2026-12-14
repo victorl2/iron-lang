@@ -2470,6 +2470,9 @@ if(WIN32 AND Python3_FOUND)
     set_tests_properties(test_windows_no_bundle_link PROPERTIES
         LABELS "integration"
         SKIP_RETURN_CODE 77
+        TIMEOUT 900
+    )
+endif()
 # A stand-in market-data and order-routing DLL driven by an Iron program
 # (#1783): under Wine on Linux, natively on Windows. Skipped (77) without
 # Wine, the MinGW-w64 compiler or a Windows runtime that matches this
