@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--deep]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--objects]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--objects] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -54,6 +54,14 @@ are read from its type however deep it is nested, and a type that names no
 block runs none. The same trees as `--blocks`, the same races and the same
 documented verdict; the checker must answer each seed as it answers the
 `--blocks` program. `suite` runs it in both writings.
+
+With `--objects` every `var` of a program holds an object, or an
+interface value, instead of an `Int` (#1829), and is written and read the
+way an object is: a method (`readonly` to read), a method of a part of it,
+the method named through its type, a function given it, or a field. A
+program with no `var` gets one. A use is the access of the `var` it was.
+Drawn from a stream of its own; goes with any other flag. `suite` runs it
+plain, with `--handles` and with `--closures`.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -685,13 +693,92 @@ def value_forms(prog, seed):
     return tags
 
 
+OBJECT_FORMS = ['vo:method', 'vo:method', 'vo:field', 'vo:static', 'vo:part', 'vo:arg']
+
+
+def object_forms(prog, seed):
+    """The seventh writing (`--objects`, #1829): every `var` the program
+    declares holds an object instead of an `Int`, or an interface value
+    whose object it is, and each use of it is made the way an object is
+    used: a method (`readonly` to read), a method of a part of it, the
+    method named through its type, a function given it (as a `var`
+    argument to write), or a field. A program with no `var` gets one,
+    declared first, with two or three uses by tasks and by the first
+    thread. A use is the access of the cell it was, so for a program that
+    had a `var` the run, the races and the documented verdict are those of
+    the program of the same seed without the flag. Drawn from a stream of
+    its own. Returns the tags."""
+    r = random.Random(seed * 32452843 + 1829)
+    body = list(prog.body)
+    tags = {'objects'}
+
+    def inject(stmts, what, chance, done):
+        res = []
+        for s in stmts:
+            if s[0] == 'spawn' and r.random() < chance:
+                inner = list(s[2])
+                inner.insert(r.randrange(len(inner) + 1), what)
+                s = ('spawn', s[1], inner)
+                done[0] += 1
+            elif s[0] == 'spawn':
+                s = ('spawn', s[1], inject(s[2], what, chance, done))
+            elif s[0] in ('loop', 'if0'):
+                s = (s[0], inject(s[1], what, chance, done))
+            res.append(s)
+        return res
+
+    if not any(s[0] == 'decl' and s[1] == 'var' for s in tm._walk(body)):
+        tags.add('vo:added')
+        name = 'tally1'
+        for _ in range(r.choice([2, 2, 3])):
+            acc = ('acc', 'var', name, r.choice('rww'))
+            if r.random() < 0.6:
+                done = [0]
+                body = inject(body, acc, 0.5, done)
+                if not done[0]:
+                    body = inject(body, acc, 1.0, done)
+                if not done[0]:
+                    at = r.randrange(len(body) + 1)
+                    body[at:at] = [('spawn', 'ot', [acc])] + \
+                        ([('await', 'ot')] if r.random() < 0.5 else [])
+            else:
+                first = max([i for i, s in enumerate(body) if s[0] == 'decl'] + [-1]) + 1
+                body.insert(r.randint(first, len(body)), acc)
+        body.insert(0, ('decl', 'var', name, None))
+
+    kinds = {}
+
+    def go(stmts):
+        res = []
+        for s in stmts:
+            if s[0] == 'decl' and s[1] == 'var':
+                kinds[s[2]] = 'viface' if r.random() < 0.25 else 'vobj'
+                tags.add(kinds[s[2]])
+                s = ('decl', kinds[s[2]], s[2], s[3])
+            elif s[0] == 'acc' and s[1] == 'var':
+                form = 'vo:iface' if kinds[s[2]] == 'viface' else r.choice(OBJECT_FORMS)
+                tags.add(form)
+                s = ('acc', form, s[2], s[3])
+            elif s[0] in ('spawn', 'spawnr'):
+                s = (s[0], s[1], go(s[2])) + tuple(s[3:])
+            elif s[0] in ('loop', 'if0', 'pfor'):
+                s = (s[0], go(s[1]))
+            res.append(s)
+        return res
+
+    prog.body = go(body)
+    return tags
+
+
 def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False,
-             deep=False):
+             deep=False, objects=False):
     blocks = blocks or deep
     g = Gen(seed)
     p = g.program()
     if results_channel(p, seed):
         g.tags.add('results_channel')
+    if objects:
+        g.tags |= object_forms(p, seed)
     if closures:
         g.tags |= hidden_values(p, seed)
     if globals_ or blocks or values:
@@ -1197,16 +1284,18 @@ def shrink(ironc, outdir, name, prog, want):
     return best
 
 
-def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False):
-    return ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
+def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
+          objects=False):
+    return ('o' if objects else '') + ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
 
 
 def _job(a):
-    ironc, outdir, seed, handles, closures, globals_, blocks, values, deep = a
-    prog = generate(seed, handles, closures, globals_, blocks, values, deep)
+    ironc, outdir, seed, handles, closures, globals_, blocks, values, deep, objects = a
+    prog = generate(seed, handles, closures, globals_, blocks, values, deep, objects)
     try:
-        res = classify(ironc, outdir, f"{_stem(handles, closures, globals_, blocks, values, deep)}{seed}", prog)
+        res = classify(ironc, outdir,
+                       f"{_stem(handles, closures, globals_, blocks, values, deep, objects)}{seed}", prog)
     except Exception as e:  # a generator fault: a name out of scope
         res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
     res['seed'] = seed
@@ -1215,9 +1304,10 @@ def _job(a):
 
 
 def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, closures=False,
-        globals_=False, blocks=False, values=False, deep=False):
+        globals_=False, blocks=False, values=False, deep=False, objects=False):
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values, deep) for s in seeds]
+    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values, deep, objects)
+            for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
         results = list(ProcessPoolExecutor(jobs).map(_job, work, chunksize=8))
@@ -1242,8 +1332,8 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
                 os.remove(r['path'])
         elif r['status'] in ('MISSED', 'SPLIT') and reduce:
             shrink(ironc, outdir,
-                   f"{_stem(handles, closures, globals_, blocks, values, deep)}{r['seed']}",
-                   generate(r['seed'], handles, closures, globals_, blocks, values, deep),
+                   f"{_stem(handles, closures, globals_, blocks, values, deep, objects)}{r['seed']}",
+                   generate(r['seed'], handles, closures, globals_, blocks, values, deep, objects),
                    r['status'])
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
         if status not in ('MISSED', 'ELIDE', 'SPLIT') and quiet:
@@ -1254,6 +1344,7 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
           (', globals through blocks of deep types' if deep else
            ', globals through blocks' if blocks else ', globals' if globals_ and not values else '') +
           (', values that hide state' if closures else '') +
+          (', `var` objects' if objects else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
@@ -1299,8 +1390,9 @@ def main(argv):
     blocks = '--blocks' in argv
     values = '--values' in argv
     deep = '--deep' in argv
+    objects = '--objects' in argv
     if len(argv) >= 3 and argv[1] == 'show':
-        prog = generate(int(argv[2]), handles, closures, globals_, blocks, values, deep)
+        prog = generate(int(argv[2]), handles, closures, globals_, blocks, values, deep, objects)
         print(tm.render(prog.like(split='--single' not in argv))[0])
         return 0
     if len(argv) < 4:
@@ -1329,12 +1421,16 @@ def main(argv):
             if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
                     tot.get('other', 0) > 20):
                 bad += 1
+        for h, k in ((False, False), (True, False), (False, True)):
+            _, tot = run(ironc, outdir, range(1, 401), jobs, handles=h, closures=k, objects=True)
+            if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
+                bad += 1
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,
                      handles=handles, closures=closures, globals_=globals_, blocks=blocks,
-                     values=values, deep=deep)
+                     values=values, deep=deep, objects=objects)
         return 1 if tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') else 0
     print(__doc__)
     return 2
