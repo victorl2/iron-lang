@@ -15,15 +15,24 @@
 #                     checks). Record with --jobs 8 on an idle machine and a
 #                     cold result cache (IRON_TEST_NO_RESULT_CACHE=1).
 #
+# Before anything is built it reads the file list of the branch against
+# origin/main (scripts/ci/undo_check.py, #1778) and fails when the branch
+# takes back what a pull request merged shortly before it.
+#
 # Environment:
+#   QUICK_BASE            the branch the change merges into (default
+#                         origin/main), for the file-list check.
+#   QUICK_REQUIRE_BASE=1  fail when QUICK_BASE is not a commit of this clone,
+#                         instead of saying that the check was not run.
 #   QUICK_LIMIT_SECONDS   the limit on the test run (default 300). The limit
 #                         is the owner's; raise it nowhere but in a decision.
 #   IRON_TEST_NO_RESULT_CACHE=1   run every fixture, skipping none that is
 #                         unchanged since it last passed
 #                         (docs/dev/test-result-cache.md).
 #
-# Exit status: 0 passed within the limit; 1 a test failed; 2 usage, configure
-# or build error; 3 every test passed but the run went over the limit.
+# Exit status: 0 passed within the limit; 1 a test failed, or the branch
+# takes back a merged change; 2 usage, configure or build error; 3 every
+# test passed but the run went over the limit.
 set -uo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -56,6 +65,27 @@ case "$limit" in ''|*[!0-9]*|0) echo "quick: QUICK_LIMIT_SECONDS must be a posit
 cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "$jobs")
 [ "$jobs" -gt "$cores" ] && jobs=$cores
 case "$build_dir" in /*) ;; *) build_dir="$PWD/$build_dir" ;; esac
+
+# The file list first: it costs a second and no build makes up for it.
+base=${QUICK_BASE:-origin/main}
+if [ "$list_only" -eq 0 ]; then
+    if git -C "$repo" rev-parse --verify -q "$base^{commit}" > /dev/null 2>&1; then
+        (cd "$repo" && "$python_bin" "$script_dir/undo_check.py" --base "$base")
+        undo_rc=$?
+        if [ "$undo_rc" -eq 1 ]; then
+            echo "quick: FAILED (the branch takes back a merged change)" >&2
+            exit 1
+        elif [ "$undo_rc" -ne 0 ]; then
+            echo "quick: could not compare the branch with $base" >&2
+            exit 2
+        fi
+    elif [ "${QUICK_REQUIRE_BASE:-0}" = "1" ]; then
+        echo "quick: $base is not a commit of this clone; fetch it" >&2
+        exit 2
+    else
+        echo "quick: $base is not a commit of this clone: the file-list check was not run"
+    fi
+fi
 
 if [ "$do_build" -eq 1 ]; then
     # Always configure: the list of quick tests is read at configure time.

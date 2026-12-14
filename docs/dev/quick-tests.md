@@ -82,6 +82,54 @@ borrow runs, anything that needs the network (the `npm install` of the
 grammar tests) and any test over about ten seconds unless nothing else
 covers its area. Those run in the full suite.
 
+## The file list comes first
+
+Before it builds anything, `scripts/ci/quick.sh` reads what the branch
+changes against `origin/main` (`scripts/ci/undo_check.py`, #1778) and
+prints the number of files and every file the branch deletes. It fails,
+with exit status 1, when the branch takes back what main merged in the 40
+commits before the one the branch stands on:
+
+- a file is put back to what it was before one of those commits, or is
+  deleted again after one of them added it; or
+- every line one of those commits added to a file (three or more) is
+  removed.
+
+This is what a tree built on an older main and committed on top of the new
+one looks like. It happened once: #1767 was written on a main that was two
+pull requests behind, its tree was then given the newest main as parent
+without a rebase, and its diff deleted #1761 and #1762 an hour after they
+merged. The commands that do this are `git reset --soft origin/main`
+followed by a commit, `git commit-tree`, a merge with `-s ours`, and
+copying a work tree over a fresh checkout. A branch is brought up to date
+with `git fetch origin && git rebase origin/main`, or by merging
+`origin/main` into it, and with nothing else.
+
+A change that means to remove what was merged a short while ago (a revert,
+a test file committed by mistake, tests of a spelling that is removed) says
+so in a commit message of the branch, one path or shell pattern per line:
+
+```
+Undoes: tests/integration/v4-fail/regressions/simd_alias_*
+```
+
+Run over the 40 commits of main up to #1777, each against its parent, the
+check refuses #1767 (26 files of #1761 and #1762) and three others: #1701
+and #1748, which delete files on purpose and would carry the line, and
+#1664, which rewrote all nine lines #1638 had added to one file. The other
+36 pass.
+
+What it does not see: a branch that reverts part of what a commit added to
+a file and keeps the rest, and anything older than the 40 commits. Read
+`gh pr diff <n> --name-only` before merging all the same: every file in it
+is one the change meant to touch.
+
+`QUICK_BASE` names another base than `origin/main`. When the base is not a
+commit of the clone the script says that the check was not run and goes
+on; with `QUICK_REQUIRE_BASE=1`, which the pull request check sets, that is
+an error. `tests/quick/test_undo_check.py` (`test_undo_check`, in the
+subset) holds the check to this on repositories it builds.
+
 ## The limit and its guard
 
 The limit is five minutes for the run of the subset with eight workers on
@@ -191,4 +239,7 @@ The job `quick` of `.github/workflows/quick.yml` runs `scripts/ci/quick.sh`
 on a GitHub-hosted Linux runner for every pull request. It does not use the
 self-hosted runners, whose queue can be an hour deep, and it has its own
 concurrency group, so only a newer push to the same pull request cancels
-it. It keeps the record of passes between runs in the Actions cache.
+it. It keeps the record of passes between runs in the Actions cache. It
+checks out the history of the pull request and of `origin/main`
+(`fetch-depth: 0`) and sets `QUICK_REQUIRE_BASE=1`, so that the file-list
+check runs and is not skipped.

@@ -57,6 +57,8 @@ after `quick` passed on the exact commit being merged, locally after the
 last rebase (`scripts/ci/quick.sh`) and in this check. It is not selected
 by the diff: it runs for every change. The other checks below are not
 waited for; the nightly release window verifies main with the full CI.
+The script first reads the file list of the branch and fails when the
+branch takes back what main merged shortly before it (#1778).
 [quick-tests.md](quick-tests.md) has the subset, its limit and the rule.
 
 ## Required status checks
