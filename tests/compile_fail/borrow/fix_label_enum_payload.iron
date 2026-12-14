@@ -1,0 +1,22 @@
+-- #1622: the copy of a list of an enum runs the `copy` block of the payload,
+-- which prints: looping over a copy is not a fix that keeps the behaviour.
+object Noisy {
+    var n: Int
+    init(n: Int) { self.n = n }
+    copy { println("copy {self.n}") }
+}
+enum Wrap { One(Noisy) }
+var queue: [Wrap] = [Wrap.One(Noisy(1)), Wrap.One(Noisy(2)), Wrap.One(Noisy(3))]
+
+func enqueue(x: Int) {
+    if queue.len() < 5 { queue.push(Wrap.One(Noisy(x))) }
+}
+
+//iron:borrow
+func main() {
+    for x in queue {
+        println("at")
+        enqueue(10)
+    }
+    println("{queue.len()}")
+}

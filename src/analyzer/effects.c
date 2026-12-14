@@ -789,9 +789,12 @@ static void collect_impls(EffCtx *c, int total) {
     }
 }
 
-/* The capabilities of the blocks a value of `od` runs: for the stub. */
+/* The capabilities of the blocks a value of `od` runs, its own and those of
+ * what its fields hold: for the stub and for the label of a borrow fix
+ * (borrow_fix.c). Of a library type, what its stub states too. */
 static uint8_t object_block_caps(EffCtx *c, const Iron_ObjectDecl *od) {
     uint8_t caps = 0;
+    if (iron_origin_is_library_stub(od->span.filename)) caps |= stub_block_caps(c, od);
     ptrdiff_t at = od->name ? shgeti(c->blocks, od->name) : -1;
     for (int i = 0; at >= 0 && i < (int)arrlen(c->blocks[at].value); i++)
         caps |= c->nodes[c->blocks[at].value[i]].caps;
@@ -964,7 +967,9 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
     }
     for (int i = 0; i < total; i++) {
         Iron_Node *d = program->decls[i];
-        if (!d || d->kind != IRON_NODE_OBJECT_DECL || !reported_group(d->span.filename)) continue;
+        /* Every object, those of the standard library and of a library's
+         * stub too: a value of the program may hold one (#1622). */
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
         Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
         od->block_caps = c.any_blocks ? object_block_caps(&c, od) : 0;
         od->block_caps_known = true;

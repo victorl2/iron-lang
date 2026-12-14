@@ -1,0 +1,29 @@
+-- #1622: the label follows a `weak` handle to the blocks of what it points
+-- to, as the capability check does (`type_blocks` in effects.c).
+object P {
+    val hp: Int
+}
+object Noisy {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+
+//iron:borrow
+func main() {
+    var q: ?*P = null
+    val s = shared Noisy(1)
+    {
+        var x = P(5)
+        val w = s.weak()
+        val f = func() {
+            x = P(6)
+        }
+        f()
+        q = x
+    }
+    println("between")
+    if q != null {
+        println("after {q.hp}")
+    }
+}

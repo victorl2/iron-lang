@@ -1,0 +1,21 @@
+-- #1622: the `copy` block of an element nine lists down runs when the
+-- outer list is copied: no limit on how deep a type is followed.
+object Noisy {
+    var n: Int
+    init(n: Int) { self.n = n }
+    copy { println("copy {self.n}") }
+}
+var queue: [[[[[[[[[[Noisy]]]]]]]]]] = [[[[[[[[[[Noisy(1)]]]]]]]]], [[[[[[[[[Noisy(2)]]]]]]]]], [[[[[[[[[Noisy(3)]]]]]]]]]]
+
+func enqueue(x: Int) {
+    if queue.len() < 5 { queue.push([[[[[[[[[Noisy(x)]]]]]]]]]) }
+}
+
+//iron:borrow
+func main() {
+    for x in queue {
+        println("at")
+        enqueue(10)
+    }
+    println("{queue.len()}")
+}
