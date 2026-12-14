@@ -25,6 +25,13 @@ test_quick_fixtures_4
 test_quick_tools
 test_undo_check
 
+# What only the Windows job would find, an hour after the merge (#1904):
+# every C file of the Windows build compiles for Windows (a syntax check
+# with the MinGW-w64 cross compiler, nothing is built), and no run fixture
+# that Windows runs writes under "/tmp".
+test_fixture_tmp_paths
+test_windows_syntax
+
 # Unit tests of the front end: lexer, parser, resolver, type checker, analyzer.
 test_analyzer_addr_of_codegen
 test_analyzer_auto_address_call
