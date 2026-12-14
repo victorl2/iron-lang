@@ -1021,6 +1021,19 @@ static void hold_temps_to_next(IronHIR_Block *blk, int from) {
         if (blk->stmts[i]) blk->stmts[i]->temps_to_next = true;
 }
 
+/* The place an assignment writes. A field path narrowed by a null check or
+ * a type test (#200) lowers, as a read, to CAST(field at its declared type):
+ * the payload of the `T?`, or a view of the interface value. The target of
+ * an assignment is the field itself, at its declared type. Left as the
+ * cast it was no place at all, and the assignment was dropped without a
+ * diagnostic (#1782). */
+static IronHIR_Expr *assign_target_place(IronHIR_Expr *target) {
+    if (target && target->kind == IRON_HIR_EXPR_CAST && target->cast.value &&
+        target->cast.value->kind == IRON_HIR_EXPR_FIELD_ACCESS)
+        return target->cast.value;
+    return target;
+}
+
 /* Build the write-target and read (RHS) HIR trees for a compound assignment
  * `target op= value`. Field/index targets share their (once-evaluated)
  * receiver and index subexpressions between both trees; every other target
@@ -1031,7 +1044,7 @@ static IronHIR_Expr *lower_ca_target_dual(IronHIR_LowerCtx *ctx,
     if (node && (node->kind == IRON_NODE_INDEX ||
                  (node->kind == IRON_NODE_FIELD_ACCESS &&
                   !((Iron_FieldAccess *)node)->is_pub_access))) {
-        return lower_ca_operand_dual(ctx, node, read_out);
+        return assign_target_place(lower_ca_operand_dual(ctx, node, read_out));
     }
     /* IDENT and anything else: two fresh trees (previous behavior — an
      * identifier read has no side effects to deduplicate). */
@@ -1495,7 +1508,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 bool saved_at = ctx->lowering_assign_target;
                 ctx->lowering_assign_target = as->target &&
                                               as->target->kind == IRON_NODE_IDENT;
-                target = lower_expr_hir(ctx, as->target);
+                target = assign_target_place(lower_expr_hir(ctx, as->target));
                 ctx->lowering_assign_target = saved_at;
             }
             IronHIR_Expr *value  = lower_expr_hir(ctx, as->value);
