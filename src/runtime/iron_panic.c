@@ -503,6 +503,36 @@ void iron_panic_div_by_zero(const char *site_file, int site_line) {
     abort();
 }
 
+/* A raylib call that needs the window, made when no window is open: before
+ * Window.init(), after Window.close(), or after a Window.init() that could
+ * not open one (no display). raylib keeps its OpenGL state, its window
+ * handle and its default font only while a window is open; without this
+ * check the call reads through null or freed pointers (#1786).
+ * JSON channel:  {"panic":"no_window","call":"Draw.rectangle"}
+ * Text channel:  iron: Draw.rectangle needs a window, and none is open
+ *                  hint: ... */
+void iron_panic_no_window(const char *call) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = call ? call : "<unknown>";
+    if (iron_in_destructor) {
+        iron_destructor_panic("a raylib call that needs a window, with none open", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"no_window\",\"call\":", stderr);
+        write_json_string(name);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s needs a window, and none is open\n", name);
+        fputs("  hint: call it after Window.init() and before Window.close(); "
+              "Window.is_ready() is false when the window could not be opened\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A shift by a negative count. Counts of the operand's width or more are
  * defined (<< gives 0, >> the sign fill); a negative count is a bug.
  * JSON channel:  {"panic":"negative_shift","site":{...},"count":N}

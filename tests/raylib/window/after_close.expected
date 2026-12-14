@@ -1,0 +1,56 @@
+== draw_rectangle
+loaded true true true true
+iron: Draw.rectangle needs a window, and none is open
+exit 134
+== draw_text
+loaded true true true true
+iron: Draw.text needs a window, and none is open
+exit 134
+== text_measure
+loaded true true true true
+iron: Text.measure needs a window, and none is open
+exit 134
+== texture_draw
+loaded true true true true
+iron: Texture.draw needs a window, and none is open
+exit 134
+== shader_set
+loaded true true true true
+iron: Shader.set_value_matrix needs a window, and none is open
+exit 134
+== model_draw
+loaded true true true true
+iron: Model.draw needs a window, and none is open
+exit 134
+== set_title
+loaded true true true true
+iron: Window.set_title needs a window, and none is open
+exit 134
+== close_twice
+loaded true true true true
+closed again
+returned
+exit 0
+== unloads
+loaded true true true true
+returned
+exit 0
+== loads
+loaded true true true true
+texture false
+render texture false
+shader false
+returned
+exit 0
+== queries
+loaded true true true true
+ready false should_close true size 160x120
+monitors 0 key false mouse 0
+returned
+exit 0
+== reopen
+loaded true true true true
+ready again true
+drawn 0 121 241
+returned
+exit 0

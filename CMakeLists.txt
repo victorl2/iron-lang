@@ -2689,6 +2689,16 @@ add_test(NAME test_raylib_stub_prototypes
             $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
 set_tests_properties(test_raylib_stub_prototypes PROPERTIES
     PASS_REGULAR_EXPRESSION "raylib_stub_prototypes OK" LABELS "integration;raylib" TIMEOUT 300)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Every shim that reaches raylib's window state (OpenGL, the window
+    # handle, the default font) stops the program when no window is open;
+    # which shims those are comes from the call graph of the vendored raylib.
+    add_test(NAME test_raylib_window_guards
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/raylib/check_window_guards.py
+                ${CMAKE_SOURCE_DIR} ${CMAKE_C_COMPILER})
+    set_tests_properties(test_raylib_window_guards PROPERTIES LABELS "unit;raylib" TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "check_window_guards OK")
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT IRON_ENABLE_SANITIZERS)
     # Programs that need no window, then programs and every example under a
     # headless X display with software OpenGL; the last two skip without Xvfb.

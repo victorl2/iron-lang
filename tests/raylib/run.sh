@@ -24,6 +24,11 @@
 #                            while the program runs (keyboard, mouse)
 #   -- exit: N               the exit status the program must end with
 #   -- stderr: TEXT          text the program's standard error must contain
+#   -- cases: A B C ...      run the program once per word, with
+#                            IRON_RAYLIB_CASE set to it; the expected file is
+#                            then the transcript of all runs: `== A`, the
+#                            output, the `iron: ...` line of a panic if any,
+#                            and `exit N`
 #
 # The C prototypes the compiler emitted for each program built here are also
 # compared with src/stdlib/iron_raylib.h (check_shim_abi.py --emitted).
@@ -106,6 +111,34 @@ run_program() {  # run_program MODE SRC
     local want_exit; want_exit="$(directive "${src}" exit)"; want_exit="${want_exit:-0}"
     local inject; inject="$(directive "${src}" inject | tr '\n' ' ')"
     local status=0
+    local cases; cases="$(directive "${src}" cases | tr '\n' ' ')"
+    if [ -n "${cases}" ]; then
+        local c
+        : > "${out}"
+        for c in ${cases}; do
+            status=0
+            if [ "${mode}" = "window" ]; then
+                (cd "${ROOT}" && IRON_RAYLIB_CASE="${c}" timeout "${TIMEOUT_S}" xvfb-run -a -s "${SCREEN}" \
+                    "${bin}" >"${out}.case" 2>"${err}.case") 2>/dev/null || status=$?
+            else
+                (cd "${ROOT}" && IRON_RAYLIB_CASE="${c}" env -u DISPLAY -u WAYLAND_DISPLAY \
+                    timeout "${TIMEOUT_S}" "${bin}" >"${out}.case" 2>"${err}.case") 2>/dev/null || status=$?
+            fi
+            {
+                echo "== ${c}"
+                # xvfb-run sends the program's standard error to its standard
+                # output; the hint of a panic and the shell's note about the
+                # abort are not part of the transcript.
+                grep -v -E '^(INFO|WARNING|DEBUG|TRACE): |^    > |^  hint: |^Aborted|^ALSA lib ' "${out}.case" || true
+                grep -E '^iron: ' "${err}.case" || true
+                echo "exit ${status}"
+            } >> "${out}"
+        done
+        if ! compare_output "${name}" "${expected}" "${out}"; then FAIL=$((FAIL + 1)); return; fi
+        echo "PASS ${name} ($(echo ${cases} | wc -w) cases)"
+        PASS=$((PASS + 1))
+        return
+    fi
     if [ "${mode}" = "window" ]; then
         if [ -n "${inject}" ]; then
             cat > "${WORK}/${name}/with_input.sh" <<EOF

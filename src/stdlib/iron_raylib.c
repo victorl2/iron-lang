@@ -72,6 +72,18 @@ __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int, unsigned l
 
 /* Window lifecycle (WIN-01) */
 
+/* A call that needs the window stops the program when none is open, with
+ * a message naming the call (iron_panic_no_window). raylib keeps its OpenGL
+ * state, the window handle and the default font only between InitWindow
+ * and CloseWindow: outside it they are null (before) or freed (after), and
+ * raylib does not check. Which shims carry the guard is not a matter of
+ * taste: tests/raylib/check_window_guards.py derives it from the call
+ * graph of the vendored raylib and fails when a shim that reaches that
+ * state has no guard. Loading and unloading resources, and queries, are
+ * left to raylib's own handling (docs/raylib.md, "Without a window"). */
+#define IRON_RL_NEED_WINDOW(call) \
+    do { if (!IsWindowReady()) iron_panic_no_window(call); } while (0)
+
 /* Unattended runs (docs/raylib.md, "Running without a person"). Two
  * environment variables, read once when the window opens, let a program
  * with an ordinary `while not Window.should_close()` loop be run by a
@@ -131,6 +143,10 @@ void Iron_window_init(int32_t w, int32_t h, Iron_String title) {
 }
 
 void Iron_window_close(void) {
+    /* With no window open there is nothing to close: raylib would free its
+     * state a second time (after a close) or free what was never made
+     * (before an init, or after one that failed). */
+    if (!IsWindowReady()) return;
     CloseWindow();
 }
 
@@ -153,17 +169,19 @@ bool Iron_window_is_resized(void)    { return IsWindowResized();    }
 
 /* Window state toggles (WIN-03) */
 
-void Iron_window_toggle_fullscreen(void)          { ToggleFullscreen();         }
-void Iron_window_toggle_borderless_windowed(void) { ToggleBorderlessWindowed(); }
-void Iron_window_maximize(void)                   { MaximizeWindow();           }
-void Iron_window_minimize(void)                   { MinimizeWindow();           }
-void Iron_window_restore(void)                    { RestoreWindow();            }
+void Iron_window_toggle_fullscreen(void)          { IRON_RL_NEED_WINDOW("Window.toggle_fullscreen"); ToggleFullscreen();         }
+void Iron_window_toggle_borderless_windowed(void) { IRON_RL_NEED_WINDOW("Window.toggle_borderless_windowed"); ToggleBorderlessWindowed(); }
+void Iron_window_maximize(void)                   { IRON_RL_NEED_WINDOW("Window.maximize"); MaximizeWindow();           }
+void Iron_window_minimize(void)                   { IRON_RL_NEED_WINDOW("Window.minimize"); MinimizeWindow();           }
+void Iron_window_restore(void)                    { IRON_RL_NEED_WINDOW("Window.restore"); RestoreWindow();            }
 
 void Iron_window_set_state(uint32_t flags) {
+    IRON_RL_NEED_WINDOW("Window.set_state");
     SetWindowState((unsigned int)flags);
 }
 
 void Iron_window_clear_state(uint32_t flags) {
+    IRON_RL_NEED_WINDOW("Window.clear_state");
     ClearWindowState((unsigned int)flags);
 }
 
@@ -174,6 +192,7 @@ bool Iron_window_is_state(uint32_t flag) {
 /* Window runtime properties (WIN-04) */
 
 void Iron_window_set_icon(const struct Iron_Image *image) {
+    IRON_RL_NEED_WINDOW("Window.set_icon");
     /* Iron_Image is byte-compatible with raylib Image (verified by
      * iron_raylib_layout.c _Static_assert grid, Plan 60-03). Copy
      * via memcpy to avoid any strict-aliasing warnings; the compiler
@@ -184,34 +203,42 @@ void Iron_window_set_icon(const struct Iron_Image *image) {
 }
 
 void Iron_window_set_title(Iron_String title) {
+    IRON_RL_NEED_WINDOW("Window.set_title");
     SetWindowTitle(iron_string_cstr(&title));
 }
 
 void Iron_window_set_position(int32_t x, int32_t y) {
+    IRON_RL_NEED_WINDOW("Window.set_position");
     SetWindowPosition((int)x, (int)y);
 }
 
 void Iron_window_set_monitor(int32_t monitor) {
+    IRON_RL_NEED_WINDOW("Window.set_monitor");
     SetWindowMonitor((int)monitor);
 }
 
 void Iron_window_set_min_size(int32_t w, int32_t h) {
+    IRON_RL_NEED_WINDOW("Window.set_min_size");
     SetWindowMinSize((int)w, (int)h);
 }
 
 void Iron_window_set_max_size(int32_t w, int32_t h) {
+    IRON_RL_NEED_WINDOW("Window.set_max_size");
     SetWindowMaxSize((int)w, (int)h);
 }
 
 void Iron_window_set_size(int32_t w, int32_t h) {
+    IRON_RL_NEED_WINDOW("Window.set_size");
     SetWindowSize((int)w, (int)h);
 }
 
 void Iron_window_set_opacity(float opacity) {
+    IRON_RL_NEED_WINDOW("Window.set_opacity");
     SetWindowOpacity(opacity);
 }
 
 void Iron_window_set_focused(void) {
+    IRON_RL_NEED_WINDOW("Window.set_focused");
     SetWindowFocused();
 }
 
@@ -289,6 +316,7 @@ Iron_String Iron_window_get_clipboard_text(void) {
 }
 
 void Iron_window_set_clipboard_text(Iron_String text) {
+    IRON_RL_NEED_WINDOW("Window.set_clipboard_text");
     SetClipboardText(iron_string_cstr(&text));
 }
 
@@ -306,6 +334,7 @@ struct Iron_Image Iron_window_get_clipboard_image(void) {
 /* Screenshot (WIN-09) */
 
 void Iron_window_take_screenshot(Iron_String filename) {
+    IRON_RL_NEED_WINDOW("Window.take_screenshot");
     TakeScreenshot(iron_string_cstr(&filename));
 }
 
@@ -316,6 +345,7 @@ void Iron_window_take_screenshot(Iron_String filename) {
  * binding works. Caller owns the returned Image and is responsible
  * for unloading it when done. */
 struct Iron_Image Iron_window_load_image_from_screen(void) {
+    IRON_RL_NEED_WINDOW("Window.load_image_from_screen");
     Image rl = LoadImageFromScreen();
     struct Iron_Image out;
     memcpy(&out, &rl, sizeof(out));
@@ -337,14 +367,15 @@ void Iron_window_disable_event_waiting(void) { DisableEventWaiting(); }
 
 /* Cursor (WIN-11) */
 
-void Iron_window_show_cursor(void)         { ShowCursor();              }
-void Iron_window_hide_cursor(void)         { HideCursor();              }
+void Iron_window_show_cursor(void)         { IRON_RL_NEED_WINDOW("Window.show_cursor"); ShowCursor();              }
+void Iron_window_hide_cursor(void)         { IRON_RL_NEED_WINDOW("Window.hide_cursor"); HideCursor();              }
 bool Iron_window_is_cursor_hidden(void)    { return IsCursorHidden();   }
-void Iron_window_enable_cursor(void)       { EnableCursor();            }
-void Iron_window_disable_cursor(void)      { DisableCursor();           }
+void Iron_window_enable_cursor(void)       { IRON_RL_NEED_WINDOW("Window.enable_cursor"); EnableCursor();            }
+void Iron_window_disable_cursor(void)      { IRON_RL_NEED_WINDOW("Window.disable_cursor"); DisableCursor();           }
 bool Iron_window_is_cursor_on_screen(void) { return IsCursorOnScreen(); }
 
 void Iron_window_set_mouse_cursor(int32_t cursor) {
+    IRON_RL_NEED_WINDOW("Window.set_mouse_cursor");
     SetMouseCursor((int)cursor);
 }
 
@@ -373,6 +404,7 @@ void Iron_window_open_url(Iron_String url) {
 
 /* Wait (FILE-07) */
 void Iron_window_wait_time(double seconds) {
+    IRON_RL_NEED_WINDOW("Window.wait_time");
     WaitTime(seconds);
 }
 
@@ -439,6 +471,7 @@ struct Iron_Vector2 Iron_mouse_get_delta(void) {
 }
 
 void Iron_mouse_set_position(int32_t x, int32_t y) {
+    IRON_RL_NEED_WINDOW("Mouse.set_position");
     SetMousePosition((int)x, (int)y);
 }
 
@@ -463,6 +496,7 @@ struct Iron_Vector2 Iron_mouse_get_wheel_move_v(void) {
 }
 
 void Iron_mouse_set_cursor(int32_t cursor) {
+    IRON_RL_NEED_WINDOW("Mouse.set_cursor");
     SetMouseCursor((int)cursor);
 }
 
@@ -654,8 +688,8 @@ Iron_String Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index) 
 
 /* Frame (DRAW2D-01) — dense one-liner style matches iron_raylib.c:68-72. */
 
-void Iron_draw_begin(void) { BeginDrawing(); }
-void Iron_draw_end(void)   { iron_rl_unattended_frame(); EndDrawing(); }
+void Iron_draw_begin(void) { IRON_RL_NEED_WINDOW("Draw.begin"); BeginDrawing(); }
+void Iron_draw_end(void)   { IRON_RL_NEED_WINDOW("Draw.end"); iron_rl_unattended_frame(); EndDrawing(); }
 
 /* Clear (DRAW2D-02) — first Color struct-by-value input.
  * Iron_Color is byte-compatible with raylib Color (Phase 60-02
@@ -663,6 +697,7 @@ void Iron_draw_end(void)   { iron_rl_unattended_frame(); EndDrawing(); }
  * avoids any strict-aliasing warnings; the compiler elides it.
  * Pattern copied from iron_raylib.c:88-96 (Iron_window_set_icon). */
 void Iron_draw_clear(struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.clear");
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     ClearBackground(rl);
@@ -673,61 +708,68 @@ void Iron_draw_clear(struct Iron_Color color) {
  * `Camera2D`. Phase 60-04 `_Static_assert(sizeof(struct Iron_Camera)
  * == sizeof(Camera2D))` locks this mapping. */
 void Iron_draw_begin_mode_2d(struct Iron_Camera camera) {
+    IRON_RL_NEED_WINDOW("Draw.begin_mode_2d");
     Camera2D rl;
     memcpy(&rl, &camera, sizeof(Camera2D));
     BeginMode2D(rl);
 }
 
-void Iron_draw_end_mode_2d(void) { EndMode2D(); }
+void Iron_draw_end_mode_2d(void) { IRON_RL_NEED_WINDOW("Draw.end_mode_2d"); EndMode2D(); }
 
 /* Texture mode (DRAW2D-04) — first RenderTexture struct-by-value
  * input. raylib's RenderTexture2D is a typedef alias for
  * RenderTexture; both names produce identical layout. */
 void Iron_draw_begin_texture_mode(const struct Iron_RenderTexture *target) {
+    IRON_RL_NEED_WINDOW("Draw.begin_texture_mode");
     RenderTexture2D rl;
     memcpy(&rl, target, sizeof(RenderTexture2D));
     BeginTextureMode(rl);
 }
 
-void Iron_draw_end_texture_mode(void) { EndTextureMode(); }
+void Iron_draw_end_texture_mode(void) { IRON_RL_NEED_WINDOW("Draw.end_texture_mode"); EndTextureMode(); }
 
 /* Shader mode (DRAW2D-05, part 1) — first Shader struct-by-value input.
  * Iron_Shader is 16 bytes (id:4 + 4 pad + _locs:8); raylib Shader is
  * 16 bytes (id:4 + 4 pad + int *locs:8). memcpy is safe. */
 void Iron_draw_begin_shader_mode(const struct Iron_Shader *shader) {
+    IRON_RL_NEED_WINDOW("Draw.begin_shader_mode");
     Shader rl;
     memcpy(&rl, shader, sizeof(Shader));
     BeginShaderMode(rl);
 }
 
-void Iron_draw_end_shader_mode(void) { EndShaderMode(); }
+void Iron_draw_end_shader_mode(void) { IRON_RL_NEED_WINDOW("Draw.end_shader_mode"); EndShaderMode(); }
 
 /* Blend mode (DRAW2D-05, part 2) — typed BlendMode enum input.
  * Iron lowers BlendMode to int32_t at the FFI boundary (same as
  * every other enum in Phase 62). Cast to raylib's `int`. */
 void Iron_draw_begin_blend_mode(int32_t mode) {
+    IRON_RL_NEED_WINDOW("Draw.begin_blend_mode");
     BeginBlendMode((int)mode);
 }
 
-void Iron_draw_end_blend_mode(void) { EndBlendMode(); }
+void Iron_draw_end_blend_mode(void) { IRON_RL_NEED_WINDOW("Draw.end_blend_mode"); EndBlendMode(); }
 
 /* Scissor mode (DRAW2D-06) — four Int32 scalars. Pattern copied
  * from iron_raylib.c:102-104 (Iron_window_set_position). */
 void Iron_draw_begin_scissor_mode(int32_t x, int32_t y, int32_t w, int32_t h) {
+    IRON_RL_NEED_WINDOW("Draw.begin_scissor_mode");
     BeginScissorMode((int)x, (int)y, (int)w, (int)h);
 }
 
-void Iron_draw_end_scissor_mode(void) { EndScissorMode(); }
+void Iron_draw_end_scissor_mode(void) { IRON_RL_NEED_WINDOW("Draw.end_scissor_mode"); EndScissorMode(); }
 
 /* Pixel primitives (DRAW2D-07) */
 
 void Iron_draw_pixel(int32_t x, int32_t y, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.pixel");
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawPixel((int)x, (int)y, rl);
 }
 
 void Iron_draw_pixel_v(struct Iron_Vector2 position, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.pixel_v");
     Vector2 p;
     Color c;
     memcpy(&p, &position, sizeof(Vector2));
@@ -738,12 +780,14 @@ void Iron_draw_pixel_v(struct Iron_Vector2 position, struct Iron_Color color) {
 /* Line primitives (DRAW2D-08) — DrawLineStrip deferred to Plan 63-04 */
 
 void Iron_draw_line(int32_t x1, int32_t y1, int32_t x2, int32_t y2, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.line");
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawLine((int)x1, (int)y1, (int)x2, (int)y2, rl);
 }
 
 void Iron_draw_line_v(struct Iron_Vector2 start, struct Iron_Vector2 end, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.line_v");
     Vector2 s, e;
     Color c;
     memcpy(&s, &start, sizeof(Vector2));
@@ -753,6 +797,7 @@ void Iron_draw_line_v(struct Iron_Vector2 start, struct Iron_Vector2 end, struct
 }
 
 void Iron_draw_line_ex(struct Iron_Vector2 start, struct Iron_Vector2 end, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.line_ex");
     Vector2 s, e;
     Color c;
     memcpy(&s, &start, sizeof(Vector2));
@@ -762,6 +807,7 @@ void Iron_draw_line_ex(struct Iron_Vector2 start, struct Iron_Vector2 end, float
 }
 
 void Iron_draw_line_bezier(struct Iron_Vector2 start, struct Iron_Vector2 end, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.line_bezier");
     Vector2 s, e;
     Color c;
     memcpy(&s, &start, sizeof(Vector2));
@@ -773,12 +819,14 @@ void Iron_draw_line_bezier(struct Iron_Vector2 start, struct Iron_Vector2 end, f
 /* Circle primitives (DRAW2D-09) */
 
 void Iron_draw_circle(int32_t cx, int32_t cy, float r, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.circle");
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawCircle((int)cx, (int)cy, r, rl);
 }
 
 void Iron_draw_circle_sector(struct Iron_Vector2 center, float r, float start, float end, int32_t segments, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.circle_sector");
     Vector2 ct;
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -787,6 +835,7 @@ void Iron_draw_circle_sector(struct Iron_Vector2 center, float r, float start, f
 }
 
 void Iron_draw_circle_sector_lines(struct Iron_Vector2 center, float r, float start, float end, int32_t segments, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.circle_sector_lines");
     Vector2 ct;
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -797,6 +846,7 @@ void Iron_draw_circle_sector_lines(struct Iron_Vector2 center, float r, float st
 /* raylib 6 takes the circle center as a Vector2. */
 void Iron_draw_circle_gradient(struct Iron_Vector2 center, float r,
                                struct Iron_Color inner, struct Iron_Color outer) {
+    IRON_RL_NEED_WINDOW("Draw.circle_gradient");
     Vector2 ct;
     Color i, o;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -806,6 +856,7 @@ void Iron_draw_circle_gradient(struct Iron_Vector2 center, float r,
 }
 
 void Iron_draw_circle_v(struct Iron_Vector2 center, float r, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.circle_v");
     Vector2 ct;
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -814,12 +865,14 @@ void Iron_draw_circle_v(struct Iron_Vector2 center, float r, struct Iron_Color c
 }
 
 void Iron_draw_circle_lines(int32_t cx, int32_t cy, float r, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.circle_lines");
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawCircleLines((int)cx, (int)cy, r, rl);
 }
 
 void Iron_draw_circle_lines_v(struct Iron_Vector2 center, float r, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.circle_lines_v");
     Vector2 ct;
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -830,12 +883,14 @@ void Iron_draw_circle_lines_v(struct Iron_Vector2 center, float r, struct Iron_C
 /* Ellipse primitives (DRAW2D-10) */
 
 void Iron_draw_ellipse(int32_t cx, int32_t cy, float rh, float rv, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.ellipse");
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawEllipse((int)cx, (int)cy, rh, rv, rl);
 }
 
 void Iron_draw_ellipse_lines(int32_t cx, int32_t cy, float rh, float rv, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.ellipse_lines");
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawEllipseLines((int)cx, (int)cy, rh, rv, rl);
@@ -844,6 +899,7 @@ void Iron_draw_ellipse_lines(int32_t cx, int32_t cy, float rh, float rv, struct 
 /* Ring primitives (DRAW2D-11) */
 
 void Iron_draw_ring(struct Iron_Vector2 center, float inner_r, float outer_r, float start, float end, int32_t segments, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.ring");
     Vector2 ct;
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -852,6 +908,7 @@ void Iron_draw_ring(struct Iron_Vector2 center, float inner_r, float outer_r, fl
 }
 
 void Iron_draw_ring_lines(struct Iron_Vector2 center, float inner_r, float outer_r, float start, float end, int32_t segments, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.ring_lines");
     Vector2 ct;
     Color cl;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -862,12 +919,14 @@ void Iron_draw_ring_lines(struct Iron_Vector2 center, float inner_r, float outer
 /* Rectangle primitives (DRAW2D-12) */
 
 void Iron_draw_rectangle(int32_t x, int32_t y, int32_t w, int32_t h, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle");
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawRectangle((int)x, (int)y, (int)w, (int)h, rl);
 }
 
 void Iron_draw_rectangle_v(struct Iron_Vector2 position, struct Iron_Vector2 size, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_v");
     Vector2 p, s;
     Color c;
     memcpy(&p, &position, sizeof(Vector2));
@@ -879,6 +938,7 @@ void Iron_draw_rectangle_v(struct Iron_Vector2 position, struct Iron_Vector2 siz
 /* Rectangle struct-by-value INPUT — first use of this type. Phase 60-02
  * _Static_assert(sizeof(struct Iron_Rectangle) == sizeof(Rectangle)) pins layout. */
 void Iron_draw_rectangle_rec(struct Iron_Rectangle rec, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_rec");
     Rectangle r;
     Color c;
     memcpy(&r, &rec,   sizeof(Rectangle));
@@ -887,6 +947,7 @@ void Iron_draw_rectangle_rec(struct Iron_Rectangle rec, struct Iron_Color color)
 }
 
 void Iron_draw_rectangle_pro(struct Iron_Rectangle rec, struct Iron_Vector2 origin, float rotation, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_pro");
     Rectangle r;
     Vector2 o;
     Color c;
@@ -898,6 +959,7 @@ void Iron_draw_rectangle_pro(struct Iron_Rectangle rec, struct Iron_Vector2 orig
 
 void Iron_draw_rectangle_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h,
                                     struct Iron_Color top, struct Iron_Color bottom) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_gradient_v");
     Color t, b;
     memcpy(&t, &top,    sizeof(Color));
     memcpy(&b, &bottom, sizeof(Color));
@@ -906,6 +968,7 @@ void Iron_draw_rectangle_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h,
 
 void Iron_draw_rectangle_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h,
                                     struct Iron_Color left, struct Iron_Color right) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_gradient_h");
     Color l, r;
     memcpy(&l, &left,  sizeof(Color));
     memcpy(&r, &right, sizeof(Color));
@@ -917,6 +980,7 @@ void Iron_draw_rectangle_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h,
 void Iron_draw_rectangle_gradient_ex(struct Iron_Rectangle rec,
                                      struct Iron_Color tl, struct Iron_Color bl,
                                      struct Iron_Color tr, struct Iron_Color br) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_gradient_ex");
     Rectangle r;
     Color a, b, c, d;
     memcpy(&r, &rec, sizeof(Rectangle));
@@ -928,12 +992,14 @@ void Iron_draw_rectangle_gradient_ex(struct Iron_Rectangle rec,
 }
 
 void Iron_draw_rectangle_lines(int32_t x, int32_t y, int32_t w, int32_t h, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_lines");
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawRectangleLines((int)x, (int)y, (int)w, (int)h, rl);
 }
 
 void Iron_draw_rectangle_lines_ex(struct Iron_Rectangle rec, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_lines_ex");
     Rectangle r;
     Color c;
     memcpy(&r, &rec,   sizeof(Rectangle));
@@ -942,6 +1008,7 @@ void Iron_draw_rectangle_lines_ex(struct Iron_Rectangle rec, float thick, struct
 }
 
 void Iron_draw_rectangle_rounded(struct Iron_Rectangle rec, float roundness, int32_t segments, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_rounded");
     Rectangle r;
     Color c;
     memcpy(&r, &rec,   sizeof(Rectangle));
@@ -950,6 +1017,7 @@ void Iron_draw_rectangle_rounded(struct Iron_Rectangle rec, float roundness, int
 }
 
 void Iron_draw_rectangle_rounded_lines(struct Iron_Rectangle rec, float roundness, int32_t segments, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_rounded_lines");
     Rectangle r;
     Color c;
     memcpy(&r, &rec,   sizeof(Rectangle));
@@ -958,6 +1026,7 @@ void Iron_draw_rectangle_rounded_lines(struct Iron_Rectangle rec, float roundnes
 }
 
 void Iron_draw_rectangle_rounded_lines_ex(struct Iron_Rectangle rec, float roundness, int32_t segments, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.rectangle_rounded_lines_ex");
     Rectangle r;
     Color c;
     memcpy(&r, &rec,   sizeof(Rectangle));
@@ -968,6 +1037,7 @@ void Iron_draw_rectangle_rounded_lines_ex(struct Iron_Rectangle rec, float round
 /* Triangle primitives (DRAW2D-13) — 2 fixed-point variants */
 
 void Iron_draw_triangle(struct Iron_Vector2 v1, struct Iron_Vector2 v2, struct Iron_Vector2 v3, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.triangle");
     Vector2 a, b, c;
     Color col;
     memcpy(&a,   &v1,    sizeof(Vector2));
@@ -978,6 +1048,7 @@ void Iron_draw_triangle(struct Iron_Vector2 v1, struct Iron_Vector2 v2, struct I
 }
 
 void Iron_draw_triangle_lines(struct Iron_Vector2 v1, struct Iron_Vector2 v2, struct Iron_Vector2 v3, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.triangle_lines");
     Vector2 a, b, c;
     Color col;
     memcpy(&a,   &v1,    sizeof(Vector2));
@@ -990,6 +1061,7 @@ void Iron_draw_triangle_lines(struct Iron_Vector2 v1, struct Iron_Vector2 v2, st
 /* Polygon primitives (DRAW2D-14) */
 
 void Iron_draw_poly(struct Iron_Vector2 center, int32_t sides, float r, float rotation, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.poly");
     Vector2 ct;
     Color c;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -998,6 +1070,7 @@ void Iron_draw_poly(struct Iron_Vector2 center, int32_t sides, float r, float ro
 }
 
 void Iron_draw_poly_lines(struct Iron_Vector2 center, int32_t sides, float r, float rotation, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.poly_lines");
     Vector2 ct;
     Color c;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -1006,6 +1079,7 @@ void Iron_draw_poly_lines(struct Iron_Vector2 center, int32_t sides, float r, fl
 }
 
 void Iron_draw_poly_lines_ex(struct Iron_Vector2 center, int32_t sides, float r, float rotation, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.poly_lines_ex");
     Vector2 ct;
     Color c;
     memcpy(&ct, &center, sizeof(Vector2));
@@ -1021,12 +1095,14 @@ void Iron_draw_poly_lines_ex(struct Iron_Vector2 center, int32_t sides, float r,
  * the caller-supplied `count` rather than points.count per the plan's
  * explicit-count convention (mirrors raylib's C signature). */
 void Iron_draw_triangle_fan(Iron_List_Iron_Vector2 points, int32_t count, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.triangle_fan");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawTriangleFan((const Vector2 *)points.items, (int)count, c);
 }
 
 void Iron_draw_triangle_strip(Iron_List_Iron_Vector2 points, int32_t count, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.triangle_strip");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawTriangleStrip((const Vector2 *)points.items, (int)count, c);
@@ -1035,6 +1111,7 @@ void Iron_draw_triangle_strip(Iron_List_Iron_Vector2 points, int32_t count, stru
 /* Spline segment primitives (DRAW2D-15 — fixed-point-count variants) */
 
 void Iron_draw_spline_segment_linear(struct Iron_Vector2 p1, struct Iron_Vector2 p2, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_segment_linear");
     Vector2 a, b;
     Color c;
     memcpy(&a, &p1,    sizeof(Vector2));
@@ -1044,6 +1121,7 @@ void Iron_draw_spline_segment_linear(struct Iron_Vector2 p1, struct Iron_Vector2
 }
 
 void Iron_draw_spline_segment_basis(struct Iron_Vector2 p1, struct Iron_Vector2 p2, struct Iron_Vector2 p3, struct Iron_Vector2 p4, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_segment_basis");
     Vector2 a, b, cc, d;
     Color col;
     memcpy(&a,   &p1,    sizeof(Vector2));
@@ -1055,6 +1133,7 @@ void Iron_draw_spline_segment_basis(struct Iron_Vector2 p1, struct Iron_Vector2 
 }
 
 void Iron_draw_spline_segment_catmull_rom(struct Iron_Vector2 p1, struct Iron_Vector2 p2, struct Iron_Vector2 p3, struct Iron_Vector2 p4, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_segment_catmull_rom");
     Vector2 a, b, cc, d;
     Color col;
     memcpy(&a,   &p1,    sizeof(Vector2));
@@ -1066,6 +1145,7 @@ void Iron_draw_spline_segment_catmull_rom(struct Iron_Vector2 p1, struct Iron_Ve
 }
 
 void Iron_draw_spline_segment_bezier_quadratic(struct Iron_Vector2 p1, struct Iron_Vector2 c2, struct Iron_Vector2 p3, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_segment_bezier_quadratic");
     Vector2 a, b, cc;
     Color col;
     memcpy(&a,   &p1,    sizeof(Vector2));
@@ -1076,6 +1156,7 @@ void Iron_draw_spline_segment_bezier_quadratic(struct Iron_Vector2 p1, struct Ir
 }
 
 void Iron_draw_spline_segment_bezier_cubic(struct Iron_Vector2 p1, struct Iron_Vector2 c2, struct Iron_Vector2 c3, struct Iron_Vector2 p4, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_segment_bezier_cubic");
     Vector2 a, b, cc, d;
     Color col;
     memcpy(&a,   &p1,    sizeof(Vector2));
@@ -1165,36 +1246,42 @@ struct Iron_Vector2 Iron_draw_get_spline_point_bezier_cubic(
  * signature). */
 
 void Iron_draw_line_strip(Iron_List_Iron_Vector2 points, int32_t count, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.line_strip");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawLineStrip((const Vector2 *)points.items, (int)count, c);
 }
 
 void Iron_draw_spline_linear(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_linear");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawSplineLinear((const Vector2 *)points.items, (int)count, thick, c);
 }
 
 void Iron_draw_spline_basis(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_basis");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawSplineBasis((const Vector2 *)points.items, (int)count, thick, c);
 }
 
 void Iron_draw_spline_catmull_rom(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_catmull_rom");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawSplineCatmullRom((const Vector2 *)points.items, (int)count, thick, c);
 }
 
 void Iron_draw_spline_bezier_quadratic(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_bezier_quadratic");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawSplineBezierQuadratic((const Vector2 *)points.items, (int)count, thick, c);
 }
 
 void Iron_draw_spline_bezier_cubic(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.spline_bezier_cubic");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawSplineBezierCubic((const Vector2 *)points.items, (int)count, thick, c);
@@ -1213,11 +1300,13 @@ void Iron_draw_spline_bezier_cubic(Iron_List_Iron_Vector2 points, int32_t count,
  */
 
 void Iron_draw_fps(int32_t pos_x, int32_t pos_y) {
+    IRON_RL_NEED_WINDOW("Draw.fps");
     DrawFPS((int)pos_x, (int)pos_y);
 }
 
 void Iron_draw_text(Iron_String text, int32_t pos_x, int32_t pos_y,
                      int32_t font_size, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.text");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawText(iron_string_cstr(&text), (int)pos_x, (int)pos_y,
@@ -2942,6 +3031,7 @@ struct Iron_Image Iron_image_load_anim(struct Iron_Image self, Iron_String path)
 }
 
 struct Iron_Image Iron_image_from_texture(struct Iron_Image self, const struct Iron_Texture *tex) {
+    IRON_RL_NEED_WINDOW("Image.from_texture");
     (void)self;
     Texture t;
     memcpy(&t, tex, sizeof(Texture));
@@ -2952,6 +3042,7 @@ struct Iron_Image Iron_image_from_texture(struct Iron_Image self, const struct I
 }
 
 struct Iron_Image Iron_image_from_screen(struct Iron_Image self) {
+    IRON_RL_NEED_WINDOW("Image.from_screen");
     (void)self;
     Image src = LoadImageFromScreen();
     struct Iron_Image out;
@@ -3804,6 +3895,7 @@ struct Iron_Image Iron_image_draw(struct Iron_Image img, const struct Iron_Image
 
 struct Iron_Image Iron_image_draw_text(struct Iron_Image img, Iron_String text, int32_t pos_x,
                                         int32_t pos_y, int32_t font_size, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Image.draw_text");
     Image src;
     Color col;
     memcpy(&src, &img,   sizeof(Image));
@@ -3941,6 +4033,7 @@ bool Iron_rendertexture_is_valid(struct Iron_RenderTexture rt) {
  * Extends Plan 66-01's Color.from_pixel_data probe. */
 
 void Iron_texture_update(struct Iron_Texture tex, int64_t pixels) {
+    IRON_RL_NEED_WINDOW("Texture.update");
     Texture t;
     memcpy(&t, &tex, sizeof(Texture));
     const void *px = (const void *)(intptr_t)pixels;
@@ -3948,6 +4041,7 @@ void Iron_texture_update(struct Iron_Texture tex, int64_t pixels) {
 }
 
 void Iron_texture_update_rec(struct Iron_Texture tex, struct Iron_Rectangle rec, int64_t pixels) {
+    IRON_RL_NEED_WINDOW("Texture.update_rec");
     Texture t;
     Rectangle r;
     memcpy(&t, &tex, sizeof(Texture));
@@ -3963,12 +4057,14 @@ void Iron_texture_update_rec(struct Iron_Texture tex, struct Iron_Rectangle rec,
  * mutates &t in place, memcpy mutated struct out. */
 
 void Iron_texture_set_filter(struct Iron_Texture tex, int32_t filter) {
+    IRON_RL_NEED_WINDOW("Texture.set_filter");
     Texture t;
     memcpy(&t, &tex, sizeof(Texture));
     SetTextureFilter(t, (int)filter);
 }
 
 void Iron_texture_set_wrap(struct Iron_Texture tex, int32_t wrap) {
+    IRON_RL_NEED_WINDOW("Texture.set_wrap");
     Texture t;
     memcpy(&t, &tex, sizeof(Texture));
     SetTextureWrap(t, (int)wrap);
@@ -3994,6 +4090,7 @@ struct Iron_Texture Iron_texture_gen_mipmaps(struct Iron_Texture tex) {
 
 void Iron_texture_draw(struct Iron_Texture tex, int32_t pos_x, int32_t pos_y,
                         struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Texture.draw");
     Texture t;
     Color c;
     memcpy(&t, &tex,  sizeof(Texture));
@@ -4003,6 +4100,7 @@ void Iron_texture_draw(struct Iron_Texture tex, int32_t pos_x, int32_t pos_y,
 
 void Iron_texture_draw_v(struct Iron_Texture tex, struct Iron_Vector2 position,
                           struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Texture.draw_v");
     Texture t;
     Vector2 p;
     Color c;
@@ -4014,6 +4112,7 @@ void Iron_texture_draw_v(struct Iron_Texture tex, struct Iron_Vector2 position,
 
 void Iron_texture_draw_ex(struct Iron_Texture tex, struct Iron_Vector2 position,
                            float rotation, float scale, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Texture.draw_ex");
     Texture t;
     Vector2 p;
     Color c;
@@ -4025,6 +4124,7 @@ void Iron_texture_draw_ex(struct Iron_Texture tex, struct Iron_Vector2 position,
 
 void Iron_texture_draw_rec(struct Iron_Texture tex, struct Iron_Rectangle source,
                             struct Iron_Vector2 position, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Texture.draw_rec");
     Texture t;
     Rectangle s;
     Vector2 p;
@@ -4039,6 +4139,7 @@ void Iron_texture_draw_rec(struct Iron_Texture tex, struct Iron_Rectangle source
 void Iron_texture_draw_pro(struct Iron_Texture tex, struct Iron_Rectangle source,
                             struct Iron_Rectangle dest, struct Iron_Vector2 origin,
                             float rotation, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Texture.draw_pro");
     Texture t;
     Rectangle s, d;
     Vector2 o;
@@ -4054,6 +4155,7 @@ void Iron_texture_draw_pro(struct Iron_Texture tex, struct Iron_Rectangle source
 void Iron_texture_draw_n_patch(struct Iron_Texture tex, struct Iron_NPatchInfo n_patch_info,
                                 struct Iron_Rectangle dest, struct Iron_Vector2 origin,
                                 float rotation, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Texture.draw_n_patch");
     Texture t;
     NPatchInfo n;
     Rectangle d;
@@ -4231,6 +4333,7 @@ void Iron_font_unload_data(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyph
  * ══════════════════════════════════════════════════════════════════════ */
 
 int32_t Iron_text_measure(Iron_String text, int32_t font_size) {
+    IRON_RL_NEED_WINDOW("Text.measure");
     return (int32_t)MeasureText(iron_string_cstr(&text), (int)font_size);
 }
 
@@ -4261,6 +4364,7 @@ void Iron_text_set_line_spacing(int32_t spacing) {
 void Iron_font_draw_ex(struct Iron_Font font, Iron_String text,
                         struct Iron_Vector2 position, float font_size,
                         float spacing, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Font.draw_ex");
     Font    f;
     Vector2 p;
     Color   c;
@@ -4274,6 +4378,7 @@ void Iron_font_draw_pro(struct Iron_Font font, Iron_String text,
                          struct Iron_Vector2 position, struct Iron_Vector2 origin,
                          float rotation, float font_size, float spacing,
                          struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Font.draw_pro");
     Font    f;
     Vector2 p, o;
     Color   c;
@@ -4287,6 +4392,7 @@ void Iron_font_draw_pro(struct Iron_Font font, Iron_String text,
 void Iron_font_draw_codepoint(struct Iron_Font font, int32_t codepoint,
                                struct Iron_Vector2 position, float font_size,
                                struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Font.draw_codepoint");
     Font    f;
     Vector2 p;
     Color   c;
@@ -4299,6 +4405,7 @@ void Iron_font_draw_codepoint(struct Iron_Font font, int32_t codepoint,
 void Iron_font_draw_codepoints(struct Iron_Font font, Iron_List_int32_t codepoints,
                                 struct Iron_Vector2 position, float font_size,
                                 float spacing, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Font.draw_codepoints");
     Font    f;
     Vector2 p;
     Color   c;
@@ -5698,12 +5805,13 @@ void Iron_audio_detach_mixed_processor(void) {
  * raylib's `Camera3D camera` parameter uses the typedef Camera3D;
  * no relation to the Iron `Camera` type (which is 2D, 16 B). */
 void Iron_draw_begin_mode_3d(struct Iron_Camera3D camera) {
+    IRON_RL_NEED_WINDOW("Draw.begin_mode_3d");
     Camera3D rl;
     memcpy(&rl, &camera, sizeof(Camera3D));
     BeginMode3D(rl);
 }
 
-void Iron_draw_end_mode_3d(void) { EndMode3D(); }
+void Iron_draw_end_mode_3d(void) { IRON_RL_NEED_WINDOW("Draw.end_mode_3d"); EndMode3D(); }
 
 /* DRAW3D-02: Camera3D update — raylib.h:1233-1234.
  * Mutating-return-by-value template (Phase 66-03 Iron_image_crop at
@@ -5825,6 +5933,7 @@ struct Iron_Matrix Iron_camera3d_matrix(struct Iron_Camera3D camera) {
 
 void Iron_draw_line_3d(struct Iron_Vector3 start, struct Iron_Vector3 end,
                        struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.line_3d");
     Vector3 s, e;
     Color c;
     memcpy(&s, &start, sizeof(Vector3));
@@ -5834,6 +5943,7 @@ void Iron_draw_line_3d(struct Iron_Vector3 start, struct Iron_Vector3 end,
 }
 
 void Iron_draw_point_3d(struct Iron_Vector3 position, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.point_3d");
     Vector3 p;
     Color   c;
     memcpy(&p, &position, sizeof(Vector3));
@@ -5844,6 +5954,7 @@ void Iron_draw_point_3d(struct Iron_Vector3 position, struct Iron_Color color) {
 void Iron_draw_circle_3d(struct Iron_Vector3 center, float radius,
                          struct Iron_Vector3 rotation_axis, float rotation_angle,
                          struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.circle_3d");
     Vector3 ctr, ax;
     Color   c;
     memcpy(&ctr, &center,        sizeof(Vector3));
@@ -5854,6 +5965,7 @@ void Iron_draw_circle_3d(struct Iron_Vector3 center, float radius,
 
 void Iron_draw_triangle_3d(struct Iron_Vector3 v1, struct Iron_Vector3 v2,
                            struct Iron_Vector3 v3, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.triangle_3d");
     Vector3 a, b, d;
     Color   c;
     memcpy(&a, &v1,    sizeof(Vector3));
@@ -5870,6 +5982,7 @@ void Iron_draw_triangle_3d(struct Iron_Vector3 v1, struct Iron_Vector3 v2,
  * of points.items to `const Vector3 *` is safe. */
 void Iron_draw_triangle_strip_3d(Iron_List_Iron_Vector3 points,
                                  int32_t count, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.triangle_strip_3d");
     Color c;
     memcpy(&c, &color, sizeof(Color));
     DrawTriangleStrip3D((const Vector3 *)points.items, (int)count, c);
@@ -5877,6 +5990,7 @@ void Iron_draw_triangle_strip_3d(Iron_List_Iron_Vector3 points,
 
 void Iron_draw_cube(struct Iron_Vector3 position, float width, float height,
                     float length, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.cube");
     Vector3 p;
     Color   c;
     memcpy(&p, &position, sizeof(Vector3));
@@ -5886,6 +6000,7 @@ void Iron_draw_cube(struct Iron_Vector3 position, float width, float height,
 
 void Iron_draw_cube_v(struct Iron_Vector3 position, struct Iron_Vector3 size,
                       struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.cube_v");
     Vector3 p, s;
     Color   c;
     memcpy(&p, &position, sizeof(Vector3));
@@ -5896,6 +6011,7 @@ void Iron_draw_cube_v(struct Iron_Vector3 position, struct Iron_Vector3 size,
 
 void Iron_draw_cube_wires(struct Iron_Vector3 position, float width, float height,
                           float length, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.cube_wires");
     Vector3 p;
     Color   c;
     memcpy(&p, &position, sizeof(Vector3));
@@ -5905,6 +6021,7 @@ void Iron_draw_cube_wires(struct Iron_Vector3 position, float width, float heigh
 
 void Iron_draw_cube_wires_v(struct Iron_Vector3 position, struct Iron_Vector3 size,
                             struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.cube_wires_v");
     Vector3 p, s;
     Color   c;
     memcpy(&p, &position, sizeof(Vector3));
@@ -5915,6 +6032,7 @@ void Iron_draw_cube_wires_v(struct Iron_Vector3 position, struct Iron_Vector3 si
 
 void Iron_draw_sphere(struct Iron_Vector3 center, float radius,
                       struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.sphere");
     Vector3 ctr;
     Color   c;
     memcpy(&ctr, &center, sizeof(Vector3));
@@ -5924,6 +6042,7 @@ void Iron_draw_sphere(struct Iron_Vector3 center, float radius,
 
 void Iron_draw_sphere_ex(struct Iron_Vector3 center, float radius,
                          int32_t rings, int32_t slices, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.sphere_ex");
     Vector3 ctr;
     Color   c;
     memcpy(&ctr, &center, sizeof(Vector3));
@@ -5933,6 +6052,7 @@ void Iron_draw_sphere_ex(struct Iron_Vector3 center, float radius,
 
 void Iron_draw_sphere_wires(struct Iron_Vector3 center, float radius,
                             int32_t rings, int32_t slices, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.sphere_wires");
     Vector3 ctr;
     Color   c;
     memcpy(&ctr, &center, sizeof(Vector3));
@@ -5953,6 +6073,7 @@ void Iron_draw_sphere_wires(struct Iron_Vector3 center, float radius,
 void Iron_draw_cylinder(struct Iron_Vector3 position, float radius_top,
                         float radius_bottom, float height, int32_t slices,
                         struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.cylinder");
     Vector3 p;
     Color   c;
     memcpy(&p, &position, sizeof(Vector3));
@@ -5963,6 +6084,7 @@ void Iron_draw_cylinder(struct Iron_Vector3 position, float radius_top,
 void Iron_draw_cylinder_ex(struct Iron_Vector3 start, struct Iron_Vector3 end,
                            float start_radius, float end_radius, int32_t sides,
                            struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.cylinder_ex");
     Vector3 s, e;
     Color   c;
     memcpy(&s, &start, sizeof(Vector3));
@@ -5974,6 +6096,7 @@ void Iron_draw_cylinder_ex(struct Iron_Vector3 start, struct Iron_Vector3 end,
 void Iron_draw_cylinder_wires(struct Iron_Vector3 position, float radius_top,
                               float radius_bottom, float height, int32_t slices,
                               struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.cylinder_wires");
     Vector3 p;
     Color   c;
     memcpy(&p, &position, sizeof(Vector3));
@@ -5984,6 +6107,7 @@ void Iron_draw_cylinder_wires(struct Iron_Vector3 position, float radius_top,
 void Iron_draw_cylinder_wires_ex(struct Iron_Vector3 start, struct Iron_Vector3 end,
                                  float start_radius, float end_radius, int32_t sides,
                                  struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.cylinder_wires_ex");
     Vector3 s, e;
     Color   c;
     memcpy(&s, &start, sizeof(Vector3));
@@ -5995,6 +6119,7 @@ void Iron_draw_cylinder_wires_ex(struct Iron_Vector3 start, struct Iron_Vector3 
 void Iron_draw_capsule(struct Iron_Vector3 start, struct Iron_Vector3 end,
                        float radius, int32_t slices, int32_t rings,
                        struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.capsule");
     Vector3 s, e;
     Color   c;
     memcpy(&s, &start, sizeof(Vector3));
@@ -6006,6 +6131,7 @@ void Iron_draw_capsule(struct Iron_Vector3 start, struct Iron_Vector3 end,
 void Iron_draw_capsule_wires(struct Iron_Vector3 start, struct Iron_Vector3 end,
                              float radius, int32_t slices, int32_t rings,
                              struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.capsule_wires");
     Vector3 s, e;
     Color   c;
     memcpy(&s, &start, sizeof(Vector3));
@@ -6017,6 +6143,7 @@ void Iron_draw_capsule_wires(struct Iron_Vector3 start, struct Iron_Vector3 end,
 /* Pitfall 4: Vector2 size (XZ extent). */
 void Iron_draw_plane(struct Iron_Vector3 center, struct Iron_Vector2 size,
                      struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.plane");
     Vector3 ctr;
     Vector2 sz;
     Color   c;
@@ -6028,6 +6155,7 @@ void Iron_draw_plane(struct Iron_Vector3 center, struct Iron_Vector2 size,
 
 /* First Ray-by-value INPUT across the FFI. */
 void Iron_draw_ray(struct Iron_Ray ray, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.ray");
     Ray   rl;
     Color c;
     memcpy(&rl, &ray,   sizeof(Ray));
@@ -6037,6 +6165,7 @@ void Iron_draw_ray(struct Iron_Ray ray, struct Iron_Color color) {
 
 /* Pitfall 6: no Color parameter. raylib draws grid in its internal gray. */
 void Iron_draw_grid(int32_t slices, float spacing) {
+    IRON_RL_NEED_WINDOW("Draw.grid");
     DrawGrid((int)slices, spacing);
 }
 
@@ -6065,6 +6194,7 @@ void Iron_draw_grid(int32_t slices, float spacing) {
 /* MODEL-01: Model load / from_mesh / is_valid / unload — raylib.h:1553-1556 */
 
 struct Iron_Model Iron_model_load(struct Iron_Model self, Iron_String file_name) {
+    IRON_RL_NEED_WINDOW("Model.load");
     (void)self;
     Model rl = LoadModel(iron_string_cstr(&file_name));
     struct Iron_Model out;
@@ -6073,6 +6203,7 @@ struct Iron_Model Iron_model_load(struct Iron_Model self, Iron_String file_name)
 }
 
 struct Iron_Model Iron_model_from_mesh(struct Iron_Model self, const struct Iron_Mesh *mesh) {
+    IRON_RL_NEED_WINDOW("Model.from_mesh");
     (void)self;
     Mesh rm;
     memcpy(&rm, mesh, sizeof(Mesh));
@@ -6113,6 +6244,7 @@ struct Iron_BoundingBox Iron_model_bounding_box(struct Iron_Model model) {
 
 void Iron_model_draw(struct Iron_Model model, struct Iron_Vector3 position,
                      float scale, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Model.draw");
     Model   rm;
     Vector3 pos;
     Color   c;
@@ -6125,6 +6257,7 @@ void Iron_model_draw(struct Iron_Model model, struct Iron_Vector3 position,
 void Iron_model_draw_ex(struct Iron_Model self, const struct Iron_Model *model, struct Iron_Vector3 position,
                         struct Iron_Vector3 rotation_axis, float rotation_angle,
                         struct Iron_Vector3 scale, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Model.draw_ex");
     (void)self;
     Model   rm;
     Vector3 pos, ax, sc;
@@ -6139,6 +6272,7 @@ void Iron_model_draw_ex(struct Iron_Model self, const struct Iron_Model *model, 
 
 void Iron_model_draw_wires(struct Iron_Model model, struct Iron_Vector3 position,
                            float scale, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Model.draw_wires");
     Model   rm;
     Vector3 pos;
     Color   c;
@@ -6151,6 +6285,7 @@ void Iron_model_draw_wires(struct Iron_Model model, struct Iron_Vector3 position
 void Iron_model_draw_wires_ex(struct Iron_Model self, const struct Iron_Model *model, struct Iron_Vector3 position,
                               struct Iron_Vector3 rotation_axis, float rotation_angle,
                               struct Iron_Vector3 scale, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Model.draw_wires_ex");
     (void)self;
     Model   rm;
     Vector3 pos, ax, sc;
@@ -6176,6 +6311,7 @@ void Iron_model_draw_wires_ex(struct Iron_Model self, const struct Iron_Model *m
  */
 
 struct Iron_Mesh Iron_mesh_upload(struct Iron_Mesh mesh, bool dynamic) {
+    IRON_RL_NEED_WINDOW("Mesh.upload");
     Mesh local;
     memcpy(&local, &mesh, sizeof(Mesh));
     UploadMesh(&local, dynamic);
@@ -6187,6 +6323,7 @@ struct Iron_Mesh Iron_mesh_upload(struct Iron_Mesh mesh, bool dynamic) {
 void Iron_mesh_update_buffer(struct Iron_Mesh self, const struct Iron_Mesh *mesh, int32_t index,
                              Iron_List_uint8_t data, int32_t data_size,
                              int32_t offset) {
+    IRON_RL_NEED_WINDOW("Mesh.update_buffer");
     (void)self;
     Mesh rm;
     memcpy(&rm, mesh, sizeof(Mesh));
@@ -6260,6 +6397,7 @@ struct Iron_BoundingBox Iron_mesh_bounding_box(struct Iron_Mesh mesh) {
 }
 
 struct Iron_Mesh Iron_mesh_gen_tangents(struct Iron_Mesh mesh) {
+    IRON_RL_NEED_WINDOW("Mesh.gen_tangents");
     Mesh local;
     memcpy(&local, &mesh, sizeof(Mesh));
     GenMeshTangents(&local);
@@ -6282,6 +6420,7 @@ struct Iron_Mesh Iron_mesh_gen_tangents(struct Iron_Mesh mesh) {
 
 void Iron_mesh_draw(struct Iron_Mesh mesh, const struct Iron_Material *material,
                     struct Iron_Matrix transform) {
+    IRON_RL_NEED_WINDOW("Mesh.draw");
     Mesh     rm;
     Material rmat;
     Matrix   rt;
@@ -6293,6 +6432,7 @@ void Iron_mesh_draw(struct Iron_Mesh mesh, const struct Iron_Material *material,
 
 void Iron_mesh_draw_instanced(struct Iron_Mesh self, const struct Iron_Mesh *mesh, const struct Iron_Material *material,
                               Iron_List_Iron_Matrix transforms, int32_t instances) {
+    IRON_RL_NEED_WINDOW("Mesh.draw_instanced");
     (void)self;
     Mesh     rm;
     Material rmat;
@@ -6316,6 +6456,7 @@ void Iron_mesh_draw_instanced(struct Iron_Mesh self, const struct Iron_Mesh *mes
  */
 
 struct Iron_Mesh Iron_mesh_cube(struct Iron_Mesh self, float width, float height, float length) {
+    IRON_RL_NEED_WINDOW("Mesh.cube");
     (void)self;
     Mesh rl = GenMeshCube(width, height, length);
     struct Iron_Mesh out;
@@ -6330,6 +6471,7 @@ struct Iron_Mesh Iron_mesh_cube(struct Iron_Mesh self, float width, float height
  * by value — Template B composition. */
 
 struct Iron_Mesh Iron_mesh_poly(struct Iron_Mesh self, int32_t sides, float radius) {
+    IRON_RL_NEED_WINDOW("Mesh.poly");
     (void)self;
     Mesh rl = GenMeshPoly((int)sides, radius);
     struct Iron_Mesh out;
@@ -6338,6 +6480,7 @@ struct Iron_Mesh Iron_mesh_poly(struct Iron_Mesh self, int32_t sides, float radi
 }
 
 struct Iron_Mesh Iron_mesh_plane(struct Iron_Mesh self, float width, float length, int32_t res_x, int32_t res_z) {
+    IRON_RL_NEED_WINDOW("Mesh.plane");
     (void)self;
     Mesh rl = GenMeshPlane(width, length, (int)res_x, (int)res_z);
     struct Iron_Mesh out;
@@ -6346,6 +6489,7 @@ struct Iron_Mesh Iron_mesh_plane(struct Iron_Mesh self, float width, float lengt
 }
 
 struct Iron_Mesh Iron_mesh_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices) {
+    IRON_RL_NEED_WINDOW("Mesh.sphere");
     (void)self;
     Mesh rl = GenMeshSphere(radius, (int)rings, (int)slices);
     struct Iron_Mesh out;
@@ -6354,6 +6498,7 @@ struct Iron_Mesh Iron_mesh_sphere(struct Iron_Mesh self, float radius, int32_t r
 }
 
 struct Iron_Mesh Iron_mesh_hemi_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices) {
+    IRON_RL_NEED_WINDOW("Mesh.hemi_sphere");
     (void)self;
     Mesh rl = GenMeshHemiSphere(radius, (int)rings, (int)slices);
     struct Iron_Mesh out;
@@ -6362,6 +6507,7 @@ struct Iron_Mesh Iron_mesh_hemi_sphere(struct Iron_Mesh self, float radius, int3
 }
 
 struct Iron_Mesh Iron_mesh_cylinder(struct Iron_Mesh self, float radius, float height, int32_t slices) {
+    IRON_RL_NEED_WINDOW("Mesh.cylinder");
     (void)self;
     Mesh rl = GenMeshCylinder(radius, height, (int)slices);
     struct Iron_Mesh out;
@@ -6370,6 +6516,7 @@ struct Iron_Mesh Iron_mesh_cylinder(struct Iron_Mesh self, float radius, float h
 }
 
 struct Iron_Mesh Iron_mesh_cone(struct Iron_Mesh self, float radius, float height, int32_t slices) {
+    IRON_RL_NEED_WINDOW("Mesh.cone");
     (void)self;
     Mesh rl = GenMeshCone(radius, height, (int)slices);
     struct Iron_Mesh out;
@@ -6378,6 +6525,7 @@ struct Iron_Mesh Iron_mesh_cone(struct Iron_Mesh self, float radius, float heigh
 }
 
 struct Iron_Mesh Iron_mesh_torus(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides) {
+    IRON_RL_NEED_WINDOW("Mesh.torus");
     (void)self;
     Mesh rl = GenMeshTorus(radius, size, (int)rad_seg, (int)sides);
     struct Iron_Mesh out;
@@ -6386,6 +6534,7 @@ struct Iron_Mesh Iron_mesh_torus(struct Iron_Mesh self, float radius, float size
 }
 
 struct Iron_Mesh Iron_mesh_knot(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides) {
+    IRON_RL_NEED_WINDOW("Mesh.knot");
     (void)self;
     Mesh rl = GenMeshKnot(radius, size, (int)rad_seg, (int)sides);
     struct Iron_Mesh out;
@@ -6394,6 +6543,7 @@ struct Iron_Mesh Iron_mesh_knot(struct Iron_Mesh self, float radius, float size,
 }
 
 struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Mesh self, const struct Iron_Image *heightmap, struct Iron_Vector3 size) {
+    IRON_RL_NEED_WINDOW("Mesh.heightmap");
     (void)self;
     Image   hm;
     Vector3 sz;
@@ -6406,6 +6556,7 @@ struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Mesh self, const struct Iron_Im
 }
 
 struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Mesh self, const struct Iron_Image *cubicmap, struct Iron_Vector3 cube_size) {
+    IRON_RL_NEED_WINDOW("Mesh.cubicmap");
     (void)self;
     Image   cm;
     Vector3 sz;
@@ -6431,6 +6582,7 @@ struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Mesh self, const struct Iron_Ima
  */
 
 Iron_List_Iron_Material Iron_material_load(struct Iron_Material self, Iron_String file_name) {
+    IRON_RL_NEED_WINDOW("Material.load");
     (void)self;
     int count = 0;
     Material *raw = LoadMaterials(iron_string_cstr(&file_name), &count);
@@ -6454,6 +6606,7 @@ Iron_List_Iron_Material Iron_material_load(struct Iron_Material self, Iron_Strin
 }
 
 struct Iron_Material Iron_material_default(struct Iron_Material self) {
+    IRON_RL_NEED_WINDOW("Material.default");
     (void)self;
     Material rl = LoadMaterialDefault();
     struct Iron_Material out;
@@ -6561,6 +6714,7 @@ bool Iron_model_animation_valid(struct Iron_Model model,
 void Iron_model_update_animation(struct Iron_Model model,
                                  const struct Iron_ModelAnimation *anim,
                                  float frame) {
+    IRON_RL_NEED_WINDOW("Model.update_animation");
     Model          rm;
     ModelAnimation ra;
     memcpy(&rm, &model, sizeof(Model));
@@ -6574,6 +6728,7 @@ void Iron_model_update_animation_ex(struct Iron_Model model,
                                     const struct Iron_ModelAnimation *anim_b,
                                     float frame_b,
                                     float blend) {
+    IRON_RL_NEED_WINDOW("Model.update_animation_ex");
     Model          rm;
     ModelAnimation ra;
     ModelAnimation rb;
@@ -6600,6 +6755,7 @@ void Iron_modelanimation_unload_all(struct Iron_ModelAnimation self, Iron_List_I
 void Iron_draw_billboard(struct Iron_Camera3D camera, const struct Iron_Texture *texture,
                          struct Iron_Vector3 position, float scale,
                          struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Draw.billboard");
     Camera  cam;
     Texture tex;
     Vector3 pos;
@@ -6614,6 +6770,7 @@ void Iron_draw_billboard(struct Iron_Camera3D camera, const struct Iron_Texture 
 void Iron_draw_billboard_rec(struct Iron_Camera3D camera, const struct Iron_Texture *texture,
                              struct Iron_Rectangle source, struct Iron_Vector3 position,
                              struct Iron_Vector2 size, struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Draw.billboard_rec");
     Camera    cam;
     Texture   tex;
     Rectangle src;
@@ -6634,6 +6791,7 @@ void Iron_draw_billboard_pro(struct Iron_Camera3D camera, const struct Iron_Text
                              struct Iron_Vector3 up, struct Iron_Vector2 size,
                              struct Iron_Vector2 origin, float rotation,
                              struct Iron_Color tint) {
+    IRON_RL_NEED_WINDOW("Draw.billboard_pro");
     Camera    cam;
     Texture   tex;
     Rectangle src;
@@ -6654,6 +6812,7 @@ void Iron_draw_billboard_pro(struct Iron_Camera3D camera, const struct Iron_Text
 /* MODEL-10: Bounding box draw (1) — raylib.h:1566 */
 
 void Iron_draw_bounding_box(struct Iron_BoundingBox box, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.bounding_box");
     BoundingBox bb;
     Color       c;
     memcpy(&bb, &box,   sizeof(BoundingBox));
@@ -6715,6 +6874,7 @@ void Iron_shader_unload(struct Iron_Shader shader) {
 
 /* SHADER-02: Resolve uniform location by name; returns -1 if optimized out. */
 int32_t Iron_shader_get_location(struct Iron_Shader shader, Iron_String uniform_name) {
+    IRON_RL_NEED_WINDOW("Shader.get_location");
     Shader rs;
     memcpy(&rs, &shader, sizeof(Shader));
     const char *name_c = iron_string_cstr(&uniform_name);
@@ -6723,6 +6883,7 @@ int32_t Iron_shader_get_location(struct Iron_Shader shader, Iron_String uniform_
 
 /* SHADER-02: Resolve vertex attribute location by name; returns -1 if missing. */
 int32_t Iron_shader_get_location_attrib(struct Iron_Shader shader, Iron_String attrib_name) {
+    IRON_RL_NEED_WINDOW("Shader.get_location_attrib");
     Shader rs;
     memcpy(&rs, &shader, sizeof(Shader));
     const char *name_c = iron_string_cstr(&attrib_name);
@@ -6744,6 +6905,7 @@ void Iron_shader_set_location(struct Iron_Shader shader, int32_t index, int32_t 
  * ABI-UINT8 pattern from Phase 68-01 (4th live consumer). */
 void Iron_shader_set_value(struct Iron_Shader shader, int32_t loc,
                            Iron_List_uint8_t value, int32_t data_type) {
+    IRON_RL_NEED_WINDOW("Shader.set_value");
     Shader rs;
     memcpy(&rs, &shader, sizeof(Shader));
     SetShaderValue(rs, (int)loc, (const void *)value.items, (int)data_type);
@@ -6753,6 +6915,7 @@ void Iron_shader_set_value(struct Iron_Shader shader, int32_t loc,
 void Iron_shader_set_value_v(struct Iron_Shader shader, int32_t loc,
                              Iron_List_uint8_t values, int32_t data_type,
                              int32_t count) {
+    IRON_RL_NEED_WINDOW("Shader.set_value_v");
     Shader rs;
     memcpy(&rs, &shader, sizeof(Shader));
     SetShaderValueV(rs, (int)loc, (const void *)values.items, (int)data_type, (int)count);
@@ -6762,6 +6925,7 @@ void Iron_shader_set_value_v(struct Iron_Shader shader, int32_t loc,
  * 16 B Shader + 64 B Matrix struct-by-value INPUT). */
 void Iron_shader_set_value_matrix(struct Iron_Shader shader, int32_t loc,
                                   struct Iron_Matrix mat) {
+    IRON_RL_NEED_WINDOW("Shader.set_value_matrix");
     Shader rs;
     Matrix rmat;
     memcpy(&rs,   &shader, sizeof(Shader));
@@ -6773,6 +6937,7 @@ void Iron_shader_set_value_matrix(struct Iron_Shader shader, int32_t loc,
  * 16 B Shader + 20 B Texture struct-by-value INPUT). */
 void Iron_shader_set_value_texture(struct Iron_Shader shader, int32_t loc,
                                    const struct Iron_Texture *tex) {
+    IRON_RL_NEED_WINDOW("Shader.set_value_texture");
     Shader rs;
     Texture2D rtex;
     memcpy(&rs,   &shader, sizeof(Shader));

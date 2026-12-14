@@ -856,6 +856,13 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_div_by_zero(const char *f, int l
 #define iron_panic_div_by_zero(...) iron_dbg_panic_div_by_zero(__VA_ARGS__)
 #endif
 
+/* A raylib call that needs the window, with none open (#1786). Called by
+ * the shims of src/stdlib/iron_raylib.c. Definition in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_no_window(const char *call);
+
 /* A shift by a negative count. Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
