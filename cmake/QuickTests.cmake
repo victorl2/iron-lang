@@ -68,6 +68,12 @@ foreach(_line IN LISTS _iron_quick_lines)
     endforeach()
 endforeach()
 
+# The names passed over, one per line, for the guard on the recorded run
+# (scripts/ci/quick_tools.py check): a recorded test that this
+# configuration does not register has not left the subset.
+list(JOIN _iron_quick_missing "\n" _iron_quick_missing_lines)
+file(WRITE "${CMAKE_BINARY_DIR}/quick-passed-over.txt" "${_iron_quick_missing_lines}\n")
+
 if(_iron_quick_missing)
     list(JOIN _iron_quick_missing ", " _iron_quick_missing_text)
     if(IRON_QUICK_STRICT AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

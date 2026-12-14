@@ -62,6 +62,17 @@ class CheckRecord(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("gone", problems[0])
 
+    def test_a_recorded_test_this_configuration_passes_over_has_not_left(self):
+        # A sanitizer build does not register the cost tests (#1789).
+        rec = record({"a": 1.0, "cost": 1.0})
+        self.assertEqual(quick_tools.check_record(rec, ["a"], ["cost"]), [])
+        # Only the names passed over are excused.
+        problems = quick_tools.check_record(record({"a": 1.0, "gone": 1.0, "cost": 1.0}),
+                                            ["a"], ["cost"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("gone", problems[0])
+        self.assertNotIn("cost", problems[0])
+
     def test_a_total_that_is_not_the_sum_is_refused(self):
         problems = quick_tools.check_record(
             record({"a": 400.0, "b": 400.0}, wall=250.0, total=100.0), ["a", "b"])
