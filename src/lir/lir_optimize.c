@@ -1198,6 +1198,21 @@ static IronLIR_ValueId lir_receiver_root_alloca(IronLIR_Func *fn, IronLIR_ValueI
             return vid;
         case IRON_LIR_LOAD:      vid = in->load.ptr;     break;
         case IRON_LIR_GET_FIELD: vid = in->field.object; break;
+        case IRON_LIR_CAST: {
+            /* The payload of a narrowed `T?` or interface binding is storage
+             * inside the binding (`c.bump()` after `if c != null` renders
+             * `&c.value`): the callee changes the binding's slot, as
+             * lir_storage_chain_root knows for the receiver's own load. */
+            IronLIR_ValueId cv = in->cast.value;
+            IronLIR_Instr *cin = (cv != IRON_LIR_VALUE_INVALID &&
+                                  (ptrdiff_t)cv < arrlen(fn->value_table))
+                                 ? fn->value_table[cv] : NULL;
+            if (!cin || !cin->type || (cin->type->kind != IRON_TYPE_NULLABLE &&
+                                       cin->type->kind != IRON_TYPE_INTERFACE))
+                return IRON_LIR_VALUE_INVALID;
+            vid = cv;
+            break;
+        }
         default:                 return IRON_LIR_VALUE_INVALID;
         }
     }
