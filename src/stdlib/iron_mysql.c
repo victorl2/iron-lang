@@ -128,10 +128,32 @@ typedef struct MyBuf {
     size_t cap;
 } MyBuf;
 
-static int buf_reserve(MyBuf *b, size_t extra) {
+/* Every function that appends to a MyBuf returns 0 when memory runs out and
+ * then leaves the buffer as it was. A caller that drops that result goes on
+ * to compute lengths and offsets for bytes that are not there (#1914), so
+ * dropping it is a compile error wherever the compiler can say so. */
+#if defined(__GNUC__) || defined(__clang__)
+#define MY_CHECKED __attribute__((warn_unused_result))
+#else
+#define MY_CHECKED
+#endif
+
+/* Test hook (iron_mysql_test_fail_growth): the number of buffer growths that
+ * still succeed before one fails, or -1 when no failure is armed. */
+static _Atomic int64_t g_test_growths_left = -1;
+
+static int test_growth_fails(void) {
+    int64_t left = atomic_load_explicit(&g_test_growths_left, memory_order_relaxed);
+    if (left < 0) return 0;
+    atomic_store_explicit(&g_test_growths_left, left - 1, memory_order_relaxed);
+    return left == 0;
+}
+
+MY_CHECKED static int buf_reserve(MyBuf *b, size_t extra) {
     if (extra > SIZE_MAX - b->len) return 0;
     size_t need = b->len + extra;
     if (need <= b->cap) return 1;
+    if (test_growth_fails()) return 0;
     size_t cap = b->cap ? b->cap : 256;
     while (cap < need) {
         if (cap > SIZE_MAX / 2) { cap = need; break; }
@@ -150,27 +172,27 @@ static void buf_free(MyBuf *b) {
     b->len = b->cap = 0;
 }
 
-static int buf_put(MyBuf *b, const void *data, size_t n) {
+MY_CHECKED static int buf_put(MyBuf *b, const void *data, size_t n) {
     if (!buf_reserve(b, n)) return 0;
     if (n) memcpy(b->p + b->len, data, n);
     b->len += n;
     return 1;
 }
 
-static int buf_u8(MyBuf *b, uint8_t v) { return buf_put(b, &v, 1); }
+MY_CHECKED static int buf_u8(MyBuf *b, uint8_t v) { return buf_put(b, &v, 1); }
 
-static int buf_u16(MyBuf *b, uint16_t v) {
+MY_CHECKED static int buf_u16(MyBuf *b, uint16_t v) {
     uint8_t x[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
     return buf_put(b, x, 2);
 }
 
-static int buf_u32(MyBuf *b, uint32_t v) {
+MY_CHECKED static int buf_u32(MyBuf *b, uint32_t v) {
     uint8_t x[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16),
                      (uint8_t)(v >> 24) };
     return buf_put(b, x, 4);
 }
 
-static int buf_u64(MyBuf *b, uint64_t v) {
+MY_CHECKED static int buf_u64(MyBuf *b, uint64_t v) {
     uint8_t x[8];
     for (int i = 0; i < 8; i++) x[i] = (uint8_t)(v >> (8 * i));
     return buf_put(b, x, 8);
@@ -179,7 +201,7 @@ static int buf_u64(MyBuf *b, uint64_t v) {
 /* Length-encoded integers occupy at most nine bytes. */
 static int64_t Iron_mysql_kernel_write_length(Iron_View_uint8_t out, uint64_t value);
 
-static int buf_lenenc(MyBuf *b, uint64_t v) {
+MY_CHECKED static int buf_lenenc(MyBuf *b, uint64_t v) {
     if (!buf_reserve(b, 9)) return 0;
     Iron_View_uint8_t out = {b->p + b->len, 9};
     int64_t used = Iron_mysql_kernel_write_length(out, v);
@@ -187,7 +209,7 @@ static int buf_lenenc(MyBuf *b, uint64_t v) {
     return used > 0;
 }
 
-static int buf_lenstr(MyBuf *b, const void *s, size_t n) {
+MY_CHECKED static int buf_lenstr(MyBuf *b, const void *s, size_t n) {
     return buf_lenenc(b, n) && buf_put(b, s, n);
 }
 
@@ -723,6 +745,7 @@ typedef struct MyConn {
     iron_mutex_t pend_lock;
     uint32_t *pend;                /* statement ids waiting for COM_STMT_CLOSE */
     int npend, pend_cap;
+    int pend_taken;                /* leading ids whose close is queued in w */
     atomic_int pend_count;         /* npend, readable without the lock */
     atomic_uint_fast64_t gen;      /* bumped when a pooled connection is released */
     MyPool *pool;
@@ -1043,19 +1066,58 @@ static int conn_read_packet(MyConn *c, const uint8_t **out, size_t *out_len, MyE
     return 0;
 }
 
-/* Start an outgoing packet in c->w: reserve its 4-byte header. Returns the
- * header offset. */
-static size_t pkt_begin(MyConn *c) {
-    size_t at = c->w.len;
-    if (buf_reserve(&c->w, 4)) c->w.len += 4;
-    return at;
+/* Start an outgoing packet in c->w: reserve its 4-byte header and store the
+ * header's offset in *at. Returns 0, with c->w unchanged, when memory runs
+ * out; pkt_send must not be called for that packet. */
+MY_CHECKED static int pkt_begin(MyConn *c, size_t *at) {
+    *at = c->w.len;
+    if (!buf_reserve(&c->w, 4)) return 0;
+    c->w.len += 4;
+    return 1;
+}
+
+/* The COM_STMT_CLOSE packets queued by cmd_begin are on their way: take
+ * their ids off the pending list. Ids released by other threads since
+ * cmd_begin sit behind them and stay for the next command. */
+static void pend_sent(MyConn *c) {
+    if (!c->pend_taken) return;
+    iron_mutex_lock(&c->pend_lock);
+    int taken = c->pend_taken < c->npend ? c->pend_taken : c->npend;
+    memmove(c->pend, c->pend + taken, (size_t)(c->npend - taken) * sizeof(uint32_t));
+    c->npend -= taken;
+    atomic_store_explicit(&c->pend_count, c->npend, memory_order_release);
+    iron_mutex_unlock(&c->pend_lock);
+    c->pend_taken = 0;
+}
+
+/* Give up the command being built in c->w before anything was sent. The
+ * statement closes that cmd_begin queued with it stay pending and go out
+ * with the next command. */
+static void cmd_abandon(MyConn *c) {
+    c->w.len = 0;
+    c->pend_taken = 0;
+}
+
+/* Memory ran out while a command was being built: nothing of it was sent,
+ * so the session is still in step with the server and stays usable. */
+static int cmd_no_memory(MyConn *c, MyErr *e) {
+    cmd_abandon(c);
+    err_set(e, IRON_ERR_MYSQL_NO_MEMORY);
+    return IRON_ERR_MYSQL_NO_MEMORY;
 }
 
 /* Send every queued packet. The last one starts at `at`; its payload may
  * be any size and is split into 16 MB chunks as the protocol requires. */
 static int pkt_send(MyConn *c, size_t at, MyErr *e) {
+    /* The header was reserved by a pkt_begin that succeeded. Anything else
+     * would make the payload length below wrap around. */
+    if (at > c->w.len || c->w.len - at < 4) {
+        cmd_abandon(c);
+        return conn_fail(c, e, IRON_ERR_MYSQL_NO_MEMORY);
+    }
     size_t payload = c->w.len - at - 4;
     int rc;
+    pend_sent(c);
     if (payload < MAX_PACKET_CHUNK) {
         c->w.p[at] = (uint8_t)payload;
         c->w.p[at + 1] = (uint8_t)(payload >> 8);
@@ -1105,28 +1167,29 @@ static int cmd_begin(MyConn *c, MyErr *e, size_t *at) {
         if (c->r.cap > (4u << 20)) buf_free(&c->r);
     }
     if (c->big.cap > (4u << 20)) buf_free(&c->big);
-    c->w.len = 0;
+    cmd_abandon(c);
+    int ok = 1;
     if (atomic_load_explicit(&c->pend_count, memory_order_acquire) > 0) {
-    iron_mutex_lock(&c->pend_lock);
-    for (int i = 0; i < c->npend; i++) {
-        uint8_t close_pkt[9] = { 5, 0, 0, 0, COM_STMT_CLOSE, 0, 0, 0, 0 };
-        uint32_t id = c->pend[i];
-        close_pkt[5] = (uint8_t)id;
-        close_pkt[6] = (uint8_t)(id >> 8);
-        close_pkt[7] = (uint8_t)(id >> 16);
-        close_pkt[8] = (uint8_t)(id >> 24);
-        buf_put(&c->w, close_pkt, 9);
-    }
-    c->npend = 0;
-    atomic_store_explicit(&c->pend_count, 0, memory_order_release);
-    iron_mutex_unlock(&c->pend_lock);
+        /* The ids leave the pending list only when the packets are sent
+         * (pend_sent), so a command that is given up before that, for lack
+         * of memory or for a parameter that cannot be encoded, does not
+         * lose the closes. */
+        int taken = 0;
+        iron_mutex_lock(&c->pend_lock);
+        for (; ok && taken < c->npend; taken++) {
+            uint8_t close_pkt[9] = { 5, 0, 0, 0, COM_STMT_CLOSE, 0, 0, 0, 0 };
+            uint32_t id = c->pend[taken];
+            close_pkt[5] = (uint8_t)id;
+            close_pkt[6] = (uint8_t)(id >> 8);
+            close_pkt[7] = (uint8_t)(id >> 16);
+            close_pkt[8] = (uint8_t)(id >> 24);
+            ok = buf_put(&c->w, close_pkt, 9);
+        }
+        iron_mutex_unlock(&c->pend_lock);
+        c->pend_taken = taken;
     }
     c->seq = 0;
-    *at = pkt_begin(c);
-    if (c->w.len < *at + 4) {
-        err_set(e, IRON_ERR_MYSQL_NO_MEMORY);
-        return IRON_ERR_MYSQL_NO_MEMORY;
-    }
+    if (!ok || !pkt_begin(c, at)) return cmd_no_memory(c, e);
     return 0;
 }
 
@@ -1278,9 +1341,12 @@ static int read_file_bytes(const char *path, char **out, size_t *out_len) {
 }
 
 static int write_auth_packet(MyConn *c, const void *data, size_t n, MyErr *e) {
-    c->w.len = 0;
-    size_t at = pkt_begin(c);
-    if (!buf_put(&c->w, data, n)) return conn_fail(c, e, IRON_ERR_MYSQL_NO_MEMORY);
+    cmd_abandon(c);
+    size_t at;
+    if (!pkt_begin(c, &at) || !buf_put(&c->w, data, n)) {
+        cmd_abandon(c);
+        return conn_fail(c, e, IRON_ERR_MYSQL_NO_MEMORY);
+    }
     return pkt_send(c, at, e);
 }
 
@@ -1536,13 +1602,15 @@ static int conn_handshake(MyConn *c, const MyCfg *k, MyErr *e) {
     uint32_t max_packet = 16u << 20;
 
     if (c->caps & CLIENT_SSL) {
-        c->w.len = 0;
-        size_t at = pkt_begin(c);
-        buf_u32(&c->w, c->caps);
-        buf_u32(&c->w, max_packet);
-        buf_u8(&c->w, c->collation);
+        cmd_abandon(c);
+        size_t at;
         uint8_t zero[23] = { 0 };
-        buf_put(&c->w, zero, 23);
+        if (!pkt_begin(c, &at) || !buf_u32(&c->w, c->caps) ||
+            !buf_u32(&c->w, max_packet) || !buf_u8(&c->w, c->collation) ||
+            !buf_put(&c->w, zero, 23)) {
+            cmd_abandon(c);
+            return conn_fail(c, e, IRON_ERR_MYSQL_NO_MEMORY);
+        }
         rc = pkt_send(c, at, e);
         if (rc) return rc;
         int mode = k->tls == IRON_MYSQL_TLS_VERIFY_IDENTITY ? IRON_TLS_VERIFY_FULL
@@ -1577,23 +1645,27 @@ static int conn_handshake(MyConn *c, const MyCfg *k, MyErr *e) {
     MyBuf auth = { 0 };
     rc = auth_response(c, k, c->plugin, scramble, slen, &auth, e);
     if (rc) { buf_free(&auth); return rc; }
-    c->w.len = 0;
-    size_t at = pkt_begin(c);
-    buf_u32(&c->w, c->caps);
-    buf_u32(&c->w, max_packet);
-    buf_u8(&c->w, c->collation);
+    cmd_abandon(c);
+    size_t at;
     uint8_t zero[23] = { 0 };
-    buf_put(&c->w, zero, 23);
-    buf_put(&c->w, k->user, strlen(k->user) + 1);
-    if (c->caps & CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA) {
-        buf_lenstr(&c->w, auth.p, auth.len);
-    } else {
-        buf_u8(&c->w, (uint8_t)auth.len);
-        buf_put(&c->w, auth.p, auth.len);
+    int ok = pkt_begin(c, &at) && buf_u32(&c->w, c->caps) &&
+             buf_u32(&c->w, max_packet) && buf_u8(&c->w, c->collation) &&
+             buf_put(&c->w, zero, 23) &&
+             buf_put(&c->w, k->user, strlen(k->user) + 1);
+    if (ok && (c->caps & CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA)) {
+        ok = buf_lenstr(&c->w, auth.p, auth.len);
+    } else if (ok) {
+        ok = buf_u8(&c->w, (uint8_t)auth.len) && buf_put(&c->w, auth.p, auth.len);
     }
     buf_free(&auth);
-    if (c->caps & CLIENT_CONNECT_WITH_DB) buf_put(&c->w, k->database, strlen(k->database) + 1);
-    if (c->caps & CLIENT_PLUGIN_AUTH) buf_put(&c->w, c->plugin, strlen(c->plugin) + 1);
+    if (ok && (c->caps & CLIENT_CONNECT_WITH_DB))
+        ok = buf_put(&c->w, k->database, strlen(k->database) + 1);
+    if (ok && (c->caps & CLIENT_PLUGIN_AUTH))
+        ok = buf_put(&c->w, c->plugin, strlen(c->plugin) + 1);
+    if (!ok) {
+        cmd_abandon(c);
+        return conn_fail(c, e, IRON_ERR_MYSQL_NO_MEMORY);
+    }
     rc = pkt_send(c, at, e);
     if (rc) return rc;
     rc = auth_loop(c, k, scramble, &slen, e);
@@ -1920,8 +1992,11 @@ static int read_results(MyConn *c, MyResult *res, int binary, int discard,
         } else if (p[0] == 0xfb) {
             /* LOCAL INFILE request: refuse by sending an empty packet, then
              * read the server's answer. */
-            c->w.len = 0;
-            size_t at = pkt_begin(c);
+            /* Without the refusal the server keeps waiting for the file,
+             * so a failure to queue it ends the session. */
+            cmd_abandon(c);
+            size_t at;
+            if (!pkt_begin(c, &at)) return conn_fail(c, e, IRON_ERR_MYSQL_NO_MEMORY);
             rc = pkt_send(c, at, e);
             if (rc) return rc;
             rc = conn_read_packet(c, &p, &n, e);
@@ -2006,10 +2081,7 @@ static int send_query(MyConn *c, const char *sql, size_t len, MyErr *e) {
     size_t at;
     rc = cmd_begin(c, e, &at);
     if (rc) return rc;
-    if (!buf_u8(&c->w, COM_QUERY) || !buf_put(&c->w, sql, len)) {
-        err_set(e, IRON_ERR_MYSQL_NO_MEMORY);
-        return IRON_ERR_MYSQL_NO_MEMORY;
-    }
+    if (!buf_u8(&c->w, COM_QUERY) || !buf_put(&c->w, sql, len)) return cmd_no_memory(c, e);
     return pkt_send(c, at, e);
 }
 
@@ -2061,10 +2133,7 @@ static int simple_command(MyConn *c, uint8_t cmd, const char *arg, size_t arg_le
     size_t at;
     int rc = cmd_begin(c, e, &at);
     if (rc) return rc;
-    if (!buf_u8(&c->w, cmd) || !buf_put(&c->w, arg, arg_len)) {
-        err_set(e, IRON_ERR_MYSQL_NO_MEMORY);
-        return IRON_ERR_MYSQL_NO_MEMORY;
-    }
+    if (!buf_u8(&c->w, cmd) || !buf_put(&c->w, arg, arg_len)) return cmd_no_memory(c, e);
     rc = pkt_send(c, at, e);
     if (rc) return rc;
     const uint8_t *p;
@@ -2090,10 +2159,7 @@ static int prepare_stmt(MyConn *c, const char *sql, size_t len, MyPrep *out, MyE
     size_t at;
     rc = cmd_begin(c, e, &at);
     if (rc) return rc;
-    if (!buf_u8(&c->w, COM_STMT_PREPARE) || !buf_put(&c->w, sql, len)) {
-        err_set(e, IRON_ERR_MYSQL_NO_MEMORY);
-        return IRON_ERR_MYSQL_NO_MEMORY;
-    }
+    if (!buf_u8(&c->w, COM_STMT_PREPARE) || !buf_put(&c->w, sql, len)) return cmd_no_memory(c, e);
     rc = pkt_send(c, at, e);
     if (rc) return rc;
     const uint8_t *p;
@@ -2248,7 +2314,7 @@ static int execute_stmt(MyConn *c, MyPrep *st, const Iron_MysqlValueList *params
             uint8_t type, flag;
             int b = bind_value(w, v, &type, &flag);
             if (b < 0) {
-                w->len = 0;
+                cmd_abandon(c);
                 err_setf(e, IRON_ERR_MYSQL_INVALID_ARGUMENT,
                          "parameter %u has an out of range date or time", (unsigned)i + 1);
                 return IRON_ERR_MYSQL_INVALID_ARGUMENT;
@@ -2270,11 +2336,7 @@ static int execute_stmt(MyConn *c, MyPrep *st, const Iron_MysqlValueList *params
             st->types_sent = 1;
         }
     }
-    if (!ok) {
-        w->len = 0;
-        err_set(e, IRON_ERR_MYSQL_NO_MEMORY);
-        return IRON_ERR_MYSQL_NO_MEMORY;
-    }
+    if (!ok) return cmd_no_memory(c, e);
     rc = pkt_send(c, at, e);
     if (rc) return rc;
     return read_results(c, res, 1, 0, &st->rmeta);
@@ -4127,7 +4189,8 @@ Iron_MysqlError iron_mysql_test_handshake(const uint8_t *wire, size_t wire_len,
     c->max_packet = k.max_packet > 0 ? (uint64_t)k.max_packet : 1073741824u;
     MyErr e;
     err_clear(&e);
-    (void)conn_handshake(c, &k, &e);
+    int rc = conn_handshake(c, &k, &e);
+    if (rc && !e.code) err_set(&e, rc);     /* as conn_open does */
     if (written) {
         written->data = c->test_out.p;
         written->len = c->test_out.len;
@@ -4225,6 +4288,56 @@ int64_t iron_mysql_test_statement_exchange(const uint8_t *wire, size_t wire_len,
     }
     conn_unref(c);
     return HANDLE(res);
+}
+
+int64_t iron_mysql_test_fail_growth(int64_t after) {
+    return atomic_exchange_explicit(&g_test_growths_left, after < 0 ? -1 : after,
+                                    memory_order_relaxed);
+}
+
+Iron_MysqlError iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t wire_len,
+                                                  size_t read_size, const char *sql,
+                                                  size_t sql_len,
+                                                  const Iron_MysqlValueList *params,
+                                                  uint32_t released_id,
+                                                  int64_t *ping_code,
+                                                  Iron_MysqlTestBytes *written) {
+    if (written) memset(written, 0, sizeof(*written));
+    if (ping_code) *ping_code = 0;
+    MyResult *res = result_new();
+    MyConn *c = conn_new();
+    if (!res || !c) {
+        if (res) result_destroy(res);
+        if (c) conn_unref(c);
+        return iron_err_code(IRON_ERR_MYSQL_NO_MEMORY);
+    }
+    test_transport_init(c, wire, wire_len, read_size);
+    c->open = 1;
+    c->caps = CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF;
+    MyPrep prep;
+    MyErr e;
+    err_clear(&e);
+    int rc = prepare_stmt(c, sql, sql_len, &prep, &e);
+    if (!rc) {
+        queue_stmt_close(c, released_id);
+        rc = execute_stmt(c, &prep, params, res);
+        if (rc) e = res->err;
+    }
+    (void)iron_mysql_test_fail_growth(-1);
+    MyErr ping_error;
+    err_clear(&ping_error);
+    int ping = simple_command(c, COM_PING, "", 0, &ping_error);
+    if (ping_code) *ping_code = ping;
+    prep_free(&prep);
+    if (written) {
+        written->data = c->test_out.p;
+        written->len = c->test_out.len;
+        memset(&c->test_out, 0, sizeof(c->test_out));
+    }
+    Iron_MysqlError out = err_to_iron(&e);
+    result_destroy(res);
+    conn_unref(c);
+    return out;
 }
 
 void iron_mysql_test_bytes_free(Iron_MysqlTestBytes *bytes) {

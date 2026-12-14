@@ -906,6 +906,252 @@ static void test_prepare_ok_rejects_trailing_bytes(void) {
     free(wire.p); free(p.p);
 }
 
+/* ── Out of memory while a packet is built (#1914) ──────────────────────── */
+
+/* What a failed operation wrote must be whole packets, and the same bytes
+ * the operation writes when nothing fails: never a packet whose length or
+ * offset was computed for bytes that were not appended. */
+static void assert_whole_packet_prefix(const Iron_MysqlTestBytes *got,
+                                       const Iron_MysqlTestBytes *full) {
+    TEST_ASSERT_TRUE(got->len <= full->len);
+    if (got->len) TEST_ASSERT_EQUAL_MEMORY(full->data, got->data, got->len);
+    size_t off = 0;
+    while (off < got->len) {
+        uint8_t seq; const uint8_t *payload; size_t n;
+        off = next_packet(got, off, &seq, &payload, &n);
+    }
+    TEST_ASSERT_EQUAL_size_t(got->len, off);
+}
+
+/* A user name longer than the first allocation of the write buffer, so that
+ * the handshake response grows it in the middle of the packet. */
+static Iron_MysqlConfig long_user_config(void) {
+    Iron_MysqlConfig cfg = test_config();
+    char user[601];
+    memset(user, 'u', sizeof(user) - 1);
+    user[sizeof(user) - 1] = '\0';
+    iron_string_release(&cfg.user);
+    cfg.user = S(user);
+    return cfg;
+}
+
+static void test_handshake_response_stops_at_every_failed_growth(void) {
+    Buf base = handshake_wire("caching_sha2_password"), wire = { 0 };
+    bytes(&wire, base.p, base.n);
+    const uint8_t fast[] = { 1, 3 };
+    packet(&wire, 2, fast, sizeof(fast));
+    ok_packet(&wire, 3);
+    Iron_MysqlConfig cfg = long_user_config();
+    Iron_MysqlTestBytes full;
+    Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, wire.n, cfg, &full);
+    TEST_ASSERT_EQUAL_INT64(0, e.code);
+    TEST_ASSERT_TRUE(full.len > 600);
+    err_free(&e);
+    int failures = 0;
+    for (int64_t n = 0; ; n++) {
+        TEST_ASSERT_TRUE(n < 64);
+        Iron_MysqlTestBytes written;
+        TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(n));
+        e = iron_mysql_test_handshake(wire.p, wire.n, wire.n, cfg, &written);
+        int failed = iron_mysql_test_fail_growth(-1) < 0;
+        int64_t code = e.code;
+        err_free(&e);
+        if (failed) {
+            failures++;
+            TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_NO_MEMORY, code);
+            assert_whole_packet_prefix(&written, &full);
+        } else {
+            TEST_ASSERT_EQUAL_INT64(0, code);
+            TEST_ASSERT_EQUAL_size_t(full.len, written.len);
+            TEST_ASSERT_EQUAL_MEMORY(full.data, written.data, full.len);
+        }
+        iron_mysql_test_bytes_free(&written);
+        if (!failed) break;
+    }
+    /* The header of the response, the growth in the middle of it, and the
+     * buffers around them. */
+    TEST_ASSERT_TRUE(failures >= 4);
+    iron_mysql_test_bytes_free(&full);
+    config_free(&cfg);
+    free(base.p); free(wire.p);
+}
+
+/* The server offers TLS and the client wants it: the TLS request packet is
+ * built first. The in-process transport has no socket, so the handshake
+ * ends with a TLS error once the request is written; before that, a failed
+ * growth is out of memory and nothing malformed is written. */
+static void test_tls_request_stops_at_every_failed_growth(void) {
+    Buf wire = handshake_wire("caching_sha2_password");
+    TEST_ASSERT_EQUAL_UINT8(0, wire.p[4 + 1 + 19 + 4 + 8 + 1 + 1] & 0x08);
+    wire.p[4 + 1 + 19 + 4 + 8 + 1 + 1] |= 0x08;    /* CLIENT_SSL, 0x0800 */
+    Iron_MysqlConfig cfg = test_config();
+    cfg.tls = IRON_MYSQL_TLS_PREFERRED;
+    int no_memory = 0;
+    for (int64_t n = 0; ; n++) {
+        TEST_ASSERT_TRUE(n < 64);
+        Iron_MysqlTestBytes written;
+        TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(n));
+        Iron_MysqlError e = iron_mysql_test_handshake(wire.p, wire.n, wire.n, cfg, &written);
+        int failed = iron_mysql_test_fail_growth(-1) < 0;
+        int64_t code = e.code;
+        size_t len = written.len;
+        err_free(&e);
+        iron_mysql_test_bytes_free(&written);
+        TEST_ASSERT_NOT_EQUAL(0, code);
+        if (!failed) {
+            /* The whole request went out: 4 bytes of header, 32 of payload. */
+            TEST_ASSERT_NOT_EQUAL(IRON_ERR_MYSQL_NO_MEMORY, code);
+            TEST_ASSERT_EQUAL_size_t(36, len);
+            break;
+        }
+        if (code == IRON_ERR_MYSQL_NO_MEMORY) {
+            no_memory++;
+            TEST_ASSERT_EQUAL_size_t(0, len);
+        } else {
+            TEST_ASSERT_EQUAL_size_t(36, len);
+        }
+    }
+    /* The read buffer, the header of the request, the transport's copy. */
+    TEST_ASSERT_TRUE(no_memory >= 3);
+    config_free(&cfg);
+    free(wire.p);
+}
+
+/* LOAD DATA LOCAL is refused with an empty packet. When that packet cannot
+ * be queued the answer is out of memory, not a packet of 16 MB read from
+ * four bytes before the buffer. */
+static void test_local_infile_refusal_stops_at_every_failed_growth(void) {
+    Buf wire = { 0 };
+    const uint8_t request[] = { 0xfb, 'f', '.', 'c', 's', 'v' };
+    packet(&wire, 1, request, sizeof(request));
+    ok_packet(&wire, 3);
+    int failures = 0;
+    for (int64_t n = 0; ; n++) {
+        TEST_ASSERT_TRUE(n < 64);
+        TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(n));
+        int64_t r = iron_mysql_test_decode_result(wire.p, wire.n, wire.n,
+            CLIENT_PROTOCOL_41 | CLIENT_DEPRECATE_EOF, 1, false);
+        int failed = iron_mysql_test_fail_growth(-1) < 0;
+        Iron_MysqlError e = Iron_mysqlnative_res_error(r);
+        int64_t code = e.code;
+        err_free(&e);
+        Iron_mysqlnative_res_free(r);
+        if (!failed) {
+            TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_LOCAL_INFILE, code);
+            break;
+        }
+        failures++;
+        TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_NO_MEMORY, code);
+    }
+    /* The read buffer, the header of the refusal, the transport's copy. */
+    TEST_ASSERT_TRUE(failures >= 3);
+    free(wire.p);
+}
+
+static Buf prepare_ok_wire(void) {
+    Buf wire = { 0 }, p = { 0 };
+    u8(&p, 0); u32(&p, 0x78563412); u16(&p, 0); u16(&p, 1); u8(&p, 0); u16(&p, 0);
+    packet(&wire, 1, p.p, p.n);
+    p.n = 0; column(&p, "param", T_VAR_STRING, 0); packet(&wire, 2, p.p, p.n);
+    free(p.p);
+    return wire;
+}
+
+static void assert_close_then_ping(const Iron_MysqlTestBytes *written, size_t off,
+                                   uint32_t id) {
+    uint8_t seq; const uint8_t *payload; size_t n;
+    off = next_packet(written, off, &seq, &payload, &n);
+    TEST_ASSERT_EQUAL_size_t(5, n);
+    TEST_ASSERT_EQUAL_UINT8(0x19, payload[0]);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)id, payload[1]);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(id >> 8), payload[2]);
+    off = next_packet(written, off, &seq, &payload, &n);
+    TEST_ASSERT_EQUAL_size_t(1, n);
+    TEST_ASSERT_EQUAL_UINT8(0x0e, payload[0]);
+    TEST_ASSERT_EQUAL_size_t(written->len, off);
+}
+
+/* An execute that is refused before it is sent (a date that cannot be
+ * encoded) had already taken the pending COM_STMT_CLOSE packets with it,
+ * and they were lost: the statement stayed open on the server. */
+static void test_refused_execute_keeps_the_pending_statement_close(void) {
+    Buf wire = prepare_ok_wire();
+    ok_packet(&wire, 1);
+    Iron_MysqlValue param; memset(&param, 0, sizeof(param));
+    param.tag = Iron_MysqlValue_TAG_Date;
+    param.data.Date._0 = (Iron_MysqlDateTime){ 2024, 13, 1, 0, 0, 0, 0 };
+    Iron_MysqlValueList params = { .items = &param, .count = 1, .capacity = 1 };
+    const char sql[] = "SELECT ?";
+    int64_t ping = -1;
+    Iron_MysqlTestBytes written;
+    Iron_MysqlError e = iron_mysql_test_abandoned_execute(
+        wire.p, wire.n, wire.n, sql, strlen(sql), &params, 0x0701, &ping, &written);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_MYSQL_INVALID_ARGUMENT, e.code);
+    TEST_ASSERT_EQUAL_INT64(0, ping);
+    err_free(&e);
+    uint8_t seq; const uint8_t *payload; size_t n;
+    size_t off = next_packet(&written, 0, &seq, &payload, &n);
+    TEST_ASSERT_EQUAL_UINT8(0x16, payload[0]);
+    assert_close_then_ping(&written, off, 0x0701);
+    iron_mysql_test_bytes_free(&written);
+    free(wire.p);
+}
+
+/* The same when memory runs out while the execute is built: the command
+ * reports out of memory, nothing of it is written, the session is still
+ * usable and the next command carries the close. */
+static void test_execute_out_of_memory_keeps_the_session_and_the_close(void) {
+    Buf wire = prepare_ok_wire();
+    ok_packet(&wire, 1);
+    char text[2001];
+    memset(text, 'x', sizeof(text) - 1);
+    text[sizeof(text) - 1] = '\0';
+    Iron_MysqlValue param; memset(&param, 0, sizeof(param));
+    param.tag = Iron_MysqlValue_TAG_Text;
+    param.data.Text._0 = S(text);
+    Iron_MysqlValueList params = { .items = &param, .count = 1, .capacity = 1 };
+    const char sql[] = "SELECT ?";
+    int abandoned = 0;
+    for (int64_t n = 0; ; n++) {
+        TEST_ASSERT_TRUE(n < 64);
+        int64_t ping = -1;
+        Iron_MysqlTestBytes written;
+        TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(n));
+        Iron_MysqlError e = iron_mysql_test_abandoned_execute(
+            wire.p, wire.n, wire.n, sql, strlen(sql), &params, 0x0701, &ping, &written);
+        TEST_ASSERT_EQUAL_INT64(-1, iron_mysql_test_fail_growth(-1));
+        int64_t code = e.code;
+        err_free(&e);
+        size_t off = 0, packets = 0;
+        uint8_t seq, first = 0; const uint8_t *payload; size_t len;
+        while (off < written.len) {
+            off = next_packet(&written, off, &seq, &payload, &len);
+            if (packets++ == 0 && len) first = payload[0];
+        }
+        TEST_ASSERT_EQUAL_size_t(written.len, off);
+        if (code == IRON_ERR_MYSQL_NO_MEMORY && ping == 0 && first == 0x16) {
+            /* Prepared, then the execute was given up before it was sent. */
+            abandoned++;
+            TEST_ASSERT_EQUAL_size_t(3, packets);
+            off = next_packet(&written, 0, &seq, &payload, &len);
+            assert_close_then_ping(&written, off, 0x0701);
+        }
+        iron_mysql_test_bytes_free(&written);
+        if (code != IRON_ERR_MYSQL_NO_MEMORY) {
+            /* No growth is left to fail before the execute is answered:
+             * it went out, and it carried the close. */
+            TEST_ASSERT_EQUAL_INT64(0, code);
+            TEST_ASSERT_EQUAL_size_t(4, packets);
+            break;
+        }
+    }
+    /* The parameter does not fit the first allocation, so at least one
+     * growth fails in the middle of the execute packet. */
+    TEST_ASSERT_TRUE(abandoned >= 1);
+    iron_string_release(&param.data.Text._0);
+    free(wire.p);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_packet_header_and_every_read_split);
@@ -930,5 +1176,10 @@ int main(void) {
     RUN_TEST(test_binary_temporal_lengths_are_validated_while_decoding);
     RUN_TEST(test_forbidden_null_lenenc_and_header_suffixes_are_rejected);
     RUN_TEST(test_prepare_ok_rejects_trailing_bytes);
+    RUN_TEST(test_handshake_response_stops_at_every_failed_growth);
+    RUN_TEST(test_tls_request_stops_at_every_failed_growth);
+    RUN_TEST(test_local_infile_refusal_stops_at_every_failed_growth);
+    RUN_TEST(test_refused_execute_keeps_the_pending_statement_close);
+    RUN_TEST(test_execute_out_of_memory_keeps_the_session_and_the_close);
     return UNITY_END();
 }

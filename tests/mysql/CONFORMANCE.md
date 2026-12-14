@@ -12,6 +12,7 @@ Coverage:
 | Generic packets | OK summaries, protocol 4.1 ERR and SQLSTATE, legacy EOF, CLIENT_DEPRECATE_EOF OK terminator, multi-result status |
 | Metadata and rows | Complete ColumnDefinition41 metadata; text and binary rows for every integer width signed and unsigned, DECIMAL, FLOAT, DOUBLE, DATE, negative fractional TIME, DATETIME, TIMESTAMP, YEAR, BIT, JSON, ENUM, SET, all BLOB families and text/string families; NULL bitmap positions crossing bytes |
 | Prepared statements | COM_STMT_PREPARE and metadata, every MysqlValue parameter form and type flag, COM_STMT_EXECUTE, binary result, queued COM_STMT_CLOSE |
+| Out of memory | With `iron_mysql_test_fail_growth`, each buffer growth in turn is refused during the handshake response, the TLS request, the refusal of LOAD DATA LOCAL and a statement execute: the answer is `IRON_ERR_MYSQL_NO_MEMORY`, what was written is whole packets identical to the undisturbed exchange, and a command given up before it is sent (also for a date that cannot be encoded) leaves its queued COM_STMT_CLOSE for the next command |
 | Streaming | Complete representative result and authentication exchanges at every read chunk size; every truncated prefix of a representative result and handshake |
 
 Malformed packet policy:

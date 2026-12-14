@@ -285,6 +285,7 @@ Iron_TlsStreamResult iron_tls_client_connect_mode(Iron_TcpSocket socket,
     char *host_text = NULL;
     int host_status = string_to_cstr(host, &host_text);
     if (socket.fd < 0 || host_status == 0) {
+        free(host_text);    /* copied before the socket was looked at */
         out.error = tls_error(IRON_ERR_TLS_INVALID_ARGUMENT);
         return out;
     }
