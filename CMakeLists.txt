@@ -2799,6 +2799,27 @@ if(UNIX)
     set_tests_properties(test_ctest_with_retry PROPERTIES
         LABELS "unit;ci" TIMEOUT 60)
 
+    # What the Windows job would find an hour later, on main (#1904): a C
+    # file of the Windows build that no longer compiles for Windows, and a
+    # run fixture that writes under "/tmp". The first needs the MinGW-w64
+    # cross compiler and is skipped (77) without it; it configures the tree
+    # for Windows in its own directory and builds nothing.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME test_windows_syntax
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/scripts/ci/windows_syntax.py
+                ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/windows-syntax
+                --unity ${unity_SOURCE_DIR} --jobs 4)
+        set_tests_properties(test_windows_syntax PROPERTIES
+            LABELS "unit;ci" SKIP_RETURN_CODE 77 PROCESSORS 4 TIMEOUT 900)
+    endif()
+    add_test(NAME test_fixture_tmp_paths
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/ci/test_fixture_tmp_paths.py
+            ${CMAKE_SOURCE_DIR})
+    set_tests_properties(test_fixture_tmp_paths PROPERTIES
+        LABELS "unit;ci" TIMEOUT 60)
+
     # The download of the Linux bundle's libc: a dead address is passed
     # over, other bytes than the recorded SHA-256 are refused.
     if(NOT WIN32)

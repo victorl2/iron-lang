@@ -67,7 +67,12 @@
   #define popen    _popen
   #define pclose   _pclose
   #define fdopen   _fdopen
+  /* MinGW-w64 declares mode_t, nanosleep and mkstemp itself. The Windows
+   * build does not use it (clang against the Windows SDK), but the syntax
+   * check of pull requests does (scripts/ci/windows_syntax.py). */
+  #ifndef __MINGW32__
   typedef int mode_t;
+  #endif
   typedef intptr_t ssize_t;
   /* mkdir(path, mode): the mode is ignored on Windows. */
   static inline int iron_os_mkdir(const char *path, mode_t mode) { (void)mode; return _mkdir(path); }
@@ -180,11 +185,13 @@
         return 0;
     }
   #endif
+  #ifndef __MINGW32__
   static inline int nanosleep(const struct timespec *req, struct timespec *rem) {
       (void)rem;
       Sleep((DWORD)(req->tv_sec * 1000 + req->tv_nsec / 1000000));
       return 0;
   }
+  #endif
   static inline unsigned iron_os_sleep(unsigned seconds) { Sleep(seconds * 1000); return 0; }
   #define sleep iron_os_sleep
   static inline struct tm *localtime_r(const time_t *t, struct tm *out) {
@@ -196,10 +203,12 @@
   /* mkstemp: the template's XXXXXX is filled in and the file created
    * exclusively, like POSIX. */
   #include <fcntl.h>
+  #ifndef __MINGW32__
   static inline int mkstemp(char *tmpl) {
       if (_mktemp_s(tmpl, strlen(tmpl) + 1) != 0) return -1;
       return _open(tmpl, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY, _S_IREAD | _S_IWRITE);
   }
+  #endif
   #define close _close
 
 #else

@@ -77,7 +77,42 @@ The subset is chosen for what it covers per second:
 - the import and visibility tests of the standard library
   (`test_stdlib_imports`, `test_stdlib_private`, `test_enum_visibility`,
   `test_reflection_visibility`), library stubs, packages and the command
-  line.
+  line;
+- the part of the Windows job that costs seconds (`test_windows_syntax`,
+  `test_fixture_tmp_paths`; see below).
+
+## What the subset knows about Windows
+
+The subset runs on Linux. On 2026-12-14 four pull requests passed it and
+left main red (#1904), two of them for Windows alone: #1864 gave a unit
+test a pthread condition variable, which the pthread shim the tests use on
+Windows does not have, so the Windows job could not build the test
+programs; and #1901 made file operations return a `Result`, which showed
+that two run fixtures had always failed to write under `/tmp` on Windows.
+The Windows job takes most of an hour and nobody waits for it.
+
+Two tests of the subset now find both kinds on Linux:
+
+- `test_windows_syntax` (`scripts/ci/windows_syntax.py`) configures the
+  tree for Windows with the MinGW-w64 cross compiler, which makes CMake
+  take every `if(WIN32)` branch, and runs the compile command of every C
+  file of the Windows build with `-fsyntax-only`: about 500 files, fifteen
+  to twenty seconds on four processors, nothing built. It is skipped
+  without the cross compiler (`apt install mingw-w64`), and a skipped
+  test checks nothing: read the skipped lines of the report.
+  `IRON_REQUIRE_WINDOWS_SYNTAX=1` makes a missing compiler a failure; the
+  pull request check must install `mingw-w64` and set it. MinGW-w64 is not the Windows SDK the real
+  build uses: it has a few POSIX names the SDK lacks, so the check can
+  pass where the Windows job fails, and `src/util/os.h` leaves three
+  declarations to MinGW-w64 that it makes itself for the SDK.
+- `test_fixture_tmp_paths` fails when a run fixture that Windows runs
+  names a path under `/tmp`.
+
+What the subset still cannot find: a Windows failure at link or run time
+(the third fixture of #1904 failed because Windows reports a directory
+opened as a file as a permission error), a test that fails only under a
+sanitizer, and a failure that needs another job on the same machine (a
+fixed port taken by a parallel job). Those are the full CI's.
 
 Left out: fuzzers, sanitizer and valgrind runs, the leak check, soak, the
 ml library, the optimizer and elision parity oracles, the whole-corpus
