@@ -6,7 +6,11 @@
 # names no fixture and a sample size that is no number stop the runner.
 #
 # Usage: fixture_sample.sh SOURCE_DIR N
-set -euo pipefail
+set -Eeuo pipefail
+# A command that stops the script under `set -e` says nothing by itself
+# (#1792: the script died on the hosted runner with no output at all), so
+# the script names the line, the status and the command it stopped at.
+trap 'status=$?; echo "FAIL: ${BASH_SOURCE[0]##*/}:${LINENO}: exit status ${status}: ${BASH_COMMAND}" >&2; exit "${status}"' ERR
 SRC="$(cd "$1" && pwd)"
 N="$2"
 RUNNER="${SRC}/tests/run_tests.sh"
@@ -34,12 +38,17 @@ sample_count=$(wc -l < "${SANDBOX}/sample")
 [ "${sample_count}" -lt "${corpus_count}" ] || fail "the sample is ${sample_count} of ${corpus_count} fixtures"
 
 # Every directory with a fixture has its first fixture in the sample.
+# One awk reads the whole list: a reader that stops at the first match
+# (`grep | awk '{ print; exit }'`) kills the writer with SIGPIPE whenever it
+# is not done writing, which is a failure under pipefail (#1792).
 sed 's|/[^/]*$||' "${SANDBOX}/corpus" | sort -u > "${SANDBOX}/dirs"
-while read -r dir; do
-    first=$(grep -F -- "${dir}/" "${SANDBOX}/corpus" | awk -v d="${dir}" '
-        { rest = substr($0, length(d) + 2) } index(rest, "/") == 0 { print; exit }')
-    grep -qxF -- "${first}" "${SANDBOX}/sample" || fail "no fixture of ${dir} is in the sample (${first})"
-done < "${SANDBOX}/dirs"
+awk '{ dir = $0; sub(/\/[^\/]*$/, "", dir) } !(dir in seen) { seen[dir] = 1; print }' \
+    "${SANDBOX}/corpus" > "${SANDBOX}/firsts"
+[ "$(wc -l < "${SANDBOX}/firsts")" -eq "$(wc -l < "${SANDBOX}/dirs")" ] \
+    || fail "$(wc -l < "${SANDBOX}/dirs") directories have $(wc -l < "${SANDBOX}/firsts") first fixtures"
+while read -r first; do
+    grep -qxF -- "${first}" "${SANDBOX}/sample" || fail "no fixture of ${first%/*} is in the sample (${first})"
+done < "${SANDBOX}/firsts"
 
 # Every pin is in the sample.
 pins=0
@@ -85,4 +94,17 @@ for bad in 0 x 4x -1; do
     fi
 done
 
-echo "PASS: ${sample_count} of ${corpus_count} fixtures, ${pins} pinned, $(wc -l < "${SANDBOX}/dirs") directories"
+# The same again with an awk that reads no further than the line it exits
+# on, where the awk at hand reads its whole input first (mawk does, and so
+# hid the early exit of #1792 everywhere but on the hosted runner).
+awk_name=$(awk -W version 2>&1 < /dev/null | sed -n 1p || true)
+if [ "${FIXTURE_SAMPLE_INNER:-0}" != 1 ] && command -v mawk > /dev/null 2>&1 \
+        && mawk -W interactive 'BEGIN { exit 0 }' < /dev/null > /dev/null 2>&1; then
+    mkdir "${SANDBOX}/bin"
+    printf '#!/bin/sh\nexec "%s" -W interactive "$@"\n' "$(command -v mawk)" > "${SANDBOX}/bin/awk"
+    chmod +x "${SANDBOX}/bin/awk"
+    FIXTURE_SAMPLE_INNER=1 PATH="${SANDBOX}/bin:${PATH}" "${BASH_SOURCE[0]}" "${SRC}" "${N}" > "${SANDBOX}/inner" 2>&1 \
+        || fail "with an awk that stops reading when it exits: $(cat "${SANDBOX}/inner")"
+fi
+
+echo "PASS: ${sample_count} of ${corpus_count} fixtures, ${pins} pinned, $(wc -l < "${SANDBOX}/dirs") directories (awk: ${awk_name:-unknown})"

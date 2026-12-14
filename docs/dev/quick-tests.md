@@ -82,6 +82,27 @@ borrow runs, anything that needs the network (the `npm install` of the
 grammar tests) and any test over about ten seconds unless nothing else
 covers its area. Those run in the full suite.
 
+## A skipped test is not a failed one
+
+A test that cannot check anything where it runs says so and is skipped
+(exit status 77 under `SKIP_RETURN_CODE`, as `test_check_field_scaling` and
+`test_diagnostic_budget` do without valgrind). `quick.sh` does not count it
+as failed (#1792). Its report says how many tests were skipped and gives
+each with its reason, the line of its output that says `SKIP`:
+
+```
+quick: skipped 2 of 671, which checked nothing here:
+quick:   test_check_field_scaling: check_field_scaling SKIP: no valgrind
+quick:   test_diagnostic_budget: SKIP_RETURN_CODE=77
+```
+
+A test that was not run for any other reason (its program is not built, it
+is missing from the run) is a failure, as before. A run that skipped a test
+is not recorded by `--record`: the time of that test was not measured. Read
+the skipped lines of a passing run: a test skipped on the hosted runner
+checks nothing there, and the pull request check installs valgrind so that
+these two run.
+
 ## The file list comes first
 
 Before it builds anything, `scripts/ci/quick.sh` reads what the branch
