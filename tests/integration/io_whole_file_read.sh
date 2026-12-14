@@ -11,6 +11,8 @@
 #      its length.
 #   3. A file whose reported size is 0 but that has contents (/proc) is read
 #      to its end. It used to read as "" with error 0.
+#      A file that reports more than it holds (/sys) is read to its end
+#      too. It used to be error 8004.
 #   4. A write that fails on a full disk reports the bytes that reached the
 #      file (0 on /dev/full), not what stdio had buffered.
 #
@@ -50,6 +52,15 @@ func main(args: [String]) {
     val small = IO.read_text("/proc/self/status", 10)
     println("proc-limit {small.error} {small.data.byte_len()}")
 
+    -- args[3]: a /sys file whose reported size is larger than its contents,
+    -- or "" when this machine has none.
+    if args[3] == "" {
+        println("sys 0 true")
+    } else {
+        val sys = IO.read_text(args[3], 1048576)
+        println("sys {sys.error} {sys.data.byte_len() > 0 and sys.data.byte_len() < 4096}")
+    }
+
     val before = peak_kib()
     val big = IO.read_bytes(args[0], 1073741824)
     val after = peak_kib()
@@ -81,11 +92,20 @@ truncate -s 5368709120 huge.bin
 truncate -s 4294967295 edge.bin
 
 "${IRONC}" build probe.iron -o probe >build.log 2>&1 || { cat build.log; echo "FAIL: build"; exit 1; }
-./probe big.bin huge.bin edge.bin > out.txt 2> err.txt || { cat out.txt err.txt; echo "FAIL: the program stopped"; exit 1; }
+SYS_FILE=""
+for candidate in /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/ostype /sys/power/state; do
+    if [ -r "${candidate}" ] && [ "$(stat -c %s "${candidate}")" = "4096" ] \
+        && [ "$(wc -c < "${candidate}")" -gt 0 ] && [ "$(wc -c < "${candidate}")" -lt 4096 ]; then
+        SYS_FILE="${candidate}"
+        break
+    fi
+done
+./probe big.bin huge.bin edge.bin "${SYS_FILE}" > out.txt 2> err.txt || { cat out.txt err.txt; echo "FAIL: the program stopped"; exit 1; }
 
 cat > want.txt <<'WANT'
 proc 0 true true
 proc-limit 8003 0
+sys 0 true
 big 0 268435456 90
 held-once true
 huge 8003 file exceeds byte limit 0 true
