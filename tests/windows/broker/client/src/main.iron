@@ -38,8 +38,18 @@ func consume(q: shared Channel[shared Event], threads: Int, pauseMs: Int, quiet:
         next.push(0)
         t += 1
     }
-    -- Indexed by order id: 0 sent, then the last state the library reported.
-    var states: [Int] = [0]
+    -- The last state of each order, in a ring indexed by id: 0 sent, then
+    -- what the library reported, -1 never used. The library holds at most
+    -- 1024 live orders, so a slot's previous order is long finished when the
+    -- id comes round again, and the consumer's memory does not grow.
+    val window = 4096
+    var states: [Int] = []
+    t = 0
+    while t < window {
+        states.push(-1)
+        t += 1
+    }
+    var sent = 0
     var received = 0
     var terminal = 0
     var finalized = 0
@@ -62,11 +72,15 @@ func consume(q: shared Channel[shared Event], threads: Int, pauseMs: Int, quiet:
             assert(e.b % 4294967296 == e.seq % 97 + 1 and e.b / 4294967296 == e.seq % 65536, "quote fields")
             assert(e.text == symbol or e.text == "-", "NUL-terminated UTF-16 symbol")
             if e.thread == 0 and e.seq % 2000 == 1000 {
-                val side = states.len() % 3
+                val side = (sent + 1) % 3
                 val id = Broker.sendOrder(side, e.a, e.price, 10 + side, "AC-{side}")
                 -- -6: the library's order table is full; -1: it is closing.
-                assert(id == states.len() or id == -6 or id == -1, "order id")
-                if id > 0 { states.push(0) }
+                assert(id == sent + 1 or id == -6 or id == -1, "order id")
+                if id > 0 {
+                    assert(states[id % window] == -1 or states[id % window] >= 3, "an order outlived 4096 newer ones")
+                    states[id % window] = 0
+                    sent += 1
+                }
             }
         } elif e.kind == 1 {
             assert(e.text == "T{e.thread}:{e.seq} é📈", "counted UTF-16 text")
@@ -75,8 +89,8 @@ func consume(q: shared Channel[shared Event], threads: Int, pauseMs: Int, quiet:
             val id = e.a
             val state = e.b % 256
             val filled = e.b / 256
-            assert(id >= 1 and id < states.len(), "state for an order that was never sent")
-            val before = states[id]
+            assert(id >= 1 and id <= sent and id > sent - window, "state for an order that was never sent")
+            val before = states[id % window]
             val side = id % 3
             if state == 1 {
                 assert(before == 0, "accepted twice")
@@ -94,7 +108,7 @@ func consume(q: shared Channel[shared Event], threads: Int, pauseMs: Int, quiet:
             } else {
                 assert(state == 5 and before == 0, "reject")
             }
-            states[id] = state
+            states[id % window] = state
             if state >= 3 { terminal += 1 }
         } else {
             assert(e.kind == 3, "callback kind")
@@ -107,19 +121,15 @@ func consume(q: shared Channel[shared Event], threads: Int, pauseMs: Int, quiet:
         assert(next[t] == Broker.stat(0, t), "per-thread totals differ from the library's")
         t += 1
     }
-    var open = 0
-    var i = 1
-    while i < states.len() {
-        if states[i] < 3 { open += 1 }
-        i += 1
-    }
-    assert(open == 0, "an order never reached a final state")
-    assert(terminal == states.len() - 1 and terminal == Broker.stat(9, 0) and terminal == Broker.stat(8, 0),
+    -- Every state change was checked against the one before it, so equal
+    -- totals mean each order reached exactly one final state.
+    assert(terminal == sent, "an order never reached a final state")
+    assert(terminal == Broker.stat(9, 0) and terminal == Broker.stat(8, 0),
            "order totals differ from the library's")
     assert(finalized == 1, "exactly one finalized status")
     assert(Broker.cancelOrder(1) == -1 and Broker.sendOrder(0, 1, 1.0, 1, "late") == -1,
            "a call after close is refused, not made")
-    if not quiet { println("orders sent={states.len() - 1} terminal={terminal}") }
+    if not quiet { println("orders sent={sent} terminal={terminal}") }
     return received
 }
 
