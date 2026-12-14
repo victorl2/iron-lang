@@ -1,0 +1,31 @@
+-- @expect-panic: list changed
+-- A handle read out of a field of a global is a second holder of the
+-- object the field names (#1769; #1731 is the same fact for the thread
+-- rule and is the owner's to decide). The rule on loops knows a list by a
+-- binding and a path of fields stored in place, and a path through a
+-- handle in a field names nothing it follows: the loop holds the list
+-- behind the copy and the change through the field is of no place
+-- (docs/dev/BORROW-CHECK.md, gap table): a known gap.
+object G {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+object Holder {
+    var h: shared G
+    init() {
+        self.h = shared G()
+    }
+}
+var holder: Holder = Holder()
+func hw() {
+    holder.h.list = []
+}
+func main() {
+    val k = holder.h
+    for x in k.list {
+        hw()
+        println("{x}")
+    }
+}

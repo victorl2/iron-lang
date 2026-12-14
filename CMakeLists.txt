@@ -2833,6 +2833,18 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_elempath PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=elempath")
+    # A local `val` that copies a global `var` handle is a second name of
+    # the global's object until the global is assigned (#1769): a loop over
+    # the list behind one name, changed through the other. Seeds of their
+    # own. A break that is accepted and a near miss that is rejected both
+    # fail; the listed gaps are counted.
+    add_test(NAME prog_fuzz_borrow_hcopy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_hcopy 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_hcopy_runtime)
+    set_tests_properties(prog_fuzz_borrow_hcopy PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=hcopy")
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

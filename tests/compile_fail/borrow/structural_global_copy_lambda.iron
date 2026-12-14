@@ -1,0 +1,20 @@
+-- B3 (#1769): the list behind a local copy of a global handle is replaced through the
+-- global by a lambda that a function called in the loop runs.
+object G {
+    var list: [Int]
+    var other: [Int]
+    init() {
+        self.list = [1, 2]
+        self.other = [3]
+    }
+}
+var h: shared G = shared G()
+func run(f: func() -> Void) { f() }
+//iron:borrow
+func main() {
+    val k = h
+    for x in k.list {
+        run(func() { h.list = [] })
+        println("{x}")
+    }
+}

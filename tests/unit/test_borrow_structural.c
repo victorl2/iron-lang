@@ -1012,6 +1012,175 @@ void test_element_path_near_misses(void) {
         "}\n");
 }
 
+/* ── A local copy of a global handle (#1769) ─────────────────────────────── */
+
+#define HCOPY                                                                \
+    "object HG {\n"                                                          \
+    "    var xs: [Int]\n"                                                    \
+    "    var quiet: [Int]\n"                                                 \
+    "    init() {\n"                                                         \
+    "        self.xs = [1, 2]\n"                                             \
+    "        self.quiet = []\n"                                              \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "var hh: shared HG = shared HG()\n"                                      \
+    "val hv: shared HG = shared HG()\n"                                      \
+    "val hv2: shared HG = hv\n"                                              \
+    "func hwipe() {\n"                                                       \
+    "    hh.xs = []\n"                                                       \
+    "}\n"                                                                    \
+    "func hvwipe() {\n"                                                      \
+    "    hv.xs = []\n"                                                       \
+    "}\n"                                                                    \
+    "func hrepoint() {\n"                                                    \
+    "    hh = shared HG()\n"                                                 \
+    "}\n"                                                                    \
+    "func hset(var a: shared HG) {\n"                                        \
+    "    a = shared HG()\n"                                                  \
+    "}\n"                                                                    \
+    "func hrun(g: func() -> Void) {\n"                                       \
+    "    g()\n"                                                              \
+    "}\n"                                                                    \
+    "func hwalk(a: shared HG) {\n"                                           \
+    "    for x in a.xs {\n"                                                  \
+    "        hwipe()\n"                                                      \
+    "    }\n"                                                                \
+    "}\n"
+
+void test_local_copy_of_a_global_handle_names_its_object(void) {
+    expect_b3(HCOPY
+              "func f() {\n"
+              "    val k = hh\n"
+              "    for x in k.xs {\n"
+              "        hwipe()\n"
+              "    }\n"
+              "}\n",
+              "cannot call `hwipe`, which changes list `hh.xs`, while a `for` loop over it is "
+              "running");
+    /* The loop over the global, the change through a copy of the copy. */
+    expect_b3(HCOPY
+              "func f() {\n"
+              "    val k0 = hh\n"
+              "    val k = k0\n"
+              "    for x in hh.xs {\n"
+              "        k.xs = []\n"
+              "    }\n"
+              "}\n",
+              "cannot replace list `hh.xs` while a `for` loop over it is running");
+    /* The global is assigned before the copy, not after it. */
+    expect_b3(HCOPY
+              "func f() {\n"
+              "    hrepoint()\n"
+              "    val k = hh\n"
+              "    for x in k.xs {\n"
+              "        hrun(func() {\n"
+              "            hh.xs = []\n"
+              "        })\n"
+              "    }\n"
+              "}\n",
+              "cannot replace list `hh.xs` while a `for` loop over it is running");
+}
+
+void test_local_copy_of_a_global_handle_given_to_a_function(void) {
+    expect_b3(HCOPY
+              "func f() {\n"
+              "    val k = hh\n"
+              "    hwalk(k)\n"
+              "}\n",
+              "cannot call `hwalk` here: it changes list `hh.xs` while its own `for` loop over "
+              "it is running");
+}
+
+void test_global_val_that_copies_a_global_val(void) {
+    expect_b3(HCOPY
+              "func f() {\n"
+              "    for x in hv2.xs {\n"
+              "        hvwipe()\n"
+              "    }\n"
+              "}\n",
+              "cannot call `hvwipe`, which changes list `hv.xs`, while a `for` loop over it is "
+              "running");
+}
+
+void test_global_copy_near_misses(void) {
+    /* The global is assigned while the copy is in use: by the function, by
+     * a callee, through a `var` parameter, in a lambda, through a `val`
+     * bound to a function. The copy is then a name of its own. */
+    expect_verified(HCOPY
+                    "func f() {\n"
+                    "    val k = hh\n"
+                    "    hh = shared HG()\n"
+                    "    for x in k.xs {\n"
+                    "        hwipe()\n"
+                    "    }\n"
+                    "}\n");
+    expect_verified(HCOPY
+                    "func f() {\n"
+                    "    val k = hh\n"
+                    "    hrepoint()\n"
+                    "    for x in k.xs {\n"
+                    "        hwipe()\n"
+                    "    }\n"
+                    "}\n");
+    expect_verified(HCOPY
+                    "func f() {\n"
+                    "    val k = hh\n"
+                    "    hset(hh)\n"
+                    "    for x in k.xs {\n"
+                    "        hh.xs = []\n"
+                    "    }\n"
+                    "}\n");
+    expect_verified(HCOPY
+                    "func f() {\n"
+                    "    val k = hh\n"
+                    "    hrun(func() {\n"
+                    "        hh = shared HG()\n"
+                    "    })\n"
+                    "    hwalk(k)\n"
+                    "}\n");
+    expect_verified(HCOPY
+                    "func f() {\n"
+                    "    val g = hrepoint\n"
+                    "    val k = hh\n"
+                    "    g()\n"
+                    "    for x in hh.xs {\n"
+                    "        k.xs = []\n"
+                    "    }\n"
+                    "}\n");
+    /* Another list of the object, and a change after the loop. */
+    expect_verified(HCOPY
+                    "func f() {\n"
+                    "    val k = hh\n"
+                    "    for x in k.xs {\n"
+                    "        hh.quiet = []\n"
+                    "    }\n"
+                    "    hwipe()\n"
+                    "}\n");
+}
+
+void test_global_copy_that_is_not_followed(void) {
+    /* Accepted and wrong, each listed (BORROW-CHECK.md, "Not followed"):
+     * the global is assigned later in the block, and a lambda mentions the
+     * copy. When one of these is rejected the gap is closed. */
+    expect_verified(HCOPY
+                    "func f() {\n"
+                    "    val k = hh\n"
+                    "    for x in k.xs {\n"
+                    "        hwipe()\n"
+                    "    }\n"
+                    "    hh = shared HG()\n"
+                    "}\n");
+    expect_verified(HCOPY
+                    "func f() {\n"
+                    "    val k = hh\n"
+                    "    for x in hh.xs {\n"
+                    "        hrun(func() {\n"
+                    "            k.xs = []\n"
+                    "        })\n"
+                    "    }\n"
+                    "}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_callback_the_callee_calls_and_keeps);
@@ -1057,5 +1226,10 @@ int main(void) {
     RUN_TEST(test_outer_list_shrunk_under_a_loop_over_an_inner_list);
     RUN_TEST(test_inner_list_changed_through_the_loop_variable_s_list);
     RUN_TEST(test_element_path_near_misses);
+    RUN_TEST(test_local_copy_of_a_global_handle_names_its_object);
+    RUN_TEST(test_local_copy_of_a_global_handle_given_to_a_function);
+    RUN_TEST(test_global_val_that_copies_a_global_val);
+    RUN_TEST(test_global_copy_near_misses);
+    RUN_TEST(test_global_copy_that_is_not_followed);
     return UNITY_END();
 }

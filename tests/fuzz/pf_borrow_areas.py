@@ -109,6 +109,22 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            statement comes after the loop; drawn only when
            PF_BORROW_AREAS names it.
 
+  hcopy     a local `val` that copies a global `var` handle, a second name
+           of the global's object (#1769): a `for` loop over the list
+           behind one name whose body, a function it calls or a lambda it
+           runs changes the list through the other; the copy made in the
+           scenario or in a function it calls, copied again, or given to a
+           function that loops over the list behind its parameter and
+           changes it through the global. Near misses, which are exact:
+           the global is assigned between the copy and the loop (itself,
+           in a function, through a `var` parameter, in a lambda, through
+           a `val` bound to a function), the copy is of a new object, the
+           other list is changed, the change comes after the loop. Listed
+           gaps (`global_handle_copy`): the global is assigned later in
+           the block, a lambda mentions the copy, the loop runs a function
+           parameter, the handle is read out of a field of a global;
+           drawn only when PF_BORROW_AREAS names it.
+
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
   - a program the generator built so that a rule is broken on every run
@@ -2065,8 +2081,15 @@ KNOWN_REJECTS = {'repair_call': 'store_adds', 'turns': 'store_adds',
 #   view_callee   a view of a global list changed by a function the code
 #                 calls by name (the always-on view check follows direct
 #                 changes, `var` arguments and lambdas only)
+#   global_handle_copy  a local copy of a global handle that B3 does not
+#                 follow: the global is assigned later in the copy's block,
+#                 a lambda mentions the copy, the loop runs a function
+#                 parameter, or the handle was read out of a field of a
+#                 global (#1769, #1731)
 def area_gap(tags):
     t = set(tags)
+    if 'hcopy' in t and t & {'late_assign', 'lambda_names_copy', 'fn_param', 'field_handle'}:
+        return 'global_handle_copy'
     if {'ptrfield', 'retarget'} <= t:
         return 'ptr_field_set'
     if {'iter2', 'iface'} <= t:
@@ -3053,6 +3076,151 @@ def area_elempath(g):
     return b
 
 
+def area_hcopy(g):
+    """A local copy of a global handle (#1769).
+
+    `val k = hh` with `hh` a global `var` that holds a `shared HG`: `k`
+    names the object `hh` names until `hh` is assigned. `side` says which
+    name the loop is over (`copy`: `k.xs`, changed through `hh`; `global`:
+    `hh.xs`, changed through `k`), `via` where the change is written (in
+    the loop, in a function it calls, in a lambda given to a function that
+    runs it), `where` the function that has the copy and the loop:
+
+      body    the scenario
+      callee  a function the scenario calls
+      walk    the scenario copies and gives the copy to `hwalk`, which
+              loops over the list behind its parameter and changes it
+              through `hh`
+      each    `heach(f)` copies, loops over the list behind the copy and
+              runs `f`, which changes it through `hh`
+
+    A break aborts at the list's run-time check. Near misses (`g.safe`),
+    which are exact: `hh` is assigned between the copy and the loop
+    (`repoint`: itself, in a function, through a `var` parameter, in a
+    lambda a callee runs, through a `val` bound to the function), the copy
+    is of a new object (`fresh`), the other list is changed (`other`), the
+    change comes after the loop (`after`). Breaks the rule does not follow
+    (area_gap, `global_handle_copy`): `hh` is assigned after the loop in
+    the same block (`late_assign`), a lambda mentions the copy
+    (`lambda_names_copy`), the loop runs a function parameter
+    (`fn_param`), the handle is read out of a field of a global
+    (`field_handle`)."""
+    g.family = 'hcopy'
+    where = g.pick('body', 'body', 'body', 'callee', 'callee', 'walk', 'walk', 'each')
+    copy = g.pick('one', 'one', 'chain')
+    op = g.pick('clear', 'pop', 'replace')
+    if where == 'each':
+        near = g.pick(None, 'other')
+        side, via, gap = 'copy', 'param', None
+    else:
+        near = g.pick(None, None, None, None, 'other', 'after', 'repoint', 'repoint', 'fresh')
+        side = 'copy' if where == 'walk' else g.pick('copy', 'copy', 'global')
+        via = g.pick('direct', 'call', 'lambda')
+        gap = g.pick(None, None, None, None, None, 'late', 'field') if near is None else None
+    glob = 'hbox.h' if gap == 'field' else 'hh'
+    held, target = ('k', glob) if side == 'copy' else (glob, 'k')
+    if where == 'walk':
+        held = 'a'
+    field = 'quiet' if near == 'other' else 'xs'
+
+    def change_of(t):
+        if op == 'replace':
+            return f'{t}.{field} = []'
+        # a near miss runs to its end: a list may be popped more often than
+        # it has elements
+        return f'{t}.{field}.{"clear" if op == "pop" and near else op}()'
+
+    g.tops.append('object HG {\n    var xs: [Int]\n    var quiet: [Int]\n    init() {\n'
+                  '        self.xs = [1, 2, 3]\n        self.quiet = [4, 5, 6]\n    }\n}')
+    if gap == 'field':
+        g.tops.append('object HBox {\n    var h: shared HG\n    init() {\n'
+                      '        self.h = shared HG()\n    }\n}\nvar hbox: HBox = HBox()')
+    else:
+        g.tops.append('var hh: shared HG = shared HG()')
+    g.tops.append('func heat(n: Int) {\n}')
+    g.tops.append('func hrun(f: func() -> Void) {\n    f()\n}')
+
+    tags = [where, copy, side, via, op, near or 'breaks']
+    if via == 'direct':
+        change = change_of(target)
+    elif via == 'lambda':
+        change = 'hrun(func() {\n    ' + change_of(target) + '\n})'
+        if target == 'k':
+            tags.append('lambda_names_copy')
+    elif via == 'param':
+        change = 'f(x)'
+        g.tops.append('func hchange_it(x: Int) {\n    ' + change_of(glob) + '\n}')
+        tags.append('fn_param')
+    elif target == 'k':
+        change = 'hchange_of(k)'
+        g.tops.append('func hchange_of(a: shared HG) {\n    ' + change_of('a') + '\n}')
+    else:
+        change = 'hchange()'
+        g.tops.append('func hchange() {\n    ' + change_of(glob) + '\n}')
+    if gap == 'late':
+        tags.append('late_assign')
+    if gap == 'field':
+        tags.append('field_handle')
+
+    # the statements: the copy, an assignment of the global for a near
+    # miss, the loop (or the call that runs it), what comes after
+    before, stmts = [], []
+    if near == 'fresh':
+        stmts.append('val k = shared HG()')
+    elif copy == 'chain':
+        stmts += [f'val k0 = {glob}', 'val k = k0']
+    else:
+        stmts.append(f'val k = {glob}')
+    if near == 'repoint':
+        how = g.pick('direct', 'call', 'var', 'lambda', 'bound')
+        tags.append('re_' + how)
+        if how in ('call', 'bound'):
+            g.tops.append('func hrepoint() {\n    hh = shared HG()\n}')
+        if how == 'direct':
+            stmts.append('hh = shared HG()')
+        elif how == 'call':
+            stmts.append('hrepoint()')
+        elif how == 'var':
+            g.tops.append('func hset(var a: shared HG) {\n    a = shared HG()\n}')
+            stmts.append('hset(hh)')
+        elif how == 'lambda':
+            stmts.append('hrun(func() {\n    hh = shared HG()\n})')
+        else:
+            before.append('val hf = hrepoint')
+            stmts.append('hf()')
+    loop = [f'for x in {held}.xs {{']
+    if near != 'after':
+        loop += ['    ' + x for x in change.split('\n')]
+    loop += ['    heat(x)', '}']
+    if near == 'after':
+        loop += change.split('\n')
+    if where == 'walk':
+        g.tops.append('func hwalk(a: shared HG) {\n' + '\n'.join('    ' + x for x in loop) + '\n}')
+        stmts.append('hwalk(k)')
+    else:
+        stmts += loop
+    if gap == 'late':
+        stmts.append('hh = shared HG()')
+    stmts = before + stmts
+    g.tag(*tags)
+
+    b = Body()
+    if where == 'callee':
+        g.tops.append('func hwork() {\n' + '\n'.join('    ' + x for x in stmts) + '\n}')
+        b.line('hwork()')
+    elif where == 'each':
+        g.tops.append('func heach(f: func(Int) -> Void) {\n' +
+                      '\n'.join('    ' + x for x in stmts) + '\n}')
+        b.line('heach(hchange_it)')
+    else:
+        for x in stmts:
+            b.line(x)
+    b.line(f'println("{{{glob}.xs.len()}}")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -3063,7 +3231,7 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
-       'elempath': area_elempath}
+       'elempath': area_elempath, 'hcopy': area_hcopy}
 
 
 def choose(g):
@@ -3110,7 +3278,7 @@ def settle(g, res):
             st = res['status'] = 'clean'
         elif g.safe and st == 'false_reject':
             res['status'] = 'over_reject'
-    if g.family in ('wide', 'blocks', 'clash', 'values', 'elempath'):
+    if g.family in ('wide', 'blocks', 'clash', 'values', 'elempath', 'hcopy'):
         # the run-time checks see every break drawn and the near misses are
         # exact: a break that is not rejected and a near miss that is fail
         if g.safe and st == 'false_reject':

@@ -1319,6 +1319,47 @@ void iron_borrow_operand_write_visit(const Iron_BorrowSummaries *table, const Ir
 }
 
 /* The blocks the parameters of `decl` may run when the function returns. */
+/* ── May a node assign a global as a whole? ──────────────────────────────── */
+
+typedef struct {
+    const Iron_Node *global;
+    bool             found;
+} AssignSink;
+
+static void assign_sink(void *ctx, const Change *ch) {
+    AssignSink *s = ctx;
+    if (ch->kind == IRON_OPW_PARAM) {
+        /* The global itself, and not a place under it or behind the handle
+         * it holds. */
+        if (ch->path.decl == s->global && ch->path.depth == 0 && !ch->path.self) s->found = true;
+    } else if (ch->kind == IRON_OPW_UNKNOWN) {
+        /* A lambda written at the call is part of the tree the caller
+         * reads, and what a function named there changes was listed with
+         * the call. */
+        if (!ch->arg_known) s->found = true;
+    } else {
+        /* Some global, anything, or code of another program. */
+        s->found = true;
+    }
+}
+
+bool iron_borrow_operand_may_assign_global(const Iron_BorrowSummaries *table, Iron_Node *n,
+                                           const Iron_Node *global) {
+    if (!n || !global) return true;
+    if (n->kind != IRON_NODE_ASSIGN && !is_expression(n)) return false;
+    if (n->kind == IRON_NODE_ASSIGN) {
+        /* Whatever its type: a pointer owns nothing, and an assignment of
+         * one is no change for the operand rule. */
+        const Iron_Node *t = ((const Iron_AssignStmt *)n)->target;
+        const Iron_Symbol *sym = t && t->kind == IRON_NODE_IDENT
+                                     ? ((const Iron_Ident *)t)->resolved_sym : NULL;
+        if (sym && sym->decl_node == global) return true;
+    }
+    AssignSink s = { global, false };
+    node_changes(NULL, table, n, assign_sink, &s);
+    return s.found;
+}
+
 static void param_blocks(const Iron_Node *decl, const Iron_Node ***out) {
     Iron_Node **params;
     int count, recv;

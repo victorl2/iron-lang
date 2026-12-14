@@ -1,0 +1,26 @@
+-- B3 (#1769): the copy is made on each turn of a loop, after the global is assigned on
+-- that turn: nothing after the copy in its block assigns the global.
+object G {
+    var list: [Int]
+    var other: [Int]
+    init() {
+        self.list = [1, 2]
+        self.other = [3]
+    }
+}
+var h: shared G = shared G()
+func hw() { h.list = [] }
+func repoint() { h = shared G() }
+//iron:borrow
+func main() {
+    var n = 0
+    while n < 1 {
+        repoint()
+        val k = h
+        for x in k.list {
+            hw()
+            println("{x}")
+        }
+        n += 1
+    }
+}
