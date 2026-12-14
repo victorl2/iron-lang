@@ -16,7 +16,9 @@ export async function run(): Promise<void> {
   const mocha = new Mocha({
     ui: 'tdd',
     color: true,
-    timeout: 30_000,
+    // A test's limit ends a hang; the waits inside the tests are two
+    // minutes each (#1825).
+    timeout: 600_000,
   });
 
   const testsRoot = path.resolve(__dirname, '.');

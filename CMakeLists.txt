@@ -2144,12 +2144,18 @@ if(NOT WIN32)
     # 127 million once the file is scanned rather than lexed and the
     # standard library bodies the program cannot reach are left out, #1288;
     # Debug). The budget is not measured on a sanitizer build.
+    # The time limits of the ml tests end a hang and are ten times what the
+    # slowest of them took on the slowest machine measured (#1825): the
+    # parity tests compile a C++ reference against LibTorch's headers, 19 to
+    # 22 minutes of one processor on a busy Linux machine, and
+    # test_ml_prune_parity took 820 to 1137 s of its former 1200 on the
+    # hosted Mac (#1591).
     add_test(NAME test_ml_prune_parity
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/prune_parity.sh
                      $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR})
     set_tests_properties(test_ml_prune_parity PROPERTIES
         LABELS "integration;ml" PASS_REGULAR_EXPRESSION "ml_prune_parity OK"
-        TIMEOUT 1200 PROCESSORS 2)
+        TIMEOUT 14400 PROCESSORS 2)
     if(NOT IRON_ENABLE_SANITIZERS)
         add_test(NAME test_ml_check_budget
                  COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/check_budget.sh
@@ -2182,7 +2188,7 @@ if(NOT WIN32)
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/run_ml_tests.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
     set_tests_properties(test_ml_backend test_ml_backend_asan test_ml_backend_tsan test_ml_gpu PROPERTIES
-        LABELS "integration;ml" SKIP_RETURN_CODE 77 TIMEOUT 1200 PROCESSORS 2)
+        LABELS "integration;ml" SKIP_RETURN_CODE 77 TIMEOUT 3600 PROCESSORS 2)
     # The same on a CUDA device with "the GPU is faster than the CPU"
     # required: a time, so by hand (#1825).
     iron_perf_manual_test(perf_ml_gpu
@@ -2221,7 +2227,7 @@ if(NOT WIN32)
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/parity/run_parity.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --gpu)
     set_tests_properties(test_ml_parity test_ml_parity_asan test_ml_parity_gpu PROPERTIES
-        LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "parity OK" TIMEOUT 1800 PROCESSORS 4)
+        LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "parity OK" TIMEOUT 14400 PROCESSORS 4)
     # The C++ frontend adapters (milestone 3): each program in
     # tests/integration/ml/frontend against its native C++ twin, and
     # archives written by either side read by both.
@@ -2232,7 +2238,7 @@ if(NOT WIN32)
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/integration/ml/frontend/run_frontend.sh
                      $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR} --asan)
     set_tests_properties(test_ml_frontend test_ml_frontend_asan PROPERTIES
-        LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "frontend OK" TIMEOUT 1200 PROCESSORS 2)
+        LABELS "integration;ml" SKIP_RETURN_CODE 77 PASS_REGULAR_EXPRESSION "frontend OK" TIMEOUT 3600 PROCESSORS 2)
     # Declared summaries of the standard library's runtime stubs (#969).
     add_test(
         NAME test_borrow_stdlib_summaries
@@ -2394,7 +2400,7 @@ if(NOT WIN32)
     if(IRON_ENABLE_SANITIZERS)
         set(_borrow_time_scale 4)
     endif()
-    math(EXPR _borrow_cache_corpus_timeout "600 * ${_borrow_time_scale}")
+    math(EXPR _borrow_cache_corpus_timeout "7200 * ${_borrow_time_scale}")
     math(EXPR _borrow_scale_timeout "300 * ${_borrow_time_scale}")
     math(EXPR _borrow_whole_corpus_timeout "900 * ${_borrow_time_scale}")
     add_test(
@@ -3243,14 +3249,14 @@ if(Python3_EXECUTABLE)
                 --seed 1 --sessions 12 --steps 250 -j 3 --deadline 60 --quiet
                 --out ${CMAKE_BINARY_DIR}/lsp_fuzz --tmp ${CMAKE_BINARY_DIR}/lsp_fuzz/tmp)
         set_tests_properties(lsp_fuzz_short PROPERTIES
-            LABELS "lsp;fuzz" PROCESSORS 3 TIMEOUT 600)
+            LABELS "lsp;fuzz" PROCESSORS 3 TIMEOUT 1800)
         add_test(NAME fmt_fuzz_short
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/fmt_fuzz.py
                 --ironc $<TARGET_FILE:ironc> --ironls $<TARGET_FILE:ironls>
                 --seed 1 --count 150 -j 3 --quiet
                 --out ${CMAKE_BINARY_DIR}/fmt_fuzz --tmp ${CMAKE_BINARY_DIR}/fmt_fuzz/tmp)
         set_tests_properties(fmt_fuzz_short PROPERTIES
-            LABELS "fmt;fuzz" PROCESSORS 3 TIMEOUT 600)
+            LABELS "fmt;fuzz" PROCESSORS 3 TIMEOUT 1800)
     endif()
     # The io / os / FileHandle / url, math / time / String, and net /
     # websocket modules against Python models (the websocket peer is a

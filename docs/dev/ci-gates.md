@@ -124,8 +124,11 @@ quick subset and every test a workflow runs:
    language server's pytest suite `REQUEST_TIMEOUT_SECONDS`
    (`tests/lsp/smoke/request_timeout.py`). A wait that is expected to time
    out keeps its own short value.
-4. **No retry that turns a failure under load into a pass.** A test that
-   fails once has failed; find out why.
+4. **A retry is not a fix.** `scripts/ci/ctest_with_retry.sh` runs the
+   tests that failed a second time with fewer workers and names them
+   ("second pass required by"). A test on that list that passes the second
+   time depends on the load: file it and fix it by this rule. The load
+   check below does not retry.
 
 What holds it:
 

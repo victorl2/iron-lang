@@ -6,13 +6,19 @@ import * as vscode from 'vscode';
 import { source } from '../workspace';
 
 const command = vscode.commands.executeCommand;
+// The limit of a wait for something the editor or ironls must do. It ends a
+// hang: a hosted runner can be many times slower than a developer's machine,
+// and that is not a failure (#1825, #1808).
+const HANG_MS = 120_000;
 async function until<T>(description: string, read: () => PromiseLike<T>, ok: (value: T) => boolean): Promise<T> {
-  for (let i = 0; i < 80; ++i) {
+  const start = Date.now();
+  for (;;) {
     const value = await read();
     if (ok(value)) return value;
+    if (Date.now() - start > HANG_MS) break;
     await new Promise(resolve => setTimeout(resolve, 125));
   }
-  throw new Error('Timed out waiting for ' + description);
+  throw new Error(`hung: waited ${Math.round((Date.now() - start) / 1000)} s for ${description}`);
 }
 
 suite('Iron editor providers', () => {

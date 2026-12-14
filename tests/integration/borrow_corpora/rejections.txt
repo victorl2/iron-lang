@@ -54,3 +54,4 @@ tests/integration/v4/regressions/string_method_through_pointer.iron | E0374 | ra
 tests/integration/v4/regressions/syntax_forms_4.iron | E0374 | raw-memory
 tests/integration/v4/regressions/tuple_equality_kinds.iron | E0374 | raw-memory
 tests/lsp/fixtures/complete_keyword_unchecked.iron | E0374 | raw-memory
+tests/perf/http_keep_alive_latency.iron | E0379 | correct-rejection

@@ -21,7 +21,10 @@ if [ "$#" -eq 0 ]; then
     set -- "$REPO/tests/integration/v4" "$REPO/tests/algorithms"
 fi
 JOBS=${PARITY_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
-TIMEOUT=${PARITY_TIMEOUT:-30}
+# The limit of one run of a fixture's program. The programs take
+# milliseconds to a few seconds; the limit ends a hang, and a machine
+# several times slower than usual does not reach it (#1825).
+TIMEOUT=${PARITY_TIMEOUT:-300}
 TIMEOUT_SCALE=${IRON_TEST_TIMEOUT_SCALE:-1}
 for value in "$JOBS" "$TIMEOUT" "$TIMEOUT_SCALE"; do
     if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
