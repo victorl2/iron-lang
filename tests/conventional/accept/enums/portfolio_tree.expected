@@ -1,0 +1,12 @@
+book/ 15670
+  tech/ 5100
+    ABC 10 x 150
+    XYZ 4 x 900
+  GLD 20 x 180
+  empty/ 0
+  rates/ 6970
+    short/ 2970
+      T2 3 x 990
+    T10 5 x 800
+value 15670 in 5 positions
+largest T10

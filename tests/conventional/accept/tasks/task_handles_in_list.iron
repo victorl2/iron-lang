@@ -1,0 +1,48 @@
+// A function starts a task and returns its handle; the caller keeps the
+// handles in a list and collects the results in the order they were started.
+object Scenario {
+    val name: String
+    val shock_pct: Int
+}
+
+func revalue(base: Int, shock_pct: Int) -> Int {
+    return base + base * shock_pct / 100
+}
+
+func start(s: Scenario, base: Int) -> Task[Int] {
+    val h = spawn("scenario") {
+        return revalue(base, s.shock_pct)
+    }
+    return h.take()
+}
+
+func main() {
+    val base = 20000
+    val scenarios: [Scenario] = [
+        Scenario("crash", -35),
+        Scenario("dip", -5),
+        Scenario("flat", 0),
+        Scenario("rally", 12),
+    ]
+    var jobs: [Task[Int]] = []
+    for s in scenarios {
+        val h = start(s, base)
+        jobs.push(h.take())
+    }
+    var worst = base
+    var worst_name = ""
+    for i in range(jobs.len()) {
+        val value = await jobs[i]
+        println("{scenarios[i].name}: {value} ({value - base})")
+        if value < worst {
+            worst = value
+            worst_name = scenarios[i].name
+        }
+    }
+    println("worst case {worst_name} {worst}")
+    var last: [Task[Int]] = []
+    val extra = start(Scenario("boom", 50), base)
+    last.push(extra.take())
+    val boom = await last.pop()
+    println("boom {boom}")
+}

@@ -1,0 +1,63 @@
+// A text table whose columns say how to print a row, and a sort that takes
+// the order as a function.
+import backtest
+
+pub object Column {
+    pub val title: String
+    pub val width: Int
+    pub val right: Bool
+    val cell: func(Outcome) -> String
+}
+
+func fit(text: String, c: Column) -> String {
+    if c.right {
+        return text.pad_left(c.width, " ")
+    }
+    return text.pad_right(c.width, " ")
+}
+
+pub func render(columns: [Column], rows: [Outcome]) -> [String] {
+    var lines: [String] = []
+    lines.push(" ".join(columns.map(func(c: Column) -> String { return fit(c.title, c) })))
+    for row in rows {
+        lines.push(" ".join(columns.map(func(c: Column) -> String { return fit(c.cell(row), c) })))
+    }
+    return lines
+}
+
+pub func sort_by(var rows: [Outcome], before: func(Outcome, Outcome) -> Bool) {
+    var i = 1
+    while i < rows.len() {
+        var j = i
+        while j > 0 and before(rows[j], rows[j - 1]) {
+            val moved = rows[j]
+            rows[j] = rows[j - 1]
+            rows[j - 1] = moved
+            j -= 1
+        }
+        i += 1
+    }
+}
+
+// Orders by the first rule; rows it calls equal go by the second.
+pub func then_by(first: func(Outcome, Outcome) -> Bool, second: func(Outcome, Outcome) -> Bool) -> func(Outcome, Outcome) -> Bool {
+    return func(a: Outcome, b: Outcome) -> Bool {
+        if first(a, b) {
+            return true
+        }
+        if first(b, a) {
+            return false
+        }
+        return second(a, b)
+    }
+}
+
+pub func standard_columns() -> [Column] {
+    return [
+        Column("strategy", 16, false, func(o: Outcome) -> String { return o.name }),
+        Column("trades", 6, false, func(o: Outcome) -> String { return "{o.trades}" }),
+        Column("wins", 4, false, func(o: Outcome) -> String { return "{o.wins}" }),
+        Column("days", 4, false, func(o: Outcome) -> String { return "{o.days}" }),
+        Column("pnl", 5, true, func(o: Outcome) -> String { return "{o.pnl}" }),
+    ]
+}

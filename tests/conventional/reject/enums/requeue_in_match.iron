@@ -1,0 +1,32 @@
+// expect: E0346
+// Events are processed in a loop; a split order is turned into two child
+// orders that are appended to the list being iterated.
+enum Event {
+    Order(String, Int),
+    Split(String, Int, Int),
+    Cancel(String),
+}
+
+func main() {
+    var events: [Event] = [
+        Event.Order("ABC", 100),
+        Event.Split("XYZ", 60, 40),
+        Event.Cancel("ABC"),
+    ]
+    var shares = 0
+    for ev in events {
+        match ev {
+            Event.Order(symbol, qty) -> {
+                shares += qty
+                println("order {symbol} {qty}")
+            }
+            Event.Split(symbol, first, second) -> {
+                events.push(Event.Order(symbol, first))
+                events.push(Event.Order(symbol, second))
+                println("split {symbol}")
+            }
+            Event.Cancel(symbol) -> println("cancel {symbol}")
+        }
+    }
+    println("{shares} shares in {events.len()} events")
+}

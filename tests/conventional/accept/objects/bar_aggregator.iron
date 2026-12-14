@@ -1,0 +1,103 @@
+// Ticks are folded into fixed-size bars. An aggregator object owns the bar
+// being built (an optional) and the list of finished bars.
+object Tick {
+    val time: Int
+    val price: Int
+    val size: Int
+}
+
+object Bar {
+    val start: Int
+    val open: Int
+    var high: Int
+    var low: Int
+    var close: Int
+    var volume: Int
+
+    init(t: Tick, start: Int) {
+        self.start = start
+        self.open = t.price
+        self.high = t.price
+        self.low = t.price
+        self.close = t.price
+        self.volume = t.size
+    }
+
+    func add(t: Tick) {
+        self.high = max(self.high, t.price)
+        self.low = min(self.low, t.price)
+        self.close = t.price
+        self.volume += t.size
+    }
+
+    readonly func range_size() -> Int {
+        return self.high - self.low
+    }
+
+    readonly func is_up() -> Bool {
+        return self.close > self.open
+    }
+
+    readonly func to_string() -> String {
+        return "[{self.start}] o={self.open} h={self.high} l={self.low} c={self.close} v={self.volume}"
+    }
+}
+
+object Aggregator {
+    val width: Int
+    var current: Bar?
+    var done: [Bar]
+
+    init(width: Int) {
+        self.width = width
+        self.current = null
+        self.done = []
+    }
+
+    func on_tick(t: Tick) {
+        val start = t.time - t.time % self.width
+        var cur = self.current
+        if cur != null {
+            if cur.start == start {
+                cur.add(t)
+                self.current = cur
+                return
+            }
+            self.done.push(cur)
+        }
+        self.current = Bar(t, start)
+    }
+
+    func flush() {
+        val cur = self.current
+        if cur != null {
+            self.done.push(cur)
+            self.current = null
+        }
+    }
+}
+
+func main() {
+    val ticks = [
+        Tick(0, 100, 5), Tick(20, 103, 1), Tick(59, 99, 2),
+        Tick(60, 99, 4), Tick(61, 104, 1),
+        Tick(185, 110, 7), Tick(190, 108, 3), Tick(239, 111, 1),
+    ]
+    var agg = Aggregator(60)
+    for t in ticks {
+        agg.on_tick(t)
+    }
+    println("finished before flush: {agg.done.len()}")
+    agg.flush()
+    agg.flush()
+    var up = 0
+    var widest = 0
+    for b in agg.done {
+        println("{b}")
+        if b.is_up() {
+            up += 1
+        }
+        widest = max(widest, b.range_size())
+    }
+    println("bars={agg.done.len()} up={up} widest={widest}")
+}

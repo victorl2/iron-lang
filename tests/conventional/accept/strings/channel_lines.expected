@@ -1,0 +1,4 @@
+lines 7, rejected 2: 'broken', 'qq=0'
+ACME: last 101 path 100>102>101
+ZED: last 51 path 49>51
+acme@101 zed@51

@@ -1,0 +1,94 @@
+// An expression tree: implementors of one interface that hold other
+// expressions through `shared` handles (the manual's 6.1 example grown
+// into a small calculator for position sizing formulas).
+interface Expr {
+    readonly func eval(x: Int) -> Int
+    readonly func show() -> String
+}
+
+object Num impl Expr {
+    val v: Int
+    readonly func eval(x: Int) -> Int {
+        return self.v
+    }
+    readonly func show() -> String {
+        return "{self.v}"
+    }
+}
+
+object Var impl Expr {
+    readonly func eval(x: Int) -> Int {
+        return x
+    }
+    readonly func show() -> String {
+        return "x"
+    }
+}
+
+object Neg impl Expr {
+    val inner: shared Expr
+    readonly func eval(x: Int) -> Int {
+        return 0 - self.inner.eval(x)
+    }
+    readonly func show() -> String {
+        return "-{self.inner.show()}"
+    }
+}
+
+object Bin impl Expr {
+    val op: String
+    val left: shared Expr
+    val right: shared Expr
+
+    readonly func eval(x: Int) -> Int {
+        val a = self.left.eval(x)
+        val b = self.right.eval(x)
+        if self.op == "+" {
+            return a + b
+        }
+        if self.op == "-" {
+            return a - b
+        }
+        if self.op == "*" {
+            return a * b
+        }
+        if b == 0 {
+            return 0
+        }
+        return a / b
+    }
+    readonly func show() -> String {
+        return "({self.left.show()} {self.op} {self.right.show()})"
+    }
+}
+
+// A `shared Expr` is made from an interface value, not from `shared Num(v)`.
+func node(e: Expr) -> shared Expr {
+    return shared e.copy()
+}
+
+func num(v: Int) -> shared Expr {
+    return node(Num(v))
+}
+
+func bin(op: String, l: shared Expr, r: shared Expr) -> shared Expr {
+    return node(Bin(op, l, r))
+}
+
+func main() {
+    val x = node(Var())
+    // (x * 3 + 10) / (x - 2)
+    val top = bin("+", bin("*", x, num(3)), num(10))
+    val e = bin("/", top, bin("-", x, num(2)))
+    println(e.show())
+    for v in [0, 2, 3, 12] {
+        println("x={v}: {e.eval(v)}")
+    }
+    // The subtree `top` is shared between two trees.
+    val doubled = bin("+", top, top)
+    val negated = node(Neg(doubled))
+    println("{negated.show()} = {negated.eval(5)}")
+    val one: Expr = Num(1)
+    val wrapped: Expr = Neg(shared one.copy())
+    println("{wrapped.show()} {wrapped.eval(0)} {one.eval(0)}")
+}

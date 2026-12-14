@@ -1,0 +1,8 @@
+ACME  -> ACME  spread 4, mark 102, value 1020
+acme  -> ACME  spread 4, mark 102, value 1020
+ZED   -> ZED   spread 1, mark 49, value 490
+cubes -> QQ    no quote, mark 7, value 70
+HALT  -> HALT  no quote, mark null, value 10
+NOPE  -> NOPE  no quote, mark null, value 10
+total 158, missing 2: HALT+NOPE
+true true false

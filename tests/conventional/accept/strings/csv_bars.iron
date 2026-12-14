@@ -1,0 +1,74 @@
+// Parse daily bars from CSV text held in a literal and summarise them.
+object Bar {
+    val day: String
+    val open: Float
+    val high: Float
+    val low: Float
+    val close: Float
+    val volume: Int
+}
+
+func parse_bar(line: String) -> Bar? {
+    val cols = line.split(",")
+    if cols.len() != 6 {
+        return null
+    }
+    return Bar(cols[0].trim(), cols[1].to_float(), cols[2].to_float(),
+               cols[3].to_float(), cols[4].to_float(), cols[5].to_int())
+}
+
+func load(text: String) -> [Bar] {
+    var bars: [Bar] = []
+    var first = true
+    for line in text.split("\n") {
+        if first {
+            first = false
+            continue
+        }
+        if line.trim().len() == 0 {
+            continue
+        }
+        val bar = parse_bar(line)
+        if bar != null {
+            bars.push(bar)
+        } else {
+            println("skipped: {line}")
+        }
+    }
+    return bars
+}
+
+func main() {
+    val text = """day,open,high,low,close,volume
+2024-01-02, 10.5, 11.25, 10.0, 11.0, 1200
+2024-01-03, 11.0, 12.5, 10.75, 12.25, 1800
+bad line,1,2
+
+2024-01-04, 12.25, 12.5, 11.5, 11.75, 900
+"""
+    val bars = load(text)
+    println("bars: {bars.len()}")
+    var hi = bars[0].high
+    var lo = bars[0].low
+    var volume = 0
+    var sum_close = 0.0
+    for b in bars {
+        if b.high > hi {
+            hi = b.high
+        }
+        if b.low < lo {
+            lo = b.low
+        }
+        volume += b.volume
+        sum_close += b.close
+    }
+    println("high {hi} low {lo} volume {volume}")
+    println("sum close {sum_close}")
+    for b in bars {
+        var dir = "down"
+        if b.close > b.open {
+            dir = "up"
+        }
+        println("{b.day} {dir} range {b.high - b.low}")
+    }
+}

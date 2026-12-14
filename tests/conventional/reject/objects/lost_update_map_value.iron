@@ -1,0 +1,26 @@
+// expect: E0235
+// A position kept in a map is "updated" through `get`, which hands out a
+// copy: the field write and the method call change a temporary and the
+// map keeps the old value. A mutating method needs a `var` binding.
+object Position {
+    var qty: Int
+    var cost: Int
+
+    init() {
+        self.qty = 0
+        self.cost = 0
+    }
+
+    func add(qty: Int, price: Int) {
+        self.qty += qty
+        self.cost += qty * price
+    }
+}
+
+func main() {
+    var book = Map[String, Position]()
+    book.put("ACME", Position())
+    book.get("ACME").add(10, 100)
+    book.get("ACME").qty += 5
+    println("ACME qty={book.get("ACME").qty} cost={book.get("ACME").cost}")
+}

@@ -1,0 +1,71 @@
+// Transfers between accounts that each have their own lock. A transfer
+// withdraws under one lock and deposits under the other, never holding both,
+// so opposite transfers cannot deadlock. The sum of the balances is constant.
+
+func withdraw(acct: Mutex[Int], amount: Int) -> Bool {
+    val g = acct.lock()
+    val bal: Int = g.get()
+    if bal < amount {
+        return false
+    }
+    g.set(bal - amount)
+    return true
+}
+
+func deposit(acct: Mutex[Int], amount: Int) {
+    val g = acct.lock()
+    g.set(g.get() + amount)
+}
+
+func transfer(from: Mutex[Int], to: Mutex[Int], amount: Int) -> Bool {
+    if not withdraw(from, amount) {
+        return false
+    }
+    deposit(to, amount)
+    return true
+}
+
+func balance(acct: Mutex[Int]) -> Int {
+    return acct.lock().get()
+}
+
+func main() {
+    val a = Mutex(10000)
+    val b = Mutex(10000)
+    val c = Mutex(0)
+    val ab = spawn("a->b") {
+        var moved = 0
+        for i in range(100) {
+            if transfer(a, b, 30) {
+                moved += 30
+            }
+        }
+        return moved
+    }
+    val ba = spawn("b->a") {
+        var moved = 0
+        for i in range(100) {
+            if transfer(b, a, 50) {
+                moved += 50
+            }
+        }
+        return moved
+    }
+    val ac = spawn("a->c") {
+        var moved = 0
+        for i in range(10) {
+            if transfer(a, c, 100) {
+                moved += 100
+            }
+        }
+        return moved
+    }
+    val m1 = await ab
+    val m2 = await ba
+    val m3 = await ac
+    println("moved {m1} {m2} {m3}")
+    println("a {balance(a)} b {balance(b)} c {balance(c)}")
+    println("total {balance(a) + balance(b) + balance(c)}")
+    val refused = transfer(c, a, 5000)
+    println("overdraft refused: {not refused}, c still {balance(c)}")
+}

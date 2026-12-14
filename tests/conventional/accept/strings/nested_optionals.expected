@@ -1,0 +1,6 @@
+1: Ada <ada@example.org>; LONDON; zip N1; headroom 4600
+2: Bob (no email); LEEDS; zip -; headroom 0
+3: Cy (no email); unknown city; zip -; headroom 0
+4: account 4: unowned; unknown city; zip -; headroom 600
+50 0
+cities known: 2; first: London; last: null

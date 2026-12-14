@@ -1,0 +1,51 @@
+// A producer task sends fills over a bounded channel; the main thread keeps a
+// position and the realised cash from them. The number of fills is known.
+object Fill {
+    val symbol: String
+    val qty: Int
+    val price: Int
+}
+
+object Position {
+    var qty: Int
+    var cash: Int
+
+    init() {
+        self.qty = 0
+        self.cash = 0
+    }
+
+    func apply(f: Fill) {
+        self.qty += f.qty
+        self.cash -= f.qty * f.price
+    }
+}
+
+func main() {
+    val fills = Channel[Fill](2)
+    val count = 6
+    val producer = spawn("producer") {
+        val qtys = [10, -4, 5, -11, 3, -3]
+        val prices = [100, 103, 101, 105, 99, 102]
+        for i in range(count) {
+            fills.send(Fill("ACME", qtys[i], prices[i]))
+        }
+        return count
+    }
+    var pos = Position()
+    var buys = 0
+    var sells = 0
+    for i in range(count) {
+        val f: Fill = fills.recv()
+        pos.apply(f)
+        if f.qty > 0 {
+            buys += 1
+        } else {
+            sells += 1
+        }
+        println("fill {i + 1}: {f.symbol} {f.qty} @ {f.price} -> position {pos.qty}")
+    }
+    val sent = await producer
+    println("sent {sent} buys {buys} sells {sells}")
+    println("flat {pos.qty == 0} cash {pos.cash}")
+}

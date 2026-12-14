@@ -1,0 +1,46 @@
+// The result type of the desk and everything that can go wrong.
+
+pub enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+pub enum DeskError {
+    Syntax(String),
+    BadSide(String),
+    BadNumber(String, String),
+    BadKind(String),
+    UnknownOrder(Int),
+    NotWorking(Int, String),
+    Overfill(Int, Int),
+    AmendBelowFilled(Int, Int),
+}
+
+pub enum ErrorClass {
+    Input,
+    State,
+}
+
+pub func explain(e: DeskError) -> String {
+    match e {
+        DeskError.Syntax(line) -> return "cannot read '{line}'"
+        DeskError.BadSide(word) -> return "unknown side '{word}'"
+        DeskError.BadNumber(what, text) -> return "{what} '{text}' is not a positive number"
+        DeskError.BadKind(word) -> return "unknown order kind '{word}'"
+        DeskError.UnknownOrder(id) -> return "no order {id}"
+        DeskError.NotWorking(id, state) -> return "order {id} is {state}"
+        DeskError.Overfill(id, left) -> return "order {id} has only {left} left"
+        DeskError.AmendBelowFilled(id, done) -> return "order {id} already has {done} filled"
+    }
+}
+
+// Input errors are the sender's; state errors depend on the book.
+pub func classify(e: DeskError) -> ErrorClass {
+    match e {
+        DeskError.Syntax(_) -> return ErrorClass.Input
+        DeskError.BadSide(_) -> return ErrorClass.Input
+        DeskError.BadNumber(_, _) -> return ErrorClass.Input
+        DeskError.BadKind(_) -> return ErrorClass.Input
+        else -> return ErrorClass.State
+    }
+}

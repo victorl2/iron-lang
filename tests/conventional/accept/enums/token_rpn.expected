@@ -1,0 +1,11 @@
+[3 4 +] = 7
+[10 2 3 * -] = 4
+[100 7 / 2 *] = 28
+[1 0 /] error: division by zero
+[5 +] error: '+' needs two operands
+[2 x *] error: bad token 'x'
+[1 2 3] error: 3 values left
+[] error: 0 values left
+[  6   7  * ] = 42
+4 of 9 evaluated
+3 tokens

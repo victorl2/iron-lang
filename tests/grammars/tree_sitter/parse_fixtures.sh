@@ -5,6 +5,8 @@
 #
 #   tests/integration/**/*.iron   except the negative suites (v4-fail,
 #                                 diagnostics), which hold invalid code
+#   tests/conventional/**/*.iron  the corpus of conventional programs; its
+#                                 rejected programs are valid syntax
 #   src/stdlib/**/*.iron
 #   examples/**/*.iron
 #
@@ -104,7 +106,7 @@ while IFS= read -r f; do
         continue
     fi
     echo "$f" >> "$list"
-done < <(find "$REPO/tests/integration" "$REPO/src/stdlib" "$REPO/examples" \
+done < <(find "$REPO/tests/integration" "$REPO/tests/conventional" "$REPO/src/stdlib" "$REPO/examples" \
               -name '*.iron' \
               -not -path '*/v4-fail/*' \
               -not -path '*/diagnostics/*' | sort)

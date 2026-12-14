@@ -1,0 +1,21 @@
+// expect: E0377
+// Requeues rejected orders from inside the closure given to forEach over the same queue.
+object Order {
+    val id: Int
+    val price: Int
+    val attempts: Int
+}
+
+func main() {
+    var queue = [Order(1, 101, 0), Order(2, 95, 0), Order(3, 99, 0), Order(4, 90, 0), Order(5, 98, 0), Order(6, 97, 0)]
+    val limit = 100
+    var sent = 0
+    queue.forEach(func(o: Order) {
+        if o.price > limit {
+            sent += 1
+        } elif o.attempts < 2 {
+            queue.push(Order(o.id, o.price + 3, o.attempts + 1))
+        }
+    })
+    println("sent {sent} of {queue.len()}")
+}

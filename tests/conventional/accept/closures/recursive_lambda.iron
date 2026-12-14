@@ -1,0 +1,75 @@
+// Recursive lambdas, written by assigning the lambda to the var it calls
+// through (manual 3.7), next to the same thing with named functions.
+object Node {
+    val name: String
+    val size: Int
+    val children: [Node]
+}
+
+func total_size(n: Node) -> Int {
+    return n.children.reduce(n.size, func(acc: Int, c: Node) -> Int { return acc + total_size(c) })
+}
+
+func main() {
+    var fact: func(Int) -> Int = func(n: Int) -> Int { return 1 }
+    fact = func(n: Int) -> Int {
+        if n <= 1 {
+            return 1
+        }
+        return n * fact(n - 1)
+    }
+    println("{fact(5)} {fact(10)}")
+
+    var fib: func(Int) -> Int = func(n: Int) -> Int { return 0 }
+    fib = func(n: Int) -> Int {
+        if n < 2 {
+            return n
+        }
+        return fib(n - 1) + fib(n - 2)
+    }
+    val firsts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(func(n: Int) -> String { return "{fib(n)}" })
+    println(" ".join(firsts))
+
+    var steps: func(Int) -> Int = func(n: Int) -> Int { return 0 }
+    steps = func(n: Int) -> Int {
+        if n == 1 {
+            return 0
+        }
+        if n % 2 == 0 {
+            return 1 + steps(n / 2)
+        }
+        return 1 + steps(3 * n + 1)
+    }
+    println("collatz {steps(6)} {steps(27)}")
+
+    val tree = Node("root", 1, [
+        Node("src", 2, [Node("main.iron", 40, []), Node("util.iron", 25, [])]),
+        Node("docs", 3, [Node("guide.md", 100, [])]),
+        Node("README", 9, []),
+    ])
+    println("tree {total_size(tree)}")
+
+    var depth: func(Node) -> Int = func(n: Node) -> Int { return 0 }
+    depth = func(n: Node) -> Int {
+        var best = 0
+        for c in n.children {
+            val d = depth(c)
+            if d > best {
+                best = d
+            }
+        }
+        return best + 1
+    }
+    println("depth {depth(tree)}")
+
+    val names: shared [String] = shared []
+    var walk: func(Node, String) -> Void = func(n: Node, prefix: String) {}
+    walk = func(n: Node, prefix: String) {
+        names.push(prefix + n.name)
+        for c in n.children {
+            walk(c, prefix + n.name + "/")
+        }
+    }
+    walk(tree, "")
+    println("{names.len()} {names[2]} {names[5]}")
+}

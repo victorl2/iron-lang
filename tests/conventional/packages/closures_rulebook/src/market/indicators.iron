@@ -1,0 +1,47 @@
+// Indicators are closures with their own state: every call feeds one value
+// and returns the indicator's value so far.
+
+// The average of the last `window` values (whole numbers, rounded down).
+pub func sma(window: Int) -> func(Int) -> Int {
+    val recent: shared [Int] = shared []
+    var sum = 0
+    return func(v: Int) -> Int {
+        recent.push(v)
+        sum += v
+        if recent.len() > window {
+            sum -= recent.remove(0)
+        }
+        return sum / recent.len()
+    }
+}
+
+// The highest of the last `window` values, the new one included.
+pub func highest(window: Int) -> func(Int) -> Int {
+    val recent: shared [Int] = shared []
+    return func(v: Int) -> Int {
+        recent.push(v)
+        if recent.len() > window {
+            recent.remove(0)
+        }
+        var best = recent[0]
+        for r in recent {
+            best = max(best, r)
+        }
+        return best
+    }
+}
+
+// The value an indicator had one call earlier (`first` on the first call).
+pub func delayed(inner: func(Int) -> Int, first: Int) -> func(Int) -> Int {
+    var previous = first
+    return func(v: Int) -> Int {
+        val out = previous
+        previous = inner(v)
+        return out
+    }
+}
+
+// Runs an indicator over a whole series.
+pub func series(indicator: func(Int) -> Int, values: [Int]) -> [Int] {
+    return values.map(func(v: Int) -> Int { return indicator(v) })
+}

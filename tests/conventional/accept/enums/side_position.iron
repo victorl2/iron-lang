@@ -1,0 +1,80 @@
+// A position built from a list of fills: the side of each fill decides
+// the sign of the quantity and of the cash movement.
+enum Side {
+    Buy,
+    Sell,
+}
+
+object Fill {
+    val side: Side
+    val qty: Int
+    val price: Int
+}
+
+object Position {
+    var qty: Int
+    var cash: Int
+    var buys: Int
+    var sells: Int
+
+    init() {
+        self.qty = 0
+        self.cash = 0
+        self.buys = 0
+        self.sells = 0
+    }
+
+    func apply(f: Fill) {
+        match f.side {
+            Side.Buy -> {
+                self.qty += f.qty
+                self.cash -= f.qty * f.price
+                self.buys += 1
+            }
+            Side.Sell -> {
+                self.qty -= f.qty
+                self.cash += f.qty * f.price
+                self.sells += 1
+            }
+        }
+    }
+
+    readonly func value_at(mark: Int) -> Int {
+        return self.cash + self.qty * mark
+    }
+}
+
+func opposite(s: Side) -> Side {
+    match s {
+        Side.Buy -> return Side.Sell
+        Side.Sell -> return Side.Buy
+    }
+}
+
+func label(s: Side) -> String {
+    if s == Side.Buy {
+        return "B"
+    }
+    return "S"
+}
+
+func main() {
+    val fills: [Fill] = [
+        Fill(Side.Buy, 100, 50),
+        Fill(Side.Buy, 50, 52),
+        Fill(Side.Sell, 120, 55),
+        Fill(Side.Sell, 80, 51),
+        Fill(Side.Buy, 10, 49),
+    ]
+    var pos = Position()
+    for f in fills {
+        pos.apply(f)
+        println("{label(f.side)} {f.qty}@{f.price} -> qty {pos.qty} cash {pos.cash}")
+    }
+    println("buys {pos.buys} sells {pos.sells}")
+    println("value at 50: {pos.value_at(50)}")
+    val closing = Fill(opposite(Side.Sell), 40, 50)
+    pos.apply(closing)
+    println("flat {pos.qty == 0} pnl {pos.cash}")
+    println("{Side.Buy} {opposite(Side.Buy)} {opposite(opposite(Side.Buy)) == Side.Buy}")
+}

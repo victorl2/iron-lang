@@ -1,0 +1,46 @@
+// Functions that return functions that return functions: a price
+// calculator configured in stages (region, then customer, then order).
+func pricer(tax_percent: Int) -> func(Int) -> func(Int, Int) -> Int {
+    return func(discount_percent: Int) -> func(Int, Int) -> Int {
+        return func(unit: Int, qty: Int) -> Int {
+            val gross = unit * qty
+            val net = gross - gross * discount_percent / 100
+            return net + net * tax_percent / 100
+        }
+    }
+}
+
+func partial(f: func(Int, Int) -> Int, first: Int) -> func(Int) -> Int {
+    return func(second: Int) -> Int { return f(first, second) }
+}
+
+func flip(f: func(Int, Int) -> Int) -> func(Int, Int) -> Int {
+    return func(a: Int, b: Int) -> Int { return f(b, a) }
+}
+
+func table(f: func(Int) -> Int, inputs: [Int]) -> String {
+    return " ".join(inputs.map(func(x: Int) -> String { return "{f(x)}" }))
+}
+
+func main() {
+    val north = pricer(20)
+    val south = pricer(5)
+    val north_retail = north(0)
+    val north_wholesale = north(25)
+    val south_wholesale = south(25)
+
+    println("{north_retail(100, 3)} {north_wholesale(100, 3)} {south_wholesale(100, 3)}")
+    println("{pricer(0)(50)(200, 1)}")
+
+    val widget = partial(north_wholesale, 40)
+    println("widgets: {table(widget, [1, 10, 100])}")
+
+    val dozen = partial(flip(south_wholesale), 12)
+    println("dozens: {table(dozen, [10, 100, 250])}")
+
+    val tiers: [func(Int, Int) -> Int] = [north_retail, north_wholesale, south_wholesale, pricer(10)(10)]
+    val quotes = tiers.map(func(t: func(Int, Int) -> Int) -> Int { return t(80, 5) })
+    println("{quotes[0]} {quotes[1]} {quotes[2]} {quotes[3]}")
+    val cheapest = quotes.reduce(quotes[0], func(acc: Int, q: Int) -> Int { return min(acc, q) })
+    println("cheapest {cheapest}")
+}

@@ -1,0 +1,96 @@
+// A position book whose entries have optional stop and target prices.
+object Position {
+    val symbol: String
+    var qty: Int
+    var stop: Int?
+    var target: Int?
+    var note: String?
+
+    init(symbol: String, qty: Int) {
+        self.symbol = symbol
+        self.qty = qty
+        self.stop = null
+        self.target = null
+        self.note = null
+    }
+
+    readonly func describe() -> String {
+        var out = "{self.symbol} x{self.qty}"
+        val s = self.stop
+        if s != null {
+            out += " stop={s}"
+        }
+        val t = self.target
+        if t != null {
+            out += " target={t}"
+        }
+        val n = self.note
+        if n != null and n.len() > 0 {
+            out += " ({n})"
+        }
+        return out
+    }
+}
+
+func find(book: [Position], symbol: String) -> Int? {
+    for i in range(book.len()) {
+        if book[i].symbol == symbol {
+            return i
+        }
+    }
+    return null
+}
+
+func risk(p: Position, last: Int) -> Int? {
+    val s = p.stop
+    if s == null {
+        return null
+    }
+    return (last - s) * p.qty
+}
+
+func exit_reason(p: Position, last: Int) -> String? {
+    val s = p.stop
+    if s != null and last <= s {
+        return "stopped"
+    }
+    val t = p.target
+    if t != null and last >= t {
+        return "target hit"
+    }
+    return null
+}
+
+func main() {
+    var book = [Position("ACME", 100), Position("ZED", 20), Position("QQ", 5)]
+    book[0].stop = 95
+    book[0].target = 120
+    book[1].target = 60
+    book[1].note = "earnings"
+    book[2].note = ""
+    for p in book {
+        println(p.describe())
+    }
+    val names = ["ZED", "NOPE"]
+    for name in names {
+        val idx = find(book, name)
+        if idx == null {
+            println("{name}: no position")
+            continue
+        }
+        println("{name}: slot {idx} qty {book[idx].qty}")
+    }
+    val prices = [100, 61, 7]
+    for i in range(book.len()) {
+        val r = risk(book[i], prices[i])
+        val why = exit_reason(book[i], prices[i])
+        var line = "{book[i].symbol} at {prices[i]}: risk {r}"
+        if why != null {
+            line += ", exit: " + why
+        }
+        println(line)
+    }
+    book[0].stop = null
+    println(book[0].describe())
+    println("{risk(book[0], 100) == null}")
+}

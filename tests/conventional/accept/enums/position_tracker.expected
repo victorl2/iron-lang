@@ -1,0 +1,9 @@
+Buy 100 @ 50: long 100 @ 50, realised 0
+Buy 100 @ 60: long 200 @ 55, realised 0
+Sell 50 @ 65: long 150 @ 55, realised 500
+Sell 250 @ 58: short 100 @ 58, realised 450
+Sell 100 @ 52: short 200 @ 55, realised 0
+Buy 200 @ 50: flat, realised 1000
+Buy 30 @ 51: long 30 @ 51, realised 0
+realised 1950, flips 1
+unrealised at 55: 120

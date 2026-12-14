@@ -1,0 +1,4 @@
+chunk 0: n=4 sum=33 best=25 worst=-7
+chunk 1: n=4 sum=-23 best=8 worst=-30
+chunk 2: n=3 sum=11 best=14 worst=-9
+all: n=11 sum=21 best=25 worst=-30

@@ -1,0 +1,65 @@
+// Quotes that each own a list of tags, indexed by symbol in a map of lists of objects.
+object Quote {
+    val sym: String
+    var bid: Int
+    var tags: [String]
+
+    init(sym: String, bid: Int) {
+        self.sym = sym
+        self.bid = bid
+        self.tags = []
+    }
+}
+
+func best(quotes: [Quote]) -> Quote? {
+    if quotes.len() == 0 {
+        return null
+    }
+    var b = 0
+    for i in range(quotes.len()) {
+        if quotes[i].bid > quotes[b].bid {
+            b = i
+        }
+    }
+    return quotes[b].copy()
+}
+
+func index(quotes: [Quote]) -> Map[String, [Quote]] {
+    var m = Map[String, [Quote]]()
+    for q in quotes {
+        var l: [Quote] = []
+        if m.has(q.sym) {
+            l = m.get(q.sym)
+        }
+        l.push(q.copy())
+        m.put(q.sym, l.take())
+    }
+    return m
+}
+
+func main() {
+    var quotes = [Quote("A", 5), Quote("B", 9), Quote("A", 7)]
+    quotes[0].tags.push("first")
+    quotes[2].tags.push("late")
+    quotes[2].tags.push("big")
+    val b = best(quotes)
+    if b != null {
+        println("best {b.sym} {b.bid} tags {b.tags.len()}")
+    }
+    val none: [Quote] = []
+    println("best of none is null: {best(none) == null}")
+    val m = index(quotes)
+    val a = m.get("A")
+    println("A: {a.len()} quotes, second has {a[1].tags.len()} tags, last {a[1].tags[1]}")
+    for (k, v) in m {
+        if k == "B" {
+            println("B: {v.len()} quotes, bid {v[0].bid}")
+        }
+    }
+    var dup = quotes.copy()
+    dup[0].tags.push("x")
+    dup[0].bid = 1
+    println("original {quotes[0].tags.len()} tags bid {quotes[0].bid}, copy {dup[0].tags.len()} tags bid {dup[0].bid}")
+    val moved = quotes.take()
+    println("moved {moved.len()} left {quotes.len()}")
+}

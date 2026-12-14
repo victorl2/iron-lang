@@ -1,0 +1,10 @@
+10 sma2 10 sma4 10 high 10 cross -
+12 sma2 11 sma4 11 high 12 cross up
+11 sma2 11.5 sma4 11 high 12 cross down
+15 sma2 13 sma4 12 high 15 cross up
+9 sma2 12 sma4 11.75 high 15 cross down
+13 sma2 11 sma4 12 high 15 cross up
+17 sma2 15 sma4 13.5 high 17 cross -
+8 sma2 12.5 sma4 11.75 high 17 cross down
+final 12.666666666666666 17 8
+drawdown now 9 max 9

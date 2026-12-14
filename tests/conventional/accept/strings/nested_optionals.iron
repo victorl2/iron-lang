@@ -1,0 +1,97 @@
+// Accounts whose owner, address and limits may each be absent: the checks
+// are written out one level at a time, as the manual narrows.
+object Address {
+    val city: String
+    val zip: String?
+}
+
+object Owner {
+    val name: String
+    val address: Address?
+    val email: String?
+}
+
+object Account {
+    val id: Int
+    val owner: Owner?
+    var credit_limit: Int?
+
+    init(id: Int, owner: Owner?, credit_limit: Int?) {
+        self.id = id
+        self.owner = owner
+        self.credit_limit = credit_limit
+    }
+}
+
+func city_of(acct: Account) -> String? {
+    val owner = acct.owner
+    if owner == null {
+        return null
+    }
+    val address = owner.address
+    if address == null {
+        return null
+    }
+    return address.city
+}
+
+func zip_or(acct: Account, fallback: String) -> String {
+    val owner = acct.owner
+    if owner != null {
+        val address = owner.address
+        if address != null {
+            val zip = address.zip
+            if zip != null {
+                return zip
+            }
+        }
+    }
+    return fallback
+}
+
+func contact(acct: Account) -> String {
+    val owner = acct.owner
+    if owner == null {
+        return "account {acct.id}: unowned"
+    }
+    val email = owner.email
+    if email != null and email.contains("@") {
+        return "{owner.name} <{email}>"
+    }
+    return owner.name + " (no email)"
+}
+
+func headroom(acct: Account, used: Int) -> Int {
+    val limit = acct.credit_limit
+    if limit == null or limit <= used {
+        return 0
+    }
+    return limit - used
+}
+
+func main() {
+    var accounts = [
+        Account(1, Owner("Ada", Address("London", "N1"), "ada@example.org"), 5000),
+        Account(2, Owner("Bob", Address("Leeds", null), null), null),
+        Account(3, Owner("Cy", null, "not-an-email"), 300),
+        Account(4, null, 1000),
+    ]
+    for a in accounts {
+        val city = city_of(a)
+        var where = "unknown city"
+        if city != null {
+            where = city.upper()
+        }
+        println("{a.id}: {contact(a)}; {where}; zip {zip_or(a, "-")}; headroom {headroom(a, 400)}")
+    }
+    accounts[1].credit_limit = 450
+    accounts[3].credit_limit = null
+    println("{headroom(accounts[1], 400)} {headroom(accounts[3], 400)}")
+    var known = 0
+    for a in accounts {
+        if city_of(a) != null {
+            known += 1
+        }
+    }
+    println("cities known: {known}; first: {city_of(accounts[0])}; last: {city_of(accounts[3])}")
+}

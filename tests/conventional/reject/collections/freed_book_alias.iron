@@ -1,0 +1,30 @@
+// expect: E0376
+// A heap-allocated book is read through a pointer kept before the book was freed.
+object Book {
+    var prices: [Int]
+    var sizes: [Int]
+
+    init() {
+        self.prices = []
+        self.sizes = []
+    }
+
+    func add(price: Int, size: Int) {
+        self.prices.push(price)
+        self.sizes.push(size)
+    }
+
+    readonly func depth() -> Int {
+        return self.sizes.sum()
+    }
+}
+
+func main() {
+    var book = heap Book()
+    val view: *Book = book
+    book.add(1000, 5)
+    book.add(1001, 7)
+    println("levels {view.prices.len()}")
+    free book
+    println("depth {view.depth()}")
+}

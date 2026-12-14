@@ -1,0 +1,40 @@
+// Messages that own lists: a collector task receives batches of fills (each
+// batch an object holding a list) and returns the per-symbol totals.
+object Batch {
+    val venue: String
+    val symbols: [String]
+    val qtys: [Int]
+}
+
+func collect(batches: Channel[Batch], expected: Int) -> Map[String, Int] {
+    var totals = Map[String, Int]()
+    for n in range(expected) {
+        val b: Batch = batches.recv()
+        for i in range(b.symbols.len()) {
+            totals.put(b.symbols[i], totals.get_or(b.symbols[i], 0) + b.qtys[i])
+        }
+        totals.put("@" + b.venue, b.qtys.sum())
+    }
+    return totals
+}
+
+func main() {
+    val batches = Channel[Batch](1)
+    val collector = spawn("collector") {
+        return collect(batches, 3)
+    }
+    batches.send(Batch("north", ["ACME", "ZETA"], [100, 20]))
+    var symbols = ["BOLT", "ACME", "BOLT"]
+    var qtys = [5, 50, 7]
+    batches.send(Batch("south", symbols.copy(), qtys.copy()))
+    symbols.push("ZETA")
+    qtys.push(1)
+    batches.send(Batch("east", symbols.take(), qtys.take()))
+    val totals: Map[String, Int] = await collector
+    var keys = totals.keys()
+    keys.sort()
+    for k in keys {
+        println("{k} {totals.get(k)}")
+    }
+    println("left here: {symbols.len()} symbols, {qtys.len()} quantities")
+}

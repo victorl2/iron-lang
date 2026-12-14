@@ -1,0 +1,105 @@
+// A vending machine whose state carries data: the money inserted so far,
+// or the item being handed out.
+enum State {
+    Idle,
+    HasMoney(Int),
+    Dispensing(String, Int),
+    OutOfOrder(String),
+}
+
+enum Input {
+    Coin(Int),
+    Select(String),
+    Take,
+    Refund,
+    Kick,
+}
+
+func price_of(item: String) -> Int? {
+    if item == "tea" {
+        return 150
+    }
+    if item == "soup" {
+        return 275
+    }
+    return null
+}
+
+func step(s: State, input: Input) -> State {
+    match s {
+        State.Idle -> {
+            match input {
+                Input.Coin(c) -> return State.HasMoney(c)
+                Input.Kick -> return State.OutOfOrder("kicked")
+                else -> return s
+            }
+        }
+        State.HasMoney(paid) -> {
+            match input {
+                Input.Coin(c) -> return State.HasMoney(paid + c)
+                Input.Select(item) -> {
+                    val price = price_of(item)
+                    if price == null or price > paid {
+                        return s
+                    }
+                    return State.Dispensing(item, paid - price)
+                }
+                Input.Refund -> return State.Idle
+                Input.Kick -> return State.OutOfOrder("kicked with {paid} inside")
+                Input.Take -> return s
+            }
+        }
+        State.Dispensing(_, change) -> {
+            match input {
+                Input.Take -> {
+                    if change > 0 {
+                        return State.HasMoney(change)
+                    }
+                    return State.Idle
+                }
+                else -> return s
+            }
+        }
+        State.OutOfOrder(_) -> return s
+    }
+}
+
+func show(s: State) -> String {
+    match s {
+        State.Idle -> return "idle"
+        State.HasMoney(n) -> return "has {n}"
+        State.Dispensing(item, change) -> return "dispensing {item}, change {change}"
+        State.OutOfOrder(why) -> return "out of order ({why})"
+    }
+}
+
+func main() {
+    val inputs = [
+        Input.Select("tea"),
+        Input.Coin(100),
+        Input.Select("tea"),
+        Input.Coin(100),
+        Input.Select("cola"),
+        Input.Select("tea"),
+        Input.Coin(500),
+        Input.Take,
+        Input.Refund,
+        Input.Coin(200),
+        Input.Coin(100),
+        Input.Select("soup"),
+        Input.Take,
+        Input.Kick,
+        Input.Coin(100),
+    ]
+    var s = State.Idle
+    var changes = 0
+    for input in inputs {
+        val next = step(s, input)
+        if next != s {
+            changes += 1
+        }
+        s = next
+        println(show(s))
+    }
+    println("{changes} state changes")
+}

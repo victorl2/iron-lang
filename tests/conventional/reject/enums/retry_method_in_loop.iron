@@ -1,0 +1,49 @@
+// expect: E0377
+// A dispatcher walks its queue of results; a failed send is put back on
+// the queue by a method, while the loop over that queue is running.
+enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+object Dispatcher {
+    var queue: [Result[Int, String]]
+    var sent: Int
+    var retries: Int
+
+    init() {
+        self.queue = []
+        self.sent = 0
+        self.retries = 0
+    }
+
+    func submit(r: Result[Int, String]) {
+        self.queue.push(r)
+    }
+
+    func retry(why: String) {
+        self.retries += 1
+        if self.retries < 3 {
+            self.queue.push(Result.Ok(self.retries))
+        }
+    }
+
+    func drain() {
+        for r in self.queue {
+            match r {
+                Result.Ok(v) -> self.sent += v
+                Result.Err(why) -> self.retry(why)
+            }
+        }
+    }
+}
+
+func main() {
+    var d = Dispatcher()
+    d.submit(Result.Ok(10))
+    d.submit(Result.Err("timeout"))
+    d.submit(Result.Ok(20))
+    d.submit(Result.Err("busy"))
+    d.drain()
+    println("sent {d.sent} retries {d.retries} queued {d.queue.len()}")
+}

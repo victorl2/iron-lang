@@ -1,0 +1,31 @@
+1: order 1 created
+2: order 2 created
+3: order 3 created
+4: order 1 traded 60
+5: ERROR order 1 has only 40 left
+6: order 2 cancelled with 0 filled
+7: ERROR order 2 is cancelled
+8: order 3 amended 10 -> 25
+9: ERROR unknown side 'hold'
+10: ERROR quantity '0' is not a positive number
+11: ERROR no order 9
+12: order 3 rejected
+13: ERROR order 3 is rejected
+14: ERROR cannot read 'bogus'
+17: order 4 created
+18: order 4 traded 70, complete
+19: ERROR order 1 already has 60 filled
+20: order 1 traded 40, complete
+21: ERROR cannot read 'new fay buy 5 limit'
+22: ERROR unknown order kind 'peg'
+23: ERROR quantity 'x' is not a positive number
+--- orders
+#1 ann Buy 100 limit 50: filled
+#2 bob Sell 40 market: cancelled (0 filled)
+#3 cy Buy 25 stop 55: rejected (no credit)
+#4 eve Sell 70 limit 48: filled
+--- totals
+working 0 filled 2 cancelled 1 rejected 1
+bought 100 sold 70
+limit notional 8360
+commands 10 applied, 6 input errors, 5 state errors, 2 lines skipped

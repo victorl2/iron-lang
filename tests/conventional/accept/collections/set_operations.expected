@@ -1,0 +1,7 @@
+a 3 b 4
+union 5: ABEV3 BBDC4 ITUB4 PETR4 VALE3
+both 2: ITUB4 PETR4
+only a: VALE3
+only b: ABEV3 BBDC4
+keys 3 B3/VALE3 150 has NYSE/PETR4 false
+ids 3 true false 2

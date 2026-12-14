@@ -1,0 +1,5 @@
+base (queued): [] lookback=20 threshold=3 max=100/10
+fast: [ACME,ZETA] lookback=5 threshold=3 max=100/10
+careful: [ACME,ZETA,OMNI] threshold=6 max=25/2
+base: [ACME,ZETA] lookback=20 threshold=3 max=100/10
+5 0 20 3 2

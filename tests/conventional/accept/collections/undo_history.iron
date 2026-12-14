@@ -1,0 +1,71 @@
+// An order list with undo: every change first saves a copy of the list in a list of lists.
+object Editor {
+    var orders: [Int]
+    var history: [[Int]]
+
+    init() {
+        self.orders = []
+        self.history = []
+    }
+
+    func save() {
+        self.history.push(self.orders.copy())
+    }
+
+    func add(qty: Int) {
+        self.save()
+        self.orders.push(qty)
+    }
+
+    func scale(k: Int) {
+        self.save()
+        for i in range(self.orders.len()) {
+            self.orders[i] = self.orders[i] * k
+        }
+    }
+
+    func remove_last() {
+        self.save()
+        self.orders.pop()
+    }
+
+    func undo() -> Bool {
+        if self.history.len() == 0 {
+            return false
+        }
+        self.orders = self.history.pop()
+        return true
+    }
+
+    readonly func show() -> String {
+        var text = "empty"
+        if self.orders.len() > 0 {
+            var parts: [String] = []
+            for q in self.orders {
+                parts.push("{q}")
+            }
+            text = " ".join(parts)
+        }
+        return "{text} ({self.history.len()} saved)"
+    }
+}
+
+func main() {
+    var e = Editor()
+    e.add(10)
+    e.add(20)
+    e.scale(3)
+    e.add(5)
+    e.remove_last()
+    println(e.show())
+    e.undo()
+    println(e.show())
+    e.undo()
+    e.undo()
+    println(e.show())
+    val a = e.undo()
+    val b = e.undo()
+    val c = e.undo()
+    println("undo {a} {b} {c}")
+    println(e.show())
+}

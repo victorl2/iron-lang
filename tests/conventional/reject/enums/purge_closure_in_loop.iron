@@ -1,0 +1,41 @@
+// expect: E0377
+// Each alert is handled through a callback; the callback for a fatal
+// alert clears the list of alerts that the loop is reading.
+enum Level {
+    Info,
+    Warning,
+    Fatal,
+}
+
+object Alert {
+    val level: Level
+    val text: String
+}
+
+func handle(a: Alert, on_fatal: func() -> Void) -> String {
+    match a.level {
+        Level.Info -> return "info: {a.text}"
+        Level.Warning -> return "warning: {a.text}"
+        Level.Fatal -> {
+            on_fatal()
+            return "fatal: {a.text}"
+        }
+    }
+}
+
+func main() {
+    var alerts: [Alert] = [
+        Alert(Level.Info, "feed connected"),
+        Alert(Level.Fatal, "feed lost, position unknown"),
+        Alert(Level.Warning, "slow quotes"),
+        Alert(Level.Info, "heartbeat"),
+    ]
+    var purges = 0
+    for a in alerts {
+        println(handle(a, func() {
+            alerts.clear()
+            purges += 1
+        }))
+    }
+    println("{purges} purges, {alerts.len()} alerts left")
+}

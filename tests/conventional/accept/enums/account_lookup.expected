@@ -1,0 +1,11 @@
+account 2: bob balance 900 limit 300
+account 4: not found
+ABC: last 12
+XYZ: last 77
+QQQ: no trades
+ann: spend 200 true, spend 400 true
+bob: spend 200 true, spend 400 false
+cy: spend 200 false, spend 400 false
+cy now 1000, spend 400 true
+dan present: false
+true false true

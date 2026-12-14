@@ -1,0 +1,46 @@
+// A rate limiter object that keeps its own lock in a field. Two tasks draw
+// from the same limiter; the starter reads it after both are awaited.
+object Limiter {
+    val name: String
+    val limit: Int
+    val used: Mutex[Int]
+
+    readonly func try_take(n: Int) -> Bool {
+        val g = self.used.lock()
+        val cur: Int = g.get()
+        if cur + n > self.limit {
+            return false
+        }
+        g.set(cur + n)
+        return true
+    }
+
+    readonly func remaining() -> Int {
+        return self.limit - self.used.lock().get()
+    }
+}
+
+func send_orders(limiter: Limiter, count: Int, weight: Int) -> Int {
+    var sent = 0
+    for i in range(count) {
+        if limiter.try_take(weight) {
+            sent += 1
+        }
+    }
+    return sent
+}
+
+func main() {
+    val limiter = Limiter("orders/sec", 100, Mutex(0))
+    val fast = spawn("fast") {
+        return send_orders(limiter, 30, 1)
+    }
+    val bulk = spawn("bulk") {
+        return send_orders(limiter, 10, 5)
+    }
+    val a = await fast
+    val b = await bulk
+    println("{limiter.name}: sent {a} + {b}, remaining {limiter.remaining()}")
+    val more = send_orders(limiter, 50, 1)
+    println("then {more} more, remaining {limiter.remaining()}")
+}

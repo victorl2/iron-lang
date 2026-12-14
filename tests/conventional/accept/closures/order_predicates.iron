@@ -1,0 +1,94 @@
+// Predicates as values: built by functions, combined, kept in a list and
+// applied to a list of orders.
+object Order {
+    val id: Int
+    val symbol: String
+    val side: String
+    val qty: Int
+    val price: Int
+}
+
+func by_symbol(symbol: String) -> func(Order) -> Bool {
+    return func(o: Order) -> Bool { return o.symbol == symbol }
+}
+
+func by_side(side: String) -> func(Order) -> Bool {
+    return func(o: Order) -> Bool { return o.side == side }
+}
+
+func notional_at_least(limit: Int) -> func(Order) -> Bool {
+    return func(o: Order) -> Bool { return o.qty * o.price >= limit }
+}
+
+func both(a: func(Order) -> Bool, b: func(Order) -> Bool) -> func(Order) -> Bool {
+    return func(o: Order) -> Bool { return a(o) and b(o) }
+}
+
+func either(a: func(Order) -> Bool, b: func(Order) -> Bool) -> func(Order) -> Bool {
+    return func(o: Order) -> Bool { return a(o) or b(o) }
+}
+
+func negate(a: func(Order) -> Bool) -> func(Order) -> Bool {
+    return func(o: Order) -> Bool { return not a(o) }
+}
+
+func count_where(orders: [Order], pred: func(Order) -> Bool) -> Int {
+    var n = 0
+    for o in orders {
+        if pred(o) {
+            n += 1
+        }
+    }
+    return n
+}
+
+func any_match(orders: [Order], pred: func(Order) -> Bool) -> Bool {
+    for o in orders {
+        if pred(o) {
+            return true
+        }
+    }
+    return false
+}
+
+func all_match(orders: [Order], pred: func(Order) -> Bool) -> Bool {
+    for o in orders {
+        if not pred(o) {
+            return false
+        }
+    }
+    return true
+}
+
+func ids(orders: [Order]) -> String {
+    val parts = orders.map(func(o: Order) -> String { return "{o.id}" })
+    return ",".join(parts)
+}
+
+func main() {
+    val orders = [
+        Order(1, "ACME", "buy", 100, 20),
+        Order(2, "ACME", "sell", 50, 21),
+        Order(3, "BOLT", "buy", 10, 300),
+        Order(4, "BOLT", "buy", 1, 305),
+        Order(5, "CRUX", "sell", 400, 5),
+    ]
+    val acme = by_symbol("ACME")
+    val buys = by_side("buy")
+    val big = notional_at_least(2000)
+
+    println("acme {ids(orders.filter(acme))}")
+    println("buys {ids(orders.filter(buys))}")
+    println("big {ids(orders.filter(big))}")
+    println("acme buys {ids(orders.filter(both(acme, buys)))}")
+    println("acme or big {ids(orders.filter(either(acme, big)))}")
+    println("small sells {ids(orders.filter(both(negate(big), negate(buys))))}")
+
+    val checks: [func(Order) -> Bool] = [acme, buys, big, negate(acme)]
+    val names = ["acme", "buys", "big", "not acme"]
+    for i in range(checks.len()) {
+        println("{names[i]}: {count_where(orders, checks[i])}")
+    }
+    println("{any_match(orders, by_symbol("CRUX"))} {any_match(orders, by_symbol("NONE"))}")
+    println("{all_match(orders, notional_at_least(300))} {all_match(orders, notional_at_least(400))}")
+}

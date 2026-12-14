@@ -1,0 +1,123 @@
+// Compare dotted version strings with an optional pre-release tag, find
+// the newest and order a list by insertion sort.
+object Version {
+    val major: Int
+    val minor: Int
+    val fix: Int
+    val tag: String?
+
+    readonly func to_string() -> String {
+        var text = "{self.major}.{self.minor}.{self.fix}"
+        val tag = self.tag
+        if tag != null {
+            text += "-" + tag
+        }
+        return text
+    }
+}
+
+func parse_version(text: String) -> Version? {
+    var core = text.trim()
+    var tag: String? = null
+    val dash = core.index_of("-")
+    if dash >= 0 {
+        tag = core.substring(dash + 1, core.len())
+        core = core.substring(0, dash)
+    }
+    if core.starts_with("v") {
+        core = core.substring(1, core.len())
+    }
+    val parts = core.split(".")
+    if parts.len() < 2 or parts.len() > 3 {
+        return null
+    }
+    var nums: [Int] = []
+    for p in parts {
+        if p.len() == 0 or p.to_int().to_string() != p {
+            return null
+        }
+        nums.push(p.to_int())
+    }
+    if nums.len() == 2 {
+        nums.push(0)
+    }
+    return Version(nums[0], nums[1], nums[2], tag)
+}
+
+// Negative, zero or positive, like a comparator.
+func compare(a: Version, b: Version) -> Int {
+    if a.major != b.major {
+        return a.major - b.major
+    }
+    if a.minor != b.minor {
+        return a.minor - b.minor
+    }
+    if a.fix != b.fix {
+        return a.fix - b.fix
+    }
+    val ta = a.tag
+    val tb = b.tag
+    if ta == null and tb == null {
+        return 0
+    }
+    if ta == null {
+        return 1
+    }
+    if tb == null {
+        return -1
+    }
+    if ta < tb {
+        return -1
+    }
+    if ta > tb {
+        return 1
+    }
+    return 0
+}
+
+func sorted(versions: [Version]) -> [Version] {
+    var out: [Version] = []
+    for v in versions {
+        var at = out.len()
+        while at > 0 and compare(out[at - 1], v) > 0 {
+            at -= 1
+        }
+        out.insert(at, v)
+    }
+    return out
+}
+
+func main() {
+    val inputs = ["1.10.2", "v1.9", "1.10.2-rc1", "2.0.0-alpha", "1.x.0", "0.9.12", " 1.10.2-beta ", "3", "1.02.0", "2.0"]
+    var versions: [Version] = []
+    for text in inputs {
+        val v = parse_version(text)
+        if v == null {
+            println("cannot read '{text}'")
+        } else {
+            versions.push(v)
+        }
+    }
+    val ordered = sorted(versions)
+    println(" < ".join(ordered.map(func(v: Version) -> String { return v.to_string() })))
+    var newest: Version? = null
+    for v in versions {
+        if v.tag != null {
+            continue
+        }
+        if newest == null or compare(v, newest) > 0 {
+            newest = v
+        }
+    }
+    println("newest release {newest}")
+    val wanted = parse_version("1.10")
+    if wanted != null {
+        var newer = 0
+        for v in versions {
+            if compare(v, wanted) >= 0 {
+                newer += 1
+            }
+        }
+        println("{newer} at or above {wanted}")
+    }
+}

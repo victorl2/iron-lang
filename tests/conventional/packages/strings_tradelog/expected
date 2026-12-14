@@ -1,0 +1,23 @@
+Account AC-7 (USD), fee 10 bps, desk null
+settings: 5 read, 1 ignored
+===================================================
+ ID SYMBOL SIDE   QTY     PRICE    NOTIONAL     FEE
+---------------------------------------------------
+  1 ACME   BUY    100     12.50    1,250.00    1.25
+  2 ZED    BUY     40     49.25    1,970.00    1.97  breakout, day 1
+  3 ACME   SELL    60     13.00      780.00    0.78
+  4 QQ     SELL    10      7.00       70.00    0.07  short
+  6 ACME   SELL    40     12.00      480.00    0.48  stop "hit"
+---------------------------------------------------
+5 trades, 3 rejected
+  line 6: expected 6 columns, found 2
+  line 7: unknown side 'HOLD'
+  line 10: quantity must be positive
+trade 3 realized +30.00; trade 6 realized -20.00
+
+SYMBOL   POS       AVG      MARK     UNREAL
+QQ       -10      7.00       n/a        n/a
+ZED       40     49.25     50.00     +30.00
+realized +10.00, fees 4.55, net +5.45
+unmarked: QQ
+flat: true, marks known: 2

@@ -1,0 +1,67 @@
+// A text table: left-aligned text columns, right-aligned number columns.
+pub object Column {
+    pub val title: String
+    pub val numeric: Bool
+    pub var width: Int
+
+    pub init(title: String, numeric: Bool) {
+        self.title = title
+        self.numeric = numeric
+        self.width = title.len()
+    }
+
+    pub readonly func cell(text: String) -> String {
+        if self.numeric {
+            return text.pad_left(self.width, " ")
+        }
+        return text.pad_right(self.width, " ")
+    }
+}
+
+pub object Table {
+    var columns: [Column]
+    var rows: [[String]]
+
+    pub init() {
+        self.columns = []
+        self.rows = []
+    }
+
+    pub func text(title: String) {
+        self.columns.push(Column(title, false))
+    }
+
+    pub func number(title: String) {
+        self.columns.push(Column(title, true))
+    }
+
+    pub func add(cells: [String]) {
+        assert(cells.len() == self.columns.len(), "a row has one cell per column")
+        for i in range(cells.len()) {
+            self.columns[i].width = max(self.columns[i].width, cells[i].len())
+        }
+        self.rows.push(cells.copy())
+    }
+
+    pub readonly func row_count() -> Int {
+        return self.rows.len()
+    }
+
+    pub readonly func render() -> [String] {
+        var titles: [String] = []
+        var rules: [String] = []
+        for c in self.columns {
+            titles.push(c.cell(c.title))
+            rules.push("-".repeat(c.width))
+        }
+        var out = ["  ".join(titles).trim(), "  ".join(rules)]
+        for r in self.rows {
+            var cells: [String] = []
+            for i in range(r.len()) {
+                cells.push(self.columns[i].cell(r[i]))
+            }
+            out.push("  ".join(cells))
+        }
+        return out
+    }
+}

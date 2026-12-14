@@ -1,0 +1,50 @@
+// Per-symbol traded volume kept in a Map behind a Mutex and updated by
+// several venue tasks.
+object Print {
+    val symbol: String
+    val qty: Int
+}
+
+func add_volume(book: Mutex[Map[String, Int]], p: Print) {
+    val g = book.lock()
+    var m = g.get()
+    m.put(p.symbol, m.get_or(p.symbol, 0) + p.qty)
+    g.set(m.take())
+}
+
+func venue(prints: [Print], book: Mutex[Map[String, Int]]) -> Int {
+    var total = 0
+    for p in prints {
+        add_volume(book, p)
+        total += p.qty
+    }
+    return total
+}
+
+func main() {
+    val book = Mutex(Map[String, Int]())
+    val north: [Print] = [Print("ACME", 100), Print("ZETA", 40), Print("ACME", 60)]
+    val south: [Print] = [Print("BOLT", 10), Print("ACME", 5), Print("ZETA", 15), Print("BOLT", 30)]
+    val east: [Print] = [Print("ZETA", 45)]
+    val n = spawn("north") {
+        return venue(north, book)
+    }
+    val s = spawn("south") {
+        return venue(south, book)
+    }
+    val e = spawn("east") {
+        return venue(east, book)
+    }
+    val vn = await n
+    val vs = await s
+    val ve = await e
+    val volumes: Map[String, Int] = book.lock().get()
+    var symbols = volumes.keys()
+    symbols.sort()
+    var sum = 0
+    for sym in symbols {
+        println("{sym} {volumes.get(sym)}")
+        sum += volumes.get(sym)
+    }
+    println("venues {vn} {vs} {ve} total {sum}")
+}

@@ -1,0 +1,70 @@
+// Objects that hold functions: a pricing table whose rules are closures
+// kept in a field and in a list, chosen and applied at run time.
+object Rule {
+    val name: String
+    val applies: func(Int) -> Bool
+    val adjust: func(Int) -> Int
+}
+
+object Pricer {
+    val base: Int
+    var rules: [Rule]
+    var rounding: func(Int) -> Int
+    var applied: Map[String, Int]
+
+    init(base: Int) {
+        self.base = base
+        self.rules = []
+        self.rounding = func(x: Int) -> Int { return x }
+        self.applied = Map()
+    }
+
+    func add(r: Rule) {
+        self.rules.push(r)
+    }
+
+    func quote(qty: Int) -> Int {
+        var total = self.base * qty
+        for r in self.rules {
+            if r.applies(qty) {
+                total = r.adjust(total)
+                self.applied.put(r.name, self.applied.get_or(r.name, 0) + 1)
+            }
+        }
+        return self.rounding(total)
+    }
+}
+
+func percent_off(pct: Int) -> func(Int) -> Int {
+    return func(x: Int) -> Int { return x - x * pct / 100 }
+}
+
+func at_least(n: Int) -> func(Int) -> Bool {
+    return func(q: Int) -> Bool { return q >= n }
+}
+
+func round_to_5(x: Int) -> Int {
+    return (x + 2) / 5 * 5
+}
+
+func main() {
+    var pricer = Pricer(199)
+    pricer.add(Rule("bulk", at_least(10), percent_off(10)))
+    pricer.add(Rule("pallet", at_least(100), percent_off(5)))
+    val handling = 250
+    pricer.add(Rule("handling", func(q: Int) -> Bool { return q < 5 }, func(x: Int) -> Int { return x + handling }))
+
+    val quantities = [1, 4, 5, 10, 99, 100]
+    for q in quantities {
+        println("{q}: {pricer.quote(q)}")
+    }
+    pricer.rounding = round_to_5
+    for q in quantities {
+        println("{q}: {pricer.quote(q)} rounded")
+    }
+    var names = pricer.applied.keys()
+    names.sort()
+    for n in names {
+        println("{n} applied {pricer.applied.get(n)} times")
+    }
+}

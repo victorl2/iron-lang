@@ -1,0 +1,129 @@
+// Event sourcing for a small ledger: the balances are rebuilt by
+// replaying events; an event that cannot be applied is reported and
+// skipped, and the replay result says how it went.
+enum Event {
+    Opened(String),
+    Deposited(String, Int),
+    Withdrew(String, Int),
+    Transferred(String, String, Int),
+    Closed(String),
+}
+
+enum Applied {
+    Ok,
+    Skipped(String),
+}
+
+enum Summary {
+    Clean(Int),
+    WithErrors(Int, Int),
+}
+
+func apply(var ledger: Map[String, Int], ev: Event) -> Applied {
+    match ev {
+        Event.Opened(who) -> {
+            if ledger.has(who) {
+                return Applied.Skipped("{who} already open")
+            }
+            ledger.put(who, 0)
+        }
+        Event.Deposited(who, n) -> {
+            if not ledger.has(who) {
+                return Applied.Skipped("deposit to unknown {who}")
+            }
+            ledger.put(who, ledger.get(who) + n)
+        }
+        Event.Withdrew(who, n) -> {
+            if not ledger.has(who) {
+                return Applied.Skipped("withdrawal from unknown {who}")
+            }
+            if ledger.get(who) < n {
+                return Applied.Skipped("{who} cannot withdraw {n}")
+            }
+            ledger.put(who, ledger.get(who) - n)
+        }
+        Event.Transferred(from, to, n) -> {
+            if not ledger.has(from) or not ledger.has(to) {
+                return Applied.Skipped("transfer {from} -> {to} names an unknown account")
+            }
+            if ledger.get(from) < n {
+                return Applied.Skipped("{from} cannot send {n}")
+            }
+            ledger.put(from, ledger.get(from) - n)
+            ledger.put(to, ledger.get(to) + n)
+        }
+        Event.Closed(who) -> {
+            if not ledger.has(who) {
+                return Applied.Skipped("closing unknown {who}")
+            }
+            if ledger.get(who) != 0 {
+                return Applied.Skipped("{who} still holds {ledger.get(who)}")
+            }
+            ledger.remove(who)
+        }
+    }
+    return Applied.Ok
+}
+
+func replay(var ledger: Map[String, Int], events: [Event]) -> Summary {
+    var applied = 0
+    var skipped = 0
+    var n = 0
+    for ev in events {
+        n += 1
+        match apply(ledger, ev) {
+            Applied.Ok -> applied += 1
+            Applied.Skipped(why) -> {
+                skipped += 1
+                println("event {n} skipped: {why}")
+            }
+        }
+    }
+    if skipped == 0 {
+        return Summary.Clean(applied)
+    }
+    return Summary.WithErrors(applied, skipped)
+}
+
+func show(s: Summary) -> String {
+    match s {
+        Summary.Clean(n) -> return "clean, {n} events"
+        Summary.WithErrors(ok, bad) -> return "{ok} applied, {bad} skipped"
+    }
+}
+
+func print_ledger(ledger: Map[String, Int]) {
+    var names = ledger.keys()
+    names.sort()
+    var total = 0
+    for name in names {
+        total += ledger.get(name)
+        println("  {name}: {ledger.get(name)}")
+    }
+    println("  total {total}")
+}
+
+func main() {
+    var ledger = Map[String, Int]()
+    val day1 = [
+        Event.Opened("ann"),
+        Event.Opened("bob"),
+        Event.Deposited("ann", 1000),
+        Event.Transferred("ann", "bob", 400),
+        Event.Withdrew("bob", 150),
+    ]
+    println(show(replay(ledger, day1)))
+    print_ledger(ledger)
+    val day2 = [
+        Event.Opened("ann"),
+        Event.Deposited("cy", 5),
+        Event.Withdrew("bob", 300),
+        Event.Transferred("bob", "ann", 250),
+        Event.Closed("ann"),
+        Event.Closed("bob"),
+        Event.Transferred("ann", "dan", 1),
+        Event.Opened("cy"),
+    ]
+    println(show(replay(ledger, day2)))
+    print_ledger(ledger)
+}

@@ -1,0 +1,7 @@
+true true false true
+cash=1700 equity=9800
+ACME 30 cost=3300 value=3600 profit=300
+ZETA 100 cost=5000 value=4500 profit=-500
+sold ZETA profit=-500 again=0
+cash=6200 holdings=1 equity=8900
+ACME 30 cost=3300 value=2700 profit=-600

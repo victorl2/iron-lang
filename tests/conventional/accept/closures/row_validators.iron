@@ -1,0 +1,82 @@
+// Validation rules as a list of named checks; each returns an error text
+// or null. Rules are built by functions that capture their limits.
+object Row {
+    val line: Int
+    val symbol: String
+    val qty: Int
+    val price: Int
+}
+
+object Rule {
+    val name: String
+    val check: func(Row) -> String?
+}
+
+func positive_qty() -> Rule {
+    return Rule("qty", func(r: Row) -> String? {
+        if r.qty <= 0 {
+            return "quantity {r.qty} is not positive"
+        }
+        return null
+    })
+}
+
+func price_between(lo: Int, hi: Int) -> Rule {
+    return Rule("price", func(r: Row) -> String? {
+        if r.price < lo or r.price > hi {
+            return "price {r.price} outside {lo}..{hi}"
+        }
+        return null
+    })
+}
+
+func known_symbol(symbols: [String]) -> Rule {
+    val known = symbols.copy()
+    var table = Set[String]()
+    for s in known {
+        table.add(s)
+    }
+    return Rule("symbol", func(r: Row) -> String? {
+        if table.has(r.symbol) {
+            return null
+        }
+        return "unknown symbol {r.symbol}"
+    })
+}
+
+func validate(rows: [Row], rules: [Rule]) -> [String] {
+    var errors: [String] = []
+    for r in rows {
+        for rule in rules {
+            val problem = rule.check(r)
+            if problem != null {
+                errors.push("line {r.line} [{rule.name}]: {problem}")
+            }
+        }
+    }
+    return errors
+}
+
+func main() {
+    val rows = [
+        Row(1, "ACME", 100, 20),
+        Row(2, "ACME", 0, 20),
+        Row(3, "ZZZZ", 5, 20),
+        Row(4, "BOLT", -3, 99999),
+        Row(5, "BOLT", 7, 310),
+    ]
+    val rules = [positive_qty(), price_between(1, 1000), known_symbol(["ACME", "BOLT"])]
+    val errors = validate(rows, rules)
+    println("{errors.len()} problems")
+    for e in errors {
+        println(e)
+    }
+
+    val strict = [price_between(15, 25)]
+    println("{validate(rows, strict).len()} with the narrow price rule")
+
+    val clean = rows.filter(func(r) {
+        return validate([r], rules).len() == 0
+    })
+    println("clean lines: {",".join(clean.map(func(r: Row) -> String { return "{r.line}" }))}")
+}

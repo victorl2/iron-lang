@@ -1,0 +1,34 @@
+// expect: E0379
+// A parallel `for` over the day's trades: every iteration books into one
+// shared ledger object through its method, with no Mutex around it.
+object Trade {
+    val account: String
+    val amount: Int
+}
+
+object Ledger {
+    var lines: [String]
+    var total: Int
+
+    init() {
+        self.lines = []
+        self.total = 0
+    }
+
+    func book(t: Trade) {
+        self.lines.push("{t.account} {t.amount}")
+        self.total += t.amount
+    }
+}
+
+func main() {
+    var trades: [Trade] = []
+    for i in range(100000) {
+        trades.push(Trade("acct{i % 7}", i % 50))
+    }
+    val ledger = shared Ledger()
+    for t in trades parallel {
+        ledger.book(t)
+    }
+    println("{ledger.lines.len()} lines, total {ledger.total}")
+}

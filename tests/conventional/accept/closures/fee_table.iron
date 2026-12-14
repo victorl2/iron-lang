@@ -1,0 +1,71 @@
+// Function values in a map: a fee schedule keyed by venue.
+func flat(fee: Int) -> func(Int) -> Int {
+    return func(notional: Int) -> Int { return fee }
+}
+
+func basis_points(bps: Int) -> func(Int) -> Int {
+    return func(notional: Int) -> Int { return notional * bps / 10000 }
+}
+
+func capped(inner: func(Int) -> Int, cap: Int) -> func(Int) -> Int {
+    return func(notional: Int) -> Int {
+        val fee = inner(notional)
+        if fee > cap {
+            return cap
+        }
+        return fee
+    }
+}
+
+func free_trade(notional: Int) -> Int {
+    return 0
+}
+
+object Trade {
+    val venue: String
+    val notional: Int
+}
+
+func main() {
+    var fees = Map[String, func(Int) -> Int]()
+    fees.put("NYX", flat(150))
+    fees.put("LSX", basis_points(25))
+    fees.put("TKO", capped(basis_points(40), 500))
+    fees.put("DARK", free_trade)
+
+    val trades = [
+        Trade("NYX", 10000),
+        Trade("LSX", 10000),
+        Trade("TKO", 10000),
+        Trade("TKO", 1000000),
+        Trade("DARK", 50000),
+        Trade("LSX", 480000),
+        Trade("OTC", 7000),
+    ]
+
+    var total = 0
+    for t in trades {
+        if fees.has(t.venue) {
+            val fee_of = fees.get(t.venue)
+            val fee = fee_of(t.notional)
+            total += fee
+            println("{t.venue} {t.notional} fee {fee}")
+        } else {
+            println("{t.venue} {t.notional} no schedule")
+        }
+    }
+    println("total {total}")
+
+    // replace one entry and price again
+    fees.put("NYX", basis_points(10))
+    val nyx = fees.get("NYX")
+    println("NYX now {nyx(10000)}")
+
+    var venues = fees.keys()
+    venues.sort()
+    val quotes = venues.map(func(v: String) -> String {
+        val f = fees.get(v)
+        return "{v}={f(200000)}"
+    })
+    println(" ".join(quotes))
+}

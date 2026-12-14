@@ -1,0 +1,41 @@
+// Jobs run on a named pool of two workers. Bound spawns on the pool are
+// awaited in order; spawn statements report through a channel.
+func settle(trade_id: Int, qty: Int, price: Int) -> Int {
+    return qty * price + trade_id
+}
+
+func main() {
+    val io = Pool("settlement", 2)
+    val a = spawn("a", io) {
+        return settle(1, 10, 100)
+    }
+    val b = spawn("b", io) {
+        return settle(2, 5, 40)
+    }
+    val c = spawn("c", io) {
+        return settle(3, 1, 7)
+    }
+    val ra = await a
+    val rb = await b
+    val rc = await c
+    println("settled {ra} {rb} {rc}")
+
+    val done = Channel[Int](8)
+    for i in range(6) {
+        spawn("notify", io) {
+            done.send(settle(i, i, 10))
+        }
+    }
+    var amounts: [Int] = []
+    for i in range(6) {
+        val amount: Int = done.recv()
+        amounts.push(amount)
+    }
+    amounts.sort()
+    var line = ""
+    for x in amounts {
+        line = line + " {x}"
+    }
+    println("notified{line}")
+    println("sum {amounts.sum()}")
+}

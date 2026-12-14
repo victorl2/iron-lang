@@ -1,0 +1,54 @@
+// Counters shared without a lock: an AtomicInt for the number of ticks seen
+// and for the largest price, an AtomicBool that tells the workers to stop
+// counting once a limit is reached.
+import atomic
+
+func raise_to(best: AtomicInt, price: Int) {
+    var cur = best.get()
+    while price > cur {
+        if best.compare_and_set(cur, price) {
+            return
+        }
+        cur = best.get()
+    }
+}
+
+func watch(prices: [Int], ticks: AtomicInt, best: AtomicInt) -> Int {
+    var n = 0
+    for p in prices {
+        ticks.add(1)
+        raise_to(best, p)
+        n += 1
+    }
+    return n
+}
+
+func main() {
+    val ticks = AtomicInt.new(0)
+    val best = AtomicInt.new(0)
+    val a = spawn("a") {
+        var prices: [Int] = []
+        for i in range(500) {
+            prices.push(100 + i % 37)
+        }
+        return watch(prices, ticks, best)
+    }
+    val b = spawn("b") {
+        var prices: [Int] = []
+        for i in range(700) {
+            prices.push(90 + i % 53)
+        }
+        return watch(prices, ticks, best)
+    }
+    val na = await a
+    val nb = await b
+    println("ticks {ticks.get()} = {na} + {nb}")
+    println("best {best.get()}")
+
+    val armed = AtomicBool.new(false)
+    val first = armed.compare_and_set(false, true)
+    val second = armed.compare_and_set(false, true)
+    println("armed once: {first} {second} {armed.get()}")
+    val before = ticks.swap(0)
+    println("reset from {before} to {ticks.get()}")
+}

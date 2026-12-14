@@ -1,0 +1,37 @@
+// expect: E0377
+// Orders that were only partly filled are put back on the queue by a
+// callback, while the loop that calls it is still reading the queue.
+object Order {
+    val id: Int
+    val qty: Int
+    val filled: Int
+
+    readonly func remaining() -> Int {
+        return self.qty - self.filled
+    }
+}
+
+object Stats {
+    var visited: Int
+    init() {
+        self.visited = 0
+    }
+}
+
+func settle(o: Order, var stats: Stats, requeue: func(Order) -> Void) {
+    stats.visited += 1
+    if o.remaining() > 0 {
+        requeue(Order(o.id + 100, o.remaining(), 0))
+    }
+}
+
+func main() {
+    var queue = [Order(1, 100, 100), Order(2, 50, 20), Order(3, 10, 0)]
+    var stats = Stats()
+    for o in queue {
+        settle(o, stats, func(again: Order) {
+            queue.push(again)
+        })
+    }
+    println("{stats.visited} visited, {queue.len()} queued")
+}

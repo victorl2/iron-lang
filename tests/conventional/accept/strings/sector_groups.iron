@@ -1,0 +1,70 @@
+// Group instruments by sector from "SYMBOL:sector:weight" text and print
+// a report: a map of lists built up key by key.
+object Group {
+    var symbols: [String]
+    var weight: Int
+
+    init() {
+        self.symbols = []
+        self.weight = 0
+    }
+}
+
+func parse(text: String) -> Map[String, Group] {
+    var groups = Map[String, Group]()
+    for item in text.split(",") {
+        val parts = item.trim().split(":")
+        if parts.len() != 3 {
+            continue
+        }
+        val sector = parts[1].lower()
+        var g = Group()
+        if groups.has(sector) {
+            g = groups.get(sector)
+        }
+        g.symbols.push(parts[0])
+        g.weight += parts[2].to_int()
+        groups.put(sector, g.copy())
+    }
+    return groups
+}
+
+func by_first_letter(symbols: [String]) -> Map[String, [String]] {
+    var index = Map[String, [String]]()
+    for s in symbols {
+        val key = s.char_at(0)
+        var bucket: [String] = []
+        if index.has(key) {
+            bucket = index.get(key)
+        }
+        bucket.push(s)
+        index.put(key, bucket.take())
+    }
+    return index
+}
+
+func main() {
+    val text = "ACME:Tech:30, ZED:energy:15, QQ:tech:10, bad, AXE:Energy:5, OAT:food:20, ARK:TECH:20"
+    val groups = parse(text)
+    var sectors = groups.keys()
+    sectors.sort()
+    var all: [String] = []
+    var total = 0
+    for sector in sectors {
+        val g = groups.get(sector)
+        var names = g.symbols.copy()
+        names.sort()
+        total += g.weight
+        println("{sector.pad_right(7, " ")}{g.weight.to_string().pad_left(3, " ")}%  {" ".join(names)}")
+        for n in names {
+            all.push(n)
+        }
+    }
+    println("total {total}% in {sectors.len()} sectors, {all.len()} symbols")
+    val index = by_first_letter(all)
+    var letters = index.keys()
+    letters.sort()
+    for letter in letters {
+        println("{letter}: {",".join(index.get(letter))}")
+    }
+}

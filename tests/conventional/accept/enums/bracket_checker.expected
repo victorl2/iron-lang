@@ -1,0 +1,9 @@
+sum(a[1], b[2]) | balanced, depth 2
+plain text      | balanced, depth 0
+((x)            | '(' never closed (1 open)
+f(a]) + 1       | '(' closed by ']' at 3
+) early         | unexpected ')' at 0
+<[()]>          | balanced, depth 3
+a[b(c<d         | '<' never closed (3 open)
+                | balanced, depth 0
+4 of 8 balanced

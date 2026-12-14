@@ -1,0 +1,60 @@
+// A small backtest: load daily bars from CSV text, run a moving-average crossover
+// per symbol, trade a fixed budget and report the result.
+import bars
+import crossover
+import portfolio
+import report
+
+val DATA = """day,symbol,close,volume
+1,VALE,100,1000
+1,PETR,50,2000
+2,VALE,102,1100
+2,PETR,49,1500
+3,VALE,104,900
+3,PETR,48,1800
+4,VALE,103,1200
+4,PETR,50,2500
+5,VALE,99,3000
+5,PETR,53,2600
+6,VALE,96,2800
+6,PETR,55,2400
+7,VALE,98,1000
+7,PETR,54,1000
+8,VALE,105,1900
+8,PETR,51,2200
+# two rows that cannot be used
+9,VALE,abc,10
+10,VALE,100
+"""
+
+val BUDGET = 2000
+
+func run(bars: [Bar], var portfolio: Portfolio) -> [Int] {
+    var strategy = Crossover(2, 4)
+    var curve: [Int] = []
+    var day = 1
+    while day <= last_day(bars) {
+        for bar in bars_of_day(bars, day) {
+            portfolio.mark(bar.symbol, bar.close)
+            match strategy.on_bar(bar) {
+                Action.Buy -> portfolio.buy(day, bar.symbol, BUDGET / bar.close, bar.close)
+                Action.Sell -> portfolio.sell_all(day, bar.symbol, bar.close)
+                Action.Hold -> {}
+            }
+        }
+        curve.push(portfolio.equity())
+        day += 1
+    }
+    return curve
+}
+
+func main() {
+    val loaded = load_bars(DATA)
+    print_load(loaded)
+    print_symbols(group_by_symbol(loaded.bars))
+    var portfolio = Portfolio(10000)
+    val curve = run(loaded.bars, portfolio)
+    print_trades(portfolio.trade_list())
+    print_results(portfolio)
+    print_curve(curve)
+}

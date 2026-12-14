@@ -1,0 +1,36 @@
+// expect: E0377
+// Mistake: the price callback kept in a field of the feed clears the
+// feed's price list while the feed is replaying it (a "stop" that empties
+// the list instead of setting a flag).
+object Feed {
+    var prices: [Int]
+    var on_price: func(Int) -> Void
+
+    init(prices: [Int]) {
+        self.prices = prices.copy()
+        self.on_price = func(p: Int) {}
+    }
+
+    func replay() {
+        for p in self.prices {
+            self.on_price(p)
+        }
+    }
+}
+
+func main() {
+    val feed = shared Feed([101, 102, 99, 250, 103, 104, 98, 97, 105])
+    var total = 0
+    var count = 0
+    feed.on_price = func(p: Int) {
+        if p > 200 {
+            // a bad tick: stop the replay
+            feed.prices.clear()
+            return
+        }
+        total += p
+        count += 1
+    }
+    feed.replay()
+    println("{count} prices, total {total}")
+}

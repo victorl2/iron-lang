@@ -1,0 +1,95 @@
+// An order's audit trail: strings appended through fields, list elements,
+// var parameters and a closure, then printed with deferred footers.
+val SEP = " | "
+var events_logged = 0
+
+object Audit {
+    val order_id: Int
+    var summary: String
+    var lines: [String]
+
+    init(order_id: Int) {
+        self.order_id = order_id
+        self.summary = ""
+        self.lines = []
+    }
+
+    func record(what: String) {
+        events_logged += 1
+        self.lines.push("{self.lines.len() + 1}. {what}")
+        if self.summary.len() > 0 {
+            self.summary += SEP
+        }
+        self.summary += what.split(" ")[0]
+    }
+
+    func annotate(index: Int, note: String) {
+        self.lines[index] += " [" + note + "]"
+    }
+
+    readonly func last() -> String? {
+        if self.lines.len() == 0 {
+            return null
+        }
+        return self.lines[self.lines.len() - 1]
+    }
+}
+
+func append_tag(var text: String, tag: String) {
+    if not text.ends_with(".") {
+        text += "."
+    }
+    text += " #" + tag
+}
+
+func set_if_missing(var slot: String?, value: String) -> Bool {
+    if slot != null {
+        return false
+    }
+    slot = value
+    return true
+}
+
+func print_trail(a: Audit) {
+    println("order {a.order_id}")
+    defer println("end of order {a.order_id}")
+    defer println("  ({a.lines.len()} lines)")
+    for line in a.lines {
+        println("  " + line)
+    }
+}
+
+func main() {
+    var audit = Audit(42)
+    println("{audit.last()}")
+    audit.record("received buy 100 ACME")
+    audit.record("routed to venue X")
+    audit.record("filled 60 at 12.5")
+    audit.record("filled 40 at 12.75")
+    audit.annotate(1, "latency 3ms")
+    audit.annotate(3, "complete")
+    print_trail(audit)
+    println(audit.summary)
+
+    var comment = "Reviewed by desk"
+    append_tag(comment, "ok")
+    append_tag(comment, "t+1")
+    println(comment)
+
+    var owner: String? = null
+    val first = set_if_missing(owner, "ada")
+    val second = set_if_missing(owner, "bob")
+    println("{first} {second} {owner}")
+
+    var seen = ""
+    var widest = 0
+    audit.lines.forEach(func(line: String) {
+        seen += line.substring(0, 1)
+        widest = max(widest, line.len())
+    })
+    println("{seen} {widest} {events_logged}")
+    val last = audit.last()
+    if last != null {
+        println(last.upper())
+    }
+}

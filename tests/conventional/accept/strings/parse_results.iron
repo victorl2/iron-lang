@@ -1,0 +1,98 @@
+// A parsing pipeline that reports why a row is bad: a Result with a
+// String error threaded through several steps.
+enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+object Row {
+    val account: String
+    val amount_cents: Int
+    val currency: String
+}
+
+func parse_amount(text: String) -> Result[Int, String] {
+    val t = text.trim()
+    if t.len() == 0 {
+        return Result.Err("empty amount")
+    }
+    var negative = false
+    var digits = t
+    if t.starts_with("-") {
+        negative = true
+        digits = t.substring(1, t.len())
+    }
+    val parts = digits.split(".")
+    if parts.len() > 2 {
+        return Result.Err("too many dots in '{t}'")
+    }
+    for p in parts {
+        for ch in p {
+            if ch < "0" or ch > "9" {
+                return Result.Err("unexpected '{ch}' in '{t}'")
+            }
+        }
+    }
+    var cents = parts[0].to_int() * 100
+    if parts.len() == 2 {
+        if parts[1].len() > 2 {
+            return Result.Err("more than two decimals in '{t}'")
+        }
+        cents += parts[1].pad_right(2, "0").to_int()
+    }
+    if negative {
+        cents = -cents
+    }
+    return Result.Ok(cents)
+}
+
+func parse_row(line: String) -> Result[Row, String] {
+    val cols = line.split(";")
+    if cols.len() != 3 {
+        return Result.Err("expected 3 columns, found {cols.len()}")
+    }
+    val account = cols[0].trim()
+    if not account.starts_with("AC-") {
+        return Result.Err("bad account '{account}'")
+    }
+    val currency = cols[2].trim().upper()
+    if currency.len() != 3 {
+        return Result.Err("bad currency '{currency}'")
+    }
+    match parse_amount(cols[1]) {
+        Result.Ok(cents) -> return Result.Ok(Row(account, cents, currency))
+        Result.Err(why) -> return Result.Err("amount: " + why)
+    }
+    return Result.Err("unreachable")
+}
+
+func main() {
+    val lines = [
+        "AC-1; 100.50; usd",
+        "AC-2; -7.5; EUR",
+        "AC-3; 12; gbp",
+        "AC-4; 1.2.3; usd",
+        "AC-5; 9.999; usd",
+        "XX-6; 5; usd",
+        "AC-7; 5",
+        "AC-8; 4o; usd",
+        "AC-9; ; usd",
+        "AC-10; 3; dollars",
+    ]
+    var total = 0
+    var errors: [String] = []
+    for i in range(lines.len()) {
+        match parse_row(lines[i]) {
+            Result.Ok(row) -> {
+                total += row.amount_cents
+                println("{row.account.pad_right(6, " ")}{row.amount_cents.to_string().pad_left(7, " ")} {row.currency}")
+            }
+            Result.Err(why) -> errors.push("line {i + 1}: {why}")
+        }
+    }
+    println("total cents {total}")
+    println("{errors.len()} errors")
+    for e in errors {
+        println("  " + e)
+    }
+}

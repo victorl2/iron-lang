@@ -1,0 +1,56 @@
+// State a task writes and the starter reads only after the await: a shared
+// object, a captured var, and a loop that starts and awaits one task a turn.
+object Stats {
+    var count: Int
+    var total: Int
+    var largest: Int
+
+    init() {
+        self.count = 0
+        self.total = 0
+        self.largest = 0
+    }
+
+    func add(x: Int) {
+        self.count += 1
+        self.total += x
+        if x > self.largest {
+            self.largest = x
+        }
+    }
+}
+
+func main() {
+    val stats = shared Stats()
+    val sizes = [40, 15, 90, 5, 60]
+    val t = spawn("sizes") {
+        for s in sizes {
+            stats.add(s)
+        }
+        return 0
+    }
+    await t
+    println("count {stats.count} total {stats.total} largest {stats.largest}")
+
+    var checksum = 0
+    val c = spawn("checksum") {
+        for s in sizes {
+            checksum = checksum * 31 + s
+        }
+        return 0
+    }
+    await c
+    println("checksum {checksum}")
+
+    var running = 0
+    for round in range(4) {
+        val base = running
+        val step = spawn("step") {
+            return base + round * 10
+        }
+        running = await step
+        stats.add(running)
+    }
+    println("running {running}")
+    println("count {stats.count} total {stats.total} largest {stats.largest}")
+}

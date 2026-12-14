@@ -1,0 +1,71 @@
+// Rulebook: reads bars, builds trading rules from a configuration line,
+// backtests each and prints a ranked table.
+import bars
+import indicators
+import rules
+import backtest
+import table
+
+func show_series(name: String, values: [Int]) {
+    println("{name}: {" ".join(values.map(func(v: Int) -> String { return "{v}" }))}")
+}
+
+func main() {
+    var skipped = 0
+    val bars = parse_bars(sample_csv(), func(line: String) { skipped += 1 })
+    println("{bars.len()} bars, {skipped} lines skipped")
+
+    val prices = closes(bars)
+    show_series("close", prices)
+    show_series("sma3", series(sma(3), prices))
+    show_series("high2", series(highest(2), prices))
+    show_series("prev high2", series(delayed(highest(2), 0), prices))
+
+    val complaints: shared [String] = shared []
+    var signals = from_config("above:3,breakout:2,trend:9,busy:1500,busy", func(entry: String) {
+        complaints.push(entry)
+    })
+    signals.push(opposite(above_average(3)))
+    signals.push(both(above_average(3), busy_up(1500)))
+    println("{signals.len()} signals; ignored: {", ".join(complaints.copy())}")
+
+    var engine = Engine(10)
+    var sides = Map[String, Int]()
+    var notional = 0
+    val trail: shared [String] = shared []
+    engine.on_fill(func(f: Fill) {
+        sides.put(f.side, sides.get_or(f.side, 0) + 1)
+        notional += f.price * f.qty
+    })
+    engine.on_fill(func(f: Fill) {
+        trail.push("{f.strategy} d{f.day} {f.side} {f.price}")
+    })
+
+    var outcomes = signals.map(func(s: Signal) -> Outcome { return engine.run(s, bars) })
+    println("fills: {sides.get("B")} buys, {sides.get("S")} sells, notional {notional}")
+
+    val by_pnl = func(a: Outcome, b: Outcome) -> Bool { return a.pnl > b.pnl }
+    val by_name = func(a: Outcome, b: Outcome) -> Bool { return a.name < b.name }
+    sort_by(outcomes, then_by(by_pnl, by_name))
+    for line in render(standard_columns(), outcomes) {
+        println(line)
+    }
+
+    val best = outcomes[0]
+    val prefix = best.name + " "
+    val best_fills = trail.copy().filter(func(line) { return line.starts_with(prefix) })
+    println("{best.name}: {best_fills.len()} fills")
+    for line in best_fills {
+        println("  " + line.substring(prefix.len(), line.len()))
+    }
+
+    val profitable = outcomes.filter(func(o) { return o.pnl > 0 })
+    val total = outcomes.reduce(0, func(acc: Int, o: Outcome) -> Int { return acc + o.pnl })
+    val busiest = outcomes.reduce(outcomes[0], func(acc: Outcome, o: Outcome) -> Outcome {
+        if o.days > acc.days {
+            return o
+        }
+        return acc
+    })
+    println("{profitable.len()} of {outcomes.len()} profitable, total pnl {total}, most days in market: {busiest.name}")
+}

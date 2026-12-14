@@ -1,0 +1,75 @@
+// A matching task owns the resting sell orders. Buy orders arrive on one
+// channel and the fills go back on another; a buy with quantity 0 ends the
+// session and the task returns what is left of the book.
+object Sell {
+    val price: Int
+    var qty: Int
+
+    init(price: Int, qty: Int) {
+        self.price = price
+        self.qty = qty
+    }
+}
+
+object Buy {
+    val id: Int
+    val limit: Int
+    val qty: Int
+}
+
+object Fill {
+    val buy_id: Int
+    val qty: Int
+    val cost: Int
+}
+
+func match_buy(var book: [Sell], b: Buy) -> Fill {
+    var want = b.qty
+    var cost = 0
+    var i = 0
+    while i < book.len() and want > 0 {
+        if book[i].price <= b.limit and book[i].qty > 0 {
+            val take = min(want, book[i].qty)
+            book[i].qty -= take
+            want -= take
+            cost += take * book[i].price
+        }
+        i += 1
+    }
+    return Fill(b.id, b.qty - want, cost)
+}
+
+func main() {
+    val buys = Channel[Buy](2)
+    val fills = Channel[Fill](2)
+    val matcher = spawn("matcher") {
+        var book: [Sell] = [Sell(100, 30), Sell(101, 50), Sell(103, 20), Sell(105, 100)]
+        var open = true
+        while open {
+            val b: Buy = buys.recv()
+            if b.qty == 0 {
+                open = false
+            } else {
+                fills.send(match_buy(book, b))
+            }
+        }
+        var left = 0
+        for s in book {
+            left += s.qty
+        }
+        return left
+    }
+    val incoming: [Buy] = [Buy(1, 100, 20), Buy(2, 101, 40), Buy(3, 99, 10), Buy(4, 104, 60), Buy(5, 110, 500)]
+    var bought = 0
+    var spent = 0
+    for b in incoming {
+        buys.send(b)
+        val f: Fill = fills.recv()
+        println("buy {f.buy_id}: wanted {b.qty} got {f.qty} for {f.cost}")
+        bought += f.qty
+        spent += f.cost
+    }
+    buys.send(Buy(0, 0, 0))
+    val left = await matcher
+    println("bought {bought} spent {spent} left on book {left}")
+}

@@ -1,0 +1,72 @@
+// A grid (list of lists) of results by strategy and day: sums, transpose, edits and a snapshot.
+func make_grid(rows: Int, cols: Int) -> [[Int]] {
+    var g: [[Int]] = []
+    for r in range(rows) {
+        g.push(fill(cols, 0))
+    }
+    return g
+}
+
+func transpose(g: [[Int]]) -> [[Int]] {
+    var t = make_grid(g[0].len(), g.len())
+    for r in range(g.len()) {
+        for c in range(g[r].len()) {
+            t[c][r] = g[r][c]
+        }
+    }
+    return t
+}
+
+func row_sums(g: [[Int]]) -> [Int] {
+    var out: [Int] = []
+    for row in g {
+        out.push(row.sum())
+    }
+    return out
+}
+
+func join_ints(xs: [Int]) -> String {
+    var parts: [String] = []
+    for x in xs {
+        parts.push("{x}")
+    }
+    return " ".join(parts)
+}
+
+func show(g: [[Int]]) {
+    for row in g {
+        println(join_ints(row))
+    }
+}
+
+func main() {
+    var g = make_grid(3, 4)
+    for r in range(3) {
+        for c in range(4) {
+            g[r][c] = (r + 1) * 10 - c * 7
+        }
+    }
+    show(g)
+    println("row sums {join_ints(row_sums(g))}")
+    val t = transpose(g)
+    println("col sums {join_ints(row_sums(t))}")
+    println("transposed {t.len()}x{t[0].len()} first row {join_ints(t[0])}")
+    val snapshot = g.copy()
+    g[1][2] = 100
+    g[0].push(5)
+    g.remove(2)
+    println("after edit:")
+    show(g)
+    println("snapshot keeps {snapshot[1][2]} and {snapshot.len()} rows")
+    var best_r = 0
+    var best_c = 0
+    for r in range(g.len()) {
+        for c in range(g[r].len()) {
+            if g[r][c] > g[best_r][best_c] {
+                best_r = r
+                best_c = c
+            }
+        }
+    }
+    println("best {g[best_r][best_c]} at {best_r},{best_c}")
+}

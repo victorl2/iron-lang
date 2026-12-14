@@ -1,0 +1,105 @@
+// An account object that holds an interface value in a field (its
+// commission schedule), replaces it at run time, and an optional one.
+interface Schedule {
+    readonly func commission(notional: Int) -> Int
+    readonly func name() -> String
+}
+
+object Retail impl Schedule {
+    readonly func commission(notional: Int) -> Int {
+        return max(100, notional / 200)
+    }
+    readonly func name() -> String {
+        return "retail"
+    }
+}
+
+object Tiered impl Schedule {
+    val breakpoints: [Int]
+    val rates: [Int]
+
+    // rates are in hundredths of a percent, one more rate than breakpoints.
+    readonly func commission(notional: Int) -> Int {
+        var i = 0
+        while i < self.breakpoints.len() and notional >= self.breakpoints[i] {
+            i += 1
+        }
+        return notional * self.rates[i] / 10000
+    }
+    readonly func name() -> String {
+        return "tiered({self.rates.len()})"
+    }
+}
+
+object Account {
+    val owner: String
+    var cash: Int
+    var schedule: Schedule
+    var promo: Schedule?
+    var paid: Int
+
+    init(owner: String, cash: Int, schedule: Schedule) {
+        self.owner = owner
+        self.cash = cash
+        self.schedule = schedule.copy()
+        self.promo = null
+        self.paid = 0
+    }
+
+    func upgrade(s: Schedule) {
+        self.schedule = s.copy()
+    }
+
+    func start_promo(s: Schedule) {
+        self.promo = s.copy()
+    }
+
+    func end_promo() {
+        self.promo = null
+    }
+
+    readonly func quote(notional: Int) -> Int {
+        var c = self.schedule.commission(notional)
+        if self.promo != null {
+            c = min(c, self.promo.commission(notional))
+        }
+        return c
+    }
+
+    func trade(notional: Int) -> Bool {
+        val c = self.quote(notional)
+        if notional + c > self.cash {
+            return false
+        }
+        self.cash -= notional + c
+        self.paid += c
+        return true
+    }
+
+    readonly func status() -> String {
+        var s = "{self.owner}: cash={self.cash} paid={self.paid} schedule={self.schedule.name()}"
+        if self.promo != null {
+            s += " +promo"
+        }
+        return s
+    }
+}
+
+func main() {
+    var acct = Account("ann", 200000, Retail())
+    println("{acct.quote(10000)} {acct.quote(50000)} {acct.trade(50000)}")
+    println(acct.status())
+
+    val tiers = Tiered([20000, 100000], [40, 25, 10])
+    println("{tiers.commission(10000)} {tiers.commission(20000)} {tiers.commission(100000)}")
+    acct.upgrade(tiers)
+    println("{acct.quote(10000)} {acct.trade(60000)} {acct.trade(100000)}")
+    println(acct.status())
+
+    acct.start_promo(Retail())
+    println("{acct.quote(10000)} {acct.quote(60000)} {acct.trade(10000)}")
+    println(acct.status())
+    acct.end_promo()
+    println("{acct.quote(10000)} {tiers.name()}")
+    println(acct.status())
+}

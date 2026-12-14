@@ -1,0 +1,8 @@
+buy 100 ACME market [untagged] limit=null stop=null
+sell 50 ACME limit [take-profit] limit=12.5 stop=null
+buy 10 ZED stop [breakout] limit=null stop=48.25
+sell 10 ZED stop-limit [untagged] limit=47 stop=47.5
+rejected
+rejected
+4 of 6 valid, exposure 1387.5
+true true true

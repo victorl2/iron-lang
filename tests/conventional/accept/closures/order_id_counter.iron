@@ -1,0 +1,66 @@
+// Counter closures: each generator keeps its own count after the function
+// that made it has returned.
+func make_counter(start: Int, step: Int) -> func() -> Int {
+    var next = start
+    return func() -> Int {
+        val id = next
+        next += step
+        return id
+    }
+}
+
+func make_labeler(prefix: String) -> func() -> String {
+    var n = 0
+    return func() -> String {
+        n += 1
+        return "{prefix}-{n}"
+    }
+}
+
+object Order {
+    val id: Int
+    val tag: String
+    val qty: Int
+}
+
+func main() {
+    val order_ids = make_counter(1000, 1)
+    val fill_ids = make_counter(1, 2)
+    val buy_tag = make_labeler("BUY")
+    val sell_tag = make_labeler("SELL")
+
+    var orders: [Order] = []
+    val quantities = [10, -5, 20, -7, 3]
+    for q in quantities {
+        if q > 0 {
+            orders.push(Order(order_ids(), buy_tag(), q))
+        } else {
+            orders.push(Order(order_ids(), sell_tag(), 0 - q))
+        }
+    }
+    for o in orders {
+        println("{o.id} {o.tag} {o.qty}")
+    }
+    println("fills {fill_ids()} {fill_ids()} {fill_ids()}")
+    println("next order {order_ids()}")
+
+    // a copy of a counter shares its count
+    val same = order_ids
+    println("{same()} {order_ids()}")
+
+    // two closures over one var
+    var balance = 100
+    val deposit = func(n: Int) { balance += n }
+    val withdraw = func(n: Int) -> Bool {
+        if n > balance {
+            return false
+        }
+        balance -= n
+        return true
+    }
+    deposit(50)
+    println("{withdraw(120)} {balance}")
+    println("{withdraw(120)} {balance}")
+    balance = 500
+    println("{withdraw(120)} {balance}")
+}

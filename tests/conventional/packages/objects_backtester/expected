@@ -1,0 +1,26 @@
+ACME: 10 bars loaded, 2 rejected, last close 104
+ZETA: 8 bars loaded, 1 rejected, last close 52
+ACME: 4 strategies at 5 per order, longest warm-up 4
+ZETA: 4 strategies at 10 bps, longest warm-up 4
+
+strategy        symbol  trades  W/L  fees  max dd  final
+--------------  ------  ------  ---  ----  ------  -----
+buy-and-hold    ACME         1  0/0     5     784  10289
+crossover 2/4   ACME         3  0/1    15     465   9686
+breakout 3      ACME         1  0/0     5     465   9716
+take-profit 5%  ACME         3  1/0    15     784  10088
+buy-and-hold    ZETA         1  0/0     9    1791  10389
+crossover 2/4   ZETA         2  0/1    17    1583   8933
+breakout 3      ZETA         2  0/1    17    1583   8933
+take-profit 5%  ZETA         5  1/1    49     758  10183
+
+8 runs, 8 rows
+best: buy-and-hold on ZETA (10389)
+worst: crossover 2/4 on ZETA (8933)
+fees by symbol: ACME=40 ZETA=92
+fills of take-profit 5% on ZETA:
+  day 2 buy 192 @ 52 fee 9
+  day 4 sell 192 @ 57 fee 10
+  day 5 buy 182 @ 60 fee 10
+  day 6 sell 182 @ 56 fee 10
+  day 8 buy 195 @ 52 fee 10

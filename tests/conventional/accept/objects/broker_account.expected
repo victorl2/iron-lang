@@ -1,0 +1,9 @@
+100 250 true
+ann: cash=149750 paid=250 schedule=retail
+40 50 100
+40 true false
+ann: cash=89600 paid=400 schedule=tiered(3)
+40 150 true
+ann: cash=79560 paid=440 schedule=tiered(3) +promo
+40 tiered(3)
+ann: cash=79560 paid=440 schedule=tiered(3)

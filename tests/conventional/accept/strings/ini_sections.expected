@@ -1,0 +1,7 @@
+sections: default, acme, zed
+problem: line 10: expected key = value
+problem: line 11: unterminated section
+acme: lot 100, currency USD, fee 0.5 bps, tick 0.01
+zed: lot 10, currency EUR, fee 1.5 bps, tick 0.25
+qq: no lot, currency USD, fee 1.5 bps, tick 0.01
+3 true 0.5

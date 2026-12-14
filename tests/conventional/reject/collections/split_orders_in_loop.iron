@@ -1,0 +1,29 @@
+// expect: E0377
+// Splits every oversized order into child orders while walking the order list:
+// the helper appends to the list the loop is iterating.
+object Order {
+    val id: Int
+    val qty: Int
+}
+
+func add_children(var orders: [Order], parent: Order, max_qty: Int) {
+    var left = parent.qty - max_qty
+    var n = 1
+    while left > 0 {
+        orders.push(Order(parent.id * 100 + n, min(left, max_qty)))
+        left -= max_qty
+        n += 1
+    }
+}
+
+func main() {
+    var orders = [Order(1, 250), Order(2, 40), Order(3, 120), Order(4, 310), Order(5, 90), Order(6, 180)]
+    var total = 0
+    for o in orders {
+        if o.qty > 100 {
+            add_children(orders, o, 100)
+        }
+        total += min(o.qty, 100)
+    }
+    println("{orders.len()} orders, total {total}")
+}

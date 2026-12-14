@@ -1,0 +1,5 @@
+finished before flush: 2
+[0] o=100 h=103 l=99 c=99 v=8
+[60] o=99 h=104 l=99 c=104 v=5
+[180] o=110 h=111 l=108 c=111 v=11
+bars=3 up=2 widest=5

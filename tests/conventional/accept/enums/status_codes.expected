@@ -1,0 +1,13 @@
+0 (normal) attempt 1: Accepted -> proceed
+1 (normal) attempt 1: Accepted -> proceed
+17 (normal) attempt 1: Duplicate -> skip
+29 (normal) attempt 1: Throttled -> retry in 250ms
+29 (normal) attempt 2: Throttled -> retry in 500ms
+29 (normal) attempt 3: Throttled -> give up
+40 (normal) attempt 1: Rejected -> give up
+42 (normal) attempt 1: Rejected -> give up
+503 (server) attempt 1: Unknown -> retry in 1000ms
+503 (server) attempt 2: Unknown -> give up
+999 (other) attempt 1: Unknown -> retry in 1000ms
+77 (normal) attempt 1: Unknown -> give up
+total wait 2750ms, gave up 5 times

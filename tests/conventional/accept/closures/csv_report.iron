@@ -1,0 +1,77 @@
+// Parsing CSV text into rows and summarising them with closures.
+object Fill {
+    val day: String
+    val symbol: String
+    val side: String
+    val qty: Int
+    val price: Int
+
+    readonly func signed_qty() -> Int {
+        if self.side == "S" {
+            return 0 - self.qty
+        }
+        return self.qty
+    }
+}
+
+func parse_fill(line: String) -> Fill {
+    val cols = line.split(",")
+    return Fill(cols[0], cols[1], cols[2], cols[3].to_int(), cols[4].to_int())
+}
+
+func sum_by(fills: [Fill], key: func(Fill) -> String, value: func(Fill) -> Int) -> Map[String, Int] {
+    var totals = Map[String, Int]()
+    for f in fills {
+        val k = key(f)
+        totals.put(k, totals.get_or(k, 0) + value(f))
+    }
+    return totals
+}
+
+func print_totals(title: String, totals: Map[String, Int]) {
+    var keys = totals.keys()
+    keys.sort()
+    val cells = keys.map(func(k: String) -> String { return "{k}={totals.get(k)}" })
+    println("{title}: {" ".join(cells)}")
+}
+
+func main() {
+    val text = "day,symbol,side,qty,price\n" +
+        "mon,ACME,B,100,20\n" +
+        "mon,BOLT,B,10,300\n" +
+        "tue,ACME,S,40,22\n" +
+        "tue,BOLT,B,5,310\n" +
+        "wed,ACME,S,60,21\n" +
+        "wed,CRUX,B,1000,3\n" +
+        "wed,BOLT,S,15,320"
+
+    val lines = text.split("\n")
+    val header = lines[0].split(",")
+    val body = lines[1..lines.len()]
+    val fills = body.map(func(line: String) -> Fill { return parse_fill(line) })
+    println("{header.len()} columns, {fills.len()} fills")
+
+    val position = sum_by(fills, func(f) { return f.symbol }, func(f) { return f.signed_qty() })
+    print_totals("position", position)
+
+    val cash = sum_by(fills, func(f) { return f.symbol }, func(f) { return 0 - f.signed_qty() * f.price })
+    print_totals("cash", cash)
+
+    val traded = sum_by(fills, func(f) { return f.day }, func(f) { return f.qty * f.price })
+    print_totals("traded", traded)
+
+    val count = sum_by(fills, func(f) { return f.side }, func(f) { return 1 })
+    print_totals("count", count)
+
+    val sells = fills.filter(func(f) { return f.side == "S" })
+    val best = sells.reduce(0, func(acc: Int, f: Fill) -> Int {
+        if f.price > acc {
+            return f.price
+        }
+        return acc
+    })
+    println("sells {sells.len()} best price {best}")
+
+    val closed = position.keys().filter(func(k) { return position.get(k) == 0 })
+    println("flat: {",".join(closed)}")
+}

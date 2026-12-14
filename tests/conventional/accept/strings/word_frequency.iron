@@ -1,0 +1,48 @@
+// Count words in a news headline feed: lower-case, strip punctuation,
+// count in a map, print the words in alphabetical order.
+func clean(word: String) -> String {
+    var w = word.lower()
+    for mark in [",", ".", "!", "?", ";", ":"] {
+        w = w.replace(mark, "")
+    }
+    return w
+}
+
+func count_words(text: String) -> Map[String, Int] {
+    var counts = Map[String, Int]()
+    for line in text.split("\n") {
+        for raw in line.split(" ") {
+            val w = clean(raw)
+            if w.len() == 0 {
+                continue
+            }
+            counts.put(w, counts.get_or(w, 0) + 1)
+        }
+    }
+    return counts
+}
+
+func main() {
+    val feed = """ACME beats estimates, shares rally!
+Shares of ZED fall; ACME steady.
+Rally fades:  ACME, ZED flat."""
+    val counts = count_words(feed)
+    var words = counts.keys()
+    words.sort()
+    println("distinct {words.len()}")
+    var longest = ""
+    var total = 0
+    for w in words {
+        val n = counts.get(w)
+        total += n
+        if w.len() > longest.len() {
+            longest = w
+        }
+        if n > 1 {
+            println("{w.pad_right(8, ".")} {n}")
+        }
+    }
+    println("total {total} longest {longest}")
+    val singles = words.filter(func(w: String) -> Bool { return w.len() <= 2 })
+    println("short words: {", ".join(singles)}")
+}

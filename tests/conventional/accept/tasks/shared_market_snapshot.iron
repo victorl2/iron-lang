@@ -1,0 +1,39 @@
+// A read-only market snapshot: an object whose fields are all `val`, held by
+// a `shared` handle that two tasks and the starter read at the same time.
+object Market {
+    val day: String
+    val symbols: [String]
+    val closes: [Int]
+
+    readonly func close_of(symbol: String) -> Int {
+        for i in range(self.symbols.len()) {
+            if self.symbols[i] == symbol {
+                return self.closes[i]
+            }
+        }
+        return 0
+    }
+}
+
+func value(market: shared Market, symbols: [String], qtys: [Int]) -> Int {
+    var total = 0
+    for i in range(symbols.len()) {
+        total += market.close_of(symbols[i]) * qtys[i]
+    }
+    return total
+}
+
+func main() {
+    val market = shared Market("2024-03-01", ["ACME", "ZETA", "BOLT"], [107, 49, 25])
+    val alice = spawn("alice") {
+        return value(market, ["ACME", "BOLT"], [10, 40])
+    }
+    val bob = spawn("bob") {
+        return value(market, ["ZETA", "ACME", "NOPE"], [100, -5, 3])
+    }
+    val index = market.closes.sum() / market.closes.len()
+    val a = await alice
+    val b = await bob
+    println("{market.day}: index {index}")
+    println("alice {a} bob {b} firm {a + b}")
+}

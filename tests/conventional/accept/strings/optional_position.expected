@@ -1,0 +1,10 @@
+ACME x100 stop=95 target=120
+ZED x20 target=60 (earnings)
+QQ x5
+ZED: slot 1 qty 20
+NOPE: no position
+ACME at 100: risk 500
+ZED at 61: risk null, exit: target hit
+QQ at 7: risk null
+ACME x100 target=120
+true

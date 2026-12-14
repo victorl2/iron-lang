@@ -1,0 +1,6 @@
+per-share 2c: 4400
+per-share 2c: fee=200 min=100 total=4400
+5 bps: fee=125 min=0 total=288
+flat: fee=300 min=0 total=900
+cheapest: 5 bps (288)
+cheapest for one share: 5 bps (0)

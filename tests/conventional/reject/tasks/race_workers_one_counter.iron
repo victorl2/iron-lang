@@ -1,0 +1,27 @@
+// expect: E0379
+// A worker per account, all adding to one captured counter. The handles are
+// kept and awaited later, so the workers run at the same time.
+object Account {
+    val name: String
+    val trades: Int
+}
+
+func main() {
+    val accounts: [Account] = [Account("ann", 400000), Account("bob", 250000), Account("cy", 350000)]
+    var processed = 0
+    var handles: [Task[Int]] = []
+    for a in accounts {
+        val h = spawn("account") {
+            for i in range(a.trades) {
+                processed += 1
+            }
+            return a.trades
+        }
+        handles.push(h.take())
+    }
+    var expected = 0
+    for i in range(handles.len()) {
+        expected += await handles[i]
+    }
+    println("processed {processed} of {expected}")
+}

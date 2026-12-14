@@ -1,0 +1,63 @@
+// Sort a list of orders in place by price then id, and a copy by quantity.
+object Order {
+    val id: Int
+    val price: Int
+    val qty: Int
+}
+
+func before(a: Order, b: Order) -> Bool {
+    if a.price != b.price {
+        return a.price < b.price
+    }
+    return a.id < b.id
+}
+
+func sort_orders(var xs: [Order]) {
+    var i = 1
+    while i < xs.len() {
+        val cur = xs[i]
+        var j = i - 1
+        while j >= 0 and before(cur, xs[j]) {
+            xs[j + 1] = xs[j]
+            j -= 1
+        }
+        xs[j + 1] = cur
+        i += 1
+    }
+}
+
+func sorted_by_qty_desc(xs: [Order]) -> [Order] {
+    var out = xs.copy()
+    for i in range(out.len()) {
+        var best = i
+        for j in range(out.len()) {
+            if j > i and out[j].qty > out[best].qty {
+                best = j
+            }
+        }
+        if best != i {
+            val tmp = out[i]
+            out[i] = out[best]
+            out[best] = tmp
+        }
+    }
+    return out
+}
+
+func ids(xs: [Order]) -> String {
+    var parts: [String] = []
+    for o in xs {
+        parts.push("{o.id}")
+    }
+    return " ".join(parts)
+}
+
+func main() {
+    var book = [Order(1, 1005, 10), Order(2, 1001, 40), Order(3, 1005, 5), Order(4, 999, 20), Order(5, 1001, 30)]
+    val by_qty = sorted_by_qty_desc(book)
+    sort_orders(book)
+    println("by price: {ids(book)}")
+    println("by qty:   {ids(by_qty)}")
+    println("cheapest {book[0].price} dearest {book[book.len() - 1].price}")
+    println("largest {by_qty[0].qty} smallest {by_qty[by_qty.len() - 1].qty}")
+}

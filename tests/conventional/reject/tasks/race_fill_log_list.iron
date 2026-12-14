@@ -1,0 +1,23 @@
+// expect: E0379
+// A task appends fills to a list while the starter totals the same list:
+// the list may be moved by a push in the middle of the loop that reads it.
+func total(xs: [Int]) -> Int {
+    var sum = 0
+    for x in xs {
+        sum += x
+    }
+    return sum
+}
+
+func main() {
+    var filled: [Int] = [100, 250]
+    val feed = spawn("feed") {
+        for i in range(1000) {
+            filled.push(i)
+        }
+        return 1000
+    }
+    val early = total(filled)
+    val sent = await feed
+    println("early total {early}, {sent} more fills, final {total(filled)}")
+}

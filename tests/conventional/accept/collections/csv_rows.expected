@@ -1,0 +1,8 @@
+rows 4 columns 4
+qty column 2 total 450
+missing column -1
+|date      |symbol|qty|price|
+|2024-01-02|VALE3 |100|6850 |
+|2024-01-02|PETR4 |300|3712 |
+|2024-01-03|VALE3 |50 |6901 |
+after edit: rows 5 total 510

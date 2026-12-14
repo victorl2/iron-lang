@@ -1,0 +1,4 @@
+ticks 1200 = 500 + 700
+best 142
+armed once: true false true
+reset from 1200 to 0

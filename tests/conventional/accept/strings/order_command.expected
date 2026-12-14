@@ -1,0 +1,9 @@
+ok:  Buy 100 ACME limit 1250 cents
+ok:  Sell 25 ZED at market
+err: unknown verb 'hold'
+err: bad quantity 'ten'
+err: bad price '1.5'
+err: expected '@' before the price
+ok:  Sell 9 QQ limit 700 cents
+err: expected 3 or 5 words, got 1
+3 of 8 accepted

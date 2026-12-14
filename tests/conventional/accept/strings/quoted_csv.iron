@@ -1,0 +1,70 @@
+// A CSV line splitter that understands quoted fields with commas and
+// doubled quotes, written as a character-by-character state machine.
+func split_csv(line: String) -> [String] {
+    var fields: [String] = []
+    var current = ""
+    var quoted = false
+    var i = 0
+    val n = line.len()
+    while i < n {
+        val ch = line.char_at(i)
+        if quoted {
+            if ch == "\"" {
+                if i + 1 < n and line.char_at(i + 1) == "\"" {
+                    current += "\""
+                    i += 1
+                } else {
+                    quoted = false
+                }
+            } else {
+                current += ch
+            }
+        } elif ch == "\"" {
+            quoted = true
+        } elif ch == "," {
+            fields.push(current)
+            current = ""
+        } else {
+            current += ch
+        }
+        i += 1
+    }
+    fields.push(current)
+    return fields
+}
+
+func quote_field(text: String) -> String {
+    if text.contains(",") or text.contains("\"") {
+        return "\"" + text.replace("\"", "\"\"") + "\""
+    }
+    return text
+}
+
+func to_csv(fields: [String]) -> String {
+    return ",".join(fields.map(func(f: String) -> String { return quote_field(f) }))
+}
+
+func main() {
+    val lines = [
+        "7,ACME,100,12.5",
+        "8,\"Zed, Inc.\",40,\"1,305.00\"",
+        "9,\"The \"\"Q\"\" fund\",,",
+        "",
+        "\"only\"",
+    ]
+    for line in lines {
+        val fields = split_csv(line)
+        var shown = ""
+        for f in fields {
+            shown += "[" + f + "]"
+        }
+        println("{fields.len()} {shown}")
+        val again = to_csv(fields)
+        if again != line {
+            println("  rewritten as {again}")
+        }
+    }
+    val row = split_csv(lines[1])
+    val amount = row[3].replace(",", "").to_float()
+    println("{row[1].len()} {amount * 2.0} {row[2].to_int() + 2}")
+}

@@ -1,0 +1,55 @@
+// Callbacks across tasks: workers take jobs (closures) from a channel and
+// report through a callback that is safe to call from any task.
+object Tally {
+    var done: Int
+    var total: Int
+
+    init() {
+        self.done = 0
+        self.total = 0
+    }
+}
+
+func run_worker(jobs: Channel[func(Int) -> Int], count: Int, seed: Int, report: threadsafe func(Int) -> Void) -> Int {
+    var handled = 0
+    for i in range(count) {
+        val job: func(Int) -> Int = jobs.recv()
+        report(job(seed))
+        handled += 1
+    }
+    return handled
+}
+
+func main() {
+    val jobs = Channel[func(Int) -> Int](8)
+    val tally = Mutex[Tally](Tally())
+
+    val report: threadsafe func(Int) -> Void = func(v: Int) {
+        val g = tally.lock()
+        var t = g.get()
+        t.done += 1
+        t.total += v
+        g.set(t)
+    }
+
+    val producer = spawn("producer") {
+        for i in range(6) {
+            val k = i + 1
+            jobs.send(func(x: Int) -> Int { return x * k })
+        }
+        return 6
+    }
+
+    val a = spawn("worker-a") {
+        return run_worker(jobs, 3, 10, report)
+    }
+    val b = spawn("worker-b") {
+        return run_worker(jobs, 3, 10, report)
+    }
+
+    val sent = await producer
+    val handled = (await a) + (await b)
+    val g = tally.lock()
+    val t = g.get()
+    println("sent {sent} handled {handled} done {t.done} total {t.total}")
+}

@@ -1,0 +1,133 @@
+// The desk owns the orders and applies commands to them. Every command
+// gives an event that says what changed, or a DeskError.
+import order
+import result
+import command
+
+pub enum Event {
+    Created(Int),
+    Traded(Int, Int, Bool),
+    Cancelled(Int, Int),
+    Amended(Int, Int, Int),
+    Rejected(Int),
+}
+
+pub object Desk {
+    pub var orders: [Order]
+    pub var bought: Int
+    pub var sold: Int
+
+    pub init() {
+        self.orders = []
+        self.bought = 0
+        self.sold = 0
+    }
+
+    readonly func index_of(id: Int) -> Int? {
+        var i = 0
+        while i < self.orders.len() {
+            if self.orders[i].id == id {
+                return i
+            }
+            i += 1
+        }
+        return null
+    }
+
+    // The index of a working order, or why the command cannot go on.
+    readonly func working(id: Int) -> Result[Int, DeskError] {
+        val at = self.index_of(id)
+        if at == null {
+            return Result.Err(DeskError.UnknownOrder(id))
+        }
+        if not self.orders[at].is_working() {
+            return Result.Err(DeskError.NotWorking(id, state_word(self.orders[at].state)))
+        }
+        return Result.Ok(at)
+    }
+
+    func fill(at: Int, qty: Int) -> Result[Event, DeskError] {
+        val id = self.orders[at].id
+        val done = self.orders[at].filled()
+        val total = self.orders[at].qty
+        if done + qty > total {
+            return Result.Err(DeskError.Overfill(id, total - done))
+        }
+        match self.orders[at].side {
+            Side.Buy -> self.bought += qty
+            Side.Sell -> self.sold += qty
+        }
+        if done + qty == total {
+            self.orders[at].state = State.Filled
+            return Result.Ok(Event.Traded(id, qty, true))
+        }
+        self.orders[at].state = State.Working(done + qty)
+        return Result.Ok(Event.Traded(id, qty, false))
+    }
+
+    func amend(at: Int, qty: Int) -> Result[Event, DeskError] {
+        val id = self.orders[at].id
+        val done = self.orders[at].filled()
+        if qty <= done {
+            return Result.Err(DeskError.AmendBelowFilled(id, done))
+        }
+        val before = self.orders[at].qty
+        self.orders[at].qty = qty
+        return Result.Ok(Event.Amended(id, before, qty))
+    }
+
+    func on_order(at: Int, cmd: Command) -> Result[Event, DeskError] {
+        val id = self.orders[at].id
+        match cmd {
+            Command.Fill(_, qty) -> return self.fill(at, qty)
+            Command.Amend(_, qty) -> return self.amend(at, qty)
+            Command.Cancel(_) -> {
+                val done = self.orders[at].filled()
+                self.orders[at].state = State.Cancelled(done)
+                return Result.Ok(Event.Cancelled(id, done))
+            }
+            Command.Reject(_, why) -> {
+                if self.orders[at].filled() > 0 {
+                    return Result.Err(DeskError.NotWorking(id, "partly filled"))
+                }
+                self.orders[at].state = State.Rejected(why)
+                return Result.Ok(Event.Rejected(id))
+            }
+            Command.New(_, _, _, _) -> return Result.Err(DeskError.UnknownOrder(id))
+        }
+    }
+
+    pub func apply(cmd: Command) -> Result[Event, DeskError] {
+        var id = 0
+        match cmd {
+            Command.New(owner, side, qty, kind) -> {
+                val next = self.orders.len() + 1
+                self.orders.push(Order(next, owner, side, qty, kind))
+                return Result.Ok(Event.Created(next))
+            }
+            Command.Fill(target, _) -> id = target
+            Command.Cancel(target) -> id = target
+            Command.Amend(target, _) -> id = target
+            Command.Reject(target, _) -> id = target
+        }
+        match self.working(id) {
+            Result.Err(e) -> return Result.Err(e)
+            Result.Ok(at) -> return self.on_order(at, cmd)
+        }
+    }
+}
+
+pub func event_text(ev: Event) -> String {
+    match ev {
+        Event.Created(id) -> return "order {id} created"
+        Event.Traded(id, qty, complete) -> {
+            if complete {
+                return "order {id} traded {qty}, complete"
+            }
+            return "order {id} traded {qty}"
+        }
+        Event.Cancelled(id, done) -> return "order {id} cancelled with {done} filled"
+        Event.Amended(id, before, after) -> return "order {id} amended {before} -> {after}"
+        Event.Rejected(id) -> return "order {id} rejected"
+    }
+}

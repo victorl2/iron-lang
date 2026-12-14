@@ -1,0 +1,87 @@
+// Merge time-ordered tick lists from several venues (a list of lists of objects) into one.
+object Tick {
+    val time: Int
+    val venue: String
+    val price: Int
+}
+
+func merge_two(a: [Tick], b: [Tick]) -> [Tick] {
+    var out: [Tick] = []
+    var i = 0
+    var j = 0
+    while i < a.len() and j < b.len() {
+        if a[i].time <= b[j].time {
+            out.push(a[i])
+            i += 1
+        } else {
+            out.push(b[j])
+            j += 1
+        }
+    }
+    while i < a.len() {
+        out.push(a[i])
+        i += 1
+    }
+    while j < b.len() {
+        out.push(b[j])
+        j += 1
+    }
+    return out
+}
+
+func merge_all(streams: [[Tick]]) -> [Tick] {
+    var merged: [Tick] = []
+    for s in streams {
+        merged = merge_two(merged, s)
+    }
+    return merged
+}
+
+func is_sorted(ticks: [Tick]) -> Bool {
+    var i = 1
+    while i < ticks.len() {
+        if ticks[i].time < ticks[i - 1].time {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+func main() {
+    val streams: [[Tick]] = [
+        [Tick(1, "X", 100), Tick(4, "X", 101), Tick(9, "X", 99)],
+        [Tick(2, "Y", 100), Tick(4, "Y", 102)],
+        [],
+        [Tick(3, "Z", 98), Tick(10, "Z", 97), Tick(11, "Z", 96)],
+    ]
+    val merged = merge_all(streams)
+    println("{merged.len()} ticks sorted {is_sorted(merged)}")
+    var parts: [String] = []
+    for t in merged {
+        parts.push("{t.time}{t.venue}")
+    }
+    println(" ".join(parts))
+    var last = Map[String, Int]()
+    for t in merged {
+        last.put(t.venue, t.price)
+    }
+    var venues = last.keys()
+    venues.sort()
+    var shown: [String] = []
+    for v in venues {
+        shown.push("{v}={last.get(v)}")
+    }
+    println(" ".join(shown))
+    var gap = 0
+    var at = 0
+    var i = 1
+    while i < merged.len() {
+        if merged[i].time - merged[i - 1].time > gap {
+            gap = merged[i].time - merged[i - 1].time
+            at = merged[i].time
+        }
+        i += 1
+    }
+    println("largest gap {gap} before time {at}")
+}

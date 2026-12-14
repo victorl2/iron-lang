@@ -1,0 +1,81 @@
+// Signals: a named rule that says, bar by bar, whether to be long.
+import bars
+import indicators
+
+pub object Signal {
+    pub val name: String
+    val wants_long: func(Bar) -> Bool
+
+    // The rule itself stays private to this file: a `pub` field cannot hold
+    // a function, so other files ask through this method.
+    pub readonly func wants(b: Bar) -> Bool {
+        return self.wants_long(b)
+    }
+}
+
+// Long while the close is above its own moving average.
+pub func above_average(window: Int) -> Signal {
+    val average = sma(window)
+    return Signal("above{window}", func(b: Bar) -> Bool {
+        return b.close > average(b.close)
+    })
+}
+
+// Long when the close is above the highest of the `window` closes before it.
+pub func breakout(window: Int) -> Signal {
+    var seen = 0
+    val ceiling = delayed(highest(window), 0)
+    return Signal("breakout{window}", func(b: Bar) -> Bool {
+        val level = ceiling(b.close)
+        seen += 1
+        return seen > window and b.close > level
+    })
+}
+
+// Long on an up day with at least `volume` traded.
+pub func busy_up(volume: Int) -> Signal {
+    return Signal("busy{volume}", func(b: Bar) -> Bool {
+        return b.volume >= volume and b.is_up()
+    })
+}
+
+pub func opposite(s: Signal) -> Signal {
+    return Signal("not " + s.name, func(b: Bar) -> Bool {
+        return not s.wants_long(b)
+    })
+}
+
+// Both rules see every bar (they keep state), then both must agree.
+pub func both(a: Signal, b: Signal) -> Signal {
+    return Signal(a.name + "+" + b.name, func(bar: Bar) -> Bool {
+        val first = a.wants_long(bar)
+        val second = b.wants_long(bar)
+        return first and second
+    })
+}
+
+// The rule builders by the name used in a configuration line.
+pub func builders() -> Map[String, func(Int) -> Signal] {
+    var table = Map[String, func(Int) -> Signal]()
+    table.put("above", above_average)
+    table.put("breakout", breakout)
+    table.put("busy", busy_up)
+    return table
+}
+
+// Builds the signals of a configuration such as "above:3,busy:1500";
+// `unknown` is told every entry that names no builder.
+pub func from_config(config: String, unknown: func(String) -> Void) -> [Signal] {
+    val table = builders()
+    var out: [Signal] = []
+    for entry in config.split(",") {
+        val parts = entry.split(":")
+        if parts.len() == 2 and table.has(parts[0]) {
+            val build = table.get(parts[0])
+            out.push(build(parts[1].to_int()))
+        } else {
+            unknown(entry)
+        }
+    }
+    return out
+}

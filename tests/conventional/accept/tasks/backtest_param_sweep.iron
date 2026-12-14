@@ -1,0 +1,62 @@
+// A parameter sweep: each task backtests a moving-average crossover with one
+// window length over the same closes and returns its result; the best
+// parameter is chosen after all are awaited in order.
+object Run {
+    val window: Int
+    val trades: Int
+    val pnl: Int
+}
+
+func average(xs: [Int], end: Int, window: Int) -> Int {
+    var sum = 0
+    for k in range(window) {
+        sum += xs[end - k]
+    }
+    return sum / window
+}
+
+func backtest(closes: [Int], window: Int) -> Run {
+    var holding = false
+    var entry = 0
+    var pnl = 0
+    var trades = 0
+    var i = window - 1
+    while i < closes.len() {
+        val avg = average(closes, i, window)
+        if not holding and closes[i] > avg {
+            holding = true
+            entry = closes[i]
+            trades += 1
+        } elif holding and closes[i] < avg {
+            holding = false
+            pnl += closes[i] - entry
+        }
+        i += 1
+    }
+    if holding {
+        pnl += closes[closes.len() - 1] - entry
+    }
+    return Run(window, trades, pnl)
+}
+
+func main() {
+    val closes = [100, 102, 101, 105, 107, 104, 99, 98, 103, 108, 110, 109]
+    val t2 = spawn("w2") {
+        return backtest(closes, 2)
+    }
+    val t3 = spawn("w3") {
+        return backtest(closes, 3)
+    }
+    val t4 = spawn("w4") {
+        return backtest(closes, 4)
+    }
+    val runs: [Run] = [await t2, await t3, await t4]
+    var best = runs[0]
+    for r in runs {
+        println("window {r.window}: trades {r.trades} pnl {r.pnl}")
+        if r.pnl > best.pnl {
+            best = r
+        }
+    }
+    println("best window {best.window} with pnl {best.pnl}")
+}

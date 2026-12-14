@@ -1,0 +1,7 @@
+round 1: filled 1 (30), capacity left 20
+round 1: filled 2 (5), capacity left 15
+round 2: filled 4 (10), capacity left 40
+round 2: rejected 5 (60)
+round 3: filled 3 (45), capacity left 5
+filled 4 deferred 2 rounds 3
+undone 3 4 kept 2

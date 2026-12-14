@@ -1,0 +1,117 @@
+// Text commands for a stock room are parsed into a command enum and then
+// applied to a map from item name to count. A line that does not parse
+// becomes Command.Invalid with the reason.
+enum Command {
+    Add(String, Int),
+    Remove(String, Int),
+    Rename(String, String),
+    Drop(String),
+    Report,
+    Invalid(String),
+}
+
+func parse(line: String) -> Command {
+    val parts = line.trim().split(" ")
+    val verb = parts[0]
+    if verb == "report" {
+        return Command.Report
+    }
+    if verb == "drop" {
+        if parts.len() != 2 {
+            return Command.Invalid("drop takes a name")
+        }
+        return Command.Drop(parts[1])
+    }
+    if parts.len() != 3 {
+        return Command.Invalid("'{line}' is not a command")
+    }
+    if verb == "rename" {
+        return Command.Rename(parts[1], parts[2])
+    }
+    val n = parts[2].to_int()
+    if n <= 0 {
+        return Command.Invalid("count must be positive in '{line}'")
+    }
+    if verb == "add" {
+        return Command.Add(parts[1], n)
+    }
+    if verb == "remove" {
+        return Command.Remove(parts[1], n)
+    }
+    return Command.Invalid("unknown verb {verb}")
+}
+
+func report(stock: Map[String, Int]) {
+    var names = stock.keys()
+    names.sort()
+    var total = 0
+    for name in names {
+        val n = stock.get(name)
+        total += n
+        println("  {name.pad_right(8, " ")}{n}")
+    }
+    println("  total {total} in {names.len()} items")
+}
+
+func execute(var stock: Map[String, Int], cmd: Command) -> Bool {
+    match cmd {
+        Command.Add(name, n) -> {
+            stock.put(name, stock.get_or(name, 0) + n)
+        }
+        Command.Remove(name, n) -> {
+            if not stock.has(name) or stock.get(name) < n {
+                println("cannot remove {n} {name}")
+                return false
+            }
+            stock.put(name, stock.get(name) - n)
+        }
+        Command.Rename(from, to) -> {
+            if not stock.has(from) or stock.has(to) {
+                println("cannot rename {from} to {to}")
+                return false
+            }
+            val n = stock.get(from)
+            stock.remove(from)
+            stock.put(to, n)
+        }
+        Command.Drop(name) -> {
+            if not stock.remove(name) {
+                println("no {name} to drop")
+                return false
+            }
+        }
+        Command.Report -> report(stock)
+        Command.Invalid(why) -> {
+            println("invalid: {why}")
+            return false
+        }
+    }
+    return true
+}
+
+func main() {
+    val script = [
+        "add bolt 40",
+        "add nut 25",
+        "add bolt 10",
+        "remove nut 5",
+        "remove washer 1",
+        "add washer -3",
+        "rename nut hexnut",
+        "report",
+        "drop bolt",
+        "drop bolt",
+        "fly away",
+        "rename hexnut hexnut",
+        "add gear 7",
+        "report",
+    ]
+    var stock = Map[String, Int]()
+    var done = 0
+    for line in script {
+        if execute(stock, parse(line)) {
+            done += 1
+        }
+    }
+    println("{done} of {script.len()} commands applied")
+}

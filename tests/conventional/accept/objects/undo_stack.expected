@@ -1,0 +1,11 @@
+true false true [ACME,OMNX]
+undo rename OMNI to OMNX [ACME,OMNI]
+undo remove ZETA [ACME,ZETA,OMNI]
+redo remove ZETA [ACME,OMNI]
+nothing to redo [ACME,OMNI,KILO] done=5
+undo add KILO [ACME,OMNI]
+undo remove ZETA [ACME,ZETA,OMNI]
+undo add OMNI [ACME,ZETA]
+undo add ZETA [ACME]
+undo add ACME []
+nothing to undo undone=5

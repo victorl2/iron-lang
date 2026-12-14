@@ -1,0 +1,7 @@
+circle 2 named dot 3
+3
+2
+circle 2/rect 2x3/named dot/
+>rect 2x3
+>circle 2
+named dot

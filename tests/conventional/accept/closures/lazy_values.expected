@@ -1,0 +1,9 @@
+before: computed 0
+5050 5050 5050
+after: computed 1, runs 1
+============
+count: skipped
+net: net 435
+wins: 3 wins worth 490
+============
+banner runs 1

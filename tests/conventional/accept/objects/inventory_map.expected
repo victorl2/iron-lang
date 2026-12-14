@@ -1,0 +1,11 @@
+true false false
+true false
+true 4180
+written off 600 0
+B-2 bracket: 12 on hand, 12 available
+W-1 widget: 10 on hand, 0 available
+log: reserve W-1: short by 1
+log: restock B-2: +12
+log: restock Q-9: unknown
+log: discontinue G-7
+2 3580

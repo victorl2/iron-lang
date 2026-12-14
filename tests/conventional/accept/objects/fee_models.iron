@@ -1,0 +1,90 @@
+// Fee models behind an interface with default methods; a function takes
+// the interface and the caller picks the implementation.
+interface FeeModel {
+    pure func fee(qty: Int, price: Int) -> Int
+    readonly func label() -> String
+    readonly func minimum() -> Int {
+        return 0
+    }
+    readonly func charge(qty: Int, price: Int) -> Int {
+        return max(self.fee(qty, price), self.minimum())
+    }
+}
+
+object PerShare impl FeeModel {
+    val cents: Int
+    pure func fee(qty: Int, price: Int) -> Int {
+        return qty * self.cents
+    }
+    readonly func label() -> String {
+        return "per-share {self.cents}c"
+    }
+    readonly func minimum() -> Int {
+        return 100
+    }
+}
+
+object BasisPoints impl FeeModel {
+    val bps: Int
+    pure func fee(qty: Int, price: Int) -> Int {
+        return qty * price * self.bps / 10000
+    }
+    readonly func label() -> String {
+        return "{self.bps} bps"
+    }
+}
+
+object Flat impl FeeModel {
+    val amount: Int
+    pure func fee(qty: Int, price: Int) -> Int {
+        return self.amount
+    }
+    readonly func label() -> String {
+        return "flat"
+    }
+    readonly func charge(qty: Int, price: Int) -> Int {
+        if qty == 0 {
+            return 0
+        }
+        return self.amount
+    }
+}
+
+object Order {
+    val qty: Int
+    val price: Int
+}
+
+func total_fees(model: FeeModel, orders: [Order]) -> Int {
+    var total = 0
+    for o in orders {
+        total += model.charge(o.qty, o.price)
+    }
+    return total
+}
+
+func cheapest(models: [FeeModel], orders: [Order]) -> String {
+    var best = ""
+    var best_fee = -1
+    for m in models {
+        val f = total_fees(m, orders)
+        if best_fee < 0 or f < best_fee {
+            best_fee = f
+            best = m.label()
+        }
+    }
+    return "{best} ({best_fee})"
+}
+
+func main() {
+    val orders = [Order(100, 2500), Order(10, 2600), Order(0, 2500), Order(2000, 150)]
+    val per_share = PerShare(2)
+    println("{per_share.label()}: {total_fees(per_share, orders)}")
+    val models: [FeeModel] = [PerShare(2), BasisPoints(5), Flat(300)]
+    for m in models {
+        println("{m.label()}: fee={m.fee(100, 2500)} min={m.minimum()} total={total_fees(m, orders)}")
+    }
+    println("cheapest: {cheapest(models, orders)}")
+    val small = [Order(1, 100)]
+    println("cheapest for one share: {cheapest(models, small)}")
+}

@@ -1,0 +1,33 @@
+// expect: E0330
+// The first result of a batch is kept through a pointer for the summary
+// line, and more results are appended before the summary is printed: the
+// list has moved its elements and the pointer refers to the old storage.
+enum Outcome {
+    Ok(String, Int),
+    Err(String, String),
+}
+
+func show(o: Outcome) -> String {
+    match o {
+        Outcome.Ok(name, value) -> return "{name} = {value}"
+        Outcome.Err(name, why) -> return "{name} failed: {why}"
+    }
+}
+
+func run(name: String, a: Int, b: Int) -> Outcome {
+    if b == 0 {
+        return Outcome.Err(name, "division by zero")
+    }
+    return Outcome.Ok(name, a / b)
+}
+
+func main() {
+    var results: [Outcome] = []
+    results.push(run("first ratio of the day", 84, 2))
+    val first: *Outcome = results[0]
+    for i in range(20) {
+        results.push(run("ratio {i}", 100, i))
+    }
+    println("first: {show(first)}")
+    println("{results.len()} results")
+}

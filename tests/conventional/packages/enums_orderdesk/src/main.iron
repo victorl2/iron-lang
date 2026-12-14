@@ -1,0 +1,66 @@
+// An order desk driven by a script of text commands: each line is parsed,
+// applied to the desk and answered with an event or an error.
+import command
+import desk
+import result
+import summary
+
+val SCRIPT = [
+    "new ann buy 100 limit 50",
+    "new bob sell 40 market",
+    "new cy buy 10 stop 55",
+    "fill 1 60",
+    "fill 1 50",
+    "cancel 2",
+    "fill 2 10",
+    "amend 3 25",
+    "new dan hold 5 market",
+    "new ann buy 0 market",
+    "fill 9 1",
+    "reject 3 no credit",
+    "cancel 3",
+    "bogus",
+    "# afternoon session",
+    "",
+    "new eve sell 70 limit 48",
+    "fill 4 70",
+    "amend 1 50",
+    "fill 1 40",
+    "new fay buy 5 limit",
+    "new gus sell 8 peg 3",
+    "fill 3 x",
+]
+
+func handle(var desk: Desk, line: String) -> Result[Event, DeskError] {
+    match parse_line(line) {
+        Result.Err(e) -> return Result.Err(e)
+        Result.Ok(cmd) -> return desk.apply(cmd)
+    }
+}
+
+func main() {
+    var desk = Desk()
+    var tally = Tally()
+    var line_no = 0
+    for line in SCRIPT {
+        line_no += 1
+        if line.trim() == "" or line.starts_with("#") {
+            tally.skipped += 1
+            continue
+        }
+        match handle(desk, line) {
+            Result.Ok(ev) -> {
+                tally.applied += 1
+                println("{line_no}: {event_text(ev)}")
+            }
+            Result.Err(e) -> {
+                match classify(e) {
+                    ErrorClass.Input -> tally.input_errors += 1
+                    ErrorClass.State -> tally.state_errors += 1
+                }
+                println("{line_no}: ERROR {explain(e)}")
+            }
+        }
+    }
+    print_summary(desk, tally)
+}

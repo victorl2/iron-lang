@@ -1,0 +1,9 @@
+6: ACME ALPHA.B BETA QQ ZED ZZ
+A*: ACME, ALPHA.B
+Z*: ZED, ZZ
+X*: []
+initials ABQZ
+ac/al/be/qq/ze/zz
+6 ac zz true false
+true true true true true
+empty: 0 []

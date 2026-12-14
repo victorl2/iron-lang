@@ -1,0 +1,58 @@
+// The manual's lambda example (3.7), extended: adders, a button with a
+// click handler in a field, a list of handlers, a captured var.
+func make_adder(n: Int) -> func(Int) -> Int {
+    return func(x: Int) -> Int { return x + n }
+}
+
+func apply_twice(f: func(Int) -> Int, x: Int) -> Int {
+    return f(f(x))
+}
+
+object Button {
+    val label: String
+    val on_click: func(Int) -> String
+}
+
+func press_all(buttons: [Button], times: Int) -> [String] {
+    var out: [String] = []
+    for b in buttons {
+        out.push(b.on_click(times))
+    }
+    return out
+}
+
+func main() {
+    val add5 = make_adder(5)
+    println("{add5(1)} {apply_twice(add5, 0)}")
+    println("{apply_twice(func(x) { return x * 3 }, 2)}")
+    val handlers: [func(Int) -> Int] = [add5, add5, make_adder(100)]
+    println("{handlers[0](4)} {handlers[2](4)}")
+    var total = 0
+    for h in handlers {
+        total += h(1)
+    }
+    println("total {total}")
+
+    val b = Button("ok", func(n: Int) -> String { return "clicked {n}" })
+    println(b.on_click(3))
+    val buttons = [
+        b,
+        Button("cancel", func(n: Int) -> String { return "cancelled x{n}" }),
+        Button("help", func(n: Int) -> String { return "help" }),
+    ]
+    val messages = press_all(buttons, 2)
+    for m in messages {
+        println(m)
+    }
+
+    var local = 1
+    val bump = func() { local += 10 }
+    bump()
+    bump()
+    println("{local}")
+
+    val xs = [1, 2, 3, 4]
+    val ys = [2, 4, 6]
+    val common = xs.filter(func(x) { return ys.contains(x) })
+    println("{common.len()} {common[0]} {common[1]}")
+}

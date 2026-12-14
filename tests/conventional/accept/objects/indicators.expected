@@ -1,0 +1,7 @@
+sma3=- high=- change=- sma2=-
+10: sma3=- high=10 change=- sma2=-
+14: sma3=- high=14 change=4 sma2=12
+12: sma3=12 high=14 change=2 sma2=13
+19: sma3=15 high=19 change=9 sma2=15
+7: sma3=12 high=19 change=-3 sma2=13
+sma2 9 true

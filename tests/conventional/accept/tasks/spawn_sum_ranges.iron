@@ -1,0 +1,36 @@
+// Two tasks each total part of a price series; the results are awaited in order.
+func sum_range(prices: [Int], from: Int, to: Int) -> Int {
+    var total = 0
+    var i = from
+    while i < to {
+        total += prices[i]
+        i += 1
+    }
+    return total
+}
+
+func make_prices(n: Int) -> [Int] {
+    var prices: [Int] = []
+    for i in range(n) {
+        prices.push(100 + (i * 7) % 13)
+    }
+    return prices
+}
+
+func main() {
+    val prices = make_prices(20)
+    val half = prices.len() / 2
+    val low = spawn("low") {
+        return sum_range(prices, 0, half)
+    }
+    val high = spawn("high") {
+        return sum_range(prices, half, prices.len())
+    }
+    val a = await low
+    val b = await high
+    val whole = sum_range(prices, 0, prices.len())
+    println("low {a}")
+    println("high {b}")
+    println("total {a + b} check {whole}")
+    println("mean {(a + b) / prices.len()}")
+}

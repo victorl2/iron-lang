@@ -1,0 +1,60 @@
+// map, filter, reduce and forEach over a list of trades, with closures that capture lists and counters.
+object Trade {
+    val sym: String
+    val qty: Int
+    val price: Int
+}
+
+func notional(t: Trade) -> Int {
+    return t.qty * t.price
+}
+
+func apply_each(xs: [Int], f: func(Int) -> Int) -> [Int] {
+    var out: [Int] = []
+    for x in xs {
+        out.push(f(x))
+    }
+    return out
+}
+
+func make_fee(bps: Int) -> func(Int) -> Int {
+    return func(amount: Int) -> Int { return amount * bps / 10000 }
+}
+
+func join_ints(xs: [Int]) -> String {
+    return " ".join(xs.map(func(x: Int) -> String { return "{x}" }))
+}
+
+func main() {
+    val trades = [
+        Trade("VALE3", 100, 68),
+        Trade("PETR4", 300, 37),
+        Trade("VALE3", 50, 70),
+        Trade("ITUB4", 200, 33),
+        Trade("PETR4", 10, 36),
+    ]
+    val amounts = trades.map(notional)
+    println("amounts {join_ints(amounts)}")
+    val total = amounts.reduce(0, func(acc: Int, x: Int) -> Int { return acc + x })
+    println("total {total}")
+    val big = trades.filter(func(t: Trade) -> Bool { return t.qty * t.price >= 5000 })
+    val labels = big.map(func(t: Trade) -> String { return "{t.sym}x{t.qty}" })
+    println("big {big.len()}: {" ".join(labels)}")
+    val fee = make_fee(25)
+    val fees = apply_each(amounts, fee)
+    println("fees {join_ints(fees)} sum {fees.sum()}")
+    val wanted = ["VALE3", "ITUB4"]
+    val picked = trades.filter(func(t: Trade) -> Bool { return wanted.contains(t.sym) })
+    println("picked {picked.len()}")
+    var seen: [String] = []
+    var count = 0
+    trades.forEach(func(t: Trade) {
+        count += 1
+        if not seen.contains(t.sym) {
+            seen.push(t.sym)
+        }
+    })
+    println("visited {count} symbols {" ".join(seen)}")
+    val max_qty = trades.reduce(0, func(best: Int, t: Trade) -> Int { return max(best, t.qty) })
+    println("max qty {max_qty}")
+}

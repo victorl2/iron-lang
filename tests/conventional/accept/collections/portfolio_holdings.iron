@@ -1,0 +1,86 @@
+// A list of portfolios, each owning a list of holdings and a log, updated through methods.
+object Holding {
+    val symbol: String
+    var qty: Int
+    var cost: Int
+
+    init(symbol: String, qty: Int, cost: Int) {
+        self.symbol = symbol
+        self.qty = qty
+        self.cost = cost
+    }
+}
+
+object Portfolio {
+    val name: String
+    var holdings: [Holding]
+    var log: [String]
+
+    init(name: String) {
+        self.name = name
+        self.holdings = []
+        self.log = []
+    }
+
+    readonly func find(symbol: String) -> Int {
+        for i in range(self.holdings.len()) {
+            if self.holdings[i].symbol == symbol {
+                return i
+            }
+        }
+        return -1
+    }
+
+    func buy(symbol: String, qty: Int, price: Int) {
+        val i = self.find(symbol)
+        if i < 0 {
+            self.holdings.push(Holding(symbol, qty, qty * price))
+        } else {
+            self.holdings[i].qty += qty
+            self.holdings[i].cost += qty * price
+        }
+        self.log.push("buy {qty} {symbol}")
+    }
+
+    func sell_all(symbol: String) -> Int {
+        val i = self.find(symbol)
+        if i < 0 {
+            return 0
+        }
+        val h = self.holdings.remove(i)
+        self.log.push("sell {h.qty} {symbol}")
+        return h.qty
+    }
+
+    readonly func cost() -> Int {
+        var t = 0
+        for h in self.holdings {
+            t += h.cost
+        }
+        return t
+    }
+}
+
+func main() {
+    var books = [Portfolio("growth"), Portfolio("income")]
+    books[0].buy("NVDA", 10, 50)
+    books[0].buy("AMD", 20, 10)
+    books[0].buy("NVDA", 5, 60)
+    books[1].buy("KO", 100, 6)
+    books[1].buy("PG", 10, 15)
+    println("sold {books[0].sell_all("AMD")} AMD, {books[1].sell_all("XOM")} XOM")
+    books[1].holdings[0].qty += 1
+    books[1].log.push("adjust KO")
+    for b in books {
+        println("{b.name}: {b.holdings.len()} holdings, cost {b.cost()}, {b.log.len()} log lines")
+        for h in b.holdings {
+            println("  {h.symbol} {h.qty} avg {h.cost / h.qty}")
+        }
+        println("  last: {b.log[b.log.len() - 1]}")
+    }
+    var all_cost = 0
+    for b in books {
+        all_cost += b.cost()
+    }
+    println("all {all_cost}")
+}

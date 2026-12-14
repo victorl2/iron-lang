@@ -1,0 +1,4 @@
+rows 5 parsed 5
+alice: trades=2 net=918
+bob: trades=2 net=-106
+carol: trades=1 net=707

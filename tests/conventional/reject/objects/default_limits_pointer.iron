@@ -1,0 +1,22 @@
+// expect: E0376
+// A risk desk keeps a pointer to the limits in force; the pointer is set
+// to an object that lives only inside the block that built it.
+object Limits {
+    val max_qty: Int
+    val max_notional: Int
+
+    readonly func allows(qty: Int, price: Int) -> Bool {
+        return qty <= self.max_qty and qty * price <= self.max_notional
+    }
+}
+
+func main() {
+    val standard = Limits(100, 50000)
+    var active: *Limits = standard
+    val volatile_session = true
+    if volatile_session {
+        val tight = Limits(10, 2000)
+        active = tight
+    }
+    println("{active.allows(50, 100)} {active.allows(5, 100)} {active.max_qty}")
+}

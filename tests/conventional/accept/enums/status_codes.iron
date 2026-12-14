@@ -1,0 +1,102 @@
+// Matching on integers: numeric reply codes of a gateway are turned into
+// an enum, and the enum decides what the client does next.
+enum Reply {
+    Accepted,
+    Duplicate,
+    Throttled(Int),
+    Rejected(String),
+    Unknown(Int),
+}
+
+enum Action {
+    Proceed,
+    Skip,
+    RetryAfter(Int),
+    GiveUp,
+}
+
+func classify(code: Int, detail: String) -> Reply {
+    match code {
+        0 -> return Reply.Accepted
+        1 -> return Reply.Accepted
+        17 -> return Reply.Duplicate
+        29 -> return Reply.Throttled(detail.to_int())
+        40 -> return Reply.Rejected("bad symbol")
+        41 -> return Reply.Rejected("bad price")
+        42 -> return Reply.Rejected(detail)
+        else -> return Reply.Unknown(code)
+    }
+}
+
+func action_for(r: Reply, attempt: Int) -> Action {
+    match r {
+        Reply.Accepted -> return Action.Proceed
+        Reply.Duplicate -> return Action.Skip
+        Reply.Throttled(ms) -> {
+            if attempt >= 3 {
+                return Action.GiveUp
+            }
+            return Action.RetryAfter(ms * attempt)
+        }
+        Reply.Rejected(_) -> return Action.GiveUp
+        Reply.Unknown(code) -> {
+            if code >= 500 and attempt < 2 {
+                return Action.RetryAfter(1000)
+            }
+            return Action.GiveUp
+        }
+    }
+}
+
+func severity(code: Int) -> String {
+    match code / 100 {
+        0 -> return "normal"
+        5 -> return "server"
+        else -> return "other"
+    }
+}
+
+func show(a: Action) -> String {
+    match a {
+        Action.Proceed -> return "proceed"
+        Action.Skip -> return "skip"
+        Action.RetryAfter(ms) -> return "retry in {ms}ms"
+        Action.GiveUp -> return "give up"
+    }
+}
+
+object Line {
+    val code: Int
+    val detail: String
+    val attempt: Int
+}
+
+func main() {
+    val lines = [
+        Line(0, "", 1),
+        Line(1, "", 1),
+        Line(17, "", 1),
+        Line(29, "250", 1),
+        Line(29, "250", 2),
+        Line(29, "250", 3),
+        Line(40, "", 1),
+        Line(42, "market closed", 1),
+        Line(503, "", 1),
+        Line(503, "", 2),
+        Line(999, "", 1),
+        Line(77, "", 1),
+    ]
+    var waits = 0
+    var give_ups = 0
+    for l in lines {
+        val reply = classify(l.code, l.detail)
+        val action = action_for(reply, l.attempt)
+        match action {
+            Action.RetryAfter(ms) -> waits += ms
+            Action.GiveUp -> give_ups += 1
+            else -> {}
+        }
+        println("{l.code} ({severity(l.code)}) attempt {l.attempt}: {reply} -> {show(action)}")
+    }
+    println("total wait {waits}ms, gave up {give_ups} times")
+}

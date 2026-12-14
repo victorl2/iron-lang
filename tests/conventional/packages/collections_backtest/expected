@@ -1,0 +1,18 @@
+loaded 16 bars, 2 symbols, 2 rejected
+  rejected line 19: bad close
+  rejected line 20: expected 4 fields, found 3
+symbol  bars  low high  volume busiest
+PETR       8   48   55   16000 day 5
+VALE       8   96  105   12900 day 5
+trades 5
+  day 4 BUY  VALE 19 @ 103
+  day 5 SELL VALE 19 @ 99
+  day 5 BUY  PETR 37 @ 53
+  day 8 BUY  VALE 19 @ 105
+  day 8 SELL PETR 37 @ 51
+realized PETR -74
+realized VALE -76
+open VALE 19 @ 105
+cash 7855 equity 9850
+curve 10000 10000 10000 10000 9924 9998 9961 9850
+max drawdown 150 on day 8

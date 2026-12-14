@@ -1,0 +1,32 @@
+ACME: 8 bars, 0 skipped, last close 107
+ZETA: 8 bars, 1 skipped, last close 49
+BOLT: 7 bars, 1 skipped, last close 25
+jobs 16
+ 0 ACME hold          trips 1 wins 1 pnl    68 drawdown   90
+ 1 ACME breakout(2)   trips 2 wins 1 pnl    -4 drawdown   63
+ 2 ACME revert(3,2)   trips 1 wins 1 pnl    18 drawdown   31
+ 3 failed: unknown strategy 'macd:12'
+ 4 ZETA hold          trips 1 wins 0 pnl   -12 drawdown   41
+ 5 ZETA breakout(2)   trips 1 wins 0 pnl   -12 drawdown   31
+ 6 ZETA revert(3,2)   trips 1 wins 1 pnl    48 drawdown    1
+ 7 failed: unknown strategy 'macd:12'
+ 8 BOLT hold          trips 1 wins 1 pnl    38 drawdown   40
+ 9 BOLT breakout(2)   trips 1 wins 0 pnl   -12 drawdown   31
+10 BOLT revert(3,2)   trips 0 wins 0 pnl     0 drawdown    0
+11 failed: unknown strategy 'macd:12'
+12 failed: no data for NOPE
+13 failed: no data for NOPE
+14 failed: no data for NOPE
+15 failed: no data for NOPE
+top 3 of 9 finished runs
+  1. ACME hold 68
+  2. ZETA revert(3,2) 48
+  3. BOLT hold 38
+  best for ACME: 68
+  best for BOLT: 38
+  best for ZETA: 48
+profitable 4 of 9, total pnl 132, failed 7
+bars simulated 69
+round trips ACME: 4
+round trips BOLT: 2
+round trips ZETA: 3

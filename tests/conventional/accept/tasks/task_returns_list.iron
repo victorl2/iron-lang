@@ -1,0 +1,47 @@
+// Tasks that return lists: each computes a moving average series, the main
+// thread joins them in a fixed order.
+func moving_average(xs: [Int], window: Int) -> [Int] {
+    var out: [Int] = []
+    var i = window - 1
+    while i < xs.len() {
+        var sum = 0
+        var j = i - window + 1
+        while j <= i {
+            sum += xs[j]
+            j += 1
+        }
+        out.push(sum / window)
+        i += 1
+    }
+    return out
+}
+
+func join_ints(xs: [Int]) -> String {
+    var parts: [String] = []
+    for x in xs {
+        parts.push("{x}")
+    }
+    return ",".join(parts)
+}
+
+func main() {
+    val closes = [10, 12, 14, 13, 15, 19, 22, 20]
+    val fast = spawn("fast") {
+        return moving_average(closes, 2)
+    }
+    val slow = spawn("slow") {
+        return moving_average(closes, 4)
+    }
+    val f: [Int] = await fast
+    val s: [Int] = await slow
+    println("fast {join_ints(f)}")
+    println("slow {join_ints(s)}")
+    var crossings = 0
+    val offset = f.len() - s.len()
+    for i in range(s.len()) {
+        if f[i + offset] > s[i] {
+            crossings += 1
+        }
+    }
+    println("fast above slow on {crossings} of {s.len()} bars")
+}

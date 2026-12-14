@@ -1,0 +1,11 @@
+1 Buy market Day: trades at 101
+2 Sell market Day: trades at 99
+3 Buy limit 100 Day: rests at 100
+4 Buy limit 100 ImmediateOrCancel: is dropped
+5 Buy limit 102 GoodTillCancel: trades at 101
+6 Sell limit 99 Day: trades at 99
+7 Sell stop 95 Day: waits for 95
+8 Buy stop 101 Day: trades at 101
+9 Sell stop 99 limit 100 GoodTillCancel: rests at 100
+10 Sell stop 99 limit 100 ImmediateOrCancel: is dropped
+5 traded, sum of prices 501

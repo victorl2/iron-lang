@@ -1,0 +1,9 @@
+ann=10
+bob=20
+cy=30
+3 bob=20
+cy=30
+cy=30 2
+cy=30 bob=20 2
+bob=20
+0

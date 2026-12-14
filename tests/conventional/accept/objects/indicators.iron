@@ -1,0 +1,121 @@
+// Indicators with state behind an interface; a `var` list of interface
+// values is updated in place for every price.
+interface Indicator {
+    func update(price: Int)
+    readonly func value() -> Int
+    readonly func ready() -> Bool
+    readonly func name() -> String
+}
+
+object Sma impl Indicator {
+    val period: Int
+    var window: [Int]
+    var sum: Int
+
+    init(period: Int) {
+        self.period = period
+        self.window = []
+        self.sum = 0
+    }
+
+    func update(price: Int) {
+        self.window.push(price)
+        self.sum += price
+        if self.window.len() > self.period {
+            self.sum -= self.window.remove(0)
+        }
+    }
+    readonly func value() -> Int {
+        if self.window.len() == 0 {
+            return 0
+        }
+        return self.sum / self.window.len()
+    }
+    readonly func ready() -> Bool {
+        return self.window.len() == self.period
+    }
+    readonly func name() -> String {
+        return "sma{self.period}"
+    }
+}
+
+object Highest impl Indicator {
+    var high: Int
+    var seen: Int
+    init() {
+        self.high = 0
+        self.seen = 0
+    }
+    func update(price: Int) {
+        if self.seen == 0 or price > self.high {
+            self.high = price
+        }
+        self.seen += 1
+    }
+    readonly func value() -> Int {
+        return self.high
+    }
+    readonly func ready() -> Bool {
+        return self.seen > 0
+    }
+    readonly func name() -> String {
+        return "high"
+    }
+}
+
+object Change impl Indicator {
+    var first: Int
+    var last: Int
+    var seen: Int
+    init() {
+        self.first = 0
+        self.last = 0
+        self.seen = 0
+    }
+    func update(price: Int) {
+        if self.seen == 0 {
+            self.first = price
+        }
+        self.last = price
+        self.seen += 1
+    }
+    readonly func value() -> Int {
+        return self.last - self.first
+    }
+    readonly func ready() -> Bool {
+        return self.seen >= 2
+    }
+    readonly func name() -> String {
+        return "change"
+    }
+}
+
+func line(indicators: [Indicator]) -> String {
+    var parts: [String] = []
+    for ind in indicators {
+        if ind.ready() {
+            parts.push("{ind.name()}={ind.value()}")
+        } else {
+            parts.push("{ind.name()}=-")
+        }
+    }
+    return " ".join(parts)
+}
+
+func main() {
+    var indicators: [Indicator] = [Sma(3), Highest(), Change(), Sma(2)]
+    println(line(indicators))
+    for price in [10, 14, 12, 19, 7] {
+        var i = 0
+        while i < indicators.len() {
+            indicators[i].update(price)
+            i += 1
+        }
+        println("{price}: {line(indicators)}")
+    }
+    var single: Indicator = Sma(2)
+    single.update(4)
+    single.update(8)
+    single.update(10)
+    println("{single.name()} {single.value()} {single.ready()}")
+}

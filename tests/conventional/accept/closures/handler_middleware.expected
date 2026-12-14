@@ -1,0 +1,9 @@
+buy 100 for ann
+refused: bob is not ann
+refused: 900 over 500
+refused: quota used
+refused: quota used
+10 log lines; first -> buy; last <- 19 chars
+refused: ann is not bob
+buy 100 for bob
+refused: ann is not bob

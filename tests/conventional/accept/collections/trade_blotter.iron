@@ -1,0 +1,88 @@
+// A blotter of trades: amend one in place, cancel by symbol, purge, split in two lists, filter.
+object Trade {
+    val id: Int
+    val sym: String
+    var qty: Int
+    var status: String
+
+    init(id: Int, sym: String, qty: Int) {
+        self.id = id
+        self.sym = sym
+        self.qty = qty
+        self.status = "new"
+    }
+}
+
+func amend(var t: Trade, qty: Int) {
+    t.qty = qty
+    t.status = "amended"
+}
+
+func cancel_symbol(var trades: [Trade], sym: String) -> Int {
+    var n = 0
+    for i in range(trades.len()) {
+        if trades[i].sym == sym and trades[i].status == "new" {
+            trades[i].status = "cancelled"
+            n += 1
+        }
+    }
+    return n
+}
+
+func purge_cancelled(var trades: [Trade]) -> Int {
+    var removed = 0
+    var i = trades.len() - 1
+    while i >= 0 {
+        if trades[i].status == "cancelled" {
+            trades.remove(i)
+            removed += 1
+        }
+        i -= 1
+    }
+    return removed
+}
+
+func partition(trades: [Trade], threshold: Int) -> ([Trade], [Trade]) {
+    var small: [Trade] = []
+    var large: [Trade] = []
+    for t in trades {
+        if t.qty < threshold {
+            small.push(t)
+        } else {
+            large.push(t)
+        }
+    }
+    return (small.take(), large.take())
+}
+
+func ids(trades: [Trade]) -> String {
+    var parts: [String] = []
+    for t in trades {
+        parts.push("{t.id}")
+    }
+    return " ".join(parts)
+}
+
+func main() {
+    var blotter = [
+        Trade(1, "VALE3", 100),
+        Trade(2, "PETR4", 500),
+        Trade(3, "VALE3", 20),
+        Trade(4, "ITUB4", 900),
+        Trade(5, "PETR4", 50),
+    ]
+    amend(blotter[2], 250)
+    println("cancelled {cancel_symbol(blotter, "PETR4")}")
+    val purged = purge_cancelled(blotter)
+    println("purged {purged} left {blotter.len()}")
+    val (small, large) = partition(blotter, 200)
+    println("small {small.len()}: {ids(small)}")
+    println("large {large.len()}: {ids(large)}")
+    println("status of 3: {blotter[1].status} {blotter[1].qty}")
+    blotter = blotter.filter(func(t: Trade) -> Bool { return t.sym == "VALE3" })
+    var total = 0
+    for t in blotter {
+        total += t.qty
+    }
+    println("vale only {blotter.len()} total {total}")
+}

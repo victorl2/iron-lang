@@ -1,0 +1,54 @@
+// A moving-average crossover: buy when the fast average is above the slow one,
+// sell when it falls below. Keeps the closes it has seen per symbol.
+import bars
+import indicators
+
+pub enum Action {
+    Buy,
+    Sell,
+    Hold,
+}
+
+pub object Crossover {
+    val fast: Int
+    val slow: Int
+    var closes: Map[String, [Int]]
+    var holding: Set[String]
+
+    pub init(fast: Int, slow: Int) {
+        self.fast = fast
+        self.slow = slow
+        self.closes = Map()
+        self.holding = Set()
+    }
+
+    pub func on_bar(bar: Bar) -> Action {
+        var history: [Int] = []
+        if self.closes.has(bar.symbol) {
+            history = self.closes.get(bar.symbol)
+        }
+        history.push(bar.close)
+        val fast_avg = sma_last(history, self.fast)
+        val slow_avg = sma_last(history, self.slow)
+        self.closes.put(bar.symbol, history.take())
+        if fast_avg == null or slow_avg == null {
+            return Action.Hold
+        }
+        if fast_avg > slow_avg and not self.holding.has(bar.symbol) {
+            self.holding.add(bar.symbol)
+            return Action.Buy
+        }
+        if fast_avg < slow_avg and self.holding.has(bar.symbol) {
+            self.holding.remove(bar.symbol)
+            return Action.Sell
+        }
+        return Action.Hold
+    }
+
+    pub readonly func seen(symbol: String) -> Int {
+        if not self.closes.has(symbol) {
+            return 0
+        }
+        return self.closes.get(symbol).len()
+    }
+}

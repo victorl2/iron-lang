@@ -1,0 +1,7 @@
+f=20
+nothing
+ok f=11
+error missing
+f=7
+nothing
+f=11
