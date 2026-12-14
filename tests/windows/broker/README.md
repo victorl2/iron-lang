@@ -1,10 +1,9 @@
 # A stand-in market-data and order-routing library, driven from Iron
 
 This directory proves that an Iron program for 64-bit Windows can drive a
-foreign DLL of the kind a broker ships, under Wine on Linux. The DLL here
-is a stand-in written for the test. No vendor library, header or service
-is involved. The harness is written to run natively on Windows too; that
-run is not registered with ctest until a Windows job has passed it.
+foreign DLL of the kind a broker ships, under Wine on Linux and natively
+on Windows. The DLL here is a stand-in written for the test. No vendor
+library, header or service is involved.
 
 The guide for binding such a library is
 [docs/foreign-libraries.md](../../../docs/foreign-libraries.md).
@@ -68,8 +67,8 @@ It needs Wine (on Linux), `x86_64-w64-mingw32-gcc`, and a Windows runtime
 bundle: either `IRON_RT_DIR` naming the parent of a `windows-x86_64`
 bundle, or `--fetch-runtime CACHE`, which uses the development release's
 bundle when the checkout's runtime sources are the ones it was built from.
-It exits 77 when one of these is missing. On Linux ctest runs it as
-`test_windows_broker_standin`.
+It exits 77 when one of these is missing. ctest runs it as
+`test_windows_broker_standin`, on Linux and on Windows.
 
 The cases:
 
@@ -126,4 +125,5 @@ A consumer that stops for one second holds a library thread inside its
 callback for 0.96 s (the remaining callbacks queue in the channel's 4096
 places first); nothing is lost.
 
-Not measured here: native Windows, and Wine versions other than 9.0.
+Not measured here: native Windows (the Windows job runs the cases, not
+the soak), and Wine versions other than 9.0.

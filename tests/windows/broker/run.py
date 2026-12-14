@@ -284,7 +284,7 @@ def fetch_runtime(cache):
     if same.returncode != 0:
         print(f"skipped: this checkout's runtime sources differ from {commit[:8]}, the commit of the "
               "published Windows runtime (or that commit is not in this clone); "
-              "set IRON_RT_DIR to a runtime built from this checkout on Windows")
+              "the Windows job builds the matching runtime and runs this test natively")
         return None
     root = cache / asset["sha256"][:16]
     if not (root / "windows-x86_64" / "rt.txt").is_file():

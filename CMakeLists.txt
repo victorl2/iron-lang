@@ -2474,10 +2474,10 @@ if(WIN32 AND Python3_FOUND)
     )
 endif()
 # A stand-in market-data and order-routing DLL driven by an Iron program
-# under Wine (#1783). Skipped (77) without Wine, the MinGW-w64 compiler or
-# a Windows runtime that matches this checkout. RUN_SERIAL: it measures
-# callback rates and delays.
-if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# (#1783): under Wine on Linux, natively on Windows. Skipped (77) without
+# Wine, the MinGW-w64 compiler or a Windows runtime that matches this
+# checkout. RUN_SERIAL: it measures callback rates and delays.
+if(Python3_FOUND AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     add_test(
         NAME test_windows_broker_standin
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/broker/run.py
