@@ -274,10 +274,14 @@ the pull request check of #1791 on 2026-12-14:
 | 49203658067, failed on `test_borrow_why_time` (#1794): record of the run above | 54 s | 140.6 s | 484 | 4 min 12 s |
 | 49204454485, passed, 670 tests: record of the first run | 73 s | 196.2 s | 719 | 5 min 28 s |
 | 49205743857, passed, 670 tests: record of the run above | 72 s | 187.0 s | 675 | 4 min 56 s |
+| 49206472471, passed, 670 tests, the commit that merged: record of the run above, 0 of 2087 fixtures left out | 85 s | 213.6 s | 779 | 5 min 34 s |
 
-The last two are the two passes in a row before #1791 merged. The second of
-them restored the record of passes the first had saved, and it saved
-nothing:
+The last three passed in a row, and #1791 merged on the last. The slowest
+of them used 214 of the 300 seconds: the hosted runner leaves less room
+under the limit than the development machine does, and the sample grows
+with the corpus. Each of the
+last two restored the record of passes the run before it had saved, and it
+saved nothing:
 
 ```
 quick: 0 of 2087 fixtures were unchanged since they last passed and were not run
@@ -291,10 +295,10 @@ binary and the host by its kernel and processor
 ([test-result-cache.md](test-result-cache.md)), and every hosted job is a
 new machine; which of these differs has not been measured (#1798). So on
 the hosted runner the check takes what a run without a record takes: 155
-to 196 s of tests so far, by the machine the job lands on (the same 269
-targets built in 51 s on one and 73 s on another). The four fixture shards
+to 214 s of tests so far, by the machine the job lands on (the same 269
+targets built in 51 s on one and 85 s on another). The four fixture shards
 took 36 to 39 s each in the run that failed, 55 to 58 s in the one before
-it and 70 to 80 s in the two after it; with no count printed then, that
+it and 70 to 86 s in the three after it; with no count printed then, that
 run cannot be told from a faster machine. A run that fails saves no
 record.
 
