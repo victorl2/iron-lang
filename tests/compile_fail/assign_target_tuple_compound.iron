@@ -1,0 +1,15 @@
+-- Compound assignment to a tuple.
+var a: Int = 0
+var b: Int = 0
+func pair() -> (Int, Int) {
+    return (1, 2)
+}
+func main() {
+    if true {
+        (a, b) += pair() // E0389
+    }
+    if true {
+        (a, b) -= pair() // E0389
+    }
+    println("{a} {b}")
+}

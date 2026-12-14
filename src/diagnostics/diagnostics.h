@@ -514,6 +514,9 @@ void iron_diag_set_user_start_line(uint32_t line);
 /* Void outside a result type, `*unchecked Void` and a type argument of an
  * enum: one diagnostic for every other position, written or inferred. */
 #define IRON_ERR_VOID_POSITION                388
+/* The target of an assignment is not a variable, a field or an element
+ * (a tuple of names, a call result, a literal, a slice, an expression). */
+#define IRON_ERR_ASSIGN_TARGET                389
 #define IRON_ERR_PTR_ARITH_CHECKED       295  /* UNCK-06 Ptr.offset/Ptr.diff require *unchecked T (Plan 25-01 reserves; Plan 25-02 emits) */
 
 /* Phase 26 — rc Policy (§4.5 + §12 step 12 — POL-06/07/10/11 + OQ-03)

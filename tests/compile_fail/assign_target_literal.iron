@@ -1,0 +1,14 @@
+-- A literal is not an assignment target.
+func main() {
+    var la = 1
+    var lb = 2
+    5 = la // E0389
+    1.5 = 2.5 // E0389
+    "s" = "t" // E0389
+    true = false // E0389
+    null = 5 // E0389
+    if true {
+        [la, lb] = [5, 6] // E0389
+    }
+    println("{la} {lb}")
+}

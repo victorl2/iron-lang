@@ -5510,6 +5510,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 if (el_rc) emit_rc_release_for_type(ctx, el_t, el_old, span);
                 else       emit_drop_glue_call(ctx, el_old, span);
             }
+        } else if (ctx->diags) {
+            /* The type checker rejects every other target (E0389); never
+             * lower an assignment to a store that is not there (#1814). */
+            iron_diag_emit(ctx->diags, ctx->lir_arena, IRON_DIAG_ERROR,
+                           IRON_ERR_LOWER_INVALID_ASSIGN, span,
+                           "internal: assignment target is not a place",
+                           NULL);
         }
         break;
     }
