@@ -4569,6 +4569,47 @@ func main() {
 }
 ```
 
+A function may also hold a list under one name and change a list under
+another: a method that loops over `self.list` and replaces `g.list` of a
+global `g`. That is right for every receiver but `g`, and nothing in the
+method says which it is run on, so it is the call that is reported: one
+that gives the function a single place under both names. The names are the
+receiver, a `var` or pointer parameter, a `shared` handle the function is
+given, and a global; the call is reported whether it reaches the function
+directly or through functions that hand the place on.
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+object Book {
+    var pages: [Int]
+    init() {
+        self.pages = [1, 2]
+    }
+    func walk() {
+        for p in self.pages {
+            reset()
+            println("{p}")
+        }
+    }
+}
+
+var book: Book = Book()
+
+func reset() {
+    book.pages = []
+}
+
+//iron:borrow
+func main() {
+    var other = Book()
+    other.walk()
+    book.walk()
+}
+```
+
+`other.walk()` is accepted: the loop is over the list of `other` and the
+change is of the list of `book`.
+
 A `val` that copies a `shared` handle names the same list as the handle it
 copies. A function that changes a list behind a `shared` handle it read out of
 a field may be changing any shared list of that element type, so a call to

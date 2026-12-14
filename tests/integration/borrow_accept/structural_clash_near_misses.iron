@@ -1,0 +1,97 @@
+-- B3 (#1765): a function that holds a list under one name and changes a
+-- list under another is right to call when the call gives it two different
+-- places: a local receiver, another global of the type, another field,
+-- two handles, a change after the loop.
+object G {
+    var list: [Int]
+    var other: [Int]
+    var n: Int
+    init() {
+        self.list = [1, 2]
+        self.other = []
+        self.n = 0
+    }
+    -- Holds `self.list`, replaces `g.list`.
+    func walk() {
+        for x in self.list {
+            wipe()
+            self.n += x
+        }
+    }
+    -- Holds `self.list`, grows `g.other`.
+    func tally() {
+        for x in self.list {
+            g.other.push(x)
+        }
+    }
+    -- Replaces `g.list` once the loop is done.
+    func after() {
+        for x in self.list {
+            self.n += x
+        }
+        wipe()
+    }
+    -- Holds `self.list`, replaces the list of its `var` parameter.
+    func drain(var o: G) {
+        for x in self.list {
+            o.list = []
+            self.n += x
+        }
+    }
+    func relay() {
+        self.walk()
+    }
+}
+
+var g: G = G()
+var g2: G = G()
+var h: shared G = shared G()
+
+func wipe() { g.list = [] }
+
+func fwalk(var o: G) {
+    for x in o.list {
+        wipe()
+        o.n += x
+    }
+}
+
+func both(a: shared G, b: shared G) {
+    for x in a.list {
+        b.list = []
+        a.n += x
+    }
+}
+
+func hwalk(a: shared G) {
+    for x in a.list {
+        wipe()
+        a.n += x
+    }
+}
+
+//iron:borrow
+func main() {
+    var l = G()
+    var m = G()
+    l.walk()
+    l.relay()
+    g2.walk()
+    g2.relay()
+    fwalk(l)
+    fwalk(g2)
+    g.list = [1, 2]
+    g.tally()
+    g.after()
+    l.list = [1, 2]
+    l.drain(m)
+    l.list = [1, 2]
+    l.drain(g)
+    val k = shared G()
+    val j = shared G()
+    both(k, j)
+    both(h, k)
+    hwalk(h)
+    hwalk(k)
+    println("{l.n} {g2.n} {g.n} {g.other.len()} {g.list.len()} {k.n} {h.n} {j.list.len()}")
+}

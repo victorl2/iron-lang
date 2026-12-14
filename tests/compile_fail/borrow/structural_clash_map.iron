@@ -1,0 +1,21 @@
+-- B3 (#1765): the method loops over a map of its receiver and removes its
+-- entries through the global the receiver is.
+object Book {
+    var m: Map[String, Int]
+    init() {
+        self.m = Map[String, Int]()
+        self.m.put("a", 1)
+        self.m.put("b", 2)
+    }
+    func walk() {
+        for (k, v) in self.m {
+            book.m.remove(k)
+            println("{k} {v}")
+        }
+    }
+}
+var book: Book = Book()
+//iron:borrow
+func main() {
+    book.walk()
+}

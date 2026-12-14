@@ -1,0 +1,21 @@
+-- B3 (#1765): a value ends in a loop over a list of the receiver, and its
+-- `drop` block replaces the same list through the global the receiver is.
+object Res {
+    val k: Int
+    drop { g.list = [] }
+}
+object G {
+    var list: [Int]
+    init() { self.list = [1, 2] }
+    func walk() {
+        for x in self.list {
+            val r = Res(x)
+            println("{x} {r.k}")
+        }
+    }
+}
+var g: G = G()
+//iron:borrow
+func main() {
+    g.walk()
+}

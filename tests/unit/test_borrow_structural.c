@@ -640,6 +640,133 @@ void test_callback_called_through_an_interface(void) {
         "    for n in items { s.sit(func() { empty() }) }\n}\n");
 }
 
+/* ── Two names of one list across a call (#1765) ─────────────────────────── */
+
+#define CLASH                                                                \
+    "object CG {\n"                                                          \
+    "    var xs: [Int]\n"                                                    \
+    "    var quiet: [Int]\n"                                                 \
+    "    var n: Int\n"                                                       \
+    "    init() {\n"                                                         \
+    "        self.xs = [1, 2]\n"                                             \
+    "        self.quiet = []\n"                                              \
+    "        self.n = 0\n"                                                   \
+    "    }\n"                                                                \
+    "    func walk() {\n"                                                    \
+    "        for x in self.xs {\n"                                           \
+    "            cwipe()\n"                                                  \
+    "            self.n += x\n"                                              \
+    "        }\n"                                                            \
+    "    }\n"                                                                \
+    "    func relay() {\n"                                                   \
+    "        self.walk()\n"                                                  \
+    "    }\n"                                                                \
+    "    func drain(var o: CG) {\n"                                          \
+    "        for x in self.xs {\n"                                           \
+    "            o.xs = []\n"                                                \
+    "            self.n += x\n"                                              \
+    "        }\n"                                                            \
+    "    }\n"                                                                \
+    "    func tally() {\n"                                                   \
+    "        for x in self.xs {\n"                                           \
+    "            cg.quiet.push(x)\n"                                         \
+    "        }\n"                                                            \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "var cg: CG = CG()\n"                                                    \
+    "var cg2: CG = CG()\n"                                                   \
+    "func cwipe() {\n"                                                       \
+    "    cg.xs = []\n"                                                       \
+    "}\n"                                                                    \
+    "func cping(var o: CG, n: Int) {\n"                                      \
+    "    o.n += 1\n"                                                         \
+    "    if n > 0 {\n"                                                       \
+    "        cpong(o, n - 1)\n"                                              \
+    "    }\n"                                                                \
+    "    for x in o.xs {\n"                                                  \
+    "        cwipe()\n"                                                      \
+    "        o.n += x\n"                                                     \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func cpong(var o: CG, n: Int) {\n"                                      \
+    "    o.n += 1\n"                                                         \
+    "    cping(o, n)\n"                                                      \
+    "}\n"                                                                    \
+    "func cboth(a: shared CG, b: shared CG) {\n"                             \
+    "    for x in a.xs {\n"                                                  \
+    "        b.xs = []\n"                                                    \
+    "        a.n += x\n"                                                     \
+    "    }\n"                                                                \
+    "}\n"
+
+void test_receiver_is_the_global_its_method_changes(void) {
+    expect_b3(CLASH
+              "func f() {\n"
+              "    cg.walk()\n"
+              "}\n",
+              "cannot call `CG.walk` here: it changes list `cg.xs` while its own `for` loop over "
+              "it is running");
+}
+
+void test_clash_reaches_the_call_through_a_method_that_hands_the_receiver_on(void) {
+    expect_b3(CLASH
+              "func f() {\n"
+              "    cg.relay()\n"
+              "}\n",
+              "cannot call `CG.relay` here: it changes list `cg.xs` while its own `for` loop over "
+              "it is running");
+}
+
+void test_clash_through_functions_that_call_each_other(void) {
+    expect_b3(CLASH
+              "func f() {\n"
+              "    cpong(cg, 2)\n"
+              "}\n",
+              "cannot call `cpong` here: it changes list `cg.xs` while its own `for` loop over it "
+              "is running");
+}
+
+void test_receiver_given_again_as_a_var_argument(void) {
+    expect_b3(CLASH
+              "func f() {\n"
+              "    var l = CG()\n"
+              "    l.drain(l)\n"
+              "}\n",
+              "cannot call `CG.drain` here: it changes list `l.xs` while its own `for` loop over "
+              "it is running");
+}
+
+void test_one_handle_given_for_two_parameters(void) {
+    expect_b3(CLASH
+              "func f() {\n"
+              "    val k = shared CG()\n"
+              "    cboth(k, k)\n"
+              "}\n",
+              "cannot call `cboth` here: it changes list `k.xs` while its own `for` loop over it "
+              "is running");
+}
+
+void test_clash_near_misses(void) {
+    /* Another receiver, another global of the type, two places, another
+     * list of the same object. */
+    expect_verified(CLASH
+                    "func f() {\n"
+                    "    var l = CG()\n"
+                    "    var m = CG()\n"
+                    "    l.walk()\n"
+                    "    l.relay()\n"
+                    "    cg2.walk()\n"
+                    "    cpong(l, 2)\n"
+                    "    cpong(cg2, 2)\n"
+                    "    l.drain(m)\n"
+                    "    l.drain(cg)\n"
+                    "    cg.tally()\n"
+                    "    val k = shared CG()\n"
+                    "    val j = shared CG()\n"
+                    "    cboth(k, j)\n"
+                    "}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_callback_the_callee_calls_and_keeps);
@@ -670,5 +797,11 @@ int main(void) {
     RUN_TEST(test_element_held_while_the_callee_grows_the_list);
     RUN_TEST(test_same_call_growing_the_list_is_left_to_e0330);
     RUN_TEST(test_call_near_misses);
+    RUN_TEST(test_receiver_is_the_global_its_method_changes);
+    RUN_TEST(test_clash_reaches_the_call_through_a_method_that_hands_the_receiver_on);
+    RUN_TEST(test_clash_through_functions_that_call_each_other);
+    RUN_TEST(test_receiver_given_again_as_a_var_argument);
+    RUN_TEST(test_one_handle_given_for_two_parameters);
+    RUN_TEST(test_clash_near_misses);
     return UNITY_END();
 }

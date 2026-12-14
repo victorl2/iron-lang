@@ -2777,6 +2777,16 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_blocks PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=blocks")
+    # A function that holds a list under one name and changes it under
+    # another, called with one place for both (#1765): seeds of their own. A
+    # break that is accepted and a near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_clash
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_clash 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_clash_runtime)
+    set_tests_properties(prog_fuzz_borrow_clash PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=clash")
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

@@ -1,0 +1,25 @@
+-- B3 (#1765): the method lends an element of a list of its receiver to a
+-- method that replaces the same list through the global the receiver is.
+object Item {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func poke() {
+        self.n += 1
+        wipe()
+        self.n += 1
+    }
+}
+object Crate {
+    var items: [Item]
+    init() { self.items = [Item(1), Item(2)] }
+    func first() {
+        self.items[0].poke()
+    }
+}
+var b: Crate = Crate()
+func wipe() { b.items = [] }
+//iron:borrow
+func main() {
+    b.first()
+    println("{b.items.len()}")
+}
