@@ -51,15 +51,40 @@ have their own path filters.
 
 ## The quick check
 
-Every pull request runs the quick subset: the job `quick`, on a
-GitHub-hosted Linux runner, within five minutes. A pull request merges only
-after `quick` passed on the exact commit being merged, locally after the
-last rebase (`scripts/ci/quick.sh`) and in this check. It is not selected
-by the diff: it runs for every change. The other checks below are not
-waited for; the nightly release window verifies main with the full CI.
-The script first reads the file list of the branch and fails when the
-branch takes back what main merged shortly before it (#1778).
-[quick-tests.md](quick-tests.md) has the subset, its limit and the rule.
+Every pull request runs the quick subset: the check `quick` of the workflow
+`Quick` (`.github/workflows/quick.yml`, since #1791), on a GitHub-hosted
+Linux runner, within five minutes of tests. It is not selected by the diff:
+it runs for every change.
+
+**The `Quick` check must be green on the exact commit before a pull request
+merges.** That holds for every merge, `gh pr merge --admin` included:
+
+- The pass belongs to the commit. After a push, a rebase or a merge of
+  `origin/main` into the branch, wait for the check of the new head; a
+  pass of an earlier commit of the branch does not count. `gh pr checks
+  <n>` shows the check of the current head, and `gh pr view <n> --json
+  headRefOid` the commit it belongs to.
+- A red check stops the merge. A test of the subset that fails on unchanged
+  main as well is a bug of main: file it and fix it first. A test that
+  fails by the machine it runs on does not belong in the subset: take it
+  out and file it, as was done with `test_borrow_why_time` (#1794); do not
+  rerun the check until it happens to pass.
+- A check that is still running, was cancelled or did not start is not a
+  pass.
+- Run it locally as well, after the last rebase (`scripts/ci/quick.sh`):
+  it takes about a minute and says the same thing sooner.
+- Read the `quick: skipped` lines of a green run: a skipped test is not a
+  failure, and it checked nothing in that run (#1792).
+
+The other checks below are not waited for; the nightly release window
+verifies main with the full CI. The script first reads the file list of the
+branch and fails when the branch takes back what main merged shortly before
+it (#1778). [quick-tests.md](quick-tests.md) has the subset, its limit, the
+rule and the times measured on the hosted runner.
+
+`quick` is not yet one of the required status checks of the `main` ruleset
+below, so GitHub itself does not refuse the merge: the rule is held by
+whoever merges.
 
 ## Required status checks
 
