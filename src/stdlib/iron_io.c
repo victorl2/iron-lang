@@ -416,45 +416,92 @@ static int io_path_copy(Iron_String path, char **output) {
     return 1;
 }
 
-/* Read an open stream to its end, failing with TOO_LARGE past max_bytes.
- * Closes the stream. */
-static Iron_FileReadResult io_read_stream(FILE *file, int64_t max_bytes) {
-    size_t cap = 4096, length = 0;
-    uint8_t *buffer = (uint8_t *)malloc(cap);
-    if (!buffer) {
+/* The most bytes one String holds: its length is a 32-bit field, and the
+ * runtime refuses to make a longer one (iron_string.c). */
+#define IO_STRING_MAX_BYTES ((uint64_t)UINT32_MAX - 1)
+
+/* Read an open file to its end into a String, failing with TOO_LARGE past
+ * max_bytes. Closes the file.
+ *
+ * `expected` is the size the system reports, and only a first guess: a
+ * /proc or /sys file is a regular file of size 0 with contents, a pipe has
+ * no size, and a file may grow or be cut short by another process while it
+ * is read. So the file is always read until a read returns nothing, and
+ * the result is what was read. When the guess is right (the usual case)
+ * the bytes are read once, straight into the String's own storage: a file
+ * is never held twice in memory. */
+static Iron_FileReadResult io_read_to_end(FILE *file, int64_t max_bytes,
+                                           uint64_t expected) {
+    uint64_t limit = (uint64_t)max_bytes;
+    if (limit > IO_STRING_MAX_BYTES) limit = IO_STRING_MAX_BYTES;
+    if (expected > limit) {
         fclose(file);
-        return io_read_error(IRON_ERR_IO_NO_MEMORY);
+        return io_read_error(IRON_ERR_IO_TOO_LARGE);
     }
-    for (;;) {
-        if (length == cap) {
-            uint8_t *grown = (uint8_t *)realloc(buffer, cap * 2);
-            if (!grown) {
-                free(buffer);
-                fclose(file);
-                return io_read_error(IRON_ERR_IO_NO_MEMORY);
-            }
-            buffer = grown;
-            cap *= 2;
-        }
-        size_t got = fread(buffer + length, 1, cap - length, file);
-        length += got;
-        if ((uint64_t)length > (uint64_t)max_bytes) {
-            free(buffer);
-            fclose(file);
-            return io_read_error(IRON_ERR_IO_TOO_LARGE);
-        }
+    /* stdio's buffer would be a second copy of every byte on its way. */
+    setvbuf(file, NULL, _IONBF, 0);
+
+    Iron_String text;
+    char *bytes = NULL;
+    size_t cap = (size_t)expected;
+    size_t length = 0;
+    iron_string_alloc_bytes(&text, cap, &bytes);
+    while (length < cap) {
+        size_t got = fread(bytes + length, 1, cap - length, file);
         if (got == 0) break;
+        length += got;
     }
     int failed = ferror(file);
+    if (!failed && length == cap) {
+        /* The String is full. Usually this is the end of the file; if more
+         * follows (the size was unknown, or the file grew), the rest is
+         * collected in a buffer that doubles and joined at the end. */
+        uint8_t *more = NULL;
+        size_t more_cap = 0, more_len = 0;
+        int too_large = 0, no_memory = 0;
+        for (;;) {
+            if (more_len == more_cap) {
+                size_t grown_cap = more_cap ? more_cap * 2 : 4096;
+                uint8_t *grown = (uint8_t *)realloc(more, grown_cap);
+                if (!grown) { no_memory = 1; break; }
+                more = grown;
+                more_cap = grown_cap;
+            }
+            size_t got = fread(more + more_len, 1, more_cap - more_len, file);
+            if (got == 0) break;
+            more_len += got;
+            if ((uint64_t)length + (uint64_t)more_len > limit) { too_large = 1; break; }
+        }
+        failed = ferror(file);
+        if (too_large || no_memory || failed) {
+            free(more);
+            iron_string_release(&text);
+            fclose(file);
+            return io_read_error(too_large ? IRON_ERR_IO_TOO_LARGE
+                               : no_memory ? IRON_ERR_IO_NO_MEMORY
+                                           : IRON_ERR_IO_READ);
+        }
+        if (more_len > 0) {
+            Iron_String whole;
+            char *whole_bytes = NULL;
+            iron_string_alloc_bytes(&whole, length + more_len, &whole_bytes);
+            memcpy(whole_bytes, bytes, length);
+            memcpy(whole_bytes + length, more, more_len);
+            iron_string_release(&text);
+            text = whole;
+            length += more_len;
+        }
+        free(more);
+    }
     if (fclose(file) != 0 || failed) {
-        free(buffer);
+        iron_string_release(&text);
         return io_read_error(IRON_ERR_IO_READ);
     }
+    iron_string_seal_text(&text, length);
     Iron_FileReadResult out;
-    out.data = iron_string_from_cstr((const char *)buffer, length);
+    out.data = text;
     out.error = 0;
     out.error_message = io_message(0);
-    free(buffer);
     return out;
 }
 
@@ -486,48 +533,26 @@ static Iron_FileReadResult io_read_bounded(Iron_String path,
     }
     free(path_text);
     /* fopen succeeds on a directory on POSIX systems; reading it is an
-     * error of its own. A file whose size the OS does not report (a pipe,
-     * a /proc or /sys file) is read to its end, still within max_bytes. */
+     * error of its own. The reported size is used only to size the first
+     * read (and to refuse a file known to be over the limit before any
+     * memory is taken): the 64-bit size where the platform's plain stat
+     * has a 32-bit one. */
+    uint64_t expected = 0;
+#ifdef _WIN32
+    struct _stat64 opened;
+    if (_fstat64(_fileno(file), &opened) == 0) {
+#else
     struct stat opened;
-    if (fstat(fileno(file), &opened) == 0 && !S_ISREG(opened.st_mode)) {
+    if (fstat(fileno(file), &opened) == 0) {
+#endif
         if (S_ISDIR(opened.st_mode)) {
             fclose(file);
             return io_read_error(IRON_ERR_IO_IS_DIRECTORY);
         }
-        return io_read_stream(file, max_bytes);
+        if (S_ISREG(opened.st_mode) && opened.st_size > 0)
+            expected = (uint64_t)opened.st_size;
     }
-    if (fseek(file, 0, SEEK_END) != 0) {
-        fclose(file);
-        return io_read_error(IRON_ERR_IO_SEEK);
-    }
-    long end = ftell(file);
-    if (end < 0 || fseek(file, 0, SEEK_SET) != 0) {
-        fclose(file);
-        return io_read_error(IRON_ERR_IO_SEEK);
-    }
-    if ((uint64_t)end > (uint64_t)max_bytes) {
-        fclose(file);
-        return io_read_error(IRON_ERR_IO_TOO_LARGE);
-    }
-    size_t length = (size_t)end;
-    uint8_t *buffer = (uint8_t *)malloc(length == 0 ? 1 : length);
-    if (!buffer) {
-        fclose(file);
-        return io_read_error(IRON_ERR_IO_NO_MEMORY);
-    }
-    size_t received = fread(buffer, 1, length, file);
-    int read_failed = received != length || ferror(file);
-    int close_failed = fclose(file) != 0;
-    if (read_failed || close_failed) {
-        free(buffer);
-        return io_read_error(IRON_ERR_IO_READ);
-    }
-    Iron_FileReadResult out;
-    out.data = iron_string_from_cstr((const char *)buffer, length);
-    out.error = 0;
-    out.error_message = io_message(0);
-    free(buffer);
-    return out;
+    return io_read_to_end(file, max_bytes, expected);
 }
 
 Iron_FileReadResult Iron_io_read_text(Iron_String path, int64_t max_bytes) {
@@ -554,6 +579,10 @@ static Iron_FileWriteResult io_write_string(Iron_String path,
         return io_write_result(0, code);
     }
     free(path_text);
+    /* The content is written in one piece, so stdio's buffer would only
+     * copy it; without the buffer `written` is also what reached the
+     * file when a write fails part of the way (a full disk). */
+    setvbuf(file, NULL, _IONBF, 0);
     const uint8_t *data = (const uint8_t *)iron_string_cstr(&content);
     size_t length = iron_string_byte_len(&content);
     size_t written = 0;

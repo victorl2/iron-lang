@@ -23,6 +23,12 @@ typedef struct { _Atomic uint64_t rc; uint64_t capacity; } IronStrHdr;
  * (iron_string_codepoint_count counts on demand). */
 
 static char *iron__str_alloc(size_t byte_len, const char *where) {
+    /* The length of a string is a 32-bit field (and UINT32_MAX marks a
+     * character count not taken yet): a longer string would silently keep
+     * only the low 32 bits of its length. Every heap string is allocated
+     * here, so this is the one place that refuses it. */
+    if (byte_len >= (size_t)UINT32_MAX)
+        iron_oom_abort("iron_string.c: string longer than 4 GiB");
     IronStrHdr *h = (IronStrHdr *)malloc(sizeof(IronStrHdr) + byte_len + 1);
     if (!h) iron_oom_abort(where);
     atomic_init(&h->rc, 1);
@@ -174,6 +180,16 @@ void iron_string_seal_bytes(Iron_String *s, size_t byte_len) {
     if (byte_len > s->sso.len) byte_len = s->sso.len;
     s->sso.len = (uint8_t)byte_len;
     s->sso.data[byte_len] = '\0';
+}
+
+/* iron_string_seal_bytes for text that programs index by character (the
+ * contents of a file): the characters are counted once here, so len() and
+ * character positions do not rescan the string on every call. */
+void iron_string_seal_text(Iron_String *s, size_t byte_len) {
+    iron_string_seal_bytes(s, byte_len);
+    if (s->heap.flags & 0x01)
+        s->heap.codepoint_count =
+            (uint32_t)count_codepoints(s->heap.data, (size_t)s->heap.byte_length);
 }
 
 Iron_String iron_string_from_literal(const char *lit, size_t byte_len) {

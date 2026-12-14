@@ -2731,6 +2731,12 @@ if(Python3_EXECUTABLE)
         add_test(NAME test_unordered_order_index
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/unordered_order_index.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_unordered_order_index PROPERTIES LABELS "codegen" TIMEOUT 600)
+        # Whole-file reads and writes at the edges: one copy in memory, a
+        # file a String cannot hold, a /proc file, a full disk (#1784).
+        add_test(NAME test_io_whole_file_read
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/io_whole_file_read.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_io_whole_file_read PROPERTIES
+            LABELS "stdlib" TIMEOUT 300 PASS_REGULAR_EXPRESSION "io_whole_file_read OK")
         # Which fields a list of interface values stores: every part of
         # the generated C agrees, an unread field is left out (#1692).
         add_test(NAME test_iface_list_stored_fields
