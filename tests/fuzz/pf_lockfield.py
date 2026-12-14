@@ -123,7 +123,7 @@ class LockFieldGen(NocopyGen):
     IMPORTS = ()
     VAL = LockVal
     # (no `latch` in a positive program: a lock that is itself the payload of
-    # an enum is never destroyed, a leak filed apart; it is still drawn for
+    # an enum is never destroyed, #1871; it is still drawn for
     # the negative programs, which do not run)
     KINDS = ('counter', 'counter', 'gauge', 'pipe', 'desk', 'opt', 'cell',
              'var', 'rc', 'mutex', 'rwlock', 'channel')
