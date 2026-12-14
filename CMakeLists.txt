@@ -1858,6 +1858,18 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_fixes OK"
         TIMEOUT 600
     )
+    # The labels of fixes that move a value which runs `copy` or `drop`
+    # blocks (#1622).
+    add_test(
+        NAME test_borrow_fix_labels
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/borrow_fix_labels.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+    )
+    set_tests_properties(test_borrow_fix_labels PROPERTIES
+        PASS_REGULAR_EXPRESSION "borrow_fix_labels OK"
+        LABELS "borrow;ordering"
+        TIMEOUT 300
+    )
     # The behaviour label of each fix (#1163): every fix that keeps the
     # program's behaviour is run before and after, with the check off, and
     # prints the same.

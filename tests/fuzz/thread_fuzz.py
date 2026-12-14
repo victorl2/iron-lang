@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--deep]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--deep] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -46,6 +46,14 @@ to a lambda that calls it, in the task or before it, called by its name or
 given to a function that calls what it is given, and the function given by
 name. Who touches the global, and when, is what it was. Drawn from a
 stream of its own. `suite` runs it in both writings.
+
+With `--deep` (which implies `--blocks`) the value whose block uses the
+global is written 18 lists down, and a use of a global by name also ends a
+list as deep of an object with no block (#1622): the blocks a value runs
+are read from its type however deep it is nested, and a type that names no
+block runs none. The same trees as `--blocks`, the same races and the same
+documented verdict; the checker must answer each seed as it answers the
+`--blocks` program. `suite` runs it in both writings.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -677,7 +685,9 @@ def value_forms(prog, seed):
     return tags
 
 
-def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False):
+def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False,
+             deep=False):
+    blocks = blocks or deep
     g = Gen(seed)
     p = g.program()
     if results_channel(p, seed):
@@ -690,8 +700,11 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
         g.tags |= block_forms(p, seed)
     if values:
         g.tags |= value_forms(p, seed)
+    if deep:
+        g.tags.add('deep')
     p.tags = sorted(g.tags)
     p.handles = handles
+    p.deep = deep
     return p
 
 
@@ -1184,16 +1197,16 @@ def shrink(ironc, outdir, name, prog, want):
     return best
 
 
-def _stem(handles, closures, globals_=False, blocks=False, values=False):
-    return ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
+def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False):
+    return ('d' if deep else '') + ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
 
 
 def _job(a):
-    ironc, outdir, seed, handles, closures, globals_, blocks, values = a
-    prog = generate(seed, handles, closures, globals_, blocks, values)
+    ironc, outdir, seed, handles, closures, globals_, blocks, values, deep = a
+    prog = generate(seed, handles, closures, globals_, blocks, values, deep)
     try:
-        res = classify(ironc, outdir, f"{_stem(handles, closures, globals_, blocks, values)}{seed}", prog)
+        res = classify(ironc, outdir, f"{_stem(handles, closures, globals_, blocks, values, deep)}{seed}", prog)
     except Exception as e:  # a generator fault: a name out of scope
         res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
     res['seed'] = seed
@@ -1202,9 +1215,9 @@ def _job(a):
 
 
 def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, closures=False,
-        globals_=False, blocks=False, values=False):
+        globals_=False, blocks=False, values=False, deep=False):
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values) for s in seeds]
+    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values, deep) for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
         results = list(ProcessPoolExecutor(jobs).map(_job, work, chunksize=8))
@@ -1228,15 +1241,18 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
             if r.get('path') and os.path.exists(r['path']):
                 os.remove(r['path'])
         elif r['status'] in ('MISSED', 'SPLIT') and reduce:
-            shrink(ironc, outdir, f"{_stem(handles, closures, globals_, blocks, values)}{r['seed']}",
-                   generate(r['seed'], handles, closures, globals_, blocks, values), r['status'])
+            shrink(ironc, outdir,
+                   f"{_stem(handles, closures, globals_, blocks, values, deep)}{r['seed']}",
+                   generate(r['seed'], handles, closures, globals_, blocks, values, deep),
+                   r['status'])
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
         if status not in ('MISSED', 'ELIDE', 'SPLIT') and quiet:
             continue
         print(f'{status} x{len(seeds)} (seeds {", ".join(map(str, seeds[:4]))}): {sig}',
               flush=True)
     print('threads' + (', globals through function values' if values else '') +
-          (', globals through blocks' if blocks else ', globals' if globals_ and not values else '') +
+          (', globals through blocks of deep types' if deep else
+           ', globals through blocks' if blocks else ', globals' if globals_ and not values else '') +
           (', values that hide state' if closures else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
@@ -1282,8 +1298,9 @@ def main(argv):
     globals_ = '--globals' in argv
     blocks = '--blocks' in argv
     values = '--values' in argv
+    deep = '--deep' in argv
     if len(argv) >= 3 and argv[1] == 'show':
-        prog = generate(int(argv[2]), handles, closures, globals_, blocks, values)
+        prog = generate(int(argv[2]), handles, closures, globals_, blocks, values, deep)
         print(tm.render(prog.like(split='--single' not in argv))[0])
         return 0
     if len(argv) < 4:
@@ -1300,8 +1317,10 @@ def main(argv):
             _, tot = run(ironc, outdir, range(1, last + 1), jobs, handles=h, closures=k)
             if tot.get('MISSED') or tot.get('ELIDE') or tot.get('loose') or tot.get('other', 0) > 20:
                 bad += 1
-        for h, b in ((False, False), (True, False), (False, True), (True, True)):
-            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h, globals_=True, blocks=b)
+        for h, b, d in ((False, False, False), (True, False, False), (False, True, False),
+                        (True, True, False), (False, True, True), (True, True, True)):
+            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h, globals_=True, blocks=b,
+                         deep=d)
             if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
                     tot.get('other', 0) > 20):
                 bad += 1
@@ -1315,7 +1334,7 @@ def main(argv):
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,
                      handles=handles, closures=closures, globals_=globals_, blocks=blocks,
-                     values=values)
+                     values=values, deep=deep)
         return 1 if tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') else 0
     print(__doc__)
     return 2

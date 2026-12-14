@@ -1,0 +1,33 @@
+-- #1622: removing the block moves the end of the closure `f`, which holds a
+-- `Noisy` whose `drop` prints, past the `println` after the block: the fix
+-- changes the order of what the program prints.
+object P {
+    val hp: Int
+}
+object Noisy {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+func make(n: Int) -> func() -> Int {
+    val k = Noisy(n)
+    return func() -> Int { return k.n }
+}
+
+//iron:borrow
+func main() {
+    var q: ?*P = null
+    {
+        var x = P(5)
+        val g = make(1)
+        val f = func() {
+            x = P(6 + g())
+        }
+        f()
+        q = x
+    }
+    println("between")
+    if q != null {
+        println("after {q.hp}")
+    }
+}

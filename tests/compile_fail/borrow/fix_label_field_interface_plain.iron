@@ -1,0 +1,34 @@
+-- #1622: the field of a `Crate` holds a value of `Thing`, and `Noisy` does not
+-- implement it: a crate runs none of its blocks, and looping over a copy of
+-- the list keeps the behaviour.
+object Noisy {
+    var n: Int
+    init(n: Int) { self.n = n }
+    copy { println("copy {self.n}") }
+    drop { println("drop {self.n}") }
+}
+object Plain {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+interface Thing { func id() -> Int }
+patch object Plain impl Thing { func id() -> Int { return self.n } }
+object Crate {
+    val t: Thing
+}
+func mk(n: Int) -> Crate { return Crate(Plain(n)) }
+var queue: [Crate] = [mk(1), mk(2), mk(3)]
+
+func enqueue(x: Int) {
+    if queue.len() < 5 { queue.push(mk(x)) }
+}
+
+//iron:borrow
+func main() {
+    for x in queue {
+        println("at")
+        enqueue(10)
+    }
+    val k = Noisy(queue.len())
+    println("{k.n}")
+}

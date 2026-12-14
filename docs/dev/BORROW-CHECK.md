@@ -3172,6 +3172,22 @@ check that may stop, a call whose effects are unknown, a `while` loop,
 reads and writes of state other code reaches, pointer uses, and in-place
 overwrites. A call into an Iron function adds the summary of its body
 (`eff_body`, memoized, recursion and depth past 6 meaning anything).
+The blocks a value runs are read from its type by `type_blocks_caps`
+(#1622): through lists, optionals, tuples, `shared` and `weak` handles, the
+payloads and type arguments of an enum and the elements of a built-in
+container, with a set of the types met and no limit on depth, adding the
+`block_caps` of each object (which counts the blocks the types of its
+fields name; `effects.c` sets it on every object, those of the standard
+library and of a library's stub included, and an object it did not see has
+every capability) and following its fields for what `block_caps` does not
+count. What the type does not name: a value of an interface runs the blocks of the objects
+that implement it (`interface_blocks_caps`), a function value those of
+what the closures written anywhere in the program capture and do not
+borrow (`closure_blocks_caps`), a value of a type parameter those of every
+object. With a library linked the three have every capability, since a
+stub does not declare every type of its library.
+`tests/integration/borrow_fix_labels.py` (`test_borrow_fix_labels`) pins
+the labels of the `fix_label_*` traps, both ways.
 `label_order` keeps the behaviour only when neither side synchronizes, no
 binding conflict exists (`conflicts`, the same test as `independent`; a
 pair of events of the loan path is exempt, since their order is the fix),

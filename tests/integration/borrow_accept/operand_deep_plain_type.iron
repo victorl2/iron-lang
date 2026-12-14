@@ -1,0 +1,25 @@
+-- #1622: a value nested more than 16 types deep runs the blocks its type
+-- names and no other. `E` has no block, so clearing `gd` ends nothing that
+-- changes `gs`, though `D`, which the list does not hold, has a `drop` that
+-- does.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+var gs = [name(1), name(2)]
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { gs = [name(7)] }
+}
+object E {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+var gd = [[[[[[[[[[[[[[[[[[E(5)]]]]]]]]]]]]]]]]]]
+object T { val k: Int
+    static func wipe_d() -> Int { gd.clear()
+        return 1 } }
+//iron:borrow
+func main() {
+    val d = D(3)
+    println("{width(gs[0], T.wipe_d())} {d.n}")
+}

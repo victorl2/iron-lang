@@ -1,0 +1,14 @@
+# The label of every fix offered for a trap of tests/compile_fail/borrow
+# (#1622): the blocks a value runs when it is copied or ends, read from its
+# type. `changes-effect-order io`: the label, and a word its `order` has.
+fix_label_enum_payload      changes-effect-order io
+fix_label_enum_type_arg     changes-effect-order io
+fix_label_nested_deep       changes-effect-order io
+fix_label_interface_copy    changes-effect-order io
+fix_label_interface_plain   keeps-behaviour
+fix_label_field_interface   changes-effect-order io
+fix_label_field_interface_plain keeps-behaviour
+fix_label_closure_drop      changes-effect-order io
+fix_label_closure_plain     keeps-behaviour
+fix_label_stdlib_drop       changes-effect-order io
+fix_label_weak              changes-effect-order io

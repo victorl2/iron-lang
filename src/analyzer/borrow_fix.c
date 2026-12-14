@@ -6,6 +6,7 @@
 #include "analyzer/caps.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
+#include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 
 #include <ctype.h>
@@ -381,6 +382,12 @@ typedef struct {
     /* What the body of each function called so far may do (eff_body). */
     struct BodyEff *bodies;
     int          body_count, body_cap;
+    /* The capabilities of the blocks of the program: of every object
+     * (read_program_blocks) and of what its closures capture
+     * (closure_blocks_caps). */
+    const Iron_Program *program;
+    uint8_t      any_caps, closure_caps;
+    bool         blocks_read, closures_read;
 } Cands;
 
 static Iron_FixEdit edit_at(const Cands *c, size_t start, size_t end, const char *text) {
@@ -486,29 +493,200 @@ static void eff_join(Eff *a, const Eff *b) {
     a->overwrites_param |= b->overwrites_param;
 }
 
+static uint8_t type_blocks_caps(Cands *c, const Iron_Type *first);
+
+/* The capabilities of every block of the program (`known`), and whether a
+ * library is linked: its stub does not declare every type it has, so a
+ * value whose type does not name what it holds may run a block nothing
+ * here describes. */
+static void read_program_blocks(Cands *c) {
+    if (c->blocks_read) return;
+    c->blocks_read = true;
+    if (!c->program) {
+        c->any_caps = IRON_CAP_ALL;
+        return;
+    }
+    int total = c->program->decl_count + c->program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = c->program->decls[i];
+        if (!d) continue;
+        if (iron_origin_is_library_stub(d->span.filename)) c->any_caps = IRON_CAP_ALL;
+        if (d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        c->any_caps |= od->block_caps_known ? od->block_caps : IRON_CAP_ALL;
+    }
+}
+
+/* A value of a type parameter may be of any type: every block. */
+static uint8_t any_block_caps(Cands *c) {
+    read_program_blocks(c);
+    return c->any_caps;
+}
+
+static bool implements(const Iron_ObjectDecl *od, const char *iface) {
+    for (int i = 0; i < od->implements_count; i++)
+        if (od->implements_names[i] && strcmp(od->implements_names[i], iface) == 0) return true;
+    for (int i = 0; i < od->patch_implements_count; i++)
+        if (od->implements_names[i] && strcmp(od->implements_names[i], iface) == 0) return true;
+    return false;
+}
+
+/* A value of interface `id` holds an object that implements it: the
+ * blocks of those (by name, so of a `patch object` and of its target
+ * alike). With a library linked, one of its types may. */
+static uint8_t interface_blocks_caps(Cands *c, const Iron_InterfaceDecl *id) {
+    read_program_blocks(c);
+    if (!id || !id->name || !c->program || c->any_caps == IRON_CAP_ALL) return c->any_caps;
+    uint8_t caps = 0;
+    int total = c->program->decl_count + c->program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = c->program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)d;
+        if (!od->name || !implements(od, id->name)) continue;
+        for (int k = 0; k < total; k++) {
+            const Iron_Node *o = c->program->decls[k];
+            if (!o || o->kind != IRON_NODE_OBJECT_DECL) continue;
+            const Iron_ObjectDecl *same = (const Iron_ObjectDecl *)o;
+            if (same->name && strcmp(same->name, od->name) == 0)
+                caps |= same->block_caps_known ? same->block_caps : IRON_CAP_ALL;
+        }
+    }
+    return caps;
+}
+
+/* The blocks of what the closure written at `lam` holds: a copy of each
+ * value it captured, or the cell of a `var`, which end with it. A capture
+ * it only borrows stays with its owner. */
+static uint8_t lambda_blocks_caps(Cands *c, const Iron_LambdaExpr *lam) {
+    uint8_t caps = 0;
+    for (int i = 0; lam->captures && i < lam->capture_count; i++) {
+        if (lam->captures[i].is_borrowed) continue;
+        caps |= type_blocks_caps(c, lam->captures[i].type);
+    }
+    return caps;
+}
+
+static bool closure_visit(Iron_Visitor *v, Iron_Node *n) {
+    Cands *c = (Cands *)v->ctx;
+    if (n->kind == IRON_NODE_LAMBDA)
+        c->closure_caps |= lambda_blocks_caps(c, (const Iron_LambdaExpr *)n);
+    return true;
+}
+
+/* A function value may be a closure, which holds what it captured and ends
+ * it when the last copy of the closure ends: the blocks of what the
+ * closures written in the program capture. A closure that captures a
+ * function value is covered by the closures that one may be, which are
+ * counted too. With a library linked, a closure may come from it. */
+static uint8_t closure_blocks_caps(Cands *c) {
+    read_program_blocks(c);
+    if (!c->program || c->any_caps == IRON_CAP_ALL) return c->any_caps;
+    if (c->closures_read) return c->closure_caps;
+    c->closures_read = true;
+    Iron_Visitor v = { c, closure_visit, NULL };
+    int total = c->program->decl_count + c->program->prelude_decl_count;
+    for (int i = 0; i < total; i++)
+        if (c->program->decls[i]) iron_ast_walk(c->program->decls[i], &v);
+    return c->closure_caps;
+}
+
 /* The capabilities of the blocks the compiler runs for a value of type `t`
  * (`drop`, `copy`, of it and of what it holds), as the effects pass
- * inferred them for the program's objects. */
-static uint8_t type_blocks_caps(const Iron_Type *t, int depth) {
-    if (!t || depth > 8) return 0;
-    switch ((int)t->kind) {
-        case IRON_TYPE_NULLABLE: return type_blocks_caps(t->nullable.inner, depth + 1);
-        case IRON_TYPE_RC:       return type_blocks_caps(t->rc.inner, depth + 1);
-        case IRON_TYPE_ARRAY:    return type_blocks_caps(t->array.elem, depth + 1);
-        case IRON_TYPE_TUPLE: {
-            uint8_t c = 0;
-            for (int i = 0; i < t->tuple.elem_count; i++)
-                c |= type_blocks_caps(t->tuple.elem_types[i], depth + 1);
-            return c;
+ * inferred them for the program's objects (`block_caps`, which counts the
+ * blocks the types of its fields name). The same kinds of
+ * type as the capability check follows (type_blocks in effects.c): through
+ * elements, handles, the payloads and type arguments of an enum. A list of
+ * types still to look at and a set of those met, with no limit on how deep
+ * a type is nested: a block left out is a fix labelled `keeps-behaviour`
+ * that changes what the program prints (#1622). What a value of an
+ * interface, a function or a type parameter holds is not in its type: see
+ * interface_blocks_caps, closure_blocks_caps and any_block_caps. An object
+ * the effects pass did not see has every capability. */
+static uint8_t type_blocks_caps(Cands *c, const Iron_Type *first) {
+    enum { STEP = 32 };
+    const Iron_Type *todo_buf[STEP], *met_buf[STEP];
+    const Iron_Type **todo = todo_buf, **met = met_buf;
+    int ntodo = 0, todo_cap = STEP, nmet = 0, met_cap = STEP;
+    uint8_t caps = 0;
+    #define HELD(x) do {                                                                  \
+        const Iron_Type *x_ = (x);                                                        \
+        if (!x_) break;                                                                   \
+        if (ntodo == todo_cap) {                                                          \
+            const Iron_Type **g_ = (const Iron_Type **)iron_arena_alloc(                  \
+                c->arena, sizeof(*g_) * (size_t)todo_cap * 2, _Alignof(const Iron_Type *)); \
+            if (!g_) { caps = IRON_CAP_ALL; break; }                                      \
+            memcpy(g_, todo, sizeof(*g_) * (size_t)ntodo);                                \
+            todo = g_;                                                                    \
+            todo_cap *= 2;                                                                \
+        }                                                                                 \
+        todo[ntodo++] = x_;                                                               \
+    } while (0)
+    HELD(first);
+    while (ntodo > 0) {
+        const Iron_Type *t = todo[--ntodo];
+        bool again = false;
+        for (int i = 0; !again && i < nmet; i++) again = met[i] == t;
+        if (again) continue;
+        if (nmet == met_cap) {
+            const Iron_Type **g = (const Iron_Type **)iron_arena_alloc(
+                c->arena, sizeof(*g) * (size_t)met_cap * 2, _Alignof(const Iron_Type *));
+            if (!g) return IRON_CAP_ALL;
+            memcpy(g, met, sizeof(*g) * (size_t)nmet);
+            met = g;
+            met_cap *= 2;
         }
-        case IRON_TYPE_OBJECT: {
-            const Iron_ObjectDecl *od = t->object.decl;
-            uint8_t c = od && od->block_caps_known ? od->block_caps : 0;
-            return (uint8_t)(c | type_blocks_caps(t->object.elem, depth + 1) |
-                             type_blocks_caps(t->object.elem2, depth + 1));
+        met[nmet++] = t;
+        switch ((int)t->kind) {
+            case IRON_TYPE_NULLABLE: HELD(t->nullable.inner); break;
+            case IRON_TYPE_RC:       HELD(t->rc.inner); break;
+            case IRON_TYPE_WEAK_RC:  HELD(t->weak_rc.inner); break;
+            case IRON_TYPE_ARRAY:    HELD(t->array.elem); break;
+            case IRON_TYPE_TUPLE:
+                for (int i = 0; i < t->tuple.elem_count; i++) HELD(t->tuple.elem_types[i]);
+                break;
+            case IRON_TYPE_ENUM:
+                for (int i = 0; i < t->enu.type_arg_count; i++) HELD(t->enu.type_args[i]);
+                if (t->enu.decl && t->enu.variant_payload_types) {
+                    for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                        const Iron_EnumVariant *ev =
+                            (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                        for (int k = 0;
+                             ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                            HELD(t->enu.variant_payload_types[i][k]);
+                    }
+                }
+                break;
+            case IRON_TYPE_OBJECT: {
+                const Iron_ObjectDecl *od = t->object.decl;
+                if (od) caps |= od->block_caps_known ? od->block_caps : IRON_CAP_ALL;
+                HELD(t->object.elem);
+                HELD(t->object.elem2);
+                /* `block_caps` counts the blocks the types of the fields
+                 * name, and not what a field of an interface, a function
+                 * or a type parameter holds: the fields are followed for
+                 * those. */
+                for (int i = 0; od && i < od->field_count; i++) {
+                    const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                    if (!fd || fd->kind != IRON_NODE_FIELD) continue;
+                    HELD(fd->resolved_type ? fd->resolved_type : fd->field_type_cached);
+                }
+                break;
+            }
+            case IRON_TYPE_INTERFACE:
+                caps |= interface_blocks_caps(c, t->interface.decl);
+                break;
+            case IRON_TYPE_FUNC:
+                caps |= closure_blocks_caps(c);
+                break;
+            case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
+                caps |= any_block_caps(c);
+                break;
+            default: break;
         }
-        default: return 0;
     }
+    #undef HELD
+    return caps;
 }
 
 static const Iron_Type *expr_type(const Iron_Node *n) {
@@ -724,7 +902,7 @@ static void eff_node(Cands *c, const Iron_Node *n, Eff *e) {
         case IRON_NODE_ASSIGN: {
             const Iron_Node *t = ((const Iron_AssignStmt *)n)->target;
             /* The value replaced is dropped. */
-            e->caps |= type_blocks_caps(expr_type(t), 0);
+            e->caps |= type_blocks_caps(c, expr_type(t));
             if (!type_is_handle(expr_type(t))) {
                 e->overwrites = true;
                 if (is_param_or_self(place_root(t))) e->overwrites_param = true;
@@ -743,7 +921,7 @@ static void eff_node(Cands *c, const Iron_Node *n, Eff *e) {
         case IRON_NODE_LEAK:
             /* Ends the binding (the event the error is about) and runs its
              * `drop`. */
-            e->caps |= type_blocks_caps(expr_type(((const Iron_FreeStmt *)n)->expr), 0);
+            e->caps |= type_blocks_caps(c, expr_type(((const Iron_FreeStmt *)n)->expr));
             break;
         case IRON_NODE_VAL_DECL:
         case IRON_NODE_VAR_DECL: {
@@ -755,7 +933,13 @@ static void eff_node(Cands *c, const Iron_Node *n, Eff *e) {
             const Iron_Node *init = n->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)n)->init
                                                                   : ((const Iron_VarDecl *)n)->init;
             if (!t) t = expr_type(init);
-            e->caps |= type_blocks_caps(t, 0);
+            if (n->kind == IRON_NODE_VAL_DECL && init && init->kind == IRON_NODE_LAMBDA) {
+                /* A closure written here, never replaced: what ends with
+                 * it is what it captured. */
+                e->caps |= lambda_blocks_caps(c, (const Iron_LambdaExpr *)init);
+            } else {
+                e->caps |= type_blocks_caps(c, t);
+            }
             if (guard_type(t)) {
                 if (!e->sync) e->sync_what = "holds a lock until its block ends";
                 e->sync = true;
@@ -1081,7 +1265,7 @@ static void label_unblock(Cands *c, const Iron_Block *b) {
 /* A copy of a value of type `t`: it is not observable unless the `copy`
  * blocks of what it holds have an effect. */
 static void label_copy(Cands *c, const Iron_Type *t, const char *what) {
-    uint8_t caps = type_blocks_caps(t, 0);
+    uint8_t caps = type_blocks_caps(c, t);
     if (!caps) {
         c->behaviour = IRON_FIX_KEEPS_BEHAVIOUR;
         c->order = NULL;
@@ -1152,7 +1336,7 @@ static void label_hoist(Cands *c, const Iron_Block *b, int i, int j, const Iron_
     int n = 0;
     for (int k = i; b && k < j && n < 256; k++) crossed[n++] = b->stmts[k];
     Eff em = eff_of(c, expr, NULL, false);
-    if (copy) em.caps |= type_blocks_caps(expr_type(expr), 0);
+    if (copy) em.caps |= type_blocks_caps(c, expr_type(expr));
     Eff before = eff_of(c, stmt, expr, true);
     label_order(c, expr, &em, crossed, n, &before, false);
     if (copy && changed_by_call(c, stmt, expr)) {
@@ -2458,7 +2642,8 @@ int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
     tree_build(&tree, unit, arena);
     src.tree = &tree;
     Cands c = { NULL, 0, 0, arena, &src, target->span.filename, 0,
-                &tree, target, borrow ? borrow->summaries : NULL, NULL, NULL, NULL, 0, 0 };
+                &tree, target, borrow ? borrow->summaries : NULL, NULL, NULL, NULL, 0, 0,
+                program, 0, 0, false, false };
     switch (target->code) {
         case IRON_ERR_BORROW_RAW_MEMORY:
             gen_vouch(&c, unit);

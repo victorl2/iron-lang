@@ -268,60 +268,96 @@ static void read_blocks(void) {
     }
 }
 
-static void collect_blocks(const Iron_Type *t, const Iron_Node ***out, const Iron_Type ***seen,
-                           int depth, bool *open) {
-    if (!t) return;
-    for (int i = 0; i < (int)arrlen(*seen); i++)
-        if ((*seen)[i] == t) return;
-    arrput(*seen, t);
-    int kind = depth > 16 ? (int)IRON_TYPE_ERROR : (int)t->kind;   /* too deep to follow: any block */
-    switch (kind) {
-        case IRON_TYPE_NULLABLE: collect_blocks(t->nullable.inner, out, seen, depth + 1, open); break;
-        case IRON_TYPE_RC:       collect_blocks(t->rc.inner, out, seen, depth + 1, open); break;
-        case IRON_TYPE_ARRAY:    collect_blocks(t->array.elem, out, seen, depth + 1, open); break;
-        case IRON_TYPE_TUPLE:
-            for (int i = 0; i < t->tuple.elem_count; i++)
-                collect_blocks(t->tuple.elem_types[i], out, seen, depth + 1, open);
-            break;
-        case IRON_TYPE_ENUM:
-            for (int i = 0; i < t->enu.type_arg_count; i++)
-                collect_blocks(t->enu.type_args[i], out, seen, depth + 1, open);
-            if (t->enu.decl && t->enu.variant_payload_types) {
-                for (int i = 0; i < t->enu.decl->variant_count; i++) {
-                    const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[i];
-                    for (int k = 0; ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
-                        collect_blocks(t->enu.variant_payload_types[i][k], out, seen, depth + 1, open);
-                }
-            }
-            break;
-        case IRON_TYPE_OBJECT: {
-            const Iron_ObjectDecl *od = t->object.decl;
-            if (!od || !od->name) break;
-            ptrdiff_t at = shgeti(g_blocks, od->name);
-            for (int i = 0; at >= 0 && i < (int)arrlen(g_blocks[at].value); i++)
-                arrput(*out, g_blocks[at].value[i]);
-            collect_blocks(t->object.elem, out, seen, depth + 1, open);
-            collect_blocks(t->object.elem2, out, seen, depth + 1, open);
-            for (int i = 0; i < od->field_count; i++) {
-                const Iron_Field *fd = (const Iron_Field *)od->fields[i];
-                if (!fd || fd->kind != IRON_NODE_FIELD) continue;
-                collect_blocks(fd->resolved_type ? fd->resolved_type : fd->field_type_cached, out,
-                               seen, depth + 1, open);
-            }
-            break;
+/* The blocks a value of type `first` may run, its own and those of every
+ * type it holds: a list of types still to look at and a set of those met,
+ * not recursion with a limit, so a long chain of types is followed to its
+ * end and a type nested deep is not taken for one that runs any block
+ * (#1622; the walk of effects.c, #1617). The list is a stack whose entries
+ * are taken in the order they are written, so the blocks come out as a
+ * walk by recursion gives them. */
+static void collect_blocks(const Iron_Type *first, const Iron_Node ***out, bool *open) {
+    /* The set of types met: a short list, and past TYPES_LISTED of them a
+     * table too. */
+    enum { TYPES_LISTED = 24 };
+    const Iron_Type **met = NULL;
+    struct { const Iron_Type *key; bool value; } *seen = NULL;
+    const Iron_Type **todo = NULL;
+    #define HELD(x) do { const Iron_Type *x_ = (x); if (x_) arrput(todo, x_); } while (0)
+    HELD(first);
+    while (arrlen(todo) > 0) {
+        const Iron_Type *t = arrpop(todo);
+        bool again = false;
+        if (seen) {
+            again = hmgeti(seen, t) >= 0;
+        } else {
+            for (int i = 0; !again && i < (int)arrlen(met); i++) again = met[i] == t;
         }
-        case IRON_TYPE_INTERFACE: case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM:
-        case IRON_TYPE_ERROR:
-            /* What an interface value is, what a closure captured and what
-             * a type parameter stands for are not known here: any block of
-             * the program. */
-            *open = true;
-            for (int i = 0; i < (int)shlen(g_blocks); i++)
-                for (int k = 0; k < (int)arrlen(g_blocks[i].value); k++)
-                    arrput(*out, g_blocks[i].value[k]);
-            break;
-        default: break;
+        if (again) continue;
+        if (seen) {
+            hmput(seen, t, true);
+        } else {
+            arrput(met, t);
+            if (arrlen(met) > TYPES_LISTED)
+                for (int i = 0; i < (int)arrlen(met); i++) hmput(seen, met[i], true);
+        }
+        ptrdiff_t base = arrlen(todo);
+        switch ((int)t->kind) {
+            case IRON_TYPE_NULLABLE: HELD(t->nullable.inner); break;
+            case IRON_TYPE_RC:       HELD(t->rc.inner); break;
+            case IRON_TYPE_ARRAY:    HELD(t->array.elem); break;
+            case IRON_TYPE_TUPLE:
+                for (int i = 0; i < t->tuple.elem_count; i++) HELD(t->tuple.elem_types[i]);
+                break;
+            case IRON_TYPE_ENUM:
+                for (int i = 0; i < t->enu.type_arg_count; i++) HELD(t->enu.type_args[i]);
+                if (t->enu.decl && t->enu.variant_payload_types) {
+                    for (int i = 0; i < t->enu.decl->variant_count; i++) {
+                        const Iron_EnumVariant *ev =
+                            (const Iron_EnumVariant *)t->enu.decl->variants[i];
+                        for (int k = 0;
+                             ev && t->enu.variant_payload_types[i] && k < ev->payload_count; k++)
+                            HELD(t->enu.variant_payload_types[i][k]);
+                    }
+                }
+                break;
+            case IRON_TYPE_OBJECT: {
+                const Iron_ObjectDecl *od = t->object.decl;
+                if (!od || !od->name) break;
+                ptrdiff_t at = shgeti(g_blocks, od->name);
+                for (int i = 0; at >= 0 && i < (int)arrlen(g_blocks[at].value); i++)
+                    arrput(*out, g_blocks[at].value[i]);
+                HELD(t->object.elem);
+                HELD(t->object.elem2);
+                for (int i = 0; i < od->field_count; i++) {
+                    const Iron_Field *fd = (const Iron_Field *)od->fields[i];
+                    if (!fd || fd->kind != IRON_NODE_FIELD) continue;
+                    HELD(fd->resolved_type ? fd->resolved_type : fd->field_type_cached);
+                }
+                break;
+            }
+            case IRON_TYPE_INTERFACE: case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM:
+            case IRON_TYPE_ERROR:
+                /* What an interface value is, what a closure captured and what
+                 * a type parameter stands for are not known here: any block of
+                 * the program. */
+                *open = true;
+                for (int i = 0; i < (int)shlen(g_blocks); i++)
+                    for (int k = 0; k < (int)arrlen(g_blocks[i].value); k++)
+                        arrput(*out, g_blocks[i].value[k]);
+                break;
+            default: break;
+        }
+        /* The entries just written, turned so that the first is taken first. */
+        for (ptrdiff_t i = base, k = arrlen(todo) - 1; i < k; i++, k--) {
+            const Iron_Type *swap = todo[i];
+            todo[i] = todo[k];
+            todo[k] = swap;
+        }
     }
+    #undef HELD
+    arrfree(todo);
+    arrfree(met);
+    hmfree(seen);
 }
 
 /* The blocks a value of type `t` may run (stb_ds array, kept). */
@@ -343,11 +379,9 @@ static bool blocks_open(const Iron_Type *t) {
     ptrdiff_t at = hmgeti(g_type_open, t);
     if (at < 0) {
         const Iron_Node **found = NULL;
-        const Iron_Type **seen = NULL;
         bool open = false;
         read_blocks();
-        collect_blocks(t, &found, &seen, 0, &open);
-        arrfree(seen);
+        collect_blocks(t, &found, &open);
         arrfree(found);
         hmput(g_type_open, t, (char)open);
         at = hmgeti(g_type_open, t);
@@ -368,10 +402,8 @@ static const Iron_Node **blocks_of(const Iron_Type *t) {
     ptrdiff_t at = hmgeti(g_type_blocks, t);
     if (at < 0) {
         const Iron_Node **found = NULL;
-        const Iron_Type **seen = NULL;
         bool open = false;
-        collect_blocks(t, &found, &seen, 0, &open);
-        arrfree(seen);
+        collect_blocks(t, &found, &open);
         hmput(g_type_blocks, t, found);
         at = hmgeti(g_type_blocks, t);
     }

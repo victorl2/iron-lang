@@ -390,10 +390,17 @@ class Prog:
     nothing else changes: the run, its races and the documented verdict are
     those of the program without handles (#1405)."""
 
-    def __init__(self, body, note='', handles=False, globals=None, split=True):
+    def __init__(self, body, note='', handles=False, globals=None, split=True, deep=False):
         self.body = body
         self.note = note
         self.handles = handles
+        # `deep` (#1622): a value whose block uses a global is written
+        # DEEP lists down, and a use of a global by name also ends a list
+        # as deep of an object with no block. What a value runs is read
+        # from its type however deep it is nested, and a type that names
+        # no block runs none: the run, its races and the documented verdict
+        # are those of the program without it.
+        self.deep = deep
         # The globals, in the groups they are declared in: [[(name, kind)]],
         # kind `cell`, `int` or `lock`. With `split` a group of several is
         # one destructuring declaration; without, each has its own.
@@ -403,7 +410,7 @@ class Prog:
     def like(self, body=None, **changes):
         """This program with another body, or other settings."""
         p = Prog(self.body if body is None else body, self.note, self.handles, self.globals,
-                 self.split)
+                 self.split, self.deep)
         for k, v in changes.items():
             setattr(p, k, v)
         if hasattr(self, 'tags'):
@@ -418,7 +425,15 @@ class Prog:
 VALUE_FORMS = ('val', 'alias', 'valarg', 'namearg', 'lam', 'lamarg', 'outer', 'outerlam')
 
 
-def _acc_lines(form, name, rw, uid):
+# More levels than any walk of a type once stopped at (16, #1622).
+DEEP = 18
+
+
+def _deep(value):
+    return '[' * DEEP + value + ']' * DEEP
+
+
+def _acc_lines(form, name, rw, uid, deep=False):
     w = rw == 'w'
     if form == 'kdetach':
         return [f'kdetach({name})']
@@ -427,7 +442,12 @@ def _acc_lines(form, name, rw, uid):
     if form.startswith('g:'):
         how = form[2:]
         if how == 'direct':
-            return [f'{name}.v = 7'] if w else [f'eat({name}.v)']
+            use = [f'{name}.v = 7'] if w else [f'eat({name}.v)']
+            if deep:
+                # a near miss: a value as deep that runs no block
+                use += ['{', f'    val plain{uid} = {_deep("Plain(1)")}',
+                        f'    eat(plain{uid}.len())', '}']
+            return use
         if how == 'method':
             return [f'{name}.bump()'] if w else [f'eat({name}.peek())']
         if how in ('fn', 'fn2'):
@@ -441,7 +461,13 @@ def _acc_lines(form, name, rw, uid):
             if how == 'init':
                 return [f'eat({ty}().k)']
             if how == 'drop':
+                if deep:
+                    return ['{', f'    val {a} = {_deep(ty + "(1)")}', f'    eat({a}.len())', '}']
                 return ['{', f'    val {a} = {ty}(1)', f'    eat({a}.k)', '}']
+            if deep:
+                # a list is copied by `.copy()` only (E0328)
+                return ['{', f'    val {a} = {_deep(ty + "(1)")}', f'    val {b} = {a}.copy()',
+                        f'    eat({b}.len())', '}']
             return ['{', f'    val {a} = {ty}(1)', f'    val {b} = {a}', f'    eat({b}.k)', '}']
         if how == 'dropfn':
             return [f'{name}_ends_{rw}()']
@@ -610,6 +636,8 @@ def _global_lines(prog):
         else:
             out += [f'val {n} = {init[k]}' for n, k in group]
     used = {(s[1][2:], s[2], s[3]) for s in _walk(prog.body) if s[0] == 'acc' and s[1].startswith('g:')}
+    if prog.deep and any(how == 'direct' for how, _, _ in used):
+        out += ['object Plain {', '    val k: Int', '}']
     used |= {('fn', n, rw) for how, n, rw in used if how == 'fn2'}
     used |= {('drop', n, rw) for how, n, rw in used if how == 'dropfn'}
     used |= {('does', n, rw) for how, n, rw in used if how in VALUE_FORMS}
@@ -623,8 +651,13 @@ def _global_lines(prog):
             out += [f'object {ty} {{', '    var k: Int', '    init() {', '        self.k = 1'] + \
                    ['        ' + x for x in does] + ['    }', '}']
         elif how == 'dropfn':
-            out += [f'func {n}_ends_{rw}() {{', f'    val made = Drop{rw.upper()}{n}(1)',
-                    '    eat(made.k)', '}']
+            if prog.deep:
+                out += [f'func {n}_ends_{rw}() {{',
+                        f'    val made = {_deep(f"Drop{rw.upper()}{n}(1)")}',
+                        '    eat(made.len())', '}']
+            else:
+                out += [f'func {n}_ends_{rw}() {{', f'    val made = Drop{rw.upper()}{n}(1)',
+                        '    eat(made.k)', '}']
         elif how == 'late':
             # the function that does it comes after the one that names it
             out += [f'func {n}_via_{rw}() {{', f'    run_fn({n}_late_{rw})', '}',
@@ -694,7 +727,7 @@ def model_view(prog, lines=None, documented=False):
             head.append(('decl', 'new', name, None))
         elif kind == 'lock' and name not in stored:
             head.append(('decl', 'mutex', name, None))
-    return Prog(head + go(prog.body), prog.note, prog.handles), out_lines
+    return Prog(head + go(prog.body), prog.note, prog.handles, deep=prog.deep), out_lines
 
 
 def _global_verdict(prog, lines):
@@ -785,7 +818,7 @@ def render(prog):
                     out.append(pad + _decl_line(s[1], s[2], s[3], prog.handles))
             elif k == 'acc':
                 uid[0] += 1
-                out.extend(pad + ln for ln in _acc_lines(s[1], s[2], s[3], uid[0]))
+                out.extend(pad + ln for ln in _acc_lines(s[1], s[2], s[3], uid[0], prog.deep))
             elif k == 'spawn':
                 uid[0] += 1
                 head = f'val {s[1]} = ' if s[1] else ''

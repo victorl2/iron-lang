@@ -1,0 +1,29 @@
+-- #1622: a `Crate` names no block, but its field holds a value of `Thing`,
+-- which is a `Noisy`: the copy of a list of crates runs the `copy` and `drop`
+-- blocks of the object behind each field.
+object Noisy {
+    var n: Int
+    init(n: Int) { self.n = n }
+    copy { println("copy {self.n}") }
+    drop { println("drop {self.n}") }
+}
+interface Thing { func id() -> Int }
+patch object Noisy impl Thing { func id() -> Int { return self.n } }
+object Crate {
+    val t: Thing
+}
+func mk(n: Int) -> Crate { return Crate(Noisy(n)) }
+var queue: [Crate] = [mk(1), mk(2), mk(3)]
+
+func enqueue(x: Int) {
+    if queue.len() < 5 { queue.push(mk(x)) }
+}
+
+//iron:borrow
+func main() {
+    for x in queue {
+        println("at")
+        enqueue(10)
+    }
+    println("{queue.len()}")
+}
