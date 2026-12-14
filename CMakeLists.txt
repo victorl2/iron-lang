@@ -2107,7 +2107,7 @@ if(NOT WIN32)
             LABELS "integration;tsan;ordering"
             PASS_REGULAR_EXPRESSION "ordering OK"
             SKIP_REGULAR_EXPRESSION "ordering SKIP"
-            TIMEOUT 900
+            TIMEOUT 3600
         )
     endif()
     # The ordering rules of manual 7.5 (#1162): output order at every
@@ -2123,7 +2123,11 @@ if(NOT WIN32)
         set_tests_properties(test_ordering PROPERTIES
             LABELS "integration;ordering"
             PASS_REGULAR_EXPRESSION "ordering OK"
-            TIMEOUT 900
+            # The litmus programs hand over between two threads thousands
+            # of times, so they slow with the scheduler's wake-up delay and
+            # not with the processor share: 13 s alone, over 900 s with ten
+            # busy loops on the same four processors (#1825).
+            TIMEOUT 7200
             PROCESSORS 2
         )
     endif()
