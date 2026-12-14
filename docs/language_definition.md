@@ -7652,7 +7652,7 @@ failing silently:
 | 8000 | not found (the file or a directory on its path does not exist) |
 | 8001 | permission denied |
 | 8002 | invalid argument: an empty path, a path holding a zero byte, a name too long, a negative limit, or copy / move onto the source itself |
-| 8003 | the file is larger than `max_bytes` |
+| 8003 | the file is larger than `max_bytes`, or than a `String` can hold |
 | 8004, 8005 | read failed, write failed |
 | 8007 | the destination exists (copy / move without `overwrite`) |
 | 8008 | a component of the path is a file, not a directory |
@@ -7662,9 +7662,22 @@ A missing file is not an error for `file_info` (`exists` is false). A path
 that is empty or holds a zero byte names no file for every function: the
 simple ones read `""`, write nothing and report `false` (the prefix before
 the zero byte is never used). The path helpers work on the bytes of the
-path with `/` as the separator; `join_path("", b)` is `b`. Files whose
-size the system does not report (`/proc` files, pipes) are read to their
-end, still within `max_bytes`.
+path with `/` as the separator; `join_path("", b)` is `b`.
+
+A read returns the whole file as one `String`, read until the file ends:
+the size the system reports is not trusted, so a file that reports none
+(`/proc` files, pipes) is read to its end, and a file that another process
+appends to or cuts short while it is read gives the bytes that were there,
+still within `max_bytes`. The file is held in memory once. A `String`
+holds at most 4 GiB - 2 bytes (4,294,967,294): a larger file is error
+8003 whatever `max_bytes` is, for the simple functions an unreadable file,
+and making a longer `String` in any other way (`+`, `repeat`, `join`, a
+`StringBuilder`) stops the program. There is no way yet to read a file
+piece by piece, so a file of that size cannot be processed.
+
+When a write fails, `bytes` is the number of bytes that reached the file
+before the failure (0 on a full disk); the file keeps them, and what it
+held before a `write_text` or `write_bytes` is gone.
 
 `FileHandle.open(path) -> FileHandle` opens the file for reading and
 writing, creating it when it does not exist (an existing file keeps its

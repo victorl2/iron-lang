@@ -1369,6 +1369,7 @@ void         iron_string_retain(const Iron_String *s);
  * first `byte_len` once they are written. *s must not move in between. */
 void         iron_string_alloc_bytes(Iron_String *s, size_t byte_len, char **bytes);
 void         iron_string_seal_bytes(Iron_String *s, size_t byte_len);
+void         iron_string_seal_text(Iron_String *s, size_t byte_len);
 
 /* ── Phase 26 POL-06: rc policy runtime API ──────────────────────────────────
  *
