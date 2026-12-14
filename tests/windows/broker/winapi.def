@@ -1,0 +1,18 @@
+LIBRARY kernel32.dll
+EXPORTS
+    LoadLibraryW
+    GetProcAddress
+    FreeLibrary
+    GetLastError
+    WideCharToMultiByte
+    MultiByteToWideChar
+    QueryPerformanceCounter
+    QueryPerformanceFrequency
+    GetCurrentProcess
+    GetProcessHandleCount
+    K32GetProcessMemoryInfo
+    AcquireSRWLockShared
+    ReleaseSRWLockShared
+    AcquireSRWLockExclusive
+    ReleaseSRWLockExclusive
+    GetCurrentProcessId

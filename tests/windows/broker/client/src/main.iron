@@ -1,0 +1,254 @@
+-- A market-data and order client for the stand-in library. Callbacks arrive
+-- on the library's threads; each one is copied into a shared event and
+-- sent through a bounded channel to one consumer, which checks that every
+-- thread's callbacks arrive complete and in order and routes orders.
+import time
+import os
+
+object Event {
+    val kind: Int
+    val thread: Int
+    val seq: Int
+    val a: Int
+    val b: Int
+    val price: Float
+    val text: String
+    val tick: Int
+}
+
+object Plan {
+    val dll: String
+    val threads: Int
+    val rate: Int
+    val millis: Int
+    val pauseMs: Int
+    val sampleSeconds: Int
+    val quiet: Bool
+}
+
+func symbolText() -> String { return "SYNTH-FUT é 📈 long enough to live on the heap" }
+func labelText() -> String { return "counted label ü 📊" }
+
+-- Runs on the consumer's own thread, never inside a callback, so it may
+-- call what the library forbids there: it sends and cancels orders.
+func consume(q: shared Channel[shared Event], threads: Int, pauseMs: Int, quiet: Bool) -> Int {
+    var next: [Int] = []
+    var t = 0
+    while t < threads + 3 {
+        next.push(0)
+        t += 1
+    }
+    -- The last state of each order, in a ring indexed by id: 0 sent, then
+    -- what the library reported, -1 never used. The library holds at most
+    -- 1024 live orders, so a slot's previous order is long finished when the
+    -- id comes round again, and the consumer's memory does not grow.
+    val window = 4096
+    var states: [Int] = []
+    t = 0
+    while t < window {
+        states.push(-1)
+        t += 1
+    }
+    var sent = 0
+    var received = 0
+    var terminal = 0
+    var finalized = 0
+    val symbol = symbolText()
+    while true {
+        val e: shared Event = q.recv()
+        if e.kind == -2 { return -1 }
+        if e.kind == -1 { break }
+        Broker.recordDelay(e.tick)
+        assert(e.thread >= 0 and e.thread < threads + 3, "thread number out of range")
+        assert(e.seq == next[e.thread], "a callback was lost, duplicated or reordered")
+        next[e.thread] += 1
+        received += 1
+        if pauseMs > 0 and received == 20000 {
+            Time.sleep(pauseMs)
+        }
+        if e.kind == 0 {
+            assert(e.a == 1000 + e.thread, "packed quote or by-value instrument")
+            assert(e.price == Float(e.seq % 1000) * 0.25 + Float(e.thread), "quote price")
+            assert(e.b % 4294967296 == e.seq % 97 + 1 and e.b / 4294967296 == e.seq % 65536, "quote fields")
+            assert(e.text == symbol or e.text == "-", "NUL-terminated UTF-16 symbol")
+            if e.thread == 0 and e.seq % 2000 == 1000 {
+                val side = (sent + 1) % 3
+                val id = Broker.sendOrder(side, e.a, e.price, 10 + side, "AC-{side}")
+                -- -6: the library's order table is full; -1: it is closing.
+                assert(id == sent + 1 or id == -6 or id == -1, "order id")
+                if id > 0 {
+                    assert(states[id % window] == -1 or states[id % window] >= 3, "an order outlived 4096 newer ones")
+                    states[id % window] = 0
+                    sent += 1
+                }
+            }
+        } elif e.kind == 1 {
+            assert(e.text == "T{e.thread}:{e.seq} é📈", "counted UTF-16 text")
+            assert(e.a == e.text.len() + 1, "UTF-16 units: one surrogate pair")
+        } elif e.kind == 2 {
+            val id = e.a
+            val state = e.b % 256
+            val filled = e.b / 256
+            assert(id >= 1 and id <= sent and id > sent - window, "state for an order that was never sent")
+            val before = states[id % window]
+            val side = id % 3
+            if state == 1 {
+                assert(before == 0, "accepted twice")
+                if side == 2 {
+                    val rc = Broker.cancelOrder(id)
+                    assert(rc == 0 or rc == -1, "cancel of a resting order")
+                }
+            } elif state == 2 {
+                assert(before == 1 and side != 2 and filled == (10 + side) / 2, "partial fill")
+            } elif state == 3 {
+                assert(before == 2 and filled == 10 + side and e.price > 0.0 - 1.0, "fill")
+                assert(e.text == "AC-{side}", "account text")
+            } elif state == 4 {
+                assert(before == 1 and side == 2, "cancel")
+            } else {
+                assert(state == 5 and before == 0, "reject")
+            }
+            states[id % window] = state
+            if state >= 3 { terminal += 1 }
+        } else {
+            assert(e.kind == 3, "callback kind")
+            if e.a == 4 { finalized += 1 }
+        }
+    }
+    -- The stop message is sent after close returned: the library's totals are final.
+    t = 0
+    while t < threads + 3 {
+        assert(next[t] == Broker.stat(0, t), "per-thread totals differ from the library's")
+        t += 1
+    }
+    -- Every state change was checked against the one before it, so equal
+    -- totals mean each order reached exactly one final state.
+    assert(terminal == sent, "an order never reached a final state")
+    assert(terminal == Broker.stat(9, 0) and terminal == Broker.stat(8, 0),
+           "order totals differ from the library's")
+    assert(finalized == 1, "exactly one finalized status")
+    assert(Broker.cancelOrder(1) == -1 and Broker.sendOrder(0, 1, 1.0, 1, "late") == -1,
+           "a call after close is refused, not made")
+    if not quiet { println("orders sent={sent} terminal={terminal}") }
+    return received
+}
+
+func register(q: shared Channel[shared Event], p: Plan) -> Int {
+    val handler: threadsafe func(Int, Int, Int, Int, Int, Float, String, Int) -> Void =
+        func(kind: Int, thread: Int, seq: Int, a: Int, b: Int, price: Float, text: String, tick: Int) {
+            if kind == 0 and seq % 4096 == 9 {
+                -- Legal only here, inside the callback, on the library's thread.
+                assert(Broker.snapshot() == seq, "snapshot inside a callback")
+            }
+            if kind == 0 and thread == 0 and seq == 50 {
+                -- Not legal here: the library must refuse it and say so.
+                assert(Broker.sendOrder(0, a, price, 1, "no") == -2, "order inside a callback")
+            }
+            q.send(shared Event(kind, thread, seq, a, b, price, text, tick))
+        }
+    return Broker.open(p.dll, handler, p.threads, p.rate, 5000, 100)
+}
+
+func sample(label: String, sec: Int) {
+    println("sample {label} sec={sec} delivered={Broker.stat(20, 0)} working_set={Broker.process(0)} private={Broker.process(1)} handles={Broker.process(2)}")
+}
+
+-- One open, run and close. Returns the callbacks received, or -1 when the
+-- library could not be opened.
+func session(p: Plan) -> Int {
+    val q = shared Channel[shared Event](4096)
+    val threads = p.threads
+    val pauseMs = p.pauseMs
+    val quiet = p.quiet
+    val consumer = spawn("consumer") { return consume(q, threads, pauseMs, quiet) }
+    val rc = register(q, p)
+    if rc != 0 {
+        println("open failed: code {rc}: {Broker.error()}")
+        q.send(shared Event(-2, 0, 0, 0, 0, 0.0, "", 0))
+        val ignored = await consumer
+        return -1
+    }
+    assert(Broker.snapshot() == -3, "snapshot outside a callback is refused")
+    assert(Broker.setLabel(labelText()) == 0 and Broker.label() == labelText(), "counted UTF-16 round trip")
+    assert(Broker.setLabel("") == 0 and Broker.label() == "", "empty counted buffer")
+    assert(Broker.subscribe(symbolText()) == 0, "NUL-terminated UTF-16 in")
+    if not quiet { sample("start", 0) }
+    var waited = 0
+    var nextSample = p.sampleSeconds * 1000
+    while waited < p.millis {
+        var step = 50
+        if p.millis - waited < step { step = p.millis - waited }
+        Time.sleep(step)
+        waited += step
+        if not quiet and p.sampleSeconds > 0 and waited >= nextSample {
+            sample("run", waited / 1000)
+            nextSample += p.sampleSeconds * 1000
+        }
+    }
+    if not quiet { sample("end", waited / 1000) }
+    val closed = Broker.close()
+    assert(closed == 0, "close")
+    q.send(shared Event(-1, 0, 0, 0, 0, 0.0, "", 0))
+    val received = await consumer
+    var sent = 0
+    var t = 0
+    while t < p.threads + 3 {
+        sent += Broker.stat(0, t)
+        t += 1
+    }
+    assert(received == sent, "the library sent {sent} callbacks and the consumer received {received}")
+    assert(Broker.stat(20, 0) == sent, "the adapter delivered a different number")
+    assert(Broker.stat(21, 0) == 0 and Broker.stat(22, 0) == 0 and Broker.stat(23, 0) == 0,
+           "stray, unadopted or unconvertible callbacks")
+    assert(Broker.stat(7, 0) == 1, "one refused call outside a callback")
+    if Broker.stat(0, 0) > 60 {
+        assert(Broker.stat(6, 0) == 1, "one refused call inside a callback")
+    }
+    if not quiet {
+        val ns = Broker.stat(13, 0)
+        println("summary sent={sent} received={received} run_ms={ns / 1000000} per_second={sent * 1000 / (ns / 1000000 + 1)} quotes={Broker.stat(1, 0)} texts={Broker.stat(2, 0)} order_events={Broker.stat(3, 0)} statuses={Broker.stat(4, 0)} during_finalize={Broker.stat(5, 0)}")
+        println("library_threads callback_ns_avg={Broker.stat(10, 0) / (sent + 1)} callback_ns_max={Broker.stat(11, 0)} lt1us={Broker.stat(12, 0)} lt10us={Broker.stat(12, 1)} lt100us={Broker.stat(12, 2)} lt1ms={Broker.stat(12, 3)} lt10ms={Broker.stat(12, 4)} lt100ms={Broker.stat(12, 5)} lt1s={Broker.stat(12, 6)} ge1s={Broker.stat(12, 7)}")
+        println("delivery_us p50={Broker.delay(50)} p99={Broker.delay(99)} max={Broker.delay(100)}")
+    }
+    return received
+}
+
+func main(args: [String]) {
+    assert(args.len() >= 5, "run|sessions <dll> <quote threads> <rate per thread> <milliseconds> [pause ms] [sample seconds] [sessions]")
+    val mode = args[0]
+    var pauseMs = 0
+    var sampleSeconds = 0
+    var count = 1
+    if args.len() > 5 { pauseMs = args[5].to_int() }
+    if args.len() > 6 { sampleSeconds = args[6].to_int() }
+    if args.len() > 7 { count = args[7].to_int() }
+    val quiet = mode == "sessions"
+    val p = Plan(args[1], args[2].to_int(), args[3].to_int(), args[4].to_int(), pauseMs, sampleSeconds, quiet)
+    if mode == "run" {
+        val received = session(p)
+        if received < 0 { OS.exit(3) }
+        println("ok received={received}")
+        return
+    }
+    assert(mode == "sessions", "mode")
+    -- Open, run and close many times in one process: every close races
+    -- callbacks, and nothing may accumulate from one session to the next.
+    var total = 0
+    var during = 0
+    var i = 0
+    var handles = 0
+    var workingSet = 0
+    while i < count {
+        val received = session(p)
+        if received < 0 { OS.exit(3) }
+        total += received
+        during += Broker.stat(5, 0)
+        if i == 4 {
+            handles = Broker.process(2)
+            workingSet = Broker.process(0)
+        }
+        i += 1
+    }
+    println("sessions count={count} received={total} during_finalize={during} handles_after_5={handles} handles_end={Broker.process(2)} working_set_after_5={workingSet} working_set_end={Broker.process(0)}")
+    println("ok received={total}")
+}

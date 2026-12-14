@@ -2632,6 +2632,10 @@ these boundaries using two callback signatures, an aligned and a packed
 layout, a caller-filled buffer, thread replacement, re-entry and shutdown.
 [Win64 callback example](../tests/windows/callbacks/README.md)
 
+[Binding a Windows library that calls back on its own threads](foreign-libraries.md)
+is the step-by-step guide: an adapter that needs no Windows SDK, the rules
+it must follow, the build commands and how to run the program under Wine.
+
 ### 5.9 Imports
 
 `import name` makes a standard library module available (section 9), or
