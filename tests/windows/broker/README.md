@@ -13,7 +13,7 @@ The guide for binding such a library is
 |---|---|
 | `standin.h`, `standin.c` | the library: its interface and the DLL, built with MinGW-w64 |
 | `adapter.c` | the C adapter between the library and Iron; needs no Windows SDK |
-| `winapi.def`, `ntapi.def` | the Win32 functions the adapter imports |
+| `ntapi.def` | the one function the adapter imports from outside the runtime bundle (`NtQuerySystemInformation`, for the handle count) |
 | `client/` | the Iron package: `binding.iron` (the raw calls) and `main.iron` (the program) |
 | `run.py` | builds everything, runs the cases and, on request, the soak |
 

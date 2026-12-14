@@ -22,6 +22,9 @@ and the matching Iron runtime bundle available, run
 python tests/windows/callbacks/run.py build/ironc.exe
 ```
 
+The SDK supplies headers only: the Win32 functions the adapter calls link
+from the runtime bundle's `kernel32` import library.
+
 On Linux, install Wine, x86_64-w64-mingw32-gcc, Python and the pinned Iron
 toolchain. Build the adapter using Windows SDK and CRT headers in an xwin
 splat directory. Set `IRON_RT_DIR` to the parent of the matching

@@ -37,12 +37,10 @@ def exercise(args, work):
         for inc in [Path(resource) / "include", sdk / "crt/include",
                     *(sdk / "sdk/include" / h for h in ("ucrt", "shared", "um"))]:
             flags += ["-isystem", str(inc)]
-        libs = sdk / "sdk/lib/um/x86_64"
-    else:
-        libs = next((Path(d) for d in os.environ.get("LIB", "").split(os.pathsep)
-                     if (Path(d) / "kernel32.lib").is_file()), None)
-        if libs is None:
-            raise RuntimeError("use an x64 Developer prompt or supply --sdk-root (xwin splat)")
+    elif not os.environ.get("INCLUDE"):
+        # pulse.h includes <windows.h>. The Win32 functions the adapter calls
+        # come from the runtime bundle's kernel32 import library.
+        raise RuntimeError("use an x64 Developer prompt or supply --sdk-root (xwin splat)")
 
     def run(command, **kwargs):
         subprocess.run(command, cwd=work, check=True, **kwargs)
@@ -54,7 +52,7 @@ def exercise(args, work):
         run([clang, *flags, "-c", str(HERE / f"{source}.c"), "-o", f"{source}.obj"])
         run([ar, "rcs", archive, f"{source}.obj"])
     run([ironc, "build", "--borrow-check", "--target=windows-x86_64", f"-L{work}", "-llayout",
-         f"-L{libs}", "-lkernel32", str(HERE / "layout.iron"), "-o", "layout.exe"])
+         str(HERE / "layout.iron"), "-o", "layout.exe"])
 
     runner = [] if WINDOWS else ["wine"]
     package = work / "link pkg"
@@ -67,7 +65,7 @@ def exercise(args, work):
     for options in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
         subprocess.run([str(iron), "check", *options], cwd=client, check=True)
     subprocess.run([str(iron), "build", "--borrow-check=strict", "--target=windows-x86_64",
-                    f"-L{work}", "-ladapter", f"-L{libs}", "-lkernel32",
+                    f"-L{work}", "-ladapter",
                     "-o", str(work / "consumer.exe")], cwd=client, check=True)
     subprocess.run([str(iron), "build", "--target=windows-x86_64", f"-L{work}", "-lanswer",
                     "-o", str(work / "pkg.exe")], cwd=package, check=True)

@@ -235,19 +235,31 @@ TC="$(ironc toolchain path)/bin"
 "$TC/llvm-ar" rcs adapter.lib adapter.obj
 ```
 
-An import library for the Win32 functions the adapter calls. The Windows
-runtime brings import libraries only for what the runtime itself uses, so
-list yours in a `.def` file ([winapi.def](../tests/windows/broker/winapi.def)):
+The Windows runtime's `kernel32` import library carries the functions an
+adapter needs to load a library at run time, whether or not the runtime
+itself calls them: `LoadLibraryW`, `LoadLibraryExW`, `GetProcAddress`,
+`FreeLibrary`, `GetLastError`, `MultiByteToWideChar`, `WideCharToMultiByte`,
+`QueryPerformanceCounter`, `QueryPerformanceFrequency`, `InitializeSRWLock`,
+`AcquireSRWLockExclusive`, `AcquireSRWLockShared`, `ReleaseSRWLockExclusive`,
+`ReleaseSRWLockShared`, `TryAcquireSRWLockExclusive`, `TryAcquireSRWLockShared`,
+`GetCurrentProcess`, `GetCurrentProcessId`, `GetProcessHandleCount`,
+`K32GetProcessMemoryInfo` and `Sleep`. Declare them and nothing more is needed.
+
+Any other Win32 function needs an import library of its own: list it in a
+`.def` file and make the library with `llvm-dlltool`. The stand-in's adapter
+does this for `NtQuerySystemInformation` from `ntdll.dll`
+([ntapi.def](../tests/windows/broker/ntapi.def)), then adds `-lsbntapi` to
+the build below:
 
 ```sh
-"$TC/llvm-dlltool" -m i386:x86-64 -d winapi.def -l sbwinapi.lib
+"$TC/llvm-dlltool" -m i386:x86-64 -d ntapi.def -l sbntapi.lib
 ```
 
 The Iron package, from the directory that holds `iron.toml`:
 
 ```sh
 iron build --release --borrow-check=strict --target=windows-x86_64 \
-    -L/path/to/libs -ladapter -lsbwinapi -o broker.exe
+    -L/path/to/libs -ladapter -o broker.exe
 ```
 
 `-L` and `-l` are one joined word each. The linker looks in each `-L`

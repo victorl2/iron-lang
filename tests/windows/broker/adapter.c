@@ -4,12 +4,12 @@
  * and converts text between UTF-16 and UTF-8.
  *
  * It needs no Windows SDK: the Win32 functions it calls are declared here
- * and imported through an import library made from winapi.def. Build:
+ * and imported through the runtime bundle's kernel32 import library, except
+ * NtQuerySystemInformation, which comes from ntapi.def. Build:
  *   clang --target=x86_64-pc-windows-msvc -std=gnu17 -O2 -nostdinc \
  *         -isystem "$(clang -print-resource-dir)/include" -I <iron>/lib \
  *         -c adapter.c -o adapter.obj
  *   llvm-ar rcs adapter.lib adapter.obj
- *   llvm-dlltool -m i386:x86-64 -d winapi.def -l sbwinapi.lib
  *   llvm-dlltool -m i386:x86-64 -d ntapi.def -l sbntapi.lib      (the handle count only) */
 #include "standin.h"
 #include "runtime/iron_runtime.h"

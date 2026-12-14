@@ -79,9 +79,10 @@ class Fixture:
              "-Werror", "-nostdinc", "-isystem", str(Path(resource) / "include"),
              "-I", str(ROOT / "src"), "-c", str(HERE / "adapter.c"), "-o", "adapter.obj"])
         run([ar, "rcs", "adapter.lib", "adapter.obj"])
-        # 3. Import libraries for the Win32 functions the adapter calls.
-        for name in ("winapi", "ntapi"):
-            run([dlltool, "-m", "i386:x86-64", "-d", str(HERE / f"{name}.def"), "-l", f"sb{name}.lib"])
+        # 3. The runtime bundle's kernel32 import library carries the Win32
+        #    functions the adapter calls; ntdll, for the handle count, is not
+        #    a bundle DLL and needs an import library of its own.
+        run([dlltool, "-m", "i386:x86-64", "-d", str(HERE / "ntapi.def"), "-l", "sbntapi.lib"])
         # 4. The Iron package: checked in every borrow mode, built strict.
         iron = str(Path(ironc).with_name("iron" + suffix))
         client = work / "client"
@@ -89,7 +90,7 @@ class Fixture:
         for options in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
             subprocess.run([iron, "check", *options], cwd=client, check=True)
         subprocess.run([iron, "build", "--release", "--borrow-check=strict", "--target=windows-x86_64",
-                        f"-L{work}", "-ladapter", "-lsbwinapi", "-lsbntapi",
+                        f"-L{work}", "-ladapter", "-lsbntapi",
                         "-o", str(work / "broker.exe")], cwd=client, check=True)
         self.exe = [*self.runner, str(work / "broker.exe")]
 
