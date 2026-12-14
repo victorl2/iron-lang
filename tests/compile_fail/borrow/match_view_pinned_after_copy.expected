@@ -1,0 +1,1 @@
+error[E0377]: `bs` is changed while an arm of a `match` on `bs[..]` reads the payload in place

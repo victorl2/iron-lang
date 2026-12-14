@@ -1,0 +1,20 @@
+-- B3 (#1571): a task started in the arm reads the payload while the arm
+-- replaces the subject.
+enum Bag {
+    Items([Int]),
+    None,
+}
+
+func main() {
+    var b = Bag.Items([1, 2, 3])
+    match b {
+        Bag.Items(xs) -> {
+            val h = spawn("reader") {
+                println("{xs[0]}")
+            }
+            b = Bag.None
+            await h
+        }
+        Bag.None -> println("none")
+    }
+}

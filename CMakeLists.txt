@@ -3155,6 +3155,20 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_hcopy PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=hcopy")
+    # A match arm that reads a payload in place and the subject of the match
+    # replaced (#1571): the payload a list, an object, a nocopy object, a
+    # recursive enum; the subject a local, a field, a global, a `var`
+    # parameter, an element of a list; the change in the arm, in a callee,
+    # in a closure; the payload read directly, through a pointer or a
+    # `View`, by a callee it is lent to, by a task. Seeds of their own. A
+    # break that is accepted and a near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_matchview
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchview 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchview_runtime)
+    set_tests_properties(prog_fuzz_borrow_matchview PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=matchview")
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

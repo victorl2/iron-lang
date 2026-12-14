@@ -202,6 +202,68 @@ func elements() {
     }
 }
 
+-- An arm that binds nothing it views is not pinned: it may clear the list
+-- the subject is an element of.
+func other_arm() {
+    var bs: [Bag] = [Bag.None, Bag.Items([1, 2, 3])]
+    match bs[0] {
+        Bag.Items(xs) -> println("items {xs[0]}")
+        Bag.None -> bs.clear()
+    }
+    println("cleared {bs.len()}")
+}
+
+var counter = Bag.Items([4, 5, 6])
+
+func drain() -> Int {
+    counter = Bag.None
+    return 10
+}
+
+func add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+-- A number read out of the payload is a value of its own before a later
+-- operand replaces the subject.
+func scalar_operand() {
+    match counter {
+        Bag.Items(xs) -> println("sum {add(xs[0], drain())}")
+        Bag.None -> println("none")
+    }
+}
+
+-- `get` of a map hands out a copy, which the match keeps.
+func map_copy() {
+    var m: Map[String, Bag] = Map()
+    m.put("a", Bag.Items([9, 8]))
+    match m.get("a") {
+        Bag.Items(xs) -> {
+            m.clear()
+            println("map {xs[0]} {m.len()}")
+        }
+        Bag.None -> println("none")
+    }
+}
+
+func total(xs: [Int]) -> Int {
+    return xs.sum()
+}
+
+-- The payload lent to a function that leaves the subject alone, and the
+-- subject replaced once the call is over.
+func lent_quietly() {
+    var b = Bag.Items([1, 2])
+    match b {
+        Bag.Items(xs) -> {
+            val n = total(xs)
+            b = Bag.None
+            println("lent {n}")
+        }
+        Bag.None -> println("none")
+    }
+}
+
 func main() {
     var h = Holder()
     h.last()
@@ -218,4 +280,8 @@ func main() {
     println("{leaves()}")
     rounds()
     elements()
+    other_arm()
+    scalar_operand()
+    map_copy()
+    lent_quietly()
 }

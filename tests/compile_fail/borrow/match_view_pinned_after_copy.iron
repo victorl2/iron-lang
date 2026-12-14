@@ -1,0 +1,20 @@
+-- B3 (#1571): the arm copies what it needs and then clears the list its
+-- subject is an element of. The list is pinned for the whole arm, as it is
+-- for the body of a `for` loop over it: the program stops at the `clear`.
+enum Bag {
+    Items([Int]),
+    None,
+}
+
+//iron:borrow
+func main() {
+    var bs: [Bag] = [Bag.Items([1, 2, 3])]
+    match bs[0] {
+        Bag.Items(xs) -> {
+            val kept = xs.copy()
+            bs.clear()
+            println("{kept[0]}")
+        }
+        Bag.None -> println("none")
+    }
+}

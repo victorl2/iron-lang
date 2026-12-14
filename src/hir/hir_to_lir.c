@@ -4974,20 +4974,24 @@ static int match_subject_lists(IronHIR_Expr *e, IronHIR_Expr **out, int max) {
     return n;
 }
 
-/* Does an arm of the match bind a payload it views where the subject
+/* Does this arm of a match bind a payload it views where the subject
  * keeps it (the `borrows` bindings lowered as views below)? */
-static bool match_arm_views_payload(const IronHIR_Stmt *stmt) {
-    for (int i = 0; i < stmt->match_stmt.arm_count; i++) {
-        const IronHIR_Block *body = stmt->match_stmt.arms[i].body;
-        for (int k = 0; body && k < body->stmt_count; k++) {
-            const IronHIR_Stmt *st = body->stmts[k];
-            if (!st || st->kind != IRON_HIR_STMT_LET || !st->let.borrows) continue;
-            Iron_Type *t = st->let.type;
-            if (iron_type_pattern_views_payload(t) ||
-                (t && t->kind == IRON_TYPE_ENUM && enum_has_boxed_payload(t)))
-                return true;
-        }
+static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
+    const IronHIR_Block *body = arm->body;
+    for (int k = 0; body && k < body->stmt_count; k++) {
+        const IronHIR_Stmt *st = body->stmts[k];
+        if (!st || st->kind != IRON_HIR_STMT_LET || !st->let.borrows) continue;
+        Iron_Type *t = st->let.type;
+        if (iron_type_pattern_views_payload(t) ||
+            (t && t->kind == IRON_TYPE_ENUM && enum_has_boxed_payload(t)))
+            return true;
     }
+    return false;
+}
+
+static bool match_views_payload(const IronHIR_Stmt *stmt) {
+    for (int i = 0; i < stmt->match_stmt.arm_count; i++)
+        if (match_arm_views_payload(&stmt->match_stmt.arms[i])) return true;
     return false;
 }
 
@@ -5935,16 +5939,21 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         }
         /* A subject that is an element of a list, or a part of one: an arm
          * that views its payload reads the list's buffer until it is done.
-         * The list is pinned for the match as it is for a `for` loop over
+         * The list is pinned for that arm as it is for a `for` loop over
          * it (#734): removing from it, clearing, freeing or replacing it,
-         * or growing it past its capacity, in an arm or in anything an arm
+         * or growing it past its capacity, in the arm or in anything it
          * calls, aborts instead of leaving the arm with a payload that was
-         * freed (#1571). The unpin sits on a scope around the match, so it
-         * runs on every way out. A pin with nothing between it and its
-         * unpins that could change a list is removed again
+         * freed (#1571). The pin is taken where the arm starts and its
+         * unpin sits first on the arm's own scope, so it runs last on every
+         * way out of the arm; an arm that binds nothing it views (`Empty ->
+         * xs.clear()`) is not pinned. The lists are evaluated here, before
+         * the switch, where the subject was: an arm cannot name a different
+         * list by assigning an index first. A pin with nothing between it
+         * and its unpins that could change a list is removed again
          * (iron_lir_prune_stack_scopes). */
-        int match_pin_depth = 0;
-        if (!subject_is_copy && match_arm_views_payload(stmt)) {
+        IronLIR_ValueId match_pin_lists[4];
+        int match_pin_count = 0;
+        if (!subject_is_copy && match_views_payload(stmt)) {
             IronHIR_Expr *lists[4];
             int list_count = match_subject_lists(stmt->match_stmt.scrutinee, lists, 4);
             for (int li = 0; li < list_count; li++) {
@@ -5952,20 +5961,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 if (list_val == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
                     block_is_terminated(ctx->current_block))
                     continue;
-                IronLIR_Instr *pref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
-                                                        "$iter_pin", NULL, span);
-                if (!pref) continue;
-                IronLIR_ValueId pargs[1] = { list_val };
-                iron_lir_call(ctx->current_func, ctx->current_block, NULL, pref->id,
-                              pargs, 1, NULL, span);
-                if (match_pin_depth == 0) {
-                    push_defer_scope(ctx);
-                    match_pin_depth = ctx->defer_depth;
-                }
-                IronLIR_DropEntry pe = {0};
-                pe.alloca_id = list_val;
-                pe.scope_leave = DROP_ENTRY_ITER_UNPIN;
-                arrput(ctx->drop_stacks[ctx->defer_depth - 1], pe);
+                match_pin_lists[match_pin_count++] = list_val;
             }
         }
 
@@ -6089,6 +6085,21 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 switch_block(ctx, arm_blocks[i]);
                 push_defer_scope(ctx);
                 int arm_base_depth = ctx->defer_depth;
+                if (match_pin_count > 0 && match_arm_views_payload(arm)) {
+                    for (int li = 0; li < match_pin_count; li++) {
+                        IronLIR_Instr *pref = iron_lir_func_ref(ctx->current_func,
+                                                                ctx->current_block,
+                                                                "$iter_pin", NULL, span);
+                        if (!pref) continue;
+                        IronLIR_ValueId pargs[1] = { match_pin_lists[li] };
+                        iron_lir_call(ctx->current_func, ctx->current_block, NULL, pref->id,
+                                      pargs, 1, NULL, span);
+                        IronLIR_DropEntry pe = {0};
+                        pe.alloca_id = match_pin_lists[li];
+                        pe.scope_leave = DROP_ENTRY_ITER_UNPIN;
+                        arrput(ctx->drop_stacks[ctx->defer_depth - 1], pe);
+                    }
+                }
                 lower_block_stmts(ctx, arm->body);
                 if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
                     emit_scope_defers(ctx, arm_base_depth - 1, span);
@@ -6170,10 +6181,6 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         arrfree(case_blocks);
 
         switch_block(ctx, join_block);
-        if (match_pin_depth > 0) {
-            emit_scope_defers(ctx, match_pin_depth - 1, span);
-            pop_defer_scope(ctx);
-        }
         if (match_loan_depth > 0) {
             emit_scope_defers(ctx, match_loan_depth - 1, span);
             pop_defer_scope(ctx);

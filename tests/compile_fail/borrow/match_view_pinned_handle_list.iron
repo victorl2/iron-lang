@@ -1,0 +1,28 @@
+-- B3 (#1571): the subject is a field of an object behind a handle that is
+-- an element of a list, and the list is cleared in the arm, which lets go
+-- of the object. At run time the list is pinned for the arm and the
+-- program stops.
+enum Bag {
+    Items([Int]),
+    None,
+}
+
+object Crate {
+    var b: Bag
+
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+
+//iron:borrow
+func main() {
+    var hs: [shared Crate] = [shared Crate()]
+    match hs[0].b {
+        Bag.Items(xs) -> {
+            hs.clear()
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+}

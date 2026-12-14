@@ -1,1 +1,1 @@
-error[E0377]: `bs[..]` is the subject of a `match` whose arm reads its payload in place, and it is changed before the arm is done with `xs`
+error[E0377]: `bs` is changed while an arm of a `match` on `bs[..]` reads the payload in place
