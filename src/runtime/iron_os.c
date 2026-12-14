@@ -244,6 +244,51 @@ int64_t iron_io_error_kind(int sys_errno) {
     }
 }
 
+/* The kind of a failure the system reported for `path`. On POSIX this is
+ * the kind of the error number. Windows names two failures differently,
+ * and the kinds are part of what a program matches on, so they are made
+ * the same here (#1904):
+ *
+ *   - opening a directory as a file is refused with EACCES, where POSIX
+ *     says EISDIR: when `opened_as_file` and the path is a directory, the
+ *     kind is IS_DIRECTORY, not PERMISSION;
+ *   - a path that goes through a file ("file.txt/x", or listing a file)
+ *     is ENOENT, where POSIX says ENOTDIR: when the path or the nearest
+ *     ancestor that exists is not a directory, the kind is NOT_DIRECTORY,
+ *     not NOT_FOUND. */
+int64_t iron_io_error_kind_at(const char *path, int sys_errno, bool opened_as_file) {
+    int64_t code = iron_io_error_kind(sys_errno);
+#ifdef _WIN32
+    if (!path) return code;
+    if (code == IRON_ERR_IO_PERMISSION && opened_as_file) {
+        struct _stat64 st;
+        if (_stat64(path, &st) == 0 && (st.st_mode & _S_IFDIR)) code = IRON_ERR_IO_IS_DIRECTORY;
+    } else if (code == IRON_ERR_IO_NOT_FOUND) {
+        size_t len = strlen(path);
+        char *prefix = (char *)malloc(len + 1);
+        if (!prefix) return code;
+        memcpy(prefix, path, len + 1);
+        /* The path itself first, then each ancestor, up to the first that
+         * exists: what it is decides. */
+        while (len > 0) {
+            struct _stat64 st;
+            if (_stat64(prefix, &st) == 0) {
+                if (!(st.st_mode & _S_IFDIR)) code = IRON_ERR_IO_NOT_DIRECTORY;
+                break;
+            }
+            while (len > 0 && prefix[len - 1] != '/' && prefix[len - 1] != '\\') len--;
+            while (len > 0 && (prefix[len - 1] == '/' || prefix[len - 1] == '\\')) len--;
+            prefix[len] = '\0';
+        }
+        free(prefix);
+    }
+#else
+    (void)path;
+    (void)opened_as_file;
+#endif
+    return code;
+}
+
 void iron_io_error_set(int64_t code, int sys_errno, int64_t count) {
     iron_io_last.code = code;
     iron_io_last.sys = sys_errno;
@@ -292,14 +337,7 @@ int iron_filehandle_open(const char *path, size_t len) {
 #endif
     if (fd < 0) {
         int saved = errno;
-        int64_t code = iron_io_error_kind(saved);
-#ifdef _WIN32
-        /* The Windows CRT refuses a directory with EACCES. */
-        if (code == IRON_ERR_IO_PERMISSION) {
-            struct _stat64 st;
-            if (_stat64(path, &st) == 0 && (st.st_mode & _S_IFDIR)) code = IRON_ERR_IO_IS_DIRECTORY;
-        }
-#endif
+        int64_t code = iron_io_error_kind_at(path, saved, true);
         iron_io_error_set(code, saved, 0);
     }
     if (fd >= 0) iron_filehandle_register(fd);

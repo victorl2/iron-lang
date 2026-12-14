@@ -51,6 +51,14 @@ static int64_t io_error_from_errno(int error) {
     return code;
 }
 
+/* The failure for a system error number on `path` (opened as a file or
+ * not), with the kind every platform gives it; returns its kind. */
+static int64_t io_error_at(const char *path, int error, bool opened_as_file) {
+    int64_t code = iron_io_error_kind_at(path, error, opened_as_file);
+    iron_io_error_set(code, error, 0);
+    return code;
+}
+
 /* A failure that is not the system's (or whose number was already kept by
  * io_error_from_errno). */
 static void io_fail(int64_t code, int64_t count) {
@@ -88,8 +96,12 @@ int64_t Iron_io__create_dir(Iron_String path) {
         struct stat st;
         if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) result = 0;
     }
+    if (result != 0) {
+        int64_t code = io_error_at(p, saved, false);
+        free(p);
+        return code;
+    }
     free(p);
-    if (result != 0) return io_error_from_errno(saved);
     return 0;
 }
 
@@ -111,8 +123,12 @@ int64_t Iron_io__delete(Iron_String path) {
         }
     }
 #endif
+    if (result != 0) {
+        int64_t code = io_error_at(p, saved, false);
+        free(p);
+        return code;
+    }
     free(p);
-    if (result != 0) return io_error_from_errno(saved);
     return 0;
 }
 
@@ -129,11 +145,12 @@ Iron_String Iron_io__list(Iron_String dir_path) {
      * the entry name in cFileName. */
     DIR *dir = opendir(p);
     int saved = errno;
-    free(p);
     if (!dir) {
-        io_error_from_errno(saved);
+        io_error_at(p, saved, false);
+        free(p);
         return iron_string_from_cstr("", 0);
     }
+    free(p);
 
     size_t buf_cap = 1024;
     size_t buf_len = 0;
@@ -507,16 +524,7 @@ static IoRead io_read_bounded(Iron_String path, int64_t max_bytes) {
     }
     FILE *file = fopen(path_text, "rb");
     if (!file) {
-        int64_t code = io_error_from_errno(errno);
-#ifdef _WIN32
-        /* The Windows CRT rejects a directory at open time with EACCES,
-         * before the descriptor-based directory check below can run. */
-        if (code == IRON_ERR_IO_PERMISSION) {
-            struct stat st;
-            if (stat(path_text, &st) == 0 && S_ISDIR(st.st_mode))
-                code = IRON_ERR_IO_IS_DIRECTORY;
-        }
-#endif
+        int64_t code = io_error_at(path_text, errno, true);
         free(path_text);
         return io_read_error(code);
     }
@@ -561,7 +569,7 @@ static IoWrite io_write_string(Iron_String path, Iron_String content,
     }
     FILE *file = fopen(path_text, mode);
     if (!file) {
-        int64_t code = io_error_from_errno(errno);
+        int64_t code = io_error_at(path_text, errno, true);
         free(path_text);
         return io_write_result(0, code);
     }
@@ -673,7 +681,7 @@ static IoWrite io_copy(Iron_String source, Iron_String destination, bool overwri
     }
     struct stat source_info;
     if (stat(source_text, &source_info) != 0) {
-        int64_t code = io_error_from_errno(errno);
+        int64_t code = io_error_at(source_text, errno, false);
         free(source_text);
         free(destination_text);
         return io_write_result(0, code);
@@ -702,14 +710,14 @@ static IoWrite io_copy(Iron_String source, Iron_String destination, bool overwri
     }
     FILE *input = fopen(source_text, "rb");
     if (!input) {
-        int64_t code = io_error_from_errno(errno);
+        int64_t code = io_error_at(source_text, errno, true);
         free(source_text);
         free(destination_text);
         return io_write_result(0, code);
     }
     FILE *output = fopen(destination_text, overwrite ? "wb" : "wbx");
     if (!output) {
-        int64_t code = io_error_from_errno(errno);
+        int64_t code = io_error_at(destination_text, errno, true);
         io_on_destination = true;
         fclose(input);
         free(source_text);
@@ -776,7 +784,7 @@ static IoWrite io_move(Iron_String source, Iron_String destination, bool overwri
     }
     struct stat source_info;
     if (stat(source_text, &source_info) != 0) {
-        int64_t code = io_error_from_errno(errno);
+        int64_t code = io_error_at(source_text, errno, false);
         free(source_text);
         free(destination_text);
         return io_write_result(0, code);

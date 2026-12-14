@@ -16,7 +16,11 @@
 import net
 
 func main() {
-    val (listener, lerr) = Net.tcp_listen("::", 34502)
+    -- Port 0: the system picks a free port. Nothing dials this listener,
+    -- and a fixed number collides with whatever else runs on the machine
+    -- (another copy of this fixture in a parallel job gave ADDR_IN_USE,
+    -- #1904).
+    val (listener, lerr) = Net.tcp_listen("::", 0)
     if lerr.code != 0 {
         println("listen failed: {lerr.code}")
         return

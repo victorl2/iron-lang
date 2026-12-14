@@ -54,7 +54,8 @@ func main() {
     })
     println(Hex.encode(hv.finish()))
 
-    val path = "/tmp/iron_nocopy_capture_stdlib.txt"
+    -- In the working directory: "/tmp" is not a directory on Windows.
+    val path = "iron_nocopy_capture_stdlib.txt"
     IO.write_file(path, "hello").expect("the temporary file is writable")
     match FileHandle.open(path) {
         Result.Ok(fh) -> {
@@ -66,6 +67,8 @@ func main() {
         }
         Result.Err(_) -> { println("open failed") }
     }
+    -- The handle is closed with the arm above; leave no file behind.
+    IO.delete_file(path).expect("the temporary file can be deleted")
 
     val b = Box(Tag(3))
     println("{twice(func() -> Int { return b.unwrap().id })}")

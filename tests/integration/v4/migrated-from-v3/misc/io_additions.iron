@@ -1,12 +1,15 @@
 -- Integration test: IO-03..IO-10 (IO-01/02 deferred)
 -- IO-03 (read_line) is covered by tests/integration/stdin/read_line.iron.
+--
+-- The scratch files are in the working directory, which every platform
+-- has; "/tmp" is not a directory on Windows (#1904).
 import io
 
 func main() {
     -- IO-04: append_file (write first, then append, verify result)
-    IO.write_file("/tmp/iron_append_test.txt", "line1").expect("the test file is writable")
-    IO.append_file("/tmp/iron_append_test.txt", "line2").expect("the test file takes an append")
-    val content = IO.read_file("/tmp/iron_append_test.txt").expect("the test file is readable")
+    IO.write_file("iron_append_test.txt", "line1").expect("the test file is writable")
+    IO.append_file("iron_append_test.txt", "line2").expect("the test file takes an append")
+    val content = IO.read_file("iron_append_test.txt").expect("the test file is readable")
     println("append ok: {content}")
 
     -- IO-05: basename
@@ -30,9 +33,11 @@ func main() {
     println("{isdir}")
 
     -- IO-10: read_lines
-    IO.write_file("/tmp/iron_lines_test.txt", "alpha\nbeta\n").expect("the test file is writable")
-    match IO.read_lines("/tmp/iron_lines_test.txt") {
+    IO.write_file("iron_lines_test.txt", "alpha\nbeta\n").expect("the test file is writable")
+    match IO.read_lines("iron_lines_test.txt") {
         Result.Ok(lines) -> { println("read_lines ok: {lines.len()} {lines[0]} {lines[1]}") }
         Result.Err(_) -> { println("read_lines failed") }
     }
+    IO.delete_file("iron_append_test.txt").expect("the test file can be deleted")
+    IO.delete_file("iron_lines_test.txt").expect("the test file can be deleted")
 }
