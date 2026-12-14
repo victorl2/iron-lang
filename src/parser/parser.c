@@ -210,6 +210,7 @@ Iron_Parser iron_parser_create(Iron_Token *tokens, int token_count,
     p.stmt_errored      = false;
     p.v3_strict_mode    = true;
     p.quiet_hints       = false;
+    p.generic_instance  = false;
     p.mode              = IRON_ANALYSIS_MODE_CLI; /* HARD-02: default preserves legacy behaviour */
     p.cancel_flag       = NULL;                   /* HARD-05: default = never cancel */
     p.recur_depth       = 0;                      /* HARD-08: recursion-depth guard baseline */
@@ -5874,6 +5875,14 @@ static Iron_Node *iron_parse_object_decl(Iron_Parser *p, bool is_private, bool i
         for (int fi = 0; fi < field_count; fi++) {
             Iron_Field *field = (Iron_Field *)fields[fi];
             if (!field->is_pub) continue;
+            /* A library stub declares the accessors of an object that is
+             * not generic, with the stamps the library's build gave them:
+             * they are defined in the library's archive. Those of a
+             * generic object are made here for each instance, as its
+             * methods are (#1615). */
+            if (generic_count == 0 && !p->generic_instance &&
+                iron_origin_is_library_stub(field->span.filename))
+                continue;
 
             Iron_Span field_span = field->span;
 

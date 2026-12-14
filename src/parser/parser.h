@@ -37,6 +37,10 @@ typedef struct {
      * already parsed (generic instances): the
      * `//iron:` hint warnings were reported on the original. */
     bool                quiet_hints;
+    /* The text is an instance of a generic object or function, printed by
+     * the compiler: the accessors of its `pub` fields are made here even
+     * when the template is of a library stub (see iron_parse_object_decl). */
+    bool                generic_instance;
     /* The tokens are compiler-generated source (reflection expansion):
      * method calls and field accesses are marked is_generated, which
      * allows the generated-code forms. An interface default copied into an

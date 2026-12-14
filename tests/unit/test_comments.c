@@ -277,7 +277,7 @@ static void test_stubs_carry_docs_and_directives(void) {
     buf[n] = '\0';
     fclose(f);
     TEST_ASSERT_NOT_NULL(strstr(buf, "// Adds.\n//k:v\npub func add(a: Int) -> Int {\n"));
-    TEST_ASSERT_NOT_NULL(strstr(buf, "    // x doc\n    //json:x\n    val x: Int\n"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "    // x doc\n    //json:x\n    pub val x: Int\n"));
 }
 
 /* ── Migration ───────────────────────────────────────────────────────────── */

@@ -388,14 +388,17 @@ static int stub_count(const char *out, const char *needle) {
     return c;
 }
 
+/* Read as a program reads it, under the name of a stub: a stub declares
+ * the accessors of the `pub` fields of an object that is not generic, and
+ * the parser makes them itself under any other name (#1615). */
 static void stub_parses(const char *out) {
     Iron_DiagList diags2 = iron_diaglist_create();
-    Iron_Lexer    l2     = iron_lexer_create(out, "stub.iron", &arena, &diags2);
+    Iron_Lexer    l2     = iron_lexer_create(out, "mylib.iron-stub", &arena, &diags2);
     Iron_Token   *toks2  = iron_lex_all(&l2);
     int           count2 = 0;
     while (toks2[count2].kind != IRON_TOK_EOF) count2++;
     count2++;
-    Iron_Parser p2   = iron_parser_create(toks2, count2, out, "stub.iron", &arena, &diags2);
+    Iron_Parser p2   = iron_parser_create(toks2, count2, out, "mylib.iron-stub", &arena, &diags2);
     Iron_Node  *ast2 = iron_parse(&p2);
     TEST_ASSERT_NOT_NULL(ast2);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, diags2.error_count, out);
@@ -480,6 +483,13 @@ void test_stub_private_types_in_every_position(void) {
         TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, decls[i]), out);
         TEST_ASSERT_EQUAL_INT_MESSAGE(1, stub_count(out, decls[i]), decls[i]);
     }
+    /* A field keeps the `pub` the library wrote, and one that is `pub` in
+     * an object that is not generic has its accessor declared (#1615). */
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "    pub val k: Int"), out);
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "    val k: Int"), out);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, stub_count(out, "func k()"), out);
+    TEST_ASSERT_TRUE_MESSAGE(stub_has_line(out, "    pub val v: T"), out);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, stub_count(out, "func v()"), out);
     stub_parses(out);
     free(out);
 }

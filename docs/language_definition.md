@@ -5746,6 +5746,19 @@ A method without `pub` that implements a method of an interface in the
 object's `impl` list is declared too: the program checks the `impl` list
 of every object of the stub, and calls the method through the interface.
 
+The fields of an object are listed in the stub in order, for its layout,
+each with `pub` where the library wrote it. A field without `pub` is
+private to the library: reading or setting it from the program is `E0320`,
+and so is the field-wise construction of an object that has one, as from
+another file of the library's package (section 5.10). The source of the
+stub itself (a generic function, a method of a generic object) reaches
+them. The accessors of the `pub` fields of an object that is not generic
+are declared in the stub as its methods are, and the library's archive
+defines them; a program reads and sets such a field in place, and calls
+the accessor only where it writes the call. Those of a generic object are
+made for each instance. A stub written before fields kept their `pub`
+lists every field as private: rebuild the library.
+
 A summary states where borrows flow, not which places a function changes,
 and the rule for operands in use (`E0377`, section 6.9.7) needs the second:
 it reads it from a function's body, and a stub has none. So above each
