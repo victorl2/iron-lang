@@ -265,10 +265,10 @@ export WINEPREFIX=$HOME/.wine-broker WINEDEBUG=-all
 wine broker.exe
 ```
 
-- The DLL is found the way Windows finds it: by the path you pass to
-  `LoadLibraryW`, relative to the working directory, then the program's
-  directory and the system directories. Pass a full path if in doubt; `Z:\`
-  is the Linux root.
+- The DLL is found the way Windows finds it. A bare file name passed to
+  `LoadLibraryW` is looked for in the program's directory, the system
+  directories and then the working directory. Pass a full path to be
+  sure; in a default prefix `Z:\` is the Linux root.
 - `WINEDEBUG=-all` turns off Wine's own diagnostics. They are expensive at
   high callback rates.
 - The first program run in a new prefix creates it, which takes tens of
