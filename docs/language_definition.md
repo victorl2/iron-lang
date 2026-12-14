@@ -8576,7 +8576,14 @@ and the other system DLLs it calls (`ucrtbase`, `kernel32`, `ws2_32`,
 the bundle, with the bundle's own entry point in place of the MSVC
 startup code; the executable needs neither the Build Tools nor the Visual
 C++ redistributable, and a debug build carries CodeView information in a
-PDB. Each release publishes
+PDB. The bundle's `kernel32` import library also carries a fixed list of
+functions a C adapter needs to load a foreign DLL at run time, whether or
+not the runtime calls them: library loading (`LoadLibraryW`,
+`LoadLibraryExW`, `GetProcAddress`, `FreeLibrary`), the last error, UTF-8
+and UTF-16 conversion, the performance counter, SRW locks and a few process
+queries, so such an adapter links with only `-L` and `-l` for itself. Any
+other Win32 function needs an import library of its own, made with
+`llvm-dlltool` from a `.def` file. Each release publishes
 `iron-rt-<version>-<target>.tar.gz` with a `.sha256` sidecar; `ironc`
 looks for the bundle at `$IRON_RT_DIR/<target>`, then in
 `<prefix>/lib/iron/rt/<target>`, then in `~/.iron/rt/<version>/<target>`,

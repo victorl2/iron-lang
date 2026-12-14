@@ -10,7 +10,9 @@
 #                            would supply (src/runtime/iron_win_crt0.c)
 #   lib/<dll>.lib            import libraries for the system DLLs the runtime
 #                            calls (ucrtbase, kernel32, ws2_32, bcrypt), made
-#                            with llvm-dlltool from the .def files beside them
+#                            with llvm-dlltool from the .def files beside them;
+#                            kernel32.lib also carries the fixed list of
+#                            functions a C adapter needs (adapter_kernel32)
 #   lib/clang_rt.builtins.lib  the compiler builtins
 #   lib/iron_tls.lib, libssl.lib, libcrypto.lib
 #                            the TLS module against a static OpenSSL, for
@@ -27,7 +29,9 @@
 # INCLUDE (a Developer prompt, or ilammy/msvc-dev-cmd in CI) and dumpbin on
 # PATH: the runtime is compiled against the SDK here, once, so programs
 # never are. The .def files list only the symbols the runtime and the entry
-# point import, each checked against the DLL's export table.
+# point import, the named UCRT exports, and the kernel32 functions a C
+# adapter needs to load a library at run time (adapter_kernel32 below), each
+# checked against the DLL's export table.
 #
 # usage: scripts/rt/build_windows_bundle.sh <target> <iron-version> <out-dir>
 #   target is windows-x86_64
@@ -51,7 +55,7 @@
 set -euo pipefail
 
 if [ $# -ne 3 ]; then
-    sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 fi
 target=$1 version=$2
@@ -192,6 +196,18 @@ builtins_src="$("$clang" -print-resource-dir)/lib/windows/clang_rt.builtins-$arc
 comm -23 "$work/undefined.txt" "$work/defined.txt" | comm -23 - "$work/builtins.txt" \
     | grep -vx main > "$work/needed.txt"
 
+# kernel32 functions a C adapter needs to load a foreign DLL at run time,
+# shipped whether or not the runtime imports them: library loading, the last
+# error, UTF-8/UTF-16 conversion, the performance counter, SRW locks and the
+# process queries the repository's adapters use. Each must be exported by
+# kernel32.dll itself. tests/windows/adapter_imports.c calls every name, and
+# tests/windows/adapter_imports.py reads this array: keep one name per word.
+adapter_kernel32=(LoadLibraryW LoadLibraryExW GetProcAddress FreeLibrary GetLastError
+    MultiByteToWideChar WideCharToMultiByte QueryPerformanceCounter QueryPerformanceFrequency
+    InitializeSRWLock AcquireSRWLockExclusive AcquireSRWLockShared ReleaseSRWLockExclusive
+    ReleaseSRWLockShared TryAcquireSRWLockExclusive TryAcquireSRWLockShared
+    GetCurrentProcess GetCurrentProcessId GetProcessHandleCount K32GetProcessMemoryInfo Sleep)
+
 dlls="ucrtbase kernel32 ws2_32 bcrypt crypt32 advapi32 user32 opengl32 gdi32 winmm shell32"
 sysdir=$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32
 for d in $dlls; do
@@ -214,6 +230,19 @@ done < "$work/needed.txt"
 # named UCRT exports as import stubs; lld extracts only referenced members.
 grep -E '^[A-Za-z_][A-Za-z0-9_]*$' "$work/ucrtbase.exports" >> "$work/ucrtbase.syms"
 sort -u -o "$work/ucrtbase.syms" "$work/ucrtbase.syms"
+# The adapter list goes to kernel32 only, never to whichever DLL exports a
+# name first: it must fail here if kernel32.dll lacks one.
+: > "$work/adapter_missing.txt"
+for sym in "${adapter_kernel32[@]}"; do
+    if grep -qxF "$sym" "$work/kernel32.exports"; then echo "$sym" >> "$work/kernel32.syms"
+    else echo "$sym" >> "$work/adapter_missing.txt"; fi
+done
+sort -u -o "$work/kernel32.syms" "$work/kernel32.syms"
+if [ -s "$work/adapter_missing.txt" ]; then
+    echo "build_windows_bundle.sh: kernel32.dll does not export these adapter functions:" >&2
+    sed 's/^/  /' "$work/adapter_missing.txt" >&2
+    exit 1
+fi
 if [ -s "$work/unresolved.txt" ]; then
     echo "build_windows_bundle.sh: no system DLL exports these symbols:" >&2
     sed 's/^/  /' "$work/unresolved.txt" >&2
@@ -254,6 +283,16 @@ for d in $dlls; do [ -f "$dest/lib/$d.lib" ] && libs+=("$dest/lib/$d.lib"); done
     "${libs[@]}" "$dest/lib/clang_rt.builtins.lib"
 got=$("$work/smoke.exe" | tr -d '\r')
 [ "$got" = "bundle ok" ] || { echo "build_windows_bundle.sh: smoke test printed '$got'" >&2; exit 1; }
+
+# A C adapter that calls every adapter_kernel32 function links with only the
+# bundle and runs.
+"$clang" --target="$triple" -O2 -std=gnu17 -ffreestanding -nostdinc \
+    -isystem "$("$clang" -print-resource-dir)/include" \
+    -c "$here/tests/windows/adapter_imports.c" -o "$work/adapter_imports.obj"
+"$tc/bin/lld-link.exe" -nologo -nodefaultlib -subsystem:console -entry:mainCRTStartup \
+    "-out:$(w "$work/adapter_imports.exe")" "$dest/lib/iron_crt0.obj" "$work/adapter_imports.obj" \
+    "$dest/lib/iron_rt.lib" "${libs[@]}" "$dest/lib/clang_rt.builtins.lib"
+"$work/adapter_imports.exe" || { echo "build_windows_bundle.sh: adapter import probe exited $?" >&2; exit 1; }
 
 commit=${IRON_COMMIT:-$(cd "$here" && git rev-parse --short=8 HEAD 2>/dev/null || echo unknown)}
 cat > "$dest/rt.txt" <<MANIFEST

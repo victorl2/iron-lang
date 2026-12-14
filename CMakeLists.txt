@@ -2486,6 +2486,20 @@ if(Python3_FOUND)
         LABELS "integration" PASS_REGULAR_EXPRESSION "stdlib_elide_parity OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
 endif()
+# The kernel32 functions the Windows bundle ships for C adapters (#1796):
+# the probe imports exactly the listed names and runs under Wine.
+if(Python3_FOUND)
+    add_test(
+        NAME test_windows_adapter_imports
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/adapter_imports.py
+                $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_windows_adapter_imports PROPERTIES
+        PASS_REGULAR_EXPRESSION "adapter_imports OK"
+        LABELS "integration"
+        TIMEOUT 300
+    )
+endif()
 # Where a witness run starts (#1156): `main`, a test, a harness; a
 # package and a single file, Windows included.
 if(Python3_FOUND)
