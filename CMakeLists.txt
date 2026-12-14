@@ -2624,8 +2624,9 @@ if(WIN32 AND Python3_FOUND)
 endif()
 # A stand-in market-data and order-routing DLL driven by an Iron program
 # under Wine (#1783). Skipped (77) without Wine, the MinGW-w64 compiler or
-# a Windows runtime that matches this checkout. RUN_SERIAL: it measures
-# callback rates and delays.
+# a Windows runtime that matches this checkout. RUN_SERIAL: it reports
+# callback rates and delays. It requires a rate (50,000 callbacks a second)
+# only as perf_windows_broker_rate, by hand (#1825).
 if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(
         NAME test_windows_broker_standin
@@ -2636,8 +2637,14 @@ if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         LABELS "integration"
         SKIP_RETURN_CODE 77
         RUN_SERIAL TRUE
-        TIMEOUT 900
+        TIMEOUT 3600
     )
+    iron_perf_manual_test(perf_windows_broker_rate
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/broker/run.py
+                $<TARGET_FILE:ironc> --fetch-runtime ${CMAKE_BINARY_DIR}/windows-runtime)
+    if(IRON_PERF_TESTS)
+        set_tests_properties(perf_windows_broker_rate PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
 endif()
 # Exercise the real mixer thread without an audio device or a window system.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

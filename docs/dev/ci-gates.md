@@ -175,6 +175,7 @@ scripts/perf_manual.sh -- -R '^test_borrow_why_time$'
 | `perf_http_keep_alive_latency` | 15 ms a request on a persistent connection (#520) |
 | `perf_lsp_parent_death`, `perf_parent_death_detection` | `ironls` exits within two seconds of its input closing, five of its parent dying |
 | `perf_ml_gpu` | a matmul is faster on the GPU than on the CPU (needs CUDA) |
+| `perf_windows_broker_rate` | 50,000 callbacks a second from the stand-in library to the Iron client (needs Wine) |
 | `reflection_hash_benchmark` | the derived hash at most twice as slow as the hand-written one |
 | `benchmark_smoke`, `benchmark_full` (`--full`), `benchmark_process_regressions` | Iron against C per benchmark problem, and the harness that times them |
 | `perf_test_runtime_deadline`, `perf_test_runtime_elastic_pool`, `perf_test_stdlib_net_dns`, `perf_test_stdlib_net_udp`, `perf_test_stdlib_net_tcp` | a timed wait returns no later than a few hundred milliseconds after its time |
