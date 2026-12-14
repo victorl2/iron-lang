@@ -1,0 +1,69 @@
+# The quick subset (#1730): the tests named in tests/quick/tests.txt carry
+# the CTest label `quick`, on top of the labels they already have. This is
+# the subset that runs on every pull request before it merges and must
+# finish within five minutes (docs/dev/quick-tests.md).
+#
+# Included at the end of the top-level CMakeLists.txt, after every test is
+# registered: a set_tests_properties(... LABELS ...) that ran later would
+# replace the label instead of adding to it.
+#
+# A name in the list that is not a registered test is an error on Linux,
+# where the subset is defined and measured. Elsewhere a listed test may not
+# exist (the shell tests are not registered on Windows) and is passed over.
+
+set(IRON_QUICK_TESTS_FILE "${CMAKE_SOURCE_DIR}/tests/quick/tests.txt")
+set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY
+    CMAKE_CONFIGURE_DEPENDS "${IRON_QUICK_TESTS_FILE}")
+
+# Every test with the directory that registered it: a test's properties
+# can only be set from, or by naming, that directory.
+function(_iron_quick_collect_tests dir)
+    get_property(_tests DIRECTORY "${dir}" PROPERTY TESTS)
+    foreach(_test IN LISTS _tests)
+        # Two directories may register tests of one name; CTest selects
+        # both by that name, so both get the label.
+        set_property(GLOBAL APPEND PROPERTY "_iron_quick_dir_${_test}" "${dir}")
+    endforeach()
+    get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+    foreach(_subdir IN LISTS _subdirs)
+        _iron_quick_collect_tests("${_subdir}")
+    endforeach()
+endfunction()
+_iron_quick_collect_tests("${CMAKE_SOURCE_DIR}")
+
+file(STRINGS "${IRON_QUICK_TESTS_FILE}" _iron_quick_lines)
+set(_iron_quick_seen "")
+set(_iron_quick_missing "")
+set(_iron_quick_count 0)
+foreach(_line IN LISTS _iron_quick_lines)
+    string(REGEX REPLACE "#.*$" "" _name "${_line}")
+    string(STRIP "${_name}" _name)
+    if(_name STREQUAL "")
+        continue()
+    endif()
+    if(NOT _name MATCHES "^[A-Za-z0-9_.-]+$")
+        message(FATAL_ERROR
+            "${IRON_QUICK_TESTS_FILE}: '${_name}' is not a test name (one name per line)")
+    endif()
+    if(_name IN_LIST _iron_quick_seen)
+        message(FATAL_ERROR "${IRON_QUICK_TESTS_FILE}: '${_name}' is listed twice")
+    endif()
+    list(APPEND _iron_quick_seen "${_name}")
+    get_property(_dirs GLOBAL PROPERTY "_iron_quick_dir_${_name}")
+    if(NOT _dirs)
+        list(APPEND _iron_quick_missing "${_name}")
+        continue()
+    endif()
+    foreach(_dir IN LISTS _dirs)
+        set_property(TEST "${_name}" DIRECTORY "${_dir}" APPEND PROPERTY LABELS quick)
+        math(EXPR _iron_quick_count "${_iron_quick_count} + 1")
+    endforeach()
+endforeach()
+
+if(_iron_quick_missing AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(JOIN _iron_quick_missing ", " _iron_quick_missing_text)
+    message(FATAL_ERROR
+        "${IRON_QUICK_TESTS_FILE} names tests that are not registered: "
+        "${_iron_quick_missing_text}. Remove the name, or fix it if the test was renamed.")
+endif()
+message(STATUS "Quick subset: ${_iron_quick_count} tests carry the label 'quick'")

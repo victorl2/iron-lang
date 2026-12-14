@@ -664,6 +664,53 @@ if [ -n "${IRON_TEST_SHARD:-}" ]; then
     fi
     echo "Shard: ${_shard_number}/${_shard_count}"
 fi
+# A sample of the corpus (IRON_TEST_SAMPLE=N, the quick subset of #1730):
+# of the fixtures of each directory, in order, the first and every Nth
+# after it, so every directory is in the sample however small it is.
+# IRON_TEST_SAMPLE_PINS names a file of fixtures that are in the sample
+# whatever their position (paths under the corpus directory, one per line,
+# `#` starts a comment); a pinned fixture that does not exist is an error.
+# The shards below divide the sample, not the corpus.
+if [ -n "${IRON_TEST_SAMPLE:-}" ]; then
+    if [[ ! "${IRON_TEST_SAMPLE}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "invalid IRON_TEST_SAMPLE: ${IRON_TEST_SAMPLE}" >&2
+        exit 2
+    fi
+    _sample_pins="${IRON_TEST_SAMPLE_PINS:-}"
+    if [ -n "${_sample_pins}" ] && [ ! -r "${_sample_pins}" ]; then
+        echo "IRON_TEST_SAMPLE_PINS: cannot read ${_sample_pins}" >&2
+        exit 2
+    fi
+    _main_loop_files=$(printf '%s\n' "${_main_loop_files}" \
+        | awk -v n="${IRON_TEST_SAMPLE}" -v pins="${_sample_pins}" -v root="${TEST_DIR}/" '
+            BEGIN {
+                if (pins != "") {
+                    while ((getline line < pins) > 0) {
+                        sub(/#.*$/, "", line)
+                        gsub(/^[ \t]+|[ \t]+$/, "", line)
+                        if (line != "") pinned[root line] = 1
+                    }
+                }
+            }
+            /./ {
+                dir = $0
+                sub(/\/[^\/]*$/, "", dir)
+                position = count[dir]++
+                if ($0 in pinned) { found[$0] = 1; print; next }
+                if (position % n == 0) print
+            }
+            END {
+                missing = 0
+                for (path in pinned) {
+                    if (!(path in found)) {
+                        print "IRON_TEST_SAMPLE_PINS: no such fixture: " path > "/dev/stderr"
+                        missing = 1
+                    }
+                }
+                exit missing ? 2 : 0
+            }') || exit 2
+    echo "Sample: 1 in ${IRON_TEST_SAMPLE} of each directory"
+fi
 _fixture_index=0
 for test_file in ${_main_loop_files}; do
     [ -f "${test_file}" ] || continue

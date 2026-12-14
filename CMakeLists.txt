@@ -2163,6 +2163,17 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_globals OK"
         TIMEOUT 300
     )
+    # The initializers of a library's globals run in each consumer of its
+    # stub: private globals only, no global, two names that differ in `-`
+    # and `_`, a library over a library (#1733).
+    add_test(
+        NAME test_stub_global_init
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_global_init.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_global_init PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_global_init OK"
+        TIMEOUT 300
+    )
     # What a library function changes, stated in its stub for the operand
     # rule of a consumer (#1635).
     add_test(
@@ -4643,3 +4654,9 @@ if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
         endif()
     endforeach()
 endif()
+
+# The quick subset (#1730). Keep these two lines last: the label is added
+# to tests registered above, and a later set_tests_properties(... LABELS ...)
+# would replace it.
+add_subdirectory(tests/quick)
+include(cmake/QuickTests.cmake)

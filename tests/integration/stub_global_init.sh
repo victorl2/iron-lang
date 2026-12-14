@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# The initializers of a library's globals run in every program that uses
+# its `.iron-stub` (#1733). On a compiler without the library's
+# initialization each global of the library read as zero bytes in such a
+# program, with no diagnostic. Covered here, beside stub_globals.sh:
+#   - the program of the issue: a library whose globals are all private;
+#   - a library with no global at all, whose stub still ends with its
+#     initialization;
+#   - two libraries whose names differ in `-` and `_` only, in one program;
+#   - a library built over another library's stub: the program names the
+#     upper one only, and both are initialized once, the lower one first,
+#     and dropped in the reverse order;
+#   - a test binary over a library with private globals only.
+# Each program is built against the stub and run, and compared with the
+# same program built with the libraries' source in it.
+# Usage: stub_global_init.sh IRON_BIN
+set -uo pipefail
+IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+BIN="$(dirname "${IRON}")"
+IRONC="${BIN}/ironc"
+export PATH="${BIN}:${PATH}"
+WORK="$(mktemp -d -t iron-stub-global-init-XXXXXX)"
+trap 'rm -rf "${WORK}"' EXIT
+fail() { echo "FAIL: $*"; exit 1; }
+cd "${WORK}"
+
+# A library package; its source is on stdin.
+lib_source() {   # $1: package name
+    mkdir -p "$1/src"
+    printf '[package]\nname = "%s"\nversion = "0.1.0"\ntype = "lib"\n' "$1" > "$1/iron.toml"
+    cat > "$1/src/lib.iron"
+}
+lib_build() {   # $1: package name; $2: flag
+    (cd "$1" && rm -rf target .iron-build && iron build $2 > build.log 2>&1) ||
+        { cat "$1/build.log"; fail "${mode}: building the library $1"; }
+    [ -f "$1/target/$1.iron-stub" ] || fail "${mode}: no stub written for $1"
+}
+# One stub as a file of a packed source.
+stub_part() {   # $1: stub path
+    printf '%s\n' "-- @file: \"$(basename "$1")\" @line: 1 @lines: $(wc -l < "$1" | tr -d ' ')"
+    cat "$1"
+}
+
+lib_source glib <<'IRON'
+var counter: Int = 5
+var names: [Int] = [1, 2, 3]
+val title: String = "t{counter}"
+pub func read_it() -> Int { return counter }
+pub func count_names() -> Int { return names.len() }
+pub func title_now() -> String { return title }
+pub func step() -> Int {
+    counter = counter + 1
+    names.push(counter)
+    return counter
+}
+IRON
+
+lib_source plain <<'IRON'
+pub func twice(n: Int) -> Int { return n * 2 }
+IRON
+
+lib_source a-b <<'IRON'
+var mark: Int = 11
+pub func dash() -> Int { return mark }
+IRON
+
+lib_source a_b <<'IRON'
+var mark: Int = 22
+pub func under() -> Int { return mark }
+IRON
+
+lib_source low <<'IRON'
+pub object Res {
+    pub val name: String
+    drop { println("drop {self.name}") }
+}
+func low_note(s: String) -> Int {
+    println("init {s}")
+    return 1
+}
+var low_count: Int = 10 + low_note("low")
+val low_res = Res("low")
+pub func low_get() -> Int { return low_count }
+pub func low_step() { low_count = low_count + 1 }
+IRON
+
+cat > high.iron <<'IRON'
+func high_note(s: String) -> Int {
+    println("init {s}")
+    return 1
+}
+var high_count: Int = low_get() * 2 + high_note("high")
+val high_res = Res("high")
+pub func high_get() -> Int { return high_count + low_get() }
+IRON
+
+n=0
+# $1: name; $2: the source build's files; $3: the stubs; $4: link flags;
+# the program is on stdin.
+run_case() {
+    local name="$1"
+    cat > "${name}.iron"
+    cat $2 "${name}.iron" > "${name}.vendored.iron"
+    "${IRONC}" build ${flag} "${name}.vendored.iron" -o "${name}-src" > build.log 2>&1 ||
+        { cat build.log; fail "${mode} ${name}: building with the source"; }
+    want="$("./${name}-src")" || fail "${mode} ${name}: running with the source"
+    {
+        for s in $3; do stub_part "$s"; done
+        printf '%s\n' '-- @file: "app.iron" @line: 1'
+        cat "${name}.iron"
+    } > "${name}.packed.iron"
+    "${IRONC}" build ${flag} --packed-source "${name}.packed.iron" $4 -o "${name}-stub" > build.log 2>&1 ||
+        { cat build.log; fail "${mode} ${name}: building against the stub"; }
+    got="$("./${name}-stub")" || fail "${mode} ${name}: running against the stub"
+    [ "${got}" = "${want}" ] ||
+        fail "${mode} ${name}: against the stub it prints
+${got}
+with the source
+${want}"
+    [ -n "${want}" ] || fail "${mode} ${name}: the program prints nothing"
+    n=$((n + 1))
+}
+
+for mode in dev release; do
+    flag=""; [ "${mode}" = release ] && flag="--release"
+    for l in glib plain a-b a_b low; do lib_build "$l" "${flag}"; done
+
+    # The program of the issue: it printed `0 0`.
+    run_case issue glib/src/lib.iron glib/target/glib.iron-stub "-Lglib/target -lglib" <<'IRON'
+func main() {
+    println("{read_it()} {count_names()}")
+}
+IRON
+    [ "${got}" = "5 3" ] || fail "${mode} issue: prints ${got}, not 5 3"
+
+    # Private globals initialized by code, then written by the library.
+    run_case private glib/src/lib.iron glib/target/glib.iron-stub "-Lglib/target -lglib" <<'IRON'
+val before = read_it()
+func main() {
+    println("{before} {title_now()} {step()} {step()} {count_names()} {read_it()}")
+}
+IRON
+    [ "${got}" = "5 t5 6 7 5 7" ] || fail "${mode} private: prints ${got}"
+
+    # A library with no global: its stub ends with its initialization all
+    # the same, and the archive defines it.
+    grep -qxF 'func __iron_library_init_plain() {' plain/target/plain.iron-stub ||
+        fail "${mode}: the stub of a library with no global lacks its initialization"
+    run_case plain plain/src/lib.iron plain/target/plain.iron-stub "-Lplain/target -lplain" <<'IRON'
+func main() {
+    println("{twice(21)}")
+}
+IRON
+
+    # Two libraries named `a-b` and `a_b`: each has an initialization of
+    # its own name, and both run.
+    grep -qxF 'func __iron_library_init_a_2db() {' a-b/target/a-b.iron-stub ||
+        fail "${mode}: the initialization of a-b is not named a_2db"
+    grep -qxF 'func __iron_library_init_a__b() {' a_b/target/a_b.iron-stub ||
+        fail "${mode}: the initialization of a_b is not named a__b"
+    # Private globals of the same name: renamed for the source build.
+    sed 's/mark/mark_dash/g' a-b/src/lib.iron > dash.src.iron
+    run_case names "dash.src.iron a_b/src/lib.iron" "a-b/target/a-b.iron-stub a_b/target/a_b.iron-stub" \
+        "-La-b/target -la-b -La_b/target -la_b" <<'IRON'
+func main() {
+    println("{dash()} {under()}")
+}
+IRON
+    [ "${got}" = "11 22" ] || fail "${mode} names: prints ${got}, not 11 22"
+
+    # A library over another library's stub. The upper library's stub
+    # repeats the lower one's declarations, with their directive lines
+    # twice (#1636): each is kept once here.
+    { stub_part low/target/low.iron-stub; printf '%s\n' '-- @file: "high.iron" @line: 1'; cat high.iron; } > high.packed.iron
+    rm -rf high-out && mkdir high-out
+    "${IRONC}" build ${flag} --emit-archive --pkg-name high --packed-source high.packed.iron -o high-out/libhigh.a > build.log 2>&1 ||
+        { cat build.log; fail "${mode}: building the library high over the stub of low"; }
+    nm high-out/libhigh.a 2>/dev/null | grep -qE " U _?iron_library_init_low$" ||
+        fail "${mode}: the archive of high does not call the initialization of low"
+    awk '{ if ($0 ~ /^ *\/\/iron:/) { if (seen[$0]++) next } else { delete seen } print }' \
+        high-out/high.iron-stub > high.iron-stub
+    if grep -q '__iron_library_init_low' high.iron-stub; then
+        fail "${mode}: the stub of high declares the initialization of low"
+    fi
+    run_case over "low/src/lib.iron high.iron" high.iron-stub "-Lhigh-out -lhigh -Llow/target -llow" <<'IRON'
+val mine = high_get() + 1000
+func main() {
+    low_step()
+    println("{mine} {high_get()}")
+}
+IRON
+    [ "${got}" = "init low
+init high
+1034 35
+drop high
+drop low" ] || fail "${mode} over: prints
+${got}"
+
+    # A test binary.
+    cat > t.iron <<'IRON'
+test "the library's globals are initialized" {
+    assert(read_it() == 5)
+    assert(count_names() == 3)
+    assert(title_now() == "t5")
+}
+IRON
+    { stub_part glib/target/glib.iron-stub; printf '%s\n' '-- @file: "t.iron" @line: 1'; cat t.iron; } > t.packed.iron
+    "${IRONC}" build ${flag} --test --packed-source t.packed.iron -Lglib/target -lglib -o t-stub > build.log 2>&1 ||
+        { cat build.log; fail "${mode}: building the test binary"; }
+    ./t-stub > t.out 2>&1 || { cat t.out; fail "${mode}: the test binary fails"; }
+    n=$((n + 1))
+done
+
+echo "stub_global_init OK (${n} programs)"

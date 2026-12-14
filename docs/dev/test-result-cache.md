@@ -71,7 +71,7 @@ and names everything else the verdict depends on:
 
 | Runner | What is skipped |
 |---|---|
-| `tests/run_tests.sh` (`test_v4_acceptance_N`, `test_algorithms`, `test_composite`, `test_manual`) | a build-and-run fixture; the `--no-optimize` build of a regression fixture has its own record |
+| `tests/run_tests.sh` (`test_v4_acceptance_N`, `test_quick_fixtures_N`, `test_algorithms`, `test_composite`, `test_manual`) | a build-and-run fixture; the `--no-optimize` build of a regression fixture has its own record |
 | `tests/oracles/leak_check.sh` (`test_leak_check_N`) | the run under valgrind or `leaks` |
 | `tests/integration/ml/parity/run_parity.sh` (`test_ml_parity`, `test_ml_parity_asan`) | the whole comparison on the CPU; the key also covers the native C++ source, the C++ compiler, the backend package and the processor |
 
@@ -141,10 +141,16 @@ the kept native programs. Use it:
   skipped, an input is missing from the key: that is a bug in this
   mechanism, to be filed.
 
-CI runners start without `~/.iron/cache`, and no workflow restores the
-records, so every CI run, the release workflow's included, is a full run
-today. If a workflow ever restores them, the release workflow and at least
-one scheduled run must set the switch.
+CI runners start without `~/.iron/cache`. The `quick` job of the pull
+request check ([quick-tests.md](quick-tests.md)) restores the records, for
+itself only; no other workflow does, so every other CI run, the release
+workflow's included, is a full run today. If another workflow ever restores
+them, the release workflow and at least one scheduled run must set the
+switch.
+
+Which fixtures a run selects (`IRON_TEST_SHARD`, `IRON_TEST_SAMPLE`,
+`IRON_TEST_SAMPLE_PINS`) is not part of the inputs, so the sample of the
+quick subset and the acceptance shards share their records.
 
 Records unused for two weeks are removed. Deleting the directory is always
 safe.
