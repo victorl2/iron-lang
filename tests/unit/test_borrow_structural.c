@@ -897,6 +897,121 @@ void test_function_value_near_misses(void) {
     }
 }
 
+/* A list inside an element of another list (#1764). */
+#define GROUPS                                                                                     \
+    "object In {\n"                                                                                \
+    "    var list: [Int]\n"                                                                        \
+    "    init() {\n"                                                                               \
+    "        self.list = [1, 2]\n"                                                                 \
+    "    }\n"                                                                                      \
+    "}\n"                                                                                          \
+    "var gs: [In] = [In(), In()]\n"                                                                \
+    "var others: [In] = [In()]\n"                                                                  \
+    "var rows: [[Int]] = [[1, 2], [3]]\n"                                                          \
+    "func wipe() {\n"                                                                              \
+    "    gs = []\n"                                                                                \
+    "}\n"                                                                                          \
+    "func shorten() {\n"                                                                           \
+    "    gs.pop()\n"                                                                               \
+    "}\n"                                                                                          \
+    "func grow_outer() {\n"                                                                        \
+    "    gs.push(In())\n"                                                                          \
+    "}\n"
+
+void test_outer_list_replaced_under_a_loop_over_an_inner_list(void) {
+    expect_b3(
+        GROUPS
+        "func f() {\n"
+        "    for x in gs[0].list {\n"
+        "        gs = []\n"
+        "    }\n"
+        "}\n",
+        "cannot replace list `gs[..].list` while a `for` loop over it is running");
+    expect_b3(
+        GROUPS
+        "func f() {\n"
+        "    for x in gs[0].list {\n"
+        "        wipe()\n"
+        "    }\n"
+        "}\n",
+        "cannot call `wipe`, which changes list `gs[..].list`, while a `for` loop over it is "
+        "running");
+    expect_b3(
+        GROUPS
+        "func f() {\n"
+        "    for x in rows.get(0) {\n"
+        "        rows = []\n"
+        "    }\n"
+        "}\n",
+        "cannot replace list `rows[..]` while a `for` loop over it is running");
+}
+
+void test_outer_list_shrunk_under_a_loop_over_an_inner_list(void) {
+    expect_b3(
+        GROUPS
+        "func f() {\n"
+        "    for x in gs[0].list {\n"
+        "        gs.remove(0)\n"
+        "    }\n"
+        "}\n",
+        "cannot remove an element on the way to list `gs[..].list` while a `for` loop over it "
+        "is running");
+    expect_b3(
+        GROUPS
+        "func f() {\n"
+        "    for x in gs[0].list {\n"
+        "        shorten()\n"
+        "    }\n"
+        "}\n",
+        "cannot call `shorten`, which changes list `gs[..].list`, while a `for` loop over it is "
+        "running");
+}
+
+void test_inner_list_changed_through_the_loop_variable_s_list(void) {
+    expect_b3(
+        GROUPS
+        "func f() {\n"
+        "    for g in gs {\n"
+        "        for x in g.list {\n"
+        "            gs[0].list = []\n"
+        "        }\n"
+        "    }\n"
+        "}\n",
+        "cannot replace list `gs[..].list` while a `for` loop over it is running");
+    expect_b3(
+        GROUPS
+        "func f() {\n"
+        "    for x in gs[0].list {\n"
+        "        gs[1] = In()\n"             /* an element is named without its index */
+        "    }\n"
+        "}\n",
+        "cannot replace list `gs[..].list` while a `for` loop over it is running");
+}
+
+void test_element_path_near_misses(void) {
+    expect_verified(
+        GROUPS
+        "func f() {\n"
+        "    for x in gs[0].list {\n"
+        "        gs.push(In())\n"            /* grows: the elements move, none ends */
+        "        gs.insert(0, In())\n"
+        "        grow_outer()\n"
+        "        others = []\n"              /* another list */
+        "        rows[0][0] = x\n"
+        "    }\n"
+        "    for g in gs {\n"
+        "        for x in g.list {\n"
+        "            others.clear()\n"
+        "        }\n"
+        "    }\n"
+        "    for x in rows[0] {\n"
+        "        rows[0][1] = 5\n"           /* a number written into the row */
+        "    }\n"
+        "    wipe()\n"                       /* after the loops */
+        "    rows = []\n"
+        "}\n");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_callback_the_callee_calls_and_keeps);
@@ -938,5 +1053,9 @@ int main(void) {
     RUN_TEST(test_what_a_function_does_through_a_function_value);
     RUN_TEST(test_callee_runs_its_parameter_through_a_val);
     RUN_TEST(test_function_value_near_misses);
+    RUN_TEST(test_outer_list_replaced_under_a_loop_over_an_inner_list);
+    RUN_TEST(test_outer_list_shrunk_under_a_loop_over_an_inner_list);
+    RUN_TEST(test_inner_list_changed_through_the_loop_variable_s_list);
+    RUN_TEST(test_element_path_near_misses);
     return UNITY_END();
 }

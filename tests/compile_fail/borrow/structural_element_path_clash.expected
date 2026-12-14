@@ -1,0 +1,1 @@
+error[E0377]: cannot call `drain` here: it changes list `go.ins[..].list` while its own `for` loop over it is running

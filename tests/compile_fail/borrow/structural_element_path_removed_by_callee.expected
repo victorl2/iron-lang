@@ -1,0 +1,1 @@
+error[E0377]: cannot call `drop_last`, which changes list `gs[..].list`, while a `for` loop over it is running

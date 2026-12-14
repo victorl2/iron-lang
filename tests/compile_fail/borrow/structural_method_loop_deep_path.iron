@@ -1,0 +1,24 @@
+-- B3 (#1764): the method runs the closure it is given in a loop over a list
+-- two fields away from its receiver, and the closure replaces the object in
+-- between.
+object Bag {
+    var items: [Int]
+    init() {
+        self.items = [1, 2]
+    }
+}
+object Shelf {
+    var bag: Bag
+    init() {
+        self.bag = Bag()
+    }
+    func each(f: func(Int) -> Void) { for x in self.bag.items { f(x) } }
+}
+//iron:borrow
+func main() {
+    var shelf = Shelf()
+    shelf.each(func(x: Int) {
+        shelf.bag = Bag()
+        println("{x}")
+    })
+}

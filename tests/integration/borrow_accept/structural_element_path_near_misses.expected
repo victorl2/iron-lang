@@ -1,0 +1,6 @@
+outer_grows 3 8
+other_list 27 0
+after_the_loop 27 2
+a_copy 3
+a_number_written 6
+callee_loop 3 4 4

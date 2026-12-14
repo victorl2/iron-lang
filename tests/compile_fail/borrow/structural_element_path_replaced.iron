@@ -1,0 +1,16 @@
+-- B3 (#1764): the loop runs over a list inside an element of a global list,
+-- and its body replaces the global list, which ends the element.
+object In {
+    var list: [Int]
+    init() {
+        self.list = [1, 2]
+    }
+}
+var gs: [In] = [In()]
+//iron:borrow
+func main() {
+    for x in gs[0].list {
+        gs = []
+        println("{x}")
+    }
+}

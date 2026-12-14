@@ -1,0 +1,17 @@
+-- B3 (#1764): the method runs the closure it is given in a loop over a row
+-- of a list of its receiver, and the closure replaces that list.
+object Grid {
+    var rows: [[Int]]
+    init() {
+        self.rows = [[1, 2], [3]]
+    }
+    func each(f: func(Int) -> Void) { for x in self.rows[0] { f(x) } }
+}
+//iron:borrow
+func main() {
+    var grid = Grid()
+    grid.each(func(x: Int) {
+        grid.rows = []
+        println("{x}")
+    })
+}

@@ -1,0 +1,24 @@
+-- B3 (#1764): an element of a list inside an element of a global list is
+-- lent to a function that replaces the inner list.
+object Cell {
+    var v: Int
+    init() {
+        self.v = 1
+    }
+}
+object Row {
+    var cells: [Cell]
+    init() {
+        self.cells = [Cell()]
+    }
+}
+var gb: [Row] = [Row()]
+func wipe() { gb[0].cells = [] }
+func see(c: *Cell) {
+    wipe()
+    println("{c.v}")
+}
+//iron:borrow
+func main() {
+    see(gb[0].cells[0])
+}
