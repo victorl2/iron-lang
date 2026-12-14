@@ -87,4 +87,43 @@ A panic inside a callback is covered by
 
 ## Measured
 
-MEASURED_PLACEHOLDER
+On 2026-12-14, Linux x86_64 (24 processors), Wine 9.0, release build with
+`--borrow-check=strict`, Windows runtime of commit d5cd5d53. The numbers
+come from `run.py`; the program's own lines are quoted in pull request
+#1812.
+
+One hour, 4 quote threads unthrottled (`--soak 3600`):
+
+| | |
+|---|---|
+| callbacks sent by the library | 2,679,102,606 |
+| callbacks received by the consumer | 2,679,102,606, each thread's sequence complete and in order |
+| rate | 743,130 a second |
+| orders | 335,324 sent, 335,324 brought to one final state |
+| short-lived library threads | about 34,700 (one per heartbeat) |
+| callbacks begun after the finalise call was entered | 531 |
+| working set (Windows) | 23.8 MB at second 360, 18.4 MB at the end; lowest 17.9 MB, highest 24.7 MB |
+| resident size (Linux) | 23,256 kB at second 360, 17,960 kB at the end |
+| handles | 28 at the start and at the end |
+| time the library's threads spent inside a callback | 5.2 µs on average, 102 ms at most; 1 of 2.68 billion took 100 ms or more |
+| delay from callback entry to the consumer | p50 4.6 ms, p99 32.9 ms, at most 214 ms |
+
+Unthrottled, the library's threads always wait on the full channel, so the
+delay above is the back-pressure a consumer at its limit puts on them.
+Five minutes paced at 75,000 quotes a second and thread, 300,166 callbacks
+a second in all (`--soak 300 --soak-rate 75000`), where the consumer keeps
+up:
+
+| | |
+|---|---|
+| callbacks sent and received | 90,155,714 |
+| time inside a callback | 1.0 µs on average, 15 ms at most |
+| delay to the consumer | p50 2 µs, p99 84 µs, at most 24.8 ms |
+| working set | 23.6 MB early, 23.8 MB late; handles 28 |
+
+A consumer that stops for one second holds a library thread inside its
+callback for 0.96 s (the remaining callbacks queue in the channel's 4096
+places first); nothing is lost.
+
+Not measured here: native Windows (the Windows CI job runs the cases, not
+the soak), and Wine versions other than 9.0.
