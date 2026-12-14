@@ -341,6 +341,19 @@ func kglobal_hit() -> Int {
 #   ('acc', 'g:late', global, rw)         a function gives a function that does
 #                                         it, declared after it, to one that
 #                                         calls what it is given (#1756)
+#   ('acc', 'g:val', global, rw)          a function that does it, held by a
+#                                         `val` and called by that name (#1763)
+#   ('acc', 'g:alias', global, rw)        the same through a second `val`
+#   ('acc', 'g:valarg', global, rw)       the `val` is given to a function that
+#                                         calls what it is given
+#   ('acc', 'g:namearg', global, rw)      the function is given by name
+#   ('acc', 'g:lam', global, rw)          a `val` holds a lambda that calls the
+#                                         function, and is called
+#   ('acc', 'g:lamarg', global, rw)       that `val` is given to a function that
+#                                         calls what it is given
+#   ('acc', 'g:outer', global, rw)        the `val` is declared at the start of
+#                                         `main` and holds the function
+#   ('acc', 'g:outerlam', global, rw)     the same, holding a lambda
 #   ('acc', 'g:int', global, 'r')         an `Int` global: `eat(g)`
 #   ('acc', 'g:intfn', global, 'r')       `eat(g_get())`
 #   ('acc', 'g:guard', global, rw)        a lock global, under its guard
@@ -401,6 +414,10 @@ class Prog:
         return {name: kind for group in self.globals for name, kind in group}
 
 
+# A cell global used through a function value (#1763).
+VALUE_FORMS = ('val', 'alias', 'valarg', 'namearg', 'lam', 'lamarg', 'outer', 'outerlam')
+
+
 def _acc_lines(form, name, rw, uid):
     w = rw == 'w'
     if form == 'kdetach':
@@ -430,6 +447,17 @@ def _acc_lines(form, name, rw, uid):
             return [f'{name}_ends_{rw}()']
         if how == 'late':
             return [f'{name}_via_{rw}()']
+        if how in VALUE_FORMS:
+            fn, f, g = f'{name}_does_{rw}', f'held{uid}', f'again{uid}'
+            if how == 'namearg':
+                return [f'run_fn({fn})']
+            if how in ('outer', 'outerlam'):
+                return [f'{how}_{name}_{rw}()']
+            bind = f'    val {f} = func() {{ {fn}() }}' if how in ('lam', 'lamarg') else f'    val {f} = {fn}'
+            use = {'val': [f'    {f}()'], 'lam': [f'    {f}()'],
+                   'alias': [f'    val {g} = {f}', f'    {g}()'],
+                   'valarg': [f'    run_fn({f})'], 'lamarg': [f'    run_fn({f})']}[how]
+            return ['{', bind] + use + ['}']
         if how == 'int':
             return [f'eat({name})']
         if how == 'intfn':
@@ -584,6 +612,7 @@ def _global_lines(prog):
     used = {(s[1][2:], s[2], s[3]) for s in _walk(prog.body) if s[0] == 'acc' and s[1].startswith('g:')}
     used |= {('fn', n, rw) for how, n, rw in used if how == 'fn2'}
     used |= {('drop', n, rw) for how, n, rw in used if how == 'dropfn'}
+    used |= {('does', n, rw) for how, n, rw in used if how in VALUE_FORMS}
     for how, n, rw in sorted(used):
         does = [f'{n}.v = {n}.v + 1'] if rw == 'w' else [f'eat({n}.v)']
         ty = f'{how.capitalize()}{rw.upper()}{n}'
@@ -600,6 +629,8 @@ def _global_lines(prog):
             # the function that does it comes after the one that names it
             out += [f'func {n}_via_{rw}() {{', f'    run_fn({n}_late_{rw})', '}',
                     f'func {n}_late_{rw}() {{'] + ['    ' + x for x in does] + ['}']
+        if how == 'does':
+            out += [f'func {n}_does_{rw}() {{'] + ['    ' + x for x in does] + ['}']
         if how == 'fn':
             out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if rw == 'w' else
                     [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
@@ -710,7 +741,7 @@ def render(prog):
                 yield 'counter'
             if s[0] == 'acc' and s[1] in HELPERS:
                 yield s[1]
-            elif s[0] == 'acc' and s[1] == 'g:late':
+            elif s[0] == 'acc' and s[1] in ('g:late', 'g:valarg', 'g:namearg', 'g:lamarg'):
                 yield 'run_fn'
             elif s[0] == 'acc' and s[1] == 'g:arg':
                 yield 'touch'
@@ -733,6 +764,11 @@ def render(prog):
         out += text.split('\n')
     out += _global_lines(prog)
     out += ['//iron:borrow', 'func main() {']
+    # the function values the first thread binds before anything else
+    for how, n, rw in sorted({(s[1][2:], s[2], s[3]) for s in _walk(prog.body)
+                              if s[0] == 'acc' and s[1] in ('g:outer', 'g:outerlam')}):
+        fn = f'{n}_does_{rw}'
+        out.append(f'    val {how}_{n}_{rw} = ' + (f'func() {{ {fn}() }}' if how == 'outerlam' else fn))
     uid = [0]
     lines = {}
     works = set()   # bindings of interface type: never copied implicitly

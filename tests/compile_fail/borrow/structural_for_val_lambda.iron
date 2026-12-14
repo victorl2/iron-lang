@@ -1,0 +1,19 @@
+-- B3 (#1763): a `val` bound to a lambda runs the lambda's body where the
+-- `val` is called: in the loop over the list the body replaces through
+-- `wipe`.
+var items: [Int] = [1, 2]
+
+func wipe() {
+    items = []
+}
+
+//iron:borrow
+func main() {
+    val f = func() {
+        wipe()
+    }
+    for x in items {
+        f()
+        println("{x}")
+    }
+}

@@ -83,6 +83,19 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            the change comes after the loop; drawn only when
            PF_BORROW_AREAS names it.
 
+  values    a list changed, under a `for` loop over it, by a function the
+           loop reaches through a function value it can see (#1763): a
+           `val` bound to the function, to a lambda that calls it, to
+           another such `val` or to the function that runs it, called by
+           its name or given to a function that calls what it is given,
+           in the loop's function or in one it calls; and a callee that
+           runs the function it is given in its own loop over a global
+           through a `val` bound to its parameter or to a lambda that
+           calls it. Near misses, which are exact: another list is
+           changed, the value is run after the loop, it is bound or handed
+           to a function that never calls it; drawn only when
+           PF_BORROW_AREAS names it.
+
 The oracle is pf_borrow.classify. Two things are added to what a run can
 tell (see `settle`):
   - a program the generator built so that a rule is broken on every run
@@ -2708,6 +2721,152 @@ def area_clash(g):
     return b
 
 
+def area_values(g):
+    """A list changed under a loop through a function value (#1763).
+
+    The list is a global or a field of a global object; `vchange` empties,
+    shortens or replaces it. `where` says whose loop it is:
+
+      loop   the scenario loops over the list and its body runs `vchange`
+             through a value: a `val` bound to it (`val`), to that `val`
+             (`alias`) or to a lambda that calls it (`lam`), called by its
+             name; one of these given to `vrun`, which calls what it is
+             given (`valarg`, `lamarg`); `vrun` itself bound to a `val`
+             and given the function or a lambda (`runner`, `runner_lam`);
+             a lambda bound to a `val` that calls another one (`nested`);
+             or a function the body calls that does one of these
+             (`callee`, `callee_named`, `callee_lam`)
+      iter   `veach(f)` loops over the global and runs `f` in the loop
+             through a `val` bound to it (`bound`), through a lambda bound
+             to a `val` that calls it (`wrapped`), by its name (`direct`),
+             or `veach2(f)` hands it on through a `val` bound to `veach`
+             (`relay`); the function given is named, a `val` bound to a
+             named function, a `val` bound to a lambda, or a lambda
+
+    Every break aborts at the list's run-time check. Near misses
+    (`g.safe`), which are exact: the change is of the other list
+    (`other`); the value runs after the loop (`after`, `outside`); the
+    value is only bound again, or given to a function that never calls it
+    (`unrun`)."""
+    g.family = 'values'
+    where = g.pick('loop', 'loop', 'iter')
+    place = g.pick('global', 'field')
+    op = g.pick('clear', 'pop', 'replace')
+    items, quiet = ('vitems', 'vquiet') if place == 'global' else ('vbag.xs', 'vbag.quiet')
+    if place == 'global':
+        g.tops.append('var vitems: [Int] = [1, 2, 3]\nvar vquiet: [Int] = [4, 5, 6]')
+    else:
+        g.tops.append('object VBag {\n    var xs: [Int]\n    var quiet: [Int]\n    init() {\n'
+                      '        self.xs = [1, 2, 3]\n        self.quiet = [4, 5, 6]\n    }\n}\n'
+                      'var vbag = VBag()')
+    g.tops.append('func veat(n: Int) {\n}')
+    g.tops.append('func vrun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append('func vkeep(f: func() -> Void) {\n}')
+    b = Body()
+
+    def change_of(near):
+        target = quiet if near == 'other' else items
+        if op == 'replace':
+            return f'{target} = []'
+        # a near miss runs to its end: the quiet list may be popped more
+        # often than it has elements
+        return f'{target}.clear()' if op == 'pop' and near == 'other' else f'{target}.{op}()'
+
+    if where == 'iter':
+        relay = g.pick('bound', 'bound', 'wrapped', 'direct', 'relay')
+        given = g.pick('named', 'val', 'lam', 'lambda')
+        if relay == 'direct' and given in ('named', 'lambda'):
+            given = g.pick('val', 'lam')
+        near = g.pick(None, None, None, 'other', 'unrun', 'outside')
+        g.tag(where, place, op, relay, given, near or 'breaks')
+        bind = {'bound': '    val g = f\n', 'relay': '    val g = f\n',
+                'wrapped': '    val g = func(x: Int) {\n        f(x)\n    }\n', 'direct': ''}[relay]
+        name = 'f' if relay == 'direct' else 'g'
+        if near == 'unrun':
+            loop = f'    for x in {items} {{\n        veat(x)\n    }}'
+        elif near == 'outside':
+            loop = f'    for x in {items} {{\n        veat(x)\n    }}\n    {name}(0)'
+        else:
+            loop = f'    for x in {items} {{\n        {name}(x)\n    }}'
+        g.tops.append('func veach(f: func(Int) -> Void) {\n' + bind + loop + '\n}')
+        run = 'veach'
+        if relay == 'relay':
+            g.tops.append('func veach2(f: func(Int) -> Void) {\n    val h = veach\n    h(f)\n}')
+            run = 'veach2'
+        g.tops.append(f'func vchange() {{\n    {change_of(near)}\n}}')
+        g.tops.append('func vchange_it(x: Int) {\n    vchange()\n}')
+        if given == 'named':
+            b.line(f'{run}(vchange_it)')
+        elif given == 'val':
+            b.line('val vf = vchange_it')
+            b.line(f'{run}(vf)')
+        elif given == 'lam':
+            b.line('val vf = func(x: Int) {\n    vchange()\n}')
+            b.line(f'{run}(vf)')
+        else:
+            b.line(f'{run}(func(x: Int) {{\n    vchange()\n}})')
+        b.line(f'println("{{{items}.len()}}")')
+        g.safe = near is not None
+        g.must = False
+        return b
+
+    how = g.pick('val', 'val', 'alias', 'lam', 'lam', 'valarg', 'lamarg', 'runner', 'runner_lam',
+                 'nested', 'callee', 'callee_named', 'callee_lam')
+    near = g.pick(None, None, None, 'other', 'after', 'unrun')
+    if near == 'unrun' and how in ('nested', 'callee', 'callee_named', 'callee_lam'):
+        near = 'other'
+    g.tag(where, place, op, how, near or 'breaks')
+    g.tops.append(f'func vchange() {{\n    {change_of(near)}\n}}')
+    unrun = near == 'unrun'
+    lam = 'func() {\n    vchange()\n}'
+    before, stmts = [], []
+    if how == 'val':
+        before = ['val vf = vchange']
+        stmts = ['val vg = vf'] if unrun else ['vf()']
+    elif how == 'alias':
+        before = ['val vf = vchange', 'val vg = vf']
+        stmts = ['val vh = vg'] if unrun else ['vg()']
+    elif how == 'lam':
+        before = [f'val vf = {lam}']
+        stmts = ['val vg = vf'] if unrun else ['vf()']
+    elif how == 'valarg':
+        before = ['val vf = vchange']
+        stmts = ['vkeep(vf)' if unrun else 'vrun(vf)']
+    elif how == 'lamarg':
+        before = [f'val vf = {lam}']
+        stmts = ['vkeep(vf)' if unrun else 'vrun(vf)']
+    elif how == 'runner':
+        before = ['val vr = vkeep' if unrun else 'val vr = vrun']
+        stmts = ['vr(vchange)']
+    elif how == 'runner_lam':
+        before = ['val vr = vkeep' if unrun else 'val vr = vrun']
+        stmts = [f'vr({lam})']
+    elif how == 'nested':
+        before = [f'val vinner = {lam}', 'val vouter = func() {\n    vinner()\n}']
+        stmts = ['vouter()']
+    else:
+        inner = {'callee': ['val vf = vchange', 'vf()'],
+                 'callee_named': ['vrun(vchange)'],
+                 'callee_lam': [f'val vf = {lam}', 'vrun(vf)']}[how]
+        g.tops.append('func vwork() {\n' + '\n'.join(ind(x) for x in inner) + '\n}')
+        stmts = ['vwork()']
+    for x in before:
+        b.line(x)
+    b.open(f'for x in {items}')
+    if near != 'after':
+        for x in stmts:
+            b.line(x)
+    b.line('veat(x)')
+    b.close()
+    if near == 'after':
+        for x in stmts:
+            b.line(x)
+    b.line(f'println("{{{items}.len()}}")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -2717,7 +2876,7 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # Areas drawn only when PF_BORROW_AREAS names them, so that the programs of
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
-       'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash}
+       'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values}
 
 
 def choose(g):
@@ -2764,7 +2923,7 @@ def settle(g, res):
             st = res['status'] = 'clean'
         elif g.safe and st == 'false_reject':
             res['status'] = 'over_reject'
-    if g.family in ('wide', 'blocks', 'clash'):
+    if g.family in ('wide', 'blocks', 'clash', 'values'):
         # the run-time checks see every break drawn and the near misses are
         # exact: a break that is not rejected and a near miss that is fail
         if g.safe and st == 'false_reject':

@@ -1,0 +1,17 @@
+-- B3 (#1763): a lambda bound to a `val` captured a `shared` list handle: its
+-- copy of the handle is the same list, which it clears in the loop over it.
+object Cell {
+    val v: Int
+}
+
+//iron:borrow
+func main() {
+    val xs: shared [Cell] = shared [Cell(1), Cell(2), Cell(3)]
+    val l = func() {
+        xs.clear()
+    }
+    for x in xs {
+        l()
+        println("{x.v}")
+    }
+}

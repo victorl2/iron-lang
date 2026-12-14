@@ -1,0 +1,16 @@
+-- B3 (#1763): a `val` bound to another `val` that holds a named function.
+var items: [Int] = [1, 2]
+
+func wipe() {
+    items = []
+}
+
+//iron:borrow
+func main() {
+    val f = wipe
+    val g = f
+    for x in items {
+        g()
+        println("{x}")
+    }
+}

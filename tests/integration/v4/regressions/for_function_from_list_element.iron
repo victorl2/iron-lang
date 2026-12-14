@@ -1,0 +1,21 @@
+-- @expect-panic: list changed
+-- The callee loops over a global and runs the function it is given out of
+-- a list it put it in. The rule on loops follows a function value the
+-- code that runs it can see: a parameter, a named function, a lambda, a
+-- `val` bound to one of these (#1763). What an element of a list holds is
+-- not known where it is called (#1740; docs/dev/BORROW-CHECK.md, gap
+-- table): a known gap.
+var items: [Int] = [1, 2]
+func wipe(x: Int) {
+    items = []
+}
+func each(f: func(Int) -> Void) {
+    val fs = [f]
+    for it in items {
+        fs[0](it)
+    }
+}
+func main() {
+    each(wipe)
+    println("{items.len()}")
+}

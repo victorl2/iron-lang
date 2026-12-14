@@ -1,0 +1,39 @@
+-- Near misses of the thread rule for function values (#1763): a task names
+-- functions, through a `val`, as an argument and through a lambda bound
+-- before it starts, that touch no global another thread writes.
+import atomic
+
+var limit: Int = 10
+val total = shared AtomicInt.new(0)
+
+func under(n: Int) -> Bool {
+    return n < limit
+}
+
+func count() {
+    val now = total.add(1)
+}
+
+func run(f: func() -> Void) {
+    f()
+}
+
+//iron:borrow
+func main() {
+    val check = under
+    val tick = func() {
+        count()
+    }
+    val t = spawn("w") {
+        val f = count
+        f()
+        run(f)
+        run(count)
+        tick()
+        run(tick)
+        return check(3)
+    }
+    count()
+    val ok = await t
+    println("{ok} {total.get()} {under(20)}")
+}

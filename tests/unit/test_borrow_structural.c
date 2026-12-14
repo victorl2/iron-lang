@@ -767,6 +767,136 @@ void test_clash_near_misses(void) {
                     "}\n");
 }
 
+/* ── A function value the code can see (#1763) ───────────────────────────── */
+
+#define WIPE                                                                 \
+    "var items: [Int] = [1, 2]\n"                                            \
+    "var quiet: [Int] = [3]\n"                                               \
+    "func wipe() {\n"                                                        \
+    "    items = []\n"                                                       \
+    "}\n"                                                                    \
+    "func wipe_at(n: Int) {\n"                                               \
+    "    items = []\n"                                                       \
+    "}\n"                                                                    \
+    "func hush() {\n"                                                        \
+    "    quiet = []\n"                                                       \
+    "}\n"                                                                    \
+    "func hold(g: func() -> Void) {\n"                                       \
+    "}\n"                                                                    \
+    "func each(g: func(Int) -> Void) {\n"                                    \
+    "    val h = g\n"                                                        \
+    "    for it in items {\n"                                                \
+    "        h(it)\n"                                                        \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func each_wrapped(g: func(Int) -> Void) {\n"                            \
+    "    val h = func(n: Int) {\n"                                           \
+    "        g(n)\n"                                                         \
+    "    }\n"                                                                \
+    "    for it in items {\n"                                                \
+    "        h(it)\n"                                                        \
+    "    }\n"                                                                \
+    "}\n"                                                                    \
+    "func indirect() {\n"                                                    \
+    "    val w = wipe\n"                                                     \
+    "    w()\n"                                                              \
+    "}\n"                                                                    \
+    "func hands_on() {\n"                                                    \
+    "    apply(wipe)\n"                                                      \
+    "}\n"
+
+#define WIPED "cannot call `wipe`, which changes list `items`, while a `for` loop over it is running"
+
+void test_val_bound_to_a_function_is_that_function(void) {
+    static const char *const bodies[] = {
+        /* called by the `val` */
+        "func f() {\n    val w = wipe\n    for x in items {\n        w()\n    }\n}\n",
+        /* through a second `val` */
+        "func f() {\n    val w = wipe\n    val v = w\n    for x in items {\n        v()\n    }\n}\n",
+        /* given to a callee that calls it */
+        "func f() {\n    val w = wipe\n    for x in items {\n        apply(w)\n    }\n}\n",
+        /* the callee is called through a `val` */
+        "func f() {\n    val a = apply\n    for x in items {\n        a(wipe)\n    }\n}\n",
+        /* bound in the loop */
+        "func f() {\n    for x in items {\n        val w = wipe\n        w()\n    }\n}\n",
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        char body[4096];
+        snprintf(body, sizeof(body), "%s%s", WIPE, bodies[i]);
+        expect_b3(body, WIPED);
+    }
+}
+
+void test_val_bound_to_a_lambda_runs_where_it_is_called(void) {
+    static const char *const bodies[] = {
+        "func f() {\n    val l = func() {\n        wipe()\n    }\n    for x in items {\n        l()\n    }\n}\n",
+        "func f() {\n    val l = func() {\n        wipe()\n    }\n    for x in items {\n        apply(l)\n    }\n}\n",
+        /* one lambda calls another */
+        "func f() {\n    val l = func() {\n        wipe()\n    }\n    val m = func() {\n        l()\n    }\n    for x in items {\n        m()\n    }\n}\n",
+        /* the same lambda twice under one loop: read once, reported once */
+        "func f() {\n    val l = func() {\n        wipe()\n    }\n    for x in items {\n        l()\n        l()\n    }\n}\n",
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        char body[4096];
+        snprintf(body, sizeof(body), "%s%s", WIPE, bodies[i]);
+        expect_b3(body, WIPED);
+    }
+}
+
+void test_what_a_function_does_through_a_function_value(void) {
+    static const char *const bodies[] = {
+        "func f() {\n    for x in items {\n        indirect()\n    }\n}\n",
+        "func f() {\n    for x in items {\n        hands_on()\n    }\n}\n",
+    };
+    static const char *const messages[] = {
+        "cannot call `indirect`, which changes list `items`, while a `for` loop over it is running",
+        "cannot call `hands_on`, which changes list `items`, while a `for` loop over it is running",
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        char body[4096];
+        snprintf(body, sizeof(body), "%s%s", WIPE, bodies[i]);
+        expect_b3(body, messages[i]);
+    }
+}
+
+void test_callee_runs_its_parameter_through_a_val(void) {
+    static const char *const bodies[] = {
+        "func f() {\n    each(wipe_at)\n}\n",
+        "func f() {\n    each_wrapped(wipe_at)\n}\n",
+        "func f() {\n    val w = wipe_at\n    each(w)\n}\n",
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        char body[4096];
+        snprintf(body, sizeof(body), "%s%s", WIPE, bodies[i]);
+        expect_b3(body, "cannot call `wipe_at`, which changes list `items`, while a `for` loop over it "
+                        "is running");
+    }
+    char body[4096];
+    snprintf(body, sizeof(body), "%s%s", WIPE,
+             "func f() {\n    val l = func(n: Int) {\n        wipe()\n    }\n    each(l)\n}\n");
+    expect_b3(body, WIPED);
+}
+
+void test_function_value_near_misses(void) {
+    static const char *const bodies[] = {
+        /* another list */
+        "func f() {\n    val h = hush\n    val l = func() {\n        hush()\n    }\n    for x in items {\n        h()\n        l()\n        apply(h)\n        apply(l)\n    }\n}\n",
+        /* only bound, or given to a callee that never calls it */
+        "func f() {\n    val w = wipe\n    val l = func() {\n        wipe()\n    }\n    for x in items {\n        val v = w\n        hold(w)\n        hold(l)\n    }\n}\n",
+        /* after the loop */
+        "func f() {\n    val w = wipe\n    for x in items {\n    }\n    w()\n}\n",
+        /* a loop over another list */
+        "func f() {\n    val w = wipe\n    for x in quiet {\n        w()\n    }\n}\n",
+        /* many lambdas that call each other twice: each is read once */
+        "func f() {\n    val a = func() {\n        hush()\n    }\n    val b = func() {\n        a()\n        a()\n    }\n    val c = func() {\n        b()\n        b()\n    }\n    val d = func() {\n        c()\n        c()\n    }\n    for x in items {\n        d()\n        d()\n    }\n}\n",
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        char body[4096];
+        snprintf(body, sizeof(body), "%s%s", WIPE, bodies[i]);
+        expect_verified(body);
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_callback_the_callee_calls_and_keeps);
@@ -803,5 +933,10 @@ int main(void) {
     RUN_TEST(test_receiver_given_again_as_a_var_argument);
     RUN_TEST(test_one_handle_given_for_two_parameters);
     RUN_TEST(test_clash_near_misses);
+    RUN_TEST(test_val_bound_to_a_function_is_that_function);
+    RUN_TEST(test_val_bound_to_a_lambda_runs_where_it_is_called);
+    RUN_TEST(test_what_a_function_does_through_a_function_value);
+    RUN_TEST(test_callee_runs_its_parameter_through_a_val);
+    RUN_TEST(test_function_value_near_misses);
     return UNITY_END();
 }

@@ -1,0 +1,1 @@
+error[E0380]: task `w` calls `peek`, which reads the global `counter`, which is written without a lock

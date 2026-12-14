@@ -1,0 +1,22 @@
+-- B1 (#1763): the callee runs the closure it is given through a `val`
+-- bound to its parameter and reads the pointer afterwards; the closure
+-- resets the arena the pointer is in.
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+func rd(p: *P, f: func() -> Void) -> Int {
+    val before = p.hp
+    val g = f
+    g()
+    return before + p.hp
+}
+
+//iron:borrow
+func main() {
+    val a = Arena(4096)
+    val h = heap(in: a) P(3)
+    println("{rd(h, func() { a.reset() })}")
+}

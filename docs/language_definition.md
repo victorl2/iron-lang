@@ -4496,6 +4496,16 @@ given inside its own `for` loop over a global list holds that list while the
 given function runs, as it holds a list it is given or a field of its
 receiver.
 
+A function value that the code can see is the function it holds. A `val`
+of the function bound to a named function, to a lambda, to a parameter or
+to another such `val` is bound once, so calling it calls that function,
+and giving it to a callee gives that function: `val f = wipe`, then `f()`
+or `apply(f)` in a loop over the list `wipe` replaces, is rejected as the
+call `wipe()` is, and a callee that runs `val g = f`, then `g(it)`, runs
+its parameter `f`. A function given by name to a callee that calls it
+counts for the function that gives it as a call of it. Any other function
+value is not followed here (6.9.12).
+
 <!-- doctest-expect-error: E0377 -->
 ```iron
 object Bag {
@@ -5353,6 +5363,13 @@ writes it when it assigns a field of its receiver, grows a list of it or
 stores an argument in it, and so does a function that is given the address
 of the global and assigns through it.
 
+A function the task names as a value counts as called by the task: one
+it gives to a callee (`run(count_one)`) and one it binds (`val f =
+count_one`). A `val` of the function around the task that is bound to a
+named function is that function, and one bound to a lambda is that
+lambda, whose body then counts as the task's own. Any other function
+value the task calls is not followed (6.9.12).
+
 A global of a library that the program uses through the library's stub
 has no declaration in the program, and the program sees none of the
 library's functions. The stub names the globals each public function may
@@ -5857,6 +5874,13 @@ body. It is not a proof about the program, for these reasons:
   - A pointer into a `shared` object whose handles may live outside the
     function or whose last local holder is uncertain (section 6.9.5).
     A sole handle in the single handle field of a local is also followed.
+  - A function value whose function the code that runs it cannot see: one
+    read from a `var`, a field, a list element or a global, the result of
+    a call, a parameter of a lambda, and, in a task, a parameter of the
+    function around it. A loop
+    over a list is accepted when such a value changes the list, and stops
+    at the list's run-time check; a task that calls one is accepted when
+    it touches a global another thread writes, which is a data race.
   - What a closure does when it runs later: one that a callee keeps, one
     reached through a field or a parameter, one that a callee passes on to
     another function before it is called. Only a lambda written at the
