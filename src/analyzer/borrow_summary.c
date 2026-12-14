@@ -777,6 +777,45 @@ const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, cons
     return NULL;
 }
 
+const Iron_Node *iron_borrow_function_value(const Iron_Node *e) {
+    /* A `val` names a declaration before it: the chain ends. */
+    for (int depth = 0; e && depth < 64; depth++) {
+        if (e->kind == IRON_NODE_LAMBDA) return e;
+        if (e->kind != IRON_NODE_IDENT) return NULL;
+        const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+        const Iron_Node *d = sym ? sym->decl_node : NULL;
+        if (!d) return NULL;
+        if (d->kind == IRON_NODE_FUNC_DECL) return sym->sym_kind == IRON_SYM_FUNCTION ? d : NULL;
+        if (d->kind == IRON_NODE_PARAM) return d;
+        if (d->kind != IRON_NODE_VAL_DECL) return NULL;
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (vd->is_global || vd->binding_count > 0 || !vd->init) return NULL;
+        const Iron_Type *t = ((const Iron_Ident *)e)->resolved_type;
+        if (!t || t->kind != IRON_TYPE_FUNC) return NULL;
+        e = vd->init;
+    }
+    return NULL;
+}
+
+const Iron_Node *iron_borrow_bound_lambda(const Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Node *f = iron_borrow_function_value(e);
+    return f && f->kind == IRON_NODE_LAMBDA ? f : NULL;
+}
+
+const Iron_Node *iron_borrow_bound_callee(const Iron_Node *call) {
+    if (!call || call->kind != IRON_NODE_CALL) return NULL;
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+    if (ce->desugared || ce->is_primitive_cast || !ce->callee || ce->callee->kind != IRON_NODE_IDENT)
+        return NULL;
+    const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_VAL_DECL) return NULL;
+    const Iron_Node *f = iron_borrow_function_value(ce->callee);
+    if (!f || f->kind != IRON_NODE_FUNC_DECL) return NULL;
+    const Iron_FuncDecl *fd = (const Iron_FuncDecl *)f;
+    return fd->param_count == ce->arg_count ? f : NULL;
+}
+
 const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call) {
     if (!table || !call) return NULL;
     if (call->kind == IRON_NODE_CALL) {

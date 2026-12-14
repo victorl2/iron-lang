@@ -1,0 +1,20 @@
+-- B3 (#1763): a named function given to a callee that loops over the
+-- `shared` list it is given clears that list through the global handle.
+object Cell {
+    val v: Int
+}
+func each_sh(xs: shared [Cell], f: func(Int) -> Void) {
+    for x in xs {
+        f(x.v)
+    }
+}
+
+val gxs: shared [Cell] = shared [Cell(1), Cell(2), Cell(3)]
+func clear_g(n: Int) {
+    gxs.clear()
+}
+//iron:borrow
+func main() {
+    val xs = gxs
+    each_sh(xs, clear_g)
+}

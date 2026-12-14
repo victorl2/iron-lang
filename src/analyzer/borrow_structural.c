@@ -88,6 +88,14 @@ typedef struct { const Iron_Node *key; Hold value; } ForBody;
 typedef struct { const Iron_Node *key; Hold *value; } LambdaHolds;   /* stb_ds array of holds */
 typedef struct { const Iron_Node *key; char value; } NodeSet;
 
+/* The lambdas bound to a `val` that one walk reads where they run: see
+ * bound_enter(). */
+typedef struct { const Iron_Node *lambda; void *ctx; size_t size; } BoundSeen;
+typedef struct {
+    const Iron_Node **active;   /* stb_ds */
+    BoundSeen        *seen;     /* stb_ds, each `ctx` malloc'd */
+} BoundWalk;
+
 typedef struct {
     Iron_BorrowFunc *fn;
     Iron_Program    *program;
@@ -107,6 +115,7 @@ typedef struct {
     const Iron_Node *decl;          /* the function walked */
     struct ClashSet *collect;       /* set: nothing is reported, the clashes of `decl` are listed */
     int              later;         /* lambdas and tasks entered that run at another time */
+    BoundWalk        bound;         /* lambdas bound to a `val`, read where they run */
 } Structural;
 
 /* ── Types ───────────────────────────────────────────────────────────────── */
@@ -366,20 +375,17 @@ static const Iron_MethodIndex *program_methods(const Iron_Program *program) {
     return g_methods;
 }
 
+static const Iron_FuncDecl *direct_callee(const Iron_CallExpr *ce);
+
 static const Iron_Node *callee_decl(Structural *c, const Iron_Node *call, Iron_Node ***params,
                                     int *param_count) {
     if (call->kind == IRON_NODE_CALL) {
         const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
-        if (ce->desugared || !ce->callee || ce->callee->kind != IRON_NODE_IDENT) return NULL;
-        const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
-        if (!sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node ||
-            sym->decl_node->kind != IRON_NODE_FUNC_DECL)
-            return NULL;
-        const Iron_FuncDecl *fd = (const Iron_FuncDecl *)sym->decl_node;
-        if (!fd->body || fd->param_count != ce->arg_count) return NULL;
+        const Iron_FuncDecl *fd = direct_callee(ce);
+        if (!fd) return NULL;
         *params = fd->params;
         *param_count = fd->param_count;
-        return sym->decl_node;
+        return (const Iron_Node *)fd;
     }
     if (call->kind != IRON_NODE_METHOD_CALL || !c->program) return NULL;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
@@ -406,16 +412,67 @@ static const Iron_Node *callee_decl(Structural *c, const Iron_Node *call, Iron_N
     return (const Iron_Node *)md;
 }
 
-/* The function a call names directly: where a parameter handed on as an
- * argument can be followed. */
+/* The function a call names directly, or through a `val` that is bound
+ * to it (`val f = wipe`, then `f()`; #1763): where a parameter handed on
+ * as an argument can be followed. */
 static const Iron_FuncDecl *direct_callee(const Iron_CallExpr *ce) {
     if (ce->desugared || !ce->callee || ce->callee->kind != IRON_NODE_IDENT) return NULL;
-    const Iron_Symbol *sym = ((const Iron_Ident *)ce->callee)->resolved_sym;
-    if (!sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node ||
-        sym->decl_node->kind != IRON_NODE_FUNC_DECL)
-        return NULL;
-    const Iron_FuncDecl *fd = (const Iron_FuncDecl *)sym->decl_node;
+    const Iron_Node *d = iron_borrow_function_value(ce->callee);
+    if (!d || d->kind != IRON_NODE_FUNC_DECL) return NULL;
+    const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
     return fd->body && fd->param_count == ce->arg_count ? fd : NULL;
+}
+
+/* The declaration a call runs: what the summaries resolve, or the function
+ * a `val` the call names is bound to. */
+static const Iron_Node *target_of(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+    const Iron_Node *d = iron_borrow_call_target(table, n);
+    return d ? d : iron_borrow_bound_callee(n);
+}
+
+/* Is `e` the function parameter `fparam`, by its name or by a `val` bound
+ * to it (`val g = f`)? */
+static bool is_fparam(const Iron_Node *e, const Iron_Node *fparam) {
+    return e && e->kind == IRON_NODE_IDENT && fparam && iron_borrow_function_value(e) == fparam;
+}
+
+/* A lambda bound to a `val` runs where the name is called, and where the
+ * name is given to a callee that calls it: its body is read there, as the
+ * body of a lambda written in that place is. Each walk has one of these:
+ * the lambdas it is inside, so that one is not entered from itself, and
+ * the readings it has made, each with what the walk had in force then
+ * (the loops around the call, the holds). A lambda is read again only
+ * under something else: one that calls another twice, and that one a
+ * third twice, is read once each and not once for every path. */
+static bool bound_enter(BoundWalk *b, const Iron_Node *lambda, const void *ctx, size_t size) {
+    if (!lambda || !((const Iron_LambdaExpr *)lambda)->body) return false;
+    for (int i = 0; i < (int)arrlen(b->active); i++)
+        if (b->active[i] == lambda) return false;
+    for (int i = 0; i < (int)arrlen(b->seen); i++)
+        if (b->seen[i].lambda == lambda && b->seen[i].size == size &&
+            (size == 0 || memcmp(b->seen[i].ctx, ctx, size) == 0))
+            return false;
+    BoundSeen seen = { lambda, NULL, size };
+    if (size > 0) {
+        seen.ctx = malloc(size);
+        if (!seen.ctx) return false;
+        memcpy(seen.ctx, ctx, size);
+    }
+    arrput(b->seen, seen);
+    arrput(b->active, lambda);
+    return true;
+}
+
+static void bound_leave(BoundWalk *b) {
+    (void)arrpop(b->active);
+}
+
+static void bound_free(BoundWalk *b) {
+    for (int i = 0; i < (int)arrlen(b->seen); i++) free(b->seen[i].ctx);
+    arrfree(b->seen);
+    arrfree(b->active);
+    b->seen = NULL;
+    b->active = NULL;
 }
 
 /* May `decl` call the function it is given for params[index] (the receiver
@@ -443,9 +500,12 @@ typedef struct {
     uint64_t          mask;
     const Iron_Node  *self_field; /* `self.f` iterated around a call of `fparam` */
     NodeSet          *run_now;    /* lambdas a callee runs before it returns */
+    BoundWalk         bound;      /* lambdas bound to a `val`, read where they run */
 } IterDuring;
 
 static void lambdas_run_by(const Iron_BorrowSummaries *table, const Iron_Node *call, NodeSet **set);
+static void bound_lambdas_walk(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                               Iron_Visitor *v, BoundWalk *walk, const void *ctx, size_t size);
 
 /* `self.f`, a field of the method's own receiver. */
 static bool is_self_field(const Iron_Node *decl, const Iron_Node *e) {
@@ -510,19 +570,26 @@ static bool iter_during_visit(Iron_Visitor *v, Iron_Node *n) {
         arrput(x->self_loops, own);
         return true;
     }
+    /* A lambda bound to a `val`, run by this call: read here, inside the
+     * loops around the call. */
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL)
+    {
+        /* The loops around the call are what a reading depends on. */
+        struct { uint64_t mask; const Iron_Node *self; } at;
+        memset(&at, 0, sizeof(at));
+        for (int i = 0; i < (int)arrlen(x->loops); i++)
+            if (x->loops[i] >= 0) at.mask |= (uint64_t)1 << x->loops[i];
+        for (int i = 0; !at.self && i < (int)arrlen(x->self_loops); i++) at.self = x->self_loops[i];
+        bound_lambdas_walk(x->table, n, v, &x->bound, &at, sizeof(at));
+    }
     if (n->kind != IRON_NODE_CALL) return true;
     const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
-    if (ce->callee && ce->callee->kind == IRON_NODE_IDENT &&
-        ((const Iron_Ident *)ce->callee)->resolved_sym &&
-        ((const Iron_Ident *)ce->callee)->resolved_sym->decl_node == x->fparam)
-        x->mask |= active_loops(x);
+    if (is_fparam(ce->callee, x->fparam)) x->mask |= active_loops(x);
     /* Handed on: `each(xs, f)` in `each2(xs, f)`. */
     const Iron_FuncDecl *fd = x->depth < 8 ? direct_callee(ce) : NULL;
     for (int i = 0; fd && i < ce->arg_count; i++) {
         const Iron_Node *a = ce->args[i];
-        if (!a || a->kind != IRON_NODE_IDENT || !((const Iron_Ident *)a)->resolved_sym ||
-            ((const Iron_Ident *)a)->resolved_sym->decl_node != x->fparam)
-            continue;
+        if (!is_fparam(a, x->fparam)) continue;
         if (!param_called(x->table, (const Iron_Node *)fd, i)) continue;
         x->mask |= active_loops(x);
         uint64_t theirs =
@@ -551,9 +618,10 @@ static uint64_t iterated_during_at(const Iron_BorrowSummaries *table, const Iron
                     : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body
                                                           : NULL;
     if (!body || !fparam) return 0;
-    IterDuring x = { table, decl, fparam, depth, 0, NULL, NULL, 0, NULL, NULL };
+    IterDuring x = { table, decl, fparam, depth, 0, NULL, NULL, 0, NULL, NULL, { NULL, NULL } };
     Iron_Visitor v = { &x, iter_during_visit, iter_during_leave };
     iron_ast_walk(body, &v);
+    bound_free(&x.bound);
     arrfree(x.loops);
     arrfree(x.self_loops);
     hmfree(x.run_now);
@@ -566,9 +634,10 @@ static const Iron_Node *self_iterated_during(const Iron_BorrowSummaries *table,
                                              const Iron_Node *decl, const Iron_Node *fparam) {
     if (!decl || decl->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)decl)->body)
         return NULL;
-    IterDuring x = { table, decl, fparam, 0, 0, NULL, NULL, 0, NULL, NULL };
+    IterDuring x = { table, decl, fparam, 0, 0, NULL, NULL, 0, NULL, NULL, { NULL, NULL } };
     Iron_Visitor v = { &x, iter_during_visit, iter_during_leave };
     iron_ast_walk(((const Iron_MethodDecl *)decl)->body, &v);
+    bound_free(&x.bound);
     arrfree(x.loops);
     arrfree(x.self_loops);
     hmfree(x.run_now);
@@ -903,6 +972,8 @@ typedef struct {
     NodeSet         *run_now;  /* lambdas a callee runs before it returns */
     Iron_BlockReads *read_in_place; /* see iron_borrow_blocks_note() */
     bool             blocks;   /* the program has `drop` or `copy` blocks */
+    int              replay;   /* inside a lambda bound to a `val`, read where it runs */
+    BoundWalk        bound;    /* those lambdas: what one changes is the same wherever it runs */
 } EffectWalk;
 
 /* Does an effect of a block reach something away from the value the block
@@ -940,7 +1011,7 @@ static void block_effects(EffectWalk *w, const Iron_Node *n) {
  * call. Added to `set`. */
 static void lambdas_run_by(const Iron_BorrowSummaries *table, const Iron_Node *call,
                            NodeSet **set) {
-    const Iron_Node *callee = iron_borrow_call_target(table, call);
+    const Iron_Node *callee = target_of(table, call);
     if (!callee) return;
     Iron_Node **params, *body, **args;
     int count, recv, arg_count;
@@ -951,6 +1022,77 @@ static void lambdas_run_by(const Iron_BorrowSummaries *table, const Iron_Node *c
     for (int i = 0; i < arg_count; i++)
         if (args[i] && args[i]->kind == IRON_NODE_LAMBDA && param_called(table, callee, recv + i))
             hmput(*set, (const Iron_Node *)args[i], 1);
+}
+
+/* The lambdas bound to a `val` that `call` runs before it returns: the one
+ * it calls by that name, and those given by name to a callee that may call
+ * them (stb_ds, appended). */
+static void bound_lambdas_run_by(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                 const Iron_Node ***out) {
+    if (call->kind == IRON_NODE_CALL && !((const Iron_CallExpr *)call)->desugared) {
+        const Iron_Node *l = iron_borrow_bound_lambda(((const Iron_CallExpr *)call)->callee);
+        if (l) arrput(*out, l);
+    }
+    if (call->kind != IRON_NODE_CALL && call->kind != IRON_NODE_METHOD_CALL) return;
+    const Iron_Node *callee = target_of(table, call);
+    if (!callee) return;
+    Iron_Node **params, *body, **args;
+    int count, recv, arg_count;
+    const Iron_Node *receiver;
+    decl_params(callee, &params, &count, &recv, &body);
+    call_args(call, &receiver, &args, &arg_count);
+    if (count - recv != arg_count) return;
+    for (int i = 0; i < arg_count; i++) {
+        const Iron_Node *l = iron_borrow_bound_lambda(args[i]);
+        if (l && param_called(table, callee, recv + i)) arrput(*out, l);
+    }
+}
+
+/* Reads the bodies of those lambdas with the visitor that is at `call`. */
+/* `ctx`: what the walk has in force at the call, which a reading of a
+ * lambda depends on. */
+static void bound_lambdas_walk(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                               Iron_Visitor *v, BoundWalk *walk, const void *ctx, size_t size) {
+    const Iron_Node **run = NULL;
+    bound_lambdas_run_by(table, call, &run);
+    for (int i = 0; i < (int)arrlen(run); i++) {
+        if (!bound_enter(walk, run[i], ctx, size)) continue;
+        iron_ast_walk(((const Iron_LambdaExpr *)run[i])->body, v);
+        bound_leave(walk);
+    }
+    arrfree(run);
+}
+
+/* `apply(wipe)`, or `apply(f)` with `val f = wipe`: a named function given
+ * for a parameter the callee calls runs during the call, so what it
+ * changes of a global, or of a shared list, the function that makes the
+ * call changes (#1763). Its parameters are the callee's to fill and are
+ * not followed. */
+static void named_function_effects(EffectWalk *w, const Iron_Node *call) {
+    if (call->kind != IRON_NODE_CALL && call->kind != IRON_NODE_METHOD_CALL) return;
+    const Iron_Node *callee = target_of(g_effect_summaries, call);
+    if (!callee) return;
+    Iron_Node **params, *body, **args;
+    int count, recv, arg_count;
+    const Iron_Node *receiver;
+    decl_params(callee, &params, &count, &recv, &body);
+    call_args(call, &receiver, &args, &arg_count);
+    if (count - recv != arg_count) return;
+    for (int i = 0; i < arg_count; i++) {
+        const Iron_Node *fn = args[i] && args[i]->kind == IRON_NODE_IDENT
+                                  ? iron_borrow_function_value(args[i]) : NULL;
+        if (!fn || fn->kind != IRON_NODE_FUNC_DECL || fn == w->decl ||
+            !param_called(g_effect_summaries, callee, recv + i))
+            continue;
+        const Effect *theirs = effects_of(fn);
+        for (int k = 0; k < (int)arrlen(theirs); k++) {
+            if (!effect_is_far(&theirs[k])) continue;
+            Effect mine = theirs[k];
+            mine.cause = call->span;
+            mine.kept = false;
+            add_effect(&w->found, &mine);
+        }
+    }
 }
 
 static void collect_keeps(EffectWalk *w, const Iron_Node *body) {
@@ -994,8 +1136,9 @@ static bool handle_kept(const EffectWalk *w, const Effect *e, Iron_Span at) {
 
 static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
     EffectWalk *w = (EffectWalk *)v->ctx;
-    /* A lambda or a task of the body may run before the function returns. */
-    iron_borrow_operand_write_visit(g_effect_summaries, w->decl, n, &w->writes);
+    /* A lambda or a task of the body may run before the function returns.
+     * A lambda read again where it runs was read where it is written. */
+    if (w->replay == 0) iron_borrow_operand_write_visit(g_effect_summaries, w->decl, n, &w->writes);
     if (w->blocks && w->nested == 0) {
         iron_borrow_blocks_note(g_effect_summaries, n, &w->read_in_place);
         block_effects(w, n);
@@ -1049,6 +1192,12 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
         n->kind != IRON_NODE_CONSTRUCT)
         return true;
     lambdas_run_by(g_effect_summaries, n, &w->run_now);
+    /* A lambda bound to a `val` that this call runs: its body is the
+     * function's, here (#1763). */
+    w->replay++;
+    bound_lambdas_walk(g_effect_summaries, n, v, &w->bound, NULL, 0);
+    w->replay--;
+    named_function_effects(w, n);
     if (n->kind == IRON_NODE_METHOD_CALL) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
         const Iron_Type *t = mc->object ? expr_type(mc->object) : NULL;
@@ -1073,7 +1222,7 @@ static bool effect_visit(Iron_Visitor *v, Iron_Node *n) {
     }
     /* A call: what its callee changes, seen through the arguments. `T(...)`
      * calls the `init` of `T`. */
-    const Iron_Node *callee = iron_borrow_call_target(g_effect_summaries, n);
+    const Iron_Node *callee = target_of(g_effect_summaries, n);
     if (!callee) return true;
     const Effect *theirs = effects_of(callee);
     for (int i = 0; i < (int)arrlen(theirs); i++) {
@@ -1209,10 +1358,11 @@ static Effect *compute_effects(const Iron_Node *decl, Iron_OperandWrite **writes
         return summary_effects(decl);
     }
     EffectWalk w = { decl, { NULL, NULL, NULL }, 0, NULL, NULL, NULL, NULL,
-                     iron_borrow_operand_any_blocks() };
+                     iron_borrow_operand_any_blocks(), 0, { NULL, NULL } };
     collect_keeps(&w, body);
     Iron_Visitor v = { &w, effect_visit, effect_leave };
     iron_ast_walk(body, &v);
+    bound_free(&w.bound);
     arrfree(w.keeps);
     hmfree(w.run_now);
     hmfree(w.read_in_place);
@@ -1256,6 +1406,14 @@ static bool callees_visit(Iron_Visitor *v, Iron_Node *n) {
     const Iron_Node ***out = (const Iron_Node ***)v->ctx;
     const Iron_Node *callee = iron_borrow_callee_of(g_effect_summaries, n);
     if (effect_decl(callee)) arrput(*out, callee);
+    /* A function named as a value: one a `val` is bound to, or one given
+     * to a callee that calls it, is read for what it changes. */
+    if (n->kind == IRON_NODE_IDENT) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+        if (sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node &&
+            sym->decl_node->kind == IRON_NODE_FUNC_DECL)
+            arrput(*out, sym->decl_node);
+    }
     iron_borrow_operand_write_edges(g_effect_summaries, n, out);
     /* The blocks of what a lambda or a task captures (block_effects). */
     iron_borrow_blocks_at(n, NULL, out);
@@ -1487,6 +1645,7 @@ typedef struct {
     GlobalLoop       *active;    /* stb_ds: one per enclosing `for`; no root: not a global */
     GlobalLoop      **found;
     LoopWork        **todo;
+    BoundWalk         bound;     /* lambdas bound to a `val`, read where they run */
 } GlobalWalk;
 
 static void global_loop_add(GlobalLoop **found, const GlobalLoop *g) {
@@ -1565,15 +1724,14 @@ static bool global_loop_visit(Iron_Visitor *v, Iron_Node *n) {
         n->kind != IRON_NODE_CONSTRUCT)
         return true;
     lambdas_run_by(x->table, n, &x->run_now);
+    bound_lambdas_walk(x->table, n, v, &x->bound, x->active,
+                       (size_t)arrlen(x->active) * sizeof(GlobalLoop));
     if (n->kind == IRON_NODE_CALL) {
         const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
-        if (ce->callee && ce->callee->kind == IRON_NODE_IDENT &&
-            ((const Iron_Ident *)ce->callee)->resolved_sym &&
-            ((const Iron_Ident *)ce->callee)->resolved_sym->decl_node == x->fparam)
-            global_loops_active(x);
+        if (!ce->desugared && is_fparam(ce->callee, x->fparam)) global_loops_active(x);
     }
     /* Handed on: `each(f)` in `each2(f)`, `r.run(f)`. */
-    const Iron_Node *callee = iron_borrow_call_target(x->table, n);
+    const Iron_Node *callee = target_of(x->table, n);
     if (!callee) return true;
     Iron_Node **params, *body, **args;
     int count, recv, arg_count;
@@ -1583,9 +1741,7 @@ static bool global_loop_visit(Iron_Visitor *v, Iron_Node *n) {
     if (count - recv != arg_count) return true;
     for (int i = 0; i < arg_count; i++) {
         const Iron_Node *a = args[i];
-        if (!a || a->kind != IRON_NODE_IDENT || !((const Iron_Ident *)a)->resolved_sym ||
-            ((const Iron_Ident *)a)->resolved_sym->decl_node != x->fparam)
-            continue;
+        if (!is_fparam(a, x->fparam)) continue;
         if (!param_called(x->table, callee, recv + i)) continue;
         global_loops_active(x);
         global_loop_work(x->table, callee, i, x->todo);
@@ -1648,9 +1804,10 @@ static const GlobalLoop *global_loops_during(const Iron_BorrowSummaries *table,
         int wcount, wrecv;
         decl_params(w.decl, &wp, &wcount, &wrecv, &wbody);
         if (!wbody) continue;
-        GlobalWalk x = { table, w.decl, w.fparam, 0, NULL, NULL, &found, &todo };
+        GlobalWalk x = { table, w.decl, w.fparam, 0, NULL, NULL, &found, &todo, { NULL, NULL } };
         Iron_Visitor v = { &x, global_loop_visit, global_loop_leave };
         iron_ast_walk(wbody, &v);
+        bound_free(&x.bound);
         arrfree(x.active);
         hmfree(x.run_now);
     }
@@ -2023,6 +2180,7 @@ typedef struct {
     bool found;
     const Iron_Node *at;
     const Iron_BorrowSummaries *summaries;
+    BoundWalk bound;   /* with `summaries`: lambdas bound to a `val` that the code runs */
 } AssignedCtx;
 
 /* An assignment of the whole variable, or a call of a function whose
@@ -2035,12 +2193,18 @@ static bool assigned_visit(Iron_Visitor *v, Iron_Node *n) {
             x->found = true;
             x->at = n;
         }
-    } else if ((n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) && x->summaries &&
-               iron_borrow_summary_assigns_global(
-                   iron_borrow_summary_of(x->summaries, iron_borrow_callee_of(x->summaries, n)),
-                   x->sym->decl_node)) {
-        x->found = true;
-        x->at = n;
+    } else if ((n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) && x->summaries) {
+        /* The function called, also through a `val` bound to it, and the
+         * lambdas bound to a `val` that the call runs (#1763). */
+        const Iron_Node *callee = iron_borrow_callee_of(x->summaries, n);
+        if (!callee) callee = iron_borrow_bound_callee(n);
+        if (iron_borrow_summary_assigns_global(iron_borrow_summary_of(x->summaries, callee),
+                                               x->sym->decl_node)) {
+            x->found = true;
+            x->at = n;
+        } else {
+            bound_lambdas_walk(x->summaries, n, v, &x->bound, NULL, 0);
+        }
     }
     return !x->found;
 }
@@ -2056,9 +2220,10 @@ static void global_receiver_replaced(Structural *c, const Iron_Node *call, const
     if (!d || d->kind != IRON_NODE_VAR_DECL || !((const Iron_VarDecl *)d)->is_global) return;
     const Iron_Type *t = reached(expr_type(receiver));
     if (!t || t->kind != IRON_TYPE_INTERFACE) return;
-    AssignedCtx x = { sym, false, NULL, c->summaries };
+    AssignedCtx x = { sym, false, NULL, c->summaries, { NULL, NULL } };
     Iron_Visitor v = { &x, assigned_visit, NULL };
     iron_ast_walk((Iron_Node *)((const Iron_LambdaExpr *)lambda)->body, &v);
+    bound_free(&x.bound);
     if (c->collect || !x.found || hmgeti(c->reported, call) >= 0) return;
     hmput(c->reported, call, 1);
     char msg[400], who[120], label[160];
@@ -2080,7 +2245,7 @@ static void global_receiver_replaced(Structural *c, const Iron_Node *call, const
  * from then on: such a hold is not started. */
 static bool root_is_stable(const Place *place, Iron_Node *within) {
     if (!place->root || !place->root_is_handle) return true;
-    AssignedCtx x = { place->root, false, NULL, NULL };
+    AssignedCtx x = { place->root, false, NULL, NULL, { NULL, NULL } };
     Iron_Visitor v = { &x, assigned_visit, NULL };
     iron_ast_walk(within, &v);
     return !x.found;
@@ -2301,7 +2466,7 @@ static bool effect_hits(const Effect *e, const Place *place, bool table, const H
 static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *own,
                               int own_count) {
     /* `T(...)` calls the `init` of `T`. */
-    const Iron_Node *callee = iron_borrow_call_target(c->summaries, call);
+    const Iron_Node *callee = target_of(c->summaries, call);
     if (!callee) return false;
     if (call_clashes(c, call, callee)) return true;
     if ((int)arrlen(c->holds) <= c->barrier && own_count == 0) return false;
@@ -2402,13 +2567,12 @@ static void block_changes(Structural *c, const Iron_Node *n) {
 static void function_value_restructures(Structural *c, const Iron_Node *call, const Iron_Node *decl,
                                         Iron_Node **params, int first, int i,
                                         const Hold *own, int own_count) {
-    const Iron_Symbol *sym = ((const Iron_Ident *)(call->kind == IRON_NODE_CALL
-                                                       ? ((const Iron_CallExpr *)call)->args[i]
-                                                       : ((const Iron_MethodCallExpr *)call)->args[i]))
-                                 ->resolved_sym;
-    if (!sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node ||
-        sym->decl_node->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)sym->decl_node)->body)
-        return;
+    /* The function the argument names, or the one a `val` it names is
+     * bound to. */
+    const Iron_Node *fn = iron_borrow_function_value(
+        call->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)call)->args[i]
+                                     : ((const Iron_MethodCallExpr *)call)->args[i]);
+    if (!fn || fn->kind != IRON_NODE_FUNC_DECL || !((const Iron_FuncDecl *)fn)->body) return;
     if (!param_called(c->summaries, decl, first + i)) return;
     /* The lists the callee iterates while it calls it, besides the
      * elements the call borrows. */
@@ -2425,13 +2589,24 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
         const Iron_Type *t = expr_type(args[j]);
         Hold it;
         memset(&it, 0, sizeof(it));
-        if (!is_growable_list(t) || !place_of(args[j], &it.place) ||
+        /* As for a lambda (start_call): a `shared` list handle given by
+         * name is iterated as the list it holds, and a map or a set is
+         * held too. */
+        const Iron_Type *items = args[j]->kind == IRON_NODE_IDENT ? rc_list_items(t) : NULL;
+        if (items && is_growable_list(items)) t = items;
+        bool table = is_table(t);
+        if ((!table && !is_growable_list(t)) || !place_of(args[j], &it.place) ||
             (it.place.depth > 0 && is_handle(t)))
             continue;
+        if (t == items) {
+            it.place.path[it.place.depth++] = "items";
+            it.place.root_is_list_handle = true;
+        }
         it.kind = HOLD_FOR;
         it.iterator = decl;
         it.span = args[j]->span;
-        it.elem = reached(t)->array.elem;
+        it.is_table = table;
+        it.elem = table ? NULL : reached(t)->array.elem;
         it.lambda_depth = c->lambda_depth;
         arrput(held, it);
     }
@@ -2440,7 +2615,6 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
     own = held;
     own_count = (int)arrlen(held);
     if ((int)arrlen(c->holds) <= c->barrier && own_count == 0) { arrfree(held); return; }
-    const Iron_Node *fn = sym->decl_node;
     const Effect *effects = effects_of(fn);
     for (int e = 0; e < (int)arrlen(effects); e++) {
         Place place;
@@ -2462,6 +2636,21 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
                 return;
             }
     }
+    /* A shared list of the element type of a held one, as for a call. */
+    for (int e = 0; e < (int)arrlen(effects); e++) {
+        if (effects[e].root != ROOT_SHARED) continue;
+        for (int k = (int)arrlen(c->holds) - 1 + own_count; k >= 0; k--) {
+            bool mine = k >= (int)arrlen(c->holds);
+            if (!mine && k < c->barrier) break;
+            const Hold *h = mine ? &own[k - (int)arrlen(c->holds)] : &c->holds[k];
+            if (h->is_table || !h->elem || !h->place.root_is_rc ||
+                !iron_type_equals(h->elem, effects[e].elem))
+                continue;
+            report_call(c, call, fn, &effects[e], h);
+            arrfree(held);
+            return;
+        }
+    }
     arrfree(held);
 }
 
@@ -2470,12 +2659,13 @@ static void function_value_restructures(Structural *c, const Iron_Node *call, co
 static void direct_change(Structural *c, Iron_Node *n);
 
 /* A captured value has its own copy of the field path. Only a shared
- * capture (or a global, absent from captures) can change the held list. */
+ * capture (or a global, absent from captures) can change the held list;
+ * a copy of a pointer or of a `shared` handle reaches the list itself. */
 static bool shares_hold(const Iron_LambdaExpr *lambda, const Hold *hold) {
     for (int i = 0; i < lambda->capture_count; i++) {
         const Iron_CaptureEntry *capture = &lambda->captures[i];
         if (capture->sym == hold->place.root || capture->sym == hold->place.written)
-            return capture->is_mutable || capture->is_borrowed;
+            return capture->is_mutable || capture->is_borrowed || hold->place.root_is_handle;
     }
     return true;
 }
@@ -2512,6 +2702,40 @@ static void check_kept_body(Structural *c, Iron_Node *call, const Iron_BorrowSum
     }
     c->lambda_depth--;
     c->barrier = barrier;
+    arrsetlen(c->holds, count);
+}
+
+/* The lambda given as an argument: written there, or bound to the `val`
+ * the argument names. */
+static const Iron_Node *lambda_given(const Iron_Node *arg) {
+    if (!arg) return NULL;
+    return arg->kind == IRON_NODE_LAMBDA ? arg : iron_borrow_bound_lambda(arg);
+}
+
+static bool walk_visit(Iron_Visitor *v, Iron_Node *n);
+static void walk_leave(Iron_Visitor *v, Iron_Node *n);
+
+/* The body of a lambda bound to a `val`, read where it runs: under the
+ * holds in force there and `given` (stb_ds). Every hold stays: a lambda
+ * that is bound may not capture a list or what owns one (E0328), so what
+ * it captured of a held place is a `var` it shares or a handle to the
+ * same list. A reading under the holds of an earlier one says nothing
+ * new. */
+static void run_bound(Structural *c, const Iron_Node *lambda, const Hold *given) {
+    const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)lambda;
+    int count = (int)arrlen(c->holds);
+    for (int i = 0; i < (int)arrlen(given); i++) arrput(c->holds, given[i]);
+    int all = (int)arrlen(c->holds);
+    /* With nothing held, the reading where the lambda is written said all. */
+    if (all > c->barrier &&
+        bound_enter(&c->bound, lambda, &c->holds[c->barrier],
+                    (size_t)(all - c->barrier) * sizeof(Hold))) {
+        c->lambda_depth++;
+        Iron_Visitor v = { c, walk_visit, walk_leave };
+        iron_ast_walk(le->body, &v);
+        c->lambda_depth--;
+        bound_leave(&c->bound);
+    }
     arrsetlen(c->holds, count);
 }
 
@@ -2569,6 +2793,7 @@ static void start_call(Structural *c, Iron_Node *call) {
                     ? ((const Iron_MethodDecl *)decl)->param_count - param_count : 0;
     if (!runner) {
         runner = iron_borrow_callee_of(c->summaries, call);
+        if (!runner) runner = iron_borrow_bound_callee(call);
         if (runner && runner->kind == IRON_NODE_FUNC_DECL) {
             first = 0;
             if (((const Iron_FuncDecl *)runner)->param_count != arg_count) runner = NULL;
@@ -2590,21 +2815,30 @@ static void start_call(Structural *c, Iron_Node *call) {
                                    receiver->kind == IRON_NODE_IDENT
                                ? iron_borrow_callee_of(c->summaries, call) : NULL;
     for (int i = 0; sig && i < arg_count; i++) {
-        if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
+        const Iron_Node *lambda = lambda_given(args[i]);
+        if (!lambda) continue;
         const Iron_BorrowSummary *summary = iron_borrow_summary_of(c->summaries, sig);
         int first = sig->kind == IRON_NODE_METHOD_DECL
                         ? ((const Iron_MethodDecl *)sig)->param_count - arg_count : 0;
         if (iron_borrow_summary_param(summary, iron_borrow_summary_slot(summary, sig, first + i))->calls)
-            global_receiver_replaced(c, call, receiver, sig, args[i]);
+            global_receiver_replaced(c, call, receiver, sig, lambda);
     }
 
+    /* `f(...)` with `val f = func(...) { ... }`: the body runs here, with
+     * the elements the call borrows held (#1763). */
+    const Iron_Node *called = call->kind == IRON_NODE_CALL
+                                  ? iron_borrow_bound_lambda(((const Iron_CallExpr *)call)->callee)
+                                  : NULL;
+    if (called) run_bound(c, called, elements);
+
     for (int i = 0; runner && i < arg_count; i++) {
-        if (!args[i] || args[i]->kind != IRON_NODE_LAMBDA) continue;
+        const Iron_Node *lambda = lambda_given(args[i]);
+        if (!lambda) continue;
         /* Only a call the callee can reach runs the function while the
          * hold is live. */
         if (!param_called(c->summaries, runner, first + i)) continue;
         Hold *given = NULL;
-        Iron_Node *body = ((Iron_LambdaExpr *)args[i])->body;
+        Iron_Node *body = ((Iron_LambdaExpr *)lambda)->body;
         for (int k = 0; k < (int)arrlen(elements); k++)
             if (body && root_is_stable(&elements[k].place, body)) arrput(given, elements[k]);
         /* A list the callee iterates while it runs the lambda. */
@@ -2654,9 +2888,19 @@ static void start_call(Structural *c, Iron_Node *call) {
         }
         /* A global list the callee iterates while it runs the lambda. */
         global_loop_holds(c, runner, i, &given);
+        if (lambda != args[i]) {
+            /* Bound to a `val`: its body is read now, where it runs. */
+            run_bound(c, lambda, given);
+            arrfree(given);
+            continue;
+        }
         /* Present even when empty: the lambda runs during the call, so the
-         * loops around the call are still running in it. */
-        hmput(c->inline_lambdas, (const Iron_Node *)args[i], given);
+         * loops around the call are still running in it. A lambda inside
+         * one that is bound to a `val` is met once for each place that
+         * lambda runs in. */
+        ptrdiff_t before = hmgeti(c->inline_lambdas, lambda);
+        if (before >= 0) arrfree(c->inline_lambdas[before].value);
+        hmput(c->inline_lambdas, lambda, given);
     }
     arrfree(elements);
 }
@@ -2812,6 +3056,7 @@ static uint64_t clashes_hash(const Iron_Node *decl) {
 static void structural_free(Structural *c) {
     hmfree(c->read_in_place);
     hmfree(c->block_reported);
+    bound_free(&c->bound);
     for (int i = 0; i < (int)hmlen(c->inline_lambdas); i++) arrfree(c->inline_lambdas[i].value);
     hmfree(c->inline_lambdas);
     hmfree(c->for_bodies);

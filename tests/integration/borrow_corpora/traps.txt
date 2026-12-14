@@ -32,6 +32,8 @@ tests/integration/v4/regressions/cell_outer_holder_ends.iron | stale | E0376
 tests/integration/v4/regressions/closure_copy_ends_at_return.iron | dangling | E0376
 tests/integration/v4/regressions/closure_field_runs_reset.iron | stale | E0376
 tests/integration/v4/regressions/closure_list_element_runs_reset.iron | stale | E0376
+tests/integration/v4/regressions/for_function_from_call_result.iron | list-changed | missed: checker-gap
+tests/integration/v4/regressions/for_function_from_list_element.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/for_iface_list_element_grows_array.iron | list-changed | missed: runtime-only
 tests/integration/v4/regressions/for_iface_list_field_cleared.iron | list-changed | E0377
 tests/integration/v4/regressions/for_iface_list_field_inserted.iron | list-changed | E0377
@@ -53,6 +55,7 @@ tests/integration/v4/regressions/for_list_field_popped.iron | list-changed | E03
 tests/integration/v4/regressions/for_list_grown_by_callee.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_rc_cleared.iron | list-changed | E0377
 tests/integration/v4/regressions/for_list_soa_grown_by_callee.iron | list-changed | E0377
+tests/integration/v4/regressions/for_val_lambda_changes_parameter.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/guard_changes_lock.iron | dangling | E0376
 tests/integration/v4/regressions/guard_forward_store.iron | dangling | E0376
 tests/integration/v4/regressions/guard_helper_store.iron | dangling | E0376

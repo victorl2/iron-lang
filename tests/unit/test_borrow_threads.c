@@ -576,6 +576,82 @@ void test_task_calls_a_function_that_writes_unnamed_globals(void) {
               "task `seeder` calls `reseed`, which writes mutable globals without a lock");
 }
 
+/* ── A function value the task can see (#1763) ───────────────────────────── */
+
+#define TALLY                                                                \
+    "var tally: Int = 0\n"                                                   \
+    "var still: Int = 0\n"                                                   \
+    "func bump() {\n"                                                        \
+    "    tally = tally + 1\n"                                                \
+    "}\n"                                                                    \
+    "func idle() -> Int {\n"                                                 \
+    "    return still\n"                                                     \
+    "}\n"                                                                    \
+    "func run(g: func() -> Void) {\n"                                        \
+    "    g()\n"                                                              \
+    "}\n"
+
+#define BUMPED "task `t` calls `bump`, which writes the global `tally` without a lock"
+
+void test_task_runs_a_function_through_a_value(void) {
+    static const char *const bodies[] = {
+        /* bound in the task and called */
+        "func f() -> Int {\n    val t = spawn(\"t\") {\n        val g = bump\n        g()\n        return 0\n    }\n    return await t\n}\n",
+        /* given by name */
+        "func f() -> Int {\n    val t = spawn(\"t\") {\n        run(bump)\n        return 0\n    }\n    return await t\n}\n",
+        /* bound before the task */
+        "func f() -> Int {\n    val g = bump\n    val t = spawn(\"t\") {\n        g()\n        return 0\n    }\n    return await t\n}\n",
+        /* a lambda bound before the task: its body is the task's */
+        "func f() -> Int {\n    val g = func() {\n        bump()\n    }\n    val t = spawn(\"t\") {\n        g()\n        return 0\n    }\n    return await t\n}\n",
+        /* that lambda given to a callee, and reached through another one */
+        "func f() -> Int {\n    val g = func() {\n        bump()\n    }\n    val h = func() {\n        g()\n    }\n    val t = spawn(\"t\") {\n        run(h)\n        return 0\n    }\n    return await t\n}\n",
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        char body[4096];
+        snprintf(body, sizeof(body), "%s%s", TALLY, bodies[i]);
+        expect_b7(body, IRON_ERR_BORROW_GLOBAL_RACE, BUMPED);
+    }
+}
+
+void test_task_function_value_near_misses(void) {
+    static const char *const bodies[] = {
+        /* the function touches a global nobody writes */
+        "func f() -> Int {\n    val g = idle\n    val l = func() -> Int {\n        return idle()\n    }\n    val t = spawn(\"t\") {\n        val h = idle\n        return g() + h() + l()\n    }\n    return await t\n}\n",
+        /* the first thread may call what the task does not name */
+        "func f() -> Int {\n    val g = bump\n    val t = spawn(\"t\") {\n        return idle()\n    }\n    g()\n    return await t\n}\n",
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
+        char body[4096];
+        snprintf(body, sizeof(body), "%s%s", TALLY, bodies[i]);
+        expect_verified(body);
+    }
+}
+
+/* A main-thread function a task calls through a `val` is called by the
+ * task; one it only names may be handed to the main thread, as a lambda
+ * the task only builds may. */
+void test_main_thread_function_through_a_value(void) {
+    expect_b7(PAINT
+              "func f() -> Int {\n"
+              "    val t = spawn(\"t\") {\n"
+              "        val d = dab\n"
+              "        d(1)\n"
+              "        return 0\n"
+              "    }\n"
+              "    return await t\n"
+              "}\n",
+              IRON_ERR_BORROW_GLOBAL_RACE,
+              "task `t` calls `dab`, which must run on the main thread (it calls `paint`)");
+    expect_verified(PAINT
+                    "func f() {\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        return dab\n"
+                    "    }\n"
+                    "    val draw = await t\n"
+                    "    draw(1)\n"
+                    "}\n");
+}
+
 /* ── Another binding of the same handle ──────────────────────────────────── */
 
 void test_rc_object_used_through_another_binding(void) {
@@ -774,6 +850,9 @@ int main(void) {
     RUN_TEST(test_main_thread_calls_beside_a_task_are_fine);
     RUN_TEST(test_a_lambda_the_task_builds_is_not_a_call_by_the_task);
     RUN_TEST(test_task_calls_a_function_that_writes_unnamed_globals);
+    RUN_TEST(test_task_runs_a_function_through_a_value);
+    RUN_TEST(test_task_function_value_near_misses);
+    RUN_TEST(test_main_thread_function_through_a_value);
     RUN_TEST(test_rc_object_captured_through_the_second_binding);
     RUN_TEST(test_a_binding_given_another_handle_is_not_the_same_one);
     RUN_TEST(test_rc_parameter_and_reassigned_task_alias);

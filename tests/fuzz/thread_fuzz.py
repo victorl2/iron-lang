@@ -2,9 +2,9 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values]
     thread_fuzz.py suite IRONC OUTDIR        fixed seeds and the stored cases
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -39,6 +39,13 @@ such a value, and a function given by name to a callee, declared after the
 function that names it. Who touches the global, and when, is what it was,
 so the races and the documented verdict are those of the `--globals`
 program. Drawn from a stream of its own. `suite` runs it in both writings.
+
+With `--values` (which implies `--globals`) some uses of the cell globals
+are made through a function value (#1763): a `val` bound to a function or
+to a lambda that calls it, in the task or before it, called by its name or
+given to a function that calls what it is given, and the function given by
+name. Who touches the global, and when, is what it was. Drawn from a
+stream of its own. `suite` runs it in both writings.
 
 Each program is generated as a tree, written as Iron, and checked with
 `ironc check --borrow-check`. The model runs the tree and lists its data
@@ -631,17 +638,58 @@ def block_forms(prog, seed):
     return tags
 
 
-def generate(seed, handles=False, closures=False, globals_=False, blocks=False):
+VALUE_FORMS = ['g:' + how for how in tm.VALUE_FORMS]
+
+
+def value_forms(prog, seed):
+    """The sixth writing (`--values`, #1763): uses of the cell globals by
+    name, by a method or through a function become uses through a function
+    value the code that runs it can see: a `val` bound to the function or
+    to a lambda that calls it, declared where it is used or at the start of
+    `main`, called by its name or given to a function that calls what it is
+    given, and the function given by name. At least one use is rewritten.
+    Drawn from a stream of its own. Returns the tags."""
+    r = random.Random(seed * 15485863 + 1763)
+    kinds = prog.global_kinds()
+    tags = {'values'}
+    done = [0]
+
+    def go(stmts, chance):
+        res = []
+        for s in stmts:
+            if (s[0] == 'acc' and s[1] in ('g:direct', 'g:method', 'g:fn', 'g:fn2') and
+                    kinds.get(s[2]) == 'cell' and r.random() < chance):
+                form = r.choice(VALUE_FORMS)
+                tags.add(form)
+                done[0] += 1
+                s = ('acc', form, s[2], s[3])
+            elif s[0] in ('spawn', 'spawnr'):
+                s = (s[0], s[1], go(s[2], chance)) + tuple(s[3:])
+            elif s[0] in ('loop', 'if0', 'pfor'):
+                s = (s[0], go(s[1], chance))
+            res.append(s)
+        return res
+
+    body = go(prog.body, 0.6)
+    if not done[0]:
+        body = go(body, 1.0)
+    prog.body = body
+    return tags
+
+
+def generate(seed, handles=False, closures=False, globals_=False, blocks=False, values=False):
     g = Gen(seed)
     p = g.program()
     if results_channel(p, seed):
         g.tags.add('results_channel')
     if closures:
         g.tags |= hidden_values(p, seed)
-    if globals_ or blocks:
+    if globals_ or blocks or values:
         g.tags |= global_values(p, seed)
     if blocks:
         g.tags |= block_forms(p, seed)
+    if values:
+        g.tags |= value_forms(p, seed)
     p.tags = sorted(g.tags)
     p.handles = handles
     return p
@@ -1006,6 +1054,27 @@ CASES = {
         [[('ga', 'cell')]],
         ('spawn', 't', [('acc', 'g:late', 'ga', 'w')]),
         ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    # #1763: a function value the task can see is that function.
+    '1763_val_called': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:val', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_named_argument': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:namearg', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_val_argument_reads': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:valarg', 'ga', 'r')]),
+        ('acc', 'g:fn', 'ga', 'w'), ('await', 't')),
+    '1763_lambda_bound_before_task': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:outerlam', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
+    '1763_function_bound_before_task': _gcase(
+        [[('ga', 'cell')]],
+        ('spawn', 't', [('acc', 'g:outer', 'ga', 'w')]),
+        ('acc', 'g:direct', 'ga', 'r'), ('await', 't')),
     # #1731, not closed: a function given the handle a global holds writes
     # through it, which is no write of the global.
     '1731_global_handle_argument': _gcase(
@@ -1115,16 +1184,16 @@ def shrink(ironc, outdir, name, prog, want):
     return best
 
 
-def _stem(handles, closures, globals_=False, blocks=False):
-    return ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
+def _stem(handles, closures, globals_=False, blocks=False, values=False):
+    return ('v' if values else '') + ('b' if blocks else '') + ('g' if globals_ else '') + ('k' if closures else '') + \
         ('h' if handles else 't')
 
 
 def _job(a):
-    ironc, outdir, seed, handles, closures, globals_, blocks = a
-    prog = generate(seed, handles, closures, globals_, blocks)
+    ironc, outdir, seed, handles, closures, globals_, blocks, values = a
+    prog = generate(seed, handles, closures, globals_, blocks, values)
     try:
-        res = classify(ironc, outdir, f"{_stem(handles, closures, globals_, blocks)}{seed}", prog)
+        res = classify(ironc, outdir, f"{_stem(handles, closures, globals_, blocks, values)}{seed}", prog)
     except Exception as e:  # a generator fault: a name out of scope
         res = {'status': 'other', 'why': f'model: {e!r}', 'path': ''}
     res['seed'] = seed
@@ -1133,9 +1202,9 @@ def _job(a):
 
 
 def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, closures=False,
-        globals_=False, blocks=False):
+        globals_=False, blocks=False, values=False):
     os.makedirs(outdir, exist_ok=True)
-    work = [(ironc, outdir, s, handles, closures, globals_, blocks) for s in seeds]
+    work = [(ironc, outdir, s, handles, closures, globals_, blocks, values) for s in seeds]
     if jobs > 1:
         from concurrent.futures import ProcessPoolExecutor
         results = list(ProcessPoolExecutor(jobs).map(_job, work, chunksize=8))
@@ -1159,14 +1228,15 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
             if r.get('path') and os.path.exists(r['path']):
                 os.remove(r['path'])
         elif r['status'] in ('MISSED', 'SPLIT') and reduce:
-            shrink(ironc, outdir, f"{_stem(handles, closures, globals_, blocks)}{r['seed']}",
-                   generate(r['seed'], handles, closures, globals_, blocks), r['status'])
+            shrink(ironc, outdir, f"{_stem(handles, closures, globals_, blocks, values)}{r['seed']}",
+                   generate(r['seed'], handles, closures, globals_, blocks, values), r['status'])
     for (status, sig), seeds in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
         if status not in ('MISSED', 'ELIDE', 'SPLIT') and quiet:
             continue
         print(f'{status} x{len(seeds)} (seeds {", ".join(map(str, seeds[:4]))}): {sig}',
               flush=True)
-    print('threads' + (', globals through blocks' if blocks else ', globals' if globals_ else '') +
+    print('threads' + (', globals through function values' if values else '') +
+          (', globals through blocks' if blocks else ', globals' if globals_ and not values else '') +
           (', values that hide state' if closures else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
@@ -1211,8 +1281,9 @@ def main(argv):
     closures = '--closures' in argv
     globals_ = '--globals' in argv
     blocks = '--blocks' in argv
+    values = '--values' in argv
     if len(argv) >= 3 and argv[1] == 'show':
-        prog = generate(int(argv[2]), handles, closures, globals_, blocks)
+        prog = generate(int(argv[2]), handles, closures, globals_, blocks, values)
         print(tm.render(prog.like(split='--single' not in argv))[0])
         return 0
     if len(argv) < 4:
@@ -1234,11 +1305,17 @@ def main(argv):
             if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
                     tot.get('other', 0) > 20):
                 bad += 1
+        for h in (False, True):
+            _, tot = run(ironc, outdir, range(1, 201), jobs, handles=h, values=True)
+            if (tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') or tot.get('loose') or
+                    tot.get('other', 0) > 20):
+                bad += 1
         return 1 if bad else 0
     if mode == 'run':
         first, count = int(argv[4]), int(argv[5])
         _, tot = run(ironc, outdir, range(first, first + count), jobs, '--reduce' in argv,
-                     handles=handles, closures=closures, globals_=globals_, blocks=blocks)
+                     handles=handles, closures=closures, globals_=globals_, blocks=blocks,
+                     values=values)
         return 1 if tot.get('MISSED') or tot.get('ELIDE') or tot.get('SPLIT') else 0
     print(__doc__)
     return 2

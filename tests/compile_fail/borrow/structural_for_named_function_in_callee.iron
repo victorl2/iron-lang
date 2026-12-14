@@ -1,0 +1,24 @@
+-- B3 (#1763): what a function changes includes what a named function does
+-- that it gives to a callee which calls it. The loop calls `indirect`,
+-- which does `apply(wipe)`.
+var items: [Int] = [1, 2]
+
+func wipe() {
+    items = []
+}
+
+func apply(f: func() -> Void) {
+    f()
+}
+
+func indirect() {
+    apply(wipe)
+}
+
+//iron:borrow
+func main() {
+    for x in items {
+        indirect()
+        println("{x}")
+    }
+}

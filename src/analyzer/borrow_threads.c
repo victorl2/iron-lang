@@ -86,6 +86,8 @@ typedef struct {
     const Iron_Node *as;
 } LockGlobal;
 
+struct BoundDone { const Iron_Node *lambda; const Iron_Node *task; bool called; };
+
 typedef struct {
     Iron_BorrowFunc            *fn;
     Iron_Program               *program;
@@ -124,6 +126,18 @@ typedef struct {
     int        read_depth;     /* iron_borrow_param_only_read in progress */
     bool       blocks;         /* the program has `drop` or `copy` blocks */
     Iron_BlockReads *block_reads; /* expressions that only look into a value */
+    /* Lambda -> the innermost task it is written in, and the lambdas bound
+     * to a `val` whose bodies are being read for a task that names the
+     * `val` (#1763). */
+    struct { const Iron_Node *key; const Iron_Node *value; } *lambda_task;
+    const Iron_Node **bound_active;
+    /* The readings made: the lambda, the task, and whether the task was
+     * taken to call it. */
+    struct BoundDone *bound_done;
+    /* The names a call in a task calls, and whether the function value
+     * being read is only named: it need not run on the task's thread. */
+    NodeSet   *called_idents;
+    int        only_named;
     const void *holder_hit;    /* the HolderUse a holder window matched */
     const char *holder_starter; /* how the starter reached it, when that is the unknown side */
 } Ctx;
@@ -133,6 +147,10 @@ static void ctx_release(Ctx *c) {
     hmfree(c->block_reads);
     hmfree(c->written);
     hmfree(c->seen_idents);
+    hmfree(c->lambda_task);
+    arrfree(c->bound_active);
+    arrfree(c->bound_done);
+    hmfree(c->called_idents);
     hmfree(c->reported);
     arrfree(c->tasks);
     arrfree(c->task_lambdas);
@@ -3901,8 +3919,8 @@ static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node 
 
     /* A function that must run on the main thread: a task never is it. A
      * lambda the task builds may be run by the main thread later. */
-    if (s->main_thread && c->lambdas == c->task_lambdas[arrlen(c->task_lambdas) - 1] &&
-        report_once(c, callee)) {
+    if (s->main_thread && c->only_named == 0 &&
+        c->lambdas == c->task_lambdas[arrlen(c->task_lambdas) - 1] && report_once(c, callee)) {
         in[0] = '\0';
         if (strcmp(s->main_thread, name) != 0)
             snprintf(in, sizeof(in), " (it calls `%s`)", s->main_thread);
@@ -3986,13 +4004,105 @@ static bool is_task(const Iron_Node *n) {
 }
 
 
+static bool bound_globals_visit(Iron_Visitor *v, Iron_Node *node);
+
+/* A function value the task names (#1763). Naming a function is taken as
+ * calling it for the globals it touches, as a summary takes it (#1756):
+ * `run(bump)`, and `val f = bump` then `f()`. A `val` of the function
+ * around the task that is bound to a named function is that function, and
+ * one bound to a lambda written outside the task is that lambda, whose
+ * body the task then runs: it is read as the task's own. A lambda written
+ * in the task is read where it is. `called`: the name is what a call in
+ * the task calls, so the function runs on the task's thread; one that is
+ * only named may be handed to the main thread, as a lambda the task only
+ * builds may. */
+static void task_function_value(Ctx *c, Iron_Node *node, bool called) {
+    const Iron_Symbol *sym = ((const Iron_Ident *)node)->resolved_sym;
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!d || (d->kind != IRON_NODE_FUNC_DECL && d->kind != IRON_NODE_VAL_DECL)) return;
+    const Iron_Node *fn = iron_borrow_function_value(node);
+    if (!fn) return;
+    if (fn->kind == IRON_NODE_FUNC_DECL) {
+        if (!called) c->only_named++;
+        check_callee_globals(c, node, fn, false);
+        if (!called) c->only_named--;
+        return;
+    }
+    if (fn->kind != IRON_NODE_LAMBDA || !((const Iron_LambdaExpr *)fn)->body) return;
+    ptrdiff_t at = hmgeti(c->lambda_task, fn);
+    if (at >= 0 && c->lambda_task[at].value == c->tasks[arrlen(c->tasks) - 1]) return;
+    for (int i = 0; i < (int)arrlen(c->bound_active); i++)
+        if (c->bound_active[i] == fn) return;
+    /* Read once for a task: again only when it was read as named and is
+     * now called. Inside a reading that is only named, so is this one. */
+    const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
+    called = called && c->only_named == 0;
+    for (int i = 0; i < (int)arrlen(c->bound_done); i++)
+        if (c->bound_done[i].lambda == fn && c->bound_done[i].task == task &&
+            (c->bound_done[i].called || !called))
+            return;
+    struct BoundDone done = { fn, task, called };
+    arrput(c->bound_done, done);
+    arrput(c->bound_active, fn);
+    if (!called) c->only_named++;
+    Iron_Visitor v = { c, bound_globals_visit, NULL };
+    iron_ast_walk(((const Iron_LambdaExpr *)fn)->body, &v);
+    if (!called) c->only_named--;
+    (void)arrpop(c->bound_active);
+}
+
+/* What a node in a task does to globals: the blocks its value runs, the
+ * call it makes, the global or the function it names, and what it writes. */
+static void task_node_globals(Ctx *c, Iron_Node *node) {
+    if (c->blocks && !is_task(node)) check_block_globals(c, node);
+    switch ((int)node->kind) {
+        case IRON_NODE_CALL: {
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)node;
+            if (!ce->desugared && ce->callee && ce->callee->kind == IRON_NODE_IDENT)
+                hmput(c->called_idents, (const Iron_Node *)ce->callee, 1);
+            check_call_globals(c, node);
+            break;
+        }
+        case IRON_NODE_METHOD_CALL:
+        case IRON_NODE_CONSTRUCT:
+            check_call_globals(c, node);
+            break;
+        case IRON_NODE_IDENT: {
+            if (hmgeti(c->seen_idents, node) >= 0) break;
+            const Iron_Node *g = global_of((const Iron_Ident *)node);
+            if (g) report_global(c, g, ((const Iron_Ident *)node)->name, node->span, false);
+            else task_function_value(c, node, hmgeti(c->called_idents, node) >= 0);
+            break;
+        }
+        default:
+            break;
+    }
+    /* A write names its root once: as a write, not again as a read. */
+    Writes writes = writes_of(c->summaries, node);
+    const Iron_Node *place;
+    while ((place = next_write(&writes))) {
+        const Iron_Ident *root = place_root(place);
+        const Iron_Node *g = root ? global_of(root) : NULL;
+        if (!g) continue;
+        hmput(c->seen_idents, (const Iron_Node *)root, 1);
+        report_global(c, g, root->name, node->span, true);
+    }
+}
+
+/* The body of a lambda bound to a `val` outside the task that names it. */
+static bool bound_globals_visit(Iron_Visitor *v, Iron_Node *node) {
+    Ctx *c = (Ctx *)v->ctx;
+    if (c->blocks) iron_borrow_blocks_note(c->summaries, node, &c->block_reads);
+    task_node_globals(c, node);
+    return true;
+}
+
 static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
     Ctx *c = (Ctx *)v->ctx;
     bool in_task = arrlen(c->tasks) > 0;
-    if (c->blocks) {
-        iron_borrow_blocks_note(c->summaries, node, &c->block_reads);
-        if (in_task && !is_task(node)) check_block_globals(c, node);
-    }
+    if (c->blocks) iron_borrow_blocks_note(c->summaries, node, &c->block_reads);
+    if (in_task && node->kind == IRON_NODE_LAMBDA)
+        hmput(c->lambda_task, (const Iron_Node *)node, (const Iron_Node *)c->tasks[arrlen(c->tasks) - 1]);
     switch ((int)node->kind) {
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *s = (Iron_SpawnStmt *)node;
@@ -4010,33 +4120,11 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
         }
         case IRON_NODE_METHOD_CALL:
             check_send(c, (const Iron_MethodCallExpr *)node);
-            if (in_task) check_call_globals(c, node);
             break;
-        case IRON_NODE_CALL:
-        case IRON_NODE_CONSTRUCT:
-            if (in_task) check_call_globals(c, node);
-            break;
-        case IRON_NODE_IDENT: {
-            if (!in_task || hmgeti(c->seen_idents, node) >= 0) break;
-            const Iron_Node *g = global_of((const Iron_Ident *)node);
-            if (g) report_global(c, g, ((const Iron_Ident *)node)->name, node->span, false);
-            break;
-        }
         default:
             break;
     }
-    if (in_task) {
-        /* A write names its root once: as a write, not again as a read. */
-        Writes writes = writes_of(c->summaries, node);
-        const Iron_Node *place;
-        while ((place = next_write(&writes))) {
-            const Iron_Ident *root = place_root(place);
-            const Iron_Node *g = root ? global_of(root) : NULL;
-            if (!g) continue;
-            hmput(c->seen_idents, (const Iron_Node *)root, 1);
-            report_global(c, g, root->name, node->span, true);
-        }
-    }
+    if (in_task) task_node_globals(c, node);
     if (is_task(node)) {
         arrput(c->tasks, node);
         arrput(c->task_lambdas, c->lambdas);

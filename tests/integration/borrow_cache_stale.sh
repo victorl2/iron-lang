@@ -66,4 +66,78 @@ grep -q 'E0376' plain.txt || { cat plain.txt; fail "uncached: no E0376"; }
 "${IRON}" check > warm.txt 2>&1 && fail "a warm cache accepted a call that reaches Keep.get"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "warm and uncached differ"; }
 
+# ── A function reached through a `val` changes what it does (#1763) ───────
+# `walk` and `main` are not edited. `walk` calls `helper` through a `val`
+# in a loop over `items`; `each` runs what it is given through a `val`
+# bound to its parameter; a task calls `tick` through a `val`.
+values_with() {   # $1: the list `helper` replaces; $2: the body of `each`'s loop; $3: `tick`'s body
+    cat > src/main.iron <<IRON
+var items: [Int] = [1, 2]
+var other: [Int] = [3]
+var hits: Int = 0
+
+func helper() {
+    $1 = []
+}
+
+func helper_at(n: Int) {
+    items = []
+}
+
+func eat(n: Int) {
+}
+
+func each(f: func(Int) -> Void) {
+    val g = f
+    for it in items {
+        $2
+    }
+    g(0)
+}
+
+func tick() {
+    $3
+}
+
+func walk() {
+    val f = helper
+    for x in items {
+        f()
+    }
+}
+
+func feed() {
+    val f = helper_at
+    each(f)
+}
+
+func main() {
+    walk()
+    feed()
+    val t = spawn("w") {
+        val f = tick
+        f()
+        return 0
+    }
+    hits = hits + 1
+    await t
+}
+IRON
+}
+values_with "other" "eat(it)" "eat(1)"
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "function values: the first program was rejected"; }
+for edit in walk each task; do
+    case "${edit}" in
+        walk) values_with "items" "eat(it)" "eat(1)"; code=E0377 ;;
+        each) values_with "other" "g(it)" "eat(1)"; code=E0377 ;;
+        task) values_with "other" "eat(it)" "hits = hits + 1"; code=E0380 ;;
+    esac
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "function values (${edit}): uncached, accepted"
+    grep -q "${code}" plain.txt || { cat plain.txt; fail "function values (${edit}): uncached, no ${code}"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "function values (${edit}): a warm cache accepted the edit"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "function values (${edit}): warm and uncached differ"; }
+    values_with "other" "eat(it)" "eat(1)"
+    "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "function values (${edit}): the first program is rejected after the edit was undone"; }
+done
+
 echo "borrow_cache_stale OK"

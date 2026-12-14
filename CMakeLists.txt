@@ -2798,6 +2798,18 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_clash PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=clash")
+    # A list changed under a loop over it through a function value the code
+    # that runs it can see (#1763): a `val` bound to a function, a lambda or
+    # a parameter, in the loop's function or in the callee that iterates a
+    # global. Seeds of their own. A break that is accepted and a near miss
+    # that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_values
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_values 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_values_runtime)
+    set_tests_properties(prog_fuzz_borrow_values PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=values")
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

@@ -1,0 +1,21 @@
+-- B3 (#1763): the callee loops over a global and runs the function it is
+-- given from a lambda bound to a `val`.
+var items: [Int] = [1, 2]
+
+func wipe(x: Int) {
+    items = []
+}
+
+func each(f: func(Int) -> Void) {
+    val g = func(it: Int) {
+        f(it)
+    }
+    for it in items {
+        g(it)
+    }
+}
+
+//iron:borrow
+func main() {
+    each(wipe)
+}

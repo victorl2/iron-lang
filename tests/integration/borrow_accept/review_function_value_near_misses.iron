@@ -1,0 +1,120 @@
+-- output: 2 3
+-- output: 2 0
+-- output: 2 0
+-- output: 2 3
+-- output: 0
+-- output: 1
+-- output: 2
+-- output: 2 0
+-- Near misses of the loop rule for function values (#1763): each function
+-- value is one the code can see, and none changes the list while it is
+-- iterated.
+var items: [Int] = [1, 2]
+var other: [Int] = [4, 5, 6]
+
+func wipe() {
+    items = []
+}
+
+func wipe_other() {
+    other = []
+}
+
+func wipe_other_at(n: Int) {
+    other = []
+}
+
+func apply(f: func() -> Void) {
+    f()
+}
+
+func keep_only(f: func() -> Void) {
+}
+
+func each(f: func(Int) -> Void) {
+    val g = f
+    for it in items {
+        g(it)
+    }
+}
+
+func each_after(f: func(Int) -> Void) {
+    val g = func(n: Int) {
+        f(n)
+    }
+    for it in items {
+        println("{it}")
+    }
+    g(0)
+}
+
+-- A `val` that is only bound, or given to a callee that never calls it.
+func never_run() {
+    val f = wipe
+    val l = func() {
+        wipe()
+    }
+    for x in items {
+        val g = f
+        keep_only(f)
+        keep_only(l)
+    }
+    println("{items.len()} {other.len()}")
+}
+
+-- The function the `val` holds changes another list.
+func another_list() {
+    val f = wipe_other
+    val l = func() {
+        wipe_other()
+    }
+    for x in items {
+        f()
+        l()
+        apply(f)
+        apply(l)
+    }
+    println("{items.len()} {other.len()}")
+}
+
+-- The callee runs the function in its loop over `items`; the function
+-- changes `other`.
+func callee_loop_other() {
+    other = [4, 5, 6]
+    val f = wipe_other_at
+    each(f)
+    each(func(n: Int) {
+        wipe_other()
+    })
+    println("{items.len()} {other.len()}")
+}
+
+-- The `val` is called after the loop is over.
+func after_loop() {
+    other = [4, 5, 6]
+    val f = wipe
+    var n = 0
+    for x in other {
+        n = n + 1
+    }
+    println("{items.len()} {n}")
+    f()
+    println("{items.len()}")
+}
+
+-- The callee runs the function after its loop.
+func callee_after() {
+    items = [1, 2]
+    val f = wipe_other_at
+    each_after(f)
+    println("{items.len()} {other.len()}")
+}
+
+//iron:borrow
+func main() {
+    never_run()
+    another_list()
+    callee_loop_other()
+    after_loop()
+    callee_after()
+}

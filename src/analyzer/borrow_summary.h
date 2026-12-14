@@ -347,6 +347,22 @@ void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_No
 const char *iron_borrow_direct_store_field(const Iron_Node *decl);
 
 const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call);
+
+/* The function a function-valued expression is, where the function that
+ * holds it shows it (#1763): a function named (its IRON_NODE_FUNC_DECL), a
+ * lambda written there (its IRON_NODE_LAMBDA), a parameter (its
+ * IRON_NODE_PARAM), or a local `val` initialized with one of these or with
+ * another such `val`. A `val` is bound once, so the binding is that
+ * function wherever it is named. NULL for anything else: a `var`, a
+ * global, a field, an element, the result of a call. */
+const Iron_Node *iron_borrow_function_value(const Iron_Node *e);
+/* The lambda a name is bound to (iron_borrow_function_value through a
+ * `val`), NULL for a lambda written in place and for anything else. */
+const Iron_Node *iron_borrow_bound_lambda(const Iron_Node *e);
+/* The declaration with a body that a call of a `val` bound to a named
+ * function runs (`val f = wipe`, then `f()`); NULL otherwise, and for a
+ * call that names its function itself. */
+const Iron_Node *iron_borrow_bound_callee(const Iron_Node *call);
 const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n);
 
 /* The method `type_name.method_name`, or the signature of that name in the
