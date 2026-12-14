@@ -1,0 +1,111 @@
+// A method that changes its receiver, called on a `var` of type `T?` after
+// a null check, changes the variable: a later read of the variable sees the
+// change (#1782). The optimizer forwarded the value stored before the call
+// to the reads after it, so the change was lost.
+object Counter {
+    var n: Int
+
+    init() {
+        self.n = 0
+    }
+
+    func bump() {
+        self.n += 1
+    }
+}
+
+object Bar {
+    var high: Int
+    var volume: Int
+
+    init(price: Int) {
+        self.high = price
+        self.volume = 0
+    }
+
+    func add(price: Int, size: Int) {
+        if price > self.high {
+            self.high = price
+        }
+        self.volume += size
+    }
+}
+
+object Aggregator {
+    var current: Bar?
+    var closed: [Int]
+
+    init() {
+        self.current = Bar(0)
+        self.closed = []
+    }
+
+    func on_trade(price: Int, size: Int) {
+        var cur = self.current
+        if cur != null {
+            cur.add(price, size)
+            cur.add(price + 1, size)
+            self.current = cur
+        }
+    }
+
+    func flush() {
+        val cur = self.current
+        if cur != null {
+            self.closed.push(cur.high)
+            self.closed.push(cur.volume)
+        }
+        self.current = null
+    }
+}
+
+func inside_if() {
+    var c: Counter? = Counter()
+    if c != null {
+        c.bump()
+        println("if {c.n}")
+    }
+}
+
+func after_early_return() {
+    var c: Counter? = Counter()
+    if c == null {
+        return
+    }
+    c.bump()
+    c.bump()
+    println("early {c.n}")
+}
+
+func in_loop() {
+    var c: Counter? = Counter()
+    if c != null {
+        for i in range(3) {
+            c.bump()
+        }
+        println("loop {c.n}")
+    }
+}
+
+func read_after_block() -> Int {
+    var c: Counter? = Counter()
+    if c != null {
+        c.bump()
+    }
+    if c != null {
+        return c.n
+    }
+    return -1
+}
+
+func main() {
+    inside_if()
+    after_early_return()
+    in_loop()
+    println("after {read_after_block()}")
+    var agg = Aggregator()
+    agg.on_trade(100, 5)
+    agg.on_trade(103, 2)
+    agg.flush()
+    println("bar {agg.closed[0]} {agg.closed[1]}")
+}
