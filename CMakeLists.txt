@@ -2737,6 +2737,14 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/io_whole_file_read.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_io_whole_file_read PROPERTIES
             LABELS "stdlib" TIMEOUT 300 PASS_REGULAR_EXPRESSION "io_whole_file_read OK")
+        # The backtester example: the committed results byte for byte, from
+        # text and binary bars, in debug and release, and every failure as a
+        # message (#1784).
+        add_test(NAME test_backtester_example
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/backtester_example.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_backtester_example PROPERTIES
+            LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "backtester_example OK")
         # Which fields a list of interface values stores: every part of
         # the generated C agrees, an unread field is left out (#1692).
         add_test(NAME test_iface_list_stored_fields
