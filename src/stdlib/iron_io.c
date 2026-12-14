@@ -54,7 +54,7 @@ static int64_t io_error_from_errno(int error) {
 /* The failure for a system error number on `path` (opened as a file or
  * not), with the kind every platform gives it; returns its kind. */
 static int64_t io_error_at(const char *path, int error, bool opened_as_file) {
-    int64_t code = iron_io_error_kind_at(path, error, opened_as_file);
+    int64_t code = iron_io_error_kind_at(path, &error, opened_as_file);
     iron_io_error_set(code, error, 0);
     return code;
 }
@@ -621,9 +621,12 @@ Iron_FileInfo Iron_io__info(Iron_String path) {
     struct stat status;
     if (stat(path_text, &status) != 0) {
         int saved_error = errno;
+        /* A path that goes through a file is a failure on every platform
+         * (Windows reports it as ENOENT too). */
+        int64_t kind = iron_io_error_kind_at(path_text, &saved_error, false);
         free(path_text);
-        if (saved_error == ENOENT) return out;
-        io_error_from_errno(saved_error);
+        if (kind == IRON_ERR_IO_NOT_FOUND) return out;
+        iron_io_error_set(kind, saved_error, 0);
         return out;
     }
     free(path_text);
@@ -949,15 +952,27 @@ static IoWrite io_move(Iron_String source, Iron_String destination, bool overwri
         return io_write_result(size, 0);
     }
     DWORD move_error = GetLastError();
+    /* As on POSIX: the source was there a moment ago, so what the system
+     * refused is the destination, and the failure has the kind and the
+     * number rename would have given it. */
+    io_on_destination = true;
+    int move_errno = 0;
+    switch (move_error) {
+        case ERROR_ALREADY_EXISTS:
+        case ERROR_FILE_EXISTS:       move_errno = EEXIST; break;
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:    move_errno = ENOENT; break;
+        case ERROR_ACCESS_DENIED:
+        case ERROR_SHARING_VIOLATION: move_errno = EACCES; break;
+        case ERROR_DISK_FULL:
+        case ERROR_HANDLE_DISK_FULL:  move_errno = ENOSPC; break;
+        default: break;
+    }
+    int64_t move_code = move_errno != 0
+        ? io_error_at(destination_text, move_errno, false) : IRON_ERR_IO_OTHER;
     free(source_text);
     free(destination_text);
-    if (move_error == ERROR_ALREADY_EXISTS || move_error == ERROR_FILE_EXISTS) {
-        return io_write_result(0, IRON_ERR_IO_ALREADY_EXISTS);
-    }
-    if (move_error == ERROR_ACCESS_DENIED) {
-        return io_write_result(0, IRON_ERR_IO_PERMISSION);
-    }
-    return io_write_result(0, IRON_ERR_IO_OTHER);
+    return io_write_result(0, move_code);
 #endif
 }
 

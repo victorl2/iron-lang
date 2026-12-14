@@ -255,14 +255,21 @@ int64_t iron_io_error_kind(int sys_errno) {
  *   - a path that goes through a file ("file.txt/x", or listing a file)
  *     is ENOENT, where POSIX says ENOTDIR: when the path or the nearest
  *     ancestor that exists is not a directory, the kind is NOT_DIRECTORY,
- *     not NOT_FOUND. */
-int64_t iron_io_error_kind_at(const char *path, int sys_errno, bool opened_as_file) {
-    int64_t code = iron_io_error_kind(sys_errno);
+ *     not NOT_FOUND.
+ *
+ * `*sys_errno` becomes the number that goes with the kind (EISDIR,
+ * ENOTDIR), so that the kind and the number of a failure agree on every
+ * platform. */
+int64_t iron_io_error_kind_at(const char *path, int *sys_errno, bool opened_as_file) {
+    int64_t code = iron_io_error_kind(*sys_errno);
 #ifdef _WIN32
     if (!path) return code;
     if (code == IRON_ERR_IO_PERMISSION && opened_as_file) {
         struct _stat64 st;
-        if (_stat64(path, &st) == 0 && (st.st_mode & _S_IFDIR)) code = IRON_ERR_IO_IS_DIRECTORY;
+        if (_stat64(path, &st) == 0 && (st.st_mode & _S_IFDIR)) {
+            code = IRON_ERR_IO_IS_DIRECTORY;
+            *sys_errno = EISDIR;
+        }
     } else if (code == IRON_ERR_IO_NOT_FOUND) {
         size_t len = strlen(path);
         char *prefix = (char *)malloc(len + 1);
@@ -273,7 +280,10 @@ int64_t iron_io_error_kind_at(const char *path, int sys_errno, bool opened_as_fi
         while (len > 0) {
             struct _stat64 st;
             if (_stat64(prefix, &st) == 0) {
-                if (!(st.st_mode & _S_IFDIR)) code = IRON_ERR_IO_NOT_DIRECTORY;
+                if (!(st.st_mode & _S_IFDIR)) {
+                    code = IRON_ERR_IO_NOT_DIRECTORY;
+                    *sys_errno = ENOTDIR;
+                }
                 break;
             }
             while (len > 0 && prefix[len - 1] != '/' && prefix[len - 1] != '\\') len--;
@@ -337,7 +347,7 @@ int iron_filehandle_open(const char *path, size_t len) {
 #endif
     if (fd < 0) {
         int saved = errno;
-        int64_t code = iron_io_error_kind_at(path, saved, true);
+        int64_t code = iron_io_error_kind_at(path, &saved, true);
         iron_io_error_set(code, saved, 0);
     }
     if (fd >= 0) iron_filehandle_register(fd);

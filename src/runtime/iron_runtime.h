@@ -197,8 +197,9 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_null_box(void) {
  * error number, set and read. */
 int64_t iron_io_error_kind(int sys_errno);
 /* The same for a failure on `path`, with the kinds Windows reports under
- * another number made the ones POSIX reports (see iron_os.c). */
-int64_t iron_io_error_kind_at(const char *path, int sys_errno, bool opened_as_file);
+ * another number made the ones POSIX reports, and `*sys_errno` made the
+ * number that goes with the kind (see iron_os.c). */
+int64_t iron_io_error_kind_at(const char *path, int *sys_errno, bool opened_as_file);
 void    iron_io_error_set(int64_t code, int sys_errno, int64_t count);
 int64_t iron_io_error_code(void);
 /* FileHandle.open(path) (write mode) / close: the descriptor, or -1. */

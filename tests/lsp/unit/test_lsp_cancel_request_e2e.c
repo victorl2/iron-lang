@@ -154,9 +154,12 @@ static int wait_for_flag(const _Atomic bool *flag, long timeout_ms) {
         if (atomic_load_explicit(flag, memory_order_acquire)) return 1;
         struct timespec now;
         if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -errno;
-        long elapsed_ns = (now.tv_sec - start.tv_sec) * 1000000000L +
-                          now.tv_nsec - start.tv_nsec;
-        if (elapsed_ns >= timeout_ms * 1000000L) return 0;
+        /* 64 bits: `long` has 32 on Windows, where the hang guard of two
+         * minutes in nanoseconds wrapped and every wait timed out at once
+         * (#1904). */
+        long long elapsed_ns = (long long)(now.tv_sec - start.tv_sec) * 1000000000LL +
+                               (long long)(now.tv_nsec - start.tv_nsec);
+        if (elapsed_ns >= (long long)timeout_ms * 1000000LL) return 0;
         int error = delay_ms(1);
         if (error) return -error;
     }
