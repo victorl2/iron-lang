@@ -50,6 +50,7 @@ typedef struct {
     FILE            *sink;
     char            *sink_buf;
     size_t           sink_len;
+    bool             writer_stopped;
 } fx_t;
 
 static void fx_init(fx_t *f) {
@@ -63,9 +64,18 @@ static void fx_init(fx_t *f) {
     ilsp_writer_start(f->writer);
 }
 
-static void fx_destroy(fx_t *f) {
+/* Stop the writer thread. It writes every frame of its queue before it
+ * exits, so after this the sink holds all that was sent, whatever the
+ * speed of the machine, and no thread writes to the sink any more. */
+static void fx_stop_writer(fx_t *f) {
+    if (f->writer_stopped) return;
     ilsp_writer_shutdown(f->writer);
     ilsp_writer_join(f->writer);
+    f->writer_stopped = true;
+}
+
+static void fx_destroy(fx_t *f) {
+    fx_stop_writer(f);
     ilsp_writer_destroy(f->writer);
     fclose(f->sink);
     free(f->sink_buf);
@@ -103,20 +113,10 @@ static void test_refresh_emits_method(void) {
     f.server.client_supports_diagnostic_refresh = true;
     ilsp_send_workspace_diagnostic_refresh(&f.server);
 
-    /* Drain the writer so the body lands in sink_buf. The drain poll
-     * is non-blocking; if the producer thread hasn't enqueued the
-     * notification frame yet, drain_one returns false. On loaded Ubuntu
-     * CI runners the producer can take >1 ms to land the message, so
-     * the original 10-spin busy-poll occasionally exited before the
-     * frame arrived. Bump retries to 200 and sleep 1 ms between polls,
-     * giving the producer up to ~200 ms total. The fast path (frame
-     * ready on first poll) still exits immediately. */
-    int drained = 0;
-    for (int i = 0; i < 200 && drained < 1; i++) {
-        if (ilsp_writer_drain_one(f.writer)) { drained++; break; }
-        struct timespec ts = { .tv_sec = 0, .tv_nsec = 1000000L };  /* 1 ms */
-        nanosleep(&ts, NULL);
-    }
+    /* The frame is in the sink once the writer thread has written its
+     * queue out and exited; a poll with a time limit failed when the
+     * thread was slower than the limit (#1825). */
+    fx_stop_writer(&f);
     fflush(f.sink);
 
     /* Look for "workspace/diagnostic/refresh" method string in the raw

@@ -13,6 +13,8 @@ import time
 
 import pytest
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 
 def _send(proc, obj):
     body = json.dumps(obj).encode()
@@ -60,13 +62,17 @@ def test_supervisor_restarts_a_killed_worker(lsp_binary):
         assert first and first.get("id") == 1 and "result" in first
         _send(proc, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
+        # The worker answered initialize, so it exists; the limit only
+        # catches a process listing that never shows it.
         workers = []
-        for _ in range(50):
+        end = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+        while True:
             workers = _worker_pids(proc.pid)
-            if workers:
+            if workers or time.monotonic() >= end:
                 break
             time.sleep(0.1)
-        assert workers, "the supervisor should have a worker child"
+        assert workers, ("hung: the supervisor showed no worker child within "
+                         "%g s" % REQUEST_TIMEOUT_SECONDS)
         for pid in workers:
             _kill(pid)
 
@@ -83,7 +89,10 @@ def test_supervisor_restarts_a_killed_worker(lsp_binary):
                 break
         assert got_message, seen
 
-        time.sleep(1.5)  # first backoff step
+        # The supervisor closed the dead worker's input before it sent the
+        # showMessage frame, and what the editor sends while there is no
+        # worker is kept for the next one. So this request needs no wait
+        # for the backoff: the respawned worker reads it.
         _send(proc, {**init, "id": 2})
         answered = False
         for _ in range(10):
@@ -96,8 +105,9 @@ def test_supervisor_restarts_a_killed_worker(lsp_binary):
     finally:
         proc.stdin.close()
         try:
-            rc = proc.wait(timeout=15)
+            rc = proc.wait(timeout=REQUEST_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             proc.kill()
-            pytest.fail("the supervisor did not exit after stdin closed")
+            pytest.fail("hung: the supervisor did not exit within %g s of stdin "
+                        "closing" % REQUEST_TIMEOUT_SECONDS)
         assert rc == 0

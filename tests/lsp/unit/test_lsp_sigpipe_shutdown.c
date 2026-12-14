@@ -140,20 +140,12 @@ static void test_reader_detects_eof(void) {
 
     /* Wait for the reader thread to hit feof() and exit. The production
      * join must complete without us calling explicit shutdown. */
-    struct timespec start, now;
-    clock_gettime(CLOCK_MONOTONIC, &start);
+    /* A reader that does not detect EOF blocks in fread and this join
+     * never returns: the test's CTest timeout reports the hang. No time is
+     * asserted here; how long a join takes is the machine's business.
+     * No callbacks should have fired (no frames on an immediately-closed
+     * pipe). */
     ilsp_reader_join(r);
-    clock_gettime(CLOCK_MONOTONIC, &now);
-
-    double elapsed_ms =
-        (double)(now.tv_sec - start.tv_sec) * 1000.0 +
-        (double)(now.tv_nsec - start.tv_nsec) / 1.0e6;
-
-    /* Under 500 ms means the reader detected EOF rather than blocking
-     * forever on fread. No callbacks should have fired (no frames on
-     * an immediately-closed pipe). */
-    TEST_ASSERT_TRUE_MESSAGE(elapsed_ms < 500.0,
-        "reader_join returned too slowly -- EOF not detected");
     TEST_ASSERT_EQUAL_INT(0, atomic_load(&s_reader_callbacks));
 
     ilsp_reader_destroy(r);

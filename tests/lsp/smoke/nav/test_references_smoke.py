@@ -13,6 +13,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_same_file_references(client, tmp_path):
@@ -31,10 +33,10 @@ async def test_same_file_references(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -45,10 +47,10 @@ async def test_same_file_references(client, tmp_path):
                     context=types.ReferenceContext(include_declaration=True),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/references did not respond within 5s")
+        pytest.fail(hung("textDocument/references response"))
 
     # Server must respond; result is None or a Location[] list.
     # pygls maps JSON null / empty array to various Python values; accept
@@ -75,10 +77,10 @@ async def test_references_without_include_declaration(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -89,10 +91,10 @@ async def test_references_without_include_declaration(client, tmp_path):
                     context=types.ReferenceContext(include_declaration=False),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/references did not respond within 5s")
+        pytest.fail(hung("textDocument/references response"))
 
     # pygls maps JSON null / empty array to various Python values; accept
     # None, list, or tuple (pygls sometimes uses empty tuples for null).

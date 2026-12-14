@@ -24,6 +24,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 def _open_and_settle(client, uri: str, src: str):
     client.text_document_did_open(
@@ -35,14 +37,14 @@ def _open_and_settle(client, uri: str, src: str):
     )
 
 
-async def _wait_for_diags(client, timeout: float = 5.0):
+async def _wait_for_diags(client, timeout: float = REQUEST_TIMEOUT_SECONDS):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
             timeout=timeout,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
 
 @pytest.mark.asyncio
@@ -99,7 +101,7 @@ async def test_document_highlight_on_broken_file(client, tmp_path):
                     position=types.Position(line=1, character=8),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except AttributeError:
         # pytest-lsp older API: fall back to sendRequest.
@@ -111,7 +113,7 @@ async def test_document_highlight_on_broken_file(client, tmp_path):
                     "position": {"line": 1, "character": 8},
                 },
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     # Result is either None or a list. Both are valid; what matters is
     # that the server didn't crash. If it's a list, every entry must
@@ -152,7 +154,7 @@ async def test_folding_range_on_broken_file(client, tmp_path):
                     text_document=types.TextDocumentIdentifier(uri=uri),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except AttributeError:
         result = await asyncio.wait_for(
@@ -160,7 +162,7 @@ async def test_folding_range_on_broken_file(client, tmp_path):
                 "textDocument/foldingRange",
                 {"textDocument": {"uri": uri}},
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     # Parser-only walker should recover at least one fold (the `ok`
     # function body or the import run). Accept empty collection too as
@@ -193,7 +195,7 @@ async def test_selection_range_on_broken_file(client, tmp_path):
                     positions=[types.Position(line=1, character=8)],
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except AttributeError:
         result = await asyncio.wait_for(
@@ -204,7 +206,7 @@ async def test_selection_range_on_broken_file(client, tmp_path):
                     "positions": [{"line": 1, "character": 8}],
                 },
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     # One result per requested position; each result is a SelectionRange
     # (chain via .parent). lsprotocol returns a tuple here — accept

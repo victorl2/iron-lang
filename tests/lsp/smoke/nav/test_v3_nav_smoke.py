@@ -27,6 +27,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 # tests/lsp/smoke/nav/test_v3_nav_smoke.py -> tests/integration/
 # parent=nav -> parent=smoke -> parent=lsp -> parent=tests -> /integration
@@ -92,10 +94,10 @@ async def _drain_diagnostics(client) -> None:
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
 
 @pytest.mark.asyncio
@@ -117,10 +119,10 @@ async def test_v3_pub_token_cursor_resolves_to_field_decl(client):
                     position=pos,
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/definition on `pub` did not respond within 5s")
+        pytest.fail(hung("textDocument/definition on `pub` response"))
 
     assert (
         result is None
@@ -149,10 +151,10 @@ async def test_v3_init_body_hover_renders_init(client):
                     position=pos,
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/hover on init keyword did not respond within 5s")
+        pytest.fail(hung("textDocument/hover on init keyword response"))
 
     if hover is None:
         return  # graceful no-hover is acceptable for cursor-on-keyword
@@ -180,10 +182,10 @@ async def test_v3_readonly_func_hover_renders_modifier(client):
                     position=pos,
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/hover on readonly keyword did not respond within 5s")
+        pytest.fail(hung("textDocument/hover on readonly keyword response"))
 
     if hover is None:
         return  # cursor-on-keyword graceful degradation
@@ -215,10 +217,10 @@ async def test_v3_patch_object_implementation_excludes_patch(client):
                     position=pos,
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/implementation did not respond within 5s")
+        pytest.fail(hung("textDocument/implementation response"))
 
     # Acceptable shapes: None, empty list, list-of-Location[Link]. The
     # negative invariant: even if non-empty, no entry should be the patch

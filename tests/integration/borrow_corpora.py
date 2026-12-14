@@ -103,6 +103,11 @@ REJECTION_CLASSES = {
 UNCLASSIFIED = "unclassified"
 
 
+# How long one `ironc check` may take. A check takes well under a second;
+# the limit ends a hang, and a busy machine does not reach it (#1825).
+CHECK_SECONDS = 900
+
+
 def fixtures(root):
     found = []
     for top in ROOTS:
@@ -139,9 +144,13 @@ def trap_kind(path):
 def run(ironc, path, flags):
     try:
         proc = subprocess.run([ironc, "check", path] + flags, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True, errors="replace", timeout=120)
+                              stderr=subprocess.STDOUT, text=True, errors="replace",
+                              timeout=CHECK_SECONDS)
         return proc.returncode, proc.stdout
     except subprocess.TimeoutExpired:
+        # Said aloud: a check that hung must not read as a rejection.
+        print(f"hung: ironc check {path} {' '.join(flags)} did not finish in {CHECK_SECONDS} s",
+              file=sys.stderr)
         return -1, ""
 
 
@@ -167,10 +176,12 @@ def report_of(ironc, path, flags):
     try:
         proc = subprocess.run([ironc, "check", path, "--borrow-check=on", "--report-borrow=json"]
                               + flags, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                              errors="replace", timeout=120,
+                              errors="replace", timeout=CHECK_SECONDS,
                               # Small programs keep no table by default; this compares it.
                               env=dict(os.environ, IRON_BORROW_CACHE_MIN_FUNCS="0"))
     except subprocess.TimeoutExpired:
+        print(f"hung: ironc check {path} {' '.join(flags)} did not finish in {CHECK_SECONDS} s",
+              file=sys.stderr)
         return None
     try:
         report = json.loads(proc.stdout)

@@ -24,8 +24,10 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
 
-def _drain_diagnostics(client, timeout: float = 3.0):
+
+def _drain_diagnostics(client, timeout: float = REQUEST_TIMEOUT_SECONDS):
     async def _wait():
         try:
             await asyncio.wait_for(
@@ -34,7 +36,7 @@ def _drain_diagnostics(client, timeout: float = 3.0):
                 timeout=timeout,
             )
         except asyncio.TimeoutError:
-            pass
+            pytest.fail(hung("publishDiagnostics"))
     return _wait()
 
 
@@ -154,7 +156,7 @@ async def test_undefined_var_quickfix_returns_replace_action(client, tmp_path):
                 context=types.CodeActionContext(diagnostics=[]),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     actions = result or []
     if not actions:
@@ -223,7 +225,7 @@ async def test_code_action_resolve_materialises_edit(client, tmp_path):
                 context=types.CodeActionContext(diagnostics=[]),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     actions = result or []
     first = next(a for a in actions if "println" in a.title)
@@ -234,13 +236,13 @@ async def test_code_action_resolve_materialises_edit(client, tmp_path):
     try:
         resolved = await asyncio.wait_for(
             client.code_action_resolve_async(first),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except AttributeError:
         # Older pytest-lsp versions expose only the raw send_request.
         resolved = await asyncio.wait_for(
             client.send_request_async("codeAction/resolve", first),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     assert resolved is not None
     edit = getattr(resolved, "edit", None)
@@ -255,12 +257,12 @@ async def test_code_action_resolve_materialises_edit(client, tmp_path):
     assert any(e.new_text == "println" for e in targets[uri])
     client.text_document_did_close(types.DidCloseTextDocumentParams(
         text_document=types.TextDocumentIdentifier(uri=uri)))
-    closed = await asyncio.wait_for(client.code_action_resolve_async(first), timeout=5.0)
+    closed = await asyncio.wait_for(client.code_action_resolve_async(first), timeout=REQUEST_TIMEOUT_SECONDS)
     assert closed.edit is None
     client.text_document_did_open(types.DidOpenTextDocumentParams(
         text_document=types.TextDocumentItem(uri=uri, language_id="iron", version=1, text=src)))
     await _drain_diagnostics(client)
-    reopened = await asyncio.wait_for(client.code_action_resolve_async(first), timeout=5.0)
+    reopened = await asyncio.wait_for(client.code_action_resolve_async(first), timeout=REQUEST_TIMEOUT_SECONDS)
     assert reopened.edit is None
 
 
@@ -320,7 +322,7 @@ async def test_code_action_resolve_stale_version_returns_null_edit(client, tmp_p
                 context=types.CodeActionContext(diagnostics=[]),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     actions = result or []
     if not actions:
@@ -337,12 +339,12 @@ async def test_code_action_resolve_stale_version_returns_null_edit(client, tmp_p
     try:
         resolved = await asyncio.wait_for(
             client.code_action_resolve_async(first),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except AttributeError:
         resolved = await asyncio.wait_for(
             client.send_request_async("codeAction/resolve", first),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     assert resolved is not None, "stale resolve must not error"
     edit = getattr(resolved, "edit", None)
@@ -392,7 +394,7 @@ async def test_code_action_only_filter_rejects_quickfix(client, tmp_path):
                 ),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     actions = result or []
     for a in actions:

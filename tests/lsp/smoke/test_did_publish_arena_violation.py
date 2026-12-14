@@ -33,6 +33,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 # ARENA-08 trigger: `shared T(...)` inside an `in arena {}` block.
 # `arena` is an ordinary identifier (NOT a keyword — see arena_keyword
 # negative which stays failing). The analyzer flags the shared allocation
@@ -109,7 +111,7 @@ async def test_e0301_rc_in_arena_via_publishdiagnostics(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -149,7 +151,7 @@ async def test_e0301_weak_rc_in_arena_via_publishdiagnostics(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (

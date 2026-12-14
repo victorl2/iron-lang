@@ -208,7 +208,12 @@ def run_one(ironc, outdir, seed, count, tname):
         return 2
     warn = [l for l in (b.stdout + b.stderr).splitlines()
             if 'warning' in l and 'self-comparison' not in l and 'W0601' not in l]
-    r = subprocess.run([exe], capture_output=True, text=True, timeout=30)
+    try:
+        # A hang guard: the program takes milliseconds (#1825).
+        r = subprocess.run([exe], capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        print(f'seed {seed}: HUNG: the program did not finish in 600 s')
+        return 2
     got = r.stdout.strip().splitlines()
     bad = [(x, y) for x, y in zip(expected, got) if x != y]
     if len(got) != len(expected):

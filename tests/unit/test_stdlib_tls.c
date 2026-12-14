@@ -1,4 +1,5 @@
 #include "unity.h"
+#include "support/test_timeouts.h"
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 #include "stdlib/iron_http.h"
@@ -32,7 +33,7 @@ static int thread_start(TLS_THREAD *thread, void *(*fn)(void *), void *arg) {
     return 0;
 }
 static int thread_join(TLS_THREAD thread) {
-    DWORD result = WaitForSingleObject(thread, 10000);
+    DWORD result = WaitForSingleObject(thread, TEST_IO_TIMEOUT_MS);
     CloseHandle(thread);
     return result == WAIT_OBJECT_0 ? 0 : -1;
 }
@@ -84,13 +85,13 @@ static void *handshake_pending(void *pointer) {
 static void *request_with_test_ca(void *pointer) {
     TlsClientCase *test = (TlsClientCase *)pointer;
     test->response = Iron_http_get_with_ca(
-        test->url, istr(certificate_path), 5000);
+        test->url, istr(certificate_path), TEST_IO_TIMEOUT_MS);
     return NULL;
 }
 
 static void *serve_tls_once(void *pointer) {
     TlsServerCase *test = (TlsServerCase *)pointer;
-    Iron_HttpsConnectionResult accepted = Iron_httpsserver_accept(test->server, 5000);
+    Iron_HttpsConnectionResult accepted = Iron_httpsserver_accept(test->server, TEST_IO_TIMEOUT_MS);
     if (accepted.error != 0) {
         test->error = accepted.error;
         Iron_httpsconnectionresult_dispose(accepted);
@@ -98,7 +99,7 @@ static void *serve_tls_once(void *pointer) {
     }
     if (test->expect_http) {
         Iron_HttpRequest request = Iron_httpsconnection_read_request(
-            accepted.connection, 16384, 1024, 5000);
+            accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
         test->request = request;
         if (request.error != 0) {
             test->error = request.error;
@@ -106,7 +107,7 @@ static void *serve_tls_once(void *pointer) {
             Iron_HttpResponse response = Iron_http_text_response(
                 200, istr("secure iron"));
             test->error = Iron_httpsconnection_send_response(
-                accepted.connection, response, 5000);
+                accepted.connection, response, TEST_IO_TIMEOUT_MS);
             Iron_httpresponse_dispose(response);
         }
     }
@@ -117,14 +118,14 @@ static void *serve_tls_once(void *pointer) {
 
 static void *serve_wss_once(void *pointer) {
     TlsServerCase *test = (TlsServerCase *)pointer;
-    Iron_HttpsConnectionResult accepted = Iron_httpsserver_accept(test->server, 5000);
+    Iron_HttpsConnectionResult accepted = Iron_httpsserver_accept(test->server, TEST_IO_TIMEOUT_MS);
     if (accepted.error != 0) {
         test->error = accepted.error;
         Iron_httpsconnectionresult_dispose(accepted);
         return NULL;
     }
     Iron_HttpRequest request = Iron_httpsconnection_read_request(
-        accepted.connection, 16384, 1024, 5000);
+        accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
     if (request.error != 0) {
         test->error = request.error;
         Iron_httprequest_dispose(request);
@@ -133,7 +134,7 @@ static void *serve_wss_once(void *pointer) {
         return NULL;
     }
     Iron_WebSocketResult upgraded = Iron_httpsconnection_upgrade_websocket(
-        accepted.connection, request, 1024, 5000);
+        accepted.connection, request, 1024, TEST_IO_TIMEOUT_MS);
     if (upgraded.error != 0) {
         test->error = upgraded.error;
         Iron_websocketresult_release(upgraded);
@@ -144,15 +145,15 @@ static void *serve_wss_once(void *pointer) {
     }
     Iron_httprequest_dispose(request);
     Iron_httpsconnectionresult_dispose(accepted);
-    Iron_WebSocketMessage message = Iron_websocket_receive(upgraded.socket, 5000);
+    Iron_WebSocketMessage message = Iron_websocket_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
     if (message.error != 0 || message.kind != IRON_WEBSOCKET_TEXT) {
         test->error = message.error ? message.error : -1;
     } else {
-        test->error = Iron_websocket_send_text(upgraded.socket, message.data, 5000);
+        test->error = Iron_websocket_send_text(upgraded.socket, message.data, TEST_IO_TIMEOUT_MS);
     }
     Iron_websocketmessage_release(message);
     if (!test->error) {
-        Iron_WebSocketMessage close = Iron_websocket_receive(upgraded.socket, 5000);
+        Iron_WebSocketMessage close = Iron_websocket_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
         if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE)
             test->error = close.error ? close.error : -2;
         Iron_websocketmessage_release(close);
@@ -164,14 +165,14 @@ static void *serve_wss_once(void *pointer) {
 
 static void *serve_wss_concurrent(void *pointer) {
     TlsServerCase *test = (TlsServerCase *)pointer;
-    Iron_HttpsConnectionResult accepted = Iron_httpsserver_accept(test->server, 5000);
+    Iron_HttpsConnectionResult accepted = Iron_httpsserver_accept(test->server, TEST_IO_TIMEOUT_MS);
     if (accepted.error != 0) {
         test->error = accepted.error;
         Iron_httpsconnectionresult_dispose(accepted);
         return NULL;
     }
     Iron_HttpRequest request = Iron_httpsconnection_read_request(
-        accepted.connection, 16384, 1024, 5000);
+        accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
     if (request.error != 0) {
         test->error = request.error;
         Iron_httprequest_dispose(request);
@@ -180,7 +181,7 @@ static void *serve_wss_concurrent(void *pointer) {
         return NULL;
     }
     Iron_WebSocketResult upgraded = Iron_httpsconnection_upgrade_websocket(
-        accepted.connection, request, 1024, 5000);
+        accepted.connection, request, 1024, TEST_IO_TIMEOUT_MS);
     if (upgraded.error != 0) {
         test->error = upgraded.error;
         Iron_websocketresult_release(upgraded);
@@ -192,17 +193,17 @@ static void *serve_wss_concurrent(void *pointer) {
     Iron_httprequest_dispose(request);
     Iron_httpsconnectionresult_dispose(accepted);
     for (int i = 0; i < WSS_WRITERS && test->error == 0; i++) {
-        Iron_WebSocketMessage message = Iron_websocket_receive(upgraded.socket, 5000);
+        Iron_WebSocketMessage message = Iron_websocket_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
         if (message.error != 0 || message.kind != IRON_WEBSOCKET_TEXT) {
             test->error = message.error ? message.error : -10;
             Iron_websocketmessage_release(message);
             break;
         }
-        test->error = Iron_websocket_send_text(upgraded.socket, message.data, 5000);
+        test->error = Iron_websocket_send_text(upgraded.socket, message.data, TEST_IO_TIMEOUT_MS);
         Iron_websocketmessage_release(message);
     }
     if (test->error == 0) {
-        Iron_WebSocketMessage close = Iron_websocket_receive(upgraded.socket, 5000);
+        Iron_WebSocketMessage close = Iron_websocket_receive(upgraded.socket, TEST_IO_TIMEOUT_MS);
         if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE)
             test->error = close.error ? close.error : -11;
         Iron_websocketmessage_release(close);
@@ -226,14 +227,14 @@ typedef struct WssReaderCase {
 static void *send_wss_message(void *pointer) {
     WssWriterCase *writer = (WssWriterCase *)pointer;
     writer->error = Iron_websocket_send_text(
-        writer->socket, writer->payload, 5000);
+        writer->socket, writer->payload, TEST_IO_TIMEOUT_MS);
     return NULL;
 }
 
 static void *receive_wss_echoes(void *pointer) {
     WssReaderCase *reader = (WssReaderCase *)pointer;
     for (int i = 0; i < WSS_WRITERS; i++) {
-        Iron_WebSocketMessage message = Iron_websocket_receive(reader->socket, 5000);
+        Iron_WebSocketMessage message = Iron_websocket_receive(reader->socket, TEST_IO_TIMEOUT_MS);
         if (message.error != 0 || message.kind != IRON_WEBSOCKET_TEXT) {
             reader->error = message.error ? message.error : -20;
             Iron_websocketmessage_release(message);
@@ -272,7 +273,7 @@ void test_https_verified_custom_ca_roundtrip(void) {
     snprintf(url, sizeof(url), "https://localhost:%lld/secure", (long long)port);
     Iron_HttpResponse response = Iron_http_request_with_ca(
         istr("POST"), istr(url), istr("Content-Type: application/json"),
-        istr("{\"secure\":true}"), 1024, istr(certificate_path), 5000);
+        istr("{\"secure\":true}"), 1024, istr(certificate_path), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, response.error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     TEST_ASSERT_EQUAL_STRING_LEN("secure iron", iron_string_cstr(&response.body),
@@ -294,7 +295,7 @@ void test_https_default_rejects_untrusted_certificate(void) {
     start_case(&server, &thread, 0, &port);
     char url[128];
     snprintf(url, sizeof(url), "https://localhost:%lld/", (long long)port);
-    Iron_HttpResponse response = Iron_http_get(istr(url), 5000);
+    Iron_HttpResponse response = Iron_http_get(istr(url), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_TLS_VERIFY, response.error);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_TRUE(server.error == IRON_ERR_TLS_HANDSHAKE ||
@@ -312,7 +313,7 @@ void test_https_rejects_hostname_mismatch(void) {
     char url[128];
     snprintf(url, sizeof(url), "https://127.0.0.1:%lld/", (long long)port);
     Iron_HttpResponse response = Iron_http_get_with_ca(
-        istr(url), istr(certificate_path), 5000);
+        istr(url), istr(certificate_path), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_TLS_VERIFY, response.error);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     Iron_httpresponse_dispose(response);
@@ -326,7 +327,7 @@ void test_https_explicit_insecure_mode_roundtrip(void) {
     start_case(&server, &thread, 1, &port);
     char url[128];
     snprintf(url, sizeof(url), "https://127.0.0.1:%lld/dev", (long long)port);
-    Iron_HttpResponse response = Iron_http_get_insecure(istr(url), 5000);
+    Iron_HttpResponse response = Iron_http_get_insecure(istr(url), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, response.error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
@@ -350,15 +351,15 @@ void test_https_stalled_tcp_does_not_block_next_client(void) {
     Iron_HttpsServer server = make_tls_server(&port);
 
     Iron_Result_TcpSocket_Error raw = Iron_net_tcp_dial(
-        istr("127.0.0.1"), port, 1000);
+        istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, raw.v1.code);
     Iron_HttpsPendingConnectionResult stalled =
-        Iron_httpsserver_accept_tcp(server, 1000);
+        Iron_httpsserver_accept_tcp(server, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, stalled.error);
 
     PendingHandshakeCase slow = {
         .pending = stalled.connection,
-        .timeout = 3000,
+        .timeout = TEST_IO_TIMEOUT_MS,
     };
     TLS_THREAD slow_thread;
     TEST_ASSERT_EQUAL_INT(0, thread_start(
@@ -374,22 +375,22 @@ void test_https_stalled_tcp_does_not_block_next_client(void) {
         &client_thread, request_with_test_ca, &client));
 
     Iron_HttpsPendingConnectionResult admitted =
-        Iron_httpsserver_accept_tcp(server, 1000);
+        Iron_httpsserver_accept_tcp(server, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, admitted.error);
 
     /* Pending connections retain the certificate context, so listener
      * shutdown cannot invalidate either in-flight handshake. */
     Iron_httpsserver_close(server);
     Iron_HttpsConnectionResult connection =
-        Iron_httpspendingconnection_handshake(admitted.connection, 3000);
+        Iron_httpspendingconnection_handshake(admitted.connection, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, connection.error);
     Iron_HttpRequest request = Iron_httpsconnection_read_request(
-        connection.connection, 16384, 1024, 3000);
+        connection.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, request.error);
     TEST_ASSERT_EQUAL_STRING("/admitted", iron_string_cstr(&request.path));
     Iron_HttpResponse response = Iron_http_text_response(200, istr("admitted"));
     TEST_ASSERT_EQUAL_INT64(0, Iron_httpsconnection_send_response(
-        connection.connection, response, 3000));
+        connection.connection, response, TEST_IO_TIMEOUT_MS));
     Iron_httpresponse_dispose(response);
     Iron_httprequest_dispose(request);
     Iron_httpsconnection_close(connection.connection);
@@ -419,17 +420,17 @@ void test_wss_verified_upgrade_and_message_roundtrip(void) {
     char url[128];
     snprintf(url, sizeof(url), "wss://localhost:%lld/events", (long long)port);
     Iron_WebSocketResult connected = Iron_websocket_connect_with_ca(
-        istr(url), istr(""), istr(certificate_path), 1024, 5000);
+        istr(url), istr(""), istr(certificate_path), 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, connected.error);
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_send_text(
-        connected.socket, istr("secure websocket"), 5000));
-    Iron_WebSocketMessage echoed = Iron_websocket_receive(connected.socket, 5000);
+        connected.socket, istr("secure websocket"), TEST_IO_TIMEOUT_MS));
+    Iron_WebSocketMessage echoed = Iron_websocket_receive(connected.socket, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, echoed.error);
     TEST_ASSERT_EQUAL_INT64(IRON_WEBSOCKET_TEXT, echoed.kind);
     TEST_ASSERT_EQUAL_STRING_LEN("secure websocket",
         iron_string_cstr(&echoed.data), strlen("secure websocket"));
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(
-        connected.socket, 1000, istr("done"), 5000));
+        connected.socket, 1000, istr("done"), TEST_IO_TIMEOUT_MS));
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
     Iron_websocketmessage_release(echoed);
@@ -449,7 +450,7 @@ void test_wss_concurrent_reader_and_writers(void) {
     snprintf(url, sizeof(url), "wss://localhost:%lld/concurrent",
              (long long)port);
     Iron_WebSocketResult connected = Iron_websocket_connect_with_ca(
-        istr(url), istr(""), istr(certificate_path), 1024, 5000);
+        istr(url), istr(""), istr(certificate_path), 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, connected.error);
 
     WssReaderCase reader = { connected.socket, 0 };
@@ -474,7 +475,7 @@ void test_wss_concurrent_reader_and_writers(void) {
     TEST_ASSERT_EQUAL_INT(0, thread_join(reader_thread));
     TEST_ASSERT_EQUAL_INT64(0, reader.error);
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(
-        connected.socket, 1000, istr("concurrency done"), 5000));
+        connected.socket, 1000, istr("concurrency done"), TEST_IO_TIMEOUT_MS));
     TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
     Iron_websocketresult_release(connected);

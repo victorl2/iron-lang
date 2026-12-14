@@ -13,6 +13,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 
 _BAD_SOURCE = 'func main() {\n    val x: Int = "this is a string"\n}\n'
 
@@ -35,7 +37,7 @@ async def test_did_open_produces_diagnostics(client, tmp_path):
     # budget on slower CI boxes.
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, f"expected >=1 diagnostic, got {diags!r}"
@@ -66,7 +68,7 @@ async def test_did_change_updates_diagnostics(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     first = list(client.diagnostics.get(uri, []))
     assert len(first) >= 1
@@ -82,7 +84,7 @@ async def test_did_change_updates_diagnostics(client, tmp_path):
     )
     # Wait for another publishDiagnostics notification; it must not
     # be the same set as the bad compile.
-    deadline = asyncio.get_event_loop().time() + 5.0
+    deadline = asyncio.get_event_loop().time() + REQUEST_TIMEOUT_SECONDS
     current = first
     while asyncio.get_event_loop().time() < deadline and current == first:
         try:
@@ -94,4 +96,5 @@ async def test_did_change_updates_diagnostics(client, tmp_path):
             pass
         current = list(client.diagnostics.get(uri, []))
     assert current != first, (
-        f"diagnostics did not change after didChange; still {current!r}")
+        f"hung: diagnostics did not change within {REQUEST_TIMEOUT_SECONDS:g} s "
+        f"of didChange; still {current!r}")

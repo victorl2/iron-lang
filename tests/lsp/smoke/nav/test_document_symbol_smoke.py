@@ -17,6 +17,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 SOURCE = """object Point {
     val x: Float
     val y: Float
@@ -72,7 +74,7 @@ async def _open(client, tmp_path) -> str:
             uri=uri, language_id="iron", version=1, text=SOURCE)))
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=10.0)
+        timeout=REQUEST_TIMEOUT_SECONDS)
     return uri
 
 

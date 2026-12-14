@@ -1,4 +1,5 @@
 #include "unity.h"
+#include "support/test_timeouts.h"
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 #include "stdlib/iron_http.h"
@@ -31,7 +32,7 @@ static int thread_start(WS_THREAD *thread, void *(*fn)(void *), void *arg) {
     return 0;
 }
 static int thread_join(WS_THREAD thread) {
-    DWORD result = WaitForSingleObject(thread, 10000);
+    DWORD result = WaitForSingleObject(thread, TEST_IO_TIMEOUT_MS);
     CloseHandle(thread);
     return result == WAIT_OBJECT_0 ? 0 : -1;
 }
@@ -73,14 +74,14 @@ enum { WS_WRITERS = 24 };
 
 static int server_upgrade(WsServerCase *test, Iron_WebSocket *socket,
                           int64_t max_message) {
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(test->server, 5000);
+    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(test->server, TEST_IO_TIMEOUT_MS);
     if (accepted.error != 0) {
         int error = (int)accepted.error;
         Iron_httpconnectionresult_dispose(accepted);
         return error;
     }
     Iron_HttpRequest request = Iron_httpconnection_read_request(
-        accepted.connection, 16384, 1024, 5000);
+        accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
     if (request.error != 0) {
         int error = (int)request.error;
         Iron_httprequest_dispose(request);
@@ -92,9 +93,9 @@ static int server_upgrade(WsServerCase *test, Iron_WebSocket *socket,
         ? Iron_httpconnection_upgrade_websocket_protocol(
             accepted.connection, request,
             istr(test->mode == 7 ? "graphql-transport-ws" : "mqtt"),
-            max_message, 5000)
+            max_message, TEST_IO_TIMEOUT_MS)
         : Iron_httpconnection_upgrade_websocket(
-            accepted.connection, request, max_message, 5000);
+            accepted.connection, request, max_message, TEST_IO_TIMEOUT_MS);
     if (upgraded.error != 0) {
         int error = (int)upgraded.error;
         Iron_websocketresult_release(upgraded);
@@ -126,7 +127,7 @@ static void *serve_websocket(void *pointer) {
     int error = server_upgrade(test, &socket, max_message);
     if (error) { test->error = error; return NULL; }
     if (test->mode == 0) {
-        Iron_WebSocketMessage text = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage text = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         if (text.error || text.kind != IRON_WEBSOCKET_TEXT) {
             test->error = text.error ? text.error : -1;
             Iron_websocketmessage_release(text);
@@ -135,11 +136,11 @@ static void *serve_websocket(void *pointer) {
         }
         test->text = iron_string_from_cstr(
             iron_string_cstr(&text.data), iron_string_byte_len(&text.data));
-        test->error = Iron_websocket_send_text(socket, text.data, 5000);
+        test->error = Iron_websocket_send_text(socket, text.data, TEST_IO_TIMEOUT_MS);
         Iron_websocketmessage_release(text);
         if (test->error) { Iron_websocket_abort(socket); return NULL; }
 
-        Iron_WebSocketMessage binary = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage binary = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         if (binary.error || binary.kind != IRON_WEBSOCKET_BINARY) {
             test->error = binary.error ? binary.error : -2;
             Iron_websocketmessage_release(binary);
@@ -148,11 +149,11 @@ static void *serve_websocket(void *pointer) {
         }
         test->binary = iron_string_from_cstr(
             iron_string_cstr(&binary.data), iron_string_byte_len(&binary.data));
-        test->error = Iron_websocket_send_bytes(socket, binary.data, 5000);
+        test->error = Iron_websocket_send_bytes(socket, binary.data, TEST_IO_TIMEOUT_MS);
         Iron_websocketmessage_release(binary);
         if (test->error) { Iron_websocket_abort(socket); return NULL; }
 
-        Iron_WebSocketMessage ping = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage ping = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         if (ping.error || ping.kind != IRON_WEBSOCKET_PING) {
             test->error = ping.error ? ping.error : -3;
             Iron_websocketmessage_release(ping);
@@ -160,7 +161,7 @@ static void *serve_websocket(void *pointer) {
             return NULL;
         }
         Iron_websocketmessage_release(ping);
-        Iron_WebSocketMessage close = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage close = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         if (close.error || close.kind != IRON_WEBSOCKET_CLOSE ||
             close.close_code != 1000) {
             test->error = close.error ? close.error : -4;
@@ -170,12 +171,12 @@ static void *serve_websocket(void *pointer) {
         return NULL;
     }
     if (test->mode == 1) {
-        Iron_WebSocketMessage ping = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage ping = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         if (ping.error || ping.kind != IRON_WEBSOCKET_PING)
             test->error = ping.error ? ping.error : -10;
         Iron_websocketmessage_release(ping);
         if (!test->error) {
-            Iron_WebSocketMessage text = Iron_websocket_receive(socket, 5000);
+            Iron_WebSocketMessage text = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
             if (text.error || text.kind != IRON_WEBSOCKET_TEXT)
                 test->error = text.error ? text.error : -11;
             else test->text = iron_string_from_cstr(
@@ -184,7 +185,7 @@ static void *serve_websocket(void *pointer) {
         }
     } else if (test->mode == 4) {
         for (int i = 0; i < WS_WRITERS; i++) {
-            Iron_WebSocketMessage message = Iron_websocket_receive(socket, 5000);
+            Iron_WebSocketMessage message = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
             if (message.error != 0 || message.kind != IRON_WEBSOCKET_TEXT) {
                 test->error = message.error ? message.error : -20;
                 Iron_websocketmessage_release(message);
@@ -193,31 +194,31 @@ static void *serve_websocket(void *pointer) {
             Iron_websocketmessage_release(message);
         }
         if (!test->error) {
-            Iron_WebSocketMessage close = Iron_websocket_receive(socket, 5000);
+            Iron_WebSocketMessage close = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
             if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE)
                 test->error = close.error ? close.error : -21;
             Iron_websocketmessage_release(close);
         }
     } else if (test->mode == 5) {
-        Iron_WebSocketMessage small_msg = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage small_msg = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         if (small_msg.error != 0 || small_msg.kind != IRON_WEBSOCKET_BINARY) {
             test->error = small_msg.error ? small_msg.error : -29;
         } else {
-            test->error = Iron_websocket_send_bytes(socket, small_msg.data, 5000);
+            test->error = Iron_websocket_send_bytes(socket, small_msg.data, TEST_IO_TIMEOUT_MS);
         }
         Iron_websocketmessage_release(small_msg);
-        Iron_WebSocketMessage message = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage message = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         if (message.error != 0 || message.kind != IRON_WEBSOCKET_BINARY) {
             test->error = message.error ? message.error : -30;
         } else {
             test->binary = iron_string_from_cstr(
                 iron_string_cstr(&message.data),
                 iron_string_byte_len(&message.data));
-            test->error = Iron_websocket_send_bytes(socket, message.data, 5000);
+            test->error = Iron_websocket_send_bytes(socket, message.data, TEST_IO_TIMEOUT_MS);
         }
         Iron_websocketmessage_release(message);
         if (!test->error) {
-            Iron_WebSocketMessage close = Iron_websocket_receive(socket, 5000);
+            Iron_WebSocketMessage close = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
             if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE)
                 test->error = close.error ? close.error : -31;
             Iron_websocketmessage_release(close);
@@ -225,38 +226,38 @@ static void *serve_websocket(void *pointer) {
     } else if (test->mode == 9) {
         /* #607: a failed receive fails the connection. The next receive
          * must not read the rest of the bad frame as a frame header. */
-        Iron_WebSocketMessage bad = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage bad = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         int64_t first = bad.error;
         Iron_websocketmessage_release(bad);
         bool open_after = Iron_websocket_is_open(socket);
-        Iron_WebSocketMessage next = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage next = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         int64_t second = next.error;
         Iron_websocketmessage_release(next);
-        int64_t sent = Iron_websocket_send_text(socket, istr("late"), 5000);
+        int64_t sent = Iron_websocket_send_text(socket, istr("late"), TEST_IO_TIMEOUT_MS);
         if (first != IRON_ERR_WS_PROTOCOL) test->error = first ? first : -50;
         else if (open_after) test->error = -51;
         else if (second != IRON_ERR_WS_CLOSED) test->error = second ? second : -52;
         else if (sent != IRON_ERR_WS_CLOSED) test->error = sent ? sent : -53;
     } else if (test->mode == 10) {
         /* #607: no data frame after the close frame (RFC 6455 5.5.1). */
-        Iron_WebSocketMessage close = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage close = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE) {
             test->error = close.error ? close.error : -60;
         } else {
-            int64_t sent = Iron_websocket_send_text(socket, istr("late"), 5000);
-            int64_t ping = Iron_websocket_ping(socket, istr("p"), 5000);
+            int64_t sent = Iron_websocket_send_text(socket, istr("late"), TEST_IO_TIMEOUT_MS);
+            int64_t ping = Iron_websocket_ping(socket, istr("p"), TEST_IO_TIMEOUT_MS);
             if (Iron_websocket_is_open(socket)) test->error = -61;
             else if (sent != IRON_ERR_WS_CLOSED) test->error = sent ? sent : -62;
             else if (ping != IRON_ERR_WS_CLOSED) test->error = ping ? ping : -63;
         }
         Iron_websocketmessage_release(close);
     } else if (test->mode == 7) {
-        Iron_WebSocketMessage close = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage close = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         if (close.error != 0 || close.kind != IRON_WEBSOCKET_CLOSE)
             test->error = close.error ? close.error : -40;
         Iron_websocketmessage_release(close);
     } else {
-        Iron_WebSocketMessage message = Iron_websocket_receive(socket, 5000);
+        Iron_WebSocketMessage message = Iron_websocket_receive(socket, TEST_IO_TIMEOUT_MS);
         test->error = message.error;
         Iron_websocketmessage_release(message);
     }
@@ -274,7 +275,7 @@ static void *send_from_writer(void *pointer) {
     WriterCase *writer = (WriterCase *)pointer;
     char payload[64];
     snprintf(payload, sizeof(payload), "writer-%d", writer->index);
-    writer->error = Iron_websocket_send_text(writer->socket, istr(payload), 5000);
+    writer->error = Iron_websocket_send_text(writer->socket, istr(payload), TEST_IO_TIMEOUT_MS);
     return NULL;
 }
 
@@ -304,12 +305,12 @@ void test_websocket_client_server_text_binary_ping_close(void) {
     char url[128];
     snprintf(url, sizeof(url), "ws://127.0.0.1:%lld/chat?room=iron", (long long)port);
     Iron_WebSocketResult connected = Iron_websocket_connect(
-        istr(url), istr("Authorization: Bearer local-test"), 1024, 5000);
+        istr(url), istr("Authorization: Bearer local-test"), 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, connected.error);
     TEST_ASSERT_TRUE(Iron_websocket_is_open(connected.socket));
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_send_text(
-        connected.socket, istr("hello websocket"), 5000));
-    Iron_WebSocketMessage text = Iron_websocket_receive(connected.socket, 5000);
+        connected.socket, istr("hello websocket"), TEST_IO_TIMEOUT_MS));
+    Iron_WebSocketMessage text = Iron_websocket_receive(connected.socket, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, text.error);
     TEST_ASSERT_EQUAL_INT64(IRON_WEBSOCKET_TEXT, text.kind);
     assert_bytes("hello websocket", 15, text.data);
@@ -317,21 +318,21 @@ void test_websocket_client_server_text_binary_ping_close(void) {
     const uint8_t binary_bytes[] = { 0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff };
     Iron_String outbound_binary = istrn(binary_bytes, sizeof(binary_bytes));
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_send_bytes(
-        connected.socket, outbound_binary, 5000));
+        connected.socket, outbound_binary, TEST_IO_TIMEOUT_MS));
     iron_string_release(&outbound_binary);
-    Iron_WebSocketMessage binary = Iron_websocket_receive(connected.socket, 5000);
+    Iron_WebSocketMessage binary = Iron_websocket_receive(connected.socket, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, binary.error);
     TEST_ASSERT_EQUAL_INT64(IRON_WEBSOCKET_BINARY, binary.kind);
     assert_bytes(binary_bytes, sizeof(binary_bytes), binary.data);
 
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_ping(
-        connected.socket, istr("health"), 5000));
-    Iron_WebSocketMessage pong = Iron_websocket_receive(connected.socket, 5000);
+        connected.socket, istr("health"), TEST_IO_TIMEOUT_MS));
+    Iron_WebSocketMessage pong = Iron_websocket_receive(connected.socket, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, pong.error);
     TEST_ASSERT_EQUAL_INT64(IRON_WEBSOCKET_PONG, pong.kind);
     assert_bytes("health", 6, pong.data);
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(
-        connected.socket, 1000, istr("done"), 5000));
+        connected.socket, 1000, istr("done"), TEST_IO_TIMEOUT_MS));
 
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
@@ -347,7 +348,7 @@ void test_websocket_client_server_text_binary_ping_close(void) {
 
 static Iron_TcpSocket raw_send_upgrade(int64_t port, const char *key) {
     Iron_Result_TcpSocket_Error dial = Iron_net_tcp_dial(
-        istr("127.0.0.1"), port, 5000);
+        istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, dial.v1.code);
     char request[512];
     int request_length = snprintf(request, sizeof(request),
@@ -357,7 +358,7 @@ static Iron_TcpSocket raw_send_upgrade(int64_t port, const char *key) {
     TEST_ASSERT_GREATER_THAN_INT(0, request_length);
     TEST_ASSERT_LESS_THAN_INT((int)sizeof(request), request_length);
     Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
-        dial.v0, (const uint8_t *)request, request_length, 5000);
+        dial.v0, (const uint8_t *)request, request_length, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, sent.v1.code);
     return dial.v0;
 }
@@ -370,7 +371,7 @@ static Iron_TcpSocket raw_upgrade(int64_t port) {
     while (used + 1 < sizeof(response)) {
         Iron_Result_Int_Error read = Iron_net_tcp_recv_bytes(
             socket, (uint8_t *)response + used,
-            (int64_t)(sizeof(response) - used - 1), 5000);
+            (int64_t)(sizeof(response) - used - 1), TEST_IO_TIMEOUT_MS);
         TEST_ASSERT_EQUAL_INT64(0, read.v1.code);
         TEST_ASSERT_GREATER_THAN_INT64(0, read.v0);
         used += (size_t)read.v0;
@@ -393,7 +394,7 @@ static void raw_send_masked(Iron_TcpSocket socket, uint8_t first,
     memcpy(frame + 2, mask, 4);
     for (size_t i = 0; i < length; i++) frame[6 + i] = payload[i] ^ mask[i & 3];
     Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
-        socket, frame, (int64_t)(6 + length), 5000);
+        socket, frame, (int64_t)(6 + length), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, sent.v1.code);
     TEST_ASSERT_EQUAL_INT64((int64_t)(6 + length), sent.v0);
 }
@@ -402,7 +403,7 @@ static void raw_read_exact(Iron_TcpSocket socket, uint8_t *bytes, size_t length)
     size_t used = 0;
     while (used < length) {
         Iron_Result_Int_Error read = Iron_net_tcp_recv_bytes(
-            socket, bytes + used, (int64_t)(length - used), 5000);
+            socket, bytes + used, (int64_t)(length - used), TEST_IO_TIMEOUT_MS);
         TEST_ASSERT_EQUAL_INT64(0, read.v1.code);
         TEST_ASSERT_GREATER_THAN_INT64(0, read.v0);
         used += (size_t)read.v0;
@@ -442,7 +443,7 @@ void test_websocket_rejects_unmasked_client_frame(void) {
     Iron_TcpSocket raw = raw_upgrade(port);
     const uint8_t frame[] = { 0x81, 0x01, 'x' };
     Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
-        raw, frame, sizeof(frame), 5000);
+        raw, frame, sizeof(frame), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, sent.v1.code);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_WS_PROTOCOL, server.error);
@@ -503,12 +504,12 @@ void test_websocket_negotiates_ordered_subprotocols(void) {
     };
     Iron_List_Iron_String requested = { .items = requested_items, .count = 2, .capacity = 2 };
     Iron_WebSocketResult connected = Iron_websocket_connect_with_protocols(
-        istr(url), istr(""), requested, 1024, 5000);
+        istr(url), istr(""), requested, 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, connected.error);
     TEST_ASSERT_EQUAL_STRING("graphql-transport-ws",
                              iron_string_cstr(&connected.protocol));
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(
-        connected.socket, 1000, istr("negotiated"), 5000));
+        connected.socket, 1000, istr("negotiated"), TEST_IO_TIMEOUT_MS));
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
     TEST_ASSERT_EQUAL_STRING("graphql-transport-ws",
@@ -529,7 +530,7 @@ void test_websocket_rejects_unoffered_server_protocol(void) {
     Iron_String requested_items[] = { istr("graphql-transport-ws") };
     Iron_List_Iron_String requested = { .items = requested_items, .count = 1, .capacity = 1 };
     Iron_WebSocketResult connected = Iron_websocket_connect_with_protocols(
-        istr(url), istr(""), requested, 1024, 5000);
+        istr(url), istr(""), requested, 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_NOT_EQUAL(0, connected.error);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_WS_HANDSHAKE, server.error);
@@ -576,7 +577,7 @@ void test_websocket_serializes_concurrent_writers(void) {
     char url[128];
     snprintf(url, sizeof(url), "ws://127.0.0.1:%lld/concurrent", (long long)port);
     Iron_WebSocketResult connected = Iron_websocket_connect(
-        istr(url), istr(""), 1024, 5000);
+        istr(url), istr(""), 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, connected.error);
     WS_THREAD threads[WS_WRITERS];
     WriterCase writers[WS_WRITERS];
@@ -591,7 +592,7 @@ void test_websocket_serializes_concurrent_writers(void) {
         TEST_ASSERT_EQUAL_INT64(0, writers[i].error);
     }
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(
-        connected.socket, 1000, istr("writers done"), 5000));
+        connected.socket, 1000, istr("writers done"), TEST_IO_TIMEOUT_MS));
     TEST_ASSERT_EQUAL_INT(0, thread_join(server_thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
     Iron_websocketresult_release(connected);
@@ -611,27 +612,27 @@ void test_websocket_64_bit_length_binary_roundtrip(void) {
     char url[128];
     snprintf(url, sizeof(url), "ws://127.0.0.1:%lld/large", (long long)port);
     Iron_WebSocketResult connected = Iron_websocket_connect(
-        istr(url), istr(""), 70000, 5000);
+        istr(url), istr(""), 70000, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, connected.error);
     uint8_t medium[126];
     for (size_t i = 0; i < sizeof(medium); i++) medium[i] = (uint8_t)i;
     Iron_String medium_out = istrn(medium, sizeof(medium));
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_send_bytes(
-        connected.socket, medium_out, 5000));
+        connected.socket, medium_out, TEST_IO_TIMEOUT_MS));
     iron_string_release(&medium_out);
-    Iron_WebSocketMessage medium_echo = Iron_websocket_receive(connected.socket, 5000);
+    Iron_WebSocketMessage medium_echo = Iron_websocket_receive(connected.socket, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, medium_echo.error);
     assert_bytes(medium, sizeof(medium), medium_echo.data);
     Iron_String payload_out = istrn(payload, payload_length);
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_send_bytes(
-        connected.socket, payload_out, 5000));
+        connected.socket, payload_out, TEST_IO_TIMEOUT_MS));
     iron_string_release(&payload_out);
-    Iron_WebSocketMessage echoed = Iron_websocket_receive(connected.socket, 5000);
+    Iron_WebSocketMessage echoed = Iron_websocket_receive(connected.socket, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, echoed.error);
     TEST_ASSERT_EQUAL_INT64(IRON_WEBSOCKET_BINARY, echoed.kind);
     assert_bytes(payload, payload_length, echoed.data);
     TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(
-        connected.socket, 1000, istr("large done"), 5000));
+        connected.socket, 1000, istr("large done"), TEST_IO_TIMEOUT_MS));
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);
     assert_bytes(payload, payload_length, server.binary);
@@ -656,23 +657,23 @@ void test_websocket_stale_handle_after_close_and_abort(void) {
         Iron_String offered[] = { istr("graphql-transport-ws") };
         Iron_List_Iron_String protocols = { .items = offered, .count = 1, .capacity = 1 };
         Iron_WebSocketResult connected = Iron_websocket_connect_with_protocols(
-            istr(url), istr(""), protocols, 1024, 5000);
+            istr(url), istr(""), protocols, 1024, TEST_IO_TIMEOUT_MS);
         TEST_ASSERT_EQUAL_INT64(0, connected.error);
         Iron_WebSocket socket = connected.socket;
         TEST_ASSERT_TRUE(Iron_websocket_is_open(socket));
         if (use_abort) {
-            TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_send_text(socket, istr("x"), 5000));
+            TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_send_text(socket, istr("x"), TEST_IO_TIMEOUT_MS));
             Iron_websocket_abort(socket);
         } else {
-            TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(socket, 1000, istr(""), 5000));
+            TEST_ASSERT_EQUAL_INT64(0, Iron_websocket_close(socket, 1000, istr(""), TEST_IO_TIMEOUT_MS));
         }
         TEST_ASSERT_FALSE(Iron_websocket_is_open(socket));
         TEST_ASSERT_EQUAL_INT64(IRON_ERR_WS_CLOSED,
-            Iron_websocket_send_text(socket, istr("late"), 5000));
+            Iron_websocket_send_text(socket, istr("late"), TEST_IO_TIMEOUT_MS));
         TEST_ASSERT_EQUAL_INT64(IRON_ERR_WS_CLOSED,
-            Iron_websocket_send_bytes(socket, istr("late"), 5000));
+            Iron_websocket_send_bytes(socket, istr("late"), TEST_IO_TIMEOUT_MS));
         TEST_ASSERT_EQUAL_INT64(IRON_ERR_WS_CLOSED,
-            Iron_websocket_ping(socket, istr("p"), 5000));
+            Iron_websocket_ping(socket, istr("p"), TEST_IO_TIMEOUT_MS));
         Iron_WebSocketMessage late = Iron_websocket_receive(socket, 100);
         TEST_ASSERT_EQUAL_INT64(IRON_ERR_WS_CLOSED, late.error);
         Iron_websocketmessage_release(late);
@@ -705,7 +706,7 @@ void test_websocket_failed_receive_fails_the_connection(void) {
      * read from the middle, it would be accepted as a message */
     const uint8_t frame[] = { 0x82, 0x07, 0x81, 0x81, 0, 0, 0, 0, 'x' };
     Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
-        raw, frame, sizeof(frame), 5000);
+        raw, frame, sizeof(frame), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, sent.v1.code);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, server.error);

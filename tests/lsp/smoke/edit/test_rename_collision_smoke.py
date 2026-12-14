@@ -20,6 +20,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_rename_collision_keyword_returns_request_failed(
@@ -45,10 +47,10 @@ async def test_rename_collision_keyword_returns_request_failed(
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # Rename "foo" → "if" (Iron keyword). Must RPC-fail with -32803.
     try:
@@ -60,7 +62,7 @@ async def test_rename_collision_keyword_returns_request_failed(
                     new_name="if",
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         # If the server degraded to "no target resolved" the rename
         # returns an empty WorkspaceEdit rather than -32803; accept
@@ -112,10 +114,10 @@ async def test_rename_collision_empty_name(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -126,7 +128,7 @@ async def test_rename_collision_empty_name(client, tmp_path):
                     new_name="",
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         # Empty WorkspaceEdit (no edits) is the graceful outcome.
         if result is not None:
@@ -185,10 +187,10 @@ async def test_rename_stdlib_implementor_guard_surface(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # Rename the interface method "print_it" to "render". No stdlib
     # implementor exists here, so the guard must NOT fire — the
@@ -203,7 +205,7 @@ async def test_rename_stdlib_implementor_guard_surface(client, tmp_path):
                     new_name="render",
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         # Any WorkspaceEdit result (even empty) is acceptable.
         assert result is None or hasattr(result, "document_changes") or hasattr(

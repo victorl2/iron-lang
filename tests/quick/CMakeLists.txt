@@ -22,7 +22,9 @@ if(NOT WIN32)
             LABELS "integration"
             ENVIRONMENT "IRON_CURRENT_PHASE=${IRON_CURRENT_PHASE};IRON_TEST_SAMPLE=${IRON_QUICK_SAMPLE};IRON_TEST_SAMPLE_PINS=${CMAKE_CURRENT_SOURCE_DIR}/fixtures.txt;IRON_TEST_SHARD=${_shard}/4;IRON_TEST_JOBS=1"
             PROCESSORS 1
-            TIMEOUT 600)
+            # A hang guard: a shard takes 40 to 95 s without the record of
+            # passes, by the machine (#1825).
+            TIMEOUT 3600)
     endforeach()
 
     # The sample is what its rule says: every directory, the pins, a

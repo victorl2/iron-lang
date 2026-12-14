@@ -20,6 +20,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WINDOWS = os.name == "nt"
 SKIP = 77
+# Ends a program that hangs; no run of a case comes near it (#1825).
+HANG_SECONDS = 600
+# The callback rate is checked only when asked for (perf_windows_broker_rate,
+# scripts/perf_manual.sh): how fast the machine is must not fail a test.
+PERF_ASSERT = os.environ.get("IRON_PERF_ASSERT") == "1"
 
 
 class Failure(Exception):
@@ -124,7 +129,7 @@ def check_run(lines, what, min_rate=0):
         raise Failure(f"{what}: {lines['summary'][0]}")
     if summary["during_finalize"] == 0:
         raise Failure(f"{what}: no callback raced the finalise call")
-    if summary["per_second"] < min_rate:
+    if PERF_ASSERT and summary["per_second"] < min_rate:
         raise Failure(f"{what}: {summary['per_second']} callbacks per second, expected {min_rate}")
     print(f"{what}: {lines['summary'][0]}")
     print(f"{what}: {lines['library_threads'][0]}")
@@ -134,7 +139,7 @@ def check_run(lines, what, min_rate=0):
 
 def cases(fx, args):
     # Paced: 4 threads at 25,000 quotes a second each.
-    lines, _, _ = fx.run("run", "standin.dll", 4, 25000, args.millis, timeout=60 + args.millis / 1000)
+    lines, _, _ = fx.run("run", "standin.dll", 4, 25000, args.millis, timeout=HANG_SECONDS + args.millis / 1000)
     check_run(lines, "paced", min_rate=50000)
     orders = fields(lines["orders"][0])
     if orders["sent"] == 0 or orders["sent"] != orders["terminal"]:
@@ -142,19 +147,19 @@ def cases(fx, args):
 
     # Unthrottled: the library's threads call back as fast as the consumer
     # lets them, so every callback waits on the bounded channel.
-    lines, _, _ = fx.run("run", "standin.dll", 8, 0, args.millis, timeout=60 + args.millis / 1000)
+    lines, _, _ = fx.run("run", "standin.dll", 8, 0, args.millis, timeout=HANG_SECONDS + args.millis / 1000)
     check_run(lines, "unthrottled", min_rate=50000)
 
     # The consumer stops reading for a second: the library's threads must
     # block inside their callbacks (back-pressure), and nothing may be lost.
-    lines, _, _ = fx.run("run", "standin.dll", 4, 25000, 2500, 1000, timeout=90)
+    lines, _, _ = fx.run("run", "standin.dll", 4, 25000, 2500, 1000, timeout=HANG_SECONDS)
     check_run(lines, "blocked consumer")
     library = fields(lines["library_threads"][0])
     if library["callback_ns_max"] < 500_000_000:
         raise Failure(f"blocked consumer: the library's threads were not held: {lines['library_threads'][0]}")
 
     # Teardown: 40 sessions in one process, each closed while callbacks run.
-    lines, _, _ = fx.run("sessions", "standin.dll", 4, 0, 100, 0, 0, 40, timeout=180)
+    lines, _, _ = fx.run("sessions", "standin.dll", 4, 0, 100, 0, 0, 40, timeout=HANG_SECONDS)
     sessions = fields(lines["sessions"][0])
     print(lines["sessions"][0])
     if sessions["during_finalize"] < 40:
@@ -166,11 +171,11 @@ def cases(fx, args):
 
     # The DLL is missing; an export is missing. Both are reported by the
     # program, which exits 3 without entering the library.
-    _, out, _ = fx.run("run", "absent.dll", 4, 1000, 100, timeout=60, expect=3)
+    _, out, _ = fx.run("run", "absent.dll", 4, 1000, 100, timeout=HANG_SECONDS, expect=3)
     if "cannot load absent.dll (Windows error 126)" not in out:
         raise Failure(f"missing DLL: {out}")
     print("missing DLL:", out.strip())
-    _, out, _ = fx.run("run", "standin_nocancel.dll", 4, 1000, 100, timeout=60, expect=3)
+    _, out, _ = fx.run("run", "standin_nocancel.dll", 4, 1000, 100, timeout=HANG_SECONDS, expect=3)
     if "the library has no export SbCancelOrder (Windows error 127)" not in out:
         raise Failure(f"missing export: {out}")
     print("missing export:", out.strip())
@@ -184,11 +189,11 @@ def cases(fx, args):
         raise Failure(f"kill: the run did not start: {first}")
     time.sleep(1)
     proc.kill()
-    proc.communicate(timeout=30)
+    proc.communicate(timeout=HANG_SECONDS)
     expected = 1 if WINDOWS else -signal.SIGKILL
     if proc.returncode != expected:
         raise Failure(f"kill: exit {proc.returncode}, expected {expected}")
-    lines, _, _ = fx.run("run", "standin.dll", 4, 25000, 500, timeout=60)
+    lines, _, _ = fx.run("run", "standin.dll", 4, 25000, 500, timeout=HANG_SECONDS)
     check_run(lines, "after kill")
 
 

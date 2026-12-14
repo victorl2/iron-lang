@@ -224,12 +224,12 @@ class MathGen(StdGen):
             ms = r.choice([-5, -1000, 0, 1, 3, 12])
             t = self.fresh('t')
             code += [f'val {t} = Time.now_ms()', f'Time.sleep({ms})']
-            self.raw(code, out, [f'Time.now_ms() - {t} >= {max(0, ms)}', f'Time.now_ms() - {t} < 2000'],
+            self.raw(code, out, [f'Time.now_ms() - {t} >= {max(0, ms)}', f'Time.now_ms() - {t} < 600000'],
                      ['true', 'true'])
         elif k == 'since':
             t = self.fresh('t')
             code += [f'val {t} = Time.now()', 'Time.sleep(2)']
-            self.raw(code, out, [f'Time.since({t}) >= 0.001', f'Time.since({t}) < 5.0', f'{t} > 1600000000.0'],
+            self.raw(code, out, [f'Time.since({t}) >= 0.001', f'Time.since({t}) < 600.0', f'{t} > 1600000000.0'],
                      ['true', 'true', 'true'])
         else:
             self.raw(code, out, ['Time.now() > 1600000000.0', 'Time.now() < 9999999999.0'], ['true', 'true'])

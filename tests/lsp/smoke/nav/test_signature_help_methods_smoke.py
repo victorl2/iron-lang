@@ -7,6 +7,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 CASES = [
     ('func main() {\n    val s = "abc"\n    val t = s.replace(|)\n}\n',
      "readonly func String.replace(old: String, new: String) -> String", 0),
@@ -43,7 +45,7 @@ async def test_method_signature_help(client, tmp_path, src, label, active):
     result = await asyncio.wait_for(client.text_document_signature_help_async(
         types.SignatureHelpParams(text_document=types.TextDocumentIdentifier(uri=uri),
                                   position=types.Position(line=line, character=character))),
-        timeout=10.0)
+        timeout=REQUEST_TIMEOUT_SECONDS)
     assert result and result.signatures, "no signature"
     assert result.signatures[0].label == label
     assert result.active_parameter == active

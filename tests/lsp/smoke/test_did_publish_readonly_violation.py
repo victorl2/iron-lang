@@ -34,6 +34,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 # READ-04 trigger: readonly object method calls println (I/O).
 # Triggers IRON_ERR_READONLY_IO=278 from src/analyzer/typecheck.c
 # IRON_LIR_CALL arm when the callee is in the I/O builtin set
@@ -109,7 +111,7 @@ async def test_read_04_readonly_io_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -150,7 +152,7 @@ async def test_read_06_readonly_return_type_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (

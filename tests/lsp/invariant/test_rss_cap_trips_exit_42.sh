@@ -12,8 +12,9 @@
 # Usage: test_rss_cap_trips_exit_42.sh <path/to/ironls>
 #
 # Exit codes:
-#   0  - ironls exited with code 42 within 30s; marker file present
-#   1  - wrong exit code OR no marker file
+#   0  - ironls exited with code 42; marker file present
+#   1  - wrong exit code, no marker file, or hung (ironls still running
+#        at the hang deadline)
 #   2  - harness error (ironls binary missing, fifo failure, etc.)
 
 set -euo pipefail
@@ -25,7 +26,14 @@ if [[ -z "$IRONLS" || ! -x "$IRONLS" ]]; then
 fi
 
 TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT
+HOLDER_PID=""
+IRONLS_PID=""
+cleanup() {
+    [[ -n "$IRONLS_PID" ]] && kill -KILL "$IRONLS_PID" 2>/dev/null || true
+    [[ -n "$HOLDER_PID" ]] && kill "$HOLDER_PID" 2>/dev/null || true
+    rm -rf "$TMPDIR"
+}
+trap cleanup EXIT
 mkdir -p "$TMPDIR/iron-lsp"
 export XDG_STATE_HOME="$TMPDIR"
 
@@ -34,20 +42,26 @@ export IRON_LSP_RSS_CAP_BYTES=65536
 
 # Keep a FIFO open on stdin so ironls's reader thread doesn't hit EOF
 # before the sampler thread's first 5-second tick. (See
-# test_crash_dump_written.sh for the same idiom.)
+# test_crash_dump_written.sh for the same idiom.) The holder never exits
+# on its own, so however long ironls takes it never sees EOF; the trap
+# kills the holder. Its open of the FIFO completes when ironls opens the
+# other end, so no delay is needed between the two.
 FIFO="$TMPDIR/in"
 mkfifo "$FIFO"
-( sleep 40 > "$FIFO" ) &
+tail -f /dev/null > "$FIFO" &
 HOLDER_PID=$!
-sleep 0.1
 
 "$IRONLS" --log-level=INFO < "$FIFO" > "$TMPDIR/out.txt" 2> "$TMPDIR/err.txt" &
 IRONLS_PID=$!
 
 # Poll for exit (the sampler first sleeps 5s, then checks; the cap
-# should trip on the first check). Allow up to 30s per plan.
+# should trip on the first check). The deadline only catches a hang: it
+# is far beyond the sampling interval so that a slow machine never
+# reaches it.
+HANG_S=300
 EXIT_CODE=""
-for _ in $(seq 1 60); do
+SECONDS=0
+while (( SECONDS < HANG_S )); do
     if ! kill -0 "$IRONLS_PID" 2>/dev/null; then
         # Process has exited -- collect exit code via wait.
         set +e
@@ -59,12 +73,8 @@ for _ in $(seq 1 60); do
     sleep 0.5
 done
 
-# Stop the fifo holder.
-kill "$HOLDER_PID" 2>/dev/null || true
-wait "$HOLDER_PID" 2>/dev/null || true
-
 if [[ -z "$EXIT_CODE" ]]; then
-    echo "FAIL: ironls still running after 30s; expected exit 42" >&2
+    echo "FAIL: hung: ironls still running after ${HANG_S}s; expected exit 42" >&2
     kill -KILL "$IRONLS_PID" 2>/dev/null || true
     echo "--- stdout ---" >&2
     cat "$TMPDIR/out.txt" >&2 || true
@@ -72,6 +82,8 @@ if [[ -z "$EXIT_CODE" ]]; then
     cat "$TMPDIR/err.txt" >&2 || true
     exit 1
 fi
+
+IRONLS_PID=""
 
 if [[ "$EXIT_CODE" != "42" ]]; then
     echo "FAIL: ironls exited $EXIT_CODE, expected 42" >&2

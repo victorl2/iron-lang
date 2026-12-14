@@ -64,7 +64,9 @@ Timings still come from each benchmark's own output, excluding launcher
 startup. Re-capture memory baselines when comparing with the older runner.
 
 Run the launcher regression tests with
-`ctest --test-dir build -R benchmark_process_regressions --output-on-failure`.
+`scripts/perf_manual.sh -- -R benchmark_process_regressions` (they hold
+times, so they are a performance check run by hand, not a test of the
+suite), or directly: `python3 tests/benchmarks/test_benchmark_process.py`.
 They cover exit status, timeouts with/without RSS, cancellation, descendant
 cleanup, missing executables, invalid deadlines, and platform RSS units.
 

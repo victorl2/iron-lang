@@ -1,4 +1,5 @@
 #include "unity.h"
+#include "support/test_timeouts.h"
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 #include "stdlib/iron_http.h"
@@ -40,7 +41,7 @@ static int thread_start(HTTP_THREAD *thread, http_thread_fn fn, void *arg) {
     return 0;
 }
 static int thread_join(HTTP_THREAD thread) {
-    DWORD result = WaitForSingleObject(thread, 10000);
+    DWORD result = WaitForSingleObject(thread, TEST_IO_TIMEOUT_MS);
     CloseHandle(thread);
     return result == WAIT_OBJECT_0 ? 0 : -1;
 }
@@ -71,7 +72,7 @@ typedef struct ServerCase {
 
 static void *serve_one(void *arg) {
     ServerCase *ctx = (ServerCase *)arg;
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, 5000);
+    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, TEST_IO_TIMEOUT_MS);
     if (accepted.error) {
         ctx->error = accepted.error;
         Iron_httpconnectionresult_dispose(accepted);
@@ -82,7 +83,7 @@ static void *serve_one(void *arg) {
          * request bytes may produce a legal RST on Linux and make this raw
          * mock flaky even though the response bytes were already sent. */
         ctx->request = Iron_httpconnection_read_request(
-            accepted.connection, 16384, 1024, 3000);
+            accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
         if (ctx->request.error) {
             ctx->error = ctx->request.error;
             Iron_httpconnection_close(accepted.connection);
@@ -104,14 +105,14 @@ static void *serve_one(void *arg) {
         }
         Iron_TcpSocket socket = { accepted.connection.fd };
         Iron_Result_Int_Error wr = Iron_net_tcp_send_bytes(
-            socket, (const uint8_t *)wire, (int64_t)strlen(wire), 3000);
+            socket, (const uint8_t *)wire, (int64_t)strlen(wire), TEST_IO_TIMEOUT_MS);
         ctx->error = wr.v1.code;
         Iron_httpconnection_close(accepted.connection);
         Iron_httpconnectionresult_dispose(accepted);
         return NULL;
     }
     ctx->request = Iron_httpconnection_read_request(
-        accepted.connection, 16384, 1024 * 1024, 3000);
+        accepted.connection, 16384, 1024 * 1024, TEST_IO_TIMEOUT_MS);
     if (ctx->request.error) {
         ctx->error = ctx->request.error;
         Iron_httpconnection_close(accepted.connection);
@@ -125,7 +126,7 @@ static void *serve_one(void *arg) {
     } else {
         response = Iron_http_json_response(201, istr("{\"created\":true}"));
     }
-    ctx->error = Iron_httpconnection_send_response(accepted.connection, response, 3000);
+    ctx->error = Iron_httpconnection_send_response(accepted.connection, response, TEST_IO_TIMEOUT_MS);
     Iron_httpresponse_dispose(response);
     Iron_httpconnection_close(accepted.connection);
     Iron_httpconnectionresult_dispose(accepted);
@@ -224,7 +225,7 @@ void test_http_serves_webpage_and_client_gets_it(void) {
 
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/", (long long)port);
-    Iron_HttpResponse response = Iron_http_get(istr(url), 5000);
+    Iron_HttpResponse response = Iron_http_get(istr(url), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, response.error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     TEST_ASSERT_TRUE(strstr(iron_string_cstr(&response.body), "networking works") != NULL);
@@ -255,7 +256,7 @@ void test_http_rest_json_post_roundtrip(void) {
     char url[160];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/api/items?draft=1", (long long)port);
     Iron_HttpResponse response = Iron_http_post_json(
-        istr(url), istr("{\"name\":\"anvil\"}"), 5000);
+        istr(url), istr("{\"name\":\"anvil\"}"), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, response.error);
     TEST_ASSERT_EQUAL_INT64(201, response.status);
     assert_istr("{\"created\":true}", response.body);
@@ -286,7 +287,7 @@ void test_http_client_decodes_chunked_response(void) {
     TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, serve_one, &ctx));
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/chunked", (long long)port);
-    Iron_HttpResponse response = Iron_http_get(istr(url), 5000);
+    Iron_HttpResponse response = Iron_http_get(istr(url), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, response.error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     assert_istr("Wikipedia", response.body);
@@ -308,7 +309,7 @@ void test_http_client_accepts_http_1_0_response(void) {
     TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, serve_one, &ctx));
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/legacy", (long long)port);
-    Iron_HttpResponse response = Iron_http_get(istr(url), 5000);
+    Iron_HttpResponse response = Iron_http_get(istr(url), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, response.error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     assert_istr("legacy", response.body);
@@ -332,7 +333,7 @@ void test_http_client_head_does_not_read_declared_body(void) {
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/metadata",
              (long long)port);
     Iron_HttpResponse response = Iron_http_request(
-        istr("HEAD"), istr(url), istr(""), istr(""), 1024, 5000);
+        istr("HEAD"), istr(url), istr(""), istr(""), 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, response.error);
     TEST_ASSERT_EQUAL_INT64(200, response.status);
     TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&response.body));
@@ -401,13 +402,13 @@ static Iron_HttpRequest parse_raw_request(const char *wire, int64_t max_body) {
     int64_t port = 0;
     Iron_HttpServer server = make_server(&port);
     Iron_Result_TcpSocket_Error dial = Iron_net_tcp_dial(
-        istr("127.0.0.1"), port, 2000);
+        istr("127.0.0.1"), port, TEST_IO_TIMEOUT_MS);
     if (dial.v1.code != 0) {
         out.error = dial.v1.code;
         Iron_httpserver_close(server);
         return out;
     }
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(server, 2000);
+    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(server, TEST_IO_TIMEOUT_MS);
     if (accepted.error != 0) {
         out.error = accepted.error;
         Iron_httpconnectionresult_dispose(accepted);
@@ -416,10 +417,10 @@ static Iron_HttpRequest parse_raw_request(const char *wire, int64_t max_body) {
         return out;
     }
     Iron_Result_Int_Error sent = Iron_net_tcp_send_bytes(
-        dial.v0, (const uint8_t *)wire, (int64_t)strlen(wire), 2000);
+        dial.v0, (const uint8_t *)wire, (int64_t)strlen(wire), TEST_IO_TIMEOUT_MS);
     if (sent.v1.code != 0) out.error = sent.v1.code;
     else out = Iron_httpconnection_read_request(
-        accepted.connection, 16384, max_body, 2000);
+        accepted.connection, 16384, max_body, TEST_IO_TIMEOUT_MS);
     Iron_httpconnection_close(accepted.connection);
     Iron_httpconnectionresult_dispose(accepted);
     Iron_tcpsocket_close(dial.v0);
@@ -489,7 +490,7 @@ void test_http_client_rejects_transfer_coding_chain(void) {
     TEST_ASSERT_EQUAL_INT(0, thread_start(&thread, serve_one, &ctx));
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%lld/coding", (long long)port);
-    Iron_HttpResponse response = Iron_http_get(istr(url), 5000);
+    Iron_HttpResponse response = Iron_http_get(istr(url), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_UNSUPPORTED_TRANSFER, response.error);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
     TEST_ASSERT_EQUAL_INT64(0, ctx.error);
@@ -507,18 +508,18 @@ typedef struct StressServer {
 static void *stress_server(void *arg) {
     StressServer *ctx = (StressServer *)arg;
     for (int i = 0; i < STRESS_CLIENTS; i++) {
-        Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, 10000);
+        Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, TEST_IO_TIMEOUT_MS);
         if (accepted.error) {
             ctx->errors++;
             Iron_httpconnectionresult_dispose(accepted);
             continue;
         }
         Iron_HttpRequest request = Iron_httpconnection_read_request(
-            accepted.connection, 16384, 1024, 5000);
+            accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
         if (request.error) ctx->errors++;
         else {
             Iron_HttpResponse response = Iron_http_json_response(200, istr("{\"ok\":true}"));
-            if (Iron_httpconnection_send_response(accepted.connection, response, 5000)) ctx->errors++;
+            if (Iron_httpconnection_send_response(accepted.connection, response, TEST_IO_TIMEOUT_MS)) ctx->errors++;
             Iron_httpresponse_dispose(response);
         }
         Iron_httprequest_dispose(request);
@@ -531,7 +532,7 @@ static void *stress_server(void *arg) {
 typedef struct StressClient { char url[128]; int64_t error; } StressClient;
 static void *stress_client(void *arg) {
     StressClient *ctx = (StressClient *)arg;
-    Iron_HttpResponse response = Iron_http_get(istr(ctx->url), 10000);
+    Iron_HttpResponse response = Iron_http_get(istr(ctx->url), TEST_IO_TIMEOUT_MS);
     ctx->error = response.error != 0 ? response.error : (response.status == 200 ? 0 : -1);
     Iron_httpresponse_dispose(response);
     return NULL;
@@ -571,7 +572,7 @@ typedef struct PersistentServer {
 
 static void *persistent_server(void *arg) {
     PersistentServer *ctx = (PersistentServer *)arg;
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, 5000);
+    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, TEST_IO_TIMEOUT_MS);
     if (accepted.error) {
         ctx->error = accepted.error;
         Iron_httpconnectionresult_dispose(accepted);
@@ -580,7 +581,7 @@ static void *persistent_server(void *arg) {
     ctx->accepts++;
     for (int i = 0; i < 3; i++) {
         Iron_HttpRequest request = Iron_httpconnection_read_request(
-            accepted.connection, 16384, 1024, 3000);
+            accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
         if (request.error) {
             ctx->error = request.error;
             Iron_httprequest_dispose(request);
@@ -590,7 +591,7 @@ static void *persistent_server(void *arg) {
         int keep = i < 2;
         Iron_HttpResponse response = Iron_http_text_response(200, request.path);
         ctx->error = Iron_httpconnection_send_response_keep_alive(
-            accepted.connection, response, keep, 3000);
+            accepted.connection, response, keep, TEST_IO_TIMEOUT_MS);
         Iron_httpresponse_dispose(response);
         Iron_httprequest_dispose(request);
         if (ctx->error) break;
@@ -609,13 +610,13 @@ void test_http_client_reuses_one_connection_sequentially(void) {
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld",
              (long long)port);
     Iron_HttpClientResult opened = Iron_httpclient_open(
-        istr(origin), istr(""), false, 1, 10000);
+        istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, opened.error);
     const char *targets[] = { "/one", "/two", "/three" };
     for (int i = 0; i < 3; i++) {
         Iron_HttpResponse response = Iron_httpclient_request(
             opened.client, istr("GET"), istr(targets[i]), istr(""), istr(""),
-            1024, 5000);
+            1024, TEST_IO_TIMEOUT_MS);
         TEST_ASSERT_EQUAL_INT64(0, response.error);
         TEST_ASSERT_EQUAL_INT64(200, response.status);
         assert_istr(targets[i], response.body);
@@ -635,7 +636,7 @@ static void *stale_retry_server(void *arg) {
     PersistentServer *ctx = (PersistentServer *)arg;
     for (int connection_index = 0; connection_index < 2; connection_index++) {
         Iron_HttpConnectionResult accepted = Iron_httpserver_accept(
-            ctx->server, 5000);
+            ctx->server, TEST_IO_TIMEOUT_MS);
         if (accepted.error) {
             ctx->error = accepted.error;
             Iron_httpconnectionresult_dispose(accepted);
@@ -643,7 +644,7 @@ static void *stale_retry_server(void *arg) {
         }
         ctx->accepts++;
         Iron_HttpRequest request = Iron_httpconnection_read_request(
-            accepted.connection, 16384, 1024, 3000);
+            accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
         if (request.error) {
             ctx->error = request.error;
             Iron_httprequest_dispose(request);
@@ -655,7 +656,7 @@ static void *stale_retry_server(void *arg) {
         Iron_HttpResponse response = Iron_http_text_response(
             200, istr(connection_index == 0 ? "first" : "retried"));
         ctx->error = Iron_httpconnection_send_response_keep_alive(
-            accepted.connection, response, connection_index == 0, 3000);
+            accepted.connection, response, connection_index == 0, TEST_IO_TIMEOUT_MS);
         Iron_httpresponse_dispose(response);
         Iron_httprequest_dispose(request);
         Iron_httpconnection_close(accepted.connection);
@@ -674,16 +675,16 @@ void test_http_client_retries_stale_get_connection(void) {
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld",
              (long long)port);
     Iron_HttpClientResult opened = Iron_httpclient_open(
-        istr(origin), istr(""), false, 1, 10000);
+        istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, opened.error);
     Iron_HttpResponse first = Iron_httpclient_request(
         opened.client, istr("GET"), istr("/first"), istr(""), istr(""),
-        1024, 5000);
+        1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, first.error);
     assert_istr("first", first.body);
     Iron_HttpResponse second = Iron_httpclient_request(
         opened.client, istr("GET"), istr("/second"), istr(""), istr(""),
-        1024, 5000);
+        1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, second.error);
     assert_istr("retried", second.body);
     Iron_httpclient_close(opened.client);
@@ -698,7 +699,7 @@ void test_http_client_retries_stale_get_connection(void) {
 
 static void *stale_post_server(void *arg) {
     PersistentServer *ctx = (PersistentServer *)arg;
-    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, 5000);
+    Iron_HttpConnectionResult accepted = Iron_httpserver_accept(ctx->server, TEST_IO_TIMEOUT_MS);
     if (accepted.error) {
         ctx->error = accepted.error;
         Iron_httpconnectionresult_dispose(accepted);
@@ -706,7 +707,7 @@ static void *stale_post_server(void *arg) {
     }
     ctx->accepts++;
     Iron_HttpRequest request = Iron_httpconnection_read_request(
-        accepted.connection, 16384, 1024, 3000);
+        accepted.connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
     if (request.error) {
         ctx->error = request.error;
         Iron_httprequest_dispose(request);
@@ -717,7 +718,7 @@ static void *stale_post_server(void *arg) {
     ctx->requests++;
     Iron_HttpResponse response = Iron_http_text_response(200, istr("primed"));
     ctx->error = Iron_httpconnection_send_response_keep_alive(
-        accepted.connection, response, true, 3000);
+        accepted.connection, response, true, TEST_IO_TIMEOUT_MS);
     Iron_httpresponse_dispose(response);
     Iron_httprequest_dispose(request);
     Iron_httpconnection_close(accepted.connection);
@@ -746,15 +747,15 @@ void test_http_client_does_not_retry_stale_post(void) {
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld",
              (long long)port);
     Iron_HttpClientResult opened = Iron_httpclient_open(
-        istr(origin), istr(""), false, 1, 10000);
+        istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, opened.error);
     Iron_HttpResponse primed = Iron_httpclient_request(
         opened.client, istr("GET"), istr("/prime"), istr(""), istr(""),
-        1024, 5000);
+        1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, primed.error);
     Iron_HttpResponse post = Iron_httpclient_request(
         opened.client, istr("POST"), istr("/side-effect"),
-        istr("Content-Type: text/plain"), istr("create"), 1024, 2000);
+        istr("Content-Type: text/plain"), istr("create"), 1024, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_NOT_EQUAL(0, post.error);
     Iron_httpclient_close(opened.client);
     TEST_ASSERT_EQUAL_INT(0, thread_join(thread));
@@ -802,10 +803,10 @@ static void *pool_handler(void *arg) {
                                  memory_order_acquire))
         pool_pause_one_millisecond();
     Iron_HttpRequest request = Iron_httpconnection_read_request(
-        handler->connection, 16384, 1024, 3000);
+        handler->connection, 16384, 1024, TEST_IO_TIMEOUT_MS);
     Iron_HttpResponse response = Iron_http_text_response(200, istr("pooled"));
     if (request.error || Iron_httpconnection_send_response(
-            handler->connection, response, 3000))
+            handler->connection, response, TEST_IO_TIMEOUT_MS))
         atomic_fetch_add(&handler->server->errors, 1);
     Iron_httpresponse_dispose(response);
     Iron_httprequest_dispose(request);
@@ -821,7 +822,7 @@ static void *pool_server(void *arg) {
     int started = 0;
     for (int i = 0; i < POOLED_REQUESTS; i++) {
         Iron_HttpConnectionResult accepted = Iron_httpserver_accept(
-            ctx->server, 10000);
+            ctx->server, TEST_IO_TIMEOUT_MS);
         if (accepted.error) {
             atomic_fetch_add(&ctx->errors, 1);
             Iron_httpconnectionresult_dispose(accepted);
@@ -852,7 +853,7 @@ static void *pool_client(void *arg) {
     PoolClient *test = (PoolClient *)arg;
     Iron_HttpResponse response = Iron_httpclient_request(
         test->client, istr("GET"), istr("/pool"), istr(""), istr(""),
-        1024, 10000);
+        1024, TEST_IO_TIMEOUT_MS);
     test->error = response.error;
     Iron_httpresponse_dispose(response);
     return NULL;
@@ -873,7 +874,7 @@ void test_http_client_pool_bounds_concurrent_connections(void) {
     snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld",
              (long long)port);
     Iron_HttpClientResult opened = Iron_httpclient_open(
-        istr(origin), istr(""), false, POOL_LIMIT, 10000);
+        istr(origin), istr(""), false, POOL_LIMIT, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT64(0, opened.error);
     HTTP_THREAD threads[POOLED_REQUESTS];
     PoolClient clients[POOLED_REQUESTS];
@@ -886,7 +887,7 @@ void test_http_client_pool_bounds_concurrent_connections(void) {
     /* Wait for the four slots to fill, then leave them blocked briefly. If
      * the pool admits a fifth request, the server peak records it before the
      * barrier is released. */
-    for (int i = 0; i < 3000 &&
+    for (int i = 0; i < TEST_IO_TIMEOUT_MS &&
          atomic_load_explicit(&server.active, memory_order_acquire) <
              POOL_LIMIT; i++)
         pool_pause_one_millisecond();

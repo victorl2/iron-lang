@@ -41,6 +41,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 # POL-08 trigger: direct dereference of `weak T`.
 # Field access `w.tag` on a weak binding obtained via .weak().
 # Triggers IRON_ERR_WEAK_RC_DEREF=299 from src/analyzer/typecheck.c
@@ -140,7 +142,7 @@ async def test_e0299_weak_rc_deref_via_publishdiagnostics(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -188,7 +190,7 @@ async def test_e0300_downgrade_not_rc_via_publishdiagnostics(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -235,7 +237,7 @@ async def test_e0296_extended_amp_on_weak_rc_via_publishdiagnostics(client, tmp_
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (

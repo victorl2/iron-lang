@@ -19,6 +19,8 @@ import os
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 
 _BAD = "func main() {\n    val bad: Int = undefined_thing\n}\n"
 _BAD2 = "func main() {\n    val bad: Int = other_undefined\n}\n"
@@ -109,7 +111,7 @@ async def test_push_only_client_gets_push(raw_client, tmp_path):
     _open(raw_client, uri, _BAD)
     await asyncio.wait_for(
         raw_client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     pushed = raw_client.diagnostics.get(uri, [])
     assert len(pushed) == 1, f"expected one pushed diagnostic, got {pushed!r}"

@@ -7,6 +7,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 _USE_AFTER_FREE = (
     "object Buffer {\n"
     "    val id: Int\n"
@@ -56,7 +58,7 @@ async def _open(client, uri, text):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
 
 
@@ -68,7 +70,7 @@ async def _hover(client, uri, line, character):
                 position=types.Position(line=line, character=character),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     assert res is not None, f"no hover at {line}:{character}"
     contents = res.contents
@@ -83,7 +85,7 @@ async def _complete(client, uri, line, character):
                 position=types.Position(line=line, character=character),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     items = res.items if hasattr(res, "items") else (res or [])
     return [i.label for i in items]
@@ -181,7 +183,7 @@ async def _command(client, command, arguments):
         client.workspace_execute_command_async(
             types.ExecuteCommandParams(command=command, arguments=arguments),
         ),
-        timeout=10.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
 
 

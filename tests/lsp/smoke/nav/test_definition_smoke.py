@@ -11,6 +11,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_same_file_definition_returns_result(client, nav_fixture_dir):
@@ -35,10 +37,10 @@ async def test_same_file_definition_returns_result(client, nav_fixture_dir):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # Request definition at line 1, col ~5 (inside `greet` identifier).
     try:
@@ -49,10 +51,10 @@ async def test_same_file_definition_returns_result(client, nav_fixture_dir):
                     position=types.Position(line=1, character=5),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/definition did not respond within 5s")
+        pytest.fail(hung("textDocument/definition response"))
 
     # Result may be None, a Location, Location[], or LocationLink[]. Any
     # non-error response is accepted; the key invariant is the server
@@ -82,10 +84,10 @@ async def test_type_definition_on_primitive_returns_empty(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -95,10 +97,10 @@ async def test_type_definition_on_primitive_returns_empty(client, tmp_path):
                     position=types.Position(line=0, character=18),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/typeDefinition did not respond within 5s")
+        pytest.fail(hung("textDocument/typeDefinition response"))
 
     # Empty result is correct for primitive types.
     assert result is None or result == [] or (isinstance(result, list) and len(result) == 0), (
@@ -124,10 +126,10 @@ async def test_declaration_mirrors_definition(client, nav_fixture_dir):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         decl = await asyncio.wait_for(
@@ -137,10 +139,10 @@ async def test_declaration_mirrors_definition(client, nav_fixture_dir):
                     position=types.Position(line=1, character=5),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/declaration did not respond within 5s")
+        pytest.fail(hung("textDocument/declaration response"))
 
     # Response shape must be accepted.
     assert decl is None or isinstance(decl, (list, types.Location)) or hasattr(decl, "target_uri"), (

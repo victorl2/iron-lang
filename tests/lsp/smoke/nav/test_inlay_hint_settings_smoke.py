@@ -12,6 +12,8 @@ import pytest
 from lsprotocol import types
 from pytest_lsp import ClientServerConfig
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 SOURCE = """object P {
     val x: Int
     val y: Int
@@ -51,7 +53,7 @@ async def _hints(client, uri):
     hints = await asyncio.wait_for(client.text_document_inlay_hint_async(types.InlayHintParams(
         text_document=types.TextDocumentIdentifier(uri=uri),
         range=types.Range(start=types.Position(line=0, character=0),
-                          end=types.Position(line=len(LINES), character=0)))), timeout=10.0)
+                          end=types.Position(line=len(LINES), character=0)))), timeout=REQUEST_TIMEOUT_SECONDS)
     params = {(h.position.line + 1, h.label) for h in hints or []
               if h.kind == types.InlayHintKind.Parameter}
     typed = {(h.position.line + 1, h.label) for h in hints or []
@@ -136,17 +138,15 @@ async def test_configuration_change_turns_hints_off_and_refreshes(lsp_binary, tm
 
         client.workspace_did_change_configuration(types.DidChangeConfigurationParams(
             settings={"iron": {"inlayHints": {"bindingTypes": False}}}))
-        for _ in range(50):
-            if refreshes:
-                break
-            await asyncio.sleep(0.05)
-        assert refreshes, "no workspace/inlayHint/refresh after a settings change"
+        # The server handles its input in order and writes its output in
+        # order, so the refresh request it sends while handling the
+        # settings change is read before the answer to the next request.
         params, typed = await _hints(client, uri)
+        assert refreshes, "no workspace/inlayHint/refresh after a settings change"
         assert typed == set() and (20, "w:") in params
 
         client.workspace_did_change_configuration(types.DidChangeConfigurationParams(
             settings={"iron": {"inlayHints": {"bindingTypes": True, "parameterNames": False}}}))
-        await asyncio.sleep(0.2)
         params, typed = await _hints(client, uri)
         assert params == set() and (20, ": Int") in typed
 
@@ -154,7 +154,8 @@ async def test_configuration_change_turns_hints_off_and_refreshes(lsp_binary, tm
         count = len(refreshes)
         client.workspace_did_change_configuration(types.DidChangeConfigurationParams(
             settings={"iron": {"inlayHints": {"bindingTypes": True, "parameterNames": False}}}))
-        await asyncio.sleep(0.2)
+        # A refresh, had the server sent one, would be read before this answer.
+        await _hints(client, uri)
         assert len(refreshes) == count
     finally:
         await _stop(client)

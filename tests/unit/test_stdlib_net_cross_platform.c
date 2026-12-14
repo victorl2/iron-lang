@@ -11,7 +11,7 @@
  *   1. test_tcp_localhost_exchange     listen + spawn thread + dial + read 5B
  *   2. test_udp_localhost_exchange     bind srv/cli + sendto_v4 + recvfrom
  *   3. test_ipv4_ipv6_parse_format     parse valid v4/v6, reject garbage
- *   4. test_dns_localhost              lookup_host("localhost", 3000) >= 1 addr
+ *   4. test_dns_localhost              lookup_host("localhost", TEST_IO_TIMEOUT_MS) >= 1 addr
  *
  * Notes:
  *   - iron_runtime_init/shutdown per test (idempotent since 59-01c).
@@ -23,6 +23,7 @@
  */
 
 #include "unity.h"
+#include "support/test_timeouts.h"
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 #include "stdlib/iron_net.h"
@@ -84,7 +85,7 @@ static int xthread_create(IRON_XTHREAD *th, xthread_fn fn, void *arg) {
 }
 
 static int xthread_join(IRON_XTHREAD th) {
-    WaitForSingleObject(th, 5000);
+    WaitForSingleObject(th, TEST_IO_TIMEOUT_MS);
     CloseHandle(th);
     return 0;
 }
@@ -112,13 +113,13 @@ typedef struct {
 static void *tcp_server_fn(void *arg) {
     tcp_server_ctx_t *ctx = (tcp_server_ctx_t *)arg;
     Iron_Result_TcpSocket_Error ar =
-        Iron_TcpListener_accept_result(ctx->listener, 5000);
+        Iron_TcpListener_accept_result(ctx->listener, TEST_IO_TIMEOUT_MS);
     ctx->accept_rc = (int)ar.v1.code;
     if (ar.v1.code != 0) return NULL;
 
     const uint8_t msg[5] = {'h', 'e', 'l', 'l', 'o'};
     Iron_Result_Int_Error wr =
-        Iron_TcpSocket_write_result(ar.v0, msg, 5, 2000);
+        Iron_TcpSocket_write_result(ar.v0, msg, 5, TEST_IO_TIMEOUT_MS);
     ctx->write_rc = (int)wr.v1.code;
 
     Iron_TcpSocket_close(ar.v0);
@@ -162,14 +163,14 @@ void test_tcp_localhost_exchange(void) {
         "xthread_create for server failed");
 
     /* Dial the listener. */
-    Iron_Result_TcpSocket_Error dr = Iron_Net_tcp_dial_result(host, port, 5000);
+    Iron_Result_TcpSocket_Error dr = Iron_Net_tcp_dial_result(host, port, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, dr.v1.code,
         "tcp_dial to loopback should succeed");
 
     /* Read up to 16 bytes; expect exactly 5 ("hello"). */
     uint8_t buf[16] = {0};
     Iron_Result_Int_Error rr =
-        Iron_TcpSocket_read_result(dr.v0, buf, 16, 2000);
+        Iron_TcpSocket_read_result(dr.v0, buf, 16, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, rr.v1.code, "read should succeed");
     TEST_ASSERT_EQUAL_INT_MESSAGE(5, (int)rr.v0, "should read 5 bytes");
     TEST_ASSERT_EQUAL_MEMORY_MESSAGE("hello", buf, 5, "payload mismatch");
@@ -215,14 +216,14 @@ void test_udp_localhost_exchange(void) {
     Iron_String buf = iron_string_from_cstr("hello", 5);
     Iron_IPv4Addr loopback_v4 = { 127, 0, 0, 1 };
     Iron_Result_Int_NetError sr = Iron_Net_udp_sendto_v4_result(
-        cli.v0, buf, loopback_v4, (int64_t)srv_port, 1000);
+        cli.v0, buf, loopback_v4, (int64_t)srv_port, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, sr.v1.code, "sendto should succeed");
     TEST_ASSERT_EQUAL_INT_MESSAGE(5, (int)sr.v0, "should report 5 bytes sent");
 
     /* srv recvfrom. */
     uint8_t rbuf[32] = {0};
     Iron_UdpRecvResult rr =
-        Iron_UdpSocket_recvfrom_result(srv.v0, rbuf, sizeof(rbuf), 2000);
+        Iron_UdpSocket_recvfrom_result(srv.v0, rbuf, sizeof(rbuf), TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, rr.err.code, "recvfrom should succeed");
     TEST_ASSERT_EQUAL_INT_MESSAGE(5, (int)rr.nbytes, "should receive 5 bytes");
     TEST_ASSERT_EQUAL_MEMORY_MESSAGE("hello", rbuf, 5, "payload mismatch");
@@ -280,7 +281,7 @@ void test_ipv4_ipv6_parse_format(void) {
  * ────────────────────────────────────────────────────────────────────── */
 void test_dns_localhost(void) {
     Iron_String name = make_iron_string("localhost");
-    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 3000);
+    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, TEST_IO_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, r.v1.code,
         "lookup_host(localhost) should succeed");
     TEST_ASSERT_MESSAGE(r.v0.count >= 1,

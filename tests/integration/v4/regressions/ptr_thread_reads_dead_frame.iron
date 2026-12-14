@@ -2,7 +2,9 @@
 -- A spawned task reading a pointer to a local of a frame that returned:
 -- stack pointers read on another thread are checked against the owning
 -- thread's scopes (#538).
-import time
+-- The task waits on `go` until `start` has returned, and main waits on
+-- `done` until the task has read: nothing is ordered by a sleep (#1825).
+-- If the read does not stop the program, main prints and exits normally.
 object P {
     var hp: Int
     init(hp: Int) {
@@ -12,18 +14,21 @@ object P {
 object V {
     val p: *P
 }
-func start() {
+func start(go: Channel[Int], done: Channel[Int]) {
     val x = P(10)
     val v = V(x)
     spawn("t") {
-        Time.sleep(100)
+        val started: Int = go.recv()
         println("{v.p.hp}")
+        done.send(started)
         return 0
     }
 }
 func main() {
-    val m = Mutex(0)
-    start()
-    Time.sleep(400)
+    val go = Channel[Int](1)
+    val done = Channel[Int](1)
+    start(go, done)
+    go.send(1)
+    val read: Int = done.recv()
     println("main done")
 }

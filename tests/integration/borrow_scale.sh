@@ -10,8 +10,18 @@ export PATH="$(dirname "${IRON}"):${PATH}"
 WORK="$(mktemp -d -t iron-borrow-scale-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
-# Time limits in milliseconds, scaled for a sanitizer build of the compiler.
-LIMIT_MS=$(( 3000 * ${IRON_TEST_TIME_SCALE:-1} ))
+# The limit on one check, in milliseconds. A shape that is not handled in
+# time linear in the program takes hours (the innermost of 24 nested loops
+# walked 2^24 times), so in the suite the limit is ten minutes: it ends a
+# blow-up and no machine is slow enough to reach it (#1825). The three
+# seconds a check may really take are a performance check, applied with
+# IRON_PERF_ASSERT=1 (perf_borrow_scale, scripts/perf_manual.sh), scaled
+# for a sanitizer build of the compiler.
+if [ "${IRON_PERF_ASSERT:-0}" = 1 ]; then
+    LIMIT_MS=$(( 3000 * ${IRON_TEST_TIME_SCALE:-1} ))
+else
+    LIMIT_MS=600000
+fi
 command -v python3 >/dev/null 2>&1 || { echo "borrow_scale OK (skipped: no python3)"; exit 0; }
 
 package() {   # $1: name; the source on standard input (not through a pipe: it changes directory)

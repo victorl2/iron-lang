@@ -13,6 +13,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 async def initialize_workspace(client, init_params_factory, root):
     params = init_params_factory()
@@ -46,12 +48,12 @@ async def test_resolve_fills_documentation(raw_client, init_params_factory, tmp_
                 position=types.Position(line=2, character=7),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     items = completion.items if hasattr(completion, "items") else (completion or [])
     greet = next((item for item in items if item.label == "greet"), None)
     assert greet is not None
-    resolved = await asyncio.wait_for(raw_client.completion_item_resolve_async(greet), timeout=5.0)
+    resolved = await asyncio.wait_for(raw_client.completion_item_resolve_async(greet), timeout=REQUEST_TIMEOUT_SECONDS)
     assert resolved.documentation is not None
     assert "func greet(name: String)" in resolved.documentation.value
 
@@ -84,14 +86,14 @@ async def test_resolve_tolerates_stale_data(raw_client, init_params_factory, tmp
     if send_resolve is None:
         pytest.skip("pytest-lsp client missing completion_item_resolve_async")
     # First verify that the handle reaches the indexed declaration.
-    fresh = await asyncio.wait_for(send_resolve(item), timeout=5.0)
+    fresh = await asyncio.wait_for(send_resolve(item), timeout=REQUEST_TIMEOUT_SECONDS)
     assert fresh.documentation is not None
 
     item.data["content_hash"] = 0xDEADBEEFCAFEBABE
     try:
-        resolved = await asyncio.wait_for(send_resolve(item), timeout=5.0)
+        resolved = await asyncio.wait_for(send_resolve(item), timeout=REQUEST_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
-        pytest.fail("completionItem/resolve did not respond to stale handle")
+        pytest.fail(hung("completionItem/resolve response to a stale handle"))
 
     assert resolved is not None, "resolve returned None on stale handle"
     assert resolved.label == "main", "label must survive stale-data resolve"

@@ -2018,3 +2018,15 @@ add_executable(test_comments test_comments.c)
 target_link_libraries(test_comments iron_compiler unity)
 add_test(NAME test_comments COMMAND test_comments)
 set_tests_properties(test_comments PROPERTIES LABELS "unit")
+
+# The unit tests that also hold an upper limit on a measured time (a timed
+# wait that returns no later than so many milliseconds). The limit holds on
+# an idle machine only, so the suite does not assert it (#1825): these rows
+# run the same programs with IRON_PERF_ASSERT=1, by hand
+# (scripts/perf_manual.sh).
+foreach(_perf_unit test_runtime_deadline test_runtime_elastic_pool
+                   test_stdlib_net_dns test_stdlib_net_udp test_stdlib_net_tcp)
+    if(TARGET ${_perf_unit})
+        iron_perf_manual_test(perf_${_perf_unit} LABELS unit COMMAND ${_perf_unit})
+    endif()
+endforeach()

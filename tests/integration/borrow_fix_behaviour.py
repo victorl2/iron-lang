@@ -25,6 +25,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 LABELS = ("keeps-behaviour", "changes-effect-order", "vouch")
 DIRECTIVE = re.compile(r"^[ \t]*//iron:(borrow|strict)[ \t]*$", re.M)
+# How long one program may run. The programs take milliseconds; the limit
+# ends a hang and is far above what a busy machine needs (#1825).
+RUN_SECONDS = 300
 
 
 def check(ironc, path, cwd):
@@ -60,7 +63,7 @@ def run(ironc, text, work, name):
         return False, None, b.stdout.decode(errors="replace")
     try:
         p = subprocess.run([os.path.join(d, "prog")], cwd=d, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=RUN_SECONDS)
         return True, p.returncode, p.stdout.decode(errors="replace")
     except subprocess.TimeoutExpired:
         return True, "timeout", ""

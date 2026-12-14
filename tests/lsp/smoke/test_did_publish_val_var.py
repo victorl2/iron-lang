@@ -26,6 +26,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 # Bare assignment at statement position -- VAL-01 trigger.
 # Triggers IRON_ERR_MISSING_VAL_VAR=176 from src/analyzer/resolve.c
 # emit_undefined branch when ResolveCtx.is_assign_lhs is true.
@@ -48,7 +50,7 @@ async def test_missing_val_var_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (

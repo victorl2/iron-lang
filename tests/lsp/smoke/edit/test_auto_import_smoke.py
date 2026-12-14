@@ -24,8 +24,10 @@ import pytest_asyncio
 from lsprotocol import types
 from pytest_lsp import ClientServerConfig
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
 
-def _drain_diagnostics(client, timeout: float = 3.0):
+
+def _drain_diagnostics(client, timeout: float = REQUEST_TIMEOUT_SECONDS):
     """Swallow the first publishDiagnostics that follows didOpen."""
 
     async def _wait():
@@ -36,7 +38,7 @@ def _drain_diagnostics(client, timeout: float = 3.0):
                 timeout=timeout,
             )
         except asyncio.TimeoutError:
-            pass
+            pytest.fail(hung("publishDiagnostics"))
 
     return _wait()
 
@@ -143,7 +145,7 @@ async def test_auto_import_emits_edit_when_missing(client, tmp_path):
                 position=types.Position(line=1, character=6),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     items = result.items if hasattr(result, "items") else (result or [])
     if not items:
@@ -200,7 +202,7 @@ async def test_auto_import_dedup_when_already_imported(client, tmp_path):
                 position=types.Position(line=3, character=6),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     items = result.items if hasattr(result, "items") else (result or [])
     # When `import io` is already present, bucket 4 (stdlib) should
@@ -243,7 +245,7 @@ async def test_plaintext_when_client_lacks_snippet_support(lsp_binary, tmp_path)
                     position=types.Position(line=2, character=7),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         items = result.items if hasattr(result, "items") else (result or [])
         if not items:
@@ -287,7 +289,7 @@ async def test_snippet_when_client_supports_it(lsp_binary, tmp_path):
                     position=types.Position(line=2, character=7),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         items = result.items if hasattr(result, "items") else (result or [])
         if not items:

@@ -66,9 +66,10 @@ merges.** That holds for every merge, `gh pr merge --admin` included:
   headRefOid` the commit it belongs to.
 - A red check stops the merge. A test of the subset that fails on unchanged
   main as well is a bug of main: file it and fix it first. A test that
-  fails by the machine it runs on does not belong in the subset: take it
-  out and file it, as was done with `test_borrow_why_time` (#1794); do not
-  rerun the check until it happens to pass.
+  fails by the machine it runs on does not belong in any suite: file it
+  and fix it by the rule below ("No test asserts on wall-clock time"), as
+  was done with `test_borrow_why_time` (#1794, #1825); do not rerun the
+  check until it happens to pass.
 - A check that is still running, was cancelled or did not start is not a
   pass.
 - Run it locally as well, after the last rebase (`scripts/ci/quick.sh`):
@@ -85,6 +86,111 @@ rule and the times measured on the hosted runner.
 `quick` is not yet one of the required status checks of the `main` ruleset
 below, so GitHub itself does not refuse the merge: the rule is held by
 whoever merges.
+
+## No test asserts on wall-clock time
+
+A test of the suite passes or fails by what the code under test does, never
+by how fast the machine is (#1825). The owner's criterion: if the test
+execution takes three times as long, nothing breaks. A test whose result
+depends on the load of the machine either hides a real failure behind "it
+was just load" or blocks a correct change.
+
+The rule, for every test that CTest registers by default, every test of the
+quick subset and every test a workflow runs:
+
+1. **No assertion on an elapsed time, a ratio of times or a throughput.**
+   Not "the wait returned within 400 ms", not "`--why` takes at most five
+   times the calibration loop", not "the GPU is faster than the CPU". A
+   lower bound on a wait that must not return early ("not before 50 ms of
+   its 100") is fine: no load makes a wait shorter. A cost that must be
+   held is counted in instructions, as `test_ml_check_budget`,
+   `test_check_field_scaling`, `test_diagnostic_budget` and
+   `lsp_edit_budget` do; a count does not move with load.
+2. **No ordering by `sleep`.** Two threads, or a test and a server, are
+   ordered by something that waits for the other side: a channel, a latch,
+   a join, the port being open, the line in the log, the response to a
+   request sent after the one in question. A sleep may widen a window in
+   which a bug would show; it may not be what makes the expected result
+   come out.
+3. **A time limit ends a hang and does nothing else.** It is at least ten
+   times what the step usually takes, so that three times slower passes
+   comfortably, and its failure says "hung" or "timed out", not a wrong
+   result. For CTest's own `TIMEOUT`, `cmake/TestTimeouts.cmake` puts a
+   floor of 900 seconds (`IRON_TEST_TIMEOUT_FLOOR`, times
+   `IRON_TEST_TIMEOUT_SCALE`) under every test, so a test that takes up to
+   90 seconds needs no `TIMEOUT` of its own; a longer one names at least
+   ten times its usual time. Inside C tests the limit of a wait that must
+   succeed is `TEST_IO_TIMEOUT_MS` (`tests/support/test_timeouts.h`), in the
+   language server's pytest suite `REQUEST_TIMEOUT_SECONDS`
+   (`tests/lsp/smoke/request_timeout.py`). A wait that is expected to time
+   out keeps its own short value.
+4. **A retry is not a fix.** `scripts/ci/ctest_with_retry.sh` runs the
+   tests that failed a second time with fewer workers and names them
+   ("second pass required by"). A test on that list that passes the second
+   time depends on the load: file it and fix it by this rule. The load
+   check below does not retry.
+
+What holds it:
+
+- `test_timeout_policy` (in the quick subset) reads the registered tests
+  and fails when one has a limit under the floor, or when a performance
+  check is registered by default or is in the quick subset.
+- `scripts/ci/load_check.sh` runs the quick subset (`--full`: the whole
+  suite) once as it is and then three times with every processor it runs
+  on kept busy by three loops, without retries, and fails when a test fails
+  under load. It prints the measured slowdown of each run and the tests
+  that used more than half of their limit. Run it after adding a test that
+  waits for anything, and before a release:
+
+  ```sh
+  scripts/ci/quick.sh && scripts/ci/load_check.sh           # the quick subset
+  scripts/ci/load_check.sh --full --build-dir build         # the whole suite
+  ```
+
+- `scripts/ci/timeout_margin.py BUILD_DIR JUNIT.xml` names the tests of any
+  run that took more than a tenth of their limit.
+
+### Performance checks are run by hand and are not a gate
+
+The tests that do assert on a time are performance checks. They are meant
+to be run now and then, on an idle machine, and they are not part of the
+default suite, of the quick subset or of any workflow; a failure of one
+blocks nothing. They carry the CTest label `perf-manual` and are registered
+only in a build configured with `-DIRON_PERF_TESTS=ON`. One command
+configures such a build in `build-perf`, builds it and runs them one at a
+time:
+
+```sh
+scripts/perf_manual.sh                # all of them
+scripts/perf_manual.sh --list         # their names
+scripts/perf_manual.sh -- -R '^test_borrow_why_time$'
+```
+
+| Test | What it limits |
+|---|---|
+| `test_borrow_why_time` | `iron check --why` and `iron.borrowWhy` against work timed in the same rounds (#1154) |
+| `perf_borrow_cost` | the borrow pass: milliseconds per function, share of the check, warm and cold against uncached (#959) |
+| `perf_check_cost` | `ironc check` in milliseconds per declared function (#1165, #1182) |
+| `perf_borrow_scale` | three seconds for each program shaped to cost more than its size |
+| `perf_http_keep_alive_latency` | 15 ms a request on a persistent connection (#520) |
+| `perf_lsp_parent_death`, `perf_parent_death_detection` | `ironls` exits within two seconds of its input closing, five of its parent dying |
+| `perf_ml_gpu` | a matmul is faster on the GPU than on the CPU (needs CUDA) |
+| `perf_windows_broker_rate` | 50,000 callbacks a second from the stand-in library to the Iron client (needs Wine) |
+| `reflection_hash_benchmark` | the derived hash at most twice as slow as the hand-written one |
+| `benchmark_smoke`, `benchmark_full` (`--full`), `benchmark_process_regressions` | Iron against C per benchmark problem, and the harness that times them |
+| `perf_test_runtime_deadline`, `perf_test_runtime_elastic_pool`, `perf_test_stdlib_net_dns`, `perf_test_stdlib_net_udp`, `perf_test_stdlib_net_tcp` | a timed wait returns no later than a few hundred milliseconds after its time |
+
+A script that has both kinds of check keeps its time limits behind
+`IRON_PERF_ASSERT=1`, which these tests set: without it the same script
+runs in the suite and checks only what does not depend on the machine
+(`test_borrow_why_lsp`, `test_borrow_cost`, `test_check_cost`,
+`test_borrow_scale`, `reflection_hash_matches_manual`). A new test that
+measures a time goes here, through `iron_perf_manual_test()` in
+`CMakeLists.txt`, and nowhere else.
+
+The latency and memory-growth measurements of the language server
+(`tests/lsp/slos`, `tests/lsp/soak`) and the Benchmark and build-time
+workflows are outside CTest and were already informational.
 
 ## Required status checks
 

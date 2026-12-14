@@ -1,8 +1,11 @@
 -- Http.poller serves more keep-alive clients than there are pool workers
--- (#521), and persistent HttpClient requests no longer wait ~40 ms each for
--- a delayed ACK (#520): requests and responses leave in one write.
+-- (#521): every request of every client is answered, on the connections
+-- the clients opened. That a request does not wait ~40 ms for a delayed
+-- ACK (#520) is a time, and no fixture passes or fails by a time (#1825):
+-- tests/perf/http_keep_alive_latency.iron checks it, by hand. The time
+-- limits here end a hang; the poller keeps idle connections for longer
+-- than any machine takes over the requests in between.
 import http
-import time
 
 val STOP = Mutex(0)
 
@@ -19,13 +22,13 @@ func stopped(f: shared Flag) -> Bool {
 }
 
 func serve_one(poller: HttpPoller, connection: HttpConnection) -> Int {
-    val request = HttpConnection.read_request(connection, 16384, 65536, 5000)
+    val request = HttpConnection.read_request(connection, 16384, 65536, 120000)
     if request.error != 0 {
         poller.discard(connection)
         return 0
     }
     val body = "\{\"len\":{request.body.len()}}"
-    val sent = HttpConnection.send_response_keep_alive(connection, Http.json_response(200, body), request.keep_alive, 5000)
+    val sent = HttpConnection.send_response_keep_alive(connection, Http.json_response(200, body), request.keep_alive, 120000)
     if sent == 0 and request.keep_alive {
         poller.park(connection)
     } else {
@@ -35,25 +38,20 @@ func serve_one(poller: HttpPoller, connection: HttpConnection) -> Int {
 }
 
 -- One client: its own persistent connection, `n` POSTs. Returns the number
--- answered correctly, or -1 when the mean latency is out of line.
+-- answered correctly.
 func client(port: Int, n: Int) -> Int {
-    val opened = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, 30000)
+    val opened = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, 120000)
     if opened.error != 0 {
         return 0
     }
     var ok = 0
-    val t0 = Time.now_ms()
     for i in range(n) {
-        val r = HttpClient.request(opened.client, "POST", "/echo", "Content-Type: application/json", "\{\"i\":{i}}", 65536, 5000)
+        val r = HttpClient.request(opened.client, "POST", "/echo", "Content-Type: application/json", "\{\"i\":{i}}", 65536, 120000)
         if r.error == 0 and r.status == 200 and r.body.starts_with("\{\"len\":") {
             ok += 1
         }
     }
-    val elapsed = Time.now_ms() - t0
     HttpClient.close(opened.client)
-    if elapsed > n * 15 {
-        return -1
-    }
     return ok
 }
 
@@ -65,7 +63,7 @@ func main() {
     }
     val server = listening.server
     val port = HttpServer.port(server)
-    val poller = Http.poller(server, 10000)
+    val poller = Http.poller(server, 600000)
     val flag = shared Flag()
     val loop = spawn("accept") {
         while not stopped(flag) {
@@ -99,15 +97,15 @@ func main() {
     -- Idle connections stay parked off the workers while many more open.
     var opened: [HttpClient] = []
     for i in range(40) {
-        val o = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, 30000)
-        val r = HttpClient.request(o.client, "GET", "/", "", "", 65536, 5000)
+        val o = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, 120000)
+        val r = HttpClient.request(o.client, "GET", "/", "", "", 65536, 120000)
         if r.error == 0 and r.status == 200 {
             total += 1
         }
         opened.push(o.client)
     }
     for o in opened {
-        val r = HttpClient.request(o, "GET", "/", "", "", 65536, 5000)
+        val r = HttpClient.request(o, "GET", "/", "", "", 65536, 120000)
         if r.error == 0 and r.status == 200 {
             total += 1
         }

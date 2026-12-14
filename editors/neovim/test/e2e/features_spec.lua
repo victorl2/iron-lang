@@ -12,6 +12,12 @@
 local root = vim.fn.getcwd() -- harness.sh cds to the checkout root
 local fixture = root .. '/tests/editors/fixtures/features.iron'
 
+-- The limit of a wait for something ironls must do (attach, answer a
+-- request, publish diagnostics). It ends a hang: a hosted runner can be many
+-- times slower than a developer's machine, and that is not a failure
+-- (#1825, #1808).
+local HANG_MS = 120000
+
 local state = {}
 
 local function setup_once()
@@ -30,7 +36,7 @@ local function setup_once()
   vim.lsp.enable('ironls')
   vim.cmd('edit ' .. fixture)
   state.buf = vim.api.nvim_get_current_buf()
-  vim.wait(5000, function()
+  vim.wait(HANG_MS, function()
     state.client = vim.lsp.get_clients({ bufnr = state.buf, name = 'ironls' })[1]
     return state.client ~= nil and state.client.initialized
   end, 20)
@@ -55,7 +61,7 @@ local function find(text, offset)
 end
 
 local function request(method, params)
-  local r = state.client:request_sync(method, params, 5000, state.buf)
+  local r = state.client:request_sync(method, params, HANG_MS, state.buf)
   assert(r, method .. ' timed out')
   assert(not r.err, method .. ' failed: ' .. vim.inspect(r.err))
   return r.result
@@ -118,17 +124,17 @@ describe('iron-lsp in Neovim', function()
 
   it('starts with no diagnostics and reports an error once, while typing', function()
     reset()
-    vim.wait(15000, function() return #errors() == 0 end, 50)
+    vim.wait(HANG_MS, function() return #errors() == 0 end, 50)
     assert.are.equal(0, #errors(), vim.inspect(errors()))
     local l = find('val total')
     set_line(l, '    val total: Int = undefined_thing')
-    assert.is_true(vim.wait(15000, function() return #errors() > 0 end, 50),
+    assert.is_true(vim.wait(HANG_MS, function() return #errors() > 0 end, 50),
       'no diagnostic after typing an undefined name')
     -- Exactly one: push and pull diagnostics must not both be shown.
     vim.wait(800)
     assert.are.equal(1, #errors(), vim.inspect(errors()))
     reset()
-    assert.is_true(vim.wait(15000, function() return #errors() == 0 end, 50),
+    assert.is_true(vim.wait(HANG_MS, function() return #errors() == 0 end, 50),
       'diagnostic did not clear after undoing the edit')
   end)
 
@@ -244,7 +250,7 @@ describe('iron-lsp in Neovim', function()
     local tokens = request('textDocument/semanticTokens/full', { textDocument = { uri = state.uri } })
     assert.is_true(#tokens.data > 0)
     local l, c = find('area(2.0', 1)
-    local found = vim.wait(15000, function()
+    local found = vim.wait(HANG_MS, function()
       for _, t in ipairs(vim.lsp.semantic_tokens.get_at_pos(state.buf, l, c) or {}) do
         if t.type == 'function' then return true end
       end
@@ -272,7 +278,7 @@ describe('iron-lsp in Neovim', function()
     reset()
     local l = find('val total')
     set_line(l, ' val total = area(2.0, 3.0)')
-    vim.lsp.buf.format({ bufnr = state.buf, async = false, timeout_ms = 5000 })
+    vim.lsp.buf.format({ bufnr = state.buf, async = false, timeout_ms = HANG_MS })
     assert.are.equal('    val total = area(2.0, 3.0)',
       vim.api.nvim_buf_get_lines(state.buf, l, l + 1, false)[1])
     reset()
@@ -282,7 +288,7 @@ describe('iron-lsp in Neovim', function()
     reset()
     local l = find('println("{origin')
     vim.api.nvim_buf_set_lines(state.buf, l, l, false, { '    println(totl)' })
-    assert.is_true(vim.wait(15000, function() return #errors() > 0 end, 50))
+    assert.is_true(vim.wait(HANG_MS, function() return #errors() > 0 end, 50))
     local d = errors()[1].user_data.lsp
     local actions = request('textDocument/codeAction', {
       textDocument = { uri = state.uri }, range = d.range,

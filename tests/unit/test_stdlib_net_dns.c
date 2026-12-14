@@ -11,6 +11,7 @@
  */
 
 #include "unity.h"
+#include "support/test_timeouts.h"
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 #include "stdlib/iron_net.h"
@@ -41,7 +42,7 @@ static Iron_String make_iron_string(const char *s) {
 /* ── Test 1: localhost resolves ───────────────────────────────────────── */
 void test_dns_localhost(void) {
     Iron_String name = make_iron_string("localhost");
-    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 2000);
+    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 60000);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, r.v1.code,
         "lookup_host(localhost) should succeed");
     TEST_ASSERT_MESSAGE(r.v0.count >= 1,
@@ -59,7 +60,7 @@ void test_dns_localhost(void) {
 void test_dns_bad_host(void) {
     Iron_String name = make_iron_string(
         "no-such-domain.invalid.testing.example");
-    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 2000);
+    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 60000);
     int code = r.v1.code;
     TEST_ASSERT_MESSAGE(
         code == IRON_ERR_NET_BAD_HOST ||
@@ -74,16 +75,25 @@ void test_dns_bad_host(void) {
 
 /* ── Test 3: synthetic slow worker + abandoned-flag timeout path ─────── */
 
-static void slow_worker_fn(void *arg) {
-    (void)arg;
-    /* Sleep ~500ms then signal via the wait struct. We want the wait to
-     * time out long before the worker finishes. */
+/* The worker stays in its work until the test lets it go: the wait below
+ * times out because the worker is held, not because it is slower than the
+ * wait, and the wait struct is destroyed only after the worker has left it
+ * (#1825: both were ordered by sleeps before). */
+#include <stdatomic.h>
+static atomic_int g_slow_worker_release;
+
+static void test_pause_ms(int ms) {
 #ifdef _WIN32
-    Sleep(500);
+    Sleep((DWORD)ms);
 #else
-    struct timespec ts = { 0, 500 * 1000 * 1000 };
+    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000 * 1000 };
     nanosleep(&ts, NULL);
 #endif
+}
+
+static void slow_worker_fn(void *arg) {
+    (void)arg;
+    while (!atomic_load(&g_slow_worker_release)) test_pause_ms(1);
 }
 
 void test_dns_timeout_synthetic(void) {
@@ -93,17 +103,22 @@ void test_dns_timeout_synthetic(void) {
     Iron_PoolWait *w = Iron_poolwait_create();
     TEST_ASSERT_NOT_NULL(w);
 
+    atomic_store(&g_slow_worker_release, 0);
     Iron_pool_submit_wait(Iron_io_pool, slow_worker_fn, NULL, w);
 
     uint64_t t0 = Iron_monotonic_now_ms();
     int rc = Iron_poolwait_wait_ms(w, 100);
     uint64_t t1 = Iron_monotonic_now_ms();
 
-    /* rc should be 0 (timeout). We allow a generous band (50..400ms). */
+    /* rc should be 0 (timeout), and not before the time was up. How late
+     * the wait returns is the scheduler's business: no upper limit. */
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, "wait_ms should return 0 (timeout)");
     uint64_t elapsed = t1 - t0;
-    TEST_ASSERT_MESSAGE(elapsed >= 50 && elapsed <= 400,
-        "wait_ms elapsed should be in [50,400]ms");
+    TEST_ASSERT_MESSAGE(elapsed >= 50,
+        "wait_ms returned before its timeout (< 50 ms of 100)");
+    if (test_perf_assert()) {   /* perf-manual: an idle machine only */
+        TEST_ASSERT_MESSAGE(elapsed <= 400, "wait_ms returned after 400 ms");
+    }
 
     /* Caller abandons and marks the worker leaked. */
     Iron_poolwait_set_abandoned(w);
@@ -113,23 +128,24 @@ void test_dns_timeout_synthetic(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(leaked_before + 1, leaked_after,
         "leaked_count should increment by 1");
 
-    /* We intentionally leak `w` here — the slow_worker_fn will call
-     * Iron_poolwait_worker_finish(w, NULL, NULL) on the abandoned branch
-     * which just frees nothing (NULL result) and returns without touching
-     * w. To avoid use-after-free, sleep past the worker's deadline before
-     * destroying the wait struct. */
-#ifdef _WIN32
-    Sleep(700);
-#else
-    struct timespec slp = { 0, 700 * 1000 * 1000 };
-    nanosleep(&slp, NULL);
-#endif
+    /* Let the worker go. It calls Iron_poolwait_worker_finish(w, NULL,
+     * NULL) on the abandoned branch, which marks w completed under w's
+     * lock and does not touch w afterwards: once completed reads true the
+     * struct is ours to destroy. */
+    atomic_store(&g_slow_worker_release, 1);
+    uint64_t w0 = Iron_monotonic_now_ms();
+    while (!Iron_poolwait_completed(w) &&
+           Iron_monotonic_now_ms() - w0 < 120000) {
+        test_pause_ms(1);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(Iron_poolwait_completed(w),
+        "hung: the released worker did not finish within 120 s");
     Iron_poolwait_destroy(w);
 
     /* Now verify a subsequent lookup still works (replacement worker
      * spawn path). */
     Iron_String name = make_iron_string("localhost");
-    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 2000);
+    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 60000);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, r.v1.code,
         "subsequent lookup_host should still succeed after leak");
     if (r.v0.items) free(r.v0.items);
@@ -141,7 +157,7 @@ void test_dns_timeout_synthetic(void) {
 static void *concurrent_dns_thread(void *arg) {
     int *rc_out = (int *)arg;
     Iron_String name = iron_string_from_cstr("localhost", 9);
-    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 5000);
+    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 60000);
     *rc_out = (int)r.v1.code;
     if (r.v0.count == 0) *rc_out = -1;
     if (r.v0.items) free(r.v0.items);
@@ -177,7 +193,7 @@ void test_dns_runs_on_io_pool(void) {
     /* Observe live_thread_count on Iron_io_pool before/after. */
     int before = Iron_pool_live_thread_count(Iron_io_pool);
     Iron_String name = make_iron_string("localhost");
-    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 2000);
+    Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, 60000);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, r.v1.code, "lookup should succeed");
     int after = Iron_pool_live_thread_count(Iron_io_pool);
 

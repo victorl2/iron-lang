@@ -18,7 +18,7 @@ import pathlib
 import pytest
 from lsprotocol import types
 
-from request_timeout import REQUEST_TIMEOUT_SECONDS
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
 
 
 FIXTURE_DIR = (
@@ -90,10 +90,10 @@ async def test_rename_same_name_short_circuit(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     result = await asyncio.wait_for(
         client.text_document_rename_async(
@@ -103,7 +103,7 @@ async def test_rename_same_name_short_circuit(client, tmp_path):
                 new_name="foo",
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     # Either a WorkspaceEdit with zero edits, or None.
     edits = _count_edits(result)
@@ -132,10 +132,10 @@ async def test_rename_single_doc_local(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     result = await asyncio.wait_for(
         client.text_document_rename_async(
@@ -145,7 +145,7 @@ async def test_rename_single_doc_local(client, tmp_path):
                 new_name="bar",
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     files = _files_touched(result)
     # Accept 0 (graceful-no-match) or 1 (single-file rename) — not >1.
@@ -187,10 +187,10 @@ async def test_rename_cross_file_workspace(client):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # "do_work" in main.iron line 3 ("    val x = lib.do_work(42)"):
     # 0-indexed line 3, char ~20.

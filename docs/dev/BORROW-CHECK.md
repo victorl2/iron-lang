@@ -937,12 +937,16 @@ threshold a cold cache cost 1.6 times no cache over this corpus. The
 threshold is where the saving is clear of the fixed cost, and it applies
 to the table on disk only: the language server's table has no file.
 
-`test_borrow_cost` runs the script in the test suite with wide limits
-(the uncached pass at most half of the unchecked check over the corpus, no
-single pass over 250 ms, the warm pass at most 1.25 times and the cold
-pass at most 1.75 times the uncached one), so it fails on a rule that
-becomes quadratic, or on stored results that stop paying, and not on a
-loaded machine.
+`perf_borrow_cost` runs the script with wide limits (the uncached pass at
+most half of the unchecked check over the corpus, no single pass over
+250 ms, the warm pass at most 1.25 times and the cold pass at most 1.75
+times the uncached one), so it fails on a rule that becomes quadratic, or
+on stored results that stop paying. Wide as they are, the limits are
+times, and a loaded machine did fail them: it is a performance check run
+by hand (`scripts/perf_manual.sh`, docs/dev/ci-gates.md), not a test of the
+suite (#1825). In the suite `test_borrow_cost` runs the script once
+without limits: every file is checked in each of the four ways and the
+pass reports its time.
 
 ## The randomized differential test
 
@@ -3318,7 +3322,10 @@ the front end (type checking runs twice in a package with generics, about
 20 ms each), the borrow pass on stored results (about 25 ms: summaries,
 keys, the functions analyzed again) and the passes after it; `--why`
 itself takes well under a millisecond. `tests/integration/borrow_why_time.py`
-(`test_borrow_why_time`) times `iron check --why` on `apps/inventory` and
+(`test_borrow_why_time`, a performance check run by hand with
+`scripts/perf_manual.sh`, #1825; in the suite the same script is
+`test_borrow_why_lsp` and asserts no time) times `iron check --why` on
+`apps/inventory` and
 `iron.borrowWhy` on an unchanged document against work timed in the same
 rounds, since a shared machine is several times slower than an idle one:
 a fixed piece of Python work (about 23 ms idle; `--why` may take 5 times

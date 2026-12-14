@@ -9,6 +9,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 SOURCE = """object Counter {
     var n: Int
 
@@ -56,7 +58,7 @@ async def test_hover_shows_member_doc(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     doc = types.TextDocumentIdentifier(uri=uri)
     for pos, expected in [(_pos(23, "bump"), "Adds one to the count."),

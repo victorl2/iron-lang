@@ -37,7 +37,9 @@ if [ -n "${2:-}" ]; then
 fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCALE=${IRON_TEST_TIMEOUT_SCALE:-1}
-TIMEOUT=$((120 * SCALE))
+# Ends a program that hangs. litmus_atomic takes 0.4 s alone and 85 s with
+# ten busy loops on its processors (each hand-over waits for a time slice).
+TIMEOUT=$((1200 * SCALE))
 WATCHDOG=$(command -v timeout || command -v gtimeout || true)
 work="$(mktemp -d "${TMPDIR:-/tmp}/iron_ordering.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT

@@ -109,12 +109,13 @@ def main():
         command = [compiler, "build", "boundary.iron", "-o", "boundary"]
         if args.mode != "optimized":
             command.append("--no-optimize" if args.mode == "noopt" else "--release")
-        build = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=90)
+        build = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=900)
         if build.returncode:
             sys.stderr.write(build.stdout + build.stderr)
             return 1
+        # Hang guards, far above the seconds a build and a run take (#1825).
         run = subprocess.run([str(root / "boundary")], cwd=root, env=env,
-                             capture_output=True, text=True, timeout=15)
+                             capture_output=True, text=True, timeout=300)
         if run.returncode or run.stdout != expected or run.stderr:
             sys.stderr.write(run.stderr)
             sys.stderr.writelines(difflib.unified_diff(expected.splitlines(True), run.stdout.splitlines(True),

@@ -11,6 +11,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 
 _BAD = 'fun main() {\n    val x: Int = "pulled"\n}\n'
 
@@ -28,7 +30,7 @@ async def test_pull_matches_push(client, tmp_path):
     # Wait for the initial push.
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     pushed = client.diagnostics.get(uri, [])
     assert len(pushed) >= 1

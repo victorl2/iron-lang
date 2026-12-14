@@ -31,7 +31,9 @@ suite('iron-lsp e2e: diag_error fixture', () => {
     const doc = await vscode.workspace.openTextDocument(fixture);
     await vscode.window.showTextDocument(doc);
 
-    const deadline = Date.now() + 10_000;
+    // A hang guard (#1825): a cold ironls on a hosted runner is slow, and
+    // that is not a failure.
+    const deadline = Date.now() + 120_000;
     let diags: readonly vscode.Diagnostic[] = [];
     while (Date.now() < deadline) {
       diags = vscode.languages.getDiagnostics(doc.uri);
@@ -41,7 +43,7 @@ suite('iron-lsp e2e: diag_error fixture', () => {
 
     assert.ok(
       diags.length > 0,
-      `expected >= 1 diagnostic within 10s, got 0 (is ironls on PATH? IRONLS_PATH=${process.env.IRONLS_PATH ?? '<unset>'})`
+      `hung: no diagnostic within 120 s (is ironls on PATH? IRONLS_PATH=${process.env.IRONLS_PATH ?? '<unset>'})`
     );
     assert.ok(
       diags.some((d) => d.severity === vscode.DiagnosticSeverity.Error),

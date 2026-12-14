@@ -22,8 +22,10 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
 
-def _drain_diagnostics(client, timeout: float = 3.0):
+
+def _drain_diagnostics(client, timeout: float = REQUEST_TIMEOUT_SECONDS):
     async def _wait():
         try:
             await asyncio.wait_for(
@@ -32,7 +34,7 @@ def _drain_diagnostics(client, timeout: float = 3.0):
                 timeout=timeout,
             )
         except asyncio.TimeoutError:
-            pass
+            pytest.fail(hung("publishDiagnostics"))
     return _wait()
 
 
@@ -86,7 +88,7 @@ async def test_organize_imports_only_filter_returns_source_action(
                 ),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     actions = result or []
     # Filter to organizeImports kind; there must be exactly one.
@@ -152,7 +154,7 @@ async def test_organize_imports_resolve_produces_edit(client, tmp_path):
                 ),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     actions = result or []
     if not actions:
@@ -162,12 +164,12 @@ async def test_organize_imports_resolve_produces_edit(client, tmp_path):
     try:
         resolved = await asyncio.wait_for(
             client.code_action_resolve_async(org),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except AttributeError:
         resolved = await asyncio.wait_for(
             client.send_request_async("codeAction/resolve", org),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     assert resolved is not None
     edit = getattr(resolved, "edit", None)
@@ -238,7 +240,7 @@ async def test_default_code_action_request_omits_organize(client, tmp_path):
                 context=types.CodeActionContext(diagnostics=[]),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     actions = result or []
     for a in actions:
@@ -284,7 +286,7 @@ async def test_only_quickfix_filter_omits_organize(client, tmp_path):
                 ),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     actions = result or []
     for a in actions:

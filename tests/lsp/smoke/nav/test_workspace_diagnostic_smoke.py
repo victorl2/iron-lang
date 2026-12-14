@@ -19,6 +19,8 @@ import asyncio
 
 import pytest
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_workspace_diagnostic_pull_ok(client, tmp_path):
@@ -43,10 +45,10 @@ async def test_workspace_diagnostic_pull_ok(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     try:
         result = await asyncio.wait_for(
@@ -55,10 +57,10 @@ async def test_workspace_diagnostic_pull_ok(client, tmp_path):
                     previous_result_ids=[],
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("workspace/diagnostic did not respond within 5s")
+        pytest.fail(hung("workspace/diagnostic response"))
 
     # Server MUST respond with a WorkspaceDiagnosticReport (has .items).
     assert result is not None, "workspace/diagnostic response was None"

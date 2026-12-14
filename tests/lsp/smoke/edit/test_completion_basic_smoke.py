@@ -14,6 +14,8 @@ import pathlib
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS, hung
+
 
 @pytest.mark.asyncio
 async def test_completion_provider_advertised(raw_client, init_params_factory):
@@ -58,10 +60,10 @@ async def test_completion_returns_items(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # Cursor after "pri" on the 3rd line (0-indexed line=2). "pri" starts
     # at column 4 so the cursor (end of prefix) is column 7.
@@ -73,10 +75,10 @@ async def test_completion_returns_items(client, tmp_path):
                     position=types.Position(line=2, character=7),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pytest.fail("textDocument/completion did not respond within 5s")
+        pytest.fail(hung("textDocument/completion response"))
 
     assert result is not None, "completion returned None"
     # Accept both CompletionList and plain list/tuple shapes. pytest-lsp
@@ -115,10 +117,10 @@ async def test_completion_items_carry_required_fields(client, tmp_path):
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
 
     # Cursor after "va" on line 2 (0-indexed) — should surface `val`/`var`
     # keyword candidates at minimum.
@@ -129,7 +131,7 @@ async def test_completion_items_carry_required_fields(client, tmp_path):
                 position=types.Position(line=2, character=6),
             ),
         ),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     items = result.items if hasattr(result, "items") else (result or [])
     if not items:
@@ -167,10 +169,10 @@ async def test_completion_offers_only_imported_modules(client, tmp_path, imports
     try:
         await asyncio.wait_for(
             client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        pass
+        pytest.fail(hung("publishDiagnostics"))
     first = imports.count("\n") + 1
 
     async def labels(line, character):
@@ -181,7 +183,7 @@ async def test_completion_offers_only_imported_modules(client, tmp_path, imports
                     position=types.Position(line=line, character=character),
                 ),
             ),
-            timeout=5.0,
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         items = result.items if hasattr(result, "items") else result
         return {item.label for item in items or ()}

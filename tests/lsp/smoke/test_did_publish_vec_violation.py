@@ -33,6 +33,8 @@ import asyncio
 import pytest
 from lsprotocol import types
 
+from request_timeout import REQUEST_TIMEOUT_SECONDS
+
 # VEC-04 trigger: [Int; 3] declaration with 2-element array literal.
 # Triggers IRON_ERR_VEC_STRICT_LENGTH_MISMATCH=282 from
 # src/analyzer/typecheck.c VAL_DECL / VAR_DECL arm (the !types_assignable
@@ -98,7 +100,7 @@ async def test_vec_04_strict_mismatch_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
@@ -139,7 +141,7 @@ async def test_vec_283_bounded_to_fixed_publishes(client, tmp_path):
     )
     await asyncio.wait_for(
         client.wait_for_notification(types.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS),
-        timeout=5.0,
+        timeout=REQUEST_TIMEOUT_SECONDS,
     )
     diags = client.diagnostics.get(uri, [])
     assert len(diags) >= 1, (
