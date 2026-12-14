@@ -1,0 +1,297 @@
+# Binding a Windows library that calls back on its own threads
+
+This guide shows how an Iron program for 64-bit Windows loads a foreign DLL
+at run time, calls its exports and receives the callbacks the DLL fires
+from threads it owns, and how to run that program under Wine on Linux. It
+is the pattern for a market-data or order-routing library that ships only
+as a Windows DLL.
+
+Everything here is exercised by a test in the repository:
+[tests/windows/broker](../tests/windows/broker/README.md) holds a stand-in
+library, the adapter, the Iron program and a harness that builds and runs
+them. Copy from it.
+
+## What you need
+
+| | |
+|---|---|
+| `ironc` and `iron` | with the toolchain they pin (`ironc toolchain path`) |
+| the Windows runtime | downloaded by `ironc` on the first `--target=windows-x86_64` build of a released version |
+| Wine | a 64-bit Wine; the test uses Wine 9.0 |
+
+You do not need the Windows SDK, Visual Studio or a Windows machine. You
+need a MinGW-w64 compiler only if you build a DLL of your own, as the test
+does for its stand-in.
+
+## The three parts
+
+A binding has three parts, and each has one job.
+
+1. **The adapter**, a C file you write. It is the only code that knows the
+   library's C interface and Iron's. It loads the DLL, looks up its
+   exports, gives the library C callback functions, and turns each callback
+   into one call of an Iron function value. It converts text and reads the
+   library's records.
+2. **The binding module**, an Iron file. It declares the adapter's
+   functions with `extern func` and wraps them in an object marked
+   `//iron:noborrow`. Every raw call lives here.
+3. **The application**, ordinary checked Iron. It registers a handler and
+   reads events from a channel. It needs no annotation.
+
+Iron cannot do the adapter's work itself today: it cannot call a function
+pointer it got from `GetProcAddress`, an Iron function value is not a C
+function pointer, and it has no declaration for a packed record or a
+UTF-16 string.
+
+## The adapter
+
+Start from [adapter.c](../tests/windows/broker/adapter.c). It includes the
+library's header and Iron's runtime header, and declares the handful of
+Win32 functions it calls itself, so it compiles without any system header.
+
+### Loading the library
+
+```c
+g_module = LoadLibraryW(wide_path);
+if (!g_module) { /* report GetLastError(): 126 is "module not found" */ }
+initialize = (SbInitializeFn)GetProcAddress(g_module, "SbInitialize");
+if (!initialize) { /* report the name: 127 is "procedure not found" */ }
+```
+
+Look up every export before calling any of them, and report the first one
+that is missing by name. Return a code to Iron and let the Iron program
+decide what to do; the test's program prints the reason and exits with
+status 3.
+
+### The handler
+
+An Iron function value is two words, `Iron_Closure { void *env; void (*fn)(void *); }`.
+To call it, cast `fn` to the real signature, which takes the environment
+first and then the parameters in order:
+
+| Iron parameter | C parameter |
+|---|---|
+| `Int` | `int64_t` |
+| `Float` | `double` |
+| `String` | `Iron_String`, by value |
+
+These three are what the test passes; keep a handler to them.
+
+```c
+/* threadsafe func(Int, Int, Float, String) -> Void */
+typedef void (*Handler)(void *env, int64_t kind, int64_t sequence, double price, Iron_String text);
+
+Iron_String s = iron_string_from_cstr(utf8, byte_count);   /* copies */
+((Handler)(void *)g_handler.fn)(g_handler.env, kind, sequence, price, s);
+iron_string_release(&s);
+```
+
+Nothing checks the C typedef against the Iron declaration: write the Iron
+type next to the typedef, as above.
+
+### Rules for the adapter
+
+Each rule below is there because breaking it failed in the test or would
+corrupt memory silently.
+
+1. **Retain the handler before the library can call it, release it after
+   the library has stopped.** Call `iron_closure_retain` before the
+   library's initialise call, because callbacks begin before that call
+   returns. Call `iron_closure_release` only after the library's finalise
+   call has returned, and only if the library promises that no callback
+   arrives after it.
+2. **Adopt every thread.** Call `iron_thread_adopt()` at the start of every
+   callback and do not enter Iron when it returns false. It is one
+   thread-local test after the first call on a thread.
+3. **Keep nothing the library lent you.** A string or record passed to a
+   callback belongs to the library and is valid until the callback returns.
+   Convert or copy it before calling the handler.
+4. **Read the library's records in C.** A record declared under
+   `#pragma pack` has fields at offsets an Iron `object` cannot describe.
+   Read the fields in the adapter and pass scalars on. Put a
+   `_Static_assert` on `sizeof` and on each `offsetof` you rely on. A
+   naturally aligned record can be mirrored by an Iron `object` with the
+   same fields in the same order, passed by value or read through
+   `*unchecked T`, but nothing verifies the match.
+5. **Convert text at the boundary.** Iron strings are UTF-8. Use
+   `WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, ...)` on the way in
+   and `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, ...)` on the way
+   out, and decide what a failed conversion does. Pass the unit count for
+   a counted buffer and `-1` for a NUL-terminated one. For a buffer the
+   library fills, ask for the size, then pass exactly that size, and use
+   the result only if the library filled that many units.
+   A `String` passed to an `extern func` arrives as a NUL-terminated
+   `const char *`, so a string with a zero byte in it is cut short there.
+6. **Open the door before the library starts and close it before the DLL
+   is unloaded.** A callback may call back into the library before your
+   open function has returned. Another Iron thread may call into the
+   library while, or after, you close it. Guard every call with a
+   reader lock and a flag: set the flag before the initialise call, clear
+   it under the writer lock after the finalise call, and only then call
+   `FreeLibrary`. A call that finds the flag clear returns an error instead
+   of jumping into unmapped code.
+7. **Do not hold that lock across the finalise call.** The library waits
+   there for callbacks that may be inside a call you guard.
+
+### What is legal inside a callback
+
+A library usually forbids some calls inside a callback (placing an order,
+subscribing, finalising) and allows others only there. The handler runs
+inside the callback, on the library's thread. So:
+
+- call what is only legal inside a callback directly from the handler;
+- send everything else through a channel to a thread of your own, and make
+  the forbidden calls from that thread.
+
+## The binding module
+
+<!-- doctest-skip: Declares functions of the adapter. tests/windows/broker/run.py builds and runs the full program. -->
+```iron
+extern func sbOpen(path: String,
+                   handler: threadsafe func(Int, Int, Float, String) -> Void) -> Int
+extern func sbClose() -> Int
+
+//iron:noborrow: The adapter holds its own share of the handler from open until close has joined every library thread.
+pub object Broker {
+    pub static func open(path: String,
+                         handler: threadsafe func(Int, Int, Float, String) -> Void) -> Int {
+        return sbOpen(path, handler)
+    }
+    pub static func close() -> Int { return sbClose() }
+}
+```
+
+Declare the handler parameter as `threadsafe func`. The compiler then
+rejects a handler that captures a `var` or another value that is not safe
+to use from several threads (`E0840`). With a plain `func` parameter it
+accepts such a handler, and the program has a data race the moment the
+library calls it from a second thread.
+
+The comment after `//iron:noborrow:` is your statement of why the raw
+calls are sound. The borrow checker takes your word for it.
+
+## The application
+
+<!-- doctest-skip: Needs the binding above and its adapter. tests/windows/broker/run.py builds and runs the full program. -->
+```iron
+object Event {
+    val kind: Int
+    val seq: Int
+    val price: Float
+    val text: String
+}
+
+func consume(q: shared Channel[shared Event]) -> Int {
+    var received = 0
+    while true {
+        val e: shared Event = q.recv()
+        if e.kind == -1 { break }
+        received += 1
+    }
+    return received
+}
+
+func main() {
+    val q = shared Channel[shared Event](4096)
+    val consumer = spawn("consumer") { return consume(q) }
+    val rc = Broker.open("vendor.dll", func(kind: Int, seq: Int, price: Float, text: String) {
+        q.send(shared Event(kind, seq, price, text))
+    })
+    assert(rc == 0, "open")
+    -- ... run ...
+    assert(Broker.close() == 0, "close")
+    q.send(shared Event(-1, 0, 0.0, ""))
+    println("received {await consumer}")
+}
+```
+
+Three things matter here.
+
+- **The channel is bounded and `send` blocks.** When the consumer falls
+  behind, the library's threads wait inside their callbacks. Nothing is
+  dropped and nothing is reordered within a thread; the cost is that the
+  library is held up. If the library must never be held up, the handler
+  has to drop or coalesce instead, and that is a decision about your data.
+- **Keep the consumer running until close has returned.** Callbacks arrive
+  during the finalise call. If the consumer has stopped reading and the
+  channel is full, a library thread blocks in `send`, the library waits
+  for that thread, and the program hangs.
+- **Send the stop message after close.** Then everything the library sent
+  is in the channel before it.
+
+A failed `assert`, an index out of bounds or any other panic inside the
+handler ends the process, on a library thread as on the main thread.
+
+## Building
+
+The adapter, with the pinned clang and no system headers. `<iron>` is the
+directory that holds `bin/ironc`; in a source checkout use `-I src`.
+
+```sh
+TC="$(ironc toolchain path)/bin"
+"$TC/clang" --target=x86_64-pc-windows-msvc -std=gnu17 -O2 -nostdinc \
+    -isystem "$("$TC/clang" -print-resource-dir)/include" -I <iron>/lib \
+    -c adapter.c -o adapter.obj
+"$TC/llvm-ar" rcs adapter.lib adapter.obj
+```
+
+An import library for the Win32 functions the adapter calls. The Windows
+runtime brings import libraries only for what the runtime itself uses, so
+list yours in a `.def` file ([winapi.def](../tests/windows/broker/winapi.def)):
+
+```sh
+"$TC/llvm-dlltool" -m i386:x86-64 -d winapi.def -l sbwinapi.lib
+```
+
+The Iron package, from the directory that holds `iron.toml`:
+
+```sh
+iron build --release --borrow-check=strict --target=windows-x86_64 \
+    -L/path/to/libs -ladapter -lsbwinapi -o broker.exe
+```
+
+`-L` and `-l` are one joined word each. The linker looks in each `-L`
+directory for `adapter.lib`, then `libadapter.a`.
+
+If you have the Windows SDK headers (an `xwin` splat on Linux, a Developer
+prompt on Windows) the adapter can include `<windows.h>` instead of
+declaring Win32 functions itself; [tests/windows/callbacks](../tests/windows/callbacks/README.md)
+is built that way.
+
+## Running under Wine
+
+```sh
+export WINEPREFIX=$HOME/.wine-broker WINEDEBUG=-all
+wine broker.exe
+```
+
+- The DLL is found the way Windows finds it: by the path you pass to
+  `LoadLibraryW`, relative to the working directory, then the program's
+  directory and the system directories. Pass a full path if in doubt; `Z:\`
+  is the Linux root.
+- `WINEDEBUG=-all` turns off Wine's own diagnostics. They are expensive at
+  high callback rates.
+- The first program run in a new prefix creates it, which takes tens of
+  seconds. Wine's server and services then stay for a few seconds after
+  the last program exits; `wineserver -k` stops them. When you start the
+  program from another program, create the prefix first
+  (`wine wineboot --init`) with no pipe attached, or Wine's services
+  inherit your pipes and hold them open.
+- Wine 9.0 reports 0 for the process's private bytes and for
+  `GetProcessHandleCount`. Use the working set, the resident size the
+  Linux kernel reports for the process, and the system handle table.
+- A killed program (`kill -9`, or the machine going down) leaves nothing
+  behind in the prefix. The library gets no finalise call.
+
+## What is checked and what is not
+
+| | Checked by the compiler | On you |
+|---|---|---|
+| A handler's captures are safe on several threads | yes, when the parameter is `threadsafe func` | declaring it `threadsafe` |
+| The handler outlives the registration | no | retain and release in the adapter |
+| The C signature of the handler matches the Iron one | no | the typedef in the adapter |
+| An `extern func` declaration matches the C function | no | the declaration |
+| A mirrored record has the C layout | no | `_Static_assert` in C; read packed records in C |
+| Text is valid and complete | no | the conversion flags in the adapter |
+| No call reaches the DLL after it is unloaded | no | the lock in the adapter |
+| The library's rules about callbacks | no | where you make each call |
