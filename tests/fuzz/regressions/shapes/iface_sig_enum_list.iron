@@ -52,6 +52,17 @@ interface I4 {
     readonly func nested(xs: [[E6]]) -> Int
 }
 
+enum E8 {
+    V0,
+}
+enum E9 {
+    V0,
+}
+interface I6 {
+    func inner(xs: [[E8]?]) -> Int
+    func kept(xs: shared [[E6]]) -> [E9]?
+    func two() -> ([[E6]], [E8]?)
+}
 // An implementor called through the interface.
 interface I5 {
     readonly func cnt(xs: [E7]) -> Int
