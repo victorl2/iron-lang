@@ -70,6 +70,7 @@ func main() {
         match r {
             Result.Ok(h) -> {
                 h.close()
+                println("after close() the handle reads -1: {h.fd == -1}")
                 h.close()
             }
             Result.Err(_) -> {}

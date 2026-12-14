@@ -68,6 +68,57 @@ static const IronLsp_BuiltinMember ilsp_set_builtins[] = {
     { NULL, NULL },
 };
 
+/* The methods of the prelude's Result[T, E]: the checker calls a library
+ * function for each (src/stdlib/result.iron), and an enum declares none. */
+static const IronLsp_BuiltinMember ilsp_result_builtins[] = {
+    { "is_ok", "func is_ok() -> Bool" },
+    { "is_err", "func is_err() -> Bool" },
+    { "value_or", "func value_or(default: T) -> T" },
+    { "expect", "func expect(message: String) -> T" },
+    { NULL, NULL },
+};
+
+/* What a Result method does, for hover. */
+static inline const char *ilsp_result_method_doc(const char *name) {
+    if (!name) return NULL;
+    if (strcmp(name, "is_ok") == 0) return "True when the Result is `Ok`.";
+    if (strcmp(name, "is_err") == 0) return "True when the Result is `Err`.";
+    if (strcmp(name, "value_or") == 0)
+        return "A copy of the value of an `Ok`, or `default` for an `Err`. "
+               "For a value that is copied implicitly; `match` reads any other in place.";
+    if (strcmp(name, "expect") == 0)
+        return "A copy of the value of an `Ok`. An `Err` stops the program with `message`: "
+               "for a failure that is a bug in the program.";
+    return NULL;
+}
+
+/* The Result method a node stands for: the checker rewrites `r.is_ok()`
+ * into a call of `__result_is_ok` (of its instance for the Result's types,
+ * `__result_is_ok__Int__ParseError`), and marks the callee. NULL for any
+ * other node. */
+static inline const char *ilsp_result_method_of(const Iron_Node *node) {
+    if (node && node->kind == IRON_NODE_CALL) node = ((const Iron_CallExpr *)node)->callee;
+    if (!node || node->kind != IRON_NODE_IDENT) return NULL;
+    const Iron_Ident *id = (const Iron_Ident *)node;
+    if (id->result_method) return id->result_method;
+    const char *n = id->name;
+    if (!n || strncmp(n, "__result_", 9) != 0) return NULL;
+    n += 9;
+    if (strncmp(n, "void_", 5) == 0) n += 5;
+    for (int i = 0; ilsp_result_builtins[i].name; i++) {
+        size_t l = strlen(ilsp_result_builtins[i].name);
+        if (strncmp(n, ilsp_result_builtins[i].name, l) == 0 &&
+            (n[l] == '\0' || (n[l] == '_' && n[l + 1] == '_')))
+            return ilsp_result_builtins[i].name;
+    }
+    return NULL;
+}
+
+static inline bool ilsp_type_is_result(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->name &&
+           strcmp(t->enu.decl->name, "Result") == 0 && t->enu.type_arg_count == 2;
+}
+
 static inline const char *ilsp_builtin_find(const IronLsp_BuiltinMember *table,
                                             const char *name) {
     if (!table || !name) return NULL;
@@ -82,6 +133,7 @@ static inline const char *ilsp_builtin_find(const IronLsp_BuiltinMember *table,
 static inline const IronLsp_BuiltinMember *ilsp_builtin_table_for(const Iron_Type *t) {
     if (!t) return NULL;
     if (t->kind == IRON_TYPE_ARRAY) return ilsp_list_builtins;
+    if (ilsp_type_is_result(t)) return ilsp_result_builtins;
     if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name) {
         if (strcmp(t->object.decl->name, "Map") == 0) return ilsp_map_builtins;
         if (strcmp(t->object.decl->name, "Set") == 0) return ilsp_set_builtins;
@@ -98,6 +150,8 @@ static inline const char *ilsp_builtin_signature(const char *detail, const Iron_
     const char *t = NULL, *k = NULL, *v = NULL;
     if (recv && recv->kind == IRON_TYPE_ARRAY && recv->array.elem) {
         t = iron_type_to_string(recv->array.elem, arena);
+    } else if (ilsp_type_is_result(recv) && recv->enu.type_args && recv->enu.type_args[0]) {
+        t = iron_type_to_string(recv->enu.type_args[0], arena);
     } else if (recv && recv->kind == IRON_TYPE_OBJECT && recv->object.elem &&
                recv->object.decl && recv->object.decl->name) {
         /* Map[K, V]: elem is K and elem2 V; Set[T]: elem is T. */

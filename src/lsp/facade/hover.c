@@ -1133,7 +1133,26 @@ void ilsp_facade_hover(struct IronLsp_Server   *server,
     const Iron_Symbol *sym = NULL;
     Iron_Node *decl = NULL;
     Iron_Span target_span = node->span;
-    if (node->kind == IRON_NODE_IDENT) {
+    if (ilsp_result_method_of(node)) {
+        /* `r.is_ok()`: the checker calls a library function for a method
+         * of a Result. The hover is the method as it is written. */
+        const char *mname = ilsp_result_method_of(node);
+        const char *detail = ilsp_builtin_find(ilsp_result_builtins, mname);
+        if (!detail) goto done;
+        SB sb; sb_init(&sb, arena);
+        sb_append(&sb, "```iron\nfunc Result[T, E].");
+        sb_append(&sb, detail + strlen("func "));
+        sb_append(&sb, "\n```");
+        const char *mdoc = ilsp_result_method_doc(mname);
+        if (mdoc) {
+            sb_append(&sb, "\n\n");
+            sb_append(&sb, mdoc);
+        }
+        out->markdown = sb.buf;
+        out->range = ilsp_span_to_lsp_range(target_span, doc, enc);
+        out->has_range = true;
+        goto done;
+    } else if (node->kind == IRON_NODE_IDENT) {
         Iron_Ident *id = (Iron_Ident *)node;
         sym = id->resolved_sym;
         if (sym) decl = sym->decl_node;

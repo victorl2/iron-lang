@@ -1,6 +1,7 @@
 a matched temporary is closed: true
 held by a binding: true
 a binding is closed: true
+after close() the handle reads -1: true
 closed by hand, the number is free before the drop: true
 closed by hand, then dropped: true
 two held by a list: true
