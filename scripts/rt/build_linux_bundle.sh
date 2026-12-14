@@ -16,6 +16,8 @@
 # environment:
 #   IRON_TOOLCHAIN   the pinned toolchain bundle to compile with (required)
 #   MUSL_VERSION     musl release (default 1.2.5)
+#   MUSL_SHA256      SHA-256 of that release's tarball (required for a
+#                    MUSL_VERSION other than the default)
 #   OPENSSL_VERSION  OpenSSL release for TLS (default 3.5.9)
 #   LLVM_SRC         llvm-project checkout for compiler-rt (cloned when unset)
 #   JOBS             parallel jobs (default: nproc)
@@ -62,7 +64,17 @@ musl_prefix="$work/musl"
 if [ ! -f "$musl_prefix/lib/libc.a" ]; then
     echo "== musl $musl"
     rm -rf "$work/musl-$musl"
-    curl -fsSL "https://musl.libc.org/releases/musl-$musl.tar.gz" | tar -xz -C "$work"
+    # The release tarball, from either name of the musl site, accepted only
+    # with the SHA-256 recorded here (the bundle links this libc into every
+    # program). Another MUSL_VERSION needs its MUSL_SHA256.
+    case "$musl" in
+        1.2.5) musl_sha256=${MUSL_SHA256:-a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4};;
+        *)     musl_sha256=${MUSL_SHA256:?set MUSL_SHA256 to the SHA-256 of musl-$musl.tar.gz};;
+    esac
+    "$here/scripts/rt/fetch_verified.sh" "$musl_sha256" "$work/musl-$musl.tar.gz" \
+        "https://musl.libc.org/releases/musl-$musl.tar.gz" \
+        "https://www.musl-libc.org/releases/musl-$musl.tar.gz"
+    tar -xzf "$work/musl-$musl.tar.gz" -C "$work"
     ( cd "$work/musl-$musl" &&
       CC="$clang --target=$triple" AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" \
       LIBCC="" ./configure --prefix="$musl_prefix" --target="$triple" --disable-shared >/dev/null &&

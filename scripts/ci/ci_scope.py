@@ -93,7 +93,7 @@ def suites_for_path(path):
         return NATIVE
     if path == "scripts/rt/build_windows_bundle.sh":
         return {"bundle_windows"}
-    if path == "scripts/rt/build_linux_bundle.sh":
+    if path in {"scripts/rt/build_linux_bundle.sh", "scripts/rt/fetch_verified.sh"}:
         return {"bundle_linux"}
     if path in {"scripts/rt/build_macos_bundle.sh", "scripts/rt/macos_stubs.py"}:
         return {"bundle_macos"}

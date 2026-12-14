@@ -2587,6 +2587,17 @@ if(UNIX)
     set_tests_properties(test_ctest_with_retry PROPERTIES
         LABELS "unit;ci" TIMEOUT 60)
 
+    # The download of the Linux bundle's libc: a dead address is passed
+    # over, other bytes than the recorded SHA-256 are refused.
+    if(NOT WIN32)
+        add_test(NAME test_fetch_verified
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tests/ci/test_fetch_verified.py
+                ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_fetch_verified PROPERTIES
+            LABELS "unit;ci" TIMEOUT 120)
+    endif()
+
     add_test(NAME test_timeout_policy
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_timeout_policy.py
