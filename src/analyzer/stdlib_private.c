@@ -39,6 +39,7 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "AtomicInt", "cell" },
     { "AtomicBool", "cell" },
     { "Box", "inner" },
+    { "FileHandle", "stamp" },
     { "Channel", "inner" },
     { "Pool", "handle" },
     { "HttpsServer", "context" },

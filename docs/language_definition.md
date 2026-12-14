@@ -417,11 +417,6 @@ where the code is written:
 The lowercase word `void` is not a type: it is an ordinary identifier.
 
 ```iron
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 func save(n: Int) -> Result[Void, String] {
     if n < 0 { return Result.Err("negative") }
     return Result.Ok()
@@ -1143,7 +1138,8 @@ smallest value and NaN converts to 0 (`Int8(x)` with `x = 300.5` is 127).
 A conversion to a narrower integer type warns (`W0601`) and a constant that
 does not fit, integer or float, is an error (`E0311`). Numbers are converted to strings with
 `n.to_string()` or by interpolation; strings are parsed with `s.to_int()`
-and `s.to_float()`. There is no `String(x)`.
+and `s.to_float()`, which return a `Result` because a text may not be a
+number (section 9.2). There is no `String(x)`.
 
 ```iron
 func main() {
@@ -1153,13 +1149,15 @@ func main() {
     val u: UInt8 = 250
     val total = Int(small) + Int(u)
     println("{n} {Int(-3.99)} {Int(true)} {Float(n) / 2.0} {total}")
-    println("{"42".to_int() + 1} {"2.5".to_float() * 2.0} {n.to_string()}")
+    println("{"42".to_int().expect("a number") + 1} {"2.5".to_float_or(0.0) * 2.0} {n.to_string()}")
+    println("{"4x".to_int().is_err()} {"4x".to_int_or(0)}")
 }
 ```
 
 ```output
 3 -3 1 1.5 350
 43 5 3
+true 0
 ```
 
 ---
@@ -1721,14 +1719,10 @@ cat with 9 lives says meow
 ```
 
 Generic enums work the same way, with the two extra steps noted in section
-2.8:
+2.8 (`Result` is the standard library's, section 9.1.1; a program declares
+its own generic enums the same way, `enum Tree[T] { Leaf, Node(T) }`):
 
 ```iron
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 func parse_positive(n: Int) -> Result[Int, String] {
     if n > 0 {
         val ok: Result[Int, String] = Result.Ok(n)
@@ -2411,7 +2405,11 @@ payloads is at run time, and what C receives through a binding
 same value (`E0201`). Unit variants are written `Name.Variant`, payload variants
 are constructed with `Name.Variant(args)`. Enum values are compared with
 `==` and inspected with `match`. Enums have no methods and cannot be
-converted to integers; put behavior in functions that take the enum. Enums
+converted to integers; put behavior in functions that take the enum (the
+one enum with methods is the standard library's `Result`, section 9.1.1).
+A program cannot declare an enum with the name of one the standard library
+declares in every program, `Result`, `ParseError` or `IOError` (`E0201`).
+Enums
 may be generic, and a payload may be the enum type itself (recursive
 enums): such a payload is kept in a heap cell. A payload that holds the
 enum some other way, `E?`, `(Int, E)` or an object with a field of type
@@ -2655,7 +2653,8 @@ The modules that require an import are `math`, `io`, `time`, `log`,
 `encoding`, `mysql`, `ml` and `raylib`; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
-Everything else in section 9 (strings, lists, `Box`,
+Everything else in section 9 (strings, lists, `Result`, `ParseError`,
+`IOError`, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 and the vector types of section 2.10 are available without an import.
 `import simd` is still accepted and makes nothing available.
@@ -2758,7 +2757,7 @@ with the way from that call to the source of the capability:
 import io
 
 func load(path: String) -> String {
-    return IO.read_file(path)
+    return IO.read_file(path).value_or("")
 }
 
 //iron:caps none
@@ -3513,7 +3512,7 @@ like any other `nocopy` part: the object has a single owner, so a closure
 or a thread can only borrow it, and `val d = c`, `xs.push(c)` and a stored
 closure that captures `c` are `E0286`. To share a `nocopy` value
 with a closure that is stored or returned, or with a thread that may
-outlive the block, make it reference counted, `val h = shared FileHandle.open(p)`:
+outlive the block, make it reference counted, `val h = shared Hasher.new(alg)`:
 each closure then holds its own reference and the value is dropped once,
 when the last holder is gone. Two threads that both use it guard the
 reference with a lock, `Mutex(shared Hasher.new(alg))`. Each object has at most
@@ -7303,6 +7302,149 @@ func main() {
 no newline, then one
 ```
 
+#### 9.1.1 `Result` and how the library reports failure
+
+The standard library reports what goes wrong in one of three ways, and
+which one tells the caller what kind of thing happened:
+
+| What happened | How it is reported | Example |
+|---|---|---|
+| Nothing is there, and that is an ordinary outcome | `T?`: the value or `null` | `IO.read_line()` at the end of the input, `OS.env(name)` for a variable that is not set |
+| The operation failed, for a reason the caller may need | `Result[T, E]`: `Ok(value)` or `Err(error)` | `"12x".to_int()`, `IO.read_file(path)` |
+| The program broke one of its own invariants | a panic: the program stops with the source line | an index out of range, `pop()` on an empty list, a division by zero |
+
+Two things follow, and the converted modules hold to them. No operation
+reports failure as a value that is also a valid success: a text that is
+not a number does not parse as `0`, and a file that cannot be read does
+not read as `""`. And no result lets the value be read without the
+failure having been looked at: there is no record with a `data` field next
+to an `error` field. A fallback is asked for by name, `s.to_int_or(0)`,
+`r.value_or(0)`, so that it shows where the program reads.
+
+`Result` is declared for every program, without an import:
+
+```text
+enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+```
+
+`E` is an enum of the module that says which failure it was and keeps what
+is known about it: `ParseError` has the position of the character that is
+not part of the number, and `IOError` has the path and, for a failure the
+library has no name for, the system's error number and message. A function
+that only succeeds or fails returns `Result[Void, E]`, whose `Ok` carries
+nothing (section 2.1.1).
+
+A `Result` is taken apart with `match` (section 4.7), which must cover both
+variants. Four methods cover the common cases without one:
+
+| Method | Description |
+|---|---|
+| `r.is_ok() -> Bool`, `r.is_err() -> Bool` | which variant it is |
+| `r.value_or(default: T) -> T` | the value, or `default` when it is an `Err` |
+| `r.expect(message: String) -> T` | the value; on an `Err` the program stops with `message`. On a `Result[Void, E]` it is a statement |
+
+`value_or` and `expect` return a copy of the value, as `get_or` of a map
+does, and the `Result` keeps its own. They are therefore not available
+for a value that is never copied implicitly: one that owns a list, a map
+or a set, or holds an interface value (`E0328`), or a `nocopy` value such
+as a `FileHandle` (`E0286`). Such a value is used in the `Ok` arm of a
+`match`, which lends it; `.copy()` there makes a second owner. `value_or`
+has no meaning on a `Result[Void, E]` (`E0388`). A `Result` has no other
+methods (`E0220`), and no other enum has any (section 5.6).
+
+`expect` is for a failure that would mean the program itself is wrong (a
+constant that must parse, a file the program wrote a line earlier). For
+anything that comes from outside, `match` and decide.
+
+```iron
+enum OrderError {
+    BadQuantity(String, ParseError),
+    TooLarge(Int),
+}
+
+func quantity(text: String) -> Result[Int, OrderError] {
+    match text.to_int() {
+        Result.Ok(n) -> {
+            if n > 1000 { return Result.Err(OrderError.TooLarge(n)) }
+            return Result.Ok(n)
+        }
+        Result.Err(why) -> return Result.Err(OrderError.BadQuantity(text, why))
+    }
+    return Result.Ok(0)
+}
+
+func show(text: String) {
+    match quantity(text) {
+        Result.Ok(n) -> println("{n} lots")
+        Result.Err(e) -> {
+            match e {
+                OrderError.TooLarge(n) -> println("{n} is over the limit")
+                OrderError.BadQuantity(what, why) -> {
+                    match why {
+                        ParseError.Empty -> println("no quantity")
+                        ParseError.Invalid(at) -> println("'{what}' is not a number at character {at}")
+                        ParseError.OutOfRange -> println("'{what}' does not fit in an Int")
+                    }
+                }
+            }
+        }
+    }
+}
+
+func main() {
+    show("250")
+    show("2500")
+    show("25o")
+    show("")
+    show("99999999999999999999")
+    val known = "64".to_int().expect("64 is a number")
+    val r = "7".to_int()
+    println("{known} {r.is_ok()} {r.value_or(0)} {"x".to_int().value_or(-1)} {"x".to_int_or(-1)}")
+}
+```
+
+```output
+250 lots
+2500 is over the limit
+'25o' is not a number at character 2
+no quantity
+'99999999999999999999' does not fit in an Int
+64 true 7 -1 -1
+```
+
+An error is passed to the caller by returning it from the `Err` arm, as
+`quantity` does: there is no shorter form for it yet, and nothing reports
+a `Result` that a statement ignores (`IO.delete_file(path)` on a line of
+its own compiles). A `match` is a statement, so each arm that produces a
+value either returns it or assigns it to a `var` declared before the
+`match`.
+
+**Rule for library authors.** A function of a library (the standard
+library's modules, and any package meant for others) follows the table
+above. Return `T?` only when absence is the single thing that can go wrong
+and is not an error of the caller. Return `Result[T, E]` when the caller
+can do something different depending on the failure, with one error enum
+per module, a variant per failure a caller would tell apart, the facts the
+function has at the point of failure in the variant's payload (a path, a
+position, a system error number and message), and an `Other` variant
+rather than a guess when the system reports something the module has no
+name for. Do not use an integer code, an empty string, an empty list,
+`-1` or a `Bool` for failure, and do not return a record whose data can
+be read without its error. Panic only for a misuse the caller could have
+ruled out before the call. When a fallback is useful, offer it as a
+second function named `<name>_or` that takes the fallback as its last
+argument.
+
+The modules that follow this convention today are the prelude (`Result`,
+number parsing) and `io`. The others report failure as they did before,
+each as its own section describes, and are converted one module at a
+time; [the failure convention](failure-convention.md) lists every
+operation of the library that can fail, with how it reports failure now
+and how it will.
+
 ### 9.2 `String` methods
 
 All string methods are `readonly`; indexes count characters from 0 and a
@@ -7310,14 +7452,23 @@ missing substring gives `-1`. Unlike list indexing, string positions never
 panic: `substring(start, end)` clamps both ends to the string
 (`"hello".substring(3, 10)` is `"lo"`, an empty range gives `""`),
 `char_at(i)` out of range is `""` and `byte_at(i)` out of range is `-1`.
-`to_int()` and `to_float()` accept whitespace around the number
-(`" 42\n".to_int()` is `42`) and give `0` for anything else that is not
-entirely a number (`"4 2"`, `"3x"`, `""`). `to_int` reads an optional sign
-and decimal digits, and gives `0` for a value outside `Int`; `to_float`
-reads an optional sign, digits with an optional fraction or a fraction
-alone (`".5"`, `"5."`) and an optional exponent (`"1e3"`), and nothing
-else (no hexadecimal, `inf` or `nan`); a value past the `Float` range is
-an infinity. `upper()` and `lower()` apply the simple Unicode case mapping
+`to_int()` and `to_float()` return a `Result` (section 9.1.1): the number,
+or a `ParseError` that says why the text is not one. They accept ASCII
+whitespace around the number (`" 42\n".to_int()` is `Ok(42)`) and nothing
+else that is not part of it. `to_int` reads an optional sign and decimal
+digits; `to_float` reads an optional sign, digits with an optional
+fraction or a fraction alone (`".5"`, `"5."`) and an optional exponent
+(`"1e3"`), and nothing else (no hexadecimal, `inf` or `nan`).
+
+| `ParseError` | When |
+|---|---|
+| `Empty` | the text is empty or only whitespace |
+| `Invalid(position)` | the character at `position` (characters from 0, as for `char_at`) cannot be part of the number: `"3x"` is `Invalid(1)`, `"4 2"` is `Invalid(2)`, `"1.5".to_int()` is `Invalid(1)`. A number that stops too early has the position just past the end: `"-"` is `Invalid(1)`, `"1e"` is `Invalid(2)` |
+| `OutOfRange` | the text is a number the type cannot hold: an `Int` outside 64 bits (`"9223372036854775808"`), a `Float` past the largest `Float` (`"1e309"`). A `Float` too small to tell from zero is `Ok(0.0)`, rounded as every digit past the precision is |
+
+`to_int_or(default)` and `to_float_or(default)` give `default` for every
+text that is not a number of the type, for the places where a fallback is
+what the program means. `upper()` and `lower()` apply the simple Unicode case mapping
 (one character to one character); a character whose case form is several
 characters (`ß`) keeps its case. With an empty pattern, `split("")` gives
 the characters, `replace("", x)` returns the string unchanged and
@@ -7337,7 +7488,8 @@ for any other value.
 | `replace(old, new) -> String`, `repeat(n) -> String` | rewriting |
 | `substring(start, end) -> String`, `char_at(i) -> String` | slices (end exclusive) |
 | `pad_left(width, ch) -> String`, `pad_right(width, ch) -> String` | padding |
-| `to_int() -> Int`, `to_float() -> Float` | parsing (0 when not a number) |
+| `to_int() -> Result[Int, ParseError]`, `to_float() -> Result[Float, ParseError]` | parsing: the number, or why the text is not one |
+| `to_int_or(default: Int) -> Int`, `to_float_or(default: Float) -> Float` | parsing with a fallback |
 | `byte_at(i) -> Int`, `String.from_byte(b: Int) -> String` | byte access |
 | `byte_slice(start, end) -> String` | bytes `[start, end)`, clamped like `substring` (for binary data) |
 | `release()` | does nothing (kept for source compatibility) |
@@ -7647,92 +7799,131 @@ true 3 5
 
 ### 9.5 `io` (import)
 
-Simple functions on `IO`:
-
-| Function | Description |
-|---|---|
-| `read_file(path) -> String`, `write_file(path, content)`, `append_file(path, content)` | whole-file text I/O (an unreadable file reads as `""`) |
-| `read_lines(path) -> [String]` | the lines of a file |
-| `read_line() -> String` | one line from standard input |
-| `write_stdout(s) -> Int`, `write_stderr(s) -> Int` | write all of `s` at once without buffering (lines from several threads do not interleave; println's buffer is flushed first); the bytes written, or -1 |
-| `file_exists(path) -> Bool`, `is_dir(path) -> Bool` | tests |
-| `create_dir(path)`, `delete_file(path)` | directories and deletion |
-| `list_files(dir) -> String` | the entries of a directory, one per line |
-| `basename(path)`, `dirname(path)`, `extension(path)`, `join_path(a, b)` | path helpers (`extension` has no leading dot) |
-
-Result-returning functions, which report errors in the value instead of
-failing silently:
+Files, directories, paths and the standard streams, as functions on `IO`.
+Every operation that can fail returns a `Result` whose error is an
+`IOError` (section 9.1.1): none reads an unreadable file as `""` or drops
+a failed write.
 
 | Function | Result |
 |---|---|
-| `read_text(path, max_bytes)`, `read_bytes(path, max_bytes)` | `FileReadResult { data: String, error: Int, error_message: String }` |
-| `write_text(path, content)`, `write_bytes(path, content)`, `append_text(path, content)`, `append_bytes(path, content)` | `FileWriteResult { bytes: Int, error: Int, error_message: String }` |
-| `copy_file(src, dst, overwrite: Bool)`, `move_file(src, dst, overwrite: Bool)` | `FileWriteResult` |
-| `file_info(path)` | `FileInfo { exists, is_file, is_dir: Bool, size, modified_unix, error: Int, error_message: String }` |
+| `read_file(path) -> Result[String, IOError]` | the whole file as one `String` with its exact bytes (text and binary files alike) |
+| `read_file_max(path, max_bytes: Int) -> Result[String, IOError]` | the same, refusing a file that holds more than `max_bytes` (`TooLarge`) before its contents are in memory |
+| `read_lines(path) -> Result[[String], IOError]` | the lines of the file, without their line endings (LF or CRLF) |
+| `write_file(path, content) -> Result[Void, IOError]` | replaces the file's contents, creating the file when it does not exist |
+| `append_file(path, content) -> Result[Void, IOError]` | adds to the end of the file, creating it when it does not exist |
+| `copy_file(src, dst, overwrite: Bool) -> Result[Int, IOError]` | copies a file; the value is the number of bytes copied. A failed copy leaves no destination |
+| `move_file(src, dst, overwrite: Bool) -> Result[Void, IOError]` | moves a file; without `overwrite` a destination that another process creates meanwhile is never replaced, and a move to another file system publishes only a complete copy |
+| `file_info(path) -> Result[FileInfo, IOError]` | `FileInfo { exists, is_file, is_dir: Bool, size, modified_unix: Int }`. A path that does not exist is `Ok` with `exists` false |
+| `create_dir(path) -> Result[Void, IOError]` | makes the directory; one that is already there is `Ok`, and the parent must exist |
+| `delete_file(path) -> Result[Void, IOError]` | removes the file, or the empty directory; a missing one is `NotFound` |
+| `list_files(dir) -> Result[String, IOError]` | the entries of a directory, one per line, in the order the system gives them |
+| `file_exists(path) -> Bool`, `is_dir(path) -> Bool` | tests; a path that cannot be examined names nothing |
+| `basename(path)`, `dirname(path)`, `extension(path)`, `join_path(a, b)` | path helpers (`extension` has no leading dot) |
+| `read_line() -> String?` | one line from standard input without its line ending, or `null` when the input has ended |
+| `write_stdout(s) -> Result[Void, IOError]`, `write_stderr(s) -> Result[Void, IOError]` | write all of `s` at once without buffering (lines from several threads do not interleave; println's buffer is flushed first). The error of a closed or broken stream has `"stdout"` or `"stderr"` as its path |
 
-`error` is 0 on success; otherwise it is one of the codes of
-`src/runtime/iron_errors.h` and `error_message` says which:
+`IOError` is declared for every program. Each variant starts with the
+path the operation was given; for a copy or a move it is the one of the
+two paths that the failure is about.
 
-| Code | Meaning |
+| `IOError` | When |
 |---|---|
-| 8000 | not found (the file or a directory on its path does not exist) |
-| 8001 | permission denied |
-| 8002 | invalid argument: an empty path, a path holding a zero byte, a name too long, a negative limit, or copy / move onto the source itself |
-| 8003 | the file is larger than `max_bytes`, or than a `String` can hold |
-| 8004, 8005 | read failed, write failed |
-| 8007 | the destination exists (copy / move without `overwrite`) |
-| 8008 | a component of the path is a file, not a directory |
-| 8009 | the path is a directory (reading or writing it as a file) |
+| `NotFound(path)` | the file, or a directory on its path, does not exist |
+| `PermissionDenied(path)` | the system refused access; also a read-only file system |
+| `IsDirectory(path)` | the path is a directory where a file is needed (reading, writing or copying it) |
+| `NotDirectory(path)` | a part of the path that must be a directory is a file (`"a.txt/b"`), or `list_files` of a file |
+| `AlreadyExists(path)` | the destination exists (copy or move without `overwrite`), or `create_dir` names a file |
+| `InvalidPath(path)` | the path names no file: it is empty, holds a zero byte or is too long; or the destination of a copy or move is its own source |
+| `TooLarge(path, limit)` | the file holds more than `limit` bytes: the `max_bytes` of the read, or what a `String` can hold |
+| `DiskFull(path, written)` | no space is left; `written` is the number of bytes that reached the file before the write stopped (0 for a copy, whose destination is removed) |
+| `Other(path, code, message)` | any other failure: the system's error number and its message (a read or write the device refused, a directory that is not empty) |
 
-A missing file is not an error for `file_info` (`exists` is false). A path
-that is empty or holds a zero byte names no file for every function: the
-simple ones read `""`, write nothing and report `false` (the prefix before
-the zero byte is never used). The path helpers work on the bytes of the
-path with `/` as the separator; `join_path("", b)` is `b`.
+A path that is empty or holds a zero byte names no file for every
+function: the tests report `false`, and the prefix before the zero byte is
+never used. The path helpers work on the bytes of the path with `/` as the
+separator; `join_path("", b)` is `b`.
 
 A read returns the whole file as one `String`, read until the file ends:
 the size the system reports is not trusted, so a file that reports none
 (`/proc` files, pipes) is read to its end, and a file that another process
 appends to or cuts short while it is read gives the bytes that were there,
 still within `max_bytes`. The file is held in memory once. A `String`
-holds at most 4 GiB - 2 bytes (4,294,967,294): a larger file is error
-8003 whatever `max_bytes` is, for the simple functions an unreadable file,
-and making a longer `String` in any other way (`+`, `repeat`, `join`, a
-`StringBuilder`) stops the program. There is no way yet to read a file
-piece by piece, so a file of that size cannot be processed.
+holds at most 4 GiB - 2 bytes (4,294,967,294): a larger file is
+`TooLarge` with that limit, whatever `max_bytes` is, and making a longer
+`String` in any other way (`+`, `repeat`, `join`, a `StringBuilder`) stops
+the program. There is no way yet to read a file piece by piece, so a file
+of that size cannot be processed.
 
-When a write fails, `bytes` is the number of bytes that reached the file
-before the failure (0 on a full disk); the file keeps them, and what it
-held before a `write_text` or `write_bytes` is gone.
+When a write fails, the file keeps the bytes that reached it, and what it
+held before a `write_file` is gone.
 
-`FileHandle.open(path) -> FileHandle` opens the file for reading and
-writing, creating it when it does not exist (an existing file keeps its
-contents); `h.fd` is the descriptor, `-1` when the file could not be opened
-(an empty path, a directory, a missing directory). The handle is `nocopy`
-and closes itself when dropped; `h.close()` closes it at once and sets
-`fd` to `-1`, and a second close does nothing.
+`FileHandle.open(path) -> Result[FileHandle, IOError]` opens the file for
+reading and writing, creating it when it does not exist (an existing file
+keeps its contents). `FileHandle` and `IOError` need no import. The handle
+is `nocopy` and closes itself when it is dropped, so it is used in the
+`Ok` arm of the `match` on the result; `h.fd` is the descriptor, and
+`h.close()` closes the file at once. The file is closed exactly once,
+when the `Result` that holds the handle is dropped (a binding, a
+temporary, an element of a list, a field) or at the first `close()`,
+whichever comes first: a later `close()` or the drop then does nothing,
+even when the descriptor number has been given to another file since.
 
 ```iron
 import io
 
+func describe(e: IOError) -> String {
+    match e {
+        IOError.NotFound(path) -> return "{path} does not exist"
+        IOError.TooLarge(path, limit) -> return "{path} holds more than {limit} bytes"
+        IOError.IsDirectory(path) -> return "{path} is a directory"
+        else -> return "another failure"
+    }
+    return ""
+}
+
+func size_of(path: String) -> String {
+    match IO.read_file_max(path, 16) {
+        Result.Ok(text) -> return "{text.byte_len()} bytes"
+        Result.Err(e) -> return describe(e)
+    }
+    return ""
+}
+
 func main() {
     val path = "/tmp/iron_manual_io.txt"
-    val w = IO.write_text(path, "one\ntwo\n")
-    val r = IO.read_text(path, 1024)
-    val lines = IO.read_lines(path)
-    val info = IO.file_info(path)
-    println("{w.error} {w.bytes} {r.error} {r.data.len()} {lines[1]} {info.size}")
-    val missing = IO.read_text("/tmp/iron_manual_missing_file", 16)
-    println("{missing.error != 0} {IO.extension("a/b.iron")} {IO.basename("a/b.iron")} {IO.join_path("a", "b")}")
+    IO.write_file(path, "one\ntwo\n").expect("the file is written")
+    println("{size_of(path)}, {size_of("/tmp/iron_manual_missing_file")}, {size_of("/tmp")}")
+    IO.append_file(path, "three and more\n").expect("the file is appended to")
+    println("{size_of(path)}")
+    match IO.read_lines(path) {
+        Result.Ok(lines) -> println("{lines.len()} lines, the second is {lines[1]}")
+        Result.Err(e) -> println(describe(e))
+    }
+    match IO.file_info(path) {
+        Result.Ok(info) -> println("{info.exists} {info.is_file} {info.size}")
+        Result.Err(e) -> println(describe(e))
+    }
+    println("{IO.extension("a/b.iron")} {IO.basename("a/b.iron")} {IO.join_path("a", "b")}")
+    println("{IO.delete_file(path).is_ok()} {IO.delete_file(path).is_err()} {IO.file_exists(path)}")
+    match FileHandle.open(path) {
+        Result.Ok(handle) -> {
+            println("open {handle.fd >= 0}")
+            handle.close()
+        }
+        Result.Err(e) -> println(describe(e))
+    }
     IO.delete_file(path)
-    println("{IO.file_exists(path)}")
 }
 ```
 
 ```output
-0 8 0 8 two 8
-true iron b.iron a/b
-false
+8 bytes, /tmp/iron_manual_missing_file does not exist, /tmp is a directory
+/tmp/iron_manual_io.txt holds more than 16 bytes
+3 lines, the second is two
+true true 23
+iron b.iron a/b
+true true false
+open true
 ```
 
 ### 9.6 `time` (import)
@@ -7871,7 +8062,7 @@ no argument carries the element type and no expected type gives it
 | `Channel[T]` (nocopy) | `Channel[T](capacity: Int)`, `ch.send(v: T)`, `ch.recv() -> T` |
 | `Mutex[T]`, `MutexGuard[T]` (nocopy) | `Mutex(v)` or `Mutex[T](v)`, `m.lock() -> MutexGuard[T]`, `g.get() -> T`, `g.set(v: T)` |
 | `RWLock[T]`, `RWReadGuard[T]`, `RWWriteGuard[T]` (nocopy) | `RWLock(v)` or `RWLock[T](v)`, `l.read()`, `l.write()`, `g.get() -> T`, `g.set(v: T)` (write guard only) |
-| `FileHandle` (nocopy) | `FileHandle.open(path) -> FileHandle`, `h.close()`, field `fd: Int` |
+| `FileHandle` (nocopy) | `FileHandle.open(path) -> Result[FileHandle, IOError]`, `h.close()`, field `fd: Int` |
 | `Map[K, V]`, `Set[T]` | section 9.10 |
 
 ### 9.10 `Hashable`, `Map` and `Set`

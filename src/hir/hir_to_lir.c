@@ -197,6 +197,13 @@ static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
     }
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || depth > 16)
         return false;
+    /* A FileHandle held inside another value (an enum payload such as the
+     * `Ok` of FileHandle.open's Result, an object field, a tuple element,
+     * an optional) is closed when its holder is dropped. A FileHandle
+     * binding itself is closed through resource_destroy_helper. */
+    if (!want_copy && depth > 0 && t->object.decl->name &&
+        strcmp(t->object.decl->name, "FileHandle") == 0)
+        return true;
     /* A Map or Set owns its table (#193): freed on drop, cloned on copy. */
     if (t->object.decl->name &&
         (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))

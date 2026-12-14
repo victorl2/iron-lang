@@ -1,0 +1,111 @@
+-- The FileHandle in the Result of FileHandle.open (#1868): its descriptor
+-- is closed exactly once, whoever holds the Result and however often
+-- close() is called.
+--
+-- The system hands out the lowest base descriptor number, so a handle
+-- that was closed gives its number back to the next open, and a handle
+-- that is still open does not.
+import io
+
+-- The descriptor a fresh open gets right now (the handle is closed again
+-- when the match ends).
+func next_fd(path: String) -> Int {
+    var fd = -1
+    match FileHandle.open(path) {
+        Result.Ok(h) -> { fd = h.fd }
+        Result.Err(_) -> {}
+    }
+    return fd
+}
+
+func fd_of(r: Result[FileHandle, IOError]) -> Int {
+    match r {
+        Result.Ok(h) -> return h.fd
+        Result.Err(_) -> return -1
+    }
+}
+
+-- A close() through a copy of the handle (a list element matched, a loop
+-- variable) leaves the owner holding the number. Another file then gets
+-- that number, and the owner's drop must not close it.
+func stale_close_spares_the_next_file(p: String, q: String) -> Bool {
+    var spared = false
+    var hs: [Result[FileHandle, IOError]] = []
+    hs.push(FileHandle.open(p))
+    match hs[0] {
+        Result.Ok(h) -> h.close()
+        Result.Err(_) -> {}
+    }
+    for r in hs {
+        match r {
+            Result.Ok(h) -> h.close()
+            Result.Err(_) -> {}
+        }
+    }
+    match FileHandle.open(q) {
+        Result.Ok(kept) -> {
+            hs.clear()
+            -- `kept` is still open, so its number is not base
+            spared = next_fd(p) != kept.fd
+        }
+        Result.Err(_) -> {}
+    }
+    return spared
+}
+
+func main() {
+    val p = "handles_a.txt"
+    val q = "handles_b.txt"
+    val base = next_fd(p)
+    println("a matched temporary is closed: {next_fd(p) == base}")
+
+    {
+        val r = FileHandle.open(p)
+        println("held by a binding: {fd_of(r) == base}")
+    }
+    println("a binding is closed: {next_fd(p) == base}")
+
+    {
+        val r = FileHandle.open(p)
+        match r {
+            Result.Ok(h) -> {
+                h.close()
+                h.close()
+            }
+            Result.Err(_) -> {}
+        }
+        println("closed by hand, the number is free before the drop: {next_fd(p) == base}")
+    }
+    println("closed by hand, then dropped: {next_fd(p) == base}")
+
+    {
+        var hs: [Result[FileHandle, IOError]] = []
+        hs.push(FileHandle.open(p))
+        hs.push(FileHandle.open(q))
+        println("two held by a list: {next_fd(p) != base}")
+    }
+    println("a list is closed: {next_fd(p) == base}")
+
+    FileHandle.open(p)
+    println("an unused result is closed: {next_fd(p) == base}")
+
+    {
+        val t = (FileHandle.open(p), 1)
+        val o: Result[FileHandle, IOError]? = FileHandle.open(q)
+        println("held by a tuple and an optional: {next_fd(p) != base}")
+    }
+    println("a tuple and an optional are closed: {next_fd(p) == base}")
+
+    var high = 0
+    for i in range(2000) {
+        val fd = next_fd(p)
+        if fd > high { high = fd }
+    }
+    println("2000 opens reuse one number: {high == base}")
+
+    println("a close through a copy spares the next file: {stale_close_spares_the_next_file(p, q)}")
+    println("and nothing is left open: {next_fd(p) == base}")
+
+    IO.delete_file(p).expect("removed")
+    IO.delete_file(q).expect("removed")
+}

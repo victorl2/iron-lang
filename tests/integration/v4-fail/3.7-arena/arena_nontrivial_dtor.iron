@@ -13,6 +13,6 @@
 
 func main() {
     val arena = Arena(4096)
-    val fh = heap(in: arena) FileHandle(7)
+    val fh = heap(in: arena) FileHandle(7, 0)
     println("fd: {fh.fd}")
 }

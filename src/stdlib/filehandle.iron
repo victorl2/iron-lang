@@ -50,7 +50,15 @@ func __io_error(path: String) -> IOError {
 -- the drop (emit_ensure_filehandle).
 //iron:caps io
 nocopy object FileHandle {
-    val fd: Int  -- the descriptor, -1 once closed
+    -- The descriptor; -1 once this handle was closed. The binding of a
+    -- match arm is a view taken when the arm starts: after `h.close()` in
+    -- the arm, `h.fd` still reads the number that was closed.
+    val fd: Int
+    -- Which open of that descriptor number this handle is (0: none). The
+    -- runtime closes the descriptor only for the handle whose stamp it
+    -- is registered under, so a close can never reach a file another
+    -- part of the program opened under the same number since.
+    val stamp: Int
 
     drop {
         -- Synthesized: closes the descriptor.
@@ -66,8 +74,11 @@ patch object FileHandle {
         if fd < 0 {
             return Result.Err(__io_error(path))
         }
-        return Result.Ok(FileHandle(fd))
+        return Result.Ok(FileHandle(fd, FileHandle._stamp(fd)))
     }
+
+    //iron:caps none
+    static func _stamp(fd: Int) -> Int {}
 
     -- The runtime's open: the descriptor, or -1.
     //iron:caps io

@@ -9,6 +9,11 @@
 #                      and Void, on both variants
 #   accept/parse       String.to_int / to_float: a number, or which of
 #                      empty, invalid (and where) and out of range
+#   accept/handles     the FileHandle in the Result of FileHandle.open is
+#                      closed exactly once: when its holder is dropped
+#                      (binding, temporary, list, tuple, optional), not
+#                      again after close(), and never for a descriptor
+#                      number that another file has been given since
 #   accept/io_errors   every IO operation and FileHandle.open: which
 #                      IOError, with the path (Linux: it also needs
 #                      /dev/full and /proc)
@@ -39,7 +44,7 @@ if [ "$(uname -s)" = "Linux" ] && [ -e /dev/full ] && [ -r /proc/self/status ]; 
 have_valgrind=0
 if command -v valgrind > /dev/null 2>&1; then have_valgrind=1; fi
 
-for name in methods ownership parse io_errors; do
+for name in methods ownership parse handles io_errors; do
     file="${SRC}/accept/${name}.iron"
     if [ "${name}" = "io_errors" ] && [ "${linux}" = "0" ]; then continue; fi
     for mode in on strict; do
