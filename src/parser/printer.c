@@ -1119,6 +1119,14 @@ static void print_node(PrintCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_CALL: {
             Iron_CallExpr *n = (Iron_CallExpr *)node;
+            /* A method of a Result, as the program wrote it. */
+            if (n->callee && n->callee->kind == IRON_NODE_IDENT &&
+                ((Iron_Ident *)n->callee)->result_method && n->arg_count >= 1) {
+                print_node(ctx, n->args[0]);
+                iron_strbuf_appendf(ctx->sb, ".%s", ((Iron_Ident *)n->callee)->result_method);
+                print_args(ctx, n->args + 1, n->arg_count - 1);
+                break;
+            }
             print_node(ctx, n->callee);
             print_args(ctx, n->args, n->arg_count);
             break;

@@ -17,13 +17,18 @@ func parse(text: String) -> Map[String, Group] {
         if parts.len() != 3 {
             continue
         }
+        var weight = 0
+        match parts[2].to_int() {
+            Result.Ok(n) -> weight = n
+            Result.Err(_) -> continue
+        }
         val sector = parts[1].lower()
         var g = Group()
         if groups.has(sector) {
             g = groups.get(sector)
         }
         g.symbols.push(parts[0])
-        g.weight += parts[2].to_int()
+        g.weight += weight
         groups.put(sector, g.copy())
     }
     return groups

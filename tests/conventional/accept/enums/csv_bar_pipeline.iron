@@ -1,11 +1,6 @@
 // Parse-then-validate: each CSV line becomes a Bar or an error that names
 // what is wrong. Parsing and validation are separate steps chained by hand.
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
-enum ParseError {
+enum BarError {
     WrongFieldCount(Int),
     NotANumber(String, String),
     Inconsistent(String),
@@ -32,18 +27,21 @@ func is_digits(s: String) -> Bool {
     return true
 }
 
-func number(field: String, text: String) -> Result[Int, ParseError] {
+func number(field: String, text: String) -> Result[Int, BarError] {
     val t = text.trim()
     if not is_digits(t) {
-        return Result.Err(ParseError.NotANumber(field, t))
+        return Result.Err(BarError.NotANumber(field, t))
     }
-    return Result.Ok(t.to_int())
+    match t.to_int() {
+        Result.Ok(n) -> return Result.Ok(n)
+        Result.Err(_) -> return Result.Err(BarError.NotANumber(field, t))
+    }
 }
 
-func parse(line: String) -> Result[Bar, ParseError] {
+func parse(line: String) -> Result[Bar, BarError] {
     val cells = line.split(",")
     if cells.len() != 6 {
-        return Result.Err(ParseError.WrongFieldCount(cells.len()))
+        return Result.Err(BarError.WrongFieldCount(cells.len()))
     }
     val names = ["open", "high", "low", "close", "volume"]
     var nums: [Int] = []
@@ -56,34 +54,34 @@ func parse(line: String) -> Result[Bar, ParseError] {
     return Result.Ok(Bar(cells[0], nums[0], nums[1], nums[2], nums[3], nums[4]))
 }
 
-func validate(b: Bar) -> Result[Bar, ParseError] {
+func validate(b: Bar) -> Result[Bar, BarError] {
     if b.high < b.low {
-        return Result.Err(ParseError.Inconsistent("high below low"))
+        return Result.Err(BarError.Inconsistent("high below low"))
     }
     if b.open > b.high or b.open < b.low {
-        return Result.Err(ParseError.Inconsistent("open outside range"))
+        return Result.Err(BarError.Inconsistent("open outside range"))
     }
     if b.close > b.high or b.close < b.low {
-        return Result.Err(ParseError.Inconsistent("close outside range"))
+        return Result.Err(BarError.Inconsistent("close outside range"))
     }
     if b.volume == 0 {
-        return Result.Err(ParseError.Inconsistent("no volume"))
+        return Result.Err(BarError.Inconsistent("no volume"))
     }
     return Result.Ok(b)
 }
 
-func load(line: String) -> Result[Bar, ParseError] {
+func load(line: String) -> Result[Bar, BarError] {
     match parse(line) {
         Result.Ok(bar) -> return validate(bar)
         Result.Err(e) -> return Result.Err(e)
     }
 }
 
-func explain(e: ParseError) -> String {
+func explain(e: BarError) -> String {
     match e {
-        ParseError.WrongFieldCount(n) -> return "expected 6 fields, found {n}"
-        ParseError.NotANumber(field, text) -> return "{field} is not a number: '{text}'"
-        ParseError.Inconsistent(why) -> return "inconsistent bar: {why}"
+        BarError.WrongFieldCount(n) -> return "expected 6 fields, found {n}"
+        BarError.NotANumber(field, text) -> return "{field} is not a number: '{text}'"
+        BarError.Inconsistent(why) -> return "inconsistent bar: {why}"
     }
 }
 

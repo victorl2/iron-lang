@@ -1,0 +1,70 @@
+to_int
+  '42' -> 42
+  ' 42\n' -> 42
+  '\t-7 ' -> -7
+  '+7' -> 7
+  '-0' -> 0
+  '00012' -> 12
+  '' -> empty
+  '   ' -> empty
+  '\n' -> empty
+  '3x' -> invalid at 1
+  'x3' -> invalid at 0
+  '4 2' -> invalid at 2
+  '-' -> invalid at 1
+  '+' -> invalid at 1
+  '- 1' -> invalid at 1
+  '1.5' -> invalid at 1
+  '0x10' -> invalid at 1
+  '1e3' -> invalid at 1
+  '1_000' -> invalid at 1
+  'é1' -> invalid at 0
+  '12é' -> invalid at 2
+  '１２' -> invalid at 0
+  '9223372036854775807' -> 9223372036854775807
+  '9223372036854775808' -> out of range
+  '-9223372036854775808' -> -9223372036854775808
+  '-9223372036854775809' -> out of range
+  '99999999999999999999999999' -> out of range
+  '99999999999999999999999999x' -> invalid at 26
+  zero byte -> invalid at 1
+to_float
+  '1.5' -> 1.5
+  ' 2.5 ' -> 2.5
+  '.5' -> 0.5
+  '5.' -> 5
+  '-.5e-2' -> -0.005
+  '1e3' -> 1000
+  '1E3' -> 1000
+  '1e+3' -> 1000
+  '0' -> 0
+  '-0.0' -> 0
+  '' -> empty
+  '  ' -> empty
+  '.' -> invalid at 0
+  '-' -> invalid at 1
+  'e3' -> invalid at 0
+  '1e' -> invalid at 2
+  '1e+' -> invalid at 3
+  '1.2.3' -> invalid at 3
+  '1,5' -> invalid at 1
+  'inf' -> invalid at 0
+  '-inf' -> invalid at 1
+  'nan' -> invalid at 0
+  'infinity' -> invalid at 0
+  '0x1p3' -> invalid at 1
+  '1.5f' -> invalid at 3
+  'ab' -> invalid at 0
+  '1e308' -> 1e+308
+  '1.7976931348623157e308' -> 1.7976931348623157e+308
+  '1e309' -> out of range
+  '-1e309' -> out of range
+  '1e-400' -> 0
+  '4.9e-324' -> 5e-324
+  '0.1' -> 0.1
+fallbacks
+  12 -1 -1 -1
+  1.25 0.5 0.5 0.5
+  77 0 4
+  true true 5
+  17 250.5 17 250.5 9

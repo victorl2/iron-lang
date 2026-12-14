@@ -271,7 +271,13 @@ func serve_one(st: Mutex[shared StubState], poller: HttpPoller, connection: Http
 func main(args: [String]) {
     var port = 8090
     if args.len() > 0 {
-        port = args[0].to_int()
+        match args[0].to_int() {
+            Result.Ok(n) -> { port = n }
+            Result.Err(_) -> {
+                println("fxstub: the port is not a number: {args[0]}")
+                OS.exit(2)
+            }
+        }
     }
     OS.trap_shutdown_signals()
     val listening = Http.listen(OS.env_or("FXSTUB_HOST", "127.0.0.1"), port)

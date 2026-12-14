@@ -1,27 +1,44 @@
-"""The io, os and FileHandle modules (manual 9.5, 9.6.1, 9.9, networking.md
-"Text and binary file operations"): random sequences of file system calls
-in a sandbox directory, against a model of the tree.
+"""The io, os and FileHandle modules (manual 9.5, 9.6.1, 9.9): random
+sequences of file system calls in a sandbox directory, against a model of
+the tree.
 
 Each program makes a fresh directory under /tmp and works inside it:
-write / append (text and bytes) of random binary data with zero bytes and
-of large generated blobs, bounded reads with limits around the size,
-file_info, copy and move with and without overwrite, the simple functions
-(read_file, write_file, append_file, read_lines, file_exists, is_dir,
-create_dir, delete_file, list_files), unicode, quoted and 255-byte names,
-paths through a file (ENOTDIR), missing parents, directories used as files,
-the empty path and paths holding a zero byte, the path helpers (basename,
-dirname, extension, join_path) on arbitrary bytes, FileHandle open / close /
-drop (many handles, close twice, an existing file keeps its contents), and
-OS.env / env_or / has_env on variables the harness sets (empty, unicode,
-'=' in the value, 5000 bytes) and on names that cannot exist. When the
-fuzzer does not run as root it also prepares files and directories without
-permissions and expects 8001 for them. The program removes everything it
-made, and the last line checks the sandbox is gone.
+write_file / append_file of random binary data with zero bytes and of
+large generated blobs, read_file, read_file_max with limits around the
+size, read_lines, file_info, copy_file and move_file with and without
+overwrite, file_exists, is_dir, create_dir, delete_file, list_files,
+unicode, quoted and 255-byte names, paths through a file, missing parents,
+directories used as files, the empty path and paths holding a zero byte,
+the path helpers (basename, dirname, extension, join_path) on arbitrary
+bytes, FileHandle open / close / drop (many handles, close twice, an
+existing file keeps its contents), and OS.env / env_or / has_env on
+variables the harness sets (empty, unicode, '=' in the value, 5000 bytes)
+and on names that cannot exist. When the fuzzer does not run as root it
+also prepares files and directories without permissions and expects
+PermissionDenied for them. The program removes everything it made, and
+the last line checks the sandbox is gone.
 
-The error codes are the ones iron_errors.h gives (8000 not found, 8001
-permission, 8002 invalid argument, 8003 too large, 8007 already exists,
-8008 not a directory, 8009 is a directory); the manual only says `error`
-is 0 on success (see the report).
+Every operation that can fail returns a Result; the model gives the
+IOError variant and the path it carries (the path the call was given; for
+a copy or a move, the one of the two that failed):
+
+  NotFound          the file or a directory on its path does not exist
+  NotDirectory      a part of the path that must be a directory is a file
+  IsDirectory       a directory where a file is needed
+  AlreadyExists     the destination of a copy or move without overwrite,
+                    create_dir on a file
+  InvalidPath       the empty path, a zero byte, a name over 255 bytes,
+                    a copy or move onto its own source
+  TooLarge(limit)   read_file_max of a file that holds more than the limit
+                    (a negative limit is the limit 0)
+  PermissionDenied  the files prepared without permissions
+  Other             delete_file of a directory that is not empty (the
+                    system's number is not compared)
+
+file_info of a path that does not exist is Ok with `exists` false;
+create_dir of a directory that is already there is Ok; delete_file of a
+missing file is NotFound. The probes print results through the helpers
+below (rv, ri, rs, rl, fi, fh), a path as "<root>" and the rest of it.
 """
 import os
 import random
@@ -70,29 +87,89 @@ def _prepare_perm():
 
 _prepare_perm()
 
-MSG = {0: '', 8000: 'file not found', 8001: 'file permission denied', 8002: 'invalid file argument',
-       8003: 'file exceeds byte limit', 8004: 'file read failed', 8005: 'file write failed',
-       8007: 'destination already exists', 8008: 'path is not a directory',
-       8009: 'path is a directory'}
 
 NAMES = ['a', 'b', 'c.txt', 'é', '日本.dat', 'x y', 'q"t', "it's", '.hid', 'tab\tn',
          'L' * 200, '%41', 'a.b.c', '-dash', 'ü', 'back\\slash', 'n' * 255, '{br}', 'z']
 LONGNAME = 'm' * 256
 
-HELPERS = '''func info_s(i: FileInfo) -> String {
-    return "{i.exists} {i.is_file} {i.is_dir} {i.size} {i.error} " + q(i.error_message)
+HELPERS = '''func rp(p: String, root: String) -> String {
+    if p.starts_with(root) {
+        return "<root>" + q(p.byte_slice(root.byte_len(), p.byte_len()))
+    }
+    return q(p)
 }
 
-func listing(p: String) -> String {
-    var xs = IO.list_files(p).split("\\n")
-    xs.sort()
-    var o = ""
-    for x in xs {
-        if x != "" {
-            o += q(x) + "|"
-        }
+func ioe(e: IOError, root: String) -> String {
+    match e {
+        IOError.NotFound(p) -> return "NotFound[" + rp(p, root) + "]"
+        IOError.PermissionDenied(p) -> return "PermissionDenied[" + rp(p, root) + "]"
+        IOError.IsDirectory(p) -> return "IsDirectory[" + rp(p, root) + "]"
+        IOError.NotDirectory(p) -> return "NotDirectory[" + rp(p, root) + "]"
+        IOError.AlreadyExists(p) -> return "AlreadyExists[" + rp(p, root) + "]"
+        IOError.InvalidPath(p) -> return "InvalidPath[" + rp(p, root) + "]"
+        IOError.TooLarge(p, limit) -> return "TooLarge[" + rp(p, root) + "|{limit}]"
+        IOError.DiskFull(p, written) -> return "DiskFull[" + rp(p, root) + "|{written}]"
+        IOError.Other(p, number, message) -> return "Other[" + rp(p, root) + "]"
     }
-    return o
+}
+
+func rv(r: Result[Void, IOError], root: String) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return ioe(e, root)
+    }
+}
+
+func ri(r: Result[Int, IOError], root: String) -> String {
+    match r {
+        Result.Ok(n) -> return "ok:{n}"
+        Result.Err(e) -> return ioe(e, root)
+    }
+}
+
+func rs(r: Result[String, IOError], root: String, a: Int, b: Int) -> String {
+    match r {
+        Result.Ok(data) -> return "ok:{data.byte_len()}:{digest(data)}:" + q(data.byte_slice(a, b))
+        Result.Err(e) -> return ioe(e, root)
+    }
+}
+
+func rl(r: Result[[String], IOError], root: String) -> String {
+    match r {
+        Result.Ok(lines) -> return "ok:{lines.len()}:" + q("|".join(lines))
+        Result.Err(e) -> return ioe(e, root)
+    }
+}
+
+func fi(r: Result[FileInfo, IOError], root: String) -> String {
+    match r {
+        Result.Ok(i) -> return "ok:{i.exists} {i.is_file} {i.is_dir} {i.size} {i.modified_unix > 1000000000}"
+        Result.Err(e) -> return ioe(e, root)
+    }
+}
+
+func fh(r: Result[FileHandle, IOError], root: String) -> String {
+    match r {
+        Result.Ok(h) -> return "ok:{h.fd >= 0}"
+        Result.Err(e) -> return ioe(e, root)
+    }
+}
+
+func listing(p: String, root: String) -> String {
+    match IO.list_files(p) {
+        Result.Ok(names) -> {
+            var xs = names.split("\\n")
+            xs.sort()
+            var o = "ok:"
+            for x in xs {
+                if x != "" {
+                    o += q(x) + "|"
+                }
+            }
+            return o
+        }
+        Result.Err(e) -> return ioe(e, root)
+    }
 }
 
 func blob(n: Int, seed: Int) -> String {
@@ -123,7 +200,7 @@ func digest(s: String) -> Int {
 func sandbox() -> String {
     Math.seed(Time.now_ns())
     val root = "/tmp/ironfz_io_{Time.now_ns()}_{Math.random_int(0, 1000000000)}"
-    IO.create_dir(root)
+    IO.create_dir(root).expect("the sandbox directory can be made")
     return root
 }'''
 
@@ -198,7 +275,24 @@ class FS:
         return sorted(out, key=lambda s: s.encode())
 
 
-ERRNO = {'ENOENT': 8000, 'missing': 8000, 'ENOTDIR': 8008, 'ENAMETOOLONG': 8002, 'dir': 8009}
+# The state of a path (FS.lookup) that makes an operation on a file fail,
+# and the IOError variant for it.
+ERRNO = {'ENOENT': 'NotFound', 'missing': 'NotFound', 'ENOTDIR': 'NotDirectory',
+         'ENAMETOOLONG': 'InvalidPath', 'dir': 'IsDirectory'}
+
+# close() on the FileHandle bound in a match arm sets its `fd` to -1: the
+# binding is the payload of the matched Result, not a copy of it (#1868).
+CLOSE_SETS_FD = True
+
+
+def ptext(rel):
+    """What rp() prints for the sandbox path of rel."""
+    return '<root>' if rel == '' else '<root>' + qtext('/' + rel)
+
+
+def err(variant, shown, extra=None):
+    """What ioe() prints."""
+    return f'{variant}[{shown}]' if extra is None else f'{variant}[{shown}|{extra}]'
 
 
 class IoGen(StdGen):
@@ -261,49 +355,56 @@ class IoGen(StdGen):
         fs = self.fs
         rel = self.rel_target()
         de, data = self.data()
-        fn = r.choice(['write_text', 'write_bytes', 'append_text', 'append_bytes'])
+        fn = r.choice(['write_file', 'append_file'])
         st = fs.lookup(rel)
         if st in ('file', 'missing'):
-            err, nbytes = 0, len(data)
-            if fn.startswith('append') and st == 'file':
+            text = 'ok'
+            if fn == 'append_file' and st == 'file':
                 fs.files[rel] = fs.files[rel] + data
             else:
                 fs.files[rel] = data
         else:
-            err, nbytes = ERRNO[st], 0
-        n = self.fresh('w')
-        code = [f'val {n} = IO.{fn}({self.pexpr(rel)}, {de})']
-        out = []
-        self.raw(code, out, [f'{n}.bytes', f'{n}.error', f'q({n}.error_message)'],
-                 [nbytes, err, qtext(MSG[err])])
+            text = err(ERRNO[st], ptext(rel))
+        code, out = [], []
+        self.raw(code, out, [f'rv(IO.{fn}({self.pexpr(rel)}, {de}), root)'], [text])
         return Probe(code, out)
 
     def read_expect(self, rel, mx):
+        """(error text or None, data) of a read with the limit mx (None: no limit)."""
         st = self.fs.lookup(rel)
-        if mx < 0:
-            return 8002, b''
+        if mx is not None and mx < 0:
+            mx = 0
         if st == 'file':
             d = self.fs.files[rel]
-            if len(d) > mx:
-                return 8003, b''
-            return 0, d
-        return ERRNO[st], b''
+            if mx is not None and len(d) > mx:
+                return err('TooLarge', ptext(rel), mx), b''
+            return None, d
+        return err(ERRNO[st], ptext(rel)), b''
 
     def p_read(self):
         r = self.r
         rel = self.rel_target() if r.random() < 0.9 else ''
         size = len(self.fs.files.get(rel, b''))
-        mx = r.choice([-1, 0, size - 1, size, size + 1, 1 << 40, 9223372036854775807, 4096])
-        err, d = self.read_expect(rel, mx)
-        n = self.fresh('r')
-        fn = r.choice(['read_text', 'read_bytes'])
-        code = [f'val {n} = IO.{fn}({self.pexpr(rel)}, {mx})']
-        out = []
+        mx = r.choice([-1, 0, size - 1, size, size + 1, 1 << 40, 9223372036854775807, 4096, None, None])
+        e, d = self.read_expect(rel, mx)
+        call = f'IO.read_file({self.pexpr(rel)})' if mx is None else f'IO.read_file_max({self.pexpr(rel)}, {mx})'
+        code, out = [], []
         a = r.randint(0, max(0, len(d)))
         b = r.randint(a, min(len(d), a + 40))
-        self.raw(code, out, [f'{n}.error', f'q({n}.error_message)', f'{n}.data.byte_len()',
-                             f'digest({n}.data)', f'q({n}.data.byte_slice({a}, {b}))'],
-                 [err, qtext(MSG[err]), len(d), digest(d), qtext(d[a:b])])
+        k = r.random()
+        if k < 0.7:
+            self.raw(code, out, [f'rs({call}, root, {a}, {b})'],
+                     [e if e else f'ok:{len(d)}:{digest(d)}:{qtext(d[a:b])}'])
+        elif k < 0.85:
+            self.raw(code, out, [f'{call}.is_ok()', f'{call}.is_err()', f'digest({call}.value_or("none"))'],
+                     [b2s(e is None), b2s(e is not None), digest(d if e is None else b'none')])
+        else:
+            n = self.fresh('r')
+            tag = self.fresh('t')
+            code += [f'match {call} {{',
+                     f'    Result.Ok({n}) -> println("{tag} {{{n}.byte_len()}} {{digest({n})}}")',
+                     f'    Result.Err({n}) -> println("{tag} " + ioe({n}, root))', '}']
+            out.append(f'{tag} ' + (e if e else f'{len(d)} {digest(d)}'))
         return Probe(code, out)
 
     def p_info(self):
@@ -311,19 +412,15 @@ class IoGen(StdGen):
         rel = self.rel_target() if r.random() < 0.9 else ''
         st = self.fs.lookup(rel)
         if st == 'file':
-            t = (True, True, False, len(self.fs.files[rel]), 0)
+            txt = f'ok:true true false {len(self.fs.files[rel])} true'
         elif st == 'dir':
-            t = (True, False, True, 0, 0)
+            txt = 'ok:true false true 0 true'
         elif st in ('missing', 'ENOENT'):
-            t = (False, False, False, 0, 0)
+            txt = 'ok:false false false 0 false'
         else:
-            t = (False, False, False, 0, ERRNO[st])
-        n = self.fresh('i')
-        code = [f'val {n} = IO.file_info({self.pexpr(rel)})']
-        out = []
-        txt = ' '.join([b2s(t[0]), b2s(t[1]), b2s(t[2]), str(t[3]), str(t[4]), qtext(MSG[t[4]])])
-        mod = 'true' if t[0] else 'false'
-        self.raw(code, out, [f'info_s({n})', f'{n}.modified_unix > 1000000000'], [txt, mod])
+            txt = err(ERRNO[st], ptext(rel))
+        code, out = [], []
+        self.raw(code, out, [f'fi(IO.file_info({self.pexpr(rel)}), root)'], [txt])
         return Probe(code, out)
 
     def p_copy_move(self):
@@ -337,56 +434,53 @@ class IoGen(StdGen):
         if r.random() < 0.1 and fs.lookup(src) == 'file':
             dst, alias = src, True
         ss, ds = fs.lookup(src), fs.lookup(dst)
-        nbytes = 0
+        dshown = '<root>' + qtext('/./' + dst) if alias else ptext(dst)
+        e = None
         if ss != 'file':
-            err = ERRNO[ss]
+            e = err(ERRNO[ss], ptext(src))
         elif ds in ('file', 'dir'):
             if dst == src:
-                err = 8002
+                e = err('InvalidPath', dshown)
             elif not ow:
-                err = 8007
+                e = err('AlreadyExists', dshown)
             elif ds == 'dir':
-                err = 8009
-            else:
-                err = 0
-        elif ds == 'missing':
-            err = 0
-        else:
-            err = ERRNO[ds]
-        if err == 0:
+                e = err('IsDirectory', dshown)
+        elif ds != 'missing':
+            e = err(ERRNO[ds], dshown)
+        nbytes = 0
+        if e is None:
             nbytes = len(fs.files[src])
             fs.files[dst] = fs.files[src]
             if mv:
                 del fs.files[src]
-        n = self.fresh('c')
         dexpr = self.pexpr(dst)
         if alias:
             dexpr = f'root + {lit("/./" + dst)}'
-        fn = 'move_file' if mv else 'copy_file'
-        code = [f'val {n} = IO.{fn}({self.pexpr(src)}, {dexpr}, {b2s(ow)})']
-        out = []
-        self.raw(code, out, [f'{n}.bytes', f'{n}.error', f'q({n}.error_message)'],
-                 [nbytes, err, qtext(MSG[err])])
+        code, out = [], []
+        if mv:
+            self.raw(code, out, [f'rv(IO.move_file({self.pexpr(src)}, {dexpr}, {b2s(ow)}), root)'],
+                     [e if e else 'ok'])
+        else:
+            self.raw(code, out, [f'ri(IO.copy_file({self.pexpr(src)}, {dexpr}, {b2s(ow)}), root)'],
+                     [e if e else f'ok:{nbytes}'])
         return Probe(code, out)
 
-    def p_legacy(self):
+    def p_simple(self):
         r = self.r
         fs = self.fs
-        k = r.choice(['read_file', 'write_file', 'append_file', 'file_exists', 'is_dir',
+        k = r.choice(['write_stmt', 'append_stmt', 'file_exists', 'is_dir',
                       'create_dir', 'delete_file', 'list_files', 'read_lines', 'create_dir'])
         rel = self.rel_target()
         st = fs.lookup(rel)
         pe = self.pexpr(rel)
         code, out = [], []
-        if k == 'read_file':
-            d = fs.files.get(rel, b'') if st == 'file' else b''
-            self.raw(code, out, [f'digest(IO.read_file({pe}))', f'IO.read_file({pe}).byte_len()'],
-                     [digest(d), len(d)])
-        elif k in ('write_file', 'append_file'):
+        if k in ('write_stmt', 'append_stmt'):
+            # the Result of a write need not be used
             de, data = self.data()
-            code.append(f'IO.{k}({pe}, {de})')
+            fn = 'write_file' if k == 'write_stmt' else 'append_file'
+            code.append(f'IO.{fn}({pe}, {de})')
             if st in ('file', 'missing'):
-                fs.files[rel] = (fs.files[rel] if st == 'file' and k == 'append_file' else b'') + data
+                fs.files[rel] = (fs.files[rel] if st == 'file' and fn == 'append_file' else b'') + data
             self.raw(code, out, [f'IO.file_exists({pe})'], [b2s(st in ('file', 'missing', 'dir'))])
         elif k == 'file_exists':
             self.raw(code, out, [f'IO.file_exists({pe})'], [b2s(st in ('file', 'dir'))])
@@ -395,32 +489,50 @@ class IoGen(StdGen):
         elif k == 'create_dir':
             if st == 'missing':
                 fs.dirs.add(rel)
-            code.append(f'IO.create_dir({pe})')
-            self.raw(code, out, [f'IO.is_dir({pe})'], [b2s(fs.lookup(rel) == 'dir')])
+                txt = 'ok'
+            elif st == 'dir':
+                txt = 'ok'
+            elif st == 'file':
+                txt = err('AlreadyExists', ptext(rel))
+            else:
+                txt = err(ERRNO[st], ptext(rel))
+            self.raw(code, out, [f'rv(IO.create_dir({pe}), root)', f'IO.is_dir({pe})'],
+                     [txt, b2s(fs.lookup(rel) == 'dir')])
         elif k == 'delete_file':
             if st == 'file':
                 del fs.files[rel]
+                txt = 'ok'
             elif st == 'dir' and rel and not fs.children(rel):
                 fs.dirs.discard(rel)
-            code.append(f'IO.delete_file({pe})')
-            self.raw(code, out, [f'IO.file_exists({pe})'], [b2s(fs.lookup(rel) in ('file', 'dir'))])
+                txt = 'ok'
+            elif st == 'dir':
+                txt = err('Other', ptext(rel))
+            else:
+                txt = err(ERRNO[st], ptext(rel))
+            self.raw(code, out, [f'rv(IO.delete_file({pe}), root)', f'IO.file_exists({pe})'],
+                     [txt, b2s(fs.lookup(rel) in ('file', 'dir'))])
         elif k == 'list_files':
             if r.random() < 0.5:
                 dirs = sorted(fs.dirs)
                 rel = r.choice(dirs)
                 st = 'dir'
                 pe = self.pexpr(rel)
-            names = fs.children(rel) if st == 'dir' else []
-            self.raw(code, out, [f'listing({pe})'], [''.join(qtext(x) + '|' for x in names)])
+            if st == 'dir':
+                txt = 'ok:' + ''.join(qtext(x) + '|' for x in fs.children(rel))
+            elif st == 'file':
+                txt = err('NotDirectory', ptext(rel))
+            else:
+                txt = err(ERRNO[st], ptext(rel))
+            self.raw(code, out, [f'listing({pe}, root)'], [txt])
         else:
-            d = fs.files.get(rel, b'') if st == 'file' else b''
-            lines = d.split(b'\n') if st == 'file' else []
-            if lines and lines[-1] == b'':
-                lines.pop()
-            n = self.fresh('ls')
-            code.append(f'val {n} = IO.read_lines({pe})')
-            self.raw(code, out, [f'{n}.len()', f'q("|".join({n}))'],
-                     [len(lines), qtext(b'|'.join(lines))])
+            if st == 'file':
+                lines = fs.files[rel].split(b'\n')
+                if lines and lines[-1] == b'':
+                    lines.pop()
+                txt = f'ok:{len(lines)}:' + qtext(b'|'.join(lines))
+            else:
+                txt = err(ERRNO[st], ptext(rel))
+            self.raw(code, out, [f'rl(IO.read_lines({pe}), root)'], [txt])
         return Probe(code, out)
 
     def p_badpath(self):
@@ -431,33 +543,45 @@ class IoGen(StdGen):
         if files and r.random() < 0.7:
             victim = r.choice(files)
             pe = f'root + {lit("/" + victim + chr(0) + "x")}'
+            shown = '<root>' + qtext('/' + victim + chr(0) + 'x')
         else:
             victim = None
-            pe = r.choice(['""', 'String.from_byte(0)', f'root + {lit("/" + chr(0))}'])
+            pe, shown = r.choice([('""', ''), ('String.from_byte(0)', qtext(chr(0))),
+                                  (f'root + {lit("/" + chr(0))}', '<root>' + qtext('/' + chr(0)))])
+        bad = err('InvalidPath', shown)
         code, out = [], []
-        k = r.choice(['read', 'write', 'info', 'copy', 'legacy_write', 'exists', 'handle', 'delete'])
+        k = r.choice(['read', 'write', 'info', 'copy', 'append', 'exists', 'handle', 'delete', 'lines',
+                      'list', 'mkdir', 'move'])
         if k == 'read':
-            self.raw(code, out, [f'IO.read_bytes({pe}, 100).error'], [8002])
+            self.raw(code, out, [f'rs(IO.read_file_max({pe}, 100), root, 0, 0)'], [bad])
         elif k == 'write':
-            self.raw(code, out, [f'IO.write_bytes({pe}, "zz").error'], [8002])
+            self.raw(code, out, [f'rv(IO.write_file({pe}, "zz"), root)'], [bad])
         elif k == 'info':
-            self.raw(code, out, [f'info_s(IO.file_info({pe}))'], ['false false false 0 8002 ' + qtext(MSG[8002])])
-        elif k == 'copy':
+            self.raw(code, out, [f'fi(IO.file_info({pe}), root)'], [bad])
+        elif k in ('copy', 'move'):
             src = files[0] if files else 'nofile'
-            self.raw(code, out, [f'IO.copy_file({self.pexpr(src)}, {pe}, true).error'], [8002])
-        elif k == 'legacy_write':
-            code.append(f'IO.write_file({pe}, "clobbered")')
+            if k == 'copy':
+                self.raw(code, out, [f'ri(IO.copy_file({self.pexpr(src)}, {pe}, true), root)'], [bad])
+            else:
+                self.raw(code, out, [f'rv(IO.move_file({self.pexpr(src)}, {pe}, true), root)'], [bad])
+        elif k == 'append':
+            self.raw(code, out, [f'rv(IO.append_file({pe}, "clobbered"), root)'], [bad])
         elif k == 'exists':
             self.raw(code, out, [f'IO.file_exists({pe})', f'IO.is_dir({pe})'], ['false', 'false'])
         elif k == 'handle':
-            h = self.fresh('h')
-            code.append(f'val {h} = FileHandle.open({pe})')
-            self.raw(code, out, [f'{h}.fd'], [-1])
+            self.raw(code, out, [f'fh(FileHandle.open({pe}), root)'], [bad])
+        elif k == 'lines':
+            self.raw(code, out, [f'rl(IO.read_lines({pe}), root)'], [bad])
+        elif k == 'list':
+            self.raw(code, out, [f'listing({pe}, root)'], [bad])
+        elif k == 'mkdir':
+            self.raw(code, out, [f'rv(IO.create_dir({pe}), root)'], [bad])
         else:
-            code.append(f'IO.delete_file({pe})')
+            self.raw(code, out, [f'rv(IO.delete_file({pe}), root)'], [bad])
         if victim is not None:
             d = fs.files[victim]
-            self.raw(code, out, [f'digest(IO.read_file({self.pexpr(victim)}))'], [digest(d)])
+            self.raw(code, out, [f'rs(IO.read_file({self.pexpr(victim)}), root, 0, 0)'],
+                     [f'ok:{len(d)}:{digest(d)}:'])
         return Probe(code, out)
 
     def p_pathfn(self):
@@ -496,31 +620,33 @@ class IoGen(StdGen):
         k = r.choice(['existing', 'new', 'many', 'twice', 'bad', 'reuse'])
         if k == 'existing' and fs.files:
             rel = r.choice(sorted(fs.files))
-            h, tag = self.fresh('h'), self.fresh('t')
-            code += ['{', f'    var {h} = FileHandle.open({self.pexpr(rel)})',
-                     f'    println("{tag} {{{h}.fd >= 0}}")', '}']
-            out.append(f'{tag} true')
-            self.raw(code, out, [f'digest(IO.read_file({self.pexpr(rel)}))'], [digest(fs.files[rel])])
+            d = fs.files[rel]
+            self.raw(code, out, [f'fh(FileHandle.open({self.pexpr(rel)}), root)',
+                                 f'rs(IO.read_file({self.pexpr(rel)}), root, 0, 0)'],
+                     ['ok:true', f'ok:{len(d)}:{digest(d)}:'])
         elif k == 'new':
             rel = self.rel_target('new')
             st = fs.lookup(rel)
-            ok = st in ('missing', 'file')
             if st == 'missing':
                 fs.files[rel] = b''
-            h = self.fresh('h')
-            code.append(f'val {h} = FileHandle.open({self.pexpr(rel)})')
-            self.raw(code, out, [f'{h}.fd >= 0', f'IO.file_exists({self.pexpr(rel)})'],
-                     [b2s(ok), b2s(fs.lookup(rel) in ('file', 'dir'))])
+            txt = 'ok:true' if st in ('missing', 'file') else err(ERRNO[st], ptext(rel))
+            self.raw(code, out, [f'fh(FileHandle.open({self.pexpr(rel)}), root)',
+                                 f'IO.file_exists({self.pexpr(rel)})'],
+                     [txt, b2s(fs.lookup(rel) in ('file', 'dir'))])
         elif k == 'many':
+            # a FileHandle is nocopy: the handles stay in the Results that hold them
             rel = self.rel_target('existing_file') if fs.files else ''
             if not fs.files or fs.lookup(rel) != 'file':
                 return None
             cnt = r.choice([10, 100, 300])
             hs, ok = self.fresh('hs'), self.fresh('ok')
-            code += [f'var {ok} = true', '{', f'    var {hs}: [FileHandle] = []',
+            code += [f'var {ok} = true', '{', f'    var {hs}: [Result[FileHandle, IOError]] = []',
                      f'    for i in range({cnt}) {{',
                      f'        {hs}.push(FileHandle.open({self.pexpr(rel)}))',
-                     f'        if {hs}[{hs}.len() - 1].fd < 0 {{', f'            {ok} = false', '        }',
+                     f'        match {hs}[{hs}.len() - 1] {{',
+                     '            Result.Ok(h) -> {', '                if h.fd < 0 {',
+                     f'                    {ok} = false', '                }', '            }',
+                     f'            Result.Err(_) -> {ok} = false', '        }',
                      '    }', '}']
             self.raw(code, out, [ok], ['true'])
         elif k == 'twice':
@@ -530,15 +656,18 @@ class IoGen(StdGen):
                 return None
             if st == 'missing':
                 fs.files[rel] = b''
-            h = self.fresh('h')
-            code += [f'var {h} = FileHandle.open({self.pexpr(rel)})', f'{h}.close()', f'{h}.close()']
-            self.raw(code, out, [f'{h}.fd'], [-1])
+            tag = self.fresh('t')
+            shown = '{h.fd}' if CLOSE_SETS_FD else 'closed'
+            code += [f'match FileHandle.open({self.pexpr(rel)}) {{', '    Result.Ok(h) -> {',
+                     '        h.close()', '        h.close()', f'        println("{tag} {shown}")', '    }',
+                     f'    Result.Err(e) -> println("{tag} " + ioe(e, root))', '}']
+            out.append(f'{tag} ' + ('-1' if CLOSE_SETS_FD else 'closed'))
         elif k == 'bad':
             rel = r.choice(['nodir/x'] + [d for d in sorted(fs.dirs)])
-            h = self.fresh('h')
-            code.append(f'val {h} = FileHandle.open({self.pexpr(rel)})')
-            self.raw(code, out, [f'{h}.fd'], [-1])
+            self.raw(code, out, [f'fh(FileHandle.open({self.pexpr(rel)}), root)'],
+                     [err('NotFound' if rel == 'nodir/x' else 'IsDirectory', ptext(rel))])
         else:
+            # a dropped handle is closed: the next open gets its descriptor
             rel = self.rel_target('new')
             st = fs.lookup(rel)
             if st not in ('missing', 'file'):
@@ -546,9 +675,9 @@ class IoGen(StdGen):
             if st == 'missing':
                 fs.files[rel] = b''
             a, b2 = self.fresh('fa'), self.fresh('fb')
-            code += [f'var {a} = -1', '{', f'    val h = FileHandle.open({self.pexpr(rel)})',
-                     f'    {a} = h.fd', '}', f'var {b2} = -2', '{',
-                     f'    val h = FileHandle.open({self.pexpr(rel)})', f'    {b2} = h.fd', '}']
+            for v, init in ((a, -1), (b2, -2)):
+                code += [f'var {v} = {init}', f'match FileHandle.open({self.pexpr(rel)}) {{',
+                         f'    Result.Ok(h) -> {v} = h.fd', '    Result.Err(_) -> {}', '}']
             self.raw(code, out, [f'{a} == {b2}'], ['true'])
         return Probe(code, out)
 
@@ -582,40 +711,46 @@ class IoGen(StdGen):
         code, out = [], []
         P = PERM_DIR
         k = r.choice(['read', 'write', 'append', 'into', 'copy_from', 'copy_into', 'move_into',
-                      'info', 'legacy', 'list'])
+                      'info', 'lines', 'list', 'handle'])
+        denied = lambda name: err('PermissionDenied', qtext(P + '/' + name))
         if k == 'read':
-            self.raw(code, out, [f'IO.read_text({lit(P + "/noread")}, 100).error'], [8001])
+            self.raw(code, out, [f'rs(IO.read_file_max({lit(P + "/noread")}, 100), root, 0, 0)'], [denied('noread')])
         elif k == 'write':
-            self.raw(code, out, [f'IO.write_text({lit(P + "/nowrite")}, "x").error'], [8001])
+            self.raw(code, out, [f'rv(IO.write_file({lit(P + "/nowrite")}, "x"), root)'], [denied('nowrite')])
         elif k == 'append':
-            self.raw(code, out, [f'IO.append_bytes({lit(P + "/nowrite")}, "x").error'], [8001])
+            self.raw(code, out, [f'rv(IO.append_file({lit(P + "/nowrite")}, "x"), root)'], [denied('nowrite')])
         elif k == 'into':
-            self.raw(code, out, [f'IO.write_bytes({lit(P + "/rodir/new")}, "x").error'], [8001])
+            self.raw(code, out, [f'rv(IO.write_file({lit(P + "/rodir/new")}, "x"), root)'], [denied('rodir/new')])
         elif k == 'copy_from':
             dst = self.rel_target('new')
             if self.fs.lookup(dst) != 'missing':
                 return None
-            self.raw(code, out, [f'IO.copy_file({lit(P + "/noread")}, {self.pexpr(dst)}, false).error',
-                                 f'IO.file_exists({self.pexpr(dst)})'], [8001, 'false'])
+            self.raw(code, out, [f'ri(IO.copy_file({lit(P + "/noread")}, {self.pexpr(dst)}, false), root)',
+                                 f'IO.file_exists({self.pexpr(dst)})'], [denied('noread'), 'false'])
         elif k in ('copy_into', 'move_into'):
             if not self.fs.files:
                 return None
             src = r.choice(sorted(self.fs.files))
-            fn = 'copy_file' if k == 'copy_into' else 'move_file'
-            self.raw(code, out, [f'IO.{fn}({self.pexpr(src)}, {lit(P + "/rodir/new")}, true).error',
-                                 f'IO.file_exists({self.pexpr(src)})'], [8001, 'true'])
+            call = (f'ri(IO.copy_file({self.pexpr(src)}, {lit(P + "/rodir/new")}, true), root)'
+                    if k == 'copy_into' else
+                    f'rv(IO.move_file({self.pexpr(src)}, {lit(P + "/rodir/new")}, true), root)')
+            self.raw(code, out, [call, f'IO.file_exists({self.pexpr(src)})'], [denied('rodir/new'), 'true'])
         elif k == 'info':
-            self.raw(code, out, [f'info_s(IO.file_info({lit(P + "/noread")}))'],
-                     ['true true false 6 0 '])
-        elif k == 'legacy':
-            self.raw(code, out, [f'IO.read_file({lit(P + "/noread")}).byte_len()'], [0])
+            self.raw(code, out, [f'fi(IO.file_info({lit(P + "/noread")}), root)'],
+                     ['ok:true true false 6 true'])
+        elif k == 'lines':
+            self.raw(code, out, [f'rl(IO.read_lines({lit(P + "/noread")}), root)',
+                                 f'IO.read_file({lit(P + "/noread")}).value_or("").byte_len()'],
+                     [denied('noread'), 0])
+        elif k == 'handle':
+            self.raw(code, out, [f'fh(FileHandle.open({lit(P + "/noread")}), root)'], [denied('noread')])
         else:
-            self.raw(code, out, [f'listing({lit(P + "/rodir")})'], ['inside|'])
+            self.raw(code, out, [f'listing({lit(P + "/rodir")}, root)'], ['ok:inside|'])
         return Probe(code, out)
 
     def probe_kinds(self):
         return [(6, self.p_write), (5, self.p_read), (3, self.p_info), (4, self.p_copy_move),
-                (6, self.p_legacy), (2, self.p_badpath), (2, self.p_pathfn), (2, self.p_handle),
+                (6, self.p_simple), (2, self.p_badpath), (2, self.p_pathfn), (2, self.p_handle),
                 (1, self.p_env), (1, self.p_perm)]
 
     def program(self):

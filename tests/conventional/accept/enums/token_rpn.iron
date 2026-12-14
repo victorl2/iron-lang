@@ -6,11 +6,6 @@ enum Token {
     Bad(String),
 }
 
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 func is_number(word: String) -> Bool {
     if word.len() == 0 {
         return false
@@ -30,7 +25,10 @@ func tokenize(text: String) -> [Token] {
             continue
         }
         if is_number(word) {
-            out.push(Token.Number(word.to_int()))
+            match word.to_int() {
+                Result.Ok(n) -> out.push(Token.Number(n))
+                Result.Err(_) -> out.push(Token.Bad(word))
+            }
         } elif word == "+" or word == "-" or word == "*" or word == "/" {
             out.push(Token.Op(word))
         } else {

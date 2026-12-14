@@ -1,10 +1,5 @@
 // A chain of validations for an incoming order request. Each check
 // returns Result[Void, String]; the chain stops at the first failure.
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 enum Side {
     Buy,
     Sell,

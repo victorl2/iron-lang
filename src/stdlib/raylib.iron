@@ -629,18 +629,6 @@ enum AudioError {
     DeviceNotReady,
 }
 
--- ── Result[T, E] generic enum (Phase 81 shared) ──────────────────
--- Declared at stdlib level so Sound.play / Music.play (and any future
--- fallible binding) can return Result[Void, AudioError] without each
--- consumer re-declaring. Mirrors the test-fixture shape at
--- tests/integration/generic_enum_result.iron. ironc supports
--- user-declared generic enums with up to two type parameters, and
--- Phase 81 extended the emitter to accept Void as a payload type.
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 -- ══════════════════════════════════════════════════════════════════════
 -- Image / Texture / Font types (TYPE-07..12)
 -- ══════════════════════════════════════════════════════════════════════

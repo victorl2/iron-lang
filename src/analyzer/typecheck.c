@@ -569,6 +569,7 @@ static inline bool iron_cancel_requested(const _Atomic bool *flag) {
 
 /* ── Forward declarations ────────────────────────────────────────────────── */
 
+static bool is_prelude_result(const Iron_Type *t);
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node);
 static Iron_Type *check_expected_value(TypeCtx *ctx, Iron_Node *node,
                                             Iron_Type *expected);
@@ -1830,6 +1831,12 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
                  "inside), or use get_or(key, default) for a map", es);
     } else if (got->kind == IRON_TYPE_VOID) {
         snprintf(buf, sizeof(buf), "the expression produces no value (Void)");
+    } else if (is_prelude_result(got) != is_prelude_result(expected)) {
+        /* `val n: Int = s.to_int()`, `s.to_int() + 1`: the operation can
+         * fail, and its Result is not the value. */
+        snprintf(buf, sizeof(buf),
+                 "a Result is the value or an error: `match` on it, or use "
+                 "value_or(default) or expect(message)");
     } else if (iron_type_is_numeric(expected) && iron_type_is_numeric(got)) {
         snprintf(buf, sizeof(buf), "convert it explicitly: %s(x)%s", es,
                  iron_type_is_integer(expected) && !iron_type_is_integer(got)
@@ -1838,9 +1845,9 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
                (iron_type_is_numeric(got) || got->kind == IRON_TYPE_BOOL)) {
         snprintf(buf, sizeof(buf), "make text of it with interpolation, \"{x}\", or x.to_string()");
     } else if (got->kind == IRON_TYPE_STRING && iron_type_is_integer(expected)) {
-        snprintf(buf, sizeof(buf), "parse the text with s.to_int() (0 when it is not a number)");
+        snprintf(buf, sizeof(buf), "parse the text: s.to_int() gives a Result, s.to_int_or(default) a number");
     } else if (got->kind == IRON_TYPE_STRING && iron_type_is_numeric(expected)) {
-        snprintf(buf, sizeof(buf), "parse the text with s.to_float() (0 when it is not a number)");
+        snprintf(buf, sizeof(buf), "parse the text: s.to_float() gives a Result, s.to_float_or(default) a number");
     } else if (got->kind == IRON_TYPE_WEAK_RC && expected->kind == IRON_TYPE_RC) {
         snprintf(buf, sizeof(buf),
                  "call w.shared() first to obtain a shared handle or null");
@@ -6878,6 +6885,136 @@ static void prefer_expected_instance(TypeCtx *ctx, Iron_Node *tmpl, Iron_Type *e
     for (int i = 0; i < ngp; i++) bind[i] = iargs[i];
 }
 
+/* `Result.is_ok()`: the receiver is the type's name, not a value. */
+static bool receiver_names_type(const Iron_Node *recv) {
+    if (!recv || recv->kind != IRON_NODE_IDENT) return false;
+    const Iron_Ident *id = (const Iron_Ident *)recv;
+    return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
+}
+
+/* ── The methods of Result[T, E] (#1868) ─────────────────────────────────
+ *
+ * An enum declares no methods (manual 5.6). The prelude's Result is the
+ * one exception a program sees: `r.is_ok()`, `r.is_err()`,
+ * `r.value_or(default)` and `r.expect(message)` are calls of the generic
+ * functions stdlib/result.iron declares for them, with the receiver as
+ * the first argument. The method call is rewritten into that call here, so
+ * every later pass sees an ordinary call of a generic function. */
+static const struct {
+    const char *method, *func;
+    const char *void_func;   /* for a Result[Void, E], whose T no generic function binds */
+    int args;
+    bool copies_value;
+} k_result_methods[] = {
+    { "is_ok",    "__result_is_ok",    "__result_void_is_ok",  0, false },
+    { "is_err",   "__result_is_err",   "__result_void_is_err", 0, false },
+    { "value_or", "__result_value_or", NULL,                   1, true  },
+    { "expect",   "__result_expect",   "__result_void_expect", 1, true  },
+};
+#define RESULT_METHOD_COUNT ((int)(sizeof(k_result_methods) / sizeof(k_result_methods[0])))
+#define RESULT_METHODS_HELP "a Result has is_ok(), is_err(), value_or(default) and " \
+                            "expect(message); use `match` for anything else"
+
+/* Is `t` the prelude's Result[T, E]? A program cannot declare another
+ * type of that name (E0201). */
+static bool is_prelude_result(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_ENUM || !t->enu.decl || !t->enu.decl->name) return false;
+    if (strcmp(t->enu.decl->name, "Result") != 0 || t->enu.decl->generic_param_count != 2)
+        return false;
+    return iron_stdlib_origin_classify(t->enu.decl->span.filename) != 0;
+}
+
+/* `mc` is a method call on a Result: rewrite the node in place into the
+ * call of the prelude function. Returns false, with the error reported,
+ * when the method is not one of a Result or cannot be used on this one;
+ * the caller then types the call as an error. */
+static bool rewrite_result_method(TypeCtx *ctx, Iron_Node *node, Iron_Type *recv) {
+    Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)node;
+    int which = -1;
+    for (int i = 0; i < RESULT_METHOD_COUNT; i++)
+        if (strcmp(mc->method, k_result_methods[i].method) == 0) which = i;
+    if (which < 0) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "no method '%s' on a Result", mc->method);
+        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg, RESULT_METHODS_HELP);
+        return false;
+    }
+    if (mc->arg_count != k_result_methods[which].args) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "'%s' expects %d argument(s), got %d", mc->method,
+                 k_result_methods[which].args, mc->arg_count);
+        emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span, msg, NULL);
+        return false;
+    }
+    Iron_Type *T = recv->enu.type_arg_count == 2 ? recv->enu.type_args[0] : NULL;
+    const char *func = k_result_methods[which].func;
+    if (T && T->kind == IRON_TYPE_VOID && k_result_methods[which].void_func) {
+        func = k_result_methods[which].void_func;
+    } else if (k_result_methods[which].copies_value && T) {
+        /* value_or and expect hand out the value of a Result that keeps
+         * its own: a copy. What is never copied implicitly is read in
+         * place by a `match`, which lends it. */
+        char msg[256];
+        if (T->kind == IRON_TYPE_VOID) {
+            snprintf(msg, sizeof(msg), "'%s' on a Result[Void, E]: there is no value to return",
+                     mc->method);
+            emit_error(ctx, IRON_ERR_VOID_POSITION, mc->span, msg,
+                       "test it with is_ok() or is_err(), stop on failure with expect(message), "
+                       "or `match` on it");
+            return false;
+        }
+        const Iron_Type *nc = iron_type_held_nocopy_part(T);
+        if (nc) {
+            char op[32];
+            snprintf(op, sizeof(op), "%s()", mc->method);
+            iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span, false, nc,
+                               iron_arena_strdup(ctx->arena, op, strlen(op)),
+                               "`match` on the Result and use the value in the Ok arm, which lends it");
+            return false;
+        }
+        else if (iron_type_owns_list(T) || iron_type_held_interface(T)) {
+            snprintf(msg, sizeof(msg),
+                     "'%s' would copy the value of a %s, which holds %s", mc->method,
+                     iron_type_to_string(recv, ctx->arena),
+                     iron_type_owns_list(T) ? "a list or a table" : "an interface value");
+            emit_error(ctx, IRON_ERR_LIST_IMPLICIT_COPY, mc->span, msg,
+                       "`match` on the Result and use the value in the Ok arm, which lends it; "
+                       "write .copy() there for a copy of your own");
+            return false;
+        }
+    }
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, func);
+    if (!sym || !sym->decl_node || sym->decl_node->kind != IRON_NODE_FUNC_DECL) return false;
+
+    Iron_Ident *callee = ARENA_ALLOC(ctx->arena, Iron_Ident);
+    if (!callee) return false;
+    memset(callee, 0, sizeof(*callee));
+    callee->span = mc->span;
+    callee->kind = IRON_NODE_IDENT;
+    callee->name = func;
+    callee->result_method = k_result_methods[which].method;
+    callee->resolved_sym = sym;
+
+    int argc = mc->arg_count + 1;
+    Iron_Node **args = (Iron_Node **)iron_arena_alloc(ctx->arena, sizeof(Iron_Node *) * (size_t)argc,
+                                                      _Alignof(Iron_Node *));
+    if (!args) return false;
+    args[0] = mc->object;
+    for (int i = 0; i < mc->arg_count; i++) args[i + 1] = mc->args[i];
+
+    _Static_assert(sizeof(Iron_CallExpr) <= sizeof(Iron_MethodCallExpr),
+                   "a method call node is rewritten in place into a call node");
+    Iron_Span span = mc->span;
+    Iron_CallExpr *ce = (Iron_CallExpr *)node;
+    memset(mc, 0, sizeof(*mc));
+    ce->span = span;
+    ce->kind = IRON_NODE_CALL;
+    ce->callee = (Iron_Node *)callee;
+    ce->args = args;
+    ce->arg_count = argc;
+    return true;
+}
+
 /* A call to a user generic function or a construction of a user generic
  * object (`f(x)`, `f[Int](x)`, `C[Int](x)`): request the instance and, once
  * it exists, point the callee at it so the call is checked as an ordinary
@@ -8233,9 +8370,9 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                     const char *chelp = NULL;
                                     if (src_type->kind == IRON_TYPE_STRING)
                                         chelp = iron_type_is_float(target_t)
-                                            ? "parse the text with s.to_float() (0 when it is not a number)"
+                                            ? "parse the text: s.to_float() gives a Result, s.to_float_or(default) a number"
                                             : iron_type_is_integer(target_t)
-                                                ? "parse the text with s.to_int() (0 when it is not a number)"
+                                                ? "parse the text: s.to_int() gives a Result, s.to_int_or(default) a number"
                                                 : NULL;
                                     emit_error(ctx, IRON_ERR_INVALID_CAST, ce->span, msg, chelp);
                                 }
@@ -9295,7 +9432,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                             { "Mutex",      "new",  true  },
                             { "RWLock",     "new",  true  },
                             { "Channel",    "new",  true  },
-                            { "FileHandle", "open", false },
+                            { "FileHandle", "_adopt", false },
                         };
                     for (size_t ci = 0;
                          ci < sizeof(ctors) / sizeof(ctors[0]); ci++) {
@@ -9367,6 +9504,34 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             }
             ctx->void_receiver = mc->object;
             Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
+            /* A method of the prelude's Result is a call of the function
+             * that stands behind it. (Decided on the one check of the
+             * receiver: checking it a second time doubled the cost of
+             * every method call, once per level of a chain.) */
+            if (mc->object && mc->method && mc->generic_arg_count == 0) {
+                Iron_Type *rt = obj_type_mc;
+                if (is_prelude_result(rt) && !receiver_names_type(mc->object)) {
+                    if (!rewrite_result_method(ctx, node, rt)) {
+                        for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                        result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                        break;
+                    }
+                    return check_expr_impl(ctx, node);
+                }
+                /* A shared Result has no methods, and a shared enum cannot
+                 * be matched either: say so, where the call was otherwise
+                 * typed as returning nothing. */
+                if (rt && rt->kind == IRON_TYPE_RC && is_prelude_result(rt->rc.inner)) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "no method '%s' on a shared Result", mc->method);
+                    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                               "a shared enum can be neither asked nor matched: keep the Result in a "
+                               "binding, `match` on it, and share what the `Ok` arm produces");
+                    for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                    result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    break;
+                }
+            }
             if (obj_type_mc && obj_type_mc->kind != IRON_TYPE_ERROR &&
                 obj_type_mc->kind != IRON_TYPE_VOID) {
                 Iron_Type *it = check_intrinsic_method(ctx, mc, obj_type_mc);

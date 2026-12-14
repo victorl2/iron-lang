@@ -2475,6 +2475,12 @@ int iron_build(const char *source_path, const char *output_path,
         prepend_marked_file(&source, base_dir, "stdlib/string.iron",
                             line_markers);
 
+    /* Result[T, E] and the functions behind its methods are part of the
+     * prelude (#1868). Mirror of stdlib_prepend.c. */
+    stdlib_prepended_lines +=
+        prepend_marked_file(&source, base_dir, "stdlib/result.iron",
+                            line_markers);
+
     /* 1i. Always prepend list.iron — Collection methods (map, filter, reduce,
      * forEach, sum) are available on every array variable without an explicit
      * import statement. */

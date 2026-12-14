@@ -55,8 +55,8 @@ func main(args: [String]) {
     assert(args.len() == 4, "run|panic|bounds adopt|unadopted|main seconds rate_percent")
     val mode = args[0]
     val adopt = args[1] == "adopt"
-    val seconds = args[2].to_int()
-    val rate = args[3].to_int()
+    val seconds = args[2].to_int().expect("seconds is a whole number")
+    val rate = args[3].to_int().expect("rate_percent is a whole number")
     if args[1] == "main" {
         failOnRequest(mode, 5000000276)
         return

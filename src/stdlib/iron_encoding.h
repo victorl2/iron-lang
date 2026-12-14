@@ -3,7 +3,7 @@
 
 /* iron_encoding.h: hex and base64 codecs behind src/stdlib/encoding.iron.
  *
- * Binary data is an Iron String (binary safe, as in IO.read_bytes and
+ * Binary data is an Iron String (binary safe, as in IO.read_file and
  * TcpSocket.read). Encoders cannot fail; decoders report malformed input in
  * a DecodeResult with an IRON_ERR_ENCODING_* code instead of panicking.
  *

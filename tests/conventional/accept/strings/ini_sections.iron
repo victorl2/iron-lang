@@ -63,7 +63,7 @@ object Ini {
         if text == null {
             return fallback
         }
-        return text.to_float()
+        return text.to_float_or(fallback)
     }
 }
 

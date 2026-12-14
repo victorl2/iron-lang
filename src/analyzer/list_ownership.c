@@ -74,6 +74,8 @@ static bool owns_list(const Iron_Type *t) {
     return is_dynamic_list(t) || object_holds_list(t, 0) || tuple_owns_list(t);
 }
 
+bool iron_type_owns_list(const Iron_Type *t) { return owns_list(t); }
+
 /* A tuple with a component that owns a list (also through an optional). */
 static bool tuple_owns_list(const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_TUPLE) return false;

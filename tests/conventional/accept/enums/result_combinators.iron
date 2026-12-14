@@ -1,10 +1,5 @@
 // Generic helpers over a result enum: map, and_then, unwrap_or and
 // collecting a list of results, used for reading a small price table.
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 func map_ok[T, U, E](r: Result[T, E], f: func(T) -> U) -> Result[U, E] {
     match r {
         Result.Ok(v) -> return Result.Ok(f(v))
@@ -50,7 +45,15 @@ func parse_cents(text: String) -> Result[Int, String] {
     if parts.len() != 2 or parts[1].len() != 2 {
         return Result.Err("'{text}' is not a price")
     }
-    return Result.Ok(parts[0].to_int() * 100 + parts[1].to_int())
+    match parts[0].to_int() {
+        Result.Err(_) -> return Result.Err("'{text}' is not a price")
+        Result.Ok(units) -> {
+            match parts[1].to_int() {
+                Result.Err(_) -> return Result.Err("'{text}' is not a price")
+                Result.Ok(cents) -> return Result.Ok(units * 100 + cents)
+            }
+        }
+    }
 }
 
 func positive(n: Int) -> Result[Int, String] {

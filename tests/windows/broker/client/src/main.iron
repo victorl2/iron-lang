@@ -219,11 +219,14 @@ func main(args: [String]) {
     var pauseMs = 0
     var sampleSeconds = 0
     var count = 1
-    if args.len() > 5 { pauseMs = args[5].to_int() }
-    if args.len() > 6 { sampleSeconds = args[6].to_int() }
-    if args.len() > 7 { count = args[7].to_int() }
+    if args.len() > 5 { pauseMs = args[5].to_int().expect("pause ms is a whole number") }
+    if args.len() > 6 { sampleSeconds = args[6].to_int().expect("sample seconds is a whole number") }
+    if args.len() > 7 { count = args[7].to_int().expect("sessions is a whole number") }
     val quiet = mode == "sessions"
-    val p = Plan(args[1], args[2].to_int(), args[3].to_int(), args[4].to_int(), pauseMs, sampleSeconds, quiet)
+    val quoteThreads = args[2].to_int().expect("quote threads is a whole number")
+    val rate = args[3].to_int().expect("rate per thread is a whole number")
+    val milliseconds = args[4].to_int().expect("milliseconds is a whole number")
+    val p = Plan(args[1], quoteThreads, rate, milliseconds, pauseMs, sampleSeconds, quiet)
     if mode == "run" {
         val received = session(p)
         if received < 0 { OS.exit(3) }

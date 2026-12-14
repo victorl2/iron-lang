@@ -2,23 +2,23 @@ object Jobs {
     val first: Task[Int]
     val second: Task[Int]
 }
-enum Result { Value(Int) }
+enum Outcome { Value(Int) }
 
 func start(n: Int) -> Task[Int] {
     val h = spawn("job") { return n }
     return h.take()
 }
 
-func show(r: Result) {
+func show(r: Outcome) {
     match r {
-        Result.Value(n) -> println("{n}")
+        Outcome.Value(n) -> println("{n}")
     }
 }
 
 func main() {
     val jobs = Jobs(start(12), start(34))
     defer comptime for f in fields(Jobs) {
-        show(Result.Value(f.index))
+        show(Outcome.Value(f.index))
         println("{await jobs.(f)}")
     }
 }

@@ -83,12 +83,15 @@ func flush(buf: [Int]) -> Int {
 func main(args: [String]) {
     val mode = args[0]
     val path = args[1]
-    val warmup = args[2].to_int()
-    val samples = args[3].to_int()
+    val warmup = args[2].to_int().expect("the third argument is the number of warmup runs")
+    val samples = args[3].to_int().expect("the fourth argument is the number of samples")
     val cold = args.len() > 4 and args[4] == "cold"
-    val file = IO.read_bytes(path, 2000000000)
-    require_valid(file.error == 0 and file.data.byte_len() > 0, path)
-    val text = file.data
+    var text = ""
+    match IO.read_file_max(path, 2000000000) {
+        Result.Ok(data) -> text = data
+        Result.Err(_) -> require_valid(false, path)
+    }
+    require_valid(text.byte_len() > 0, path)
     var docs: [String] = []
     var bytes = text.byte_len()
     if mode.starts_with("small_") {

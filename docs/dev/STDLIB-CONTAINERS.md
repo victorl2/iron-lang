@@ -214,16 +214,30 @@ is always-prepended, with the actual C backing synthesized on demand by
 
 Each surface is `nocopy object T {}` (Phase 24 substrate) so any `var b = a`
 copy trips `IRON_ERR_COPY_OF_NOCOPY_TYPE` (E0286). The constructor
-by-name dispatch (`Mutex.new`, `RWLock.new`, `Channel.new`,
-`FileHandle.open`) and the receiver-form methods (`m.lock()`, `g.get()`,
+by-name dispatch (`Mutex.new`, `RWLock.new`, `Channel.new`) and the
+receiver-form methods (`m.lock()`, `g.get()`,
 `g.set(v)`, `ch.send(v)`, `ch.recv()`, `fh.close()`, etc.) are intercepted
 in `typecheck.c` BEFORE the symbol-lookup path that would emit E0200 for
 the uppercase namespace ident. The same mechanism that ships `Box[T]` ships
 these (RESEARCH Pattern 3; Box's `Box.new` / `Box.unwrap` are the
 precedent).
 
+`FileHandle.open` is an ordinary library function since #1868
+(`src/stdlib/filehandle.iron`): it returns `Result[FileHandle, IOError]`
+and builds the handle from the descriptor and the stamp the runtime
+registered it under (`iron_filehandle_register` in `src/runtime/iron_os.c`).
+`close` and the drop go through `iron_filehandle_close(fd, stamp)`, which
+closes only a descriptor that is still registered under that stamp:
+generated code copies the small handle record freely (a match subject, a
+loop variable), and a close through a copy must not let the owner's drop
+close a descriptor number that has been handed out again.
+
 `FileHandle` is the only surface that ships a real synthesized drop:
-its drop closes the wrapped fd. Containers of `FileHandle` therefore
+its drop closes the wrapped fd. A value that holds a `FileHandle` (an enum
+payload such as the `Ok` of that `Result`, a tuple element, an optional,
+an object field) drops it with its own glue (`od_lifecycle_rec` in
+`emit_helpers.c`, `type_lifecycle_rec` in `hir_to_lir.c`). Containers of
+`FileHandle` therefore
 release each contained fd at scope exit through the Plan 33-04
 element-destructor-aware `_free` loop. The fixture
 `tests/integration/v4/7.5-stdlib/list_drop_filehandle.iron` checks that

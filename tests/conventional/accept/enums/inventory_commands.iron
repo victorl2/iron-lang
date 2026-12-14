@@ -28,17 +28,21 @@ func parse(line: String) -> Command {
     if verb == "rename" {
         return Command.Rename(parts[1], parts[2])
     }
-    val n = parts[2].to_int()
-    if n <= 0 {
-        return Command.Invalid("count must be positive in '{line}'")
+    match parts[2].to_int() {
+        Result.Err(_) -> return Command.Invalid("count is not a number in '{line}'")
+        Result.Ok(n) -> {
+            if n <= 0 {
+                return Command.Invalid("count must be positive in '{line}'")
+            }
+            if verb == "add" {
+                return Command.Add(parts[1], n)
+            }
+            if verb == "remove" {
+                return Command.Remove(parts[1], n)
+            }
+            return Command.Invalid("unknown verb {verb}")
+        }
     }
-    if verb == "add" {
-        return Command.Add(parts[1], n)
-    }
-    if verb == "remove" {
-        return Command.Remove(parts[1], n)
-    }
-    return Command.Invalid("unknown verb {verb}")
 }
 
 func report(stock: Map[String, Int]) {

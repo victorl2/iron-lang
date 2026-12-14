@@ -35,6 +35,15 @@ typedef struct { IronLIR_BlockId key; IronLIR_BlockId value; } HirLir_DomEntry;
 /* ── Per-variable alloca tracking ────────────────────────────────────────── */
 typedef struct { IronHIR_VarId key; IronLIR_ValueId value; } VarAllocaEntry;
 typedef struct { IronHIR_VarId key; IronLIR_ValueId value; } VarValEntry;
+/* A FileHandle bound by a match arm: the binding names the payload in the
+ * matched value, so a read of it sees what `close()` did to that payload. */
+typedef struct {
+    IronHIR_VarId    key;
+    IronHIR_Expr    *init;          /* the payload path off the subject */
+    IronHIR_Expr    *scrut_expr;
+    IronLIR_ValueId  scrut_alloca;
+    Iron_Type       *scrut_type;
+} PayloadAliasEntry;
 typedef struct { IronHIR_VarId key; IronLIR_ValueId value; } ParamEntry;
 
 /* Phase 24 DROP-01 (Plan 24-02): returns true if the type has a drop block.
@@ -197,6 +206,13 @@ static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
     }
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || depth > 16)
         return false;
+    /* A FileHandle held inside another value (an enum payload such as the
+     * `Ok` of FileHandle.open's Result, an object field, a tuple element,
+     * an optional) is closed when its holder is dropped. A FileHandle
+     * binding itself is closed through resource_destroy_helper. */
+    if (!want_copy && depth > 0 && t->object.decl->name &&
+        strcmp(t->object.decl->name, "FileHandle") == 0)
+        return true;
     /* A Map or Set owns its table (#193): freed on drop, cloned on copy. */
     if (t->object.decl->name &&
         (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
@@ -408,6 +424,7 @@ typedef struct {
     VarAllocaEntry  *var_alloca_map;  /* HIR VarId -> LIR alloca ValueId */
     VarValEntry     *loop_vars;       /* for-loop variables: they borrow list elements */
     VarValEntry     *val_binding_map; /* HIR VarId -> LIR ValueId (immutable, no alloca) */
+    PayloadAliasEntry *payload_aliases; /* FileHandle bindings of match arms */
     ParamEntry      *param_map;       /* HIR VarId -> LIR param ValueId */
 
     /* Module globals (2026-07 remediation): per-function global-slot cache,
@@ -2807,6 +2824,24 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
 
     case IRON_HIR_EXPR_IDENT: {
         IronHIR_VarId vid = expr->ident.var_id;
+        /* A FileHandle bound by a match arm is read where it lives, in
+         * the matched value: `h.close()` set the descriptor to -1 there,
+         * and a copy taken when the arm started would still show it open. */
+        ptrdiff_t pai = hmgeti(ctx->payload_aliases, vid);
+        if (pai >= 0) {
+            PayloadAliasEntry pa = ctx->payload_aliases[pai];
+            IronHIR_Expr    *saved_expr   = ctx->match_scrut_expr;
+            IronLIR_ValueId  saved_alloca = ctx->match_scrut_alloca;
+            Iron_Type       *saved_type   = ctx->match_scrut_type;
+            ctx->match_scrut_expr   = pa.scrut_expr;
+            ctx->match_scrut_alloca = pa.scrut_alloca;
+            ctx->match_scrut_type   = pa.scrut_type;
+            IronLIR_ValueId v = lower_expr(ctx, pa.init);
+            ctx->match_scrut_expr   = saved_expr;
+            ctx->match_scrut_alloca = saved_alloca;
+            ctx->match_scrut_type   = saved_type;
+            return v;
+        }
         /* Check val binding first (immutable, no alloca) */
         ptrdiff_t vi = hmgeti(ctx->val_binding_map, vid);
         if (vi >= 0) return ctx->val_binding_map[vi].value;
@@ -3359,7 +3394,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             const Iron_Type *res_elem = NULL;   /* see emit_resolve_resource_calls */
             /* Mutex.new(v) -> Iron_Mutex_<T>_new ; Channel.new(cap) ->
              * Iron_Channel_<T>_new ; FileHandle.open(path) ->
-             * Iron_FileHandle_open. */
+             * Iron_FileHandle_adopt. */
             if ((strcmp(ns, "Map") == 0 || strcmp(ns, "Set") == 0) &&
                 strcmp(expr->method_call.method, "new") == 0 && strcmp(on, ns) == 0 &&
                 type->object.elem) {
@@ -3381,15 +3416,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = "Iron_RWLock_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "FileHandle") == 0 &&
-                       strcmp(expr->method_call.method, "open") == 0 &&
+                       strcmp(expr->method_call.method, "_adopt") == 0 &&
                        strcmp(on, "FileHandle") == 0) {
-                fname = "Iron_FileHandle_open";
+                /* The handle for a descriptor the runtime just opened
+                 * (FileHandle.open in filehandle.iron). */
+                fname = "Iron_FileHandle_adopt";
             }
             if (fname) {
-                /* FileHandle.open only reads its path: a temporary path
-                 * (`FileHandle.open(dir + "/f")`) is released after the
-                 * call. Mutex / RWLock take ownership of their value. */
-                bool borrows = strcmp(fname, "Iron_FileHandle_open") == 0;
+                /* FileHandle._adopt takes a number. Mutex / RWLock take
+                 * ownership of their value. */
+                bool borrows = strcmp(fname, "Iron_FileHandle_adopt") == 0;
                 TempOwned *ftemps = NULL;
                 IronLIR_ValueId *cargs = NULL;
                 for (int i = 0; i < expr->method_call.arg_count; i++) {
@@ -4942,6 +4978,20 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         if (stmt->let.align || ctx->hir->name_table[vid].needs_storage) is_mut = true;
 
         if (!type && stmt->let.init) type = stmt->let.init->type;
+        /* `Result.Ok(h) -> ...` with a FileHandle payload: `h` is the
+         * payload path off the match subject (see the IDENT arm). */
+        if (!is_mut && type && type->kind == IRON_TYPE_OBJECT && type->object.decl &&
+            type->object.decl->name && strcmp(type->object.decl->name, "FileHandle") == 0 &&
+            stmt->let.init && stmt->let.init->kind == IRON_HIR_EXPR_FIELD_ACCESS &&
+            ctx->match_scrut_expr && ctx->match_scrut_alloca != IRON_LIR_VALUE_INVALID) {
+            IronHIR_Expr *root = stmt->let.init;
+            while (root && root->kind == IRON_HIR_EXPR_FIELD_ACCESS) root = root->field_access.object;
+            if (root == ctx->match_scrut_expr) {
+                PayloadAliasEntry pa = { vid, stmt->let.init, ctx->match_scrut_expr,
+                                         ctx->match_scrut_alloca, ctx->match_scrut_type };
+                hmputs(ctx->payload_aliases, pa);
+            }
+        }
         int let_depth = ctx->defer_depth;
         int drops_before = (let_depth > 0 && ctx->drop_stacks &&
                             let_depth <= (int)arrlen(ctx->drop_stacks))
@@ -6541,6 +6591,8 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     /* Reset per-function maps */
     hmfree(ctx->var_alloca_map);
     hmfree(ctx->val_binding_map);
+    hmfree(ctx->payload_aliases);
+    ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);
     shfree(ctx->global_slot_map);
     ctx->var_alloca_map  = NULL;
@@ -7352,6 +7404,7 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     shfree(ctx->global_slot_map);  ctx->global_slot_map = NULL;
     hmfree(ctx->var_alloca_map);   ctx->var_alloca_map  = NULL;
     hmfree(ctx->val_binding_map);  ctx->val_binding_map = NULL;
+    hmfree(ctx->payload_aliases);  ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);        ctx->param_map       = NULL;
 
     push_defer_scope(ctx);
@@ -7449,6 +7502,7 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     hmfree(ctx.loop_vars);
     hmfree(ctx.var_alloca_map);
     hmfree(ctx.val_binding_map);
+    hmfree(ctx.payload_aliases);
     hmfree(ctx.param_map);
     shfree(ctx.global_slot_map);
     if (ctx.defer_stacks) {

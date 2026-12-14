@@ -17,7 +17,7 @@ caps_block='```iron
 import io
 
 func load(path: String) -> String {
-    return IO.read_file(path)
+    return IO.read_file(path).value_or("")
 }
 
 //iron:caps none

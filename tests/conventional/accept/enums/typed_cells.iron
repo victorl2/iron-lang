@@ -33,14 +33,21 @@ func parse_cell(raw: String) -> Cell {
         return Cell.Empty
     }
     if all_digits(t) {
-        return Cell.Whole(t.to_int())
+        // digits that do not fit an Int stay a word
+        match t.to_int() {
+            Result.Ok(n) -> return Cell.Whole(n)
+            Result.Err(_) -> return Cell.Word(t)
+        }
     }
     val dot = t.index_of(".")
     if dot > 0 and t.len() - dot == 3 {
         val units = t.substring(0, dot)
         val cents = t.substring(dot + 1, t.len())
         if all_digits(units) and all_digits(cents) {
-            return Cell.Money(units.to_int() * 100 + cents.to_int())
+            match units.to_int() {
+                Result.Ok(u) -> return Cell.Money(u * 100 + cents.to_int().expect("two digits"))
+                Result.Err(_) -> return Cell.Word(t)
+            }
         }
     }
     return Cell.Word(t)

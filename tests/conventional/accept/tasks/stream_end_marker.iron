@@ -11,11 +11,29 @@ func emit(out: Channel[Event], lines: [String]) -> Int {
     var sent = 0
     for line in lines {
         val parts = line.split(",")
-        if parts[0] == "T" {
-            out.send(Event.Trade(parts[1], parts[2].to_int(), parts[3].to_int()))
-            sent += 1
-        } elif parts[0] == "Q" {
-            out.send(Event.Quote(parts[1], parts[2].to_int(), parts[3].to_int()))
+        if parts[0] == "T" or parts[0] == "Q" {
+            // a line whose numbers cannot be read is reported, not sent
+            var first = 0
+            var second = 0
+            match parts[2].to_int() {
+                Result.Ok(n) -> first = n
+                Result.Err(_) -> {
+                    println("feed: line skipped: {line}")
+                    continue
+                }
+            }
+            match parts[3].to_int() {
+                Result.Ok(n) -> second = n
+                Result.Err(_) -> {
+                    println("feed: line skipped: {line}")
+                    continue
+                }
+            }
+            if parts[0] == "T" {
+                out.send(Event.Trade(parts[1], first, second))
+            } else {
+                out.send(Event.Quote(parts[1], first, second))
+            }
             sent += 1
         } elif parts[0] == "H" {
             out.send(Event.Halt(parts[1]))

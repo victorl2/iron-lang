@@ -18,7 +18,7 @@ Every Iron example in this guide is compiled and run in CI.
 
 Iron has one type for bytes: `String`. A string holds arbitrary bytes,
 including zero, so a digest, a key, a nonce or a ciphertext is a `String`,
-exactly like the payloads of `IO.read_bytes` and `TcpSocket.read`. Equality
+exactly like the payloads of `IO.read_file` and `TcpSocket.read`. Equality
 (`==`) and concatenation (`+`) compare and join bytes. Two things to keep in
 mind with binary data:
 

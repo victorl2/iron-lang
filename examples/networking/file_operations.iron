@@ -1,5 +1,21 @@
--- Bounded text and binary-safe file operations.
+-- Whole-file operations: binary-safe read and write, a read with a limit,
+-- metadata, copy and move. Each one returns a Result whose error is an
+-- IOError saying what failed and on which path.
 import io
+
+func reason(e: IOError) -> String {
+    match e {
+        IOError.NotFound(path) -> { return "{path}: no such file" }
+        IOError.PermissionDenied(path) -> { return "{path}: permission denied" }
+        IOError.IsDirectory(path) -> { return "{path}: is a directory" }
+        IOError.NotDirectory(path) -> { return "{path}: a part of the path is not a directory" }
+        IOError.AlreadyExists(path) -> { return "{path}: already exists" }
+        IOError.InvalidPath(path) -> { return "'{path}': not a usable path" }
+        IOError.TooLarge(path, limit) -> { return "{path}: larger than {limit} bytes" }
+        IOError.DiskFull(path, written) -> { return "{path}: no space left after {written} bytes" }
+        IOError.Other(path, code, message) -> { return "{path}: {message} (system error {code})" }
+    }
+}
 
 func main() {
     val path = "/tmp/iron-file-example.bin"
@@ -7,32 +23,39 @@ func main() {
     val moved = "/tmp/iron-file-example-moved.bin"
     val payload = "Iron\0binary"
 
-    val written = IO.write_bytes(path, payload)
-    if written.error != 0 {
-        println("write failed: {written.error} {written.error_message}")
-        FileWriteResult.release(written)
-        return
+    match IO.write_file(path, payload) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> {
+            println("write failed: {reason(e)}")
+            return
+        }
     }
-    val read = IO.read_bytes(path, 1024)
-    if read.error != 0 {
-        println("read failed: {read.error} {read.error_message}")
-        FileWriteResult.release(written)
-        FileReadResult.release(read)
-        return
+    match IO.read_file_max(path, 1024) {
+        Result.Ok(data) -> { println("read {data.byte_len()} exact bytes, the same as written: {data == payload}") }
+        Result.Err(e) -> {
+            println("read failed: {reason(e)}")
+            return
+        }
     }
-    val info = IO.file_info(path)
-    println("read {info.size} exact bytes")
+    match IO.file_info(path) {
+        Result.Ok(info) -> { println("a file of {info.size} bytes: {info.exists and info.is_file}") }
+        Result.Err(e) -> { println("file_info failed: {reason(e)}") }
+    }
 
-    val copied = IO.copy_file(path, copy_path, true)
-    if copied.error != 0 { println("copy failed: {copied.error}") }
-    val renamed = IO.move_file(copy_path, moved, true)
-    if renamed.error != 0 { println("move failed: {renamed.error}") }
+    match IO.copy_file(path, copy_path, true) {
+        Result.Ok(bytes) -> { println("copied {bytes} bytes") }
+        Result.Err(e) -> { println("copy failed: {reason(e)}") }
+    }
+    match IO.move_file(copy_path, moved, true) {
+        Result.Ok(_) -> { println("moved: {IO.file_exists(moved) and not IO.file_exists(copy_path)}") }
+        Result.Err(e) -> { println("move failed: {reason(e)}") }
+    }
+    -- A file that is not there is an error with a name, not empty contents.
+    match IO.read_file(copy_path) {
+        Result.Ok(data) -> { println("read {data.byte_len()} bytes of a moved file") }
+        Result.Err(e) -> { println("read failed: {reason(e)}") }
+    }
 
     IO.delete_file(path)
     IO.delete_file(moved)
-    FileWriteResult.release(written)
-    FileReadResult.release(read)
-    FileInfo.release(info)
-    FileWriteResult.release(copied)
-    FileWriteResult.release(renamed)
 }

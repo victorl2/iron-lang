@@ -20,7 +20,7 @@ per record: [4] u32-BE id
 
 Payload bytes are stored verbatim: embedded NUL, CRLF and 0xFF survive the
 full HTTP body → memory → file → memory → HTTP body pipeline. The store is
-written with `IO.write_bytes` and read with `IO.read_bytes`.
+written with `IO.write_file` and read with `IO.read_file_max`.
 
 ## HTTP surface
 

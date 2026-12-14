@@ -1,0 +1,7 @@
+-- expect: E0202
+-- to_int() is a Result: the number is asked for with match, value_or or
+-- to_int_or.
+func main() {
+    val n: Int = "42".to_int()
+    println("{n}")
+}

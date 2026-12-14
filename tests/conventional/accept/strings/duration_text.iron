@@ -12,7 +12,11 @@ func parse_duration(text: String) -> Int? {
         if number.len() == 0 {
             return null
         }
-        val n = number.to_int()
+        var n = 0
+        match number.to_int() {
+            Result.Ok(value) -> n = value
+            Result.Err(_) -> return null
+        }
         number = ""
         units += 1
         if ch == "h" {
@@ -64,9 +68,16 @@ func parse_clock(text: String) -> Int? {
     if parts.len() != 3 {
         return null
     }
-    val h = parts[0].to_int()
-    val m = parts[1].to_int()
-    val s = parts[2].to_int()
+    var hms: [Int] = []
+    for part in parts {
+        match part.to_int() {
+            Result.Ok(n) -> hms.push(n)
+            Result.Err(_) -> return null
+        }
+    }
+    val h = hms[0]
+    val m = hms[1]
+    val s = hms[2]
     if h > 23 or m > 59 or s > 59 {
         return null
     }

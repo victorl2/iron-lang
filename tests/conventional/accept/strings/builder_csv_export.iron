@@ -33,7 +33,7 @@ func total_qty(csv: String) -> Int {
             continue
         }
         val cols = lines[i].split(",")
-        total += cols[1].to_int()
+        total += cols[1].to_int().expect("an exported quantity is a number")
     }
     return total
 }

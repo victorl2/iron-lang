@@ -538,6 +538,24 @@ Publish its source (a repository or an archive) with an `iron.toml` and a
 `src/` directory, as `iron init --lib` creates them. Users copy it into
 their `vendor/`.
 
+A library reports failure the way the standard library does
+([manual 9.1.1](language_definition.md#911-result-and-how-the-library-reports-failure)),
+so that its users handle it the same way everywhere:
+
+- `T?` when the only thing that can go wrong is that nothing is there, and
+  that is an ordinary outcome (a key that is not in a table);
+- `Result[T, E]` when the operation can fail for a reason the caller may
+  need: `E` is one enum of the library, with a variant per failure a
+  caller would tell apart and, in the variant, what the function knows at
+  that point (a path, a position, the system's error number and message);
+- a panic (`assert`) only for a misuse the caller could have ruled out
+  before the call.
+
+A failure is never a value that is also a valid success (`0`, `""`, an
+empty list, `-1`), and never a record whose data can be read without its
+error. A fallback is a second function named `<name>_or` that takes the
+fallback as its last argument, as `to_int_or(0)` is to `to_int()`.
+
 ### C libraries
 
 Declare the C entry points with `extern func` and link their implementation

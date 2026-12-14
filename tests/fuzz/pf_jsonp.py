@@ -402,7 +402,7 @@ class JsonGen(SegProgram):
             rp = repr(v)
             if 'e' not in rp and 'inf' not in rp and 'nan' not in rp and '.' in rp:
                 return f'Json.float({rp})'
-            return f'Json.float({iron_lit(rp)}.to_float())'
+            return f'Json.float({iron_lit(rp)}.to_float_or(0.0))'
         return f'Json.str({iron_bytes(v)})'
 
     def build(self, v, lines, made):

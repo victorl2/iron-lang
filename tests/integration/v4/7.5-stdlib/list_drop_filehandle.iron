@@ -2,25 +2,35 @@ import io
 -- section: 7.5-stdlib
 -- @req: STDLIB-02, STDLIB-09
 -- @expected-pass-after: phase-33 (Wave 4 container element-destructors + Wave 5 FileHandle)
--- A List[FileHandle] dropped at scope exit must run each element's drop
--- (close fd): opening the files again reuses both descriptors.
+-- A list of opened files dropped at scope exit must run each element's drop
+-- (close fd): opening the files again reuses both descriptors. An opened
+-- file is the Ok value of FileHandle.open, and a FileHandle has one owner,
+-- so the list holds the Results.
+
+func fd_of(opened: Result[FileHandle, IOError]) -> Int {
+    match opened {
+        Result.Ok(handle) -> { return handle.fd }
+        Result.Err(_) -> { return -1 }
+    }
+}
 
 func main() {
     var fds: [Int] = []
     {
-        var handles: [FileHandle] = []
+        var handles: [Result[FileHandle, IOError]] = []
         handles.push(FileHandle.open("iron_lh_a.txt"))
         handles.push(FileHandle.open("iron_lh_b.txt"))
         println("opened: {handles.len()}")
-        fds.push(handles[0].fd)
-        fds.push(handles[1].fd)
+        fds.push(fd_of(handles[0]))
+        fds.push(fd_of(handles[1]))
+        println("both open: {fds[0] >= 0 and fds[1] >= 0 and fds[0] != fds[1]}")
         -- scope exit: List drop iterates and closes each FileHandle
     }
     {
-        var again: [FileHandle] = []
+        var again: [Result[FileHandle, IOError]] = []
         again.push(FileHandle.open("iron_lh_a.txt"))
         again.push(FileHandle.open("iron_lh_b.txt"))
-        println("reused: {again[0].fd == fds[0] and again[1].fd == fds[1]}")
+        println("reused: {fd_of(again[0]) == fds[0] and fd_of(again[1]) == fds[1]}")
     }
     IO.delete_file("iron_lh_a.txt")
     IO.delete_file("iron_lh_b.txt")

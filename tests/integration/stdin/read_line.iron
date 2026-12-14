@@ -1,9 +1,23 @@
--- IO.read_line reads one line of standard input (manual 9.5); the ctest
--- read_line_stdin pipes two lines in.
+-- IO.read_line reads one line of standard input, and is null once the input
+-- has ended (manual 9.5); the ctest read_line_stdin pipes two lines in.
 import io
+
+func line_or(line: String?, at_end: String) -> String {
+    if line == null { return at_end }
+    return line
+}
 
 func main() {
     val first = IO.read_line()
     val second = IO.read_line()
-    println("[{first}] [{second}]")
+    val third = IO.read_line()
+    val fourth = IO.read_line()
+    println("[{line_or(first, "end of input")}] [{line_or(second, "end of input")}] [{line_or(third, "end of input")}] [{line_or(fourth, "end of input")}]")
+    var count = 0
+    while true {
+        val line = IO.read_line()
+        if line == null { break }
+        count += 1
+    }
+    println("{count} more lines")
 }

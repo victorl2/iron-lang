@@ -332,17 +332,114 @@ void test_iron_string_replace_substring(void) {
 }
 
 void test_iron_string_to_int_to_float(void) {
-    TEST_ASSERT_EQUAL_INT64(42,  Iron_string_to_int(make_str("42")));
-    TEST_ASSERT_EQUAL_INT64(-7,  Iron_string_to_int(make_str("-7")));
-    TEST_ASSERT_EQUAL_INT64(0,   Iron_string_to_int(make_str("notanumber")));
+    TEST_ASSERT_EQUAL_INT64(42,  Iron_string__parse_int(make_str("42")));
+    TEST_ASSERT_EQUAL_INT64(0,   Iron_string__parse_status());
+    TEST_ASSERT_EQUAL_INT64(-7,  Iron_string__parse_int(make_str("-7")));
+    TEST_ASSERT_EQUAL_INT64(0,   Iron_string__parse_status());
+    TEST_ASSERT_EQUAL_INT64(0,   Iron_string__parse_int(make_str("notanumber")));
+    TEST_ASSERT_EQUAL_INT64(3,   Iron_string__parse_status());
     /* 0 when not a number: trailing text or an overflowing value */
-    TEST_ASSERT_EQUAL_INT64(0,   Iron_string_to_int(make_str("3x")));
-    TEST_ASSERT_EQUAL_INT64(0,   Iron_string_to_int(make_str("99999999999999999999")));
-    TEST_ASSERT_EQUAL_INT64(12,  Iron_string_to_int(make_str(" 12\n")));
-    TEST_ASSERT_EQUAL_DOUBLE(0.0, Iron_string_to_float(make_str("2.5kg")));
+    TEST_ASSERT_EQUAL_INT64(0,   Iron_string__parse_int(make_str("3x")));
+    TEST_ASSERT_EQUAL_INT64(3 + 1, Iron_string__parse_status());
+    TEST_ASSERT_EQUAL_INT64(0,   Iron_string__parse_int(make_str("99999999999999999999")));
+    TEST_ASSERT_EQUAL_INT64(2,   Iron_string__parse_status());
+    TEST_ASSERT_EQUAL_INT64(12,  Iron_string__parse_int(make_str(" 12\n")));
+    TEST_ASSERT_EQUAL_INT64(0,   Iron_string__parse_status());
+    TEST_ASSERT_EQUAL_DOUBLE(0.0, Iron_string__parse_float(make_str("2.5kg")));
+    TEST_ASSERT_EQUAL_INT64(3 + 3, Iron_string__parse_status());
 
-    TEST_ASSERT_EQUAL_DOUBLE(3.14, Iron_string_to_float(make_str("3.14")));
-    TEST_ASSERT_EQUAL_DOUBLE(0.0,  Iron_string_to_float(make_str("zilch")));
+    TEST_ASSERT_EQUAL_DOUBLE(3.14, Iron_string__parse_float(make_str("3.14")));
+    TEST_ASSERT_EQUAL_INT64(0,   Iron_string__parse_status());
+    TEST_ASSERT_EQUAL_DOUBLE(0.0,  Iron_string__parse_float(make_str("zilch")));
+    TEST_ASSERT_EQUAL_INT64(3,   Iron_string__parse_status());
+}
+
+/* The status a parse leaves (#1868): 0 a number, 1 no text, 2 a number
+ * the type cannot hold, 3 + p the character at position p is not part of
+ * a number (p is the length of the text when it stops too early). */
+static void expect_int(const char *text, int64_t value, int64_t status) {
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(value, Iron_string__parse_int(make_str(text)), text);
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(status, Iron_string__parse_status(), text);
+}
+
+static void expect_float(const char *text, double value, int64_t status) {
+    TEST_ASSERT_EQUAL_DOUBLE_MESSAGE(value, Iron_string__parse_float(make_str(text)), text);
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(status, Iron_string__parse_status(), text);
+}
+
+void test_iron_string_parse_int_status(void) {
+    expect_int("", 0, 1);
+    expect_int(" \t\r\n", 0, 1);
+    expect_int("0", 0, 0);
+    expect_int("+5", 5, 0);
+    expect_int("\t-15 \n", -15, 0);
+    expect_int("x", 0, 3);
+    expect_int("12a4", 0, 3 + 2);
+    expect_int("  7!", 0, 3 + 3);
+    expect_int("4 5", 0, 3 + 2);
+    expect_int("1.5", 0, 3 + 1);
+    /* A sign with nothing after it stops at the end of the text. */
+    expect_int("-", 0, 3 + 1);
+    expect_int("+ 1", 0, 3 + 1);
+    expect_int("9223372036854775807", INT64_MAX, 0);
+    expect_int("-9223372036854775808", INT64_MIN, 0);
+    expect_int("9223372036854775808", 0, 2);
+    expect_int("-9223372036854775809", 0, 2);
+    /* Text after a number that is too large is the first thing wrong. */
+    expect_int("99999999999999999999x", 0, 3 + 20);
+
+    /* A zero byte is a character like any other. */
+    Iron_String with_zero = iron_string_from_cstr("12\0" "3", 4);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_string__parse_int(with_zero));
+    TEST_ASSERT_EQUAL_INT64(3 + 2, Iron_string__parse_status());
+    iron_string_release(&with_zero);
+
+    /* The status is the last parse's: a good one after a bad one is 0. */
+    expect_int("bad", 0, 3);
+    expect_int("1", 1, 0);
+}
+
+void test_iron_string_parse_float_status(void) {
+    expect_float("", 0.0, 1);
+    expect_float("  \n", 0.0, 1);
+    expect_float("0", 0.0, 0);
+    expect_float(" -2.5e3\n", -2500.0, 0);
+    expect_float(".5", 0.5, 0);
+    expect_float("5.", 5.0, 0);
+    expect_float("x", 0.0, 3);
+    expect_float("1.2.3", 0.0, 3 + 3);
+    expect_float("1,5", 0.0, 3 + 1);
+    expect_float(".", 0.0, 3);
+    expect_float("-", 0.0, 3 + 1);
+    /* An exponent without digits stops at the end of the text. */
+    expect_float("1e", 0.0, 3 + 2);
+    expect_float("1e+", 0.0, 3 + 3);
+    /* Forms strtod takes that are not numbers here. */
+    expect_float("inf", 0.0, 3);
+    expect_float("nan", 0.0, 3);
+    expect_float("0x10", 0.0, 3 + 1);
+    expect_float("1e999", 0.0, 2);
+    expect_float("-1e999", 0.0, 2);
+    /* Too small to tell from zero is zero, not out of range. */
+    expect_float("1e-999", 0.0, 0);
+
+    Iron_String with_zero = iron_string_from_cstr("1.5\0" "7", 5);
+    TEST_ASSERT_EQUAL_DOUBLE(0.0, Iron_string__parse_float(with_zero));
+    TEST_ASSERT_EQUAL_INT64(3 + 3, Iron_string__parse_status());
+    iron_string_release(&with_zero);
+}
+
+void test_iron_string_to_number_or_fallback(void) {
+    TEST_ASSERT_EQUAL_INT64(42, Iron_string_to_int_or(make_str("42"), -1));
+    TEST_ASSERT_EQUAL_INT64(0,  Iron_string_to_int_or(make_str("0"), -1));
+    TEST_ASSERT_EQUAL_INT64(-1, Iron_string_to_int_or(make_str(""), -1));
+    TEST_ASSERT_EQUAL_INT64(-1, Iron_string_to_int_or(make_str("3x"), -1));
+    TEST_ASSERT_EQUAL_INT64(-1, Iron_string_to_int_or(make_str("99999999999999999999"), -1));
+    TEST_ASSERT_EQUAL_DOUBLE(2.5,  Iron_string_to_float_or(make_str("2.5"), -1.0));
+    TEST_ASSERT_EQUAL_DOUBLE(0.0,  Iron_string_to_float_or(make_str("0.0"), -1.0));
+    TEST_ASSERT_EQUAL_DOUBLE(-1.0, Iron_string_to_float_or(make_str(""), -1.0));
+    TEST_ASSERT_EQUAL_DOUBLE(-1.0, Iron_string_to_float_or(make_str("2.5kg"), -1.0));
+    TEST_ASSERT_EQUAL_DOUBLE(-1.0, Iron_string_to_float_or(make_str("1e999"), -1.0));
 }
 
 void test_iron_string_repeat_pad(void) {
@@ -429,6 +526,9 @@ int main(void) {
     RUN_TEST(test_iron_string_split_join);
     RUN_TEST(test_iron_string_replace_substring);
     RUN_TEST(test_iron_string_to_int_to_float);
+    RUN_TEST(test_iron_string_parse_int_status);
+    RUN_TEST(test_iron_string_parse_float_status);
+    RUN_TEST(test_iron_string_to_number_or_fallback);
     RUN_TEST(test_iron_string_repeat_pad);
     RUN_TEST(test_iron_string_byte_at_from_byte);
     RUN_TEST(test_iron_string_concat_heap_path);

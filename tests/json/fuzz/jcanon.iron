@@ -44,12 +44,15 @@ func canon(v: Json) -> String {
 func main(args: [String]) {
     val vector = args.len() > 1 and args[0] == "--vector"
     val path = args[args.len() - 1]
-    val file = IO.read_bytes(path, 1073741824)
-    if file.error != 0 {
-        println("cannot read {path}: {file.error_message}")
-        return
+    var input = ""
+    match IO.read_file_max(path, 1073741824) {
+        Result.Ok(data) -> input = data
+        Result.Err(e) -> {
+            println("cannot read {path}: {e}")
+            return
+        }
     }
-    for line in file.data.split("\n") {
+    for line in input.split("\n") {
         if line == "" {
             continue
         }

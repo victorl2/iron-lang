@@ -983,6 +983,12 @@ typedef struct {
     bool                stands_for_self;
     /* Column of constraint_name, which is on the line of span (0 if none). */
     uint32_t            constraint_col;
+    /* Set by the type checker on the callee it writes for a method of the
+     * prelude's Result (`r.is_ok()` becomes `__result_is_ok(r)`, #1868):
+     * the method's name. The name is the library's own, so the private
+     * check skips it, and the call is printed in its method form (an
+     * instance of a generic is made from the printed template). */
+    const char         *result_method;
 } Iron_Ident;
 
 typedef struct {

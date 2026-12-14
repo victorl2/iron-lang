@@ -54,7 +54,7 @@ func hammer(db: shared MysqlPool, until_ms: Int, stats: shared Stats) -> Int {
 
 func main() {
     val url = OS.env_or("IRON_MYSQL_URL", "")
-    val seconds = OS.env_or("RESTART_SECONDS", "30").to_int()
+    val seconds = OS.env_or("RESTART_SECONDS", "30").to_int().expect("RESTART_SECONDS is a whole number")
     val (cfg, _) = Mysql.parse_url(url)
     var options = MysqlPoolOptions(2, 4)
     options.acquire_timeout = 2000

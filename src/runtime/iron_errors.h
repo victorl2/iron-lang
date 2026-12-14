@@ -125,7 +125,8 @@
 #define IRON_ERR_IO_IS_DIRECTORY           8009
 #define IRON_ERR_IO_NO_MEMORY              8010
 #define IRON_ERR_IO_OTHER                  8011
-/* 8012..8099 reserved for future file additions */
+#define IRON_ERR_IO_DISK_FULL              8012
+/* 8013..8099 reserved for future file additions */
 
 /* ── MySQL client (7000..7099) ──────────────────────────────────────────
  * Client-side failures of stdlib/mysql. Errors the server reports (ERR

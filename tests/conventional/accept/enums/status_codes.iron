@@ -20,7 +20,12 @@ func classify(code: Int, detail: String) -> Reply {
         0 -> return Reply.Accepted
         1 -> return Reply.Accepted
         17 -> return Reply.Duplicate
-        29 -> return Reply.Throttled(detail.to_int())
+        29 -> {
+            match detail.to_int() {
+                Result.Ok(ms) -> return Reply.Throttled(ms)
+                Result.Err(_) -> return Reply.Rejected("throttled without a wait: '{detail}'")
+            }
+        }
         40 -> return Reply.Rejected("bad symbol")
         41 -> return Reply.Rejected("bad price")
         42 -> return Reply.Rejected(detail)

@@ -1,7 +1,7 @@
 -- Standard library calls the manual lists (9.1, 9.2, 9.3, 9.5) that no
 -- test called: min / max / clamp / abs, chars / byte_at / from_byte,
--- get_unchecked / set_unchecked, and the io directory and result-returning
--- text functions.
+-- get_unchecked / set_unchecked, and the io directory and whole-file
+-- functions.
 import io
 import os
 import time
@@ -21,16 +21,34 @@ func main() {
     -- take the temp directory from TEMP there.
     val tmp = OS.env_or("TEMP", "/tmp")
     val dir = IO.join_path(tmp, "iron_stdlib_calls_{Time.now_ms()}")
-    IO.create_dir(dir)
+    println("{IO.create_dir(dir).is_ok()} {IO.create_dir(dir).is_ok()} {IO.is_dir(dir)}")
     val p = IO.join_path(dir, "a.txt")
-    val w = IO.write_text(p, "one\n")
-    val a = IO.append_text(p, "two\n")
-    val b = IO.append_bytes(p, "3\n")
-    val r = IO.read_text(p, 100)
-    println("{w.error} {w.bytes} {a.error} {b.bytes} {r.data.len()} {r.error}")
-    val listing = IO.list_files(dir)
+    val w = IO.write_file(p, "one\n")
+    val a = IO.append_file(p, "two\n")
+    val b = IO.append_file(p, "3\n")
+    val r = IO.read_file_max(p, 100)
+    println("{w.is_ok()} {a.is_ok()} {b.is_ok()} {r.is_ok()} {r.value_or("").len()}")
+    println("{IO.read_file(p).expect("a.txt was just written")}")
+    match IO.read_file_max(p, 9) {
+        Result.Ok(text) -> { println("read {text.len()} bytes past a limit of 9") }
+        Result.Err(e) -> {
+            match e {
+                IOError.TooLarge(path, limit) -> { println("TooLarge {path == p} {limit}") }
+                else -> { println("another error") }
+            }
+        }
+    }
+    val listing = IO.list_files(dir).expect("the directory was just created")
     println("{listing.contains("a.txt")}")
-    IO.delete_file(p)
-    println("{IO.file_exists(p)}")
+    println("{IO.delete_file(p).is_ok()} {IO.file_exists(p)}")
+    match IO.delete_file(p) {
+        Result.Ok(_) -> { println("deleted a missing file") }
+        Result.Err(e) -> {
+            match e {
+                IOError.NotFound(path) -> { println("NotFound {path == p}") }
+                else -> { println("another error") }
+            }
+        }
+    }
     IO.delete_file(dir)
 }

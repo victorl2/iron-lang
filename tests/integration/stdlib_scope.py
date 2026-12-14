@@ -86,7 +86,11 @@ func main() {
     if baseline != "7\nok\n":
         raise SystemExit(f"unexpected baseline {baseline!r}")
     for form in FORMS:
-        usable = words - helpers["json"] - helpers["list"] - helpers["concurrency"] - helpers["builtins"]
+        # (the top-level names of json and of the prelude files that
+        # declare any: a second definition is E0201, as checked above)
+        usable = (words - helpers["json"] - helpers["list"] - helpers["concurrency"]
+                  - helpers["result"] - helpers["string"] - helpers["filehandle"]
+                  - helpers["builtins"])
         decls = "".join(form % n + "\n" for n in sorted(usable))
         if invoke(path, program + decls, "run")[0] != baseline:
             raise SystemExit(f"changed output with {form}")

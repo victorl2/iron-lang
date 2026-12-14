@@ -357,7 +357,7 @@ func parsed_integer_batches(t: Tally) {
                   "123456789", "4278190080", "21234567890", "998877665544", "1379988998877",
                   "12340098765001", "123456789765432", "7896543210123456"]
     for digits in widths {
-        val tail = digits.to_int()
+        val tail = digits.to_int().expect("digits of an Int")
         val doc = parsed("[0,1,2,3," + (digits + ", ").repeat(201) + digits + ",-1,2.5]")
         ok(t, "direct integer list writes {digits}", doc.len() == 208 and doc.at(4).int_or(-2) == tail and
            doc.at(71).int_or(-2) == tail and doc.at(205).int_or(-2) == tail and

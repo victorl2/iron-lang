@@ -33,15 +33,29 @@ func field(e: Entry, key: String) -> String? {
 
 func int_field(e: Entry, key: String) -> Int? {
     val text = field(e, key)
-    if text == null or text.len() == 0 {
+    if text == null {
         return null
     }
-    return text.to_int()
+    match text.to_int() {
+        Result.Ok(n) -> return n
+        Result.Err(_) -> return null
+    }
 }
 
-func seconds(time: String) -> Int {
+// Seconds since midnight of "hh:mm:ss", or null when it is not a time.
+func seconds(time: String) -> Int? {
     val parts = time.split(":")
-    return parts[0].to_int() * 3600 + parts[1].to_int() * 60 + parts[2].to_int()
+    if parts.len() != 3 {
+        return null
+    }
+    var total = 0
+    for part in parts {
+        match part.to_int() {
+            Result.Ok(n) -> total = total * 60 + n
+            Result.Err(_) -> return null
+        }
+    }
+    return total
 }
 
 func main() {
@@ -75,8 +89,16 @@ garbage
             println("{e.time} fill without quantity (id {field(e, "id")})")
             continue
         }
+        var price = 0.0
+        match px.to_float() {
+            Result.Ok(x) -> price = x
+            Result.Err(_) -> {
+                println("{e.time} fill with unreadable price '{px}' (id {field(e, "id")})")
+                continue
+            }
+        }
         filled += qty
-        notional += Float(qty) * px.to_float()
+        notional += Float(qty) * price
         val venue = field(e, "venue")
         var at = ""
         if venue != null {
@@ -90,6 +112,10 @@ garbage
             println("warning at {e.time}: {e.event} {field(e, "reason")} {field(e, "qty")}")
         }
     }
-    val span = seconds(entries[entries.len() - 1].time) - seconds(entries[0].time)
-    println("session {span / 3600}h{(span % 3600) / 60}m, {entries[1].fields.len()} fields in first fill")
+    val opened = seconds(entries[0].time)
+    val closed = seconds(entries[entries.len() - 1].time)
+    if opened != null and closed != null {
+        val span = closed - opened
+        println("session {span / 3600}h{(span % 3600) / 60}m, {entries[1].fields.len()} fields in first fill")
+    }
 }

@@ -2,6 +2,13 @@
 5 é 104 195 A
 20
 99
-0 4 0 2 10 0
+true true true
+true true true true 10
+one
+two
+3
+
+TooLarge true 9
 true
-false
+true false
+NotFound true

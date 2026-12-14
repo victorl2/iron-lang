@@ -1,5 +1,5 @@
 // Numbers to text and back: thousands separators, fixed decimals,
-// strict parsing that tells a bad number from zero.
+// parsing that says why a text is not a number.
 func group_thousands(n: Int) -> String {
     var digits = abs(n).to_string()
     var out = ""
@@ -31,22 +31,12 @@ func if_negative(n: Int) -> String {
     return ""
 }
 
-func parse_int_strict(text: String) -> Int? {
-    val s = text.trim()
-    var start = 0
-    if s.starts_with("-") or s.starts_with("+") {
-        start = 1
+func reason(e: ParseError) -> String {
+    match e {
+        ParseError.Empty -> return "nothing to read"
+        ParseError.Invalid(at) -> return "character {at} cannot be part of it"
+        ParseError.OutOfRange -> return "too large for an Int"
     }
-    if s.len() == start {
-        return null
-    }
-    for i in range(s.len() - start) {
-        val ch = s.char_at(start + i)
-        if ch < "0" or ch > "9" {
-            return null
-        }
-    }
-    return s.to_int()
 }
 
 func main() {
@@ -55,23 +45,24 @@ func main() {
     }
     println("")
     println("{fixed2(3.14159)} {fixed2(2.5)} {fixed2(-0.125)} {fixed2(1000.0)} {fixed2(0.005)}")
-    val inputs = ["42", " -17 ", "+8", "4 2", "", "-", "12x", "0"]
+    val inputs = ["42", " -17 ", "+8", "4 2", "", "-", "12x", "0", "9223372036854775808"]
     var sum = 0
     for text in inputs {
-        val v = parse_int_strict(text)
-        if v != null {
-            sum += v
-            println("'{text}' -> {v}")
-        } else {
-            println("'{text}' is not a number (to_int gives {text.to_int()})")
+        match text.to_int() {
+            Result.Ok(v) -> {
+                sum += v
+                println("'{text}' -> {v}")
+            }
+            Result.Err(e) -> println("'{text}' is not a number: {reason(e)} (to_int_or(-1) gives {text.to_int_or(-1)})")
         }
     }
     println("sum {sum}")
-    val price = "12.75".to_float()
-    val qty = "8".to_int()
+    val price = "12.75".to_float_or(0.0)
+    val qty = "8".to_int_or(0)
     println("{price * Float(qty)} {(price * Float(qty)).to_string().len()} {Int(price)}")
     val big = 9007199254740993
-    println("{big.to_string().len()} {big.to_string().to_int() == big} {"1e3".to_float()} {".5".to_float()}")
+    println("{big.to_string().len()} {big.to_string().to_int_or(0) == big} {"1e3".to_float_or(0.0)} {".5".to_float_or(0.0)}")
+    println("{"1e999".to_float().is_err()} {"1e-999".to_float_or(1.0)} {"x".to_float_or(1.0)}")
     val half: Int32 = 21
     println(half.to_string() + "/" + (2.0).to_string() + "/" + 0.1.to_string())
 }

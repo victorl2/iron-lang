@@ -1,9 +1,4 @@
-// The result type of the desk and everything that can go wrong.
-
-pub enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
+// Everything that can go wrong at the desk: the error of its results.
 
 pub enum DeskError {
     Syntax(String),

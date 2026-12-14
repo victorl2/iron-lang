@@ -1,30 +1,16 @@
 /*
- * Phase 69 Plan 04 (COV-05): targeted coverage tests for
- *   - src/stdlib/iron_io.h  (baseline  0.00% line — 0 / 9)
- *   - src/stdlib/iron_io.c  (baseline 22.33% line — 48 / 215)
+ * Coverage tests for src/stdlib/iron_io.c, the C side of stdlib/io.iron.
  *
- * Motivating incident: Phase 69 Plan 03 baseline flagged both files below
- * the 50% line-coverage floor mandated by COV-05. iron_io.h has three
- * static inline wrappers (Iron_io_read_file, Iron_io_list_files,
- * Iron_io_read_bytes) that forward to the *_result variants — llvm-cov
- * records them in whichever translation unit actually inlines them, and
- * no existing test exercises any of them. iron_io.c was partially
- * covered by tests/unit/test_stdlib.c (write_file, read_file_result,
- * file_exists, create_dir, delete_file) but the Phase 39 additions
- * (basename/dirname/join_path/extension/is_dir/append_file/read_lines),
- * the list_files directory walker, and the read_bytes wrappers were all
- * completely untested.
+ * Every function of the io module is called against a real file system:
+ * each test gets a fresh directory under the temporary directory, and
+ * tearDown removes it. Nothing is mocked.
  *
- * Scope: NOT 100% coverage — 50% floor per CONTEXT.md "50% floor, not
- * 100% ceiling". Exercising every uncovered public function with at
- * least one happy-path input is sufficient.
+ * An operation that fails leaves the reason in this thread's last file
+ * error (#1868): its kind (IRON_ERR_IO_*), the system's error number when
+ * the system refused, and a count. The tests read it the way io.iron does,
+ * through iron_io_error_code() and Iron_filehandle__error_*.
  *
- * Strategy: use /tmp as a sandbox. Create a fresh directory, populate
- * it with a few files, then call every iron_io function against it.
- * Tear down at the end of every test. No mocking required; this is an
- * integration test against a real filesystem.
- *
- * Iron_io_read_line is tested with stdin reopened on a sandbox file.
+ * Iron_io__read_line is tested with stdin reopened on a sandbox file.
  */
 
 #include "stdlib/iron_io.h"
@@ -76,7 +62,7 @@ static void sandbox_nuke(void) {
     const char *names[] = {
         "a.txt", "b.txt", "c.txt", "hello.txt", "lines.txt", "append.txt",
         "bytes.bin", "bounded.bin", "copied.bin", "moved.bin", "written.txt",
-        "nope.txt", "race-source.bin", "race-target.bin", "stdin.txt", NULL
+        "nope.txt", "spare.bin", "race-source.bin", "race-target.bin", "stdin.txt", NULL
     };
     for (int i = 0; names[i]; i++) {
         snprintf(path, sizeof(path), "%s/%s", s_sandbox, names[i]);
@@ -85,22 +71,41 @@ static void sandbox_nuke(void) {
     rmdir(s_sandbox);
 }
 
+/* What the last file operation of this thread left behind. */
+static void expect_no_error(void) {
+    TEST_ASSERT_EQUAL_INT64(0, iron_io_error_code());
+    TEST_ASSERT_EQUAL_INT64(0, Iron_filehandle__error_code());
+    TEST_ASSERT_EQUAL_INT64(0, Iron_filehandle__error_errno());
+}
+
+static void expect_error(int64_t kind, int64_t sys_errno, int64_t count) {
+    TEST_ASSERT_EQUAL_INT64(kind, iron_io_error_code());
+    TEST_ASSERT_EQUAL_INT64(kind, Iron_filehandle__error_code());
+    TEST_ASSERT_EQUAL_INT64(sys_errno, Iron_filehandle__error_errno());
+    TEST_ASSERT_EQUAL_INT64(count, Iron_filehandle__error_count());
+}
+
+/* Writes `count` raw bytes (zero bytes included) as the file's contents. */
+static int64_t write_raw(Iron_String path, const uint8_t *data, size_t count) {
+    Iron_String content = iron_string_from_cstr((const char *)data, count);
+    int64_t code = Iron_io__write(path, content);
+    iron_string_release(&content);
+    return code;
+}
+
 void setUp(void) {
     iron_runtime_init(0, NULL);
     snprintf(s_sandbox, sizeof(s_sandbox),
              IRON_TEST_TMP "/iron_cov_io_%d", (int)getpid());
     s_sandbox_len = strlen(s_sandbox);
-    /* Create via the iron_io API — exercises Iron_io_create_dir on the
-     * happy path and the already-exists branch in one shot. */
-    rmdir(s_sandbox);  /* belt & braces from a crashed prior run */
+    /* Created through the io API: the plain case, then the case of a
+     * directory that is already there, which is success. */
+    rmdir(s_sandbox);  /* left by a run that crashed */
     Iron_String dir = iron_string_from_literal(s_sandbox, s_sandbox_len);
-    Iron_Error err = Iron_io_create_dir(dir);
-    TEST_ASSERT_EQUAL_INT(0, err.code);
-    /* Second create_dir on the same path must hit the "already exists is
-     * not an error" branch — this is the EEXIST arm that tests/unit/
-     * test_stdlib.c's test_io_create_dir doesn't currently exercise. */
-    err = Iron_io_create_dir(dir);
-    TEST_ASSERT_EQUAL_INT(0, err.code);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__create_dir(dir));
+    expect_no_error();
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__create_dir(dir));
+    expect_no_error();
 }
 
 void tearDown(void) {
@@ -108,138 +113,197 @@ void tearDown(void) {
     iron_runtime_shutdown();
 }
 
-/* ── iron_io.c: write_file + read_file_result + read_file inline ─────────── */
+/* ── write + read ────────────────────────────────────────────────────────── */
 
-/* This test covers the iron_io.h inline Iron_io_read_file wrapper (which
- * just forwards to the _result variant) AND exercises the non-error arm
- * of Iron_io_read_file_result's fseek/ftell dance. */
-void test_io_read_file_inline_wrapper(void) {
+void test_io_write_then_read(void) {
     Iron_String path = mkpath("hello.txt");
     Iron_String body = make_str("hello inline wrapper");
 
-    Iron_Error werr = Iron_io_write_file(path, body);
-    TEST_ASSERT_EQUAL_INT(0, werr.code);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(path, body));
+    expect_no_error();
 
-    /* The static inline wrapper — this is the only call site the header
-     * has that will give iron_io.h any line coverage at all. */
-    Iron_String content = Iron_io_read_file(path);
+    Iron_String content = Iron_io__read(path, INT64_MAX);
+    expect_no_error();
     TEST_ASSERT_EQUAL_STRING("hello inline wrapper", iron_string_cstr(&content));
     iron_string_release(&content);
 }
 
-/* ── iron_io.c: read_bytes_result + read_bytes inline wrapper ────────────── */
-
-void test_io_read_bytes_inline_wrapper(void) {
+void test_io_write_then_read_bytes(void) {
     Iron_String path = mkpath("bytes.bin");
     const uint8_t data[] = {0x01, 0x02, 0x03, 0xff, 0xfe};
 
-    /* Iron_io_write_bytes: not previously tested. */
-    Iron_Error werr = Iron_io_write_bytes_raw(path, data, sizeof(data));
-    TEST_ASSERT_EQUAL_INT(0, werr.code);
+    TEST_ASSERT_EQUAL_INT64(0, write_raw(path, data, sizeof(data)));
+    expect_no_error();
 
-    /* Iron_io_read_bytes_result: uncovered at baseline. */
-    Iron_Result_String_Error res = Iron_io_read_bytes_result(path);
-    TEST_ASSERT_EQUAL_INT(0, res.v1.code);
-    TEST_ASSERT_EQUAL_size_t(sizeof(data), iron_string_byte_len(&res.v0));
-
-    /* Iron_io_read_bytes inline wrapper — gives iron_io.h coverage. */
-    Iron_String bytes = Iron_io_read_bytes_legacy(path);
+    Iron_String bytes = Iron_io__read(path, INT64_MAX);
+    expect_no_error();
     TEST_ASSERT_EQUAL_size_t(sizeof(data), iron_string_byte_len(&bytes));
-    iron_string_release(&res.v0);
+    TEST_ASSERT_EQUAL_MEMORY(data, iron_string_cstr(&bytes), sizeof(data));
     iron_string_release(&bytes);
-
-    /* Write-file failure arm: write to an unwriteable path (/proc/self
-     * on Linux) — skipped because it's platform-specific. The happy
-     * path is enough for the 50% floor. */
 }
 
-/* ── iron_io.c: append_file ──────────────────────────────────────────────── */
+/* A file that is not there: "" with NOT_FOUND, and the system's error
+ * number and message are kept. */
+void test_io_read_missing_keeps_system_error(void) {
+    Iron_String content = Iron_io__read(mkpath("nope.txt"), INT64_MAX);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&content));
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
+    Iron_String message = Iron_filehandle__error_message();
+    TEST_ASSERT_EQUAL_STRING(strerror(ENOENT), iron_string_cstr(&message));
+    iron_string_release(&message);
+    iron_string_release(&content);
+
+    /* The next operation that succeeds clears it. */
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(mkpath("hello.txt"), make_str("x")));
+    expect_no_error();
+}
+
+/* An empty path, or one holding a zero byte, names no file. */
+void test_io_invalid_path(void) {
+    Iron_String content = Iron_io__read(make_str(""), 16);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&content));
+    expect_error(IRON_ERR_IO_INVALID_ARGUMENT, 0, 0);
+    iron_string_release(&content);
+
+    Iron_String with_zero = iron_string_from_cstr("a\0b", 3);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_INVALID_ARGUMENT,
+                            Iron_io__write(with_zero, make_str("x")));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_INVALID_ARGUMENT, iron_io_error_code());
+    TEST_ASSERT_FALSE(Iron_io_file_exists(make_str("a")));
+    iron_string_release(&with_zero);
+}
+
+#ifdef __linux__
+/* A device with no room: the write fails as DISK_FULL with the system's
+ * error number, and nothing reached the file. */
+void test_io_write_disk_full(void) {
+    Iron_String full = make_str("/dev/full");
+    if (!Iron_io_file_exists(full)) TEST_IGNORE_MESSAGE("no /dev/full here");
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_DISK_FULL,
+                            Iron_io__write(full, make_str("no room")));
+    expect_error(IRON_ERR_IO_DISK_FULL, ENOSPC, 0);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_DISK_FULL,
+                            Iron_io__append(full, make_str("no room")));
+    expect_error(IRON_ERR_IO_DISK_FULL, ENOSPC, 0);
+}
+#endif
+
+/* ── append ──────────────────────────────────────────────────────────────── */
 
 void test_io_append_file(void) {
     Iron_String path = mkpath("append.txt");
 
-    /* Seed with an initial write */
-    Iron_Error werr = Iron_io_write_file(path, make_str("one\n"));
-    TEST_ASSERT_EQUAL_INT(0, werr.code);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(path, make_str("one\n")));
 
-    /* Append twice */
-    Iron_Error aerr = Iron_io_append_file(path, make_str("two\n"));
-    TEST_ASSERT_EQUAL_INT(0, aerr.code);
-    aerr = Iron_io_append_file(path, make_str("three\n"));
-    TEST_ASSERT_EQUAL_INT(0, aerr.code);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__append(path, make_str("two\n")));
+    expect_no_error();
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__append(path, make_str("three\n")));
+    expect_no_error();
 
-    /* Read back and verify */
-    Iron_Result_String_Error res = Iron_io_read_file_result(path);
-    TEST_ASSERT_EQUAL_INT(0, res.v1.code);
-    TEST_ASSERT_EQUAL_STRING("one\ntwo\nthree\n", iron_string_cstr(&res.v0));
+    Iron_String content = Iron_io__read(path, INT64_MAX);
+    expect_no_error();
+    TEST_ASSERT_EQUAL_STRING("one\ntwo\nthree\n", iron_string_cstr(&content));
+    iron_string_release(&content);
 
-    /* Append to an unopenable path: exercise the error arm */
+    /* A path whose directory is missing cannot be opened. */
     Iron_String bad = make_str("/nonexistent/dir/x.txt");
-    Iron_Error bad_err = Iron_io_append_file(bad, make_str("..."));
-    TEST_ASSERT_NOT_EQUAL_INT(0, bad_err.code);
-    iron_string_release(&res.v0);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND,
+                            Iron_io__append(bad, make_str("...")));
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
 }
 
-/* ── iron_io.c: list_files_result (the big one) ──────────────────────────── */
+/* ── list ────────────────────────────────────────────────────────────────── */
 
 void test_io_list_files_happy_path(void) {
-    /* Populate the sandbox with three files */
-    Iron_io_write_file(mkpath("a.txt"), make_str("alpha"));
-    Iron_io_write_file(mkpath("b.txt"), make_str("bravo"));
-    Iron_io_write_file(mkpath("c.txt"), make_str("charlie"));
+    Iron_io__write(mkpath("a.txt"), make_str("alpha"));
+    Iron_io__write(mkpath("b.txt"), make_str("bravo"));
+    Iron_io__write(mkpath("c.txt"), make_str("charlie"));
 
     Iron_String dir = iron_string_from_literal(s_sandbox, s_sandbox_len);
-    Iron_Result_String_Error res = Iron_io_list_files_result(dir);
-    TEST_ASSERT_EQUAL_INT(0, res.v1.code);
+    Iron_String listing = Iron_io__list(dir);
+    expect_no_error();
 
-    /* The output is a newline-separated list of filenames. We don't
-     * care about order (readdir is filesystem-defined) — just that all
-     * three appear somewhere in the result. */
-    const char *out = iron_string_cstr(&res.v0);
-    TEST_ASSERT_NOT_NULL(strstr(out, "a.txt"));
-    TEST_ASSERT_NOT_NULL(strstr(out, "b.txt"));
-    TEST_ASSERT_NOT_NULL(strstr(out, "c.txt"));
-
-    /* And the Iron_io_list_files inline wrapper for iron_io.h coverage. */
-    Iron_String via_inline = Iron_io_list_files(dir);
-    TEST_ASSERT_NOT_NULL(strstr(iron_string_cstr(&via_inline), "a.txt"));
-    iron_string_release(&res.v0);
-    iron_string_release(&via_inline);
+    /* One name per line, in the order the file system gives them, without
+     * "." and "..". */
+    const char *out = iron_string_cstr(&listing);
+    TEST_ASSERT_NOT_NULL(strstr(out, "a.txt\n"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "b.txt\n"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "c.txt\n"));
+    TEST_ASSERT_EQUAL_size_t(18, iron_string_byte_len(&listing));
+    iron_string_release(&listing);
 }
 
 void test_io_list_files_nonexistent(void) {
-    /* Error arm: opendir returns NULL */
     Iron_String bad = make_str(IRON_TEST_TMP "/iron_cov_io_totally_nonexistent_dir");
-    Iron_Result_String_Error res = Iron_io_list_files_result(bad);
-    TEST_ASSERT_NOT_EQUAL_INT(0, res.v1.code);
-    iron_string_release(&res.v0);
+    Iron_String listing = Iron_io__list(bad);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&listing));
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
+    iron_string_release(&listing);
+
+    /* A file is not a directory. */
+    Iron_String file = mkpath("a.txt");
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(file, make_str("alpha")));
+    listing = Iron_io__list(file);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&listing));
+    expect_error(IRON_ERR_IO_NOT_DIRECTORY, ENOTDIR, 0);
+    iron_string_release(&listing);
 }
 
 void test_io_list_files_buffer_growth(void) {
-    /* Seed with enough files that the 1024-byte initial buffer is forced
-     * to grow at least once. 64 files with 16-byte names ~= 1024 bytes. */
+    /* Enough files that the 1024-byte first buffer has to grow: 80 names
+     * of 12 bytes and a newline each. */
     char rel[32];
     for (int i = 0; i < 80; i++) {
         snprintf(rel, sizeof(rel), "grow_%03d.txt", i);
-        Iron_io_write_file(mkpath(rel), make_str("x"));
+        Iron_io__write(mkpath(rel), make_str("x"));
     }
 
     Iron_String dir = iron_string_from_literal(s_sandbox, s_sandbox_len);
-    Iron_Result_String_Error res = Iron_io_list_files_result(dir);
-    TEST_ASSERT_EQUAL_INT(0, res.v1.code);
-    const char *out = iron_string_cstr(&res.v0);
+    Iron_String listing = Iron_io__list(dir);
+    expect_no_error();
+    const char *out = iron_string_cstr(&listing);
     TEST_ASSERT_NOT_NULL(strstr(out, "grow_000.txt"));
     TEST_ASSERT_NOT_NULL(strstr(out, "grow_079.txt"));
-    iron_string_release(&res.v0);
+    TEST_ASSERT_EQUAL_size_t(80 * 13, iron_string_byte_len(&listing));
+    iron_string_release(&listing);
 
-    /* Tear down the extra files so sandbox_nuke can finish rmdir */
+    /* Remove the extra files so sandbox_nuke can remove the directory. */
+    char full[512];
     for (int i = 0; i < 80; i++) {
-        snprintf(rel, sizeof(rel), "%s/grow_%03d.txt", s_sandbox, i);
-        unlink(rel);
+        snprintf(full, sizeof(full), "%s/grow_%03d.txt", s_sandbox, i);
+        unlink(full);
     }
 }
 
-/* ── iron_io.c: path helpers (Phase 39 additions) ────────────────────────── */
+/* ── create_dir, delete ──────────────────────────────────────────────────── */
+
+void test_io_create_dir_on_file(void) {
+    /* A directory that is already there is success (setUp checks it); a
+     * file of that name is ALREADY_EXISTS. */
+    Iron_String file = mkpath("a.txt");
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(file, make_str("a file")));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, Iron_io__create_dir(file));
+    expect_error(IRON_ERR_IO_ALREADY_EXISTS, EEXIST, 0);
+    TEST_ASSERT_FALSE(Iron_io_is_dir(file));
+
+    /* Parents are not created. */
+    Iron_String deep = mkpath("missing/child");
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_io__create_dir(deep));
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
+}
+
+void test_io_delete(void) {
+    Iron_String file = mkpath("a.txt");
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(file, make_str("to be deleted")));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__delete(file));
+    expect_no_error();
+    TEST_ASSERT_FALSE(Iron_io_file_exists(file));
+
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND, Iron_io__delete(file));
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
+}
+
+/* ── path helpers ────────────────────────────────────────────────────────── */
 
 void test_io_basename(void) {
     Iron_String r1 = Iron_io_basename(make_str("/tmp/foo/bar.iron"));
@@ -313,7 +377,7 @@ void test_io_is_dir(void) {
 
     /* False path: a plain file */
     Iron_String path = mkpath("a.txt");
-    Iron_io_write_file(path, make_str("not a dir"));
+    Iron_io__write(path, make_str("not a dir"));
     TEST_ASSERT_FALSE(Iron_io_is_dir(path));
 
     /* Nonexistent path: stat fails, returns false */
@@ -321,21 +385,25 @@ void test_io_is_dir(void) {
     TEST_ASSERT_FALSE(Iron_io_is_dir(missing));
 }
 
+/* ── read_lines ──────────────────────────────────────────────────────────── */
+
 void test_io_read_lines(void) {
     Iron_String path = mkpath("lines.txt");
-    Iron_io_write_file(path, make_str("line one\nline two\nline three\n"));
+    Iron_io__write(path, make_str("line one\nline two\nline three\n"));
 
-    Iron_List_Iron_String lines = Iron_io_read_lines(path);
-    /* Trailing \n should have been stripped by the wrapper */
+    Iron_List_Iron_String lines = Iron_io__read_lines(path);
+    expect_no_error();
+    /* The last line ending does not start a fourth line. */
     TEST_ASSERT_EQUAL_INT64(3, lines.count);
     TEST_ASSERT_EQUAL_STRING("line one",   iron_string_cstr(&lines.items[0]));
     TEST_ASSERT_EQUAL_STRING("line two",   iron_string_cstr(&lines.items[1]));
     TEST_ASSERT_EQUAL_STRING("line three", iron_string_cstr(&lines.items[2]));
 
-    /* Read-lines on a nonexistent file should return an empty list. */
+    /* A file that is not there: an empty list, and the reason. */
     Iron_String missing = mkpath("nope.txt");
-    Iron_List_Iron_String empty = Iron_io_read_lines(missing);
+    Iron_List_Iron_String empty = Iron_io__read_lines(missing);
     TEST_ASSERT_EQUAL_INT64(0, empty.count);
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
     release_string_list(&lines);
     release_string_list(&empty);
 }
@@ -343,8 +411,9 @@ void test_io_read_lines(void) {
 void test_io_read_lines_mixed_endings(void) {
     Iron_String path = mkpath("lines.txt");
     const uint8_t input[] = "\r\none\r\r\na\0b\n\nlast\r";
-    TEST_ASSERT_EQUAL_INT(0, Iron_io_write_bytes_raw(path, input, sizeof(input) - 1).code);
-    Iron_List_Iron_String lines = Iron_io_read_lines(path);
+    TEST_ASSERT_EQUAL_INT64(0, write_raw(path, input, sizeof(input) - 1));
+    Iron_List_Iron_String lines = Iron_io__read_lines(path);
+    expect_no_error();
     TEST_ASSERT_EQUAL_INT64(5, lines.count);
     TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&lines.items[0]));
     TEST_ASSERT_EQUAL_STRING("one\r", iron_string_cstr(&lines.items[1]));
@@ -354,146 +423,212 @@ void test_io_read_lines_mixed_endings(void) {
     TEST_ASSERT_EQUAL_STRING("last\r", iron_string_cstr(&lines.items[4]));
     release_string_list(&lines);
 
-    TEST_ASSERT_EQUAL_INT(0, Iron_io_write_bytes_raw(path, input, 0).code);
-    lines = Iron_io_read_lines(path);
+    /* An empty file has no lines, and that is not a failure. */
+    TEST_ASSERT_EQUAL_INT64(0, write_raw(path, input, 0));
+    lines = Iron_io__read_lines(path);
     TEST_ASSERT_EQUAL_INT64(0, lines.count);
+    expect_no_error();
     release_string_list(&lines);
     iron_string_release(&path);
 }
 
+/* ── bounded reads, info, copy, move ─────────────────────────────────────── */
+
 void test_io_bounded_binary_roundtrip(void) {
     Iron_String path = mkpath("bounded.bin");
     const uint8_t payload[] = {0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff};
-    Iron_String data = iron_string_from_cstr((const char *)payload,
-                                             sizeof(payload));
-    Iron_FileWriteResult written = Iron_io_write_bytes(path, data);
-    TEST_ASSERT_EQUAL_INT64(0, written.error);
-    TEST_ASSERT_EQUAL_INT64((int64_t)sizeof(payload), written.bytes);
+    TEST_ASSERT_EQUAL_INT64(0, write_raw(path, payload, sizeof(payload)));
+    expect_no_error();
+    Iron_FileInfo written = Iron_io__info(path);
+    TEST_ASSERT_EQUAL_INT64((int64_t)sizeof(payload), written.size);
 
-    Iron_FileReadResult read = Iron_io_read_bytes(path, 64);
-    TEST_ASSERT_EQUAL_INT64(0, read.error);
-    TEST_ASSERT_EQUAL_size_t(sizeof(payload), iron_string_byte_len(&read.data));
-    TEST_ASSERT_EQUAL_MEMORY(payload, iron_string_cstr(&read.data), sizeof(payload));
+    Iron_String read = Iron_io__read(path, 64);
+    expect_no_error();
+    TEST_ASSERT_EQUAL_size_t(sizeof(payload), iron_string_byte_len(&read));
+    TEST_ASSERT_EQUAL_MEMORY(payload, iron_string_cstr(&read), sizeof(payload));
 
     const uint8_t suffix[] = {0xa5, 0x00};
     Iron_String suffix_data = iron_string_from_cstr(
         (const char *)suffix, sizeof(suffix));
-    Iron_FileWriteResult appended = Iron_io_append_bytes(
-        path, suffix_data);
-    TEST_ASSERT_EQUAL_INT64(0, appended.error);
-    TEST_ASSERT_EQUAL_INT64((int64_t)sizeof(suffix), appended.bytes);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__append(path, suffix_data));
+    expect_no_error();
     const uint8_t combined[] = {0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff, 0xa5, 0x00};
-    Iron_FileReadResult appended_read = Iron_io_read_bytes(path, 64);
-    TEST_ASSERT_EQUAL_INT64(0, appended_read.error);
+    Iron_String appended_read = Iron_io__read(path, 64);
+    expect_no_error();
     TEST_ASSERT_EQUAL_size_t(sizeof(combined),
-                             iron_string_byte_len(&appended_read.data));
-    TEST_ASSERT_EQUAL_MEMORY(combined, iron_string_cstr(&appended_read.data),
+                             iron_string_byte_len(&appended_read));
+    TEST_ASSERT_EQUAL_MEMORY(combined, iron_string_cstr(&appended_read),
                              sizeof(combined));
 
-    Iron_FileReadResult limited = Iron_io_read_bytes(path, 3);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_TOO_LARGE, limited.error);
-    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&limited.data));
-    iron_string_release(&data);
+    /* A limit of exactly the file's size lets it through. */
+    Iron_String exact = Iron_io__read(path, (int64_t)sizeof(combined));
+    expect_no_error();
+    TEST_ASSERT_EQUAL_size_t(sizeof(combined), iron_string_byte_len(&exact));
+
+    /* Over the limit: nothing is returned and the count is the limit. */
+    Iron_String limited = Iron_io__read(path, 3);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&limited));
+    expect_error(IRON_ERR_IO_TOO_LARGE, 0, 3);
+
+    /* A negative limit lets nothing through. */
+    Iron_String negative = Iron_io__read(path, -1);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&negative));
+    expect_error(IRON_ERR_IO_TOO_LARGE, 0, 0);
+
     iron_string_release(&suffix_data);
-    Iron_filewriteresult_release(written);
-    Iron_filereadresult_release(read);
-    Iron_filewriteresult_release(appended);
-    Iron_filereadresult_release(appended_read);
-    Iron_filereadresult_release(limited);
+    iron_string_release(&read);
+    iron_string_release(&appended_read);
+    iron_string_release(&exact);
+    iron_string_release(&limited);
+    iron_string_release(&negative);
 }
 
 void test_io_text_append_info_copy_move(void) {
     Iron_String source = mkpath("bounded.bin");
-    Iron_FileWriteResult first = Iron_io_write_text(source, make_str("alpha"));
-    Iron_FileWriteResult second = Iron_io_append_text(source, make_str(" beta"));
-    TEST_ASSERT_EQUAL_INT64(0, first.error);
-    TEST_ASSERT_EQUAL_INT64(0, second.error);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(source, make_str("alpha")));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__append(source, make_str(" beta")));
 
-    Iron_FileReadResult text = Iron_io_read_text(source, 64);
-    TEST_ASSERT_EQUAL_INT64(0, text.error);
-    TEST_ASSERT_EQUAL_STRING("alpha beta", iron_string_cstr(&text.data));
+    Iron_String text = Iron_io__read(source, 64);
+    expect_no_error();
+    TEST_ASSERT_EQUAL_STRING("alpha beta", iron_string_cstr(&text));
+    iron_string_release(&text);
 
-    Iron_FileInfo info = Iron_io_file_info(source);
+    Iron_FileInfo info = Iron_io__info(source);
+    expect_no_error();
     TEST_ASSERT_TRUE(info.exists);
     TEST_ASSERT_TRUE(info.is_file);
     TEST_ASSERT_FALSE(info.is_dir);
     TEST_ASSERT_EQUAL_INT64(10, info.size);
 
     Iron_String copied_path = mkpath("copied.bin");
-    Iron_FileWriteResult copied = Iron_io_copy_file(source, copied_path, false);
-    TEST_ASSERT_EQUAL_INT64(0, copied.error);
-    TEST_ASSERT_EQUAL_INT64(10, copied.bytes);
-    Iron_FileWriteResult refused = Iron_io_copy_file(source, copied_path, false);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, refused.error);
+    TEST_ASSERT_EQUAL_INT64(10, Iron_io__copy(source, copied_path, false));
+    expect_no_error();
+    TEST_ASSERT_FALSE(Iron_io__error_on_destination());
+
+    /* The destination is there and may not be replaced: the failure is
+     * about the destination, and the system was not asked. */
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__copy(source, copied_path, false));
+    expect_error(IRON_ERR_IO_ALREADY_EXISTS, 0, 0);
+    TEST_ASSERT_TRUE(Iron_io__error_on_destination());
+
     /* Overwriting a different existing file is not a self-copy (Windows
      * stat() reports st_ino 0 for every file, so dev/ino cannot tell). */
-    Iron_FileWriteResult replaced = Iron_io_copy_file(source, copied_path, true);
-    TEST_ASSERT_EQUAL_INT64(0, replaced.error);
-    TEST_ASSERT_EQUAL_INT64(10, replaced.bytes);
+    TEST_ASSERT_EQUAL_INT64(10, Iron_io__copy(source, copied_path, true));
+    expect_no_error();
+    TEST_ASSERT_FALSE(Iron_io__error_on_destination());
 
-    Iron_FileWriteResult self_copy = Iron_io_copy_file(source, source, true);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_INVALID_ARGUMENT, self_copy.error);
-    Iron_FileReadResult source_after_self_copy = Iron_io_read_text(source, 64);
-    TEST_ASSERT_EQUAL_INT64(0, source_after_self_copy.error);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__copy(source, source, true));
+    expect_error(IRON_ERR_IO_INVALID_ARGUMENT, 0, 0);
+    TEST_ASSERT_TRUE(Iron_io__error_on_destination());
+    Iron_String source_after_self_copy = Iron_io__read(source, 64);
+    expect_no_error();
     TEST_ASSERT_EQUAL_STRING("alpha beta",
-                             iron_string_cstr(&source_after_self_copy.data));
+                             iron_string_cstr(&source_after_self_copy));
+    iron_string_release(&source_after_self_copy);
 
     Iron_String sandbox = iron_string_from_literal(s_sandbox, s_sandbox_len);
-    Iron_FileWriteResult directory_copy = Iron_io_copy_file(
-        sandbox, copied_path, true);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_IS_DIRECTORY, directory_copy.error);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__copy(sandbox, copied_path, true));
+    expect_error(IRON_ERR_IO_IS_DIRECTORY, 0, 0);
+    TEST_ASSERT_FALSE(Iron_io__error_on_destination());
 
-    Iron_FileWriteResult self_move = Iron_io_move_file(source, source, true);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_INVALID_ARGUMENT, self_move.error);
-    Iron_FileInfo source_after_move = Iron_io_file_info(source);
+    /* A source that is not there: the failure is about the source. */
+    Iron_String missing = mkpath("nope.txt");
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__copy(missing, copied_path, true));
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
+    TEST_ASSERT_FALSE(Iron_io__error_on_destination());
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND,
+                            Iron_io__move(missing, copied_path, true));
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
+    TEST_ASSERT_FALSE(Iron_io__error_on_destination());
+
+    /* A destination whose directory is missing: about the destination. */
+    Iron_String no_dir = mkpath("missing/copied.bin");
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__copy(source, no_dir, false));
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
+    TEST_ASSERT_TRUE(Iron_io__error_on_destination());
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_NOT_FOUND,
+                            Iron_io__move(source, no_dir, false));
+    expect_error(IRON_ERR_IO_NOT_FOUND, ENOENT, 0);
+    TEST_ASSERT_TRUE(Iron_io__error_on_destination());
+    TEST_ASSERT_TRUE(Iron_io_file_exists(source));
+
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_INVALID_ARGUMENT,
+                            Iron_io__move(source, source, true));
+    expect_error(IRON_ERR_IO_INVALID_ARGUMENT, 0, 0);
+    Iron_FileInfo source_after_move = Iron_io__info(source);
     TEST_ASSERT_TRUE(source_after_move.exists);
 
     Iron_String moved_path = mkpath("moved.bin");
-    Iron_FileWriteResult moved = Iron_io_move_file(copied_path, moved_path, false);
-    TEST_ASSERT_EQUAL_INT64(0, moved.error);
-    Iron_FileInfo copied_after_move = Iron_io_file_info(copied_path);
-    Iron_FileInfo moved_info = Iron_io_file_info(moved_path);
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__move(copied_path, moved_path, false));
+    expect_no_error();
+    Iron_FileInfo copied_after_move = Iron_io__info(copied_path);
+    /* A path that does not exist is not a failure of info. */
+    expect_no_error();
+    Iron_FileInfo moved_info = Iron_io__info(moved_path);
     TEST_ASSERT_FALSE(copied_after_move.exists);
     TEST_ASSERT_TRUE(moved_info.exists);
+    TEST_ASSERT_EQUAL_INT64(10, moved_info.size);
+
     Iron_String spare_path = mkpath("spare.bin");
-    Iron_FileWriteResult spare = Iron_io_copy_file(source, spare_path, false);
-    TEST_ASSERT_EQUAL_INT64(0, spare.error);
-    Iron_FileWriteResult replaced_move = Iron_io_move_file(spare_path, moved_path, true);
-    TEST_ASSERT_EQUAL_INT64(0, replaced_move.error);
-    Iron_FileInfo spare_after_move = Iron_io_file_info(spare_path);
+    TEST_ASSERT_EQUAL_INT64(10, Iron_io__copy(source, spare_path, false));
+    expect_no_error();
+    /* A move onto an existing file is refused unless it may replace it. */
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS,
+                            Iron_io__move(spare_path, moved_path, false));
+    expect_error(IRON_ERR_IO_ALREADY_EXISTS, 0, 0);
+    TEST_ASSERT_TRUE(Iron_io__error_on_destination());
+    TEST_ASSERT_TRUE(Iron_io_file_exists(spare_path));
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__move(spare_path, moved_path, true));
+    expect_no_error();
+    Iron_FileInfo spare_after_move = Iron_io__info(spare_path);
     TEST_ASSERT_FALSE(spare_after_move.exists);
-    Iron_filewriteresult_release(first);
-    Iron_filewriteresult_release(second);
-    Iron_filereadresult_release(text);
-    Iron_fileinfo_release(info);
-    Iron_filewriteresult_release(copied);
-    Iron_filewriteresult_release(refused);
-    Iron_filewriteresult_release(replaced);
-    Iron_filewriteresult_release(spare);
-    Iron_filewriteresult_release(replaced_move);
-    Iron_fileinfo_release(spare_after_move);
-    Iron_filewriteresult_release(self_copy);
-    Iron_filereadresult_release(source_after_self_copy);
-    Iron_filewriteresult_release(directory_copy);
-    Iron_filewriteresult_release(self_move);
-    Iron_fileinfo_release(source_after_move);
-    Iron_filewriteresult_release(moved);
-    Iron_fileinfo_release(copied_after_move);
-    Iron_fileinfo_release(moved_info);
+}
+
+void test_io_info(void) {
+    Iron_String sandbox = iron_string_from_literal(s_sandbox, s_sandbox_len);
+    Iron_FileInfo dir = Iron_io__info(sandbox);
+    expect_no_error();
+    TEST_ASSERT_TRUE(dir.exists);
+    TEST_ASSERT_TRUE(dir.is_dir);
+    TEST_ASSERT_FALSE(dir.is_file);
+    TEST_ASSERT_EQUAL_INT64(0, dir.size);
+    TEST_ASSERT_TRUE(dir.modified_unix > 0);
+
+    Iron_FileInfo missing = Iron_io__info(mkpath("nope.txt"));
+    expect_no_error();
+    TEST_ASSERT_FALSE(missing.exists);
+    TEST_ASSERT_FALSE(missing.is_file);
+    TEST_ASSERT_FALSE(missing.is_dir);
+
+    /* A path that cannot name a file is a failure, not "does not exist". */
+    Iron_FileInfo invalid = Iron_io__info(make_str(""));
+    TEST_ASSERT_FALSE(invalid.exists);
+    expect_error(IRON_ERR_IO_INVALID_ARGUMENT, 0, 0);
+
+    /* Neither is a path that goes through a file. */
+    Iron_String file = mkpath("a.txt");
+    TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(file, make_str("alpha")));
+    Iron_FileInfo through = Iron_io__info(mkpath("a.txt/child"));
+    TEST_ASSERT_FALSE(through.exists);
+    expect_error(IRON_ERR_IO_NOT_DIRECTORY, ENOTDIR, 0);
 }
 
 typedef struct MoveRaceArgs {
     Iron_String source;
     Iron_String destination;
     atomic_bool *start;
-    Iron_FileWriteResult moved;
+    int64_t moved;
+    bool on_destination;
     int create_error;
 } MoveRaceArgs;
 
 static void *move_race_mover(void *opaque) {
     MoveRaceArgs *args = (MoveRaceArgs *)opaque;
     while (!atomic_load_explicit(args->start, memory_order_acquire)) { }
-    args->moved = Iron_io_move_file(args->source, args->destination, false);
+    args->moved = Iron_io__move(args->source, args->destination, false);
+    /* The last file error belongs to the thread that made the call. */
+    args->on_destination = Iron_io__error_on_destination();
+    if (args->moved != iron_io_error_code()) args->moved = -1;
     return NULL;
 }
 
@@ -520,9 +655,7 @@ void test_io_no_overwrite_move_is_atomic_against_creator(void) {
     for (int round = 0; round < 500; round++) {
         unlink(iron_string_cstr(&source));
         unlink(iron_string_cstr(&destination));
-        Iron_FileWriteResult seeded = Iron_io_write_bytes(
-            source, make_str("source"));
-        TEST_ASSERT_EQUAL_INT64(0, seeded.error);
+        TEST_ASSERT_EQUAL_INT64(0, Iron_io__write(source, make_str("source")));
 
         atomic_bool start;
         atomic_init(&start, false);
@@ -530,7 +663,8 @@ void test_io_no_overwrite_move_is_atomic_against_creator(void) {
             .source = source,
             .destination = destination,
             .start = &start,
-            .moved = {0},
+            .moved = -1,
+            .on_destination = false,
             .create_error = -1,
         };
         pthread_t mover;
@@ -543,26 +677,21 @@ void test_io_no_overwrite_move_is_atomic_against_creator(void) {
         TEST_ASSERT_EQUAL_INT(0, pthread_join(mover, NULL));
         TEST_ASSERT_EQUAL_INT(0, pthread_join(creator, NULL));
 
-        Iron_FileReadResult final = Iron_io_read_bytes(destination, 16);
-        TEST_ASSERT_EQUAL_INT64(0, final.error);
-        if (args.moved.error == 0) {
+        Iron_String final = Iron_io__read(destination, 16);
+        /* The mover's failure stays in its own thread. */
+        expect_no_error();
+        if (args.moved == 0) {
             TEST_ASSERT_EQUAL_INT(EEXIST, args.create_error);
-            TEST_ASSERT_EQUAL_STRING("source", iron_string_cstr(&final.data));
-            Iron_FileInfo source_info = Iron_io_file_info(source);
-            TEST_ASSERT_FALSE(source_info.exists);
-            Iron_fileinfo_release(source_info);
+            TEST_ASSERT_EQUAL_STRING("source", iron_string_cstr(&final));
+            TEST_ASSERT_FALSE(Iron_io_file_exists(source));
         } else {
-            TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS,
-                                    args.moved.error);
+            TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_ALREADY_EXISTS, args.moved);
+            TEST_ASSERT_TRUE(args.on_destination);
             TEST_ASSERT_EQUAL_INT(0, args.create_error);
-            TEST_ASSERT_EQUAL_STRING("creator", iron_string_cstr(&final.data));
-            Iron_FileInfo source_info = Iron_io_file_info(source);
-            TEST_ASSERT_TRUE(source_info.exists);
-            Iron_fileinfo_release(source_info);
+            TEST_ASSERT_EQUAL_STRING("creator", iron_string_cstr(&final));
+            TEST_ASSERT_TRUE(Iron_io_file_exists(source));
         }
-        Iron_filewriteresult_release(seeded);
-        Iron_filewriteresult_release(args.moved);
-        Iron_filereadresult_release(final);
+        iron_string_release(&final);
     }
 }
 
@@ -574,7 +703,8 @@ void test_io_join_path_empty_base(void) {
 }
 
 /* #572: read_line returns a whole line of any length, zero bytes
- * included, without its LF or CRLF; "" at end of input. */
+ * included, without its LF or CRLF. An empty line is a line; only at the
+ * end of the input does Iron_io__input_ended() say there was none. */
 void test_io_read_line_long_and_binary(void) {
     Iron_String path = mkpath("stdin.txt");
     char *line = (char *)malloc(10001);
@@ -584,45 +714,69 @@ void test_io_read_line_long_and_binary(void) {
     FILE *f = fopen(iron_string_cstr(&path), "wb");
     TEST_ASSERT_NOT_NULL(f);
     fwrite(line, 1, 10000, f);
-    fputs("\r\nshort\nlast", f);
+    fputs("\r\nshort\n\nlast", f);
     fclose(f);
     TEST_ASSERT_NOT_NULL(freopen(iron_string_cstr(&path), "rb", stdin));
-    Iron_String a = Iron_io_read_line();
+    Iron_String a = Iron_io__read_line();
+    TEST_ASSERT_FALSE(Iron_io__input_ended());
     TEST_ASSERT_EQUAL_size_t(10000, iron_string_byte_len(&a));
     TEST_ASSERT_EQUAL_MEMORY(line, iron_string_cstr(&a), 10000);
-    Iron_String b = Iron_io_read_line();
+    Iron_String b = Iron_io__read_line();
+    TEST_ASSERT_FALSE(Iron_io__input_ended());
     TEST_ASSERT_EQUAL_STRING("short", iron_string_cstr(&b));
-    Iron_String c = Iron_io_read_line();
+    Iron_String blank = Iron_io__read_line();
+    TEST_ASSERT_FALSE(Iron_io__input_ended());
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&blank));
+    Iron_String c = Iron_io__read_line();
+    TEST_ASSERT_FALSE(Iron_io__input_ended());
     TEST_ASSERT_EQUAL_STRING("last", iron_string_cstr(&c));
-    Iron_String d = Iron_io_read_line();
+    Iron_String d = Iron_io__read_line();
+    TEST_ASSERT_TRUE(Iron_io__input_ended());
     TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&d));
+    /* And it stays ended. */
+    Iron_String e = Iron_io__read_line();
+    TEST_ASSERT_TRUE(Iron_io__input_ended());
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&e));
     iron_string_release(&a);
     iron_string_release(&b);
+    iron_string_release(&blank);
     iron_string_release(&c);
     iron_string_release(&d);
+    iron_string_release(&e);
     iron_string_release(&path);
     free(line);
 }
 
 /* #569: a directory cannot be read as a file. */
 void test_io_read_directory(void) {
-    Iron_FileReadResult r = Iron_io_read_text(make_str(s_sandbox), 1024);
-    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_IS_DIRECTORY, r.error);
-    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&r.data));
-    iron_string_release(&r.data);
-    iron_string_release(&r.error_message);
+    Iron_String data = Iron_io__read(make_str(s_sandbox), 1024);
+    TEST_ASSERT_EQUAL_size_t(0, iron_string_byte_len(&data));
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_IS_DIRECTORY, iron_io_error_code());
+    iron_string_release(&data);
+
+    Iron_List_Iron_String lines = Iron_io__read_lines(make_str(s_sandbox));
+    TEST_ASSERT_EQUAL_INT64(0, lines.count);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_IO_IS_DIRECTORY, iron_io_error_code());
+    release_string_list(&lines);
 }
 
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(void) {
     UNITY_BEGIN();
-    RUN_TEST(test_io_read_file_inline_wrapper);
-    RUN_TEST(test_io_read_bytes_inline_wrapper);
+    RUN_TEST(test_io_write_then_read);
+    RUN_TEST(test_io_write_then_read_bytes);
+    RUN_TEST(test_io_read_missing_keeps_system_error);
+    RUN_TEST(test_io_invalid_path);
+#ifdef __linux__
+    RUN_TEST(test_io_write_disk_full);
+#endif
     RUN_TEST(test_io_append_file);
     RUN_TEST(test_io_list_files_happy_path);
     RUN_TEST(test_io_list_files_nonexistent);
     RUN_TEST(test_io_list_files_buffer_growth);
+    RUN_TEST(test_io_create_dir_on_file);
+    RUN_TEST(test_io_delete);
     RUN_TEST(test_io_basename);
     RUN_TEST(test_io_dirname);
     RUN_TEST(test_io_join_path);
@@ -635,6 +789,7 @@ int main(void) {
     RUN_TEST(test_io_read_lines_mixed_endings);
     RUN_TEST(test_io_bounded_binary_roundtrip);
     RUN_TEST(test_io_text_append_info_copy_move);
+    RUN_TEST(test_io_info);
     RUN_TEST(test_io_no_overwrite_move_is_atomic_against_creator);
     return UNITY_END();
 }

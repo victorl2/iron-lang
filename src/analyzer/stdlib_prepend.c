@@ -556,6 +556,13 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
         prelude_add(&pre, base_dir, "stdlib/string.iron",
                                   line_markers);
 
+    /* Result[T, E] and the functions behind its methods are part of the
+     * prelude (#1868): String.to_int and every other operation that can
+     * fail return one. */
+    stdlib_prepended_lines +=
+        prelude_add(&pre, base_dir, "stdlib/result.iron",
+                                  line_markers);
+
     /* Always prepend list.iron, as build.c does: without it `iron check`
      * did not know map / filter / reduce / forEach / sum and diverged from
      * `iron build` (now an unknown-method error rather than a silent

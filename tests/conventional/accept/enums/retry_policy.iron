@@ -1,11 +1,6 @@
 // Sending requests through an unreliable link, simulated by a script of
 // outcomes: the retry loop is a state machine over attempts, with
 // backoff, and the final result is a result enum.
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
-}
-
 enum Attempt {
     Success(Int),
     Timeout,

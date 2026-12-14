@@ -1,0 +1,14 @@
+a matched temporary is closed: true
+held by a binding: true
+a binding is closed: true
+after close() the handle reads -1: true
+closed by hand, the number is free before the drop: true
+closed by hand, then dropped: true
+two held by a list: true
+a list is closed: true
+an unused result is closed: true
+held by a tuple and an optional: true
+a tuple and an optional are closed: true
+2000 opens reuse one number: true
+a close through a copy spares the next file: true
+and nothing is left open: true

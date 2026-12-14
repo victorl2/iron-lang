@@ -1525,25 +1525,27 @@ void emit_ensure_filehandle(EmitCtx *ctx) {
 
     iron_strbuf_appendf(&ctx->struct_bodies,
         "/* Phase 33 STDLIB-09: FileHandle nocopy fd wrapper */\n"
-        "typedef struct { int fd; } Iron_FileHandle;\n"
+        "typedef struct { int fd; int64_t stamp; } Iron_FileHandle;\n"
         /* Phase 33 STDLIB-02 (Plan 33-04): forward prototypes so a
          * Iron_List_Iron_FileHandle _free emitted into struct_bodies (which
          * renders before lifted_funcs) can call the per-element drop without
          * an implicit-declaration error. */
-        "static Iron_FileHandle Iron_FileHandle_open(Iron_String path);\n"
+        "static Iron_FileHandle Iron_FileHandle_adopt(int64_t fd);\n"
         "static void Iron_FileHandle_close(Iron_FileHandle *fh);\n"
         "static void Iron_FileHandle_drop(Iron_FileHandle *fh);\n");
 
-    /* open creates the file when needed (an existing file keeps its
-     * contents) and returns the fd; close closes it once and sets -1. */
+    /* adopt makes the handle of a descriptor iron_filehandle_open just
+     * returned (its stamp is the one the runtime registered it under);
+     * close closes it once and sets -1. */
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static Iron_FileHandle Iron_FileHandle_open(Iron_String path) {\n"
-        "    Iron_FileHandle fh; fh.fd = iron_filehandle_open(iron_string_cstr(&path), iron_string_byte_len(&path));\n"
+        "static Iron_FileHandle Iron_FileHandle_adopt(int64_t fd) {\n"
+        "    Iron_FileHandle fh; fh.fd = (int)fd;\n"
+        "    fh.stamp = iron_filehandle_stamp(fh.fd);\n"
         "    return fh;\n"
         "}\n"
         "static void Iron_FileHandle_close(Iron_FileHandle *fh) {\n"
         "    if (fh && fh->fd >= 0) {\n"
-        "        iron_filehandle_close(fh->fd);\n"
+        "        iron_filehandle_close(fh->fd, fh->stamp);\n"
         "        fh->fd = -1;\n"
         "    }\n"
         "}\n"
@@ -2073,6 +2075,11 @@ static bool od_lifecycle_rec(EmitCtx *ctx, struct Iron_ObjectDecl *od,
         return true;
     if (od_has_lir_method(ctx, od, want_copy ? "copy" : "drop", NULL, 0))
         return true;
+    /* A FileHandle closes its descriptor when its holder is dropped (an
+     * enum payload such as the `Ok` of FileHandle.open's Result, an object
+     * field, a tuple element, an optional). Its drop is the emitted
+     * Iron_FileHandle_drop (emit_ensure_filehandle), not a lowered method. */
+    if (!want_copy && od->name && strcmp(od->name, "FileHandle") == 0) return true;
     for (int i = 0; i < od->field_count; i++) {
         Iron_Type *ft = emit_field_type((Iron_Field *)od->fields[i]);
         if (!ft) continue;
@@ -2470,6 +2477,10 @@ void emit_ensure_drop(EmitCtx *ctx, const char *obj_c_name,
     if (!ctx || !obj_c_name || !od) return;
     if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0))
         return;   /* <Iron_Map_K_V>_drop comes with the table (emit_ensure_hash) */
+    if (od->name && strcmp(od->name, "FileHandle") == 0) {
+        emit_ensure_filehandle(ctx);   /* defines Iron_FileHandle_drop */
+        return;
+    }
 
     /* Dedupe: guard against double-synthesis (and self-referential loops) */
     for (int i = 0; i < (int)arrlen(ctx->emitted_drops); i++) {

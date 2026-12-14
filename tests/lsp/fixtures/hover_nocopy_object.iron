@@ -9,5 +9,5 @@ nocopy object FileHandle {
     val fd: Int
 }
 func main() {
-    val handle = FileHandle(0)
+    val handle = FileHandle(0, 0)
 }

@@ -1279,12 +1279,12 @@ add_test(NAME check_web_await
 set_tests_properties(check_web_await PROPERTIES
     PASS_REGULAR_EXPRESSION "error\\[E0501\\]")
 
-# IO.read_line reads standard input (manual 9.5).
+# IO.read_line reads standard input and is null at its end (manual 9.5).
 if(UNIX)
     add_test(NAME read_line_stdin
         COMMAND sh -c "printf 'hello\\nworld\\n' | \"$<TARGET_FILE:ironc>\" run \"${CMAKE_SOURCE_DIR}/tests/integration/stdin/read_line.iron\"")
     set_tests_properties(read_line_stdin PROPERTIES
-        PASS_REGULAR_EXPRESSION "\\[hello\\] \\[world\\]")
+        PASS_REGULAR_EXPRESSION "\\[hello\\] \\[world\\] \\[end of input\\] \\[end of input\\]")
 endif()
 
 # A program without main is reported by build, not by the linker.
@@ -2827,6 +2827,22 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_backtester_example PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "backtester_example OK")
+        # Result in the prelude and the operations that return one: its
+        # methods, who owns its value and its error, number parsing, every
+        # IOError, and what is rejected (#1868).
+        add_test(NAME test_result_convention
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/result_convention.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_result_convention PROPERTIES
+            LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "result_convention OK")
+        # The configuration loader example: a missing file, an empty file,
+        # a malformed number and an overflow are four different errors
+        # (#1868).
+        add_test(NAME test_config_loader_example
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/config_loader_example.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_config_loader_example PROPERTIES
+            LABELS "stdlib" TIMEOUT 300 PASS_REGULAR_EXPRESSION "config_loader_example OK")
         # Which fields a list of interface values stores: every part of
         # the generated C agrees, an unread field is left out (#1692).
         add_test(NAME test_iface_list_stored_fields

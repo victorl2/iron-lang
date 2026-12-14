@@ -76,6 +76,17 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         PASS_REGULAR_EXPRESSION "stdlib_visibility OK"
         TIMEOUT 300)
 
+    # The methods of a Result are offered after `r.` and hover as they are
+    # written, not as the library functions behind them (#1868).
+    add_test(
+        NAME lsp_result_methods
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/result_methods.py
+            $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_result_methods PROPERTIES
+        LABELS "smoke;lsp_smoke"
+        PASS_REGULAR_EXPRESSION "result_methods OK"
+        TIMEOUT 300)
+
     # What one edit costs (#1284, #1288): an `import ml` document and one
     # importing several modules, in instructions (callgrind), not time:
     # 2,839 and 470 million before, 130 and 194 million after (Debug).

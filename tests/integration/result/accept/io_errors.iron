@@ -1,0 +1,192 @@
+-- Every file operation that fails says which failure it was, with the
+-- path. Run in an empty directory (the test makes one); `linux` as the
+-- first argument adds the cases that need /dev/full and /proc.
+import io
+
+func why(e: IOError) -> String {
+    match e {
+        IOError.NotFound(path) -> return "NotFound({path})"
+        IOError.PermissionDenied(path) -> return "PermissionDenied({path})"
+        IOError.IsDirectory(path) -> return "IsDirectory({path})"
+        IOError.NotDirectory(path) -> return "NotDirectory({path})"
+        IOError.AlreadyExists(path) -> return "AlreadyExists({path})"
+        IOError.InvalidPath(path) -> return "InvalidPath({path.byte_len()} bytes)"
+        IOError.TooLarge(path, limit) -> return "TooLarge({path}, {limit})"
+        IOError.DiskFull(path, written) -> return "DiskFull({path}, {written})"
+        IOError.Other(path, code, message) -> return "Other({path}, {code != 0}, {message.len() > 0})"
+    }
+    return ""
+}
+
+func read(path: String) -> String {
+    match IO.read_file(path) {
+        Result.Ok(data) -> return "{data.byte_len()} bytes"
+        Result.Err(e) -> return why(e)
+    }
+    return ""
+}
+
+func done(r: Result[Void, IOError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return why(e)
+    }
+    return ""
+}
+
+func copied(r: Result[Int, IOError]) -> String {
+    match r {
+        Result.Ok(n) -> return "{n} bytes"
+        Result.Err(e) -> return why(e)
+    }
+    return ""
+}
+
+func info(path: String) -> String {
+    match IO.file_info(path) {
+        Result.Ok(i) -> return "exists {i.exists} file {i.is_file} dir {i.is_dir} size {i.size}"
+        Result.Err(e) -> return why(e)
+    }
+    return ""
+}
+
+func listing(path: String) -> String {
+    match IO.list_files(path) {
+        Result.Ok(names) -> {
+            var sorted = names.trim().split("\n")
+            sorted.sort()
+            return ",".join(sorted)
+        }
+        Result.Err(e) -> return why(e)
+    }
+    return ""
+}
+
+func lines(path: String) -> String {
+    match IO.read_lines(path) {
+        Result.Ok(ls) -> return "{ls.len()} lines"
+        Result.Err(e) -> return why(e)
+    }
+    return ""
+}
+
+func main(args: [String]) {
+    val zero = String.from_byte(0)
+    println("write: {done(IO.write_file("a.txt", "one\ntwo\n"))}")
+    println("append: {done(IO.append_file("a.txt", "three"))}")
+    println("append new: {done(IO.append_file("b.txt", "x"))}")
+    println("read: {read("a.txt")}")
+    println("read missing: {read("missing.txt")}")
+    println("read directory: {read(".")}")
+    println("read empty path: {read("")}")
+    println("read zero byte: {read("a" + zero + ".txt")}")
+    println("read through a file: {read("a.txt/inside")}")
+    println("read missing directory: {read("nowhere/a.txt")}")
+    println("lines: {lines("a.txt")}, {lines("missing.txt")}, {lines(".")}")
+
+    match IO.read_file_max("a.txt", 13) {
+        Result.Ok(data) -> println("read max 13: {data.byte_len()} bytes")
+        Result.Err(e) -> println("read max 13: {why(e)}")
+    }
+    match IO.read_file_max("a.txt", 12) {
+        Result.Ok(data) -> println("read max 12: {data.byte_len()} bytes")
+        Result.Err(e) -> println("read max 12: {why(e)}")
+    }
+    match IO.read_file_max("a.txt", -1) {
+        Result.Ok(data) -> println("read max -1: {data.byte_len()} bytes")
+        Result.Err(e) -> println("read max -1: {why(e)}")
+    }
+    match IO.read_file_max("missing.txt", 0) {
+        Result.Ok(data) -> println("read max missing: {data.byte_len()} bytes")
+        Result.Err(e) -> println("read max missing: {why(e)}")
+    }
+
+    println("write directory: {done(IO.write_file(".", "x"))}")
+    println("write missing directory: {done(IO.write_file("nowhere/a.txt", "x"))}")
+    println("write empty path: {done(IO.write_file("", "x"))}")
+    println("append through a file: {done(IO.append_file("a.txt/inside", "x"))}")
+
+    println("copy: {copied(IO.copy_file("a.txt", "copy.txt", false))}")
+    println("copy again: {copied(IO.copy_file("a.txt", "copy.txt", false))}")
+    println("copy over: {copied(IO.copy_file("b.txt", "copy.txt", true))}")
+    println("copy missing: {copied(IO.copy_file("missing.txt", "copy.txt", true))}")
+    println("copy directory: {copied(IO.copy_file(".", "copy.txt", true))}")
+    println("copy onto itself: {copied(IO.copy_file("a.txt", "a.txt", true))}")
+    println("copy to missing directory: {copied(IO.copy_file("a.txt", "nowhere/c.txt", true))}")
+    println("move: {done(IO.move_file("copy.txt", "moved.txt", false))}")
+    println("move missing: {done(IO.move_file("copy.txt", "moved.txt", false))}")
+    println("move onto existing: {done(IO.move_file("b.txt", "moved.txt", false))}")
+    println("move over: {done(IO.move_file("b.txt", "moved.txt", true))}")
+    println("move to missing directory: {done(IO.move_file("moved.txt", "nowhere/m.txt", true))}")
+
+    println("info: {info("a.txt")}")
+    println("info directory: {info(".")}")
+    println("info missing: {info("missing.txt")}")
+    println("info through a file: {info("a.txt/inside")}")
+    println("info empty path: {info("")}")
+
+    println("create: {done(IO.create_dir("d"))}")
+    println("create again: {done(IO.create_dir("d"))}")
+    println("create on a file: {done(IO.create_dir("a.txt"))}")
+    println("create without parent: {done(IO.create_dir("nowhere/d"))}")
+    IO.write_file("d/z.txt", "z").expect("d/z.txt is written")
+    IO.write_file("d/y.txt", "y").expect("d/y.txt is written")
+    println("list: {listing("d")}")
+    println("list a file: {listing("a.txt")}")
+    println("list missing: {listing("nowhere")}")
+    println("delete a directory that is not empty: {IO.delete_file("d").is_err()}")
+    println("delete: {done(IO.delete_file("d/z.txt"))} {done(IO.delete_file("d/y.txt"))} {done(IO.delete_file("d"))}")
+    println("delete again: {done(IO.delete_file("d"))}")
+    println("delete empty path: {done(IO.delete_file(""))}")
+    println("exists: {IO.file_exists("a.txt")} {IO.file_exists("d")} {IO.file_exists("")} {IO.is_dir(".")} {IO.is_dir("a.txt")}")
+
+    match FileHandle.open("handle.txt") {
+        Result.Ok(h) -> {
+            println("open: {h.fd > 2}")
+            h.close()
+        }
+        Result.Err(e) -> println("open: {why(e)}")
+    }
+    match FileHandle.open("nowhere/handle.txt") {
+        Result.Ok(h) -> println("open missing directory: {h.fd}")
+        Result.Err(e) -> println("open missing directory: {why(e)}")
+    }
+    match FileHandle.open(".") {
+        Result.Ok(h) -> println("open directory: {h.fd}")
+        Result.Err(e) -> println("open directory: {why(e)}")
+    }
+    match FileHandle.open("") {
+        Result.Ok(h) -> println("open empty path: {h.fd}")
+        Result.Err(e) -> println("open empty path: {why(e)}")
+    }
+    println("stdout: {done(IO.write_stdout("written at once\n"))}")
+
+    if args.len() > 0 and args[0] == "linux" {
+        println("full disk: {done(IO.write_file("/dev/full", "hello"))}")
+        println("full disk append: {done(IO.append_file("/dev/full", "hello"))}")
+        println("copy to full disk: {copied(IO.copy_file("a.txt", "/dev/full", true))}")
+        println("read-only: {done(IO.write_file("/proc/version", "x"))}")
+        match IO.read_file("/proc/self/status") {
+            Result.Ok(data) -> println("proc file: {data.byte_len() > 0}")
+            Result.Err(e) -> println("proc file: {why(e)}")
+        }
+        match IO.write_file("/proc/self/mem", "x") {
+            Result.Ok(_) -> println("other: ok")
+            Result.Err(e) -> {
+                match e {
+                    IOError.Other(path, code, message) -> println("other: {path} {code != 0} {message.len() > 0}")
+                    else -> println("other: {why(e)}")
+                }
+            }
+        }
+    }
+
+    var count = 0
+    var line = IO.read_line()
+    while line != null {
+        count += 1
+        println("line {count}: '{line}'")
+        line = IO.read_line()
+    }
+    println("end of input after {count} lines: {IO.read_line() == null}")
+}

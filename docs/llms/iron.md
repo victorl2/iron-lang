@@ -97,7 +97,7 @@ object holding one) follows the same rule: a closure may borrow it only as a
 lambda passed directly as an argument, and a `spawn` only when the task is
 awaited later in the same block. Any other capture is `E0286`. To keep one
 in a stored or returned closure, or hand it to a task that is not awaited,
-create it with `shared` (`val h = shared FileHandle.open(path)`); guard it with a
+create it with `shared` (`val h = shared Hasher.new(alg)`); guard it with a
 `Mutex(shared ...)` when several threads use it. A parallel `for` cannot capture
 a `nocopy` value; use that `Mutex(shared ...)` form. A captured `var` is shared,
 not copied, so it is not affected. A `Mutex`, `Channel` or `RWLock` binding is
@@ -375,31 +375,108 @@ calls do the same: `val ch: Channel[Int] = Channel(4)`,
 written out always win; a mismatch is a type error.
 
 ```iron
-enum Result[T, E] {
-    Ok(T),
-    Err(E),
+enum Lookup[K, V] {
+    Found(V),
+    Missing(K),
 }
 
-func parse_positive(n: Int) -> Result[Int, String] {
-    if n > 0 {
-        return Result.Ok(n)
+func price_of(symbol: String) -> Lookup[String, Int] {
+    if symbol == "IRN" {
+        return Lookup.Found(1250)
     }
-    return Result.Err("not positive")
+    return Lookup.Missing(symbol)
 }
 
 func main() {
-    match parse_positive(-1) {
-        Result.Ok(v) -> println("ok {v}")
-        Result.Err(e) -> println("error: {e}")
+    match price_of("XYZ") {
+        Lookup.Found(price) -> println("price {price}")
+        Lookup.Missing(symbol) -> println("no price for {symbol}")
     }
 }
 ```
 
+```output
+no price for XYZ
+```
+
 ## Errors
 
-There are no exceptions. Return a `Result`-style enum, a tuple, or a result
-object. The standard library returns result objects with `error` (0 on
-success) and `error_message` fields, for example `IO.read_text`.
+There are no exceptions. A function that can fail returns
+`Result[T, E]`, which every program has without an import:
+`enum Result[T, E] { Ok(T), Err(E) }`. A program cannot declare its own
+enum named `Result` (`E0201`). Take a `Result` apart with `match`; a
+binding in an arm lends the value, so return a list out of an arm with
+`.copy()`. The only methods are `is_ok()`, `is_err()`, `value_or(default)`
+and `expect(message)`, which stops the program with `message` on an `Err`.
+`value_or` and `expect` return a copy of the value, so they are rejected
+when the value holds a list, a map, a set, an interface value or a `nocopy`
+value: use `match` there. A pattern does not nest: bind the error and
+`match` on it inside the arm.
+
+The standard library's errors are enums too. `text.to_int()` and
+`text.to_float()` return `Result[Int, ParseError]` and
+`Result[Float, ParseError]`, with
+`enum ParseError { Empty, Invalid(Int), OutOfRange }`: `Invalid` carries the
+position of the character that cannot be part of the number. Text that is
+not a number is never 0: write `text.to_int_or(0)` or
+`text.to_float_or(0.0)` when a fallback is what the program means. The file
+functions of `io` return a `Result` whose error is an `IOError`
+(`NotFound`, `PermissionDenied`, `IsDirectory`, `NotDirectory`,
+`AlreadyExists`, `InvalidPath`, `TooLarge`, `DiskFull`, `Other`); every
+variant starts with the path.
+
+```iron
+import io
+
+func port_of(text: String) -> Result[Int, String] {
+    match text.to_int() {
+        Result.Ok(n) -> {
+            if n < 1 or n > 65535 {
+                return Result.Err("{n} is not a port")
+            }
+            return Result.Ok(n)
+        }
+        Result.Err(why) -> {
+            match why {
+                ParseError.Empty -> return Result.Err("no port given")
+                ParseError.Invalid(at) -> return Result.Err("'{text}' is not a number at character {at + 1}")
+                ParseError.OutOfRange -> return Result.Err("'{text}' is out of range")
+            }
+        }
+    }
+}
+
+func main() {
+    for text in ["8080", "80a", "", "70000"] {
+        match port_of(text) {
+            Result.Ok(port) -> println("port {port}")
+            Result.Err(message) -> println("error: {message}")
+        }
+    }
+    println("{"12".to_int_or(0) + 1} {"x".to_int_or(0)} {"2.5".to_float().value_or(0.0)}")
+    match IO.read_file("/nonexistent/iron_llms.txt") {
+        Result.Ok(text) -> println("{text.len()} characters")
+        Result.Err(e) -> {
+            match e {
+                IOError.NotFound(path) -> println("no such file: {path}")
+                else -> println("cannot read the file")
+            }
+        }
+    }
+}
+```
+
+```output
+port 8080
+error: '80a' is not a number at character 3
+error: no port given
+error: 70000 is not a port
+13 0 2.5
+no such file: /nonexistent/iron_llms.txt
+```
+
+The network, crypto, JSON and MySQL modules return result objects with
+`error` (0 on success) and `error_message` fields, or a tuple.
 
 ## Memory
 
@@ -497,7 +574,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 
 | Import | Object | Contents |
 |---|---|---|
-| `io` | `IO` | files and directories (`read_file`, `write_file`, `read_text`, `list_files`, ...), `write_stdout` / `write_stderr` |
+| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, `file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
 | `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ... |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
@@ -514,11 +591,12 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `raylib` | | graphics, input, audio (ships with the compiler) |
 
 Strings have methods such as `upper`, `lower`, `trim`, `split`, `contains`,
-`replace`, `starts_with`, `to_int`. Strings also carry binary data (file
-bytes, socket payloads, digests, ciphertexts): use `byte_len()` and
-`byte_slice(start, end)` on them, not `len()` and `substring()`, which count
-characters. Results that can fail are objects with `data`, `error` (0 on
-success) and `error_message`:
+`replace`, `starts_with`, `to_int` (a `Result`, see Errors). Strings also
+carry binary data (file bytes, socket payloads, digests, ciphertexts): use
+`byte_len()` and `byte_slice(start, end)` on them, not `len()` and
+`substring()`, which count characters. Outside `io` and parsing, results
+that can fail are objects with `data`, `error` (0 on success) and
+`error_message`:
 
 ```iron
 import crypto
@@ -601,8 +679,11 @@ func main() {
     val words = "a,b,c".split(",")
     val loud = "iron".upper()
     println("{len(words)} words, upper={loud}")
-    IO.write_file("/tmp/iron_llms_demo.txt", "hello")
-    println(IO.read_file("/tmp/iron_llms_demo.txt"))
+    IO.write_file("/tmp/iron_llms_demo.txt", "hello").expect("/tmp is writable")
+    match IO.read_file("/tmp/iron_llms_demo.txt") {
+        Result.Ok(text) -> println(text)
+        Result.Err(_) -> println("cannot read the file back")
+    }
 }
 ```
 

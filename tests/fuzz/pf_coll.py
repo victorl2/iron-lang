@@ -3,9 +3,8 @@ insert, remove, index assignment, slicing, copy and take (manual 2.3, 6.8,
 9.3); maps and sets (9.10); strings (slicing, len, concatenation,
 interpolation, comparison and the 9.2 methods). Mixed with the control flow
 of pf_stmt, and with functions that take lists by `val` and `var`."""
-import re
-
 from pf_lang import *
+from pf_parse import parse_int, value_or
 from pf_stmt import Gen, Ctx
 
 S, LI, LS, LL = 'String', '[Int]', '[String]', '[[Int]]'
@@ -22,10 +21,8 @@ SEPS = [',', '-', 'a', ', ', 'ab']
 
 
 def s_to_int(s):
-    t = s.strip(' \t\n\r')
-    if re.fullmatch(r'-?[0-9]{1,15}', t):
-        return int(t)
-    return 0
+    """s.to_int_or(0)."""
+    return value_or(parse_int(s), 0)
 
 
 def m_(name, impl):
@@ -266,7 +263,7 @@ class CollGen(Gen):
                 return MethodCall(s, 'count', [Lit(r.choice([p for p in PIECES if p]))],
                                   lambda m, f, s, x: s.count(x[0]))
             if k < 0.9:
-                return MethodCall(s, 'to_int', [], lambda m, f, s, x: s_to_int(s))
+                return MethodCall(s, 'to_int_or', [Lit(0)], lambda m, f, s, x: s_to_int(s))
             return Builtin('len', [s], lambda x: len(x))
         if c < 0.6:
             ms = [n for t in MAPS + SETS for n in self.names(t)]

@@ -1262,6 +1262,8 @@ static void emit_member_fields(IronLsp_CompletionCandidate **out_arr,
             return;
         }
         case IRON_TYPE_ENUM:
+            if (ilsp_type_is_result(t))
+                push_builtins(out_arr, arena, ilsp_result_builtins, t, query_prefix);
             if (t->enu.decl) {
                 push_declared_methods(out_arr, arena, program, t->enu.decl->name, false,
                                       query_prefix, MEMBERS_OF_VALUE);

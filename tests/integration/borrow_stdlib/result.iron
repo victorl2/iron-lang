@@ -1,0 +1,25 @@
+// The methods of a Result are generic functions of result.iron, reported
+// once a program uses them: this program uses each one, on a Result with
+// a value and on a Result[Void, E], so `ironc check --report-borrow=json`
+// reports the stamps of result.iron (issue #968). It is a file of its own
+// because tests/integration/stdlib_scope.py declares every name of the
+// library next to all_modules.iron, and the names here would collide.
+func parsed(text: String) -> Result[Int, ParseError] {
+    return text.to_int()
+}
+
+func saved(ok: Bool) -> Result[Void, String] {
+    if ok { return Result.Ok() }
+    return Result.Err("disk")
+}
+
+func main() {
+    val r = parsed("12")
+    if r.is_ok() and not r.is_err() {
+        println("{r.value_or(0)} {r.expect("a number")}")
+    }
+    val s = saved(true)
+    if s.is_ok() and not s.is_err() {
+        s.expect("saved")
+    }
+}

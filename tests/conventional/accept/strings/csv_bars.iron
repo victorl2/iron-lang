@@ -13,8 +13,17 @@ func parse_bar(line: String) -> Bar? {
     if cols.len() != 6 {
         return null
     }
-    return Bar(cols[0].trim(), cols[1].to_float(), cols[2].to_float(),
-               cols[3].to_float(), cols[4].to_float(), cols[5].to_int())
+    var prices: [Float] = []
+    for i in range(4) {
+        match cols[i + 1].to_float() {
+            Result.Ok(price) -> prices.push(price)
+            Result.Err(_) -> return null
+        }
+    }
+    match cols[5].to_int() {
+        Result.Ok(volume) -> return Bar(cols[0].trim(), prices[0], prices[1], prices[2], prices[3], volume)
+        Result.Err(_) -> return null
+    }
 }
 
 func load(text: String) -> [Bar] {

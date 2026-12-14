@@ -19,11 +19,16 @@ func positive(what: String, text: String) -> Result[Int, DeskError] {
             return Result.Err(DeskError.BadNumber(what, text))
         }
     }
-    val n = text.to_int()
-    if n <= 0 {
-        return Result.Err(DeskError.BadNumber(what, text))
+    match text.to_int() {
+        Result.Ok(n) -> {
+            if n <= 0 {
+                return Result.Err(DeskError.BadNumber(what, text))
+            }
+            return Result.Ok(n)
+        }
+        // digits that do not fit an Int
+        Result.Err(_) -> return Result.Err(DeskError.BadNumber(what, text))
     }
-    return Result.Ok(n)
 }
 
 func parse_side(word: String) -> Result[Side, DeskError] {

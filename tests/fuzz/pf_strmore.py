@@ -12,8 +12,10 @@ The rules (documented in the manual with these fixes): case mapping is the
 simple Unicode mapping of src/runtime/iron_casemap.h (the model reads that
 table); to_float takes optional whitespace, a sign, digits with an
 optional fraction or a fraction alone, an optional exponent, and nothing
-else (0 otherwise; a value past the Float range is an infinity); to_int
-takes a sign and decimal digits within Int (0 otherwise); from_byte of a
+else; to_int takes a sign and decimal digits; both give a Result whose
+error is ParseError.Empty, Invalid(position) or OutOfRange (an Int past 64
+bits, a value past the Float range), and to_int_or / to_float_or give
+their default instead (the model is pf_parse.py); from_byte of a
 value outside 0..255 is ""; split("") gives the characters, replace("",
 x) leaves the string as it is, count("") is 0; a pad takes the first
 character of `ch`, and an empty `ch` pads with spaces; sort puts NaN last.
@@ -24,6 +26,7 @@ import re
 
 from stdfz_common import StdGen, Probe, lit, qtext
 from pf_num import fmt_float
+from pf_parse import PARSE_HELPERS, parse_int, parse_float, show, value_or
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _RUN = re.compile(r'\{0x([0-9A-F]+), 0x([0-9A-F]+), (-?\d+), (\d)\}')
@@ -66,24 +69,6 @@ CASE_POOL = list('aZ ,') + list('éÉßµÿŸıİſǅǄǆ'
                                 'άΆϊΪςΣϐѐЀҋԱա'
                                 'აႠᎠꭰKΩẞɐⱯևﬀ'
                                 '\U00010400\U00010428\U0001e900\U0001f600日')
-WS = ' \t\n\r\x0b\x0c'
-FLOAT_RE = re.compile(r'[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\Z')
-INT_RE = re.compile(r'[+-]?[0-9]+\Z')
-
-
-def to_float(s):
-    t = s.strip(WS)
-    if not FLOAT_RE.match(t):
-        return 0.0
-    return float(t)
-
-
-def to_int(s):
-    t = s.strip(WS)
-    if not INT_RE.match(t):
-        return 0
-    v = int(t)
-    return v if -(1 << 63) <= v < (1 << 63) else 0
 
 
 class StrMoreGen(StdGen):
@@ -108,24 +93,50 @@ class StrMoreGen(StdGen):
                          '99999999999999999999', '1.5', '.5', '5.', '.', '1e3', '1E-3', '2.5e+10', '1e',
                          '1e+', 'e5', '0x10', '0x1p3', 'inf', 'infinity', 'nan', 'NaN', '1_000', '1,5',
                          '1e400', '1e-400', '4.9e-324', '1.7976931348623157e308', '0.1', '12abc',
-                         '١', '1\x002', '', ' '])
-        lead = r.choice(['', '', ' ', '\t', '\n '])
-        trail = r.choice(['', '', ' ', '\n', ' x'])
+                         '١', '1\x002', '', ' ', '-.', '.e1', '1.e2', '1e5x', 'é1', '1é',
+                         '-9223372036854775808', '-9223372036854775809', '-1e400', '00', '-0'])
+        lead = r.choice(['', '', ' ', '\t', '\n ', 'é', '\x0b\x0c\r'])
+        trail = r.choice(['', '', ' ', '\n', ' x', '\x0b', ' 日'])
         return lead + sign + body + trail
 
     def p_parse(self):
         r = self.r
         code, out = [], []
         exprs, texts = [], []
+        self.need('parse', PARSE_HELPERS)
         for _ in range(r.randint(1, 5)):
             s = self.rnum()
+            k = r.random()
             if r.random() < 0.5:
-                exprs.append(f'{lit(s)}.to_float()')
-                v = to_float(s)
-                texts.append(fmt_float(v))
+                res = parse_float(s)
+                dl, d = r.choice([('0.0', 0.0), ('-1.5', -1.5), ('2.0', 2.0), ('123456.25', 123456.25)])
+                if k < 0.5:
+                    exprs.append(f'pflt({lit(s)}.to_float())')
+                    texts.append(show(res, fmt_float))
+                elif k < 0.7:
+                    exprs.append(f'{lit(s)}.to_float_or({dl})')
+                    texts.append(fmt_float(value_or(res, d)))
+                elif k < 0.85:
+                    exprs.append(f'{lit(s)}.to_float().value_or({dl})')
+                    texts.append(fmt_float(value_or(res, d)))
+                else:
+                    exprs += [f'{lit(s)}.to_float().is_ok()', f'{lit(s)}.to_float().is_err()']
+                    texts += ['true' if res[0] == 'ok' else 'false', 'false' if res[0] == 'ok' else 'true']
             else:
-                exprs.append(f'{lit(s)}.to_int()')
-                texts.append(str(to_int(s)))
+                res = parse_int(s)
+                d = r.choice([0, -1, 7, 9223372036854775807])
+                if k < 0.5:
+                    exprs.append(f'pint({lit(s)}.to_int())')
+                    texts.append(show(res))
+                elif k < 0.7:
+                    exprs.append(f'{lit(s)}.to_int_or({d})')
+                    texts.append(str(value_or(res, d)))
+                elif k < 0.85:
+                    exprs.append(f'{lit(s)}.to_int().value_or({d})')
+                    texts.append(str(value_or(res, d)))
+                else:
+                    exprs += [f'{lit(s)}.to_int().is_ok()', f'{lit(s)}.to_int().is_err()']
+                    texts += ['true' if res[0] == 'ok' else 'false', 'false' if res[0] == 'ok' else 'true']
         self.raw(code, out, exprs, texts)
         return Probe(code, out)
 

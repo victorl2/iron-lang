@@ -32,8 +32,8 @@ func check(expect: String, input: String, want_out: String, has_out: Bool, opts:
     var limits = Json.default_limits()
     if opts != "-" {
         val parts = opts.split(",")
-        val depth = parts[0].substring(6, parts[0].len()).to_int()
-        val bytes = parts[1].substring(6, parts[1].len()).to_int()
+        val depth = parts[0].substring(6, parts[0].len()).to_int().expect("a depth limit in the manifest")
+        val bytes = parts[1].substring(6, parts[1].len()).to_int().expect("a byte limit in the manifest")
         limits = JsonLimits(depth, bytes)
     }
     val r = Json.parse_with(input, limits)
@@ -52,7 +52,7 @@ func check(expect: String, input: String, want_out: String, has_out: Bool, opts:
             return "expected reject, accepted as {shown(r.value.to_string())}"
         }
         if expect.len() > 6 {
-            val code = expect.substring(7, expect.len()).to_int()
+            val code = expect.substring(7, expect.len()).to_int().expect("an error code in the manifest")
             if r.error != code {
                 return "expected error {code}, got {r.error} ({r.error_message})"
             }
@@ -89,12 +89,15 @@ func check(expect: String, input: String, want_out: String, has_out: Bool, opts:
 func main(args: [String]) {
     for path in args {
         val name = IO.basename(path).replace(".tsv", "")
-        val file = IO.read_bytes(path, 1073741824)
-        if file.error != 0 {
-            println("FAIL {name} 0 unreadable: {file.error_message}")
-            continue
+        var manifest = ""
+        match IO.read_file_max(path, 1073741824) {
+            Result.Ok(data) -> manifest = data
+            Result.Err(e) -> {
+                println("FAIL {name} 0 unreadable: {e}")
+                continue
+            }
         }
-        val lines = file.data.split("\n")
+        val lines = manifest.split("\n")
         var passed = 0
         var total = 0
         for i in range(lines.len()) {

@@ -119,9 +119,7 @@ patch object Url {
         return false
     }
 
-    -- ASCII digit check — a helper used to validate port strings before
-    -- calling .to_int(), since Iron's .to_int() returns 0 for non-numeric
-    -- input which collides with the legitimate port 0.
+    -- ASCII digit check, used to validate port strings byte by byte.
     static func is_digit(b: Int) -> Bool {
         if b >= 48 and b <= 57 { return true }
         return false

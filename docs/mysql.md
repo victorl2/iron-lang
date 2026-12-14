@@ -276,14 +276,21 @@ func handle(db: shared MysqlPool, connection: HttpConnection) -> Int {
     var status = 404
     var body = "\{\"error\":\"not found\"\}"
     if request.error == 0 and request.path == "/user" {
-        val id = request.query.replace("id=", "").to_int()
-        val res = db.exec("SELECT name FROM users WHERE id = ?", [MysqlValue.Int(id)])
-        if res.failed() {
-            status = 500
-            body = "\{\"error\":\"database\"\}"
-        } elif res.row_count() == 1 {
-            status = 200
-            body = "\{\"name\":\"{res.text_or(0, 0, "")}\"\}"
+        match request.query.replace("id=", "").to_int() {
+            Result.Ok(id) -> {
+                val res = db.exec("SELECT name FROM users WHERE id = ?", [MysqlValue.Int(id)])
+                if res.failed() {
+                    status = 500
+                    body = "\{\"error\":\"database\"\}"
+                } elif res.row_count() == 1 {
+                    status = 200
+                    body = "\{\"name\":\"{res.text_or(0, 0, "")}\"\}"
+                }
+            }
+            Result.Err(_) -> {
+                status = 400
+                body = "\{\"error\":\"id is not a number\"\}"
+            }
         }
     }
     val response = Http.json_response(status, body)

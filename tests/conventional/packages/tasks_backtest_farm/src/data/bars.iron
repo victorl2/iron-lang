@@ -28,13 +28,20 @@ pub func parse_bar(line: String) -> Bar? {
     if cols.len() != 6 {
         return null
     }
-    val close = cols[4].to_int()
-    val high = cols[2].to_int()
-    val low = cols[3].to_int()
+    var n: [Int] = []
+    for col in cols {
+        match col.to_int() {
+            Result.Ok(value) -> n.push(value)
+            Result.Err(_) -> return null
+        }
+    }
+    val close = n[4]
+    val high = n[2]
+    val low = n[3]
     if close <= 0 or high < low {
         return null
     }
-    return Bar(cols[0].to_int(), cols[1].to_int(), high, low, close, cols[5].to_int())
+    return Bar(n[0], n[1], high, low, close, n[5])
 }
 
 pub func load_series(symbol: String, text: String) -> Series {

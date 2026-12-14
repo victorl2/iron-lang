@@ -4,7 +4,9 @@
 the zero byte (String.from_byte(0)), out of range positions (clamped, never
 a panic), separators and patterns that overlap, repeat, pad with wide
 characters, to_int / to_float on numbers with surrounding whitespace and
-on text that is not a number; comparisons in code point order; lists with
+on text that is not a number (the Result and its ParseError, and the
+defaults of to_int_or / to_float_or: the model is pf_parse.py);
+comparisons in code point order; lists with
 insert / remove at both ends, pop, slices, reverse, sort, contains, copy,
 take, clear, map / filter / reduce / sum; Map and Set with thousands of
 entries, removal and re-insertion, overwrite, copy and take, empty and
@@ -15,14 +17,13 @@ an empty list, an index out of range.
 
 Left out where the manual says nothing (see the report): split / replace
 with an empty pattern, count of "", a pad of several characters or none,
-case mapping outside the characters every case table agrees on, a sign or
-an exponent in to_int / to_float, out of range list slices, sort stability
-and NaN in sort, and changing a map while iterating it.
+case mapping outside the characters every case table agrees on, out of
+range list slices, sort stability and NaN in sort, and changing a map
+while iterating it.
 """
-import re
-
 from pf_probe import Probe, ProbeGen
 from pf_lang import Bail
+from pf_parse import PARSE_HELPERS, parse_int, parse_float, show, value_or
 
 PIECES = ['a', 'b', 'ab', 'ba', 'aa', 'Z', 'x1', ' ', '  ', '\t', '\n', ',', '-', ', ', 'é', 'Ö',
           'ñ', '日', '本', '😀', 'Σ', 'д', '42', '-7', '0', '{', '}', '"', '\\', '', 'é日',
@@ -72,22 +73,6 @@ def substring(s, a, b):
     a = max(0, min(a, n))
     b = max(0, min(b, n))
     return s[a:b] if a < b else ''
-
-
-def to_int(s):
-    t = s.strip(WS)
-    if re.fullmatch(r'-?[0-9]+', t):
-        v = int(t)
-        if -(1 << 63) <= v < (1 << 63):
-            return v
-    return 0
-
-
-def to_float(s):
-    t = s.strip(WS)
-    if re.fullmatch(r'-?[0-9]+(\.[0-9]+)?', t):
-        return float(t)
-    return 0.0
 
 
 def pad_left(s, w, ch):
@@ -150,6 +135,7 @@ class StrCollGen(ProbeGen):
     def __init__(self, rng):
         super().__init__(rng)
         self.need('helpers', HELPERS)
+        self.need('parse', PARSE_HELPERS)
 
     def rstr(self, case_ok=False, nul=True, maxp=5):
         r = self.r
@@ -280,6 +266,10 @@ class StrCollGen(ProbeGen):
         if k == 'eq':
             t = r.choice([s, self.rstr(maxp=3), s + '\x00', s[:-1]])
             return f'{n} == {lit_of(t, r)}', 'true' if s == t else 'false'
+        if k == 'to_int':
+            return f'pint({n}.to_int())', show(parse_int(s))
+        if k == 'to_float':
+            return f'pflt({n}.to_float())', show(parse_float(s), fmt_float)
         return None
 
     def p_parse(self):
@@ -296,12 +286,28 @@ class StrCollGen(ProbeGen):
                 body = r.choice(['1.5', '-0.25', '3', '100.125', '0.1', '-2.0'])
             else:
                 body = r.choice(['', 'x', '4 2', '3x', '-', '1..2', 'abc', '--1',
-                                 '1-', '日', '1\x002'])
+                                 '1-', '日', '1\x002', '日1', '1日', '+5', '1e3', '1e', '.',
+                                 '9223372036854775808', '1e999'])
             s = ws1 + body + ws2
+            k = r.random()
             if r.random() < 0.5:
-                exprs.append((f'{lit_of(s, r)}.to_int()', str(to_int(s))))
+                res = parse_int(s)
+                d = r.choice([0, -1, 99])
+                if k < 0.6:
+                    exprs.append((f'pint({lit_of(s, r)}.to_int())', show(res)))
+                elif k < 0.8:
+                    exprs.append((f'{lit_of(s, r)}.to_int_or({d})', str(value_or(res, d))))
+                else:
+                    exprs.append((f'{lit_of(s, r)}.to_int().value_or({d})', str(value_or(res, d))))
             else:
-                exprs.append((f'{lit_of(s, r)}.to_float()', fmt_float(to_float(s))))
+                res = parse_float(s)
+                dl, d = r.choice([('0.0', 0.0), ('-1.5', -1.5), ('8.25', 8.25)])
+                if k < 0.6:
+                    exprs.append((f'pflt({lit_of(s, r)}.to_float())', show(res, fmt_float)))
+                elif k < 0.8:
+                    exprs.append((f'{lit_of(s, r)}.to_float_or({dl})', fmt_float(value_or(res, d))))
+                else:
+                    exprs.append((f'{lit_of(s, r)}.to_float().value_or({dl})', fmt_float(value_or(res, d))))
         code, out = [], []
         self.emit(code, out, exprs)
         return Probe(code, out)

@@ -1,30 +1,115 @@
--- Pure-Iron bounded binary file API acceptance fixture.
+-- Whole-file API acceptance fixture: binary contents survive a write, a
+-- read, a copy and a move, and each failure is the IOError variant that
+-- names what went wrong, carrying the path.
 import io
+
+func describe(e: IOError) -> String {
+    match e {
+        IOError.NotFound(path) -> { return "NotFound({path})" }
+        IOError.PermissionDenied(path) -> { return "PermissionDenied({path})" }
+        IOError.IsDirectory(path) -> { return "IsDirectory({path})" }
+        IOError.NotDirectory(path) -> { return "NotDirectory({path})" }
+        IOError.AlreadyExists(path) -> { return "AlreadyExists({path})" }
+        IOError.InvalidPath(path) -> { return "InvalidPath({path})" }
+        IOError.TooLarge(path, limit) -> { return "TooLarge({path}, {limit})" }
+        IOError.DiskFull(path, written) -> { return "DiskFull({path}, {written})" }
+        IOError.Other(path, number, message) -> { return "Other({path}, {number}, {message})" }
+    }
+}
+
+func done(r: Result[Void, IOError]) -> String {
+    match r {
+        Result.Ok(_) -> { return "ok" }
+        Result.Err(e) -> { return describe(e) }
+    }
+}
+
+func count(r: Result[Int, IOError]) -> String {
+    match r {
+        Result.Ok(n) -> { return "{n}" }
+        Result.Err(e) -> { return describe(e) }
+    }
+}
+
+func text(r: Result[String, IOError]) -> String {
+    match r {
+        Result.Ok(s) -> { return "{s.byte_len()} bytes" }
+        Result.Err(e) -> { return describe(e) }
+    }
+}
 
 func main() {
     val source = "iron-file-ops-source.bin"
     val copied_path = "iron-file-ops-copy.bin"
     val moved_path = "iron-file-ops-moved.bin"
+    val missing = "iron-file-ops-missing.bin"
+    val dir = "iron-file-ops-dir"
     -- \0 is a zero byte, so the payload is 14 bytes of binary data.
     val payload = "binary\0payload"
-    val written = IO.write_bytes(source, payload)
-    val read = IO.read_bytes(source, 1024)
-    val info = IO.file_info(source)
+    val written = IO.write_file(source, payload)
+    val read = IO.read_file_max(source, 1024).expect("the source was just written")
+    val info = IO.file_info(source).expect("the source can be examined")
     val copied = IO.copy_file(source, copied_path, true)
     val moved = IO.move_file(copied_path, moved_path, true)
-    val moved_read = IO.read_bytes(moved_path, 1024)
-    IO.delete_file(source)
-    IO.delete_file(moved_path)
-    val success = payload.byte_len() == 14 and payload.byte_at(6) == 0 and read.data.byte_len() == 14 and written.error == 0 and read.error == 0 and read.data == payload and info.exists and info.is_file and copied.error == 0 and moved.error == 0 and moved_read.data == payload
-    FileWriteResult.release(written)
-    FileReadResult.release(read)
-    FileInfo.release(info)
-    FileWriteResult.release(copied)
-    FileWriteResult.release(moved)
-    FileReadResult.release(moved_read)
+    val moved_read = IO.read_file(moved_path).expect("the moved file is readable")
+    val success = payload.byte_len() == 14 and payload.byte_at(6) == 0 and read.byte_len() == 14 and written.is_ok() and read == payload and info.exists and info.is_file and not info.is_dir and info.size == 14 and info.modified_unix > 0 and copied.value_or(-1) == 14 and moved.is_ok() and moved_read == payload and not IO.file_exists(copied_path)
     if success {
         println("file operations roundtrip ok")
     } else {
         println("file operations roundtrip failed")
     }
+
+    -- The limit of a read: a file of exactly the limit is read, one byte
+    -- more is TooLarge with the limit.
+    println("limit 14: {text(IO.read_file_max(source, 14))}")
+    println("limit 13: {text(IO.read_file_max(source, 13))}")
+    println("limit 0: {text(IO.read_file_max(source, 0))}")
+
+    -- A missing path: every operation that needs the file says NotFound
+    -- with the path; file_info says it does not exist.
+    println("read: {text(IO.read_file(missing))}")
+    println("read_max: {text(IO.read_file_max(missing, 10))}")
+    println("lines: {IO.read_lines(missing).is_err()}")
+    println("copy: {count(IO.copy_file(missing, copied_path, true))}")
+    println("move: {done(IO.move_file(missing, copied_path, true))}")
+    println("delete: {done(IO.delete_file(missing))}")
+    println("list: {text(IO.list_files(missing))}")
+    val absent = IO.file_info(missing).expect("a missing path can be examined")
+    println("info: {absent.exists} {absent.is_file} {absent.is_dir} {absent.size} {absent.modified_unix}")
+
+    -- Without overwrite an existing destination stays as it is; the error
+    -- carries the destination.
+    IO.write_file(copied_path, "old").expect("the destination is writable")
+    println("copy, no overwrite: {count(IO.copy_file(source, copied_path, false))}")
+    println("move, no overwrite: {done(IO.move_file(source, copied_path, false))}")
+    println("destination kept: {IO.read_file(copied_path).expect("the destination is readable")}")
+    println("copy onto itself: {count(IO.copy_file(source, source, true))}")
+    println("copy, overwrite: {count(IO.copy_file(source, copied_path, true))}")
+
+    -- Directories: creating one twice is fine, creating one where a file
+    -- is fails, a directory is not read or written as a file, and a file
+    -- is not a directory to list or to look inside.
+    println("create_dir: {done(IO.create_dir(dir))} {done(IO.create_dir(dir))} {IO.is_dir(dir)}")
+    println("create_dir on a file: {done(IO.create_dir(source))}")
+    println("create_dir, no parent: {done(IO.create_dir(missing + "/sub"))}")
+    println("read a directory: {text(IO.read_file(dir))}")
+    println("write a directory: {done(IO.write_file(dir, "x"))}")
+    println("append a directory: {done(IO.append_file(dir, "x"))}")
+    println("list a file: {text(IO.list_files(source))}")
+    println("read under a file: {text(IO.read_file(source + "/x"))}")
+    println("write, no parent: {done(IO.write_file(missing + "/x", "x"))}")
+    val dir_info = IO.file_info(dir).expect("the directory can be examined")
+    println("info of a directory: {dir_info.exists} {dir_info.is_file} {dir_info.is_dir}")
+    println("empty path: {text(IO.read_file(""))} {done(IO.write_file("", "x"))} {done(IO.delete_file(""))}")
+
+    -- append_file adds at the end and creates the file.
+    println("append: {done(IO.append_file(moved_path, "+more"))} {done(IO.append_file(missing, "new"))}")
+    println("appended: {text(IO.read_file(moved_path))} {IO.read_file(missing).value_or("")}")
+    match IO.read_lines(moved_path) {
+        Result.Ok(lines) -> { println("lines: {lines.len()}") }
+        Result.Err(e) -> { println("lines: {describe(e)}") }
+    }
+
+    println("cleanup: {done(IO.delete_file(source))} {done(IO.delete_file(moved_path))} {done(IO.delete_file(copied_path))} {done(IO.delete_file(missing))} {done(IO.delete_file(dir))}")
+    println("gone: {not IO.file_exists(source) and not IO.file_exists(dir)}")
 }

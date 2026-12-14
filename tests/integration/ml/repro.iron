@@ -293,7 +293,14 @@ func main(args: [String]) {
     val mode = args[0]
     val dir = args[1]
     val device = device_of(args[2])
-    val threads = args[3].to_int()
+    var threads = 0
+    match args[3].to_int() {
+        Result.Ok(n) -> { threads = n }
+        Result.Err(_) -> {
+            println("THREADS is not a whole number: {args[3]}")
+            OS.exit(2)
+        }
+    }
     if args[2] == "cuda" and not Ml.cuda_is_available() {
         println("SKIP: no CUDA device")
         return
