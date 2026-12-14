@@ -260,6 +260,58 @@ func kglobal_hit() -> Int {
     }
 }
 ''',
+    # a `var` object a task captures (#1829): written through a method,
+    # a method of a part, the method named through the type, a `var`
+    # parameter or a field, and read through `readonly` methods, a field or
+    # a parameter. `level` has no tier in the interface and is `readonly`
+    # in its one implementation: a call of it changes nothing
+    'tally': '''object Part {
+    var k: Int
+    init() {
+        self.k = 0
+    }
+    func bump() {
+        self.k += 1
+    }
+    readonly func peek() -> Int {
+        return self.k
+    }
+}
+
+interface Meter {
+    func tick()
+    func level() -> Int
+}
+
+object Tally impl Meter {
+    var n: Int
+    var part: Part
+    init() {
+        self.n = 0
+        self.part = Part()
+    }
+    func bump() {
+        self.n += 1
+    }
+    readonly func peek() -> Int {
+        return self.n
+    }
+    func tick() {
+        self.n += 1
+    }
+    readonly func level() -> Int {
+        return self.n
+    }
+}
+
+func tally_raise(var t: Tally) {
+    t.n += 1
+}
+
+func tally_look(t: Tally) -> Int {
+    return t.n
+}
+''',
     'slip': '''func slip(m: Mutex[shared Cell]) {
     val q: shared Cell = m.lock().get()
     q.v = q.v + 1
@@ -421,6 +473,25 @@ class Prog:
         return {name: kind for group in self.globals for name, kind in group}
 
 
+# A captured `var` that holds an object (#1829): how it is written and how
+# it is read. Each is the access of the cell that `name = name + 1` and
+# `eat(name)` are for a `var` that holds an `Int`. The last is the one form
+# of a `var` of interface type (`viface`).
+OBJECT_FORMS = {
+    'vo:method': ('{n}.bump()', 'eat({n}.peek())'),
+    'vo:field': ('{n}.n = {n}.n + 1', 'eat({n}.n)'),
+    'vo:static': ('Tally.bump({n})', 'eat(Tally.peek({n}))'),
+    'vo:part': ('{n}.part.bump()', 'eat({n}.part.peek())'),
+    'vo:arg': ('tally_raise({n})', 'eat(tally_look({n}))'),
+    'vo:iface': ('{n}.tick()', 'eat({n}.level())'),
+}
+VAR_DECLS = ('var', 'vobj', 'viface')
+
+
+def is_var_form(form):
+    return form == 'var' or form in OBJECT_FORMS
+
+
 # A cell global used through a function value (#1763).
 VALUE_FORMS = ('val', 'alias', 'valarg', 'namearg', 'lam', 'lamarg', 'outer', 'outerlam')
 
@@ -435,6 +506,9 @@ def _deep(value):
 
 def _acc_lines(form, name, rw, uid, deep=False):
     w = rw == 'w'
+    if form in OBJECT_FORMS:
+        write, read = OBJECT_FORMS[form]
+        return [(write if w else read).format(n=name)]
     if form == 'kdetach':
         return [f'kdetach({name})']
     if form == 'kglobal':
@@ -600,6 +674,8 @@ def _decl_line(how, name, of, handles=False):
         'tuple': f'val {name} = ({of}, 1)',
         'weak': f'val {name} = {of}.weak()',
         'var': f'var {name} = 0',
+        'vobj': f'var {name} = Tally()',
+        'viface': f'var {name}: Meter = Tally()',
         'flag': f'val {name} = {h}AtomicBool.new(false)',
         'chan': f'val {name} = {h}Channel[Int](4)',
         'mutex': f'val {name} = {h}Mutex(shared Cell(0))',
@@ -784,6 +860,8 @@ def render(prog):
                 yield 'drain'
             elif s[0] == 'decl' and s[1] in ('work', 'wchan'):
                 yield 'work'
+            elif s[0] == 'decl' and s[1] in ('vobj', 'viface'):
+                yield 'tally'
             elif s[0] in ('spawn', 'spawnr'):
                 yield from helpers(s[2])
             elif s[0] in ('loop', 'if0', 'pfor'):
@@ -1035,6 +1113,7 @@ class Run:
                     'holder': lambda: _Holder(src), 'vholder': lambda: _Holder(src),
                     'list': lambda: _List(src), 'tuple': lambda: _Tuple(src),
                     'weak': lambda: _Weak(src), 'var': lambda: _Var(),
+                    'vobj': lambda: _Var(), 'viface': lambda: _Var(),
                     'flag': lambda: self._new(_Flag(), self.flags),
                     'chan': lambda: self._new(_Chan(), self.chans),
                     'mutex': lambda: _Mutex(_Cell()), 'mutexof': lambda: _Mutex(src),
@@ -1182,7 +1261,7 @@ class Run:
             w = w or form == 'recvw'
             x.recvs.append(self._event(task, s, what='recv'))
             self._event(task, s, ('cell', cell.id), w, 'write' if w else 'read').form = form
-        elif form == 'var':
+        elif is_var_form(form):
             if w:
                 self._event(task, s, ('var', x.id), False, 'read')
             self._event(task, s, ('var', x.id), w, 'write' if w else 'read')
@@ -1335,7 +1414,8 @@ class _Inst:
         self.unended = False  # it may leave a task running
         self.signal = None    # (signal id, True when in the followed shape)
         self.gone = []        # the objects it handed to another thread
-        self.late = []        # its accesses after its signal, to objects of its own
+        self.late = []        # its accesses its signal does not end: to a `var`, and
+        #                       after the signal to objects of its own
         self.rest = None      # what stays open of it once its signal was seen
 
 
@@ -1603,7 +1683,7 @@ def verdict(prog, lines=None):
         v = env[name]
         line = lines.get(id(s), 0)
         w = rw == 'w' or form in WRITE_ONLY
-        if form == 'var':
+        if is_var_form(form):
             return [_Access('var', v[1], w, None, line, form)], None
         if form == 'slip':
             # the callee keeps a handle past the guard it took it from: the
@@ -1664,6 +1744,12 @@ def verdict(prog, lines=None):
                         me.late.append(a)
                     else:
                         me.signal[1] = False
+                elif a.kind == 'var':
+                    # a captured `var` is not the object the signal hands
+                    # back: using it before the store leaves the shape as
+                    # it is, and only an `await` ends the task's use of it
+                    # (6.9.8)
+                    me.late.append(a)
                 elif a.form != 'direct':
                     me.plain = False
 
@@ -1696,7 +1782,7 @@ def verdict(prog, lines=None):
                     # and not those of two (#1405)
                     env[name] = ('lock', (id(s), turn),
                                  env[of][1] if how in ('mutexof', 'mutexh') else None)
-                elif how == 'var':
+                elif how in VAR_DECLS:
                     env[name] = ('var', fresh())
                 elif how in ('flag', 'chan', 'hchan', 'wchan'):
                     env[name] = ('signal', name, turn)

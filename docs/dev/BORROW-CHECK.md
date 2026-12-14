@@ -1321,7 +1321,11 @@ as the model states it:
    rejected at the call when the object can be written: the task is not
    in view.
 7. *Captured `var`s* are one cell per declaration, a new one per turn,
-   written by an assignment and compared by 3.
+   compared by 3. A write is an assignment to it or to a part of it, a
+   `var` argument, and a call on it or on a part of it of a method that is
+   not `readonly` or `pure` (#1829). Only an `await` ends a task's use of
+   a `var`: the signal of 1 hands back objects, and a `var` used before
+   the store neither spoils that shape nor is ended by it.
 
 **The oracle.** `thread_fuzz.py` runs both statements and `ironc check
 --borrow-check` on each program:
@@ -1345,7 +1349,8 @@ object, a `var` object, a list, a tuple, a `weak` handle), `Mutex` and
 `RWLock` guards and functions given the lock, with and without a handle
 kept outside the lock, atomic and channel signals followed by an access,
 and handles sent on a channel to a task in view or to one a callee
-started.
+started. With `--objects` the `var`s hold objects written through methods
+(#1829, below).
 
 **Calibration.** The stored cases are the races of #1263, #1268 and
 #1296, one program each. The model finds the race in every one, and each
@@ -2056,6 +2061,69 @@ below. Found on the way and filed: an assignment to a field of another
 object inside an `init` is compiled as a first store, so the old value is
 neither ended nor guarded by the run-time check (#1758); the generated
 area leaves that shape out.
+
+### A method that may change a captured `var` writes it (#1829)
+
+The captured-`var` rule compared the writes `writes_of` lists, and for a
+method call that list held only what is certain from the node (a method
+of a list, a map or a set that changes it) and, for a receiver rooted at
+a global, what the method's summary says (#1725). A method called on a
+local was no write at all, so a task that changed a captured `var` object
+through a method raced unseen with the code around it, with another task
+and with the next turn of its own spawn, while the same write spelled as
+a field assignment was `E0379`:
+
+| Shape (all accepted before) | Example |
+|---|---|
+| a method that is not `readonly` or `pure` | `spawn { pos.add(1) }` beside `pos.add(1)`, `pos.total()`, `pos.qty` |
+| the starter writes, the task reads | `spawn { pos.total() }` beside `pos.add(1)` |
+| a method of a part, an element | `o.inner.set(3)`, `cells[0].bump()` |
+| a field of `self` in a method | `spawn { self.book.add(1) }` beside `self.book.add(2)` |
+| an interface value | `var c: Counter = Tally()`, `spawn { c.bump() }` |
+| a `StringBuilder` | `spawn { sb.push_str("x") }` beside `sb.push_str("y")` |
+| the method named through its type | `spawn { Cell.bump(c) }`; and `Cell.into(d, c)` with `c` a `var` argument, which was misread for globals too (`E0380`) |
+
+`mutated_receiver` (borrow_threads.c) adds the receiver of such a call to
+the list when it is rooted at a local. The fact it reads is the method's
+tier, the one `E0235` asks a `var` receiver for: a method that is not
+`readonly` or `pure` may change `self`, and `E0238` and `E0239` keep a
+tiered method from doing so, so nothing of the body is read and the
+verdict does not move when a body changes. An interface method with no
+tier counts when some implementation of it has none either
+(`iron_method_index_iface_may_mutate`, which the type checker now calls
+too; the cache key of a function that makes such a call holds the
+answer). A `StringBuilder` operation other than `len()` and `bytes()`
+changes the builder. A receiver reached through a `shared` or `weak`
+handle or a pointer is another object and is left to the rules for
+those. `call_receiver` gives the receiver of both call forms, and
+`call_args` lines the arguments of `T.m(x, a)` up with the parameters
+after the receiver; before, the `var` argument of that form was looked
+for one place to the left. Globals keep the summary (#1725).
+
+The model's generator made a `var` hold an `Int` only. `thread_fuzz.py
+--objects` (a stream of its own) makes every `var` of a program hold an
+object or an interface value, used through a method, a method of a part,
+the method named through its type, a function given it or a field, and
+gives a program with no `var` one. Seeds 1 to 6,000:
+
+| Writing | main: accept / reject / accepted with a race | with the fix |
+|---|---|---|
+| plain, `--handles` | 1,491 / 4,509 / 0 | the same, no seed changes |
+| `--closures`, with and without `--handles` | 382 / 5,599 / 0 (19 `other`) | the same, no seed changes |
+| `--objects`, with and without `--handles` | 1,480 / 4,520 / 221 | 1,208 / 4,792 / 0 |
+| `--objects --closures`, with and without `--handles` | 381 / 5,601 / 64 (18 `other`) | 305 / 5,685 / 0 (10 `other`) |
+| `--objects --globals` | 117 / 5,883 / 14 | 101 / 5,899 / 0 |
+
+The 272 programs of `--objects` whose answer changed are all accepted
+before and rejected now: 221 with a race in the model's run, 51 that the
+documented rule rejects without one in that run. Each of the 6,000 object
+programs is now answered as main answers the same tree with the `var`
+holding an `Int` (assignments and reads), and for each of the 272 main
+rejects that `Int` program. Extending the generator showed one place
+where the model said more than the manual: a `var` used before an atomic
+or channel signal made the model drop the signal, and the model let a
+signal end the task's use of a `var`. Item 7 above now says what the
+checker does and the manual says: only an `await` ends it.
 
 ### Two names of one list across a call (#1765)
 

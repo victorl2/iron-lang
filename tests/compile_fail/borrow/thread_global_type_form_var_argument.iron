@@ -1,0 +1,24 @@
+-- B7: a task writes a global through the `var` argument of a method named
+-- through its type (#1829): `Cell.into(d, g)` is `d.into(g)`.
+object Cell {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    readonly func into(var o: Cell) {
+        o.v = self.v + 1
+    }
+}
+
+var g = Cell()
+
+//iron:borrow
+func main() {
+    val d = Cell()
+    val t = spawn("t") {
+        Cell.into(d, g)
+        return 1
+    }
+    val n = await t
+    println("{n} {g.v}")
+}

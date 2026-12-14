@@ -1,0 +1,32 @@
+-- B7: a method starts a task that calls a method on a field of `self`
+-- while it calls it too (#1829).
+object Book {
+    var n: Int
+    init() {
+        self.n = 0
+    }
+    func add(x: Int) {
+        self.n += x
+    }
+}
+
+object Desk {
+    var book: Book
+    init() {
+        self.book = Book()
+    }
+    //iron:borrow
+    func run() -> Int {
+        val t = spawn("t") {
+            self.book.add(1)
+            return 0
+        }
+        self.book.add(2)
+        return await t
+    }
+}
+
+func main() {
+    var d = Desk()
+    println("{d.run()}")
+}

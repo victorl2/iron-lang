@@ -1,0 +1,31 @@
+-- B7: a task writes a captured `var` object through a method while another
+-- task and the code around them use it (#1829). The same write spelled
+-- `pos.qty += 1` was already an error.
+object Position {
+    var qty: Int
+    init() {
+        self.qty = 0
+    }
+    func add(n: Int) {
+        self.qty += n
+    }
+}
+
+//iron:borrow
+func main() {
+    var pos = Position()
+    val a = spawn("a") {
+        for i in range(1000) {
+            pos.add(1)
+        }
+        return 1
+    }
+    val b = spawn("b") {
+        for i in range(1000) {
+            pos.add(1)
+        }
+        return 1
+    }
+    val n = await a + await b
+    println("{n} {pos.qty}")
+}

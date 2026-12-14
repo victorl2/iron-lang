@@ -131,10 +131,36 @@ static void test_object_index_first_object_not_patch(void) {
     iron_object_index_free(ix);
 }
 
+/* An interface method with no tier may change its receiver when some
+ * implementation is neither `readonly` nor `pure`, or when there is none
+ * (#1829). A patch implements for its target. */
+static void test_iface_may_mutate_reads_every_implementation(void) {
+    static const char *shape[] = { "Shape" };
+    Iron_Node *ds[6];
+    ds[0] = (Iron_Node *)object(2, "Sq", NULL, false, shape, 1);
+    ds[1] = (Iron_Node *)method(0, "Sq", "area", false);
+    ds[2] = (Iron_Node *)object(3, "DotShape", "Dot", true, shape, 1);
+    ds[3] = (Iron_Node *)method(1, "Dot", "area", false);
+    ds[4] = (Iron_Node *)method(2, "Dot", "grow", false);
+    methods[0].is_readonly = true;
+    methods[1].is_pure = true;
+    Iron_MethodIndex *ix = iron_method_index_new(ds, 5);
+    TEST_ASSERT_FALSE(iron_method_index_iface_may_mutate(ix, "Shape", "area"));
+    /* one implementation with no tier */
+    TEST_ASSERT_TRUE(iron_method_index_iface_may_mutate(ix, "Shape", "grow"));
+    /* no implementation of the method, and no implementor at all */
+    TEST_ASSERT_TRUE(iron_method_index_iface_may_mutate(ix, "Shape", "missing"));
+    TEST_ASSERT_TRUE(iron_method_index_iface_may_mutate(ix, "Other", "area"));
+    methods[1].is_pure = false;
+    TEST_ASSERT_TRUE(iron_method_index_iface_may_mutate(ix, "Shape", "area"));
+    iron_method_index_free(ix);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_lists_keep_declaration_order);
     RUN_TEST(test_sync_adds_appended_and_reindexes_shorter);
     RUN_TEST(test_object_index_first_object_not_patch);
+    RUN_TEST(test_iface_may_mutate_reads_every_implementation);
     return UNITY_END();
 }

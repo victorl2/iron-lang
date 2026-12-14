@@ -1,0 +1,151 @@
+-- B7: what stays accepted beside the rule that a method which may change a
+-- captured `var` object writes it (#1829). Each function is one shape.
+object Cell {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func bump() {
+        self.v += 1
+    }
+    readonly func peek() -> Int {
+        return self.v
+    }
+}
+
+interface Shape {
+    func area() -> Int
+}
+
+object Square impl Shape {
+    var side: Int
+    init() {
+        self.side = 3
+    }
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+object Desk {
+    var cell: Cell
+    init() {
+        self.cell = Cell()
+    }
+    -- Both threads only read `self` (the task by a field: a `readonly`
+    -- call on a field of a captured `self` does not build, #1896).
+    //iron:borrow
+    func both_read() -> Int {
+        val t = spawn("t") {
+            return self.cell.v
+        }
+        val mine = self.cell.peek()
+        return mine + await t
+    }
+    -- The task writes, and is awaited before the method looks.
+    //iron:borrow
+    func awaited_first() -> Int {
+        val t = spawn("t") {
+            self.cell.bump()
+            return 1
+        }
+        val r = await t
+        return r + self.cell.peek()
+    }
+}
+
+func look(c: Cell) -> Int {
+    return c.peek()
+}
+
+-- The task writes through a method and is awaited before anyone looks.
+//iron:borrow
+func write_then_await() -> Int {
+    var c = Cell()
+    val t = spawn("t") {
+        c.bump()
+        Cell.bump(c)
+        return 1
+    }
+    val n = await t
+    c.bump()
+    return n + c.peek()
+}
+
+-- Two tasks and the code around them read through `readonly` methods, a
+-- field, the method named through its type and a function given the object.
+//iron:borrow
+func readers() -> Int {
+    var c = Cell()
+    c.bump()
+    val a = spawn("a") {
+        return c.peek() + c.v
+    }
+    val b = spawn("b") {
+        return Cell.peek(c) + look(c)
+    }
+    val mine = c.peek()
+    val n = await a + await b
+    c.bump()
+    return n + mine
+}
+
+-- `area` has no tier in the interface and every implementation is
+-- `readonly`: a call of it changes nothing (as for E0235).
+//iron:borrow
+func interface_readers() -> Int {
+    var s: Shape = Square()
+    val t = spawn("t") {
+        return s.area()
+    }
+    val mine = s.area()
+    return mine + await t
+}
+
+-- Reading a builder's length on both sides.
+//iron:borrow
+func builder_readers() -> Int {
+    var sb = StringBuilder()
+    sb.push_str("abc")
+    val t = spawn("t") {
+        return sb.len()
+    }
+    val mine = sb.len()
+    val n = await t
+    sb.push_str("d")
+    return n + mine + sb.len()
+}
+
+-- One task per turn, awaited before the spawn runs again.
+//iron:borrow
+func one_per_turn() -> Int {
+    var c = Cell()
+    for i in range(3) {
+        val t = spawn("t") {
+            c.bump()
+            return 0
+        }
+        await t
+    }
+    return c.peek()
+}
+
+-- A task's own object is its own.
+//iron:borrow
+func task_local() -> Int {
+    var c = Cell()
+    val t = spawn("t") {
+        var mine = Cell()
+        mine.bump()
+        return mine.peek()
+    }
+    c.bump()
+    return c.peek() + await t
+}
+
+func main() {
+    var d = Desk()
+    println("{d.both_read()} {d.awaited_first()}")
+    println("{write_then_await()} {readers()} {interface_readers()}")
+    println("{builder_readers()} {one_per_turn()} {task_local()}")
+}

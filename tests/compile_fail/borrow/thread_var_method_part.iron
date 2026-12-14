@@ -1,0 +1,33 @@
+-- B7: a method called on a part of a captured `var` object writes the
+-- object, and so does a method that calls one on a part (#1829).
+object Inner {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    func set(x: Int) {
+        self.v = x
+    }
+}
+
+object Outer {
+    var inner: Inner
+    init() {
+        self.inner = Inner()
+    }
+    func touch() {
+        self.inner.set(3)
+    }
+}
+
+//iron:borrow
+func main() {
+    var o = Outer()
+    val t = spawn("t") {
+        o.touch()
+        return 1
+    }
+    o.inner.set(4)
+    val n = await t
+    println("{n} {o.inner.v}")
+}

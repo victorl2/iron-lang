@@ -1,0 +1,24 @@
+-- B7: a static method named through its type has no receiver: its first
+-- argument is its first parameter, here a `var` one the task writes
+-- through (#1829).
+object Cell {
+    var v: Int
+    init() {
+        self.v = 0
+    }
+    static func reset(var c: Cell, to: Int) {
+        c.v = to
+    }
+}
+
+//iron:borrow
+func main() {
+    var c = Cell()
+    val t = spawn("t") {
+        Cell.reset(c, 5)
+        return 1
+    }
+    val seen = c.v
+    val n = await t
+    println("{n} {seen}")
+}

@@ -1,0 +1,1 @@
+error[E0379]: task `t` writes the `var` `sb` while the code that started it may use it

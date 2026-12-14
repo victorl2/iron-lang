@@ -52,6 +52,14 @@ Iron_ObjectDecl **iron_method_index_patches(const Iron_MethodIndex *index, const
 Iron_ObjectDecl **iron_method_index_implementors(const Iron_MethodIndex *index,
                                                  const char *iface_name, int *count);
 
+/* Can a call of the method method_name, which the interface iface_name
+ * declares with no tier, change the value it is called on? The program is
+ * compiled whole, so every implementor is known: it can when some
+ * implementation of the method is neither `readonly` nor `pure`, or when
+ * there is none to go by. E0235 and the thread rule both ask this. */
+bool iron_method_index_iface_may_mutate(const Iron_MethodIndex *index, const char *iface_name,
+                                        const char *method_name);
+
 void iron_method_index_free(Iron_MethodIndex *index);
 
 /* Object declarations by name, for the passes that need the object a

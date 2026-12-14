@@ -57,6 +57,8 @@
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/intrinsics.h"
+#include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/thread_safety.h"
 #include "lexer/lexer.h"
@@ -138,6 +140,9 @@ typedef struct {
      * being read is only named: it need not run on the task's thread. */
     NodeSet   *called_idents;
     int        only_named;
+    /* The program's methods by type, built when an interface method with
+     * no tier is called on a local (iface_call_mutates). */
+    Iron_MethodIndex *methods;
     const void *holder_hit;    /* the HolderUse a holder window matched */
     const char *holder_starter; /* how the starter reached it, when that is the unknown side */
 } Ctx;
@@ -161,6 +166,7 @@ static void ctx_release(Ctx *c) {
     hmfree(c->unended);
     hmfree(c->if_of);
     arrfree(c->lock_globals);
+    iron_method_index_free(c->methods);
 }
 
 /* A `shared` handle to a lock, a channel or an atomic names that object:
@@ -308,6 +314,22 @@ typedef struct {
     int first, count;
 } CallArgs;
 
+/* The value a method call runs its method on: the object of `x.m(a)`, and
+ * the first argument of `T.m(x, a)`, which names an instance method
+ * through its type. NULL when the call has no such value (a static
+ * method, a missing argument). */
+static const Iron_Node *call_receiver(const Iron_Node *n, const Iron_Node *target) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_Node *object = mc->object;
+    const Iron_Symbol *sym = object && object->kind == IRON_NODE_IDENT
+                                 ? ((const Iron_Ident *)object)->resolved_sym : NULL;
+    if (!sym || sym->sym_kind != IRON_SYM_TYPE) return object;
+    if (!target || target->kind != IRON_NODE_METHOD_DECL ||
+        iron_method_recv_count((const Iron_MethodDecl *)target) == 0 || mc->arg_count < 1)
+        return NULL;
+    return mc->args[0];
+}
+
 static CallArgs call_args(const Iron_BorrowSummaries *table, const Iron_Node *n) {
     CallArgs args = { 0 };
     const Iron_Node *d = iron_borrow_call_target(table, n);
@@ -320,6 +342,13 @@ static CallArgs call_args(const Iron_BorrowSummaries *table, const Iron_Node *n)
     } else if (n->kind == IRON_NODE_METHOD_CALL) {
         args.args = ((const Iron_MethodCallExpr *)n)->args;
         argc = ((const Iron_MethodCallExpr *)n)->arg_count;
+        /* `T.m(x, a)`: the first argument is the receiver. A static
+         * method has none. */
+        const Iron_Node *recv = call_receiver(n, d);
+        if (recv && recv != ((const Iron_MethodCallExpr *)n)->object) {
+            args.args++;
+            argc--;
+        }
     } else {
         args.args = ((const Iron_ConstructExpr *)n)->args;
         argc = ((const Iron_ConstructExpr *)n)->arg_count;
@@ -360,13 +389,81 @@ static const Iron_Node *written_receiver(const Iron_BorrowSummaries *table, cons
     if (!s || !iron_borrow_summary_writes_slot(s, iron_borrow_summary_self_slot(s))) return NULL;
     /* Of a global only: what a method does to a local it is called on is
      * followed as a call on that local. */
-    const Iron_Node *object = ((const Iron_MethodCallExpr *)n)->object;
-    return global_of(place_root(object)) ? object : NULL;
+    const Iron_Node *object = call_receiver(n, target);
+    return object && global_of(place_root(object)) ? object : NULL;
 }
 
-static Writes writes_of(const Iron_BorrowSummaries *table, const Iron_Node *n) {
+/* Can a call of the interface method `name` change the value it is
+ * called on? As E0235 has it (typecheck.c): the tier of the signature
+ * decides, and for a signature with none, whether some implementation in
+ * the program is neither `readonly` nor `pure`. */
+static bool iface_call_mutates(Ctx *c, const Iron_InterfaceDecl *iface, const char *name) {
+    const Iron_FuncDecl *sig = NULL;
+    for (int i = 0; iface && !sig && i < iface->method_count; i++) {
+        const Iron_Node *m = iface->method_sigs[i];
+        if (m && m->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)m)->name &&
+            strcmp(((const Iron_FuncDecl *)m)->name, name) == 0)
+            sig = (const Iron_FuncDecl *)m;
+    }
+    if (!sig) return true;
+    if (sig->is_readonly || sig->is_pure) return false;
+    if (!c || !c->program || !iface->name) return true;
+    if (!c->methods)
+        c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
+    return iron_method_index_iface_may_mutate(c->methods, iface->name, sig->name);
+}
+
+/* The receiver of a call of a method that may change the value it is
+ * called on, when that value is a local's own storage: a method that is
+ * not `readonly` or `pure` (what E0235 asks a `var` receiver for), and a
+ * `StringBuilder` operation that changes the builder. The tier is the
+ * method's promise, kept by E0238 and E0239, so nothing of its body is
+ * read. A receiver reached through a handle or a pointer is another
+ * object: writing it does not write the binding the path starts at.
+ * Without `c` an interface method with no tier counts as one that may. */
+static const Iron_Node *mutated_receiver(Ctx *c, const Iron_Node *n, const Iron_Node *target) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_Node *recv = call_receiver(n, target);
+    if (!recv || !mc->method) return NULL;
+    const Iron_Type *rt = ((const Iron_ExprNode *)recv)->resolved_type;
+    while (rt && rt->kind == IRON_TYPE_NULLABLE) rt = rt->nullable.inner;
+    if (mc->intrinsic) {
+        const Iron_IntrinsicInfo *info = iron_intrinsic_info((Iron_Intrinsic)mc->intrinsic);
+        if (!info || !(info->recv & IRON_INTR_RECV_SB) || (info->recv & IRON_INTR_RECV_STATIC) ||
+            info->id == IRON_INTR_SB_LEN || info->id == IRON_INTR_SB_BYTES)
+            return NULL;
+    } else if (rt && rt->kind == IRON_TYPE_INTERFACE) {
+        if (!iface_call_mutates(c, rt->interface.decl, mc->method)) return NULL;
+    } else if (target && target->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)target;
+        if (md->is_static || md->is_readonly || md->is_pure) return NULL;
+    } else {
+        return NULL;
+    }
+    for (const Iron_Node *x = recv; x;) {
+        const Iron_Type *t = ((const Iron_ExprNode *)x)->resolved_type;
+        while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        if (!t || t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_PTR)
+            return NULL;
+        if (x->kind == IRON_NODE_FIELD_ACCESS) x = ((const Iron_FieldAccess *)x)->object;
+        else if (x->kind == IRON_NODE_INDEX) x = ((const Iron_IndexExpr *)x)->object;
+        else if (x->kind != IRON_NODE_IDENT) return NULL;
+        else break;
+    }
+    return recv;
+}
+
+/* `c` is the context of the function being checked, or NULL where only
+ * the writes of globals are read. */
+static Writes writes_of(Ctx *c, const Iron_BorrowSummaries *table, const Iron_Node *n) {
     Writes w = { written_place(n), NULL, call_args(table, n), 0 };
-    if (!w.direct) w.receiver = written_receiver(table, n, w.call.decl);
+    if (w.direct || n->kind != IRON_NODE_METHOD_CALL) return w;
+    /* A global is written when the method's summary says so (#1725); a
+     * local, such as a `var` a task captures, when the method may (#1829). */
+    const Iron_Node *recv = call_receiver(n, w.call.decl);
+    if (!recv) return w;
+    w.receiver = global_of(place_root(recv)) ? written_receiver(table, n, w.call.decl)
+                                             : mutated_receiver(c, n, w.call.decl);
     return w;
 }
 
@@ -396,7 +493,7 @@ typedef struct {
 
 static bool scan_writes_visit(Iron_Visitor *v, Iron_Node *node) {
     WriteScan *s = (WriteScan *)v->ctx;
-    Writes writes = writes_of(s->c->summaries, node);
+    Writes writes = writes_of(NULL, s->c->summaries, node);
     const Iron_Node *place;
     while ((place = next_write(&writes))) {
         const Iron_Ident *root = place_root(place);
@@ -437,7 +534,7 @@ static const char *decl_name(const Iron_Node *d);
 
 static bool hash_writes_visit(Iron_Visitor *v, Iron_Node *node) {
     WriteHash *s = (WriteHash *)v->ctx;
-    Writes writes = writes_of(s->summaries, node);
+    Writes writes = writes_of(NULL, s->summaries, node);
     const Iron_Node *place;
     while ((place = next_write(&writes))) {
         const Iron_Node *g = global_of(place_root(place));
@@ -1666,7 +1763,7 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
     if (!w->sym) {
         /* A closure the starter calls makes its accesses too. */
         if (w->holders) {
-            Writes called = writes_of(w->c->summaries, n);
+            Writes called = writes_of(w->c, w->c->summaries, n);
             callback_access(w, n, &called.call);
         }
         return;
@@ -1675,7 +1772,7 @@ static void window_node(Iron_Flow *f, void *state, Iron_Node *n) {
         ((matches(w, (Iron_Ident *)n) && !iron_rc_copy(w->rc, n)) ||
          (w->task_writes && !iron_rc_copy(w->rc, n) && window_alias(w, s, n))))
         w->found = n;
-    Writes writes = writes_of(w->c->summaries, n);
+    Writes writes = writes_of(w->c, w->c->summaries, n);
     const Iron_Node *place;
     while (!w->found && (place = next_write(&writes))) {
         const Iron_Ident *id = place_root(place);
@@ -4078,7 +4175,7 @@ static void task_node_globals(Ctx *c, Iron_Node *node) {
             break;
     }
     /* A write names its root once: as a write, not again as a read. */
-    Writes writes = writes_of(c->summaries, node);
+    Writes writes = writes_of(NULL, c->summaries, node);
     const Iron_Node *place;
     while ((place = next_write(&writes))) {
         const Iron_Ident *root = place_root(place);

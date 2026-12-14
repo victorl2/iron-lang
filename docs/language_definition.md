@@ -5093,8 +5093,18 @@ the program has ("Values that hide state" below).
   atomic publication below and to captured `var`s.
 - **Captured `var`s.** A captured `var` is one cell both threads see. The
   task may not write it while the code around it may use it, and that code
-  may not write it while the task may read it. A task that writes it and is
-  awaited before anyone looks is allowed. Two tasks of one spawn in a loop
+  may not write it while the task may read it. A write is an assignment to
+  it or to a part of it (a field, an element), passing it or a part of it
+  as a `var` argument, and a call, on it or on a part of it, of a method
+  that may change the value it is called on: a method that is not
+  `readonly` or `pure`, a method of a list, a map or a set that changes
+  it, and an operation that changes a `StringBuilder`. This is the call
+  that needs a `var` receiver (`E0235`), so an interface method with no
+  tier counts when some implementation of it is neither `readonly` nor
+  `pure`, and what the method's body does is not read. `T.m(x)` is the
+  call `x.m()`. A part reached through a `shared` or `weak` handle or a
+  pointer is another object, which the rules above cover. A task that
+  writes it and is awaited before anyone looks is allowed. Two tasks of one spawn in a loop
   that writes it may not overlap: each must be awaited before the spawn
   runs again. In a borrow-checked function this
   replaces the warning `W0604`.
