@@ -74,6 +74,10 @@ patch object IO {
     -- committed byte count and surface open, permission, flush, and close errors.
     static func read_text(path: String, max_bytes: Int) -> FileReadResult {}
     static func read_bytes(path: String, max_bytes: Int) -> FileReadResult {}
+    -- Up to max_bytes bytes of the file starting at byte `offset`: fewer
+    -- when the file ends first, "" with error 0 at or past its end. For
+    -- reading a file of any size one piece at a time.
+    static func read_range(path: String, offset: Int, max_bytes: Int) -> FileReadResult {}
     static func write_text(path: String, content: String) -> FileWriteResult {}
     static func write_bytes(path: String, content: String) -> FileWriteResult {}
     static func append_text(path: String, content: String) -> FileWriteResult {}

@@ -2737,6 +2737,12 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/io_whole_file_read.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_io_whole_file_read PROPERTIES
             LABELS "stdlib" TIMEOUT 300 PASS_REGULAR_EXPRESSION "io_whole_file_read OK")
+        # IO.read_range: every piece of a small file, lines carried across
+        # pieces, and a 6 GiB file walked in flat memory (#1784).
+        add_test(NAME test_io_read_range
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/io_read_range.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_io_read_range PROPERTIES
+            LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "io_read_range OK")
         # The backtester example: the committed results byte for byte, from
         # text and binary bars, in debug and release, and every failure as a
         # message (#1784).

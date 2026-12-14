@@ -431,16 +431,18 @@ static int io_path_copy(Iron_String path, char **output) {
  * the bytes are read once, straight into the String's own storage: a file
  * is never held twice in memory. */
 static Iron_FileReadResult io_read_to_end(FILE *file, int64_t max_bytes,
-                                           uint64_t expected) {
+                                           uint64_t expected, bool partial) {
     uint64_t limit = (uint64_t)max_bytes;
     if (limit > IO_STRING_MAX_BYTES) limit = IO_STRING_MAX_BYTES;
     if (expected > limit) {
-        fclose(file);
-        return io_read_error(IRON_ERR_IO_TOO_LARGE);
+        /* A ranged read (partial) takes the first `limit` bytes; a whole
+         * read of a file over the limit is an error. */
+        if (!partial) {
+            fclose(file);
+            return io_read_error(IRON_ERR_IO_TOO_LARGE);
+        }
+        expected = limit;
     }
-    /* stdio's buffer would be a second copy of every byte on its way. */
-    setvbuf(file, NULL, _IONBF, 0);
-
     Iron_String text;
     char *bytes = NULL;
     size_t cap = (size_t)expected;
@@ -452,7 +454,7 @@ static Iron_FileReadResult io_read_to_end(FILE *file, int64_t max_bytes,
         length += got;
     }
     int failed = ferror(file);
-    if (!failed && length == cap) {
+    if (!failed && length == cap && !(partial && (uint64_t)length >= limit)) {
         /* The String is full. Usually this is the end of the file; if more
          * follows (the size was unknown, or the file grew), the rest is
          * collected in a buffer that doubles and joined at the end. */
@@ -467,7 +469,13 @@ static Iron_FileReadResult io_read_to_end(FILE *file, int64_t max_bytes,
                 more = grown;
                 more_cap = grown_cap;
             }
-            size_t got = fread(more + more_len, 1, more_cap - more_len, file);
+            size_t room = more_cap - more_len;
+            if (partial) {
+                uint64_t left = limit - (uint64_t)length - (uint64_t)more_len;
+                if (left == 0) break;
+                if ((uint64_t)room > left) room = (size_t)left;
+            }
+            size_t got = fread(more + more_len, 1, room, file);
             if (got == 0) break;
             more_len += got;
             if ((uint64_t)length + (uint64_t)more_len > limit) { too_large = 1; break; }
@@ -505,19 +513,18 @@ static Iron_FileReadResult io_read_to_end(FILE *file, int64_t max_bytes,
     return out;
 }
 
-static Iron_FileReadResult io_read_bounded(Iron_String path,
-                                            int64_t max_bytes) {
-    if (max_bytes < 0 || (uint64_t)max_bytes > (uint64_t)(SIZE_MAX - 1)) {
-        return io_read_error(IRON_ERR_IO_INVALID_ARGUMENT);
-    }
+/* Opens `path` for reading and reports what it is: the common part of a
+ * whole read and a ranged read. On success *file is open and *size is the
+ * size the system reports for a regular file (0 when it reports none). */
+static int64_t io_open_for_read(Iron_String path, FILE **file, uint64_t *size) {
     char *path_text = NULL;
     int path_status = io_path_copy(path, &path_text);
     if (path_status <= 0) {
-        return io_read_error(path_status < 0 ? IRON_ERR_IO_NO_MEMORY
-                                             : IRON_ERR_IO_INVALID_ARGUMENT);
+        return path_status < 0 ? IRON_ERR_IO_NO_MEMORY
+                               : IRON_ERR_IO_INVALID_ARGUMENT;
     }
-    FILE *file = fopen(path_text, "rb");
-    if (!file) {
+    FILE *opened_file = fopen(path_text, "rb");
+    if (!opened_file) {
         int64_t code = io_error_from_errno(errno);
 #ifdef _WIN32
         /* The Windows CRT rejects a directory at open time with EACCES,
@@ -529,30 +536,73 @@ static Iron_FileReadResult io_read_bounded(Iron_String path,
         }
 #endif
         free(path_text);
-        return io_read_error(code);
+        return code;
     }
     free(path_text);
+    /* stdio's buffer would be a second copy of every byte on its way. */
+    setvbuf(opened_file, NULL, _IONBF, 0);
     /* fopen succeeds on a directory on POSIX systems; reading it is an
      * error of its own. The reported size is used only to size the first
      * read (and to refuse a file known to be over the limit before any
      * memory is taken): the 64-bit size where the platform's plain stat
      * has a 32-bit one. */
-    uint64_t expected = 0;
+    *size = 0;
 #ifdef _WIN32
     struct _stat64 opened;
-    if (_fstat64(_fileno(file), &opened) == 0) {
+    if (_fstat64(_fileno(opened_file), &opened) == 0) {
 #else
     struct stat opened;
-    if (fstat(fileno(file), &opened) == 0) {
+    if (fstat(fileno(opened_file), &opened) == 0) {
 #endif
         if (S_ISDIR(opened.st_mode)) {
-            fclose(file);
-            return io_read_error(IRON_ERR_IO_IS_DIRECTORY);
+            fclose(opened_file);
+            return IRON_ERR_IO_IS_DIRECTORY;
         }
         if (S_ISREG(opened.st_mode) && opened.st_size > 0)
-            expected = (uint64_t)opened.st_size;
+            *size = (uint64_t)opened.st_size;
     }
-    return io_read_to_end(file, max_bytes, expected);
+    *file = opened_file;
+    return 0;
+}
+
+static Iron_FileReadResult io_read_bounded(Iron_String path,
+                                            int64_t max_bytes) {
+    if (max_bytes < 0 || (uint64_t)max_bytes > (uint64_t)(SIZE_MAX - 1)) {
+        return io_read_error(IRON_ERR_IO_INVALID_ARGUMENT);
+    }
+    FILE *file = NULL;
+    uint64_t expected = 0;
+    int64_t code = io_open_for_read(path, &file, &expected);
+    if (code != 0) return io_read_error(code);
+    return io_read_to_end(file, max_bytes, expected, false);
+}
+
+/* IO.read_range: up to max_bytes bytes of the file starting at byte
+ * `offset`. Fewer when the file ends first, none ("" with error 0) at or
+ * past its end. The file is opened and closed by the call, so a program
+ * walks a file of any size by asking for one piece after another. */
+Iron_FileReadResult Iron_io_read_range(Iron_String path, int64_t offset,
+                                        int64_t max_bytes) {
+    if (offset < 0 || max_bytes < 0) {
+        return io_read_error(IRON_ERR_IO_INVALID_ARGUMENT);
+    }
+    FILE *file = NULL;
+    uint64_t size = 0;
+    int64_t code = io_open_for_read(path, &file, &size);
+    if (code != 0) return io_read_error(code);
+    if (offset > 0) {
+#ifdef _WIN32
+        int moved = _fseeki64(file, (__int64)offset, SEEK_SET);
+#else
+        int moved = fseeko(file, (off_t)offset, SEEK_SET);
+#endif
+        if (moved != 0) {
+            fclose(file);
+            return io_read_error(IRON_ERR_IO_SEEK);
+        }
+    }
+    uint64_t expected = size > (uint64_t)offset ? size - (uint64_t)offset : 0;
+    return io_read_to_end(file, max_bytes, expected, true);
 }
 
 Iron_FileReadResult Iron_io_read_text(Iron_String path, int64_t max_bytes) {

@@ -7640,6 +7640,7 @@ failing silently:
 | Function | Result |
 |---|---|
 | `read_text(path, max_bytes)`, `read_bytes(path, max_bytes)` | `FileReadResult { data: String, error: Int, error_message: String }` |
+| `read_range(path, offset, max_bytes)` | `FileReadResult`: up to `max_bytes` bytes starting at byte `offset` |
 | `write_text(path, content)`, `write_bytes(path, content)`, `append_text(path, content)`, `append_bytes(path, content)` | `FileWriteResult { bytes: Int, error: Int, error_message: String }` |
 | `copy_file(src, dst, overwrite: Bool)`, `move_file(src, dst, overwrite: Bool)` | `FileWriteResult` |
 | `file_info(path)` | `FileInfo { exists, is_file, is_dir: Bool, size, modified_unix, error: Int, error_message: String }` |
@@ -7672,8 +7673,19 @@ still within `max_bytes`. The file is held in memory once. A `String`
 holds at most 4 GiB - 2 bytes (4,294,967,294): a larger file is error
 8003 whatever `max_bytes` is, for the simple functions an unreadable file,
 and making a longer `String` in any other way (`+`, `repeat`, `join`, a
-`StringBuilder`) stops the program. There is no way yet to read a file
-piece by piece, so a file of that size cannot be processed.
+`StringBuilder`) stops the program.
+
+`read_range(path, offset, max_bytes)` reads one piece of a file: the bytes
+from `offset` on, at most `max_bytes` of them (and at most what a `String`
+holds). It gives fewer when the file ends first and `""` with error 0 at
+or past the end, so a loop that adds the length of each piece to its
+offset walks a file of any size in the memory of one piece; a negative
+offset or size is 8002 and a file that cannot be positioned (a pipe) with
+an offset above 0 is 8006. Each call opens and closes the file: a file
+that another process changes between two calls is seen as it is at each
+call. Together with `append_text` and `append_bytes`, which add to the
+end of a file, this is how a program reads and writes files larger than
+memory.
 
 When a write fails, `bytes` is the number of bytes that reached the file
 before the failure (0 on a full disk); the file keeps them, and what it

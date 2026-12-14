@@ -82,6 +82,7 @@ int64_t                Iron_io_write_stderr(Iron_String s);
 /* Binary-safe, bounded, error-reporting file surface. */
 Iron_FileReadResult  Iron_io_read_text(Iron_String path, int64_t max_bytes);
 Iron_FileReadResult  Iron_io_read_bytes(Iron_String path, int64_t max_bytes);
+Iron_FileReadResult  Iron_io_read_range(Iron_String path, int64_t offset, int64_t max_bytes);
 Iron_FileWriteResult Iron_io_write_text(Iron_String path, Iron_String content);
 Iron_FileWriteResult Iron_io_write_bytes(Iron_String path, Iron_String content);
 Iron_FileWriteResult Iron_io_append_text(Iron_String path, Iron_String content);
