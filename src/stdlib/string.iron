@@ -18,8 +18,30 @@ patch object String {
     readonly func substring(start: Int, end: Int) -> String {}
     readonly func index_of(sub: String) -> Int {}
     readonly func char_at(i: Int) -> String {}
-    readonly func to_int() -> Int {}
-    readonly func to_float() -> Float {}
+    -- The text as a number (manual 9.2). Whitespace around the number is
+    -- skipped; anything else that is not entirely a number is an error
+    -- that says why. to_int_or and to_float_or give `default` instead.
+    readonly func to_int() -> Result[Int, ParseError] {
+        val value = self._parse_int()
+        val status = String._parse_status()
+        if status == 0 { return Result.Ok(value) }
+        return Result.Err(__parse_error(status))
+    }
+    readonly func to_float() -> Result[Float, ParseError] {
+        val value = self._parse_float()
+        val status = String._parse_status()
+        if status == 0 { return Result.Ok(value) }
+        return Result.Err(__parse_error(status))
+    }
+    readonly func to_int_or(default: Int) -> Int {}
+    readonly func to_float_or(default: Float) -> Float {}
+    -- The runtime's parsers: the value (0 on failure), and for the last
+    -- one this thread ran, 0 for a number, 1 for no text, 2 for a value
+    -- out of range, 3 + p for a character at position p that is not part
+    -- of a number.
+    readonly func _parse_int() -> Int {}
+    readonly func _parse_float() -> Float {}
+    static func _parse_status() -> Int {}
     readonly func join(parts: [String]) -> String {}
     readonly func repeat(n: Int) -> String {}
     readonly func pad_left(width: Int, ch: String) -> String {}
@@ -33,6 +55,25 @@ patch object String {
     /// Kept for source compatibility: a string is freed with its owners,
     /// so this does nothing.
     readonly func release() {}
+}
+
+-- Why a text is not a number: what to_int() and to_float() report.
+enum ParseError {
+    -- No text, or only whitespace.
+    Empty,
+    -- The character at this position (characters from 0, as for char_at)
+    -- cannot be part of the number. A number that stops too early ("-",
+    -- "1e") has the position just past the end of the text.
+    Invalid(Int),
+    -- A number, but one the type cannot hold.
+    OutOfRange,
+}
+
+//iron:caps none
+func __parse_error(status: Int) -> ParseError {
+    if status == 1 { return ParseError.Empty }
+    if status == 2 { return ParseError.OutOfRange }
+    return ParseError.Invalid(status - 3)
 }
 
 -- Phase 59 P01c: byte-level and reverse-search primitives needed by URL

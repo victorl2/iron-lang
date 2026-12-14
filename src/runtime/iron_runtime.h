@@ -2657,8 +2657,11 @@ Iron_String           Iron_string_replace(Iron_String self, Iron_String old_s, I
 Iron_String           Iron_string_substring(Iron_String self, int64_t start, int64_t end_idx);
 int64_t               Iron_string_index_of(Iron_String self, Iron_String sub);
 Iron_String           Iron_string_char_at(Iron_String self, int64_t i);
-int64_t               Iron_string_to_int(Iron_String self);
-double                Iron_string_to_float(Iron_String self);
+int64_t               Iron_string__parse_int(Iron_String self);
+double                Iron_string__parse_float(Iron_String self);
+int64_t               Iron_string__parse_status(void);
+int64_t               Iron_string_to_int_or(Iron_String self, int64_t fallback);
+double                Iron_string_to_float_or(Iron_String self, double fallback);
 Iron_String           Iron_string_join(Iron_String self, Iron_List_Iron_String parts);
 Iron_String           Iron_string_repeat(Iron_String self, int64_t n);
 Iron_String           Iron_string_pad_left(Iron_String self, int64_t width, Iron_String ch);

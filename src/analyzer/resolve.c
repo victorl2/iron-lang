@@ -902,6 +902,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                 /* The library's own helpers, tables and externs
                  * (stdlib_private.h). */
                 if ((sym->sym_kind == IRON_SYM_FUNCTION || global_binding) &&
+                    !id->result_method &&
                     iron_stdlib_private_decl(sym->name) &&
                     iron_stdlib_private_in_library(sym->span, ctx->user_source_start_line) &&
                     !iron_stdlib_private_in_library(ctx->body_file ? ctx->body_span : id->span,

@@ -1,0 +1,81 @@
+-- result.iron -- Result[T, E]: the outcome of an operation that can fail.
+--
+-- Part of the prelude: no import is needed. `Result.Ok(value)` is success
+-- and `Result.Err(error)` is failure, and a `match` tells them apart
+-- (manual 9.1.1). An enum declares no methods; the four methods of a
+-- Result are the functions below, which the checker calls for
+-- `r.is_ok()`, `r.is_err()`, `r.value_or(default)` and
+-- `r.expect(message)`. They are private to the library.
+
+enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+//iron:caps none
+func __result_is_ok[T, E](r: Result[T, E]) -> Bool {
+    match r {
+        Result.Ok(_) -> return true
+        Result.Err(_) -> return false
+    }
+    return false
+}
+
+//iron:caps none
+func __result_is_err[T, E](r: Result[T, E]) -> Bool {
+    match r {
+        Result.Ok(_) -> return false
+        Result.Err(_) -> return true
+    }
+    return false
+}
+
+-- A copy of the value, or `default`. The checker lets it be called only
+-- for a value that is copied implicitly (no list, table, interface value
+-- or nocopy part).
+//iron:caps none
+func __result_value_or[T, E](r: Result[T, E], default: T) -> T {
+    match r {
+        Result.Ok(v) -> return v
+        Result.Err(_) -> return default
+    }
+    return default
+}
+
+-- A copy of the value; on Err the program stops with `message`.
+//iron:caps panic
+func __result_expect[T, E](r: Result[T, E], message: String) -> T {
+    match r {
+        Result.Ok(v) -> return v
+        Result.Err(_) -> assert(false, message)
+    }
+    return __result_expect(r, message)
+}
+
+-- The same for a Result[Void, E]. No type parameter of a function can be
+-- Void (manual 2.1.1), so these name it.
+//iron:caps none
+func __result_void_is_ok[E](r: Result[Void, E]) -> Bool {
+    match r {
+        Result.Ok(_) -> return true
+        Result.Err(_) -> return false
+    }
+    return false
+}
+
+//iron:caps none
+func __result_void_is_err[E](r: Result[Void, E]) -> Bool {
+    match r {
+        Result.Ok(_) -> return false
+        Result.Err(_) -> return true
+    }
+    return false
+}
+
+//iron:caps panic
+func __result_void_expect[E](r: Result[Void, E], message: String) {
+    match r {
+        Result.Ok(_) -> {}
+        Result.Err(_) -> assert(false, message)
+    }
+}

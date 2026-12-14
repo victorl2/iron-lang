@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <ctype.h>
 #include <errno.h>
+#include <math.h>
 
 /* stb_ds hash map — STB_DS_IMPLEMENTATION is in src/util/stb_ds_impl.c */
 #include "vendor/stb_ds.h"
@@ -1056,63 +1057,134 @@ Iron_String Iron_string_substring(Iron_String self, int64_t start, int64_t end_i
     return iron_string_from_cstr(s + bs, be - bs);
 }
 
-/* Only surrounding whitespace may follow a number: "42 " and " 42\n" are
- * 42, while "3x", "4 5" and "" are not numbers (the manual: 0 when not a
- * number). An Int that does not fit in 64 bits is not a number either. */
-static bool iron_rest_is_space(const char *p, const char *end) {
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == '\v' || *p == '\f')) p++;
-    return p == end;   /* a zero byte inside the text is not the end */
+/* ── Text to number (manual 9.2, #1868) ──────────────────────────────────
+ *
+ * A number may have ASCII whitespace around it and nothing else: "42 "
+ * and " 42\n" are 42, while "", "3x" and "4 5" are not numbers. Each
+ * parser returns the value (0 when there is none) and leaves in
+ * iron_parse_status why, for String.to_int() and to_float() to turn into
+ * a ParseError:
+ *   0      a number
+ *   1      no text, or only whitespace
+ *   2      a number the type cannot hold
+ *   3 + p  the character at position p (in characters) is not part of a
+ *          number; p is the length of the text when it stops too early
+ * A zero byte inside the text is a character like any other. */
+#define IRON_PARSE_OK     0
+#define IRON_PARSE_EMPTY  1
+#define IRON_PARSE_RANGE  2
+#define IRON_PARSE_AT     3
+
+static _Thread_local int64_t iron_parse_status = IRON_PARSE_OK;
+
+int64_t Iron_string__parse_status(void) { return iron_parse_status; }
+
+static bool iron_parse_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
 }
 
-int64_t Iron_string_to_int(Iron_String self) {
-    const char *s = iron_string_cstr(&self);
-    char *end;
-    errno = 0;
-    int64_t v = (int64_t)strtoll(s, &end, 10);
-    if (end == s || errno == ERANGE ||
-        !iron_rest_is_space(end, s + iron_string_byte_len(&self))) return 0;
-    return v;
+/* The status for text [s, end) that stops being a number at `bad`. */
+static int64_t iron_parse_bad_at(const char *s, const char *bad) {
+    int64_t chars = 0;
+    for (const char *p = s; p < bad; p++)
+        if (((unsigned char)*p & 0xC0) != 0x80) chars++;
+    return IRON_PARSE_AT + chars;
 }
 
-/* Whether [p, end) is a decimal number: an optional sign, digits with an
- * optional fraction (or a fraction alone), an optional exponent. strtod
- * also takes hexadecimal floats, "inf", "infinity" and "nan(...)", which
- * are not numbers in Iron's text form. */
-static bool iron_decimal_number(const char *p, const char *end) {
-    if (p < end && (*p == '+' || *p == '-')) p++;
+/* After the number: only whitespace may follow. */
+static int64_t iron_parse_tail(const char *s, const char *p, const char *end) {
+    while (p < end && iron_parse_space(*p)) p++;
+    return p == end ? IRON_PARSE_OK : iron_parse_bad_at(s, p);
+}
+
+static int64_t iron_parse_int(const char *s, const char *end, int64_t *status) {
+    const char *p = s;
+    while (p < end && iron_parse_space(*p)) p++;
+    if (p == end) { *status = IRON_PARSE_EMPTY; return 0; }
+    bool negative = false;
+    if (*p == '+' || *p == '-') { negative = *p == '-'; p++; }
+    if (p == end || *p < '0' || *p > '9') { *status = iron_parse_bad_at(s, p); return 0; }
+    /* Accumulate as a negative number: its range is the wider one. */
+    int64_t value = 0;
+    bool overflow = false;
+    for (; p < end && *p >= '0' && *p <= '9'; p++) {
+        int digit = *p - '0';
+        if (overflow) continue;
+        if (value < (INT64_MIN + digit) / 10) { overflow = true; continue; }
+        value = value * 10 - digit;
+    }
+    int64_t tail = iron_parse_tail(s, p, end);
+    if (tail != IRON_PARSE_OK) { *status = tail; return 0; }
+    if (overflow || (!negative && value == INT64_MIN)) { *status = IRON_PARSE_RANGE; return 0; }
+    *status = IRON_PARSE_OK;
+    return negative ? value : -value;
+}
+
+/* A decimal number: an optional sign, digits with an optional fraction (or
+ * a fraction alone), an optional exponent. strtod also takes hexadecimal
+ * floats, "inf", "infinity" and "nan(...)", which are not numbers in
+ * Iron's text form, so the shape is checked here first. */
+static double iron_parse_float(const char *s, const char *end, int64_t *status) {
+    const char *p = s;
+    while (p < end && iron_parse_space(*p)) p++;
+    if (p == end) { *status = IRON_PARSE_EMPTY; return 0.0; }
+    const char *start = p;
+    if (*p == '+' || *p == '-') p++;
     const char *digits = p;
     while (p < end && *p >= '0' && *p <= '9') p++;
     bool int_digits = p > digits;
     bool frac_digits = false;
     if (p < end && *p == '.') {
+        const char *dot = p;
         p++;
         const char *f = p;
         while (p < end && *p >= '0' && *p <= '9') p++;
         frac_digits = p > f;
+        if (!int_digits && !frac_digits) { *status = iron_parse_bad_at(s, dot); return 0.0; }
     }
-    if (!int_digits && !frac_digits) return false;
+    if (!int_digits && !frac_digits) { *status = iron_parse_bad_at(s, p); return 0.0; }
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
         if (p < end && (*p == '+' || *p == '-')) p++;
         const char *e = p;
         while (p < end && *p >= '0' && *p <= '9') p++;
-        if (p == e) return false;
+        if (p == e) { *status = iron_parse_bad_at(s, p); return 0.0; }
     }
-    return p == end;
+    int64_t tail = iron_parse_tail(s, p, end);
+    if (tail != IRON_PARSE_OK) { *status = tail; return 0.0; }
+    /* The text ends in a zero byte and only whitespace follows the number,
+     * so strtod reads exactly [start, p). */
+    double v = strtod(start, NULL);
+    /* Past the largest Float is out of range; a value too small to tell
+     * from zero rounds to it, as every other digit past the precision
+     * does. */
+    if (v == HUGE_VAL || v == -HUGE_VAL) { *status = IRON_PARSE_RANGE; return 0.0; }
+    *status = IRON_PARSE_OK;
+    return v;
 }
 
-double Iron_string_to_float(Iron_String self) {
+int64_t Iron_string__parse_int(Iron_String self) {
     const char *s = iron_string_cstr(&self);
-    const char *stop = s + iron_string_byte_len(&self);
-    const char *a = s;
-    while (a < stop && (*a == ' ' || *a == '\t' || *a == '\n' || *a == '\r' || *a == '\v' || *a == '\f')) a++;
-    const char *b = stop;
-    while (b > a && (b[-1] == ' ' || b[-1] == '\t' || b[-1] == '\n' || b[-1] == '\r' || b[-1] == '\v' || b[-1] == '\f')) b--;
-    if (!iron_decimal_number(a, b)) return 0.0;
-    char *end;
-    double v = strtod(s, &end);
-    if (end == s || !iron_rest_is_space(end, s + iron_string_byte_len(&self))) return 0.0;
-    return v;
+    return iron_parse_int(s, s + iron_string_byte_len(&self), &iron_parse_status);
+}
+
+double Iron_string__parse_float(Iron_String self) {
+    const char *s = iron_string_cstr(&self);
+    return iron_parse_float(s, s + iron_string_byte_len(&self), &iron_parse_status);
+}
+
+int64_t Iron_string_to_int_or(Iron_String self, int64_t fallback) {
+    const char *s = iron_string_cstr(&self);
+    int64_t status;
+    int64_t v = iron_parse_int(s, s + iron_string_byte_len(&self), &status);
+    return status == IRON_PARSE_OK ? v : fallback;
+}
+
+double Iron_string_to_float_or(Iron_String self, double fallback) {
+    const char *s = iron_string_cstr(&self);
+    int64_t status;
+    double v = iron_parse_float(s, s + iron_string_byte_len(&self), &status);
+    return status == IRON_PARSE_OK ? v : fallback;
 }
 
 Iron_String Iron_string_repeat(Iron_String self, int64_t n) {

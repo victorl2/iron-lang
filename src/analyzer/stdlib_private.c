@@ -18,6 +18,14 @@ static const char *const k_private_decls[] = {
     "JSON_POW10",
     "iron_worker_pool_open",
     "iron_worker_pool_close",
+    "__result_is_ok",
+    "__result_is_err",
+    "__result_value_or",
+    "__result_expect",
+    "__result_void_is_ok",
+    "__result_void_is_err",
+    "__result_void_expect",
+    "__parse_error",
     /* END PRIVATE DECLS */
     NULL
 };
