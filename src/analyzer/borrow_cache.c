@@ -4,6 +4,7 @@
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
+#include "analyzer/method_index.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
 #include "cli/version.h"
@@ -624,6 +625,7 @@ struct Iron_BorrowKeys {
     uint64_t    hidden_reach;
     bool        hidden_reach_known;
     bool        cur_has_task;
+    Iron_MethodIndex *methods;   /* built at the first interface call */
 
     UnitSlot   *unit_of;      /* declaration -> unit */
     /* Names are looked up by their hash: no text is copied. */
@@ -953,14 +955,16 @@ static uint64_t callee_sig(Iron_BorrowKeys *k, const Iron_Node *d) {
     if (d->kind == IRON_NODE_FUNC_DECL) {
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
         h = mix_str(h, fd->name);
-        h = mix(h, fd->is_extern ? 1 : 0);
+        h = mix(h, (fd->is_extern ? 1u : 0u) | (fd->is_readonly ? 2u : 0u) | (fd->is_pure ? 4u : 0u));
         h = params_sig(k, h, fd->params, fd->param_count);
         h = mix(h, type_sig(k, fd->resolved_return_type, 0));
     } else if (d->kind == IRON_NODE_METHOD_DECL) {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
         h = mix_str(h, md->type_name);
         h = mix_str(h, md->method_name);
-        h = mix(h, md->is_static ? 1 : 0);
+        /* The thread rule reads the tier of a method called on a captured
+         * `var` (#1829). */
+        h = mix(h, (md->is_static ? 1u : 0u) | (md->is_readonly ? 2u : 0u) | (md->is_pure ? 4u : 0u));
         h = params_sig(k, h, md->params, md->param_count);
         h = mix(h, type_sig(k, md->resolved_return_type, 0));
     }
@@ -1154,6 +1158,18 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
              * method's own hash. */
             const Iron_Node *callee = iron_borrow_callee_of(k->summaries, node);
             if (callee) k->h = mix(k->h, callee_sig(k, callee));
+            /* Whether an interface method with no tier may change its
+             * receiver is decided by the tiers of its implementations
+             * (#1829), which may have no unit of their own. */
+            const Iron_Type *it = rt;
+            while (it && it->kind == IRON_TYPE_NULLABLE) it = it->nullable.inner;
+            if (it && it->kind == IRON_TYPE_INTERFACE && it->interface.decl &&
+                it->interface.decl->name && mc->method && k->program) {
+                if (!k->methods)
+                    k->methods = iron_method_index_new(k->program->decls, k->program->decl_count);
+                k->h = mix(k->h, iron_method_index_iface_may_mutate(
+                                     k->methods, it->interface.decl->name, mc->method) ? 0x6d75 : 0x726f);
+            }
             if (callee_gives_to_task(k, callee)) k->cur_has_task = true;
             break;
         }
@@ -1387,6 +1403,7 @@ Iron_BorrowKeys *iron_borrow_keys_build(Iron_Program *program, Iron_BorrowFunc *
 void iron_borrow_keys_free(Iron_BorrowKeys *k) {
     if (!k) return;
     for (int u = 0; k->edges && u < k->count; u++) arrfree(k->edges[u]);
+    iron_method_index_free(k->methods);
     hmfree(k->unit_of);
     hmfree(k->by_name);
     hmfree(k->by_method);

@@ -4931,21 +4931,7 @@ static bool iface_call_may_mutate(TypeCtx *ctx, Iron_InterfaceDecl *iface,
                                   Iron_FuncDecl *sig) {
     if (sig->is_readonly || sig->is_pure) return false;
     if (!ctx->program || !iface || !iface->name || !sig->name) return true;
-    bool any_impl = false;
-    int on = 0;
-    Iron_ObjectDecl **impls = iron_method_index_implementors(tc_methods(ctx), iface->name, &on);
-    for (int i = 0; i < on; i++) {
-        Iron_ObjectDecl *od = impls[i];
-        const char *tn = od->is_patch ? od->target_type_name : od->name;
-        int mn = 0;
-        Iron_MethodDecl **ms = iron_method_index_methods(tc_methods(ctx), tn, sig->name, &mn);
-        for (int j = 0; j < mn; j++) {
-            any_impl = true;
-            if (!ms[j]->is_readonly && !ms[j]->is_pure) return true;
-        }
-    }
-    /* No implementation to go by: the untiered signature may mutate. */
-    return !any_impl;
+    return iron_method_index_iface_may_mutate(tc_methods(ctx), iface->name, sig->name);
 }
 
 /* Help for a call with the wrong number of arguments: the callee's

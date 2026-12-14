@@ -178,6 +178,25 @@ Iron_ObjectDecl **iron_method_index_implementors(const Iron_MethodIndex *index,
     return objects(index ? index->implementors : NULL, iface_name, count);
 }
 
+bool iron_method_index_iface_may_mutate(const Iron_MethodIndex *index, const char *iface_name,
+                                        const char *method_name) {
+    bool any_impl = false;
+    int on = 0;
+    Iron_ObjectDecl **impls = iron_method_index_implementors(index, iface_name, &on);
+    for (int i = 0; i < on; i++) {
+        Iron_ObjectDecl *od = impls[i];
+        const char *tn = od->is_patch ? od->target_type_name : od->name;
+        int mn = 0;
+        Iron_MethodDecl **ms = iron_method_index_methods(index, tn, method_name, &mn);
+        for (int j = 0; j < mn; j++) {
+            any_impl = true;
+            if (!ms[j]->is_readonly && !ms[j]->is_pure) return true;
+        }
+    }
+    /* No implementation to go by: the untiered signature may mutate. */
+    return !any_impl;
+}
+
 void iron_method_index_free(Iron_MethodIndex *index) {
     if (!index) return;
     clear(index);
