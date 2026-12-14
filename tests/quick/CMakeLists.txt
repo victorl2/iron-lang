@@ -71,6 +71,19 @@ if(Python3_FOUND AND NOT WIN32)
     )
     set_tests_properties(test_quick_tools PROPERTIES
         LABELS "unit;ci" TIMEOUT 60)
+    # The list in configurations that register fewer tests (#1789): the
+    # sanitizer build and a build without the language server configure;
+    # only IRON_QUICK_STRICT=ON refuses a name that is not registered.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja")
+        add_test(
+            NAME test_quick_list_configs
+            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test_quick_list_configs.sh
+                    ${CMAKE_COMMAND} ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_quick_list_configs PROPERTIES
+            LABELS "unit;ci" TIMEOUT 300
+            PASS_REGULAR_EXPRESSION "quick_list_configs OK")
+    endif()
     # The file-list check of quick.sh (#1778): a tree of an older main
     # committed on top of the new one is refused, a rebased change is not.
     find_package(Git QUIET)

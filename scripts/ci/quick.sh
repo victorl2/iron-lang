@@ -89,11 +89,13 @@ fi
 
 if [ "$do_build" -eq 1 ]; then
     # Always configure: the list of quick tests is read at configure time.
+    # IRON_QUICK_STRICT: here, and only here, a listed name that is not a
+    # registered test is an error (#1789).
     if [ -f "$build_dir/CMakeCache.txt" ]; then
-        cmake -S "$repo" -B "$build_dir" > "$build_dir/quick-configure.log" 2>&1
+        cmake -S "$repo" -B "$build_dir" -DIRON_QUICK_STRICT=ON > "$build_dir/quick-configure.log" 2>&1
     else
         mkdir -p "$build_dir"
-        cmake -S "$repo" -B "$build_dir" -G Ninja > "$build_dir/quick-configure.log" 2>&1
+        cmake -S "$repo" -B "$build_dir" -DIRON_QUICK_STRICT=ON -G Ninja > "$build_dir/quick-configure.log" 2>&1
     fi || { cat "$build_dir/quick-configure.log" >&2; echo "quick: configure failed" >&2; exit 2; }
 elif [ ! -f "$build_dir/CMakeCache.txt" ]; then
     echo "quick: $build_dir is not a configured build directory" >&2

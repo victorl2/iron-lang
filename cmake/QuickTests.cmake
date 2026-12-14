@@ -7,9 +7,17 @@
 # registered: a set_tests_properties(... LABELS ...) that ran later would
 # replace the label instead of adding to it.
 #
-# A name in the list that is not a registered test is an error on Linux,
-# where the subset is defined and measured. Elsewhere a listed test may not
-# exist (the shell tests are not registered on Windows) and is passed over.
+# A name in the list that is not a registered test is an error in the
+# configuration where the subset is defined and measured: the one
+# scripts/ci/quick.sh configures, which sets IRON_QUICK_STRICT=ON (on
+# Linux). Every other configuration registers fewer tests and passes a
+# missing name over with a note (#1789): the sanitizer builds leave out the
+# cost tests, a build without pytest-lsp or without the language server
+# leaves out the LSP tests, and the shell tests are not registered on
+# Windows. Those configurations must still configure.
+option(IRON_QUICK_STRICT
+    "Fail the configure step when tests/quick/tests.txt names a test that is not registered"
+    OFF)
 
 set(IRON_QUICK_TESTS_FILE "${CMAKE_SOURCE_DIR}/tests/quick/tests.txt")
 set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY
@@ -60,10 +68,16 @@ foreach(_line IN LISTS _iron_quick_lines)
     endforeach()
 endforeach()
 
-if(_iron_quick_missing AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(_iron_quick_missing)
     list(JOIN _iron_quick_missing ", " _iron_quick_missing_text)
-    message(FATAL_ERROR
-        "${IRON_QUICK_TESTS_FILE} names tests that are not registered: "
-        "${_iron_quick_missing_text}. Remove the name, or fix it if the test was renamed.")
+    if(IRON_QUICK_STRICT AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR
+            "${IRON_QUICK_TESTS_FILE} names tests that are not registered: "
+            "${_iron_quick_missing_text}. Remove the name, or fix it if the test was renamed. "
+            "(The LSP tests of the list need pytest-lsp: pip install --pre 'pytest-lsp>=1.0.0b1'.)")
+    endif()
+    message(STATUS
+        "Quick subset: not registered in this configuration and passed over: "
+        "${_iron_quick_missing_text}")
 endif()
 message(STATUS "Quick subset: ${_iron_quick_count} tests carry the label 'quick'")
