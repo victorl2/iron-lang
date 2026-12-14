@@ -3394,7 +3394,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             const Iron_Type *res_elem = NULL;   /* see emit_resolve_resource_calls */
             /* Mutex.new(v) -> Iron_Mutex_<T>_new ; Channel.new(cap) ->
              * Iron_Channel_<T>_new ; FileHandle.open(path) ->
-             * Iron_FileHandle_open. */
+             * Iron_FileHandle_adopt. */
             if ((strcmp(ns, "Map") == 0 || strcmp(ns, "Set") == 0) &&
                 strcmp(expr->method_call.method, "new") == 0 && strcmp(on, ns) == 0 &&
                 type->object.elem) {
@@ -3416,15 +3416,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = "Iron_RWLock_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "FileHandle") == 0 &&
-                       strcmp(expr->method_call.method, "_open") == 0 &&
+                       strcmp(expr->method_call.method, "_adopt") == 0 &&
                        strcmp(on, "FileHandle") == 0) {
-                fname = "Iron_FileHandle_open";
+                /* The handle for a descriptor the runtime just opened
+                 * (FileHandle.open in filehandle.iron). */
+                fname = "Iron_FileHandle_adopt";
             }
             if (fname) {
-                /* FileHandle.open only reads its path: a temporary path
-                 * (`FileHandle.open(dir + "/f")`) is released after the
-                 * call. Mutex / RWLock take ownership of their value. */
-                bool borrows = strcmp(fname, "Iron_FileHandle_open") == 0;
+                /* FileHandle._adopt takes a number. Mutex / RWLock take
+                 * ownership of their value. */
+                bool borrows = strcmp(fname, "Iron_FileHandle_adopt") == 0;
                 TempOwned *ftemps = NULL;
                 IronLIR_ValueId *cargs = NULL;
                 for (int i = 0; i < expr->method_call.arg_count; i++) {

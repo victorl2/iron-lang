@@ -72,11 +72,10 @@ patch object FileHandle {
         if fd < 0 {
             return Result.Err(__io_error(path))
         }
-        return Result.Ok(FileHandle(fd, FileHandle._stamp(fd)))
+        -- (`_adopt` is provided by the compiler: the handle of that
+        -- descriptor, with the stamp the runtime registered it under)
+        return Result.Ok(FileHandle._adopt(fd))
     }
-
-    //iron:caps none
-    static func _stamp(fd: Int) -> Int {}
 
     -- The runtime's open: the descriptor, or -1.
     //iron:caps io

@@ -9004,32 +9004,6 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     break;
                 }
             }
-            /* A method of the prelude's Result is a call of the function
-             * that stands behind it. */
-            if (mc->object && mc->method && mc->generic_arg_count == 0) {
-                Iron_Type *rt = check_expr(ctx, mc->object);
-                if (is_prelude_result(rt) && !receiver_names_type(mc->object)) {
-                    if (!rewrite_result_method(ctx, node, rt)) {
-                        for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
-                        result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
-                        break;
-                    }
-                    return check_expr_impl(ctx, node);
-                }
-                /* A shared Result has no methods, and a shared enum cannot
-                 * be matched either: say so, where the call was otherwise
-                 * typed as returning nothing. */
-                if (rt && rt->kind == IRON_TYPE_RC && is_prelude_result(rt->rc.inner)) {
-                    char msg[256];
-                    snprintf(msg, sizeof(msg), "no method '%s' on a shared Result", mc->method);
-                    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
-                               "a shared enum can be neither asked nor matched: keep the Result in a "
-                               "binding, `match` on it, and share what the `Ok` arm produces");
-                    for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
-                    result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
-                    break;
-                }
-            }
             /* A receiver that is a call returning nothing is reported
              * below, with the method named (E0220). */
             ctx->void_receiver = mc->object;
@@ -9458,7 +9432,7 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                             { "Mutex",      "new",  true  },
                             { "RWLock",     "new",  true  },
                             { "Channel",    "new",  true  },
-                            { "FileHandle", "_open", false },
+                            { "FileHandle", "_adopt", false },
                         };
                     for (size_t ci = 0;
                          ci < sizeof(ctors) / sizeof(ctors[0]); ci++) {
@@ -9530,6 +9504,34 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
             }
             ctx->void_receiver = mc->object;
             Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
+            /* A method of the prelude's Result is a call of the function
+             * that stands behind it. (Decided on the one check of the
+             * receiver: checking it a second time doubled the cost of
+             * every method call, once per level of a chain.) */
+            if (mc->object && mc->method && mc->generic_arg_count == 0) {
+                Iron_Type *rt = obj_type_mc;
+                if (is_prelude_result(rt) && !receiver_names_type(mc->object)) {
+                    if (!rewrite_result_method(ctx, node, rt)) {
+                        for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                        result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                        break;
+                    }
+                    return check_expr_impl(ctx, node);
+                }
+                /* A shared Result has no methods, and a shared enum cannot
+                 * be matched either: say so, where the call was otherwise
+                 * typed as returning nothing. */
+                if (rt && rt->kind == IRON_TYPE_RC && is_prelude_result(rt->rc.inner)) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "no method '%s' on a shared Result", mc->method);
+                    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                               "a shared enum can be neither asked nor matched: keep the Result in a "
+                               "binding, `match` on it, and share what the `Ok` arm produces");
+                    for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                    result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    break;
+                }
+            }
             if (obj_type_mc && obj_type_mc->kind != IRON_TYPE_ERROR &&
                 obj_type_mc->kind != IRON_TYPE_VOID) {
                 Iron_Type *it = check_intrinsic_method(ctx, mc, obj_type_mc);

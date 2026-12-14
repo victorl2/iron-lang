@@ -1530,15 +1530,16 @@ void emit_ensure_filehandle(EmitCtx *ctx) {
          * Iron_List_Iron_FileHandle _free emitted into struct_bodies (which
          * renders before lifted_funcs) can call the per-element drop without
          * an implicit-declaration error. */
-        "static Iron_FileHandle Iron_FileHandle_open(Iron_String path);\n"
+        "static Iron_FileHandle Iron_FileHandle_adopt(int64_t fd);\n"
         "static void Iron_FileHandle_close(Iron_FileHandle *fh);\n"
         "static void Iron_FileHandle_drop(Iron_FileHandle *fh);\n");
 
-    /* open creates the file when needed (an existing file keeps its
-     * contents) and returns the fd; close closes it once and sets -1. */
+    /* adopt makes the handle of a descriptor iron_filehandle_open just
+     * returned (its stamp is the one the runtime registered it under);
+     * close closes it once and sets -1. */
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static Iron_FileHandle Iron_FileHandle_open(Iron_String path) {\n"
-        "    Iron_FileHandle fh; fh.fd = iron_filehandle_open(iron_string_cstr(&path), iron_string_byte_len(&path));\n"
+        "static Iron_FileHandle Iron_FileHandle_adopt(int64_t fd) {\n"
+        "    Iron_FileHandle fh; fh.fd = (int)fd;\n"
         "    fh.stamp = iron_filehandle_stamp(fh.fd);\n"
         "    return fh;\n"
         "}\n"

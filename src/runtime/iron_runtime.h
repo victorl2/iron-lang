@@ -2669,7 +2669,6 @@ Iron_String           Iron_string_substring(Iron_String self, int64_t start, int
 int64_t               Iron_string_index_of(Iron_String self, Iron_String sub);
 Iron_String           Iron_string_char_at(Iron_String self, int64_t i);
 int64_t               Iron_filehandle__open_fd(Iron_String path);
-int64_t               Iron_filehandle__stamp(int64_t fd);
 int64_t               Iron_filehandle__error_code(void);
 int64_t               Iron_filehandle__error_errno(void);
 int64_t               Iron_filehandle__error_count(void);

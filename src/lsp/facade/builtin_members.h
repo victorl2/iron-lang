@@ -95,7 +95,8 @@ static inline const char *ilsp_result_method_doc(const char *name) {
 /* The Result method a node stands for: the checker rewrites `r.is_ok()`
  * into a call of `__result_is_ok` (of its instance for the Result's types,
  * `__result_is_ok__Int__ParseError`), and marks the callee. NULL for any
- * other node. */
+ * other node, and for the function written by its own name, which a
+ * program cannot use (E0320). */
 static inline const char *ilsp_result_method_of(const Iron_Node *node) {
     if (node && node->kind == IRON_NODE_CALL) node = ((const Iron_CallExpr *)node)->callee;
     if (!node || node->kind != IRON_NODE_IDENT) return NULL;
@@ -108,7 +109,7 @@ static inline const char *ilsp_result_method_of(const Iron_Node *node) {
     for (int i = 0; ilsp_result_builtins[i].name; i++) {
         size_t l = strlen(ilsp_result_builtins[i].name);
         if (strncmp(n, ilsp_result_builtins[i].name, l) == 0 &&
-            (n[l] == '\0' || (n[l] == '_' && n[l + 1] == '_')))
+            n[l] == '_' && n[l + 1] == '_')
             return ilsp_result_builtins[i].name;
     }
     return NULL;

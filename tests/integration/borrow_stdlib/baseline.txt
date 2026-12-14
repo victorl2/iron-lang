@@ -9,12 +9,12 @@ module channel.iron verified=0 vouched=0 foreign=4
 module concurrency.iron verified=0 vouched=2 foreign=2
 module crypto.iron verified=36 vouched=0 foreign=26
 module encoding.iron verified=0 vouched=0 foreign=9
-module filehandle.iron verified=0 vouched=0 foreign=3
+module filehandle.iron verified=2 vouched=0 foreign=8
 module float.iron verified=0 vouched=0 foreign=1
 module hint.iron verified=0 vouched=0 foreign=2
 module http.iron verified=12 vouched=0 foreign=54
 module int.iron verified=0 vouched=0 foreign=2
-module io.iron verified=0 vouched=0 foreign=29
+module io.iron verified=14 vouched=0 foreign=22
 module json.iron verified=221 vouched=0 foreign=69
 module kernels/http_head.iron verified=11 vouched=0 foreign=0
 module kernels/json.iron verified=45 vouched=1 foreign=19
@@ -35,8 +35,9 @@ module net.iron verified=0 vouched=0 foreign=18
 module os.iron verified=1 vouched=0 foreign=8
 module ptr.iron verified=0 vouched=0 foreign=2
 module raylib.iron verified=29 vouched=0 foreign=709
+module result.iron verified=7 vouched=0 foreign=0
 module rwlock.iron verified=0 vouched=0 foreign=9
-module string.iron verified=2 vouched=0 foreign=27
+module string.iron verified=5 vouched=0 foreign=30
 module time.iron verified=5 vouched=0 foreign=11
 module url.iron verified=29 vouched=0 foreign=0
 module websocket.iron verified=0 vouched=0 foreign=19

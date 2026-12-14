@@ -364,9 +364,6 @@ int64_t iron_filehandle_stamp(int fd) {
 int64_t Iron_filehandle__open_fd(Iron_String path) {
     return iron_filehandle_open(iron_string_cstr(&path), iron_string_byte_len(&path));
 }
-int64_t Iron_filehandle__stamp(int64_t fd) {
-    return (fd < 0 || fd > INT32_MAX) ? 0 : iron_filehandle_stamp((int)fd);
-}
 
 void iron_filehandle_close(int fd, int64_t stamp) {
     if (fd < 0 || stamp == 0) return;
