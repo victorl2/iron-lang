@@ -2175,9 +2175,9 @@ A field can carry a promise, for example `var job: threadsafe func() -> Int`.
 Every initialization and subsequent store must meet it. A type parameter
 constrained by the built-in `[T: ThreadSafe]` requires a thread-safe
 concrete type at each call or construction. These promises are part of a
-library's public signatures. A failed promise is `E0840`. A function
+library's public signatures. A failed promise is `E0840`.<!-- unreleased --> A function
 type in a parameter of an `extern func` must carry the promise (`E0841`,
-section 5.8).
+section 5.8).<!-- /unreleased -->
 
 ```iron
 threadsafe interface Job { func run() -> Int }
@@ -2606,6 +2606,7 @@ declare a summary for an `extern func` (section 6.9.9).
 
 #### Function values given to C
 
+<!-- unreleased -->
 Foreign code may call a function it is given from any thread, and may go
 on calling it until it lets go of it; nothing in the program shows when.
 So every function type in a parameter of an `extern func` must be
@@ -2619,13 +2620,29 @@ The rule covers a function type written anywhere in the parameter's type
 result of a function type, which the foreign caller receives. It does not
 cover the parameters of a function type or the result of the
 `extern func`: those values come from the foreign side.
+<!-- /unreleased -->
+<!-- released:
+Foreign code may call a function it is given from any thread, and may go
+on calling it until it lets go of it; nothing in the program shows when.
+Declare every function type in a parameter of an `extern func`
+`threadsafe` (section 5.3.1): the value passed is then checked where it is
+made, and a closure that captures a `var`, a list or a pointer is rejected
+(`E0840`). The compiler accepts a plain `func` there and then checks
+nothing.
+-->
 
 <!-- doctest-skip: Declares functions a C adapter defines. tests/integration/foreign_callbacks.sh builds and runs such a program. -->
 ```iron
 extern func feedOpen(handler: threadsafe func(Int, Float, String) -> Void) -> Bool
 extern func feedOpenAll(handlers: [threadsafe func(Int) -> Void]) -> Bool
+```
+
+<!-- unreleased -->
+<!-- doctest-skip: Declares a function a C adapter defines, to show the error. -->
+```iron
 extern func feedOpenPlain(handler: func(Int) -> Void) -> Bool   -- E0841
 ```
+<!-- /unreleased -->
 
 A function value arrives in C as an `Iron_Closure`, by value
 (`runtime/iron_runtime.h`): two words, the environment and a code pointer.
@@ -2708,8 +2725,8 @@ The Windows example's `client/src/native.iron` implements the binding.
 Its annotation covers the raw extern operations. Application code in
 `client/src/main.iron` needs no borrow annotation.
 
-The handler parameter of the registration function is `threadsafe`
-(`E0841` otherwise), so the captures are checked at registration. B7
+The handler parameter of the registration function is `threadsafe`<!-- unreleased -->
+(`E0841` otherwise)<!-- /unreleased -->, so the captures are checked at registration. B7
 (6.9.8) sees Iron task creation and joins, and knows nothing of the
 library's threads. The adapter answers for when native code
 invokes or releases a callback, for its argument lifetimes, and for
@@ -9075,7 +9092,7 @@ codes cited in this manual:
 | E0273, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
 | E0278 | I/O in a `readonly` method |
 | E0840 | a written thread-safety promise fails (5.3.1) |
-| E0841 | a function type in a parameter of an `extern func` is not `threadsafe` (5.8) |
+| <!-- unreleased -->E0841 | a function type in a parameter of an `extern func` is not `threadsafe` (5.8)<!-- /unreleased --> |
 | E0284 to E0288 | duplicate `drop`/`copy`; copy of a `nocopy` value (also a capture that is not a borrow, 6.7); `readonly drop`; early return in `drop` |
 | E0289 | checked/unchecked pointer mismatch |
 | E0292 | a literal or constant expression that does not fit the type it takes |
