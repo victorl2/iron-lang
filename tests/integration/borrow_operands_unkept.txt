@@ -34,3 +34,7 @@ operand_slice_runs_copy block
 # `forEach` lends each element to the function, which replaces it (the
 # loop of #1538 inside the runtime).
 operand_for_each_element element
+# An interface value is changed where it is by a method of the interface
+# (a list it owns grows): nothing is released at the place, so the hold of
+# the place (#2023) has nothing to park (#2032).
+operand_interface_changed_in_place inplace

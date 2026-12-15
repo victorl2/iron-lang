@@ -1,0 +1,119 @@
+-- #2023: an interface value is lent to a by-value parameter as the bytes of
+-- the caller's place. While the operation runs the place is held: a
+-- function value that replaces it parks the old value, which the callee
+-- goes on reading, and the old value is released when the operation ends
+-- (its `drop` block prints then). Each call prints what the callee read
+-- after the replacement, then what the place holds now.
+interface Shape {
+    readonly func area() -> Int
+    readonly func total(f: func() -> Void) -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+    readonly func total(f: func() -> Void) -> Int {
+        f()
+        return self.marks.sum() + self.r
+    }
+    drop { println("released circle {self.r}") }
+}
+object Square impl Shape {
+    val s: Int
+    val t: Int
+    val u: Int
+    readonly func area() -> Int { return self.s * self.s }
+    readonly func total(f: func() -> Void) -> Int {
+        f()
+        return self.s + self.t + self.u
+    }
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("circle {c.marks.sum()} {c.r}")
+        }
+        Square(q) -> {
+            run(f)
+            println("square {q.s} {q.t} {q.u}")
+        }
+    }
+}
+func go_optional(a: Shape?, f: func() -> Void) {
+    if a != null {
+        go(a, f)
+    } else {
+        println("nothing")
+    }
+}
+func go_twice(a: Shape, var b: Shape) {
+    match a {
+        Circle(c) -> {
+            b = Square(2, 4096, 4096)
+            println("circle {c.marks.sum()} {c.r}")
+        }
+        Square(q) -> println("square {q.s}")
+    }
+}
+object Desk {
+    var cur: Shape
+    var spare: Shape?
+    var pair: [Shape; 2]
+    init() {
+        self.cur = Circle(11, [1, 2, 3])
+        self.spare = Circle(12, [4, 5, 6])
+        self.pair = [Circle(13, [7, 8, 9]), Square(1, 2, 3)]
+    }
+    func through_self(f: func() -> Void) -> Int { return self.cur.total(f) }
+}
+var g: Shape = Circle(21, [10, 20, 30])
+var go_null: Shape? = Circle(22, [1, 1, 1])
+
+func main() {
+    -- A local a closure shares (the program of the issue).
+    var sh: Shape = Circle(1, [1, 2, 3])
+    val f1 = func() { sh = Square(2, 4096, 4096) }
+    go(sh, f1)
+    println("now {sh.area()}")
+
+    -- An optional local.
+    var opt: Shape? = Circle(2, [2, 2, 2])
+    val f2 = func() { opt = null }
+    go_optional(opt, f2)
+    go_optional(opt, f2)
+
+    -- An optional local narrowed by a null check.
+    var nar: Shape? = Circle(10, [3, 3, 3])
+    val f10 = func() { nar = Square(10, 4096, 4096) }
+    if nar != null { go(nar, f10) }
+
+    -- A field, an optional field and an element of a fixed array behind a handle.
+    val d = shared Desk()
+    go(d.cur, func() { d.cur = Square(3, 4096, 4096) })
+    println("now {d.cur.area()}")
+    go_optional(d.spare, func() { d.spare = Square(4, 4096, 4096) })
+    go(d.pair[0], func() { d.pair[0] = Square(5, 4096, 4096) })
+    println("now {d.pair[0].area()}")
+
+    -- The receiver of a method that is given the value.
+    var recv: Shape = Circle(6, [6, 6, 6])
+    val f6 = func() { recv = Square(6, 4096, 4096) }
+    println("total {recv.total(f6)}")
+    println("now {recv.area()}")
+    val e = shared Desk()
+    println("total {e.through_self(func() { e.cur = Square(7, 4096, 4096) })}")
+    println("now {e.cur.area()}")
+
+    -- A global, and an optional global set to null.
+    go(g, func() { g = Square(8, 4096, 4096) })
+    println("now {g.area()}")
+    go_optional(go_null, func() { go_null = null })
+
+    -- A var parameter given the variable that is lent beside it.
+    var both: Shape = Circle(9, [9, 9, 9])
+    go_twice(both, both)
+    println("now {both.area()}")
+    println("end")
+}

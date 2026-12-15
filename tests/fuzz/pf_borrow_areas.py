@@ -3984,6 +3984,159 @@ def area_typeview(g):
     return b
 
 
+def area_ifaceheld(g):
+    """An interface value lent by value to an operation while code the
+    operation runs replaces the place it was read from (#2023): a default
+    build accepts the program, and the generated code holds the place for
+    the operation, so the release of the replaced value waits for its end.
+
+    `kind` is what is lent: an interface value (`plain`), an optional one
+    (`opt`), an optional local narrowed by a null check (`narrow`). `site`
+    is the operation: an argument of a function that runs a function value
+    and reads its parameter (`arg`), the same reading through a type match
+    (`match`), the receiver of a method that is given the value (`recv`),
+    an argument before a later argument that runs the change (`later`), an
+    argument beside a `var` parameter given the same variable (`twin`).
+    `route` is where the place is: a local a closure shares (`boxed`), a
+    global, a field behind a handle (`field`), a field of the receiver
+    (`selfmeth`), an element of a fixed array (`fixed`). `op` is what the
+    place holds afterwards: a value of another type that owns nothing
+    (`dot`), another value of the same type (`refill`), `null`. `how`:
+    once (`direct`) or in a loop of three rounds, each reading what the
+    round before left (`loop`).
+
+    Every program checks what the callee read against what the place held
+    when it was lent, and the test runs it under valgrind
+    (PF_BORROW_MEMCHECK): a read of freed memory, a leak of the parked
+    value and a wrong value all fail. Near miss (`g.safe`): the change is
+    of another place of the same type (`other`)."""
+    g.family = 'ifaceheld'
+    kind = g.pick('plain', 'plain', 'plain', 'opt', 'narrow')
+    site = g.pick('arg', 'arg', 'match', 'recv', 'later', 'twin')
+    route = g.pick('boxed', 'boxed', 'global', 'field', 'selfmeth', 'fixed')
+    op = g.pick('dot', 'refill', 'null')
+    how = g.pick('direct', 'direct', 'loop')
+    near = g.pick(None, None, None, 'other')
+    if site == 'twin':
+        route, kind = 'boxed', 'plain'
+    if kind == 'narrow':
+        route = 'boxed'
+    if kind != 'plain' and site not in ('arg', 'match'):
+        site = 'arg'
+    if op == 'null' and kind == 'plain':
+        op = 'dot'
+    if near == 'other' and route == 'selfmeth':
+        near = None
+
+    opt = kind != 'plain'
+    T = 'IShow?' if opt else 'IShow'
+    full = lambda k: f'ILab(1, [{k}, 2, 3])'
+    fresh = {'dot': 'IDot(50)', 'refill': full(50), 'null': 'null'}[op]
+    later = -1 if op == 'null' else 50      # what a read of the place gives after the change
+    g.tops.append('interface IShow {\n    readonly func first() -> Int\n'
+                  '    readonly func first_after(f: func() -> Void) -> Int\n}')
+    g.tops.append('object ILab impl IShow {\n    val n: Int\n    val parts: [Int]\n'
+                  '    readonly func first() -> Int { return self.parts[0] }\n'
+                  '    readonly func first_after(f: func() -> Void) -> Int {\n        f()\n'
+                  '        return self.parts[0]\n    }\n}')
+    g.tops.append('object IDot impl IShow {\n    val n: Int\n'
+                  '    readonly func first() -> Int { return self.n }\n'
+                  '    readonly func first_after(f: func() -> Void) -> Int {\n        f()\n'
+                  '        return self.n\n    }\n}')
+    g.tops.append('var inone: [Int] = []')
+    g.tops.append('func ibeat(n: Int, want: Int) {\n    if n != want {\n        println("{inone[5]}")\n    }\n}')
+    g.tops.append('func irun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append('func icall(f: func() -> Void) -> Int {\n    f()\n    return 0\n}')
+    if site == 'match':
+        g.tops.append('func iread(a: IShow, f: func() -> Void) -> Int {\n    match a {\n'
+                      '        ILab(l) -> {\n            irun(f)\n            return l.parts[0]\n        }\n'
+                      '        IDot(d) -> {\n            irun(f)\n            return d.n\n        }\n    }\n'
+                      '    return 0\n}')
+    else:
+        g.tops.append('func iread(a: IShow, f: func() -> Void) -> Int {\n    irun(f)\n    return a.first()\n}')
+    g.tops.append('func iread_opt(a: IShow?, f: func() -> Void) -> Int {\n    if a != null {\n'
+                  '        return iread(a, f)\n    }\n    irun(f)\n    return -1\n}')
+    g.tops.append('func ipair(a: IShow, n: Int) -> Int {\n    return a.first() + n\n}')
+    twin_fresh = 'IDot(50)' if op == 'null' else fresh
+    g.tops.append(f'func itwin(a: IShow, var b: IShow) -> Int {{\n    b = {twin_fresh}\n    return a.first()\n}}')
+    hold = ('object IHold {\n    var s: ' + T + '\n    var o: ' + T + '\n    init() {\n'
+            f'        self.s = {full(1)}\n        self.o = {full(2)}\n    }}\n')
+
+    b = Body()
+    L = Body(2 if route == 'selfmeth' else 1)
+    params, call = '', 'iscene()'
+    if route == 'boxed':
+        L.line(f'var ms: {T} = {full(1)}')
+        L.line(f'var mo: {T} = {full(2)}')
+        place, target = 'ms', 'mo' if near == 'other' else 'ms'
+    elif route == 'global':
+        g.tops.append(f'var gis: {T} = {full(1)}')
+        g.tops.append(f'var gio: {T} = {full(2)}')
+        place, target = 'gis', 'gio' if near == 'other' else 'gis'
+    elif route == 'field':
+        g.tops.append(hold + '}')
+        params, call = 'a: shared IHold', 'iscene(ih)'
+        b.line('val ih = shared IHold()')
+        place, target = 'a.s', 'a.o' if near == 'other' else 'a.s'
+    elif route == 'selfmeth':
+        params, call = 'f: func() -> Void', f'ih.iscene(func() {{\n    ih.s = {fresh}\n}})'
+        b.line('val ih = shared IHold()')
+        place, target = 'self.s', None
+    else:
+        g.tops.append(f'var gfx: [{T}; 2] = [{full(1)}, {full(2)}]')
+        place, target = 'gfx[0]', 'gfx[1]' if near == 'other' else 'gfx[0]'
+    if target:
+        L.line(f'val mf = func() {{\n    {target} = {fresh}\n}}')
+        fv = 'mf'
+    else:
+        fv = 'f'
+    changed = near != 'other'
+    g.tag(kind, site, route, op, how, near or 'breaks')
+
+    if site == 'twin':
+        use = f'itwin(ms, {"mo" if near == "other" else "ms"})'
+    elif site == 'recv':
+        use = f'{place}.first_after({fv})'
+    elif site == 'later':
+        use = f'ipair({place}, icall({fv}))'
+    elif kind == 'opt':
+        use = f'iread_opt({place}, {fv})'
+    else:
+        use = f'iread({place}, {fv})'
+    L.line('var mwant = 1')
+    def once():
+        if kind == 'narrow':
+            L.open(f'if {place} != null')
+            L.line(f'ibeat({use}, mwant)')
+            L.close(' else {')
+            L.depth += 1
+            L.line('ibeat(-1, mwant)')
+            L.close()
+        else:
+            L.line(f'ibeat({use}, mwant)')
+    if how == 'loop':
+        L.line('var mi = 0')
+        L.open('while mi < 3')
+        once()
+        if changed:
+            L.line(f'mwant = {later}')
+        L.line('mi += 1')
+        L.close()
+    else:
+        once()
+    L.line('return 0')
+    body = '\n'.join(L.lines)
+    if route == 'selfmeth':
+        g.tops.append(hold + f'    func iscene({params}) -> Int {{\n{body}\n    }}\n}}')
+    else:
+        g.tops.append(f'func iscene({params}) -> Int {{\n{body}\n}}')
+    b.line(f'ibeat({call}, 0)')
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -3995,7 +4148,7 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
        'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview,
-       'matchheld': area_matchheld, 'typeview': area_typeview}
+       'matchheld': area_matchheld, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld}
 
 
 def choose(g):
@@ -4094,6 +4247,18 @@ def settle(g, res):
         elif st != 'missed':
             res['detail'] = f'a held subject: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
             st = res['status'] = 'over_reject' if st == 'rejected' else 'missed'
+    if g.family == 'ifaceheld':
+        # accepted without a flag, and the run goes to its end with the
+        # numbers the callee was lent (area_ifaceheld): the hold kept the
+        # value. What the checker says of the call is not this area's
+        # subject (a place behind a handle is one the operand rule does not
+        # follow): a build that fails, a wrong number, a memory error or a
+        # leak is.
+        if st in ('clean', 'reject_ran', 'false_reject'):
+            st = res['status'] = 'agree'
+        elif st != 'missed':
+            res['detail'] = f'a held interface value: {st} ({",".join(g.tags)}): {res.get("detail", "")}'
+            st = res['status'] = 'missed'
     if g.family == 'chanreach' and g.safe and st == 'false_reject' and 'chan_outlives' not in g.tags:
         # the near misses are exact: the local outlives the channel
         res['status'] = 'over_reject'

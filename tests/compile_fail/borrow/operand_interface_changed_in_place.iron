@@ -1,0 +1,41 @@
+-- #2023: an interface value lent by value, and a function value that
+-- changes it where it is through a method of the interface (the list it
+-- owns grows and moves). Nothing is released at the place, so the hold of
+-- the place parks nothing (#2032): listed in borrow_operands_unkept.txt.
+interface Shape {
+    readonly func area() -> Int
+    func add(x: Int)
+}
+object Circle impl Shape {
+    val r: Int
+    var marks: [Int]
+    init(r: Int) {
+        self.r = r
+        self.marks = [1, 2, 3]
+    }
+    readonly func area() -> Int { return self.r }
+    func add(x: Int) { self.marks.push(x) }
+}
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+    func add(x: Int) {}
+}
+func run(f: func() -> Void) { f() }
+func go(a: Shape, f: func() -> Void) {
+    match a {
+        Circle(c) -> {
+            run(f)
+            println("{c.marks.sum()} {c.r}")
+        }
+        Square(q) -> println("{q.s}")
+    }
+}
+//iron:borrow
+func main() {
+    var sh: Shape = Circle(3)
+    val f = func() {
+        for i in range(100) { sh.add(i) }
+    }
+    go(sh, f)
+}

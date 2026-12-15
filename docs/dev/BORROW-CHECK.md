@@ -2449,6 +2449,7 @@ mode, so a function marked `//iron:borrow` gets the same code.
 | a `shared` / `weak` handle | a retain, released after the operation | `HOLD_RC` |
 | a list | `$hold_pin` / `$hold_unpin`: the pin of a `for` loop (`iron_list_iter_pin` on `items`, or on `_tracked` for a list of interface values) under a name of its own, so that `--elide-checks` does not remove it with the loop pins | `HOLD_PIN` |
 | a map | `__hash.pin` and the unpin of its token, as for a value a getter lends | `HOLD_MAP` |
+| an interface value, an optional one (#2023) | the place is held, not the value: `$match_hold(place, key)` where the operand is read and `$match_unhold(key)` with the temporaries of the operation, the hold of a match subject (#1994, "The subject of a match held in generated code"). `Iron_<Iface>_drop` parks the value it is asked to release at a held address, and the end of the hold drops what was parked. No copy is made, so nothing of the value runs (`copy` block) | `HOLD_PLACE` |
 
 The sites: the arguments of a call and of a method call, the receiver of a
 method that is given the value (a handle whatever the method), a callee
@@ -2499,9 +2500,62 @@ still there.
 What the keep does not cover is listed, fixture by fixture, in
 `tests/integration/borrow_operands_unkept.txt`: a place the named callee
 itself changes, an operand given by address, a collection changed by the
-`drop` or `copy` block of its elements, an element `forEach` lends. An
-interface value, a set and an object that owns a list or holds an
-interface value are not kept either (no implicit copy, no pin).
+`drop` or `copy` block of its elements, an element `forEach` lends, an
+interface value changed where it is. A set and an object that owns a list
+or holds an interface value are not kept either (no implicit copy, no
+pin).
+
+**An interface value (#2023).** It is lent as the bytes of the place, like
+an object, and may not be copied implicitly, so before #2023 nothing kept
+it: `go(sh, f)` with `f` a closure that assigns `sh` freed what `go` was
+reading. The place is now held for the operation with the runtime of
+#1994 (`iron_match_hold`): the key is a slot of the operand's type
+(`__held_at`), which tells `emit_c.c` what to drop when the hold ends, and
+for an optional that the value is the first member (`&(place).value` is
+the address `Iron_Optional_<Iface>_drop` hands to `Iron_<Iface>_drop`).
+
+- When: the conditions of every other kind (`operand_needs_hold`): a
+  later operand that runs code, a function value among the operands, a
+  callee that is one, an operand given by address that may overlap; never
+  for a private place unless a later operand names it.
+- Which places (`operand_place_has_address`): a binding, a field of one
+  through any number of fields, handles and pointers, an element of a
+  fixed array or of a list of whole elements, and an optional binding
+  narrowed by a null check (the binding is read again, which runs nothing,
+  to name the place). Not an element of a list of interface values: the
+  list keeps a column for each type and releases the element in its
+  column, not through `Iron_<Iface>_drop` at one address. Not what a
+  getter lends.
+- The receiver of a method that is given the value (`readonly`) is an
+  operand like the arguments; a method that changes its receiver is given
+  the address and is not held (the `address` lines of the unkept list).
+- Pruned by `prune_match_holds` like the hold of an arm: a call whose
+  summary frees nothing between the hold and its end takes both away
+  (`quiet_interface_proved` in `operand_kept_cost.iron`). An interface
+  whose values release nothing has no hold at all (`iface_needs_glue`).
+- Cost: that of an arm's hold (two short critical sections of the pin
+  lock), paid only at the calls above. `Iron_<Iface>_drop` reads one
+  counter more (`iron_match_park`).
+
+Not covered, each pinned or filed:
+
+- the value is changed where it is: a method of the interface that
+  changes its receiver, called on the place by the function value, grows
+  or replaces a list the value owns. Nothing is released at the place, so
+  nothing is parked (`operand_interface_changed_in_place`, `inplace` in
+  the unkept list; #2032);
+- an element of a list of interface values (#2033);
+- a place the callee changes by itself, by name (`go(g)` where `go`
+  assigns the global `g`): the callee shape of #2007, whose fix does not
+  hold an interface value (#2027).
+
+Evidence at the time of the change: `operand_kept/kept_interface_values`
+and `kept_interface_nested` (16 call shapes; main's compiler builds them
+into 30 and 14 invalid reads) run under valgrind with leak checking in the
+default and the release build by `borrow_operands_memcheck.sh`; the
+generated test's `ifaceheld` area (`prog_fuzz_borrow_ifaceheld`, seeds
+1-150 under valgrind: 117 of the 150 programs read freed memory built by
+main's compiler, none with the hold).
 
 The parts:
 

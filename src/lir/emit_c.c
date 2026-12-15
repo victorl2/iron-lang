@@ -6554,7 +6554,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                       ka < (IronLIR_ValueId)arrlen(fn->value_table))
                                      ? fn->value_table[ka] : NULL;
                 Iron_Type *kt = (kin && kin->kind == IRON_LIR_ALLOCA) ? kin->alloca.alloc_type : NULL;
-                if (!kt || kt->kind != IRON_TYPE_ENUM) {
+                /* An interface value lent to an operation, or an optional
+                 * one (#2023): the value is the first member of the
+                 * optional, and its drop is what goes by the address. */
+                Iron_Type *kit = kt && kt->kind == IRON_TYPE_NULLABLE ? kt->nullable.inner : kt;
+                bool iface = kit && kit->kind == IRON_TYPE_INTERFACE && kit->interface.decl;
+                if (!kt || (kt->kind != IRON_TYPE_ENUM && !iface)) {
                     /* The arm's copy of the subject is gone (a pass took
                      * it for dead): a hold that silently does nothing is
                      * a read of freed memory, so the build fails here. */
@@ -6562,21 +6567,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "#error \"match hold without the subject's copy\"\n");
                     break;
                 }
-                if (!enum_needs_glue(ctx, kt, false)) break;
-                const char *kc = emit_type_to_c(kt, ctx);
+                if (iface ? !iface_needs_glue(ctx, kit, false) : !enum_needs_glue(ctx, kt, false)) break;
+                if (iface) emit_ensure_iface_glue(ctx, kit, true);
+                const char *kc = emit_type_to_c(iface ? kit : kt, ctx);
                 emit_indent(sb, ind);
                 if (hold) {
                     iron_strbuf_appendf(sb, "iron_match_hold((const void *)");
+                    if (iface && kt != kit) iron_strbuf_appendf(sb, "&(*");
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    if (iface && kt != kit) iron_strbuf_appendf(sb, ").value");
                     iron_strbuf_appendf(sb, ", (const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
                 } else {
                     iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
-                    iron_strbuf_appendf(sb, "); if (_mp) { %s_free((%s *)_mp); "
+                    iron_strbuf_appendf(sb, "); if (_mp) { %s_%s((%s *)_mp); "
                                             "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
-                                        kc, kc, kc);
+                                        kc, iface ? "drop" : "free", kc, kc);
                 }
                 break;
             }

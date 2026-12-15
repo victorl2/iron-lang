@@ -2008,7 +2008,9 @@ void emit_ensure_iface_glue(EmitCtx *ctx, const Iron_Type *it, bool drop) {
     iron_strbuf_appendf(sb, "static void %s_%s(%s *self) {\n", ic, drop ? "drop" : "copied", ic);
     if (drop) iron_strbuf_appendf(sb, "    IRON_RECV_PIN_CHECK(self);\n"
         /* An arm of a type match that views the value at this address
-         * goes on reading it: it is parked for the arm (#2019). */
+         * goes on reading it: it is parked for the arm (#2019). So does an
+         * operation that was lent the value: it is parked until the
+         * operation ends (#2023). */
         "    if (iron_match_park(self, sizeof(*self), _Alignof(__typeof__(*self)))) return;\n");
     iron_strbuf_appendf(sb, "    switch (self->tag) {\n");
     for (int j = 0; j < e->impl_count; j++) {

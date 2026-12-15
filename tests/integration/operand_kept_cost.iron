@@ -57,6 +57,72 @@ func quiet_map_lookup(h: shared Shelf, m: Map[String, Int], k: String) -> Int { 
 -- when the summary of the callee shows that it frees nothing.
 func quiet_subscript_proved(h: shared Shelf) -> Int { return width(h.items[h.next() % 2], 0) }
 
+-- An interface value (#2023): its place is held only where a later
+-- operand or a function value can release it. A private local is not held,
+-- a call whose summary frees nothing takes the hold away again, and a
+-- value that owns nothing has none.
+interface Gauge {
+    readonly func level() -> Int
+    readonly func level_after(f: func() -> Void) -> Int
+}
+object Tank impl Gauge {
+    val marks: [Int]
+    readonly func level() -> Int { return self.marks.len() }
+    readonly func level_after(f: func() -> Void) -> Int {
+        f()
+        return self.marks.len()
+    }
+}
+object Dial impl Gauge {
+    val at: Int
+    readonly func level() -> Int { return self.at }
+    readonly func level_after(f: func() -> Void) -> Int {
+        f()
+        return self.at
+    }
+}
+interface Plain {
+    readonly func size() -> Int
+}
+object Dot impl Plain {
+    val at: Int
+    readonly func size() -> Int { return self.at }
+}
+object Panel {
+    var gauge: Gauge
+    var plain: Plain
+    var count: Int
+    init() {
+        self.gauge = Tank([1, 2, 3])
+        self.plain = Dot(1)
+        self.count = 0
+    }
+    func next() -> Int {
+        self.count += 1
+        return self.count
+    }
+}
+func read(a: Gauge, n: Int) -> Int { return a.level() + n }
+func count_only(a: Gauge, n: Int) -> Int { return n }
+func read_after(a: Gauge, f: func() -> Void) -> Int {
+    f()
+    return a.level()
+}
+func size_after(a: Plain, f: func() -> Void) -> Int {
+    f()
+    return a.size()
+}
+func quiet_interface_constant(p: shared Panel) -> Int { return read(p.gauge, 1) }
+func quiet_interface_private(f: func() -> Void) -> Int {
+    val mine: Gauge = Tank([4, 5])
+    return read_after(mine, f)
+}
+func quiet_interface_proved(p: shared Panel) -> Int { return count_only(p.gauge, p.next()) }
+func quiet_interface_owns_nothing(p: shared Panel, f: func() -> Void) -> Int { return size_after(p.plain, f) }
+func kept_interface_function_value(p: shared Panel, f: func() -> Void) -> Int { return read_after(p.gauge, f) }
+func kept_interface_later_operand(p: shared Panel) -> Int { return read(p.gauge, p.next()) }
+func kept_interface_receiver(p: shared Panel, f: func() -> Void) -> Int { return p.gauge.level_after(f) }
+
 -- A later operand that is a call, on a place other code can reach.
 func kept_field_behind_handle(h: shared Shelf) -> Int { return width(h.label, h.next()) }
 func kept_global(h: shared Shelf) -> Int { return width(g, h.next()) }
@@ -75,5 +141,10 @@ func main() {
             kept_field_behind_handle(h) + kept_global(h) + kept_list_behind_handle(h) +
             kept_function_value(h, func() {}) + quiet_string_method(h, g) + quiet_map_lookup(h, idx, "a") +
             quiet_subscript_proved(h)
+    val p = shared Panel()
+    val m = quiet_interface_constant(p) + quiet_interface_private(func() {}) + quiet_interface_proved(p) +
+            quiet_interface_owns_nothing(p, func() {}) + kept_interface_function_value(p, func() {}) +
+            kept_interface_later_operand(p) + kept_interface_receiver(p, func() {})
+    println("{m}")
     println("{n} {kept_interpolation(h)} {kept_operator(h)}")
 }

@@ -20,7 +20,9 @@
 #       move it to compile_fail/borrow.
 #   operand_kept/kept_*.iron            the shapes of the issues, built in
 #       the default mode: no memory error and the expected output, which
-#       shows the value read before the later operand ran.
+#       shows the value read before the later operand ran. The
+#       kept_interface_* ones (#2023, a held place) are also checked for
+#       leaks, in the default and the release build.
 #   operand_kept/stopped_*.iron         a list or a map lent by value is
 #       pinned, never copied: the change stops the program with the pin's
 #       panic after printing "before", without a memory error.
@@ -124,6 +126,19 @@ for f in "${TESTS}"/integration/operand_kept/kept_*.iron; do
         { cat "${work}/${name}.vg"; fail "memory error or failure at run time (exit ${rc}): ${f}"; }
     cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
         { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "output differs: ${f}"; }
+    # A held place parks what is released there and releases it when the
+    # operation ends (#2023): nothing is lost, in the release build either.
+    case "${name}" in kept_interface_*)
+        for flag in "" "--release"; do
+            (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1) ||
+                { cat "${work}/${name}.log"; fail "does not build (${flag:-default}): ${f}"; }
+            valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite,indirect \
+                "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "memory error or leak (${flag:-default}): ${f}"; }
+            cmp -s "${work}/${name}.out" "${f%.iron}.expected" ||
+                { diff "${work}/${name}.out" "${f%.iron}.expected"; fail "output differs (${flag:-default}): ${f}"; }
+        done ;;
+    esac
     shapes=$((shapes + 1))
 done
 [ "${shapes}" -ge 5 ] || fail "only ${shapes} kept fixtures found"
@@ -148,7 +163,7 @@ body() {   # the C function Iron_$1 of the program
     awk -v f="Iron_$1" '$0 ~ ("^[A-Za-z_][A-Za-z0-9_ *]* " f "\\(.*\\) \\{$") { on = 1 } on { print } on && /^}/ { exit }' \
         "${work}/.iron-build/cost.c"
 }
-KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|_pin\(&'
+KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|_pin\(&|iron_match_hold'
 quiet=0
 for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     b="$(body "${fn}")"
