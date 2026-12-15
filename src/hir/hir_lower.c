@@ -2777,6 +2777,18 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
         /* The owned result of a getter is the copy `.copy()` asks for. */
         if (iron_is_getter_copy_request(node)) return lower_expr_hir(ctx, mc->object);
+        if (mc->moves_binding) {
+            /* The move of #1473, lowered by hir_to_lir (`$take`). */
+            IronHIR_Expr *place = lower_expr_hir(ctx, mc->object);
+            /* (`if o != null { o.take() }` reads the payload of the binding.) */
+            IronHIR_Expr *binding = place && place->kind == IRON_HIR_EXPR_CAST
+                ? place->cast.value : place;
+            if (binding && binding->kind == IRON_HIR_EXPR_IDENT &&
+                binding->ident.var_id != IRON_HIR_VAR_INVALID)
+                mod->name_table[binding->ident.var_id].is_taken = true;
+            return iron_hir_expr_method_call(mod, place, "$take", NULL, 0, mc->resolved_type,
+                                             span);
+        }
         if (mc->is_value_copy) return lower_expr_hir(ctx, mc->object);
         if (mc->is_builtin_copy) {
             /* Explicit object duplicate: lowered by hir_to_lir as the

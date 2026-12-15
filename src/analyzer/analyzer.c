@@ -9,6 +9,7 @@
 #include "analyzer/generics.h"
 #include "analyzer/expand.h"
 #include "analyzer/init_check.h"
+#include "analyzer/take_check.h"
 #include "analyzer/global_order.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/view_check.h"
@@ -310,6 +311,9 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
     iron_init_check(program, result.global_scope, arena, diags, cancel_flag);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
+
+    /* Step 3.52: a binding moved by take() is not used again (#1473). */
+    iron_take_check(program, arena, diags, cancel_flag);
 
     /* Step 3.55: lists get new owners only as fresh values (#174). */
     iron_list_ownership_check(program, arena, diags, cancel_flag);

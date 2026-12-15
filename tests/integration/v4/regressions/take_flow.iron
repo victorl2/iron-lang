@@ -1,0 +1,97 @@
+-- Paths on which a binding moved by take() is live again or was never
+-- moved: a deferred block of an inner scope that ran before the move, an
+-- inner loop left after the move with the binding assigned again in the
+-- outer one, a match whose moving arm assigns it again, a shadowing
+-- binding, a loop that refills what it moved (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+    drop {
+        println("  drop {self.side}")
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func sink(s: Shape) -> Int {
+    return s.area()
+}
+
+func defer_in_loop() {
+    val s = make(1)
+    for i in range(2) {
+        defer {
+            println("{s.area()}")
+        }
+    }
+    println("{sink(s.take())}")
+}
+
+func inner_break() {
+    var s = make(1)
+    var kept: [Shape] = []
+    for i in range(3) {
+        for j in range(3) {
+            if j == 1 {
+                kept.push(s.take())
+                break
+            }
+        }
+        s = make(i + 2)
+    }
+    println("{kept.len()} {s.area()}")
+}
+
+func match_assigns(k: Int) {
+    var s = make(1)
+    match k {
+        1 -> {
+            println("{sink(s.take())}")
+            s = make(3)
+        }
+        else -> println("other")
+    }
+    println("{s.area()}")
+}
+
+func shadow() {
+    val s = make(1)
+    var kept: [Shape] = []
+    {
+        val s = make(2)
+        kept.push(s.take())
+    }
+    println("{s.area()} {kept.len()}")
+}
+
+func refill() {
+    var s = make(1)
+    var n = 0
+    while n < 3 {
+        n += sink(s.take())
+        s = make(n + 1)
+    }
+    println("{n} {s.area()}")
+}
+
+func main() {
+    println("-- defer in loop")
+    defer_in_loop()
+    println("-- inner break")
+    inner_break()
+    println("-- match")
+    match_assigns(1)
+    match_assigns(2)
+    println("-- shadow")
+    shadow()
+    println("-- refill")
+    refill()
+}

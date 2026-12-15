@@ -1,0 +1,35 @@
+-- list
+1 4
+-- return
+9
+-- shared
+16
+-- field
+false false
+-- nocopy
+1
+-- branch
+drop square 7
+drop square 7
+1 0
+-- loop
+drop square 1
+drop square 2
+drop square 3
+drop square 4
+19
+-- optional
+drop square 8
+64 -1
+-- closure
+81
+-- tuple
+100 1
+-- end
+drop square 10
+drop square 9
+drop token 1
+drop square 5
+drop square 4
+drop square 3
+drop square 2

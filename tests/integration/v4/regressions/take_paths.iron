@@ -1,0 +1,192 @@
+-- take() along branches, loops, early exits, match arms and short-circuit
+-- operands: the binding is dropped at its scope's end only on the paths
+-- that did not move it (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    init(side: Int) {
+        self.side = side
+    }
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+    drop {
+        println("  drop {self.side}")
+    }
+}
+
+nocopy object Plain {
+    val id: Int
+}
+
+enum Step {
+    Go,
+    Stop
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func sink(s: Shape) -> Int {
+    return s.area()
+}
+
+func both_branches(flag: Bool) -> Int {
+    var s = make(1)
+    var kept: [Shape] = []
+    if flag {
+        kept.push(s.take())
+        s = make(2)
+    } else {
+        kept.push(s.take())
+        s = make(3)
+    }
+    return s.area() + kept[0].area()
+}
+
+func early_return(flag: Bool) -> Int {
+    val s = make(4)
+    var kept: [Shape] = []
+    if flag {
+        kept.push(s.take())
+        return kept.len()
+    }
+    return s.area()
+}
+
+func loop_break() -> Int {
+    val s = make(5)
+    var kept: [Shape] = []
+    var i = 0
+    while i < 10 {
+        if i == 2 {
+            kept.push(s.take())
+            break
+        }
+        i += 1
+    }
+    return kept.len() + i
+}
+
+func loop_local() -> Int {
+    var kept: [Shape] = []
+    for i in range(3) {
+        val s = make(6 + i)
+        if i != 1 {
+            kept.push(s.take())
+        }
+    }
+    return kept.len()
+}
+
+func loop_continue() -> Int {
+    var s = make(9)
+    var kept: [Shape] = []
+    for i in range(4) {
+        if i % 2 == 0 {
+            continue
+        }
+        kept.push(s.take())
+        s = make(10 + i)
+    }
+    return kept.len() + s.area()
+}
+
+func arms(step: Step) -> Int {
+    var s = make(20)
+    var kept: [Shape] = []
+    match step {
+        Step.Go -> {
+            kept.push(s.take())
+            s = make(21)
+        }
+        Step.Stop -> {
+            println("  stop")
+        }
+    }
+    return s.area() + kept.len()
+}
+
+func short_circuit(flag: Bool) -> Int {
+    val s = make(30)
+    if flag and sink(s.take()) > 0 {
+        return 1
+    }
+    return 0
+}
+
+func temporaries() -> Int {
+    val a = make(40)
+    val n = a.take().area()
+    val b = make(41)
+    val m = sink(b.take())
+    val c = make(42)
+    c.take()
+    println("  after discard")
+    return n + m
+}
+
+func rebind() -> Int {
+    val a = make(50)
+    val b = a.take()
+    var c = make(51)
+    c = c.take()
+    return b.area() + c.area()
+}
+
+func deferred() -> Int {
+    val s = make(60)
+    defer {
+        println("  deferred")
+    }
+    var kept: [Shape] = []
+    kept.push(s.take())
+    return kept.len()
+}
+
+func plain() -> Int {
+    val p = Plain(7)
+    var ps: [Plain] = []
+    ps.push(p.take())
+    return ps[0].id
+}
+
+func shadow() -> Int {
+    val s = make(70)
+    var kept: [Shape] = []
+    if kept.len() == 0 {
+        val s = make(71)
+        kept.push(s.take())
+    }
+    return s.area() + kept.len()
+}
+
+func own_in_closure() -> Int {
+    val f = func() -> Int {
+        val s = make(80)
+        var kept: [Shape] = []
+        kept.push(s.take())
+        return kept.len()
+    }
+    return f() + f()
+}
+
+func main() {
+    println("both {both_branches(true)} {both_branches(false)}")
+    println("early {early_return(true)} {early_return(false)}")
+    println("break {loop_break()}")
+    println("local {loop_local()}")
+    println("continue {loop_continue()}")
+    println("arms {arms(Step.Go)} {arms(Step.Stop)}")
+    println("short {short_circuit(true)} {short_circuit(false)}")
+    println("temps {temporaries()}")
+    println("rebind {rebind()}")
+    println("deferred {deferred()}")
+    println("plain {plain()}")
+    println("shadow {shadow()}")
+    println("closure {own_in_closure()}")
+}

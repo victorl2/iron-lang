@@ -266,6 +266,9 @@ typedef struct {
     Iron_Node **generic_templates; /* excluded from lowering, retained for task summaries and stubs */
     int generic_template_count;
     struct Iron_ThreadSafetyCheck *thread_checks; /* pending capture analysis */
+    /* Set by the type checker when some `x.take()` moves a local binding
+     * (Iron_MethodCallExpr.moves_binding): the flow check of take_check.c has work to do. */
+    bool          has_binding_take;
 } Iron_Program;
 
 /* ── Phase 3 NAV-15: sealed-AST contract debug enforcement ───────────────────
@@ -1083,6 +1086,14 @@ typedef struct {
     /* `x.copy()` on a type that is copied implicitly (#1846): the value
      * itself, copied by whatever receives it as naming `x` would be. */
     bool               is_value_copy : 1;
+    /* `x.take()` that moves the value of a local binding of a type that
+     * is never copied implicitly (#1473), set by typecheck.c: the binding
+     * ends until it is assigned again. A list, a map, a set and a task
+     * handle keep their own take(). */
+    bool               moves_binding : 1;
+    /* A take() of such a type that was reported (E0338): it moves
+     * nothing, and no rule reads it as an unknown method. */
+    bool               take_rejected : 1;
     /* Keep pointer-aligned fields after the compact flags above. Besides
      * saving tail padding, this preserves the resolver's checked in-place
      * rewrite from Iron_EnumConstruct as these nodes gain flags. */

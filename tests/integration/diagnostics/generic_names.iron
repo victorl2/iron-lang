@@ -9,5 +9,5 @@ func main() {
     val b = Bag[Int]([1])
     val s: String = b
     println(b.nope)
-    b.take()
+    b.grab()
 }

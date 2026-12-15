@@ -3022,7 +3022,7 @@ object Neg impl Expr {
 
 func main() {
     val one: Expr = Num(1)
-    val e: Expr = Neg(shared one.copy())
+    val e: Expr = Neg(shared one.take())
     println("{e.eval()}")
 }
 ```
@@ -3135,7 +3135,9 @@ are not nullable (`?shared T` is rejected, `E0297`) and cannot be `leak`ed
 
 A `shared` allocation copies an object read from an existing binding, field
 or list element; a list or an interface value read from one is copied
-explicitly first (`shared xs.copy()`, `shared s.copy()`, section 6.8). To share a `nocopy` object, construct it directly in the
+explicitly first (`shared xs.copy()`, `shared s.copy()`, section 6.8) or,
+when the binding is not used again, moved (`shared xs.take()`,
+`shared s.take()` of a local, 6.8.1). To share a `nocopy` object, construct it directly in the
 allocation with `shared T(args)`. Copying an existing one is `E0286`.
 
 `weak T` is a handle that does not keep the object alive. It is obtained
@@ -3758,7 +3760,8 @@ The rules, all enforced at compile time with `E0328`:
   field, list, map, set, tuple, optional or enum payload, returning a
   parameter, a field or an element, sending it on a channel, `shared x`
   of one, and destructuring a tuple binding that holds one are rejected.
-  Write `x.copy()`; there is no `take()`. A fresh value moves: a
+  Write `x.copy()`, or `x.take()` to move the value out of a local
+  binding (6.8.1). A fresh value moves: a
   construction (`val s: Shape = Circle(2)`), a call's result, a local
   that is returned. A `for` loop over a list of interface values lends
   each element, as it does for a list of lists, and a `match` arm views
@@ -3872,6 +3875,113 @@ elements, or while a `for` loop over it runs, is a compile error where the
 checker can see the change (`E0377`, section 6.9.7).
 An operand that names a place is read where it is, and the same section
 rejects a later operand of the same operation that changes the place.
+
+#### 6.8.1 Moving a value: `take()`
+
+`x.take()` moves the value out of `x` and gives it to whatever receives
+the call's result: a field, a `shared` handle, a list, a map, a binding,
+a return value. Nothing is copied and no `copy` block runs. The result is
+a fresh value, so every place that rejects `x` with `E0328` or `E0286`
+accepts `x.take()`. It exists on the types that are never copied
+implicitly; on any other type it is `E0220`, since naming such a value
+copies it.
+
+| Type of `x` | What `take()` leaves | `x` afterwards |
+|---|---|---|
+| a list, a map, a set | the empty collection | usable; `x` is any mutable place (9.3, 9.10) |
+| a task handle | an ended handle | consumed (7.1) |
+| an interface value; an object or a tuple that is `nocopy` or holds a list, an interface value or a `nocopy` part; an optional of one of these | nothing | moved: `x` is a local binding, and it cannot be used until it is assigned again |
+
+For the types of the last row `x` must be a local binding of the function,
+declared with `val` or `var`. The move ends the binding: any later use is
+`E0337` until the binding is assigned again (which needs a `var`). An
+optional local is moved whole (`val t = o.take()` has the type of `o`) or,
+where a `null` test narrowed it, as the value the test found. The check
+runs in every build, with the borrow checker off, on or strict, and
+follows every path:
+
+- after an `if` or a `match` in which only some branches move the
+  binding, it is moved "on some paths" and equally unusable;
+- a `take()` in a loop of a binding declared outside the loop is an error
+  at the `take()` itself, unless every path through the body assigns the
+  binding again or leaves the loop;
+- a deferred block runs when its block is left, so a binding it reads
+  must not have been moved by then.
+
+The value's `drop` runs exactly once, where its new owner ends: a binding
+that was moved is not dropped at the end of its scope, and one that was
+moved on some paths is dropped on the others.
+
+```iron
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+object Canvas {
+    var shapes: [Shape]
+    var last: Shape?
+    init() {
+        self.shapes = []
+        self.last = null
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func main() {
+    var canvas = Canvas()
+    val a = make(2)
+    canvas.shapes.push(a.take())
+    var b = make(3)
+    canvas.last = b.take()
+    b = make(4)
+    val handle = shared b.take()
+    val found: Shape? = make(5)
+    if found != null {
+        canvas.shapes.push(found.take())
+    }
+    println("{canvas.shapes.len()} {canvas.last != null} {handle.area()}")
+}
+```
+
+```output
+2 true 16
+```
+
+A `take()` that cannot be written is `E0338`:
+
+- on a parameter: a parameter is lent, the caller owns the value and
+  drops it. Write `p.copy()`;
+- on a field or an element: the object or the list would go on existing
+  with a part that holds nothing. Take the whole binding, move an element
+  out with `pop()` or `remove()`, or write a copy;
+- on a binding that views a value owned elsewhere: a `for` variable, a
+  `match` payload, a binding narrowed by `is`, `self`, a global, a part of
+  a destructuring `val`;
+- on a binding that a closure or a `spawn` body mentions, and, inside a
+  closure, a `spawn` body, the body of a parallel loop or a deferred
+  block, on a binding declared outside it. To give a closure a value of its own, move it into a `var`
+  first (`var kept = x.take()`): a captured `var` lives as long as the
+  closures that use it (3.7);
+- on a binding whose address is taken anywhere in the function (a `*T`
+  made from it or from a part of it);
+- in an expression that has already read the binding
+  (`width(b.name, eat(b.take()))`): every operand is read before the
+  operation runs, and a read of a place is not a copy;
+- inside a `for` loop that runs over the binding or over a part of it.
+
+While a view of a list inside the binding is in use the move is `E0370`,
+and in a `match` arm that reads the payload of a part of the binding it is
+`E0377`, as an assignment of the binding would be.
 
 ### 6.9 Borrow checking
 
@@ -9145,6 +9255,8 @@ codes cited in this manual:
 | <!-- unreleased -->E0395 | a function with a `var` parameter used as a value, or a lambda with a `var` parameter (2.5, 5.2)<!-- /unreleased --> |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
+| E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1) |
+| E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a field, an element, a view, a global, a binding a closure or a pointer shares (6.8.1) |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
 | E0350, E0351 | static function called on a value; method called through the type name |
 | E0352, E0353 | implementor's function static where the interface's is not (or the reverse); implementor's parameters or result differ from the interface signature |

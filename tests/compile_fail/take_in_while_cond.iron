@@ -1,0 +1,24 @@
+-- The loop test runs again after the body moved the binding (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func main() {
+    var s = make(2)
+    var kept: [Shape] = []
+    while s.area() > 0 {
+        kept.push(s.take())
+    }
+    println("{kept.len()}")
+}

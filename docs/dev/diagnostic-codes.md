@@ -164,6 +164,8 @@ the invalid internal state being reported.
 | E0334 | `IRON_ERR_NOT_STRINGABLE` | Interpolated value has no text representation. | Interpolate an object without readonly `to_string`. | emitted |
 | E0335 | `IRON_ERR_LOOP_JUMP_OUTSIDE` | `break` or `continue` has no legal enclosing loop. | Put `break` in a lambda nested in a loop. | emitted |
 | E0336 | `IRON_ERR_RETURN_IN_DEFER` | `return` appears directly in deferred work. | `defer { return }` | emitted |
+| E0337 | `IRON_ERR_USE_AFTER_TAKE` | A local binding is used after `take()` moved its value out, on every path to the use or on some. | `val t = s.take()` then `s.area()`. | emitted |
+| E0338 | `IRON_ERR_TAKE_SOURCE` | `take()` names a value that cannot be moved from where it is. | `p.take()` on an interface parameter. | emitted |
 | E0345 | `IRON_ERR_GLOBAL_INIT_CYCLE` | Global initialization dependency graph has a cycle. | `val a = b` and `val b = a`. | emitted |
 | E0346 | `IRON_ERR_LIST_CHANGED_IN_LOOP` | A `for` loop body adds to, removes from or replaces the list it iterates (a lambda in the body is covered by the loop's run-time pin instead). | `for x in xs { xs.push(x) }` | emitted |
 | E0350 | `IRON_ERR_STATIC_ON_VALUE` | Static function is called through a value. | `value.parse(text)` for a static `parse`. | emitted |

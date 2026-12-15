@@ -1,0 +1,28 @@
+-- A closure may run more than once: it cannot move a binding of the
+-- function that wrote it (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func sink(s: Shape) -> Int {
+    return s.area()
+}
+
+func main() {
+    val s = make(2)
+    val f = func() -> Int {
+        return sink(s.take())
+    }
+    println("{f()}")
+}

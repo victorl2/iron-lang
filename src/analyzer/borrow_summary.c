@@ -832,7 +832,7 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
     if (call->kind != IRON_NODE_METHOD_CALL) return NULL;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
     if (!mc->object || !mc->method || mc->intrinsic || mc->is_memberwise ||
-        mc->is_builtin_copy || mc->is_builtin_to_string)
+        mc->is_builtin_copy || mc->is_builtin_to_string || (mc->moves_binding || mc->take_rejected))
         return NULL;
     /* `T.make(...)`: a static method, named through its type. */
     if (mc->object->kind == IRON_NODE_IDENT) {

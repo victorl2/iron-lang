@@ -364,6 +364,10 @@ typedef struct IronLIR_DropEntry_s {
      * the block's depth so it runs after the block's defers and drops on
      * every exit edge. */
     int             scope_leave;
+    /* The binding may have been moved by take() (#1473): the slot of a
+     * Bool that is true once its value has been moved out. The drop runs
+     * only while it is false. 0 (no such slot) for every other entry. */
+    IronLIR_ValueId moved_flag;
 } IronLIR_DropEntry;
 /* scope_leave value of the entry that ends a for loop's pin on its list. */
 #define DROP_ENTRY_ITER_UNPIN (-1)
@@ -447,6 +451,9 @@ typedef struct {
     /* `return x` of a local droppable binding moves it: the scope-exit drop
      * pump skips this slot while the return's cleanup runs. */
     IronLIR_ValueId moved_slot;
+    /* A local binding some take() moves, when it is dropped at scope
+     * exit: its `moved` flag slot (see IronLIR_DropEntry.moved_flag). */
+    struct { IronHIR_VarId key; IronLIR_ValueId value; } *take_flags;
     /* Lowering an object's init (fields start uninitialized). */
     bool            cur_is_init;
 
@@ -1142,155 +1149,185 @@ static IronLIR_ValueId take_from_owned_temp(HIR_to_LIR_Ctx *ctx, TempOwned **tem
  * Phase 26 POL-06 (Plan 26-02): IRON_TYPE_RC entries emit IRON_LIR_RC_RELEASE
  * (NOT a direct <Type>_drop call) — iron_rc_release decides whether to
  * invoke the destructor based on refcount, per RESEARCH §249 Anti-Pattern. */
+/* The drop of a binding take() may have moved runs only while the binding
+ * still holds its value (#1473): branch on its flag. Returns the block to
+ * continue in after the drop, or NULL when the entry has no flag. */
+static IronLIR_Block *begin_unless_moved(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId flag, Iron_Span span) {
+    if (flag == IRON_LIR_VALUE_INVALID || !ctx->current_block ||
+        block_is_terminated(ctx->current_block))
+        return NULL;
+    Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
+    IronLIR_ValueId moved = iron_lir_load(ctx->current_func, ctx->current_block, flag, bt, span)->id;
+    IronLIR_Block *live_b = new_block(ctx, make_label(ctx, "take_live"));
+    IronLIR_Block *join_b = new_block(ctx, make_label(ctx, "take_join"));
+    iron_lir_branch(ctx->current_func, ctx->current_block, moved, join_b->id, live_b->id, span);
+    switch_block(ctx, live_b);
+    return join_b;
+}
+
+static void end_unless_moved(HIR_to_LIR_Ctx *ctx, IronLIR_Block *join_b, Iron_Span span) {
+    if (!join_b) return;
+    if (ctx->current_block && !block_is_terminated(ctx->current_block))
+        iron_lir_jump(ctx->current_func, ctx->current_block, join_b->id, span);
+    switch_block(ctx, join_b);
+}
+
+static void emit_drop_entry(HIR_to_LIR_Ctx *ctx, IronLIR_DropEntry *entry, Iron_Span span) {
+    /* Phase 28 ARENA-04 (Plan 28-04): arena-pop scope marker. Emit
+     * IRON_LIR_ARENA_POP so the `in arena {}` block pops the TLS
+     * active-arena on this exit edge. Fires from BOTH emit_scope_defers
+     * (normal exit) and emit_defer_cleanup (early return), so the pop
+     * survives every exit edge (Pitfall 2). */
+    if (entry->is_arena_pop) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        iron_lir_arena_pop(ctx->current_func, ctx->current_block, span);
+        return;
+    }
+    if (entry->scope_leave > 0) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        iron_lir_scope_leave(ctx->current_func, ctx->current_block, entry->scope_leave, span);
+        return;
+    }
+    /* The end of a `for` loop's pin on the list it iterates (#734);
+     * alloca_id is the list value. */
+    if (entry->scope_leave == DROP_ENTRY_MAP_UNPIN) {
+        if (ctx->current_block && !block_is_terminated(ctx->current_block))
+            intr_call(ctx, "iron_list_iter_unpin", NULL, &entry->alloca_id, 1, NULL, false, span);
+        return;
+    }
+    if (entry->scope_leave == DROP_ENTRY_ITER_UNPIN) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        IronLIR_Instr *uref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
+                                                "$iter_unpin", NULL, span);
+        if (!uref) return;
+        IronLIR_ValueId uargs[1] = { entry->alloca_id };
+        iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
+        return;
+    }
+    /* Phase 37 rc-balance (M3): capturing-closure env teardown. Emit
+     * `<lifted>_env_drop(<closure>.env)` — the companion synthesized by
+     * emit_c.c's MAKE_CLOSURE arm releases each rc/weak-rc captured
+     * field (pairing the construct-time retains from the
+     * IRON_HIR_EXPR_CLOSURE arm) and frees the malloc'd env block.
+     * The emitter's CALL arm recognizes the `_env_drop` callee suffix
+     * and passes `<arg>.env` for the Iron_Closure argument. */
+    /* The frame's share of a mutable capture cell (#210): emit_c's CALL
+     * arm passes the slot's address to iron_cell_release. */
+    if (entry->is_cell) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        /* A cell holding a closure may be a self cycle (#246). */
+        bool holds_closure = entry->object_type && entry->object_type->kind == IRON_TYPE_FUNC;
+        IronLIR_Instr *cref = iron_lir_func_ref(ctx->current_func,
+            ctx->current_block, holds_closure ? "iron_cell_release_closure" : "iron_cell_release",
+            NULL, span);
+        if (!cref) return;
+        IronLIR_ValueId cargs[1] = { entry->alloca_id };
+        iron_lir_call(ctx->current_func, ctx->current_block,
+                      NULL, cref->id, cargs, 1, NULL, span);
+        return;
+    }
+    if (entry->env_drop_name) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        IronLIR_Instr *eref = iron_lir_func_ref(ctx->current_func,
+            ctx->current_block, entry->env_drop_name, NULL, span);
+        if (!eref) return;
+        IronLIR_ValueId eargs[1] = { entry->alloca_id };
+        iron_lir_call(ctx->current_func, ctx->current_block,
+                      NULL, eref->id, eargs, 1, NULL, span);
+        return;
+    }
+    if (!entry->object_type) return;
+    /* Phase 26 POL-06 (Plan 26-02): IRON_TYPE_RC scope-exit emits
+     * IRON_LIR_RC_RELEASE on the binding value — iron_rc_release runs
+     * the <TypeName>_rc_drop trampoline + free at refcount 0.
+     * Phase 27 POL-08 (Plan 27-03): IRON_TYPE_WEAK_RC mirrors with
+     * IRON_LIR_WEAK_RC_RELEASE (frees the header on the weak 1→0 edge).
+     * Phase 37 rc-balance:
+     *   (M1) NULLABLE(rc T) — upgrade() results — release the +1 strong
+     *        conditionally (emit_c.c guards on .has_value via the
+     *        NULLABLE type stamped on the release instruction).
+     *   (M4) mutable `var` bindings (is_direct_value == false) hold the
+     *        pointer in an alloca slot: LOAD the current value first so
+     *        the release sees the latest reassigned pointer. */
+    if (type_is_rc_like(entry->object_type)) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        IronLIR_ValueId v = entry->alloca_id;
+        if (!entry->is_direct_value) {
+            v = iron_lir_load(ctx->current_func, ctx->current_block,
+                              v, entry->object_type, span)->id;
+        }
+        emit_rc_release_for_type(ctx, entry->object_type, v, span);
+        return;
+    }
+    /* An owned list binding frees its list (and drops its elements)
+     * unless `return` moved it out. */
+    if (type_is_owned_list(entry->object_type)) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        if (entry->alloca_id == ctx->moved_slot) return;
+        emit_drop_glue_call(ctx, entry->alloca_id, span);
+        return;
+    }
+    /* A string binding releases its share of the characters (#182),
+     * a closure binding its share of the env (#190), unless `return`
+     * moved it out. */
+    if (type_is_counted_string(entry->object_type) || type_is_closure(entry->object_type)) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        if (entry->alloca_id == ctx->moved_slot) return;
+        emit_drop_glue_call(ctx, entry->alloca_id, span);
+        return;
+    }
+    /* An interface binding drops its payload (glue switches on the
+     * tag) unless `return` moved it out. */
+    if (entry->object_type->kind == IRON_TYPE_INTERFACE) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        if (entry->alloca_id == ctx->moved_slot) return;
+        emit_drop_glue_call(ctx, entry->alloca_id, span);
+        return;
+    }
+    /* A recursive enum frees its boxed payloads (#231). */
+    if (entry->object_type->kind == IRON_TYPE_ENUM) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        if (entry->alloca_id == ctx->moved_slot) return;
+        emit_drop_glue_call(ctx, entry->alloca_id, span);
+        return;
+    }
+    /* `T?` of an owning T drops its value, if any. */
+    if (entry->object_type->kind == IRON_TYPE_NULLABLE) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        if (entry->alloca_id == ctx->moved_slot) return;
+        emit_drop_glue_call(ctx, entry->alloca_id, span);
+        return;
+    }
+    /* A tuple drops its elements (#450) unless `return` moved it out. */
+    if (entry->object_type->kind == IRON_TYPE_TUPLE) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        if (entry->alloca_id == ctx->moved_slot) return;
+        emit_drop_glue_call(ctx, entry->alloca_id, span);
+        return;
+    }
+    /* A bounded vector / fixed-size array drops the elements it holds
+     * inline (#245) unless `return` moved it out. */
+    if (entry->object_type->kind == IRON_TYPE_ARRAY && entry->object_type->array.is_bounded) {
+        if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+        if (entry->alloca_id == ctx->moved_slot) return;
+        emit_drop_glue_call(ctx, entry->alloca_id, span);
+        return;
+    }
+    if (entry->object_type->kind != IRON_TYPE_OBJECT) return;
+    if (entry->alloca_id != ctx->moved_slot)
+        emit_owned_drop(ctx, entry->alloca_id, entry->object_type, span);
+}
+
 static void emit_drop_entries_at_depth(HIR_to_LIR_Ctx *ctx, int d, Iron_Span span) {
     if (!ctx->drop_stacks || d >= (int)arrlen(ctx->drop_stacks)) return;
-    IronLIR_DropEntry *drop_list = ctx->drop_stacks[d];
-    int n = (int)arrlen(drop_list);
+    int n = (int)arrlen(ctx->drop_stacks[d]);
     for (int i = n - 1; i >= 0; i--) {
-        IronLIR_DropEntry *entry = &drop_list[i];
-        /* Phase 28 ARENA-04 (Plan 28-04): arena-pop scope marker. Emit
-         * IRON_LIR_ARENA_POP so the `in arena {}` block pops the TLS
-         * active-arena on this exit edge. Fires from BOTH emit_scope_defers
-         * (normal exit) and emit_defer_cleanup (early return), so the pop
-         * survives every exit edge (Pitfall 2). */
-        if (entry->is_arena_pop) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            iron_lir_arena_pop(ctx->current_func, ctx->current_block, span);
-            continue;
-        }
-        if (entry->scope_leave > 0) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            iron_lir_scope_leave(ctx->current_func, ctx->current_block, entry->scope_leave, span);
-            continue;
-        }
-        /* The end of a `for` loop's pin on the list it iterates (#734);
-         * alloca_id is the list value. */
-        if (entry->scope_leave == DROP_ENTRY_MAP_UNPIN) {
-            if (ctx->current_block && !block_is_terminated(ctx->current_block))
-                intr_call(ctx, "iron_list_iter_unpin", NULL, &entry->alloca_id, 1, NULL, false, span);
-            continue;
-        }
-        if (entry->scope_leave == DROP_ENTRY_ITER_UNPIN) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            IronLIR_Instr *uref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
-                                                    "$iter_unpin", NULL, span);
-            if (!uref) continue;
-            IronLIR_ValueId uargs[1] = { entry->alloca_id };
-            iron_lir_call(ctx->current_func, ctx->current_block, NULL, uref->id, uargs, 1, NULL, span);
-            continue;
-        }
-        /* Phase 37 rc-balance (M3): capturing-closure env teardown. Emit
-         * `<lifted>_env_drop(<closure>.env)` — the companion synthesized by
-         * emit_c.c's MAKE_CLOSURE arm releases each rc/weak-rc captured
-         * field (pairing the construct-time retains from the
-         * IRON_HIR_EXPR_CLOSURE arm) and frees the malloc'd env block.
-         * The emitter's CALL arm recognizes the `_env_drop` callee suffix
-         * and passes `<arg>.env` for the Iron_Closure argument. */
-        /* The frame's share of a mutable capture cell (#210): emit_c's CALL
-         * arm passes the slot's address to iron_cell_release. */
-        if (entry->is_cell) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            /* A cell holding a closure may be a self cycle (#246). */
-            bool holds_closure = entry->object_type && entry->object_type->kind == IRON_TYPE_FUNC;
-            IronLIR_Instr *cref = iron_lir_func_ref(ctx->current_func,
-                ctx->current_block, holds_closure ? "iron_cell_release_closure" : "iron_cell_release",
-                NULL, span);
-            if (!cref) continue;
-            IronLIR_ValueId cargs[1] = { entry->alloca_id };
-            iron_lir_call(ctx->current_func, ctx->current_block,
-                          NULL, cref->id, cargs, 1, NULL, span);
-            continue;
-        }
-        if (entry->env_drop_name) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            IronLIR_Instr *eref = iron_lir_func_ref(ctx->current_func,
-                ctx->current_block, entry->env_drop_name, NULL, span);
-            if (!eref) continue;
-            IronLIR_ValueId eargs[1] = { entry->alloca_id };
-            iron_lir_call(ctx->current_func, ctx->current_block,
-                          NULL, eref->id, eargs, 1, NULL, span);
-            continue;
-        }
-        if (!entry->object_type) continue;
-        /* Phase 26 POL-06 (Plan 26-02): IRON_TYPE_RC scope-exit emits
-         * IRON_LIR_RC_RELEASE on the binding value — iron_rc_release runs
-         * the <TypeName>_rc_drop trampoline + free at refcount 0.
-         * Phase 27 POL-08 (Plan 27-03): IRON_TYPE_WEAK_RC mirrors with
-         * IRON_LIR_WEAK_RC_RELEASE (frees the header on the weak 1→0 edge).
-         * Phase 37 rc-balance:
-         *   (M1) NULLABLE(rc T) — upgrade() results — release the +1 strong
-         *        conditionally (emit_c.c guards on .has_value via the
-         *        NULLABLE type stamped on the release instruction).
-         *   (M4) mutable `var` bindings (is_direct_value == false) hold the
-         *        pointer in an alloca slot: LOAD the current value first so
-         *        the release sees the latest reassigned pointer. */
-        if (type_is_rc_like(entry->object_type)) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            IronLIR_ValueId v = entry->alloca_id;
-            if (!entry->is_direct_value) {
-                v = iron_lir_load(ctx->current_func, ctx->current_block,
-                                  v, entry->object_type, span)->id;
-            }
-            emit_rc_release_for_type(ctx, entry->object_type, v, span);
-            continue;
-        }
-        /* An owned list binding frees its list (and drops its elements)
-         * unless `return` moved it out. */
-        if (type_is_owned_list(entry->object_type)) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            if (entry->alloca_id == ctx->moved_slot) continue;
-            emit_drop_glue_call(ctx, entry->alloca_id, span);
-            continue;
-        }
-        /* A string binding releases its share of the characters (#182),
-         * a closure binding its share of the env (#190), unless `return`
-         * moved it out. */
-        if (type_is_counted_string(entry->object_type) || type_is_closure(entry->object_type)) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            if (entry->alloca_id == ctx->moved_slot) continue;
-            emit_drop_glue_call(ctx, entry->alloca_id, span);
-            continue;
-        }
-        /* An interface binding drops its payload (glue switches on the
-         * tag) unless `return` moved it out. */
-        if (entry->object_type->kind == IRON_TYPE_INTERFACE) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            if (entry->alloca_id == ctx->moved_slot) continue;
-            emit_drop_glue_call(ctx, entry->alloca_id, span);
-            continue;
-        }
-        /* A recursive enum frees its boxed payloads (#231). */
-        if (entry->object_type->kind == IRON_TYPE_ENUM) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            if (entry->alloca_id == ctx->moved_slot) continue;
-            emit_drop_glue_call(ctx, entry->alloca_id, span);
-            continue;
-        }
-        /* `T?` of an owning T drops its value, if any. */
-        if (entry->object_type->kind == IRON_TYPE_NULLABLE) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            if (entry->alloca_id == ctx->moved_slot) continue;
-            emit_drop_glue_call(ctx, entry->alloca_id, span);
-            continue;
-        }
-        /* A tuple drops its elements (#450) unless `return` moved it out. */
-        if (entry->object_type->kind == IRON_TYPE_TUPLE) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            if (entry->alloca_id == ctx->moved_slot) continue;
-            emit_drop_glue_call(ctx, entry->alloca_id, span);
-            continue;
-        }
-        /* A bounded vector / fixed-size array drops the elements it holds
-         * inline (#245) unless `return` moved it out. */
-        if (entry->object_type->kind == IRON_TYPE_ARRAY && entry->object_type->array.is_bounded) {
-            if (!ctx->current_block || block_is_terminated(ctx->current_block)) continue;
-            if (entry->alloca_id == ctx->moved_slot) continue;
-            emit_drop_glue_call(ctx, entry->alloca_id, span);
-            continue;
-        }
-        if (entry->object_type->kind != IRON_TYPE_OBJECT) continue;
-        if (entry->alloca_id != ctx->moved_slot)
-            emit_owned_drop(ctx, entry->alloca_id, entry->object_type, span);
+        /* (By value: emitting a drop does not grow this list, but the
+         * blocks it opens must not hold a pointer into it.) */
+        IronLIR_DropEntry entry = ctx->drop_stacks[d][i];
+        IronLIR_Block *join_b = begin_unless_moved(ctx, entry.moved_flag, span);
+        emit_drop_entry(ctx, &entry, span);
+        end_unless_moved(ctx, join_b, span);
     }
 }
 
@@ -3133,6 +3170,43 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             IronHIR_Expr *src = expr->method_call.object;
             IronLIR_ValueId v = lower_expr(ctx, src);
             return copy_for_new_owner(ctx, src, v, expr->type, span);
+        }
+        /* `x.take()` that moves a value out of its place (#1473): the
+         * value as it is, with no copy, and the place holds nothing. With
+         * no argument the place is a local binding that ends: its storage
+         * is zeroed (a stale unchecked pointer to it then reads zeroes, not
+         * the value that moved) and its flag, if it has a scope-exit drop,
+         * says so. */
+        if (expr->method_call.method &&
+            strcmp(expr->method_call.method, "$take") == 0) {
+            IronHIR_Expr *src = expr->method_call.object;
+            IronLIR_ValueId v = lower_expr(ctx, src);
+            if (!ctx->current_block || block_is_terminated(ctx->current_block)) return v;
+            const IronHIR_Expr *binding = src->kind == IRON_HIR_EXPR_CAST ? src->cast.value : src;
+            if (binding && binding->kind == IRON_HIR_EXPR_IDENT) {
+                IronHIR_VarId tv = binding->ident.var_id;
+                ptrdiff_t tai = hmgeti(ctx->var_alloca_map, tv);
+                if (tai >= 0) {
+                    IronLIR_ValueId slot = ctx->var_alloca_map[tai].value;
+                    IronLIR_Instr *sd = slot < (IronLIR_ValueId)arrlen(ctx->current_func->value_table)
+                        ? ctx->current_func->value_table[slot] : NULL;
+                    Iron_Type *st = sd && sd->kind == IRON_LIR_ALLOCA && sd->alloca.alloc_type
+                        ? sd->alloca.alloc_type : binding->type;
+                    IronLIR_Instr *z = iron_lir_const_null(ctx->current_func, ctx->current_block,
+                                                           st, span);
+                    iron_lir_store(ctx->current_func, ctx->current_block, slot, z->id, span);
+                }
+                ptrdiff_t tfi = hmgeti(ctx->take_flags, tv);
+                if (tfi >= 0) {
+                    Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
+                    IronLIR_Instr *yes = iron_lir_const_bool(ctx->current_func, ctx->current_block,
+                                                             true, bt, span);
+                    iron_lir_store(ctx->current_func, ctx->current_block,
+                                   ctx->take_flags[tfi].value, yes->id, span);
+                }
+                return v;
+            }
+            return v;
         }
         /* `$opt_to_string(p, v.to_string())` (hir_lower, #451): an
          * interpolated T? of an object. p is evaluated once; when it is not
@@ -5111,7 +5185,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
                     /* (The type tells the pump whether the cell holds a
                      * closure, #246.) */
-                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, true, 0 };
+                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, true, 0, 0 };
                     arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
                 }
             }
@@ -5134,7 +5208,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                  * initializer (the handle assigned later leaked). */
                 if (type_is_rc_like(type) && ctx->defer_depth > 0 && ctx->drop_stacks &&
                     ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
-                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0 };
+                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
                     arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
                 }
             }
@@ -5163,7 +5237,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 if (!boxed && type_is_rc_like(type) && ctx->defer_depth > 0 &&
                     ctx->drop_stacks &&
                     ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
-                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0 };
+                    IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
                     arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
                 }
             }
@@ -5175,7 +5249,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (!boxed && !var_is_capture(ctx, vid) && !var_enum_borrows &&
                 type_needs_drop(type, ctx->program) && ctx->defer_depth > 0 &&
                 ctx->drop_stacks && ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
-                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0 };
+                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             }
         } else if (type && type->kind == IRON_TYPE_INTERFACE) {
@@ -5207,7 +5281,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (!var_is_capture(ctx, vid) && !stmt->let.borrows &&
                 type_needs_drop(type, ctx->program) && ctx->defer_depth > 0 &&
                 ctx->drop_stacks && ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
-                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0 };
+                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             }
         } else {
@@ -5268,7 +5342,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 }
                 emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
                 /* Push drop entry using alloca_id (is_direct_value=false → &alloca) */
-                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0 };
+                IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0 };
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             } else {
                 if (stmt->let.init) {
@@ -5331,10 +5405,33 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                         if (!rc_expr_transfers_ownership(stmt->let.init)) {
                             emit_rc_retain_for_type(ctx, type, init_val, span);
                         }
-                        IronLIR_DropEntry de = { init_val, type, true, false, NULL, false, 0 };
+                        IronLIR_DropEntry de = { init_val, type, true, false, NULL, false, 0, 0 };
                         arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
                     }
                 }
+            }
+        }
+        /* A binding some take() moves (#1473): its scope-exit drop tests a
+         * flag, false from here, that take() sets. (A binding with no
+         * drop needs none: moving it is reading it.) */
+        if (ctx->hir->name_table[vid].is_taken && drops_before >= 0 &&
+            let_depth <= (int)arrlen(ctx->drop_stacks) &&
+            hmgeti(ctx->var_alloca_map, vid) >= 0 &&
+            ctx->current_block && !block_is_terminated(ctx->current_block)) {
+            IronLIR_ValueId slot = hmget(ctx->var_alloca_map, vid);
+            IronLIR_DropEntry *list = ctx->drop_stacks[let_depth - 1];
+            for (int di = drops_before; di < (int)arrlen(list); di++) {
+                if (list[di].alloca_id != slot || list[di].is_direct_value || list[di].is_cell ||
+                    list[di].is_arena_pop || list[di].scope_leave || list[di].env_drop_name)
+                    continue;
+                Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
+                IronLIR_ValueId flag = emit_alloca_in_entry(ctx, bt, "__moved", span);
+                IronLIR_Instr *no = iron_lir_const_bool(ctx->current_func, ctx->current_block,
+                                                        false, bt, span);
+                iron_lir_store(ctx->current_func, ctx->current_block, flag, no->id, span);
+                list[di].moved_flag = flag;
+                hmput(ctx->take_flags, vid, flag);
+                break;
             }
         }
         /* The binding is destroyed at scope exit and its destruction can
@@ -5443,7 +5540,15 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                              copy_t, span);
                     bool module_init = ctx->current_func && ctx->current_func->name &&
                         strcmp(ctx->current_func->name, "__iron_module_init") == 0;
-                    if (!module_init) emit_owned_drop(ctx, slot, tgt_type, span);
+                    /* (A binding take() may have moved is dropped only if
+                     * it still holds its value, #1473.) */
+                    if (!module_init) {
+                        ptrdiff_t tfi = ai >= 0 ? hmgeti(ctx->take_flags, vid) : -1;
+                        IronLIR_Block *join_b = tfi >= 0
+                            ? begin_unless_moved(ctx, ctx->take_flags[tfi].value, span) : NULL;
+                        emit_owned_drop(ctx, slot, tgt_type, span);
+                        end_unless_moved(ctx, join_b, span);
+                    }
                 } else if (!tgt_rc) {
                     val = copy_for_new_owner(ctx, stmt->assign.value, val,
                                              copy_t, span);
@@ -5465,6 +5570,15 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                slot, val, span);
                 if (tgt_rc && old_val != IRON_LIR_VALUE_INVALID) {
                     emit_rc_release_for_type(ctx, tgt_type, old_val, span);
+                }
+                /* The binding holds a value again. */
+                if (ai >= 0 && hmgeti(ctx->take_flags, vid) >= 0 && ctx->current_block &&
+                    !block_is_terminated(ctx->current_block)) {
+                    Iron_Type *bt = iron_type_make_primitive(IRON_TYPE_BOOL);
+                    IronLIR_Instr *no = iron_lir_const_bool(ctx->current_func, ctx->current_block,
+                                                            false, bt, span);
+                    iron_lir_store(ctx->current_func, ctx->current_block,
+                                   hmget(ctx->take_flags, vid), no->id, span);
                 }
             }
         } else if (target->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
@@ -5758,7 +5872,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         if (arrlen(iter_temps) == 1 && iter_temps[0].is_slot) {
             push_defer_scope(ctx);
             iter_scope_depth = ctx->defer_depth;
-            IronLIR_DropEntry de = { iter_temps[0].value, iter_temps[0].type, false, false, NULL, false, 0 };
+            IronLIR_DropEntry de = { iter_temps[0].value, iter_temps[0].type, false, false, NULL, false, 0, 0 };
             arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
             arrfree(iter_temps);
             iter_temps = NULL;
@@ -6406,7 +6520,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         int arena_base_depth = ctx->defer_depth;
         /* Register the arena-pop marker so every exit edge runs the pop. */
         if (ctx->drop_stacks && arena_base_depth <= (int)arrlen(ctx->drop_stacks)) {
-            IronLIR_DropEntry pop_entry = { IRON_LIR_VALUE_INVALID, NULL, false, true, NULL, false, 0 };
+            IronLIR_DropEntry pop_entry = { IRON_LIR_VALUE_INVALID, NULL, false, true, NULL, false, 0, 0 };
             arrput(ctx->drop_stacks[arena_base_depth - 1], pop_entry);
         }
         lower_block_stmts(ctx, stmt->in_arena.body);
@@ -6661,6 +6775,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
 
     /* Reset per-function maps */
     hmfree(ctx->var_alloca_map);
+    hmfree(ctx->take_flags);
     hmfree(ctx->val_binding_map);
     hmfree(ctx->payload_aliases);
     ctx->payload_aliases = NULL;
@@ -7474,6 +7589,7 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
     /* Fresh per-function state (mirrors flatten_func). */
     shfree(ctx->global_slot_map);  ctx->global_slot_map = NULL;
     hmfree(ctx->var_alloca_map);   ctx->var_alloca_map  = NULL;
+    hmfree(ctx->take_flags);       ctx->take_flags      = NULL;
     hmfree(ctx->val_binding_map);  ctx->val_binding_map = NULL;
     hmfree(ctx->payload_aliases);  ctx->payload_aliases = NULL;
     hmfree(ctx->param_map);        ctx->param_map       = NULL;
@@ -7486,7 +7602,7 @@ static void synthesize_module_deinit(HIR_to_LIR_Ctx *ctx) {
          * A global of a library is dropped by the library. */
         if (g->const_init || g->is_library_decl || !global_needs_cleanup(ctx, g->type)) continue;
         IronLIR_ValueId slot = get_global_slot(ctx, g);
-        IronLIR_DropEntry de = { slot, g->type, false, false, NULL, false, 0 };
+        IronLIR_DropEntry de = { slot, g->type, false, false, NULL, false, 0, 0 };
         arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
         span0 = g->span;
     }
@@ -7572,6 +7688,7 @@ IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
     /* ── Cleanup context ── */
     hmfree(ctx.loop_vars);
     hmfree(ctx.var_alloca_map);
+    hmfree(ctx.take_flags);
     hmfree(ctx.val_binding_map);
     hmfree(ctx.payload_aliases);
     hmfree(ctx.param_map);

@@ -6935,6 +6935,157 @@ static bool copy_gives_the_value(TypeCtx *ctx, const Iron_Type *t) {
     }
 }
 
+static bool reject_narrowed_view_write(TypeCtx *ctx, Iron_Node *root, Iron_Span span);
+static Iron_Type *narrowing_get(TypeCtx *ctx, const char *name);
+static void narrowing_kill(TypeCtx *ctx, const char *name);
+static bool arg_source_is_mutable(TypeCtx *ctx, Iron_Node *arg);
+static bool is_task_handle(const Iron_Type *type);
+
+/* A value that is never copied implicitly (manual 6.8): one that owns a
+ * list, is or holds an interface value, or is or holds a nocopy part. */
+static bool never_copied_implicitly(const Iron_Type *t) {
+    return t && (iron_type_owns_list(t) || iron_type_holds_interface(t) ||
+                 iron_type_nocopy_part(t) != NULL);
+}
+
+/* The runtime's own resources: reference counted behind their value, with
+ * destroy helpers of their own. Their bindings are not moved by take(). */
+static bool runtime_resource_object(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
+    static const char *const names[] = {
+        "Box", "Mutex", "MutexGuard", "RWLock", "RWReadGuard", "RWWriteGuard",
+        "Channel", "FileHandle", "Arena", "StringBuilder",
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strcmp(t->object.decl->name, names[i]) == 0) return true;
+    return false;
+}
+
+static void take_source_error(TypeCtx *ctx, Iron_MethodCallExpr *mc, const char *why,
+                              const char *help) {
+    mc->take_rejected = true;
+    char msg[384];
+    snprintf(msg, sizeof(msg), "cannot take() '%s': %s",
+             iron_ownership_expr(mc->object, ctx->arena), why);
+    emit_error(ctx, IRON_ERR_TAKE_SOURCE, mc->span, msg, help);
+}
+
+/* `x.take()` on a value that is never copied implicitly (#1473): the
+ * value moves out of its place to whatever receives the call's result.
+ *
+ *   - `T?`: the place keeps null and stays usable; it must be mutable.
+ *   - any other such type has no empty state: only a local binding of
+ *     this function can be moved, and it is consumed (the flow check in
+ *     take_check.c reports a later use, in every build).
+ *
+ * Returns the result type, or NULL when this is not that take(): a list,
+ * a map, a set and a task handle keep theirs, an object or an interface
+ * that declares a method named take keeps it, and a type that is copied
+ * implicitly has none (E0220 below). */
+static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_Type *recv_t) {
+    if (!recv_t || recv_t->kind == IRON_TYPE_ERROR || receiver_names_type(mc->object)) return NULL;
+    Iron_Ident *id = mc->object->kind == IRON_NODE_IDENT ? (Iron_Ident *)mc->object : NULL;
+    Iron_Symbol *sym = id ? (id->resolved_sym ? id->resolved_sym : tc_lookup(ctx, id->name)) : NULL;
+    /* `if o != null { o.take() }`: the binding is the optional, and the
+     * value moved out is the one the test found. */
+    Iron_Type *declared = recv_t;
+    bool not_null = false;
+    Iron_Symbol *typed = id && id->name ? tc_lookup(ctx, id->name) : NULL;
+    Iron_Type *written = typed && typed->type ? typed->type : sym ? sym->type : NULL;
+    if (id && written && written->kind == IRON_TYPE_NULLABLE &&
+        recv_t->kind != IRON_TYPE_NULLABLE && iron_type_equals(written->nullable.inner, recv_t)) {
+        declared = written;
+        not_null = true;
+    }
+    const Iron_Type *t = declared;
+    const Iron_Type *named = t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
+    /* A handle, a task handle, a list, a map and a set keep the take() (or
+     * the lack of one) they have, also behind an optional and where a
+     * null test narrowed it: `if xs != null { xs.take() }` empties xs. */
+    if (!named) return NULL;
+    if (named->kind == IRON_TYPE_RC || named->kind == IRON_TYPE_WEAK_RC ||
+        named->kind == IRON_TYPE_PTR || named->kind == IRON_TYPE_GENERIC_PARAM)
+        return NULL;
+    if (is_task_handle(named) || hash_container_kind(named)) return NULL;
+    if (named->kind == IRON_TYPE_ARRAY && named->array.size < 0 && !named->array.is_bounded)
+        return NULL;
+    if (named && named->kind == IRON_TYPE_OBJECT && named->object.decl &&
+        object_declares_method(ctx, named->object.decl->name, "take"))
+        return NULL;
+    if (named && named->kind == IRON_TYPE_INTERFACE && named->interface.decl) {
+        Iron_InterfaceDecl *idl = named->interface.decl;
+        for (int i = 0; i < idl->method_count; i++) {
+            Iron_FuncDecl *sig = (Iron_FuncDecl *)idl->method_sigs[i];
+            if (sig && sig->name && strcmp(sig->name, "take") == 0) return NULL;
+        }
+    }
+    if (!never_copied_implicitly(t)) return NULL;
+
+    if (!is_lvalue_expression(mc->object)) {
+        take_source_error(ctx, mc, "it is not a place: the value is already a fresh one",
+                          "use the value itself");
+        return recv_t;
+    }
+    if (id && !not_null && id->name && narrowing_get(ctx, id->name)) {
+        take_source_error(ctx, mc, "here it is a view of the value, narrowed by `is`",
+                          "take it outside the type test");
+        return recv_t;
+    }
+
+    /* A local binding of this function, or nothing: only there can the
+     * checker say on every path whether the value is still in the place. */
+    char why[256];
+    if (runtime_resource_object(t)) {
+        snprintf(why, sizeof(why), "a %s is a resource of the runtime and stays where it was made",
+                 t->object.decl->name);
+        take_source_error(ctx, mc, why, "construct it where it is kept, or share it with `shared`");
+        return recv_t;
+    }
+    if (!id) {
+        bool element = mc->object->kind == IRON_NODE_INDEX;
+        snprintf(why, sizeof(why), "take() moves a value out of a local binding, and a%s has no "
+                 "way to say that its value is gone", element ? "n element" : " field");
+        take_source_error(ctx, mc, why, element
+                          ? "move the element out with remove() or pop(), or write a copy"
+                          : "take the whole binding, or write a copy");
+        return recv_t;
+    }
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (id->name && strcmp(id->name, "self") == 0) {
+        take_source_error(ctx, mc, "a method does not own its receiver", NULL);
+        return recv_t;
+    }
+    if (sym && sym->sym_kind == IRON_SYM_PARAM) {
+        char help[320];
+        snprintf(help, sizeof(help), "write %s.copy() for a value of your own", id->name);
+        take_source_error(ctx, mc, "a parameter is lent by the caller, which still owns the value and drops it",
+                          iron_arena_strdup(ctx->arena, help, strlen(help)));
+        return recv_t;
+    }
+    bool local = sym && sym->sym_kind == IRON_SYM_VARIABLE && d &&
+                 ((d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global &&
+                   ((const Iron_ValDecl *)d)->binding_count == 0) ||
+                  (d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global));
+    if (!local) {
+        bool global = d && ((d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) ||
+                            (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global));
+        if (global)
+            take_source_error(ctx, mc, "a global is reachable from every function, so none can end it",
+                              "write a copy");
+        else if (d && d->kind == IRON_NODE_VAL_DECL)
+            take_source_error(ctx, mc, "a binding of a destructuring `val` cannot be moved",
+                              "bind the part to a `val` of its own where it is made");
+        else
+            take_source_error(ctx, mc, "it views a value that something else owns (a loop variable, a match payload)",
+                              "write a copy, or move the value out of its owner");
+        return recv_t;
+    }
+    (void)iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "take()", "consume");
+    mc->moves_binding = true;
+    if (ctx->program) ctx->program->has_binding_take = true;
+    return recv_t;
+}
+
 /* ── The methods of Result[T, E] (#1868) ─────────────────────────────────
  *
  * An enum declares no methods (manual 5.6). The prelude's Result is the
@@ -9096,6 +9247,11 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                     }
                     mc->is_task_take = true;
                     mc->resolved_type = result = recv_t;
+                    break;
+                }
+                Iron_Type *moved = check_value_take(ctx, mc, recv_t);
+                if (moved) {
+                    mc->resolved_type = result = moved;
                     break;
                 }
             }

@@ -1,0 +1,30 @@
+-- A lambda written after the move changes nothing for the binding (#1473).
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int {
+        return self.side * self.side
+    }
+}
+
+func make(n: Int) -> Shape {
+    return Square(n)
+}
+
+func sink(s: Shape) -> Int {
+    return s.area()
+}
+
+func wrap(s: Shape) -> [Int] {
+    return [s.area()]
+}
+
+func main() {
+    val s = make(1)
+    println("{sink(s.take())}")
+    val f = func() -> Int { return 1 }
+    println("{f()} {s.area()}")
+}
