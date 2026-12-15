@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# Run the raylib binding's tests: programs that are built, run and compared
+# with their expected output, where the rest of the suite only compiles
+# programs that import raylib.
+#
+#   run.sh IRONC nowindow   tests/raylib/nowindow/*.iron: parts of the binding
+#                           that need no window (math, colours, images, text
+#                           helpers, calls made before a window exists).
+#   run.sh IRONC window     tests/raylib/window/*.iron under a headless X
+#                           display (Xvfb) with software OpenGL (llvmpipe):
+#                           window, input, drawing, text, textures, shaders,
+#                           timing, resource lifetimes.
+#   run.sh IRONC examples   every example listed in tests/raylib/examples.txt,
+#                           run for one frame under the same display; its
+#                           screenshot is compared with the stored
+#                           docs/site/public/raylib/examples/screenshots/
+#                           <name>.png, the picture the guide shows.
+#
+# A test is `<name>.iron` with `<name>.expected` beside it (standard output;
+# raylib's own log lines are dropped before the comparison). Lines of the
+# form `-- key: value` in the first comment block of a test set:
+#   -- requires-file: PATH   skip the test when PATH does not exist
+#   -- inject: ACTION...     run tests/raylib/xinject with these actions
+#                            while the program runs (keyboard, mouse)
+#   -- exit: N               the exit status the program must end with
+#   -- stderr: TEXT          text the program's standard error must contain
+#
+# The C prototypes the compiler emitted for each program built here are also
+# compared with src/stdlib/iron_raylib.h (check_shim_abi.py --emitted).
+#
+# UPDATE_SCREENSHOTS=1 rewrites the stored screenshots, and
+# UPDATE_EXPECTED=1 the .expected files, from the current run.
+# A third argument restricts the run to tests whose name contains it.
+# Exit status: 0 passed, 1 failed, 77 skipped (no Xvfb).
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${HERE}/../.." && pwd)"
+IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+MODE="${2:?mode: nowindow, window or examples}"
+FILTER="${3:-}"
+SHOTS="${ROOT}/docs/site/public/raylib/examples/screenshots"
+SCREEN="-screen 0 1280x800x24"
+TIMEOUT_S=120
+
+WORK="$(mktemp -d -t iron-raylib-XXXXXX)"
+trap 'rm -rf "${WORK}"' EXIT
+PASS=0; FAIL=0; SKIP=0
+
+need_display() {
+    if ! command -v xvfb-run >/dev/null 2>&1 || ! command -v Xvfb >/dev/null 2>&1; then
+        echo "SKIP: Xvfb is not installed (apt-get install xvfb libgl1-mesa-dri)"
+        exit 77
+    fi
+    # One frame of nothing: a display without a usable OpenGL is a skip too.
+    export LIBGL_ALWAYS_SOFTWARE=1
+}
+
+directive() {  # directive FILE KEY -> value(s), one per line
+    sed -n "s/^-- $2: //p" "$1"
+}
+
+build() {  # build SOURCE NAME -> ${WORK}/NAME/NAME, prototypes checked
+    local src="$1" name="$2" dir="${WORK}/$2"
+    mkdir -p "${dir}"
+    cp "${src}" "${dir}/${name}.iron"
+    if ! (cd "${dir}" && "${IRONC}" build "${name}.iron" >build.log 2>&1); then
+        echo "FAIL ${name}: does not build"
+        sed 's/^/    /' "${dir}/build.log" | head -40
+        return 1
+    fi
+    if ! (cd "${dir}" && "${IRONC}" build --emit-c "${name}.iron" >emit.log 2>&1 &&
+          python3 "${HERE}/check_shim_abi.py" "${ROOT}" --emitted ".iron-build/${name}.c" >abi.log 2>&1); then
+        echo "FAIL ${name}: the compiler and iron_raylib.h disagree on a shim"
+        sed 's/^/    /' "${dir}/abi.log" "${dir}/emit.log" | head -20
+        return 1
+    fi
+    return 0
+}
+
+compare_output() {  # compare_output NAME EXPECTED ACTUAL
+    local name="$1" expected="$2" actual="$3"
+    grep -v -E '^(INFO|WARNING|DEBUG|TRACE): |^    > ' "${actual}" > "${actual}.clean" || true
+    if [ "${UPDATE_EXPECTED:-0}" = "1" ]; then
+        cp "${actual}.clean" "${expected}"
+    fi
+    if ! diff -u "${expected}" "${actual}.clean" > "${actual}.diff" 2>&1; then
+        echo "FAIL ${name}: output differs from $(basename "${expected}")"
+        sed 's/^/    /' "${actual}.diff" | head -60
+        return 1
+    fi
+    return 0
+}
+
+run_program() {  # run_program MODE SRC
+    local mode="$1" src="$2"
+    local name; name="$(basename "${src}" .iron)"
+    local expected="${src%.iron}.expected"
+    local need; need="$(directive "${src}" requires-file)"
+    if [ -n "${need}" ] && [ ! -e "${need}" ]; then
+        echo "SKIP ${name}: ${need} is not on this machine"
+        SKIP=$((SKIP + 1)); return
+    fi
+    if ! build "${src}" "${name}"; then FAIL=$((FAIL + 1)); return; fi
+    local bin="${WORK}/${name}/${name}" out="${WORK}/${name}/stdout" err="${WORK}/${name}/stderr"
+    local want_exit; want_exit="$(directive "${src}" exit)"; want_exit="${want_exit:-0}"
+    local inject; inject="$(directive "${src}" inject | tr '\n' ' ')"
+    local status=0
+    if [ "${mode}" = "window" ]; then
+        if [ -n "${inject}" ]; then
+            cat > "${WORK}/${name}/with_input.sh" <<EOF
+#!/bin/sh
+"${WORK}/xinject" ${inject} &
+exec "\$@"
+EOF
+            chmod +x "${WORK}/${name}/with_input.sh"
+            (cd "${ROOT}" && IRON_RAYLIB_EXIT_AFTER_FRAMES=3000 timeout "${TIMEOUT_S}" \
+                xvfb-run -a -s "${SCREEN}" "${WORK}/${name}/with_input.sh" "${bin}" >"${out}" 2>"${err}") || status=$?
+        else
+            (cd "${ROOT}" && timeout "${TIMEOUT_S}" xvfb-run -a -s "${SCREEN}" "${bin}" >"${out}" 2>"${err}") || status=$?
+        fi
+    else
+        (cd "${ROOT}" && env -u DISPLAY -u WAYLAND_DISPLAY timeout "${TIMEOUT_S}" "${bin}" >"${out}" 2>"${err}") || status=$?
+    fi
+    if [ "${status}" != "${want_exit}" ]; then
+        echo "FAIL ${name}: exit status ${status}, expected ${want_exit}"
+        tail -15 "${out}" "${err}" | sed 's/^/    /'
+        FAIL=$((FAIL + 1)); return
+    fi
+    local text
+    while IFS= read -r text; do
+        [ -z "${text}" ] && continue
+        if ! grep -q -F -- "${text}" "${err}"; then
+            echo "FAIL ${name}: standard error does not contain: ${text}"
+            tail -15 "${err}" | sed 's/^/    /'
+            FAIL=$((FAIL + 1)); return
+        fi
+    done <<< "$(directive "${src}" stderr)"
+    if ! compare_output "${name}" "${expected}" "${out}"; then FAIL=$((FAIL + 1)); return; fi
+    echo "PASS ${name}"
+    PASS=$((PASS + 1))
+}
+
+run_example() {  # run_example NAME
+    local name="$1" src="${ROOT}/examples/$1/$1.iron"
+    local stored="${SHOTS}/${name}.png" shot="${WORK}/${name}.png"
+    if ! build "${src}" "${name}"; then FAIL=$((FAIL + 1)); return; fi
+    local status=0
+    (cd "${ROOT}" && IRON_RAYLIB_SCREENSHOT="${shot}" timeout "${TIMEOUT_S}" \
+        xvfb-run -a -s "${SCREEN}" "${WORK}/${name}/${name}" >"${WORK}/${name}/stdout" 2>"${WORK}/${name}/stderr") || status=$?
+    if [ "${status}" != "0" ] || [ ! -s "${shot}" ]; then
+        echo "FAIL ${name}: exit status ${status}, screenshot $([ -s "${shot}" ] && echo written || echo missing)"
+        tail -15 "${WORK}/${name}/stdout" "${WORK}/${name}/stderr" | sed 's/^/    /'
+        FAIL=$((FAIL + 1)); return
+    fi
+    if [ "${UPDATE_SCREENSHOTS:-0}" = "1" ]; then cp "${shot}" "${stored}"; fi
+    if [ ! -f "${stored}" ]; then
+        echo "FAIL ${name}: no stored screenshot (run with UPDATE_SCREENSHOTS=1 and look at the picture)"
+        FAIL=$((FAIL + 1)); return
+    fi
+    local verdict
+    if ! verdict="$(python3 "${HERE}/png_compare.py" "${stored}" "${shot}")"; then
+        local kept="${IRON_RAYLIB_FAILED_DIR:-${TMPDIR:-/tmp}/iron-raylib-failed}"
+        mkdir -p "${kept}" && cp "${shot}" "${kept}/${name}.png"
+        echo "FAIL ${name}: ${verdict} (the new picture is ${kept}/${name}.png)"
+        FAIL=$((FAIL + 1)); return
+    fi
+    echo "PASS ${name}: ${verdict}"
+    PASS=$((PASS + 1))
+}
+
+case "${MODE}" in
+    nowindow)
+        for src in "${HERE}"/nowindow/*.iron; do
+            case "$(basename "${src}")" in *"${FILTER}"*) run_program nowindow "${src}";; esac
+        done ;;
+    window)
+        need_display
+        if ! ${CC:-cc} -O1 -o "${WORK}/xinject" "${HERE}/xinject.c" -lX11 >"${WORK}/xinject.log" 2>&1; then
+            echo "FAIL xinject: does not build"; sed 's/^/    /' "${WORK}/xinject.log" | head -20
+            FAIL=$((FAIL + 1))
+        fi
+        for src in "${HERE}"/window/*.iron; do
+            case "$(basename "${src}")" in *"${FILTER}"*) run_program window "${src}";; esac
+        done ;;
+    examples)
+        need_display
+        while read -r name; do
+            case "${name}" in ''|'#'*) continue;; esac
+            case "${name}" in *"${FILTER}"*) run_example "${name}";; esac
+        done < "${HERE}/examples.txt"
+        # An example that imports raylib and is not listed is not covered.
+        for src in "${ROOT}"/examples/*/*.iron; do
+            name="$(basename "${src}" .iron)"
+            if grep -q '^import raylib' "${src}" && ! grep -q -x "${name}" "${HERE}/examples.txt"; then
+                echo "FAIL ${name}: imports raylib and is not listed in tests/raylib/examples.txt"
+                FAIL=$((FAIL + 1))
+            fi
+        done ;;
+    *) echo "unknown mode ${MODE}"; exit 2 ;;
+esac
+
+echo "raylib ${MODE}: ${PASS} passed, ${FAIL} failed, ${SKIP} skipped"
+if [ "${FAIL}" -ne 0 ]; then exit 1; fi
+if [ "${PASS}" -eq 0 ]; then echo "nothing ran"; exit 1; fi
+echo "raylib ${MODE} OK"

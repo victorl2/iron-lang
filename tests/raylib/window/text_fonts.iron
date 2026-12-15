@@ -1,0 +1,58 @@
+-- Text: UTF-8 helpers, the built-in font, and a TrueType font loaded with
+-- the code points of a string that is not ASCII, drawn and read back.
+-- requires-file: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+
+import raylib
+
+func count_lit(img: Image, w: Int, h: Int) -> Int {
+    var n = 0
+    for y in range(h) {
+        for x in range(w) {
+            val c = img.get_color(Int32(x), Int32(y))
+            if c.r > UInt8(128) { n = n + 1 }
+        }
+    }
+    return n
+}
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.WARNING)
+    Window.init(Int32(320), Int32(240), "text_fonts")
+    val s = "Ação €5 → ok"
+    println("codepoints {Text.codepoint_count(s)} bytes {s.len()}")
+    val cps = Text.load_codepoints(s)
+    println("cps {cps.len()} first {cps[0]} c3 {cps[1]} euro {cps[5]}")
+    println("utf8 '{Text.load_utf8(cps)}' '{Text.codepoint_to_utf8(Int32(8364))}'")
+    println("default measure {Text.measure("hello", Int32(20))}")
+    val f0 = Font.default()
+    println("default glyphs {f0.glyphCount} base {f0.baseSize} has_ç {f0.get_glyph_index(Int32(231))} has_€ {f0.get_glyph_index(Int32(8364))} q {f0.get_glyph_index(Int32(63))}")
+
+    val font = Font.load_ex("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", Int32(32), cps)
+    println("font valid {font.is_valid()} glyphs {font.glyphCount} base {font.baseSize}")
+    println("idx A {font.get_glyph_index(Int32(65))} ç {font.get_glyph_index(Int32(231))} € {font.get_glyph_index(Int32(8364))} missing Z {font.get_glyph_index(Int32(90))}")
+    val m = font.measure_ex(s, Float32(32.0), Float32(1.0))
+    println("measure {m.x > Float32(100.0)} {m.y}")
+    val rt = RenderTexture.load(Int32(256), Int32(64))
+    Draw.begin_texture_mode(rt)
+    Draw.clear(BLACK)
+    font.draw_ex(s, Vector2(Float32(2.0), Float32(2.0)), Float32(32.0), Float32(1.0), WHITE)
+    Draw.end_texture_mode()
+    val img = Image.from_texture(rt.texture)
+    println("lit {count_lit(img, 256, 64) > 500}")
+    img.unload()
+    -- one glyph: the euro sign alone
+    Draw.begin_texture_mode(rt)
+    Draw.clear(BLACK)
+    font.draw_codepoint(Int32(8364), Vector2(Float32(2.0), Float32(2.0)), Float32(32.0), WHITE)
+    Draw.end_texture_mode()
+    val img2 = Image.from_texture(rt.texture)
+    println("euro lit {count_lit(img2, 256, 64) > 50}")
+    img2.unload()
+    rt.unload()
+    font.unload()
+    val bad = Font.load("/nonexistent/font.ttf")
+    println("bad valid {bad.is_valid()} glyphs {bad.glyphCount}")
+    bad.unload()
+    Window.close()
+    return Int32(0)
+}

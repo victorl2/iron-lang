@@ -106,7 +106,7 @@ while IFS= read -r f; do
         continue
     fi
     echo "$f" >> "$list"
-done < <(find "$REPO/tests/integration" "$REPO/tests/conventional" "$REPO/src/stdlib" "$REPO/examples" \
+done < <(find "$REPO/tests/integration" "$REPO/tests/conventional" "$REPO/tests/raylib" "$REPO/src/stdlib" "$REPO/examples" \
               -name '*.iron' \
               -not -path '*/v4-fail/*' \
               -not -path '*/diagnostics/*' | sort)

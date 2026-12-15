@@ -2671,6 +2671,26 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(test_stdlib_raylib_audio_threads test_stdlib_raylib_audio_threads_wav PROPERTIES TIMEOUT 30)
 endif()
 
+# The raylib binding, run and not only compiled (#1786, tests/raylib/run.sh).
+# Each method of the binding against its C shim: the compiler writes its own
+# prototype for a shim, so nothing else compares the two.
+add_test(NAME test_raylib_shim_abi
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/raylib/check_shim_abi.py
+            ${CMAKE_SOURCE_DIR})
+set_tests_properties(test_raylib_shim_abi PROPERTIES LABELS "unit;raylib" TIMEOUT 60)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT IRON_ENABLE_SANITIZERS)
+    # Programs that need no window, then programs and every example under a
+    # headless X display with software OpenGL; the last two skip without Xvfb.
+    add_test(NAME test_raylib_nowindow
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/raylib/run.sh $<TARGET_FILE:ironc> nowindow)
+    add_test(NAME test_raylib_window
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/raylib/run.sh $<TARGET_FILE:ironc> window)
+    add_test(NAME test_raylib_examples
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/raylib/run.sh $<TARGET_FILE:ironc> examples)
+    set_tests_properties(test_raylib_nowindow test_raylib_window test_raylib_examples PROPERTIES
+        LABELS "integration;raylib" SKIP_RETURN_CODE 77 TIMEOUT 900 PROCESSORS 2)
+endif()
+
 if(UNIX)
     # The standard library under the borrow checker: nothing unverified, the
     # vouched functions pinned, every module covered (#968).

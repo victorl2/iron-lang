@@ -1,0 +1,18 @@
+mouse 100,50
+pressed A
+down A
+char 97
+released A
+pressed SPACE
+char 32
+char 104
+char 105
+char 231
+char 8364
+pressed ENTER typed 'a hiç€'
+mouse 200,120
+left pressed at 200,120
+left released
+right pressed
+wheel 1
+closed: typed 'a hiç€' buttons 1 wheel 1

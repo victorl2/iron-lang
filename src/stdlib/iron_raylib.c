@@ -72,12 +72,62 @@ __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int, unsigned l
 
 /* Window lifecycle (WIN-01) */
 
+/* Unattended runs (docs/raylib.md, "Running without a person"). Two
+ * environment variables, read once when the window opens, let a program
+ * with an ordinary `while not Window.should_close()` loop be run by a
+ * test: IRON_RAYLIB_EXIT_AFTER_FRAMES=N makes Window.should_close() true
+ * once N frames have been drawn, and IRON_RAYLIB_SCREENSHOT=path writes
+ * frame N to that PNG. The frame is read back in Draw.end() before the
+ * buffers are swapped, so the picture is exactly what the program drew:
+ * after the swap the back buffer is undefined. With neither variable set
+ * nothing here runs. */
+static int32_t s_iron_rl_exit_after = 0;      /* 0: not an unattended run */
+static int32_t s_iron_rl_frames_drawn = 0;
+static const char *s_iron_rl_screenshot = NULL;
+
+static void iron_rl_unattended_init(void) {
+    s_iron_rl_exit_after = 0;
+    s_iron_rl_frames_drawn = 0;
+    s_iron_rl_screenshot = NULL;
+    const char *frames = getenv("IRON_RAYLIB_EXIT_AFTER_FRAMES");
+    const char *shot = getenv("IRON_RAYLIB_SCREENSHOT");
+    if (frames && *frames) {
+        char *end = NULL;
+        long n = strtol(frames, &end, 10);
+        if (end && *end == '\0' && n > 0 && n <= INT32_MAX) {
+            s_iron_rl_exit_after = (int32_t)n;
+        } else {
+            TraceLog(LOG_WARNING, "IRON: IRON_RAYLIB_EXIT_AFTER_FRAMES=%s is not a "
+                                  "positive frame count and is ignored", frames);
+        }
+    }
+    if (shot && *shot) {
+        s_iron_rl_screenshot = shot;
+        if (s_iron_rl_exit_after == 0) s_iron_rl_exit_after = 1;
+    }
+}
+
+/* Called by Draw.end() with the frame complete and not yet swapped. */
+static void iron_rl_unattended_frame(void) {
+    if (s_iron_rl_exit_after == 0) return;
+    if (s_iron_rl_frames_drawn < INT32_MAX) s_iron_rl_frames_drawn++;
+    if (s_iron_rl_frames_drawn != s_iron_rl_exit_after || !s_iron_rl_screenshot) return;
+    rlDrawRenderBatchActive();
+    Image frame = LoadImageFromScreen();
+    if (!frame.data || !ExportImage(frame, s_iron_rl_screenshot)) {
+        TraceLog(LOG_WARNING, "IRON: could not write IRON_RAYLIB_SCREENSHOT=%s",
+                 s_iron_rl_screenshot);
+    }
+    UnloadImage(frame);
+}
+
 void Iron_window_init(int32_t w, int32_t h, Iron_String title) {
     /* iron_string_cstr yields a NUL-terminated const char * into the
      * Iron-owned string buffer. raylib copies the title into its own
      * storage via strdup internally, so we do not need to keep the
      * pointer alive past this call. */
     InitWindow((int)w, (int)h, iron_string_cstr(&title));
+    iron_rl_unattended_init();
 }
 
 void Iron_window_close(void) {
@@ -85,6 +135,9 @@ void Iron_window_close(void) {
 }
 
 bool Iron_window_should_close(void) {
+    if (s_iron_rl_exit_after > 0 && s_iron_rl_frames_drawn >= s_iron_rl_exit_after) {
+        return true;
+    }
     return WindowShouldClose();
 }
 
@@ -425,8 +478,12 @@ bool Iron_gamepad_is_available(int32_t gamepad) {
  * Iron_window_get_monitor_name. Returns NULL / empty string when
  * the gamepad index is out of range (raylib returns a literal
  * "UNKNOWN" string in practice — pass it through unmodified). */
-const char * Iron_gamepad_get_name(int32_t gamepad) {
-    return GetGamepadName((int)gamepad);
+Iron_String Iron_gamepad_get_name(int32_t gamepad) {
+    const char *name = GetGamepadName((int)gamepad);
+    if (!name) {
+        return iron_string_from_literal("", 0);
+    }
+    return iron_string_from_cstr(name, strlen(name));
 }
 
 bool Iron_gamepad_is_button_pressed(int32_t gamepad, int32_t button) {
@@ -466,8 +523,8 @@ float Iron_gamepad_get_axis_movement(int32_t gamepad, int32_t axis) {
 /* Returns the count of newly registered mappings (raylib's own
  * SDL_GameControllerDB parser tallies them). Iron-side stub keeps
  * this as Int32; users may ignore the return. */
-int32_t Iron_gamepad_set_mappings(const char * mappings) {
-    return (int32_t)SetGamepadMappings(mappings);
+int32_t Iron_gamepad_set_mappings(Iron_String mappings) {
+    return (int32_t)SetGamepadMappings(iron_string_cstr(&mappings));
 }
 
 void Iron_gamepad_set_vibration(int32_t gamepad, float left_motor, float right_motor, float duration) {
@@ -585,11 +642,15 @@ int32_t Iron_filepathlist_count(struct Iron_FilePathList list) {
     return (int32_t)list.count;
 }
 
-const char * Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index) {
+Iron_String Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index) {
     if (index < 0 || (uint32_t)index >= list.count || list._paths == NULL) {
-        return "";
+        return iron_string_from_literal("", 0);
     }
-    return ((const char **)list._paths)[index];
+    const char *path = ((const char **)list._paths)[index];
+    if (!path) {
+        return iron_string_from_literal("", 0);
+    }
+    return iron_string_from_cstr(path, strlen(path));
 }
 
 /* ── 2D Drawing (Phase 63) ────────────────────────────────────────── */
@@ -597,7 +658,7 @@ const char * Iron_filepathlist_get(struct Iron_FilePathList list, int32_t index)
 /* Frame (DRAW2D-01) — dense one-liner style matches iron_raylib.c:68-72. */
 
 void Iron_draw_begin(void) { BeginDrawing(); }
-void Iron_draw_end(void)   { EndDrawing();   }
+void Iron_draw_end(void)   { iron_rl_unattended_frame(); EndDrawing(); }
 
 /* Clear (DRAW2D-02) — first Color struct-by-value input.
  * Iron_Color is byte-compatible with raylib Color (Phase 60-02

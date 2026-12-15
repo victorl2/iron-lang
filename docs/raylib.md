@@ -351,11 +351,39 @@ Window.close()
 Matrix uniforms, texture samplers and the full `ShaderUniformDataType`
 enum are in the [Shader reference](https://ironlang.dev/raylib/reference/shader.html).
 
+## Running without a person
+
+A program with the usual `while not Window.should_close()` loop can be run
+by a test or on a build machine with two environment variables, read when
+the window opens:
+
+- `IRON_RAYLIB_EXIT_AFTER_FRAMES=N` makes `Window.should_close()` true once
+  `N` frames have been drawn (`Draw.end()` counts them).
+- `IRON_RAYLIB_SCREENSHOT=path.png` writes frame `N` to that file, exactly
+  as the program drew it; with no frame count it is the first frame.
+
+With neither set nothing changes. On a machine without a screen, Xvfb with
+Mesa's software OpenGL is a complete display:
+
+```sh
+iron build examples/pong/pong.iron
+IRON_RAYLIB_SCREENSHOT=pong.png xvfb-run -a -s "-screen 0 1280x800x24" ./pong
+```
+
+This is how the binding itself is tested (`tests/raylib/run.sh`): every
+example below is run this way and its first frame compared with the
+picture shown here, and programs under `tests/raylib/window/` check the
+window, keyboard, mouse and text input (with real X events), drawing,
+fonts, textures, shaders, timing and resource lifetimes. The first frame
+is the one compared because raylib's frame time is zero on it, so nothing
+that moves with time has moved yet.
+
 ## Examples
 
 Five programs under [examples/](../examples/) exercise every category of
 the binding. Each builds with `iron build examples/<name>/<name>.iron` and
-runs natively and on the web target.
+runs natively and on the web target. The pictures are the first frame of
+each, taken by the test suite under software OpenGL.
 
 ![pong](https://ironlang.dev/raylib/examples/screenshots/pong.png)
 
