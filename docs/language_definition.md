@@ -2496,6 +2496,16 @@ compiled with the program; a `pub` global of the library is read and
 written by the program under its name (section 6.9.11). They are dropped
 after the program's own.
 
+The globals are released when `main` returns, and the `drop` blocks of
+global objects run then, provided every task has finished (section 7.1).
+A task that nothing awaited may still be running at that point, or waiting
+for a worker of a pool, and it can still use the globals. In that case no
+global is released and no `drop` block of a global runs: the process ends
+with everything in place and the task is stopped with it. A program that
+needs the `drop` block of a global to run (to flush a file, to close a
+connection) makes sure its tasks are over before `main` returns: it awaits
+them, or tells them to stop and waits until they have.
+
 ```iron
 val AREA = WIDTH * HEIGHT
 val WIDTH = 4
@@ -6756,11 +6766,17 @@ such a spawn must be awaited), and keeps its own copy of the other values. A
 checked pointer a thread reads is checked like on the thread that took it
 (section 6.4): a pointer to a local of a function that has returned
 dangles. A thread that is still running when the program ends is stopped
-with it.
+with it. Until then it may use the globals: while a task is running, or
+waiting for a worker of a pool, the globals are not released when `main`
+returns and their `drop` blocks do not run (section 5.7).
 
 `Pool(name, workers)` creates a named, fixed-size worker pool. The worker
 count must be a positive integer. A pool owns its workers and cannot be
 copied. Its destructor waits for submitted jobs before joining the workers.
+A pool that is a global is no exception to section 5.7: when `main` returns
+while one of its jobs is still running, its destructor does not run and
+nothing waits for the job. Make the pool a local of `main`, or of the
+function that submits the jobs, to have them waited for.
 Both a spawn statement and a bound spawn accept a pool as their second
 argument, for example `val h = spawn("fetch", io) { return fetch() }`.
 A blocked task occupies one of the pool's workers until it can resume.
@@ -7108,7 +7124,7 @@ sees the last write to the same place that happens before it. The edges:
 | `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
 | `shared`, `weak` | the release of the last strong handle, which runs the `drop` block, happens after everything every holder did with the object |
-| program end | `main` returning ends the program; a task still running is stopped where it is (7.1) |
+| program end | `main` returning ends the program; a task still running is stopped where it is (7.1), and while one is, no global is released (5.7) |
 
 A lock, a channel or an atomic reached through a `shared` or `weak`
 handle is the same object, and these edges are those of the object,

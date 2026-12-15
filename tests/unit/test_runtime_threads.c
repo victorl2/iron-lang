@@ -306,6 +306,121 @@ void test_worker_stack_disables_huge_pages(void) {
 }
 #endif
 
+/* ── Tasks that have not finished (#1929) ────────────────────────────────── */
+
+/* The generated main releases the globals only when this count is zero,
+ * so it must cover a task from before it can run until its last code ran. */
+
+typedef struct {
+    Iron_Channel *go;
+    atomic_int   *seen;   /* the count the task itself reads while it runs */
+} GateArgs;
+
+static void gated_fn(void *arg) {
+    GateArgs *g = (GateArgs *)arg;
+    atomic_store(g->seen, (int)iron_runtime_live_tasks());
+    (void)Iron_channel_recv(g->go);
+}
+
+void test_live_tasks_bound_spawn(void) {
+    TEST_ASSERT_EQUAL_INT64(0, iron_runtime_live_tasks());
+    Iron_Channel *go = Iron_channel_create(1);
+    atomic_int seen;
+    atomic_init(&seen, -1);
+    GateArgs g = { go, &seen };
+    Iron_Handle *h = Iron_handle_create(gated_fn, &g);
+    /* Counted before the thread runs: no window where main could find 0. */
+    TEST_ASSERT_EQUAL_INT64(1, iron_runtime_live_tasks());
+    Iron_channel_send(go, NULL);
+    Iron_handle_wait(h);           /* joins the thread */
+    TEST_ASSERT_EQUAL_INT(1, atomic_load(&seen));
+    TEST_ASSERT_EQUAL_INT64(0, iron_runtime_live_tasks());
+    Iron_handle_destroy(h);
+    Iron_channel_destroy(go);
+}
+
+void test_live_tasks_pool_jobs(void) {
+    Iron_Pool *pool = Iron_pool_create("test-live", 1);
+    Iron_Channel *go = Iron_channel_create(4);
+    atomic_int seen;
+    atomic_init(&seen, -1);
+    GateArgs g = { go, &seen };
+    /* One worker: the second and third job wait in the queue, and count. */
+    Iron_pool_submit(pool, gated_fn, &g);
+    Iron_pool_submit(pool, gated_fn, &g);
+    Iron_pool_submit(pool, gated_fn, &g);
+    TEST_ASSERT_EQUAL_INT64(3, iron_runtime_live_tasks());
+    for (int i = 0; i < 3; i++) Iron_channel_send(go, NULL);
+    Iron_pool_barrier(pool);
+    TEST_ASSERT_EQUAL_INT64(0, iron_runtime_live_tasks());
+    Iron_pool_destroy(pool);
+    Iron_channel_destroy(go);
+}
+
+void test_live_tasks_pooled_handle_counts_once(void) {
+    Iron_Pool *pool = Iron_pool_create("test-live-handle", 1);
+    Iron_Channel *go = Iron_channel_create(1);
+    atomic_int seen;
+    atomic_init(&seen, -1);
+    GateArgs g = { go, &seen };
+    Iron_Handle *h = iron_handle_start(pool, gated_fn, NULL, &g, false);
+    TEST_ASSERT_EQUAL_INT64(1, iron_runtime_live_tasks());
+    Iron_channel_send(go, NULL);
+    Iron_handle_wait(h);
+    Iron_pool_barrier(pool);
+    TEST_ASSERT_EQUAL_INT64(0, iron_runtime_live_tasks());
+    Iron_handle_destroy(h);
+    Iron_pool_destroy(pool);
+    Iron_channel_destroy(go);
+}
+
+static void group_fn(void *arg) { atomic_fetch_add((atomic_int *)arg, 1); }
+
+void test_live_tasks_parallel_for_group(void) {
+    atomic_int ran;
+    atomic_init(&ran, 0);
+    Iron_PoolGroup group = { 0 };
+    for (int i = 0; i < 16; i++)
+        Iron_pool_submit_group(Iron_global_pool, group_fn, &ran, &group);
+    Iron_pool_group_wait(Iron_global_pool, &group);
+    TEST_ASSERT_EQUAL_INT(16, atomic_load(&ran));
+    TEST_ASSERT_EQUAL_INT64(0, iron_runtime_live_tasks());
+}
+
+/* The runtime's own jobs on the io pool run no Iron code: they are joined
+ * by the shutdown and must not keep the globals from being released. */
+void test_live_tasks_io_pool_not_counted(void) {
+    Iron_Channel *go = Iron_channel_create(1);
+    atomic_int seen;
+    atomic_init(&seen, -1);
+    GateArgs g = { go, &seen };
+    Iron_pool_submit(Iron_io_pool, gated_fn, &g);
+    TEST_ASSERT_EQUAL_INT64(0, iron_runtime_live_tasks());
+    Iron_channel_send(go, NULL);
+    Iron_pool_barrier(Iron_io_pool);
+    TEST_ASSERT_EQUAL_INT(0, atomic_load(&seen));
+    Iron_channel_destroy(go);
+}
+
+/* Last of the file's tests: once a task was found running at exit the
+ * global pool is stopped and the answer is recorded for the leak reports. */
+void test_release_at_exit(void) {
+    TEST_ASSERT_TRUE(iron_runtime_release_at_exit());
+    TEST_ASSERT_EQUAL_INT64(0, iron_runtime_tasks_at_exit());
+
+    Iron_Channel *go = Iron_channel_create(1);
+    atomic_int seen;
+    atomic_init(&seen, -1);
+    GateArgs g = { go, &seen };
+    Iron_Handle *h = Iron_handle_create(gated_fn, &g);
+    TEST_ASSERT_FALSE(iron_runtime_release_at_exit());
+    TEST_ASSERT_EQUAL_INT64(1, iron_runtime_tasks_at_exit());
+    Iron_channel_send(go, NULL);
+    Iron_handle_wait(h);
+    Iron_handle_destroy(h);
+    Iron_channel_destroy(go);
+}
+
 /* ── Global pool tests ───────────────────────────────────────────────────── */
 
 void test_global_pool_exists(void) {
@@ -344,6 +459,14 @@ int main(void) {
 
     /* Global pool */
     RUN_TEST(test_global_pool_exists);
+
+    /* Tasks that have not finished */
+    RUN_TEST(test_live_tasks_bound_spawn);
+    RUN_TEST(test_live_tasks_pool_jobs);
+    RUN_TEST(test_live_tasks_pooled_handle_counts_once);
+    RUN_TEST(test_live_tasks_parallel_for_group);
+    RUN_TEST(test_live_tasks_io_pool_not_counted);
+    RUN_TEST(test_release_at_exit);
 
     return UNITY_END();
 }

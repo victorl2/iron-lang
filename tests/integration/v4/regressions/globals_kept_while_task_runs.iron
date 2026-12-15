@@ -1,0 +1,42 @@
+-- The generated main released the globals as soon as `main` returned, while
+-- a bound spawn that nothing awaited was still running: the task went on
+-- reading freed memory until the process ended. The globals, the libraries
+-- and the runtime are now released only when no task is left; with one
+-- still running the process ends with everything in place and the `drop`
+-- blocks of the globals do not run. (#1929)
+--
+-- `Slow` is declared before `hits`, so it is dropped after it: its `drop`
+-- block held the release open for 150 ms with `hits` already freed, which
+-- made the task's read after the free certain. The task reports it.
+import atomic
+import time
+
+object Slow {
+    val n: Int
+
+    drop {
+        released.set(1)
+        Time.sleep(150)
+    }
+}
+
+val released = AtomicInt.new(0)
+val stop = AtomicInt.new(0)
+val slow = Slow(1)
+val hits = AtomicInt.new(0)
+
+func main() {
+    val h = spawn("late") {
+        while stop.get() == 0 {
+            hits.add(1)
+            if released.get() == 1 {
+                println("the task ran after a global was dropped")
+                stop.set(1)
+            }
+        }
+        return 1
+    }
+    while hits.get() == 0 {
+    }
+    println("main ends")
+}

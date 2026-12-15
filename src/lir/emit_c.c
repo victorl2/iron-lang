@@ -14689,11 +14689,6 @@ void emit_library_init_calls(Iron_StrBuf *sb, const IronLIR_Module *module) {
         iron_strbuf_appendf(sb, "    %s%s();\n", IRON_LIBRARY_INIT_C_NAME, module->library_inits[i]);
 }
 
-void emit_library_exit_call(Iron_StrBuf *sb, const IronLIR_Module *module) {
-    if (module->library_init_count > 0)
-        iron_strbuf_appendf(sb, "    iron_runtime_library_exits();\n");
-}
-
 static bool module_has_deinit(const IronLIR_Module *module) {
     for (int di = 0; di < module->func_count; di++)
         if (module->funcs[di] && module->funcs[di]->name &&
@@ -14724,6 +14719,24 @@ static void emit_library_init(EmitCtx *ctx) {
     iron_strbuf_appendf(sb, "}\n");
 }
 
+/* The end of a generated main (#1929). The globals, the libraries and the
+ * runtime are released only when no task is left: a task that nothing
+ * awaited may still be running when Iron_main returns, and it reads the
+ * globals (and the runtime's tables) until the process ends. With one
+ * left, main returns at once and the process ends with everything in
+ * place; the `drop` blocks of the globals do not run (manual 5.7, 7.1). */
+static void emit_program_exit(Iron_StrBuf *sb, const IronLIR_Module *module,
+                              bool has_module_deinit) {
+    iron_strbuf_appendf(sb, "    if (iron_runtime_release_at_exit()) {\n");
+    if (has_module_deinit)
+        iron_strbuf_appendf(sb, "        __iron_module_deinit();\n");
+    if (module->library_init_count > 0)
+        iron_strbuf_appendf(sb, "        iron_runtime_library_exits();\n");
+    iron_strbuf_appendf(sb, "        iron_runtime_shutdown();\n"
+                            "    }\n"
+                            "    return 0;\n");
+}
+
 void emit_program_main(EmitCtx *ctx) {
     const IronLIR_Module *module = ctx->module;
     /* Module-global lifecycle (2026-07 remediation):
@@ -14738,6 +14751,8 @@ void emit_program_main(EmitCtx *ctx) {
      *                          (module-scope DROP-02 mirror), before
      *                          runtime shutdown and before any atexit
      *                          handler (e.g. the debug rc leak dump).
+     *                          Not called while a task is still running
+     *                          (emit_program_exit).
      *                          Not reached on panic/abort paths — no
      *                          drop guarantees exist on panic. */
     bool has_module_deinit = false;
@@ -14776,15 +14791,7 @@ void emit_program_main(EmitCtx *ctx) {
         iron_strbuf_appendf(&ctx->main_wrapper,
                              "    Iron_main();\n");
     }
-    if (has_module_deinit) {
-        iron_strbuf_appendf(&ctx->main_wrapper,
-                             "    __iron_module_deinit();\n");
-    }
-    emit_library_exit_call(&ctx->main_wrapper, module);
-    iron_strbuf_appendf(&ctx->main_wrapper,
-                         "    iron_runtime_shutdown();\n");
-    iron_strbuf_appendf(&ctx->main_wrapper,
-                         "    return 0;\n");
+    emit_program_exit(&ctx->main_wrapper, module, has_module_deinit);
     iron_strbuf_appendf(&ctx->main_wrapper, "}\n");
 }
 
@@ -15828,13 +15835,8 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
             iron_strbuf_appendf(mw, "        case %d: iron_test_current = %d; %s(); break;\n", t, t,
                                 emit_mangle_func_name(module->test_funcs[t], ctx.arena));
         iron_strbuf_appendf(mw, "        default: break;\n        }\n    }\n");
-        if (has_module_deinit)
-            iron_strbuf_appendf(mw, "    __iron_module_deinit();\n");
-        emit_library_exit_call(mw, module);
-        iron_strbuf_appendf(mw,
-            "    iron_runtime_shutdown();\n"
-            "    return 0;\n"
-            "}\n");
+        emit_program_exit(mw, module, has_module_deinit);
+        iron_strbuf_appendf(mw, "}\n");
     }
 
     /* ── Phase 5: main() wrapper ──────────────────────────────────────────── */

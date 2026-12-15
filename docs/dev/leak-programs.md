@@ -103,6 +103,21 @@ in three ways and fails unless every one is reported.
 No check depends on how fast the machine is: the limits in the runner end
 a hang and nothing else.
 
+A program that returns from `main` while a task is still running releases
+nothing: neither its globals nor the runtime, because the task may still
+read them (#1929, manual 5.7). What it holds then is in use until the
+process ends. Valgrind calls it "still reachable" (or "possibly lost" for
+what only the stopped task pointed to), which no check here counts, and the
+runtime's own reports (`--debug-build`, `IRON_LEAK_CHECK=1`) say
+`still reachable at exit: N task(s) still running` instead of
+`leaked at exit`. The generated programs do not rely on that: every
+scenario that starts a task nothing awaits is followed by a wait for it
+(`finished` against `expected`), so that `made == dropped` and "nothing
+lost" stay exact. Only the fixtures written for the case
+(`tests/integration/v4/regressions/globals_kept_while_*.iron`) end with a
+task running, and the leak oracle runs them for the invalid reads they
+used to make.
+
 ## The tests
 
 | Test | When | What |

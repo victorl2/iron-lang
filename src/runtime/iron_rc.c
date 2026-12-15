@@ -132,6 +132,17 @@ static _Atomic uint64_t s_rc_dump_armed;
 static void iron_rc_leak_dump(void) {
     uint64_t live = IRON_ATOMIC_U64_LOAD_ACQUIRE(s_rc_live_blocks);
     if (live == 0) return;   /* clean exit — print nothing */
+    int64_t tasks = iron_runtime_tasks_at_exit();
+    if (tasks > 0) {
+        /* Nothing was released (#1929): in use until the process ends. */
+        fprintf(stderr,
+                "iron: %llu rc allocation(s) still reachable at exit: "
+                "%lld task(s) still running, so the globals and what the "
+                "tasks hold were not released\n",
+                (unsigned long long)live, (long long)tasks);
+        fflush(stderr);
+        return;
+    }
     fprintf(stderr,
             "iron: %llu rc allocation(s) leaked at exit "
             "(refcount imbalance -- rc/weak-rc blocks still live)\n",

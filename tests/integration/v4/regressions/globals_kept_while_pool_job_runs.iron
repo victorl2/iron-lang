@@ -1,0 +1,48 @@
+-- As globals_kept_while_task_runs, for the tasks that run as jobs of a
+-- pool: a spawn statement (the runtime's worker pool) and a spawn on a
+-- named pool that is itself a global. Neither may see a global dropped,
+-- and a job still running does not keep the program from ending: the
+-- pool's destructor, which waits for its jobs, is a `drop` of a global and
+-- does not run either. (#1929)
+import atomic
+import time
+
+object Slow {
+    val n: Int
+
+    drop {
+        released.set(1)
+        Time.sleep(150)
+    }
+}
+
+val workers = Pool("workers", 1)
+val released = AtomicInt.new(0)
+val stop = AtomicInt.new(0)
+val slow = Slow(1)
+val hits = AtomicInt.new(0)
+val jobs = AtomicInt.new(0)
+
+func main() {
+    spawn("background") {
+        while stop.get() == 0 {
+            hits.add(1)
+            if released.get() == 1 {
+                println("a job of the worker pool ran after a global was dropped")
+                stop.set(1)
+            }
+        }
+    }
+    spawn("job", workers) {
+        while stop.get() == 0 {
+            jobs.add(1)
+            if released.get() == 1 {
+                println("a job of a named pool ran after a global was dropped")
+                stop.set(1)
+            }
+        }
+    }
+    while hits.get() == 0 or jobs.get() == 0 {
+    }
+    println("main ends")
+}

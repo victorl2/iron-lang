@@ -1,0 +1,43 @@
+-- The other side of #1929: a program whose tasks have all finished when
+-- `main` returns releases its globals as before, last declared first, and
+-- their `drop` blocks run. Awaiting a bound spawn, the end of a parallel
+-- `for` and the destructor of a local pool each mean the task is over.
+import atomic
+
+object Res {
+    val name: String
+
+    drop {
+        println("dropped {self.name} after {done.get()} tasks")
+    }
+}
+
+val done = AtomicInt.new(0)
+val first = Res("first")
+val second = Res("second")
+
+func work() {
+    val jobs = Pool("jobs", 2)
+    for i in range(4) {
+        spawn("job", jobs) {
+            done.add(1)
+        }
+    }
+}
+
+func main() {
+    val a = spawn("a") {
+        done.add(1)
+        return 1
+    }
+    val b = spawn("b") {
+        done.add(1)
+        return 2
+    }
+    val n = await a + await b
+    for i in range(8) parallel {
+        done.add(1)
+    }
+    work()
+    println("main ends {n}")
+}

@@ -116,6 +116,19 @@ if(NOT WIN32)
     set_tests_properties(test_stdlib_static_calls_smoke PROPERTIES LABELS "integration")
 endif()
 
+# The end of main while a task is still running releases nothing (#1929).
+if(NOT WIN32)
+    add_test(
+        NAME test_exit_running_task_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/exit_running_task_smoke.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_exit_running_task_smoke PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "exit_running_task_smoke OK")
+endif()
+
 # Phase 35 MIG-09: migrated-from-v3/ subdir hosts the hand-migrated v3 corpus.
 add_subdirectory(migrated-from-v3)
 

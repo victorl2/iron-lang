@@ -1879,6 +1879,17 @@ void Iron_condvar_broadcast(Iron_CondVar *cv);
  */
 void iron_runtime_init(int argc, char **argv);
 void iron_runtime_shutdown(void);
+/* Tasks that have not finished (#1929): bound spawns and the jobs of the
+ * global and the named pools, queued or running. The generated main calls
+ * iron_runtime_release_at_exit() once Iron_main has returned and releases
+ * the globals, the libraries and the runtime only when it answers true (no
+ * task left); otherwise it returns at once and the tasks end with the
+ * process, with everything they may still read in place.
+ * iron_runtime_tasks_at_exit() is the number of tasks that call found, 0
+ * before it and when it answered true. */
+int64_t iron_runtime_live_tasks(void);
+bool    iron_runtime_release_at_exit(void);
+int64_t iron_runtime_tasks_at_exit(void);
 /* The libraries a program uses (#1612). A library that has initialized its
  * globals leaves here the function that drops them; the program runs them
  * after its own globals are dropped and before the runtime shuts down, the

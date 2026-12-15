@@ -643,6 +643,19 @@ void iron_leak_dump(void) {
     /* The program's own output comes first: stdout is still buffered
      * when atexit handlers run. */
     fflush(stdout);
+    int64_t tasks = iron_runtime_tasks_at_exit();
+    if (tasks > 0) {
+        /* Nothing was released (#1929): the globals and what the tasks
+         * hold are in use until the process ends, not leaked. */
+        fprintf(stderr,
+                "iron: %llu heap allocation(s) still reachable at exit: "
+                "%lld task(s) still running, so the globals and what the "
+                "tasks hold were not released\n",
+                (unsigned long long)count, (long long)tasks);
+        IRON_MUTEX_UNLOCK(s_reg_lock);
+        fflush(stderr);
+        return;
+    }
     fprintf(stderr,
             "iron: %llu heap allocation(s) leaked at exit "
             "(heap allocations only; rc/arena not tracked)\n",

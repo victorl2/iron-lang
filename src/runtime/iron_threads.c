@@ -66,6 +66,30 @@ uint64_t Iron_monotonic_now_ms(void) {
 Iron_Pool *Iron_global_pool = NULL;
 Iron_Pool *Iron_io_pool     = NULL;
 
+/* ── Tasks that have not finished (#1929) ────────────────────────────────── */
+
+/* The tasks that are queued or running: every bound spawn (a thread of its
+ * own) and every job of the global pool and of the named pools, parallel
+ * `for` chunks included. A task counts from the moment the thread that
+ * starts it asks for it (before the thread exists, before the job is in the
+ * queue) until the last of its code has run: its body, the release of what
+ * it captured and, for a task nobody will await, of its result.
+ *
+ * The generated `main` reads it once, after Iron_main returns
+ * (iron_runtime_release_at_exit). Zero there cannot become nonzero: only
+ * Iron code starts a task, the main thread is past its Iron code, and no
+ * task is left to start another. So zero means that nothing reads a global
+ * any more, and the globals may be released. The jobs of the io pool (the
+ * runtime's own DNS lookups) run no Iron code and do not count. */
+static _Atomic int64_t s_live_tasks;
+static _Atomic int64_t s_exit_tasks;   /* what main found at exit */
+
+static void task_begin(void) { atomic_fetch_add(&s_live_tasks, 1); }
+static void task_end(void)   { atomic_fetch_sub(&s_live_tasks, 1); }
+
+int64_t iron_runtime_live_tasks(void)    { return atomic_load(&s_live_tasks); }
+int64_t iron_runtime_tasks_at_exit(void) { return atomic_load(&s_exit_tasks); }
+
 /* ── Iron_Pool internals ─────────────────────────────────────────────────── */
 
 typedef struct {
@@ -89,6 +113,7 @@ struct Iron_Pool {
     int              pending;
     bool             shutdown;
     bool             started;    /* fixed pool: workers spawned (on first submit) */
+    bool             runs_tasks; /* its jobs are tasks of the program (s_live_tasks) */
     const char      *name;
 
     /* ── Phase 59 P01b: elastic mode ─────────────────────────────────────
@@ -117,6 +142,18 @@ struct Iron_PoolWait {
     void         *result;
     void        (*result_destructor)(void*);
 };
+
+/* One more job, one job less. Caller holds pool->lock. A job stops counting
+ * as a task here, under the lock and after its function returned: whoever
+ * destroys the pool after that takes the lock first and joins the worker. */
+static void pool_job_added(Iron_Pool *pool) {
+    if (pool->runs_tasks) task_begin();
+    pool->pending++;
+}
+static void pool_job_finished(Iron_Pool *pool) {
+    pool->pending--;
+    if (pool->runs_tasks) task_end();
+}
 
 /* Expand the circular-buffer work queue to double its capacity.
  * Must be called with pool->lock held. */
@@ -192,7 +229,7 @@ static void *pool_worker(void *arg) {
 
         /* Decrement pending and signal barrier and group waiters */
         IRON_MUTEX_LOCK(pool->lock);
-        pool->pending--;
+        pool_job_finished(pool);
         if (item.group) item.group->pending--;
         if (pool->pending == 0 || item.group) {
             IRON_COND_BROADCAST(pool->work_done);
@@ -223,6 +260,7 @@ Iron_Pool *Iron_pool_create(const char *name, int thread_count) {
     pool->queue_count      = 0;
     pool->pending          = 0;
     pool->shutdown         = false;
+    pool->runs_tasks       = true;
     pool->is_elastic       = false;
     pool->max_threads      = thread_count;
     pool->idle_threads     = 0;
@@ -280,7 +318,7 @@ void Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
     pool->queue[pool->queue_tail].group = NULL;
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
-    pool->pending++;
+    pool_job_added(pool);
 
     /* Elastic pools spawn a new worker on demand: if no worker is currently
      * parked in the timed wait AND we haven't hit max_threads, spawn now.
@@ -314,7 +352,7 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
     pool->queue[pool->queue_tail].group = NULL;
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
-    pool->pending++;
+    pool_job_added(pool);
 
     if (pool->is_elastic
         && pool->idle_threads == 0
@@ -343,7 +381,7 @@ void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
     pool->queue[pool->queue_tail].group = group;
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
-    pool->pending++;
+    pool_job_added(pool);
     group->pending++;
 
     if (pool->is_elastic
@@ -387,7 +425,7 @@ void Iron_pool_group_wait(Iron_Pool *pool, Iron_PoolGroup *group) {
         item.fn(item.arg);
 
         IRON_MUTEX_LOCK(pool->lock);
-        pool->pending--;
+        pool_job_finished(pool);
         group->pending--;
         if (pool->pending == 0) {
             IRON_COND_BROADCAST(pool->work_done);
@@ -600,7 +638,7 @@ static void *pool_worker_elastic(void *arg) {
 
         /* Decrement pending and signal barrier and group waiters */
         IRON_MUTEX_LOCK(pool->lock);
-        pool->pending--;
+        pool_job_finished(pool);
         if (item.group) item.group->pending--;
         if (pool->pending == 0 || item.group) {
             IRON_COND_BROADCAST(pool->work_done);
@@ -628,6 +666,7 @@ Iron_Pool *Iron_elastic_pool_create(const char *name,
     pool->pending          = 0;
     pool->shutdown         = false;
     pool->started          = true;
+    pool->runs_tasks       = false;  /* the io pool: runtime jobs, no Iron code */
     pool->is_elastic       = true;
     pool->max_threads      = max_threads;
     pool->idle_threads     = 0;
@@ -656,7 +695,7 @@ void Iron_pool_mark_one_leaked(Iron_Pool *pool) {
     if (!pool) return;
     IRON_MUTEX_LOCK(pool->lock);
     pool->leaked_count++;
-    if (pool->pending > 0) pool->pending--;
+    if (pool->pending > 0) pool_job_finished(pool);
     /* Decrement thread_count so the next submit can spawn a replacement.
      * The leaked worker is still alive OS-wise but will retire through its
      * own idle path; we accept temporary slot occupancy. */
@@ -768,6 +807,8 @@ static void *handle_thread_fn(void *arg) {
     void *fn_arg = w->arg;
     free(w);
 
+    bool pooled = h->pooled;   /* an awaiter may free h once it is done */
+
     if (result_fn) result_fn(fn_arg, h);
     else fn(fn_arg);
 
@@ -776,7 +817,10 @@ static void *handle_thread_fn(void *arg) {
     bool abandoned = h->abandoned;
     IRON_COND_SIGNAL(h->cond);
     IRON_MUTEX_UNLOCK(h->lock);
+    /* Dropping the result nobody will await can run a `drop` block. */
     if (abandoned) destroy_abandoned_task(h);
+    /* A bound spawn's own thread; a pooled one ends as its pool's job. */
+    if (!pooled) task_end();
     return NULL;
 }
 
@@ -819,8 +863,10 @@ Iron_Handle *iron_handle_start(Iron_Pool *pool, void (*fn)(void *),
     *w = (HandleWrapper){h, fn, result_fn, pass_handle ? h : arg};
     if (pool) {
         Iron_pool_submit(pool, run_pool_handle, w);
-    } else if (IRON_THREAD_CREATE(h->thread, handle_thread_fn, w) != 0) {
-        iron_oom_abort("iron_handle_start thread");
+    } else {
+        task_begin();
+        if (IRON_THREAD_CREATE(h->thread, handle_thread_fn, w) != 0)
+            iron_oom_abort("iron_handle_start thread");
     }
     return h;
 }
@@ -847,7 +893,8 @@ static void help_queued_handle(Iron_Pool *pool, Iron_Handle *handle) {
         IRON_MUTEX_UNLOCK(pool->lock);
         item.fn(item.arg);
         IRON_MUTEX_LOCK(pool->lock);
-        if (--pool->pending == 0) IRON_COND_BROADCAST(pool->work_done);
+        pool_job_finished(pool);
+        if (pool->pending == 0) IRON_COND_BROADCAST(pool->work_done);
         break;
     }
     IRON_MUTEX_UNLOCK(pool->lock);
@@ -1216,6 +1263,24 @@ static bool pool_shutdown_idle(Iron_Pool *pool) {
     }
     IRON_MUTEX_UNLOCK(pool->lock);
     return idle;
+}
+
+/* After Iron_main returned (#1929): whether the program may release its
+ * globals and shut the runtime down. It may when no task is left. When one
+ * is still queued or running it would go on reading the globals, the
+ * interned strings and the pools while they are freed, so nothing is
+ * released: the generated main returns and the process ends with the task
+ * (manual 7.1). The jobs of the global pool that have not started never
+ * start, as in iron_threads_shutdown. The exit leak reports ask
+ * iron_runtime_tasks_at_exit and call what is left reachable, not leaked. */
+bool iron_runtime_release_at_exit(void) {
+    int64_t live = atomic_load(&s_live_tasks);
+    if (live <= 0) return true;
+    atomic_store(&s_exit_tasks, live);
+#ifndef __EMSCRIPTEN__
+    if (Iron_global_pool) (void)pool_shutdown_idle(Iron_global_pool);
+#endif
+    return false;
 }
 
 void iron_threads_shutdown(void) {

@@ -364,7 +364,7 @@ Emits valid C11 code from the optimized LIR. This is a pure rendering pass with 
 5. Function prototypes
 6. Lifted function bodies (lambdas, spawn bodies, parallel-for chunk functions)
 7. Function implementations
-8. `main()` wrapper calling `iron_runtime_init()`, `Iron_main()`, `iron_runtime_shutdown()`
+8. `main()` wrapper calling `iron_runtime_init()`, `Iron_main()` and, when `iron_runtime_release_at_exit()` finds no task still running, the release of the globals and `iron_runtime_shutdown()`
 
 ### Expression Inlining
 

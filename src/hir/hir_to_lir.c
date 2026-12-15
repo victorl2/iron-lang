@@ -7394,7 +7394,8 @@ static bool var_is_capture(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
  * owns a resource, in REVERSE declaration order (module-scope mirror of the
  * DROP-02 scope-exit rule — last initialized, first dropped). emit_c.c calls
  * it from the main() wrapper AFTER Iron_main() returns and BEFORE
- * iron_runtime_shutdown(), so it runs before any atexit handler — in
+ * iron_runtime_shutdown(), unless a task is still running (#1929,
+ * emit_program_exit), so it runs before any atexit handler — in
  * particular before the --debug-build rc leak detector's dump (armed on
  * first rc alloc), which therefore observes the post-release state and stays
  * silent for balanced programs. Reuses the standard scope-exit drop pump:
