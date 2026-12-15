@@ -769,7 +769,10 @@ void iron_list_pinned_panic(const void *buf) {
         fputs("  a call that received a pointer into the list, a method called on one of\n"
               "  its elements, a for loop over the list or a match arm that reads the payload\n"
               "  of one of its elements is still running; the list cannot grow past its\n"
-              "  capacity, lose elements or be freed until it is done\n", stderr);
+              "  capacity, lose elements or be freed until it is done\n"
+              "  (a list or a map given to a call is held the same way while the other\n"
+              "  arguments of the call are evaluated and while a function given to the\n"
+              "  call runs)\n", stderr);
     }
     iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
                            iron_list_call_line, "B3");

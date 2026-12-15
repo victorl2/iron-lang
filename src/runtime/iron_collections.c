@@ -52,6 +52,9 @@ Iron_List_Iron_String Iron_List_Iron_String_clone(const Iron_List_Iron_String *s
     return dst;
 }
 void Iron_List_Iron_String_clear(Iron_List_Iron_String *self) {
+    /* A pinned list keeps its elements (#543, #734), as in every other
+     * list: this one released them under a loop or a call that holds it. */
+    IRON_LIST_PIN_CHECK(self->items);
     IRON_LIST_CANCEL_SPARE(self);
     for (int64_t i = 0; i < self->count; i++) iron_string_release(&self->items[i]);
     self->count = 0;
@@ -215,6 +218,7 @@ Iron_List_Iron_Closure Iron_List_Iron_Closure_clone(const Iron_List_Iron_Closure
     return dst;
 }
 void Iron_List_Iron_Closure_clear(Iron_List_Iron_Closure *self) {
+    IRON_LIST_PIN_CHECK(self->items);
     IRON_LIST_CANCEL_SPARE(self);
     for (int64_t i = 0; i < self->count; i++) iron_closure_release(self->items[i]);
     self->count = 0;

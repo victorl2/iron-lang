@@ -1,0 +1,56 @@
+-- #1522: an argument read from a place is kept while a later argument of
+-- the same call runs. Each call below read freed memory before: the later
+-- argument empties or replaces the place the earlier one was read from.
+-- The callee is given the value as it was when the argument was evaluated.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func width(k: String, n: Int) -> Int { return k.upper().len() + n }
+func show(k: String, n: Int) -> String { return "{k}/{n}" }
+func drain(var xs: [String]) -> Int {
+    xs.clear()
+    return 5
+}
+func regrow(var xs: [String]) -> Int {
+    xs = [name(7), name(8), name(9)]
+    return 3
+}
+
+var g = name(40)
+func clobber() -> Int {
+    g = name(41)
+    return 1
+}
+
+object Box2 {
+    var s: String
+    init(s: String) { self.s = s }
+    func rename() -> Int {
+        self.s = name(50)
+        return 2
+    }
+}
+
+func main() {
+    -- the program of the issue
+    var xs = [name(1), name(2)]
+    println("{width(xs[0], drain(xs))}")
+
+    -- the element, then the whole list replaced
+    var ys = [name(3), name(4)]
+    println(show(ys[1], regrow(ys)))
+    println(ys[0])
+
+    -- a global assigned by the later argument
+    println(show(g, clobber()))
+    println(g)
+
+    -- a field behind a handle, replaced by a method of the same object
+    val h = shared Box2(name(60))
+    println(show(h.s, h.rename()))
+    println(h.s)
+
+    -- three arguments: the first two are both kept
+    var zs = [name(11), name(12)]
+    println("{width(zs[0] + zs[1], drain(zs))}")
+    var ws = [name(13), name(14)]
+    println(show(ws[0], width(ws[1], drain(ws))))
+}

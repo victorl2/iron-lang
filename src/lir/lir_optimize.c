@@ -7512,16 +7512,56 @@ static void esc_summaries_free(EscSummary *sums) {
  * the loop, `$iter_unpin` on every way out). A loop whose body cannot
  * change a list needs none: nothing between the pin and its unpins frees,
  * releases, spawns, or calls a function that is not known to do none of
- * these. Those pins are removed here, before any pass moves code. */
+ * these. Those pins are removed here, before any pass moves code.
+ * The pin of a list lent to an operation while its later operands run
+ * (`$hold_pin` / `$hold_unpin`, #1522) is the same pin over a shorter
+ * region and is removed by the same fact. */
 static const char *iter_pin_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 1) return NULL;
     const char *n = call_callee_name(fn, in);
-    if (n && (strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0)) return n;
+    if (n && (strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0 ||
+              strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0))
+        return n;
     return NULL;
 }
 
+/* A stage of a list pipeline (`map`, `filter`, `reduce`, `forEach`, `sum`)
+ * changes no list itself: only the function it is given could. True when
+ * every function it is given is made or named right here and its summary
+ * shows no free and no spawn. */
+static bool list_stage_is_quiet(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                const char *cname, IronLIR_FuncSummaryEntry *summaries) {
+    if (!cname || strncmp(cname, "Iron_List_", 10) != 0) return false;
+    const char *suffix = strrchr(cname, '_');
+    if (!suffix || (strcmp(suffix, "_map") != 0 && strcmp(suffix, "_filter") != 0 &&
+                    strcmp(suffix, "_reduce") != 0 && strcmp(suffix, "_forEach") != 0 &&
+                    strcmp(suffix, "_sum") != 0))
+        return false;
+    for (int k = 1; k < in->call.arg_count; k++) {
+        IronLIR_ValueId a = in->call.args[k];
+        IronLIR_Instr *def = a != IRON_LIR_VALUE_INVALID && a < (IronLIR_ValueId)arrlen(fn->value_table)
+                             ? fn->value_table[a] : NULL;
+        if (!def) return false;
+        const char *given = NULL;
+        if (def->kind == IRON_LIR_MAKE_CLOSURE) given = def->make_closure.lifted_func_name;
+        else if (def->kind == IRON_LIR_FUNC_REF) given = def->func_ref.func_name;
+        else if (def->type && def->type->kind != IRON_TYPE_FUNC &&
+                 !(def->type->kind == IRON_TYPE_NULLABLE && def->type->nullable.inner &&
+                   def->type->nullable.inner->kind == IRON_TYPE_FUNC))
+            continue;                       /* the start value of a reduce */
+        else
+            return false;                   /* a function value from elsewhere */
+        IronLIR_Func *gf = gencheck_find_func(module, given);
+        if (!gf || gf->is_extern || gf->block_count == 0) return false;
+        IronLIR_FuncSummary sm = iron_lir_func_summary_lookup(summaries, given);
+        if (sm.may_free || sm.may_spawn) return false;
+    }
+    return true;
+}
+
 static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
-                                       IronLIR_Instr *in, IronLIR_FuncSummaryEntry *summaries) {
+                                       IronLIR_Instr *in, IronLIR_FuncSummaryEntry *summaries,
+                                       bool held) {
     switch ((int)in->kind) {
     case IRON_LIR_FREE:
     case IRON_LIR_RC_RELEASE:
@@ -7537,7 +7577,11 @@ static bool iter_instr_may_change_list(IronLIR_Module *module, IronLIR_Func *fn,
         IronLIR_Func *cf = gencheck_find_func(module, cname);
         if (!cf || cf->is_extern || cf->block_count == 0) {
             /* Printing changes no list; every other runtime function, glue
-             * call or indirect call might. */
+             * call or indirect call might. Between the pin and the unpin of
+             * a list held for a call (#1522) the call is often a pipeline
+             * stage given a lambda that does nothing of the kind, and the
+             * pin would keep the stages from being fused. */
+            if (held && list_stage_is_quiet(module, fn, in, cname, summaries)) return false;
             return !(cname && (strcmp(cname, "println") == 0 || strcmp(cname, "print") == 0));
         }
         IronLIR_FuncSummary sm = iron_lir_func_summary_lookup(summaries, cname);
@@ -7574,7 +7618,8 @@ static void prune_iter_pins(IronLIR_Module *module) {
             for (int pi = 0; pi < pb->instr_count; pi++) {
                 IronLIR_Instr *pin = pb->instrs[pi];
                 const char *g = iter_pin_glue(fn, pin);
-                if (!g || strcmp(g, "$iter_pin") != 0) continue;
+                if (!g || (strcmp(g, "$iter_pin") != 0 && strcmp(g, "$hold_pin") != 0)) continue;
+                const char *unpin_name = g[1] == 'i' ? "$iter_unpin" : "$hold_unpin";
                 if (!summaries) summaries = iron_lir_compute_func_summaries(module);
                 IronLIR_ValueId list = pin->call.args[0];
                 /* The region: everything reachable from the pin up to an
@@ -7590,12 +7635,12 @@ static void prune_iter_pins(IronLIR_Module *module) {
                     for (int ii = item.from; ii < item.blk->instr_count && !may; ii++) {
                         IronLIR_Instr *in = item.blk->instrs[ii];
                         const char *ug = iter_pin_glue(fn, in);
-                        if (ug && strcmp(ug, "$iter_unpin") == 0 && in->call.args[0] == list) {
+                        if (ug && strcmp(ug, unpin_name) == 0 && in->call.args[0] == list) {
                             arrput(unpins, in);
                             stopped = true;
                             break;
                         }
-                        if (iter_instr_may_change_list(module, fn, in, summaries)) may = true;
+                        if (iter_instr_may_change_list(module, fn, in, summaries, g[1] == 'h')) may = true;
                         if (in->kind == IRON_LIR_JUMP || in->kind == IRON_LIR_BRANCH ||
                             in->kind == IRON_LIR_SWITCH) {
                             IronLIR_BlockId succ[64];

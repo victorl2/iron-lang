@@ -4869,8 +4869,9 @@ place (a variable, a field, an element, the value behind a handle) is read
 where it is: no copy is made and no handle is retained. Such an operand is
 in use from its evaluation until the operation has used it, and a later
 operand of the same operation may not change the place it was read from
-(`E0377`). Without this rule the operation would read memory the later
-operand freed:
+(`E0377`). Where the checker does not run, the program is not rejected
+and the compiled code keeps the operand for the operation instead (see
+"Operands kept in compiled code" below):
 
 <!-- doctest-expect-error: E0377 -->
 ```iron
@@ -4958,6 +4959,49 @@ The rule in full:
   exempt as a receiver: the method keeps it alive while it runs.
 - A call through an interface does what the methods that implement it in
   the program do.
+
+*Operands kept in compiled code.* The rule above is the checker's, and
+the checker runs only where it is asked to (section 6.9). A program it
+does not check must not read freed memory either, so the compiled code
+keeps an operand that is in use by value, in every mode:
+
+- A `String`, a function value, a `shared` or `weak` handle, and an
+  object, tuple, optional or enum that may be copied implicitly are held
+  for the operation as a `val` binding would hold them, and let go when
+  the operation is done. The operation is given the value the operand had
+  when it was evaluated: with the program above, `width` receives
+  `"a long enough name"` and `xs` is empty afterwards.
+- A list and a map are never copied implicitly (`E0328`). They are pinned
+  for the operation instead, as a list is by a `for` loop over it: a later
+  operand, or a function the callee runs, that would move or free the
+  list's buffer (growing it past its capacity, `pop`, `remove`, `insert`,
+  `clear`, replacing or freeing the list; for a map, `put`, `remove` and
+  `clear` as well) stops the program with a panic. Replacing an element
+  where it is, and adding within the capacity, are not stopped.
+
+An operand is kept when something that runs before the operation is done
+could free it: a later operand that is a call, a construction or anything
+else that runs code of the program; a function value among the operands of
+a call, which the callee may run; a call of a function value, for the
+function value itself when it is read from a field, a global or an element
+(the function may replace the place it is kept in while it runs). It is
+not kept, and costs nothing, when the later operands are constants,
+variables, field and element reads, arithmetic on those, `len()`, a
+built-in method of `String` on such values (`s.byte_at(i)`), or a lookup in
+a map or a set with a number, a Bool or a `String` for key and a number or
+a Bool for result (`m.get(k)`, `m.has(k)`), or
+when the operand is a part of a variable of the function itself that owns
+its value, is reached through no handle or pointer, is shared with no
+closure and is not named by the later operand that runs code: nothing else
+can change it.
+
+Not kept, and so not protected where the checker does not run: an operand
+in use by address (a `var` argument, the receiver of a method that changes
+it), an interface value, a set, an object that owns a list or holds an
+interface value, a place that the function called changes by itself (`f(g)`
+where `f` assigns the global `g`), and a collection changed by the `drop`
+or `copy` block of its own elements while a built-in works on it. The
+checker rejects each of these where it runs.
 
 Write the later operand first to fix such a call (`val n = drain(xs)`,
 then `width(xs[0], n)`), or pass a copy (`xs[0].copy()`).

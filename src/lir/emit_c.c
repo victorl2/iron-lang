@@ -6428,10 +6428,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                  fn->value_table[gfp] &&
                                  fn->value_table[gfp]->kind == IRON_LIR_FUNC_REF)
                                 ? fn->value_table[gfp]->func_ref.func_name : NULL;
-            if (gname && (strcmp(gname, "$iter_pin") == 0 || strcmp(gname, "$iter_unpin") == 0) &&
+            if (gname && (strcmp(gname, "$iter_pin") == 0 || strcmp(gname, "$iter_unpin") == 0 ||
+                          strcmp(gname, "$hold_pin") == 0 || strcmp(gname, "$hold_unpin") == 0) &&
                 instr->call.arg_count == 1) {
-                /* A for loop's pin on the list it iterates (#734). A list
-                 * kept as a stack array has no buffer that could move. */
+                /* A for loop's pin on the list it iterates (#734), and the
+                 * pin of a list lent to an operation while its later
+                 * operands run (#1522, $hold_pin). A list kept as a stack
+                 * array has no buffer that could move. */
                 IronLIR_ValueId lv = instr->call.args[0];
                 Iron_Type *lt = emit_get_value_type(fn, lv);
                 if (get_stack_array_origin(ctx, lv) == IRON_LIR_VALUE_INVALID) {
