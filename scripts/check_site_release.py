@@ -12,7 +12,9 @@ Without a compiler (also run by scripts/check_site.py on the built site):
   - the output the landing page shows for each featured example is the output
     CI checks;
   - the built site shows the latest release tag as its version, and no page
-    carries a marker or a marked passage.
+    carries a marker or a marked passage;
+  - the raylib reference names what the released binding declares, with its
+    signatures, documents all of it, and links its declarations at the tag.
 
 With the released compiler (downloaded from the release by
 scripts/released_compiler.sh, or given with --compiler):
@@ -21,7 +23,8 @@ scripts/released_compiler.sh, or given with --compiler):
   - every ```iron block of every Markdown source of the site, in its released
     view, builds and runs with it, prints the output shown, and fails with
     the diagnostic shown where the page says it fails
-    (scripts/test_doc_examples.sh);
+    (scripts/test_doc_examples.sh); the fragments of the raylib reference
+    are type-checked (scripts/check_raylib_reference.py);
   - the featured examples print what the pages show, and every other example
     and sample file of the site builds;
   - on Linux x86-64, the generated C and assembly the landing page shows are
@@ -173,8 +176,23 @@ def marker_errors() -> list[str]:
     return errors
 
 
+def raylib_reference_errors() -> list[str]:
+    """The hand-written raylib reference against the released binding."""
+    if reachable_tag() is None:
+        return []  # a checkout without tags has no released binding to compare with
+    result = subprocess.run([sys.executable, str(REPO / "scripts" / "check_raylib_reference.py")],
+                            capture_output=True, text=True)
+    if result.returncode == 0:
+        return []
+    failed = [line[3:] for line in result.stdout.split("\n")
+              if line.startswith("== ") and not line.endswith(": 0") and not line.startswith(("== 1d", "== 4a"))]
+    return [f"raylib reference: {line} (python3 scripts/check_raylib_reference.py)" for line in failed] or \
+           [f"raylib reference: {result.stderr.strip()[-300:]}"]
+
+
 def static_errors(site: Path | None) -> list[str]:
     errors = marker_errors()
+    errors += raylib_reference_errors()
     from grammar_check import KEYWORDS as grammar_keywords
     errors += keyword_errors(manual_keywords(), lexer_keywords(), highlighter_keywords(), set(grammar_keywords))
     errors += output_errors(shown_outputs())
@@ -208,6 +226,8 @@ def doc_test_errors(compiler: Path, work: Path) -> tuple[list[str], int, int]:
         text = source.read_text(encoding="utf-8")
         if not re.search(r"^```iron\s*$", text, re.MULTILINE):
             continue
+        if source.parent.name == "raylib-reference":
+            continue  # hundreds of fragments that each link raylib: type-checked below instead
         view = work / "docs" / source.relative_to(REPO / "docs")
         view.parent.mkdir(parents=True, exist_ok=True)
         view.write_text(released_docs.released_view(text, keep_lines=True), encoding="utf-8")
@@ -223,6 +243,16 @@ def doc_test_errors(compiler: Path, work: Path) -> tuple[list[str], int, int]:
             sys.stdout.write(result.stdout[-6000:])
             sys.stderr.write(result.stderr[-2000:])
         print(f"  {name}: {'ok' if result.returncode == 0 else 'FAILED'}", flush=True)
+    result = run([sys.executable, str(REPO / "scripts" / "check_raylib_reference.py"), "--blocks", str(compiler)],
+                 cwd=REPO, timeout=3600)
+    total = re.search(r"^TOTAL\s+blocks\s+(\d+)\s+ok\s+(\d+)", result.stdout, re.MULTILINE)
+    if result.returncode != 0 or not total or total.group(1) != total.group(2):
+        errors.append("raylib reference: a sample does not type-check with the release "
+                      "(python3 scripts/check_raylib_reference.py --blocks IRON)")
+        sys.stdout.write(result.stdout[-3000:])
+    elif total:
+        passed += int(total.group(2))
+    print(f"  raylib reference samples (type-checked): {'ok' if result.returncode == 0 else 'FAILED'}", flush=True)
     return errors, passed, skipped
 
 

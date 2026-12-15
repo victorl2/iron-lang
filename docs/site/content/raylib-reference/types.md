@@ -1,8 +1,12 @@
+<!-- doctest-imports: raylib -->
+<!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Types reference**
 >
-> Field order matches raylib's C structs. Pointer-bearing fields such as `Image.data`, `Texture.id`, and `Font.glyphs` are opaque from Iron — load and unload them through the binding and do not dereference them directly.
+> Field order matches raylib's C structs. Pointer-bearing fields such as `Image._data`, `Font._recs`, and `Font._glyphs` carry a leading underscore and are opaque from Iron — load and unload them through the binding and do not dereference them directly.
 
 ## Math types {#math}
+
+<!-- released: `Vector2.of`, `Vector3.of`, `Rectangle.of`, `Color.rgb`, `Color.rgba` and `Quaternion.from_axis_angle` compile but return wrong values in v8.0.0-alpha: their arguments arrive one place late (`Vector2.of(1.0, 2.0)` is `(0, 1)`). Build these values with the plain constructors shown first in each example. -->
 
 ### `Vector2(x: Float32, y: Float32) -> Vector2` {#vector2}
 
@@ -15,7 +19,7 @@ val origin: Vector2 = Vector2(Float32(400.0), Float32(300.0))
 val v = Vector2.of(1.0, 2.0)  -- constructor sugar (Float32 auto-wrap)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L110) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L110) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Vector3(x: Float32, y: Float32, z: Float32) -> Vector3` {#vector3}
 
@@ -28,7 +32,7 @@ val position = Vector3(Float32(10.0), Float32(10.0), Float32(10.0))
 val origin = Vector3.of(0.0, 0.0, 0.0)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L116) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L116) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
 
 ### `Vector4(x: Float32, y: Float32, z: Float32, w: Float32) -> Vector4` {#vector4}
 
@@ -40,7 +44,7 @@ Category: [Math](#math) · raylib: `struct Vector4`
 val normalized = Color.normalize(RED)  -- Vector4(0.902, 0.161, 0.216, 1.0)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L123) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L123) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/raymath_smoke.iron)
 
 ### `Quaternion(x: Float32, y: Float32, z: Float32, w: Float32) -> Quaternion` {#quaternion}
 
@@ -50,10 +54,10 @@ Rotation quaternion. `Quaternion.identity()` for no-rotation, `Quaternion.from_a
 
 ```iron
 val q = Quaternion.identity()
-val r = Quaternion.from_axis_angle(Vector3.of(0.0, 1.0, 0.0), Float32(0.5))
+val r = Quaternion.from_axis_angle(Vector3(Float32(0.0), Float32(1.0), Float32(0.0)), Float32(0.5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L133) · [Math reference](/raylib/reference/math.html#quaternion)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L133) · [Math reference](/raylib/reference/math.html#quaternion)
 
 ### `Matrix(m0..m15: Float32)` {#matrix}
 
@@ -66,7 +70,7 @@ val m = Matrix.identity()
 val proj = Matrix.perspective(Float32(45.0), Float32(1.333), Float32(0.1), Float32(1000.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L173) · [Math reference](/raylib/reference/math.html#matrix)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L173) · [Math reference](/raylib/reference/math.html#matrix)
 
 ### `Rectangle(x: Float32, y: Float32, width: Float32, height: Float32) -> Rectangle` {#rectangle}
 
@@ -79,7 +83,7 @@ val paddle = Rectangle(Float32(0), Float32(250), Float32(10), Float32(100))
 val r = Rectangle.of(0.0, 0.0, 800.0, -600.0)  -- negative-h for Y-flip
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L193) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L193) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Color(r: UInt8, g: UInt8, b: UInt8, a: UInt8) -> Color` {#color}
 
@@ -92,7 +96,7 @@ val c = Color(230, 41, 55, 255)
 val red = Color.rgb(UInt8(230), UInt8(41), UInt8(55))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L201) · [Palette reference](/raylib/reference/tex.html#palette)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L201) · [Palette reference](/raylib/reference/tex.html#palette)
 
 ## Rendering types {#rendering}
 
@@ -108,7 +112,7 @@ val tex = Image.to_texture(img)
 Image.unload(img)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L659) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L647) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
 ### `object Texture` {#texture}
 
@@ -124,7 +128,7 @@ if Texture.is_valid(tex) {
 Texture.unload(tex)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L673) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L661) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
 ### `object RenderTexture` {#rendertexture}
 
@@ -139,7 +143,7 @@ Draw.clear(RAYWHITE)
 Draw.end_texture_mode()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L685) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L673) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
 ### `object NPatchInfo` {#npatchinfo}
 
@@ -148,10 +152,11 @@ Category: [Rendering](#rendering) · raylib: `struct NPatchInfo`
 Nine-patch texture metadata — source rectangle + 4 border offsets + layout. Used by `Texture.draw_n_patch` for scalable UI panels.
 
 ```iron
-val np = NPatchInfo(source_rec, 8, 8, 8, 8, NPatchLayout.NINE_PATCH)
+val source_rec = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
+val np = NPatchInfo(source_rec, 8, 8, 8, 8, Int32(0))  -- NINE_PATCH
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L693) · [Textures reference](/raylib/reference/tex.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L681) · [Textures reference](/raylib/reference/tex.html)
 
 ### `object GlyphInfo` {#glyphinfo}
 
@@ -160,10 +165,11 @@ Category: [Rendering](#rendering) · raylib: `struct GlyphInfo`
 Per-glyph metadata inside a loaded `Font`: codepoint, offset X/Y, advance, image. `Font.get_glyph_info(font, codepoint)` returns a glyph with an independent image. Call `g.image.unload()` after using it.
 
 ```iron
+val font = Font.load("assets/font.ttf")
 val g = Font.get_glyph_info(font, Int32(0x41))  -- 'A'
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L704) · [Text reference](/raylib/reference/text.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L692) · [Text reference](/raylib/reference/text.html)
 
 ### `object Font` {#font}
 
@@ -177,7 +183,7 @@ Draw.text("Hello", Int32(10), Int32(10), Int32(20), WHITE)
 Font.unload(font)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L716) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L704) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## Camera types {#camera}
 
@@ -188,10 +194,10 @@ Category: [Camera](#camera) · raylib: `struct Camera2D`
 2D camera with target / offset / rotation / zoom. Used with `Draw.begin_mode_2d(camera)` to apply a view transform to 2D draw calls.
 
 ```iron
-val cam2 = Camera(Vector2.of(0.0, 0.0), Vector2.of(0.0, 0.0), Float32(0.0), Float32(1.0))
+val cam2 = Camera(Vector2(Float32(0.0), Float32(0.0)), Vector2(Float32(0.0), Float32(0.0)), Float32(0.0), Float32(1.0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L716) · [2D modes](/raylib/reference/draw2d.html#modes)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L723) · [2D modes](/raylib/reference/draw2d.html#modes)
 
 ### `object Camera3D` {#camera3d}
 
@@ -201,14 +207,14 @@ Category: [Camera](#camera) · raylib: `struct Camera3D`
 
 ```iron
 var cam = Camera3D(
-    Vector3.of(10.0, 10.0, 10.0),  -- position
-    Vector3.of(0.0, 0.0, 0.0),     -- target
-    Vector3.of(0.0, 1.0, 0.0),     -- up
-    Float32(45.0), Int32(0)            -- fovy, PERSPECTIVE
+    Vector3(Float32(10.0), Float32(10.0), Float32(10.0)),  -- position
+    Vector3(Float32(0.0), Float32(0.0), Float32(0.0)),     -- target
+    Vector3(Float32(0.0), Float32(1.0), Float32(0.0)),     -- up
+    Float32(45.0), CameraProjection.PERSPECTIVE  -- fovy, projection
 )
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L735) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L736) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
 
 ## Model types {#models}
 
@@ -222,7 +228,7 @@ raylib 6 skeleton header: bone count + bone table + bind-pose pointer. Embedded 
 -- Usually inspected through model.skeleton
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L803) · [Animation reference](/raylib/reference/model.html#animation)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L791) · [Animation reference](/raylib/reference/model.html#animation)
 
 ### `object Mesh` {#mesh}
 
@@ -235,7 +241,7 @@ val cube = Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0))
 val model = Model.from_mesh(cube)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L812) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L800) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/models_smoke.iron)
 
 ### `object Shader` {#shader}
 
@@ -247,7 +253,7 @@ GLSL program. `Shader.load(vs_path, fs_path)` for file-based; `Shader.load_from_
 val fx = Shader.load("", "tests/assets/shaders/grayscale.fs")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L832) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L820) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
 ### `object MaterialMap` {#materialmap}
 
@@ -256,11 +262,13 @@ Category: [Models](#models) · raylib: `struct MaterialMap`
 Texture slot + color tint + float value. One per `MaterialMapIndex` channel (diffuse, normal, roughness, ...).
 
 ```iron
+val mat = Material.default()
+val tex = Texture.load("assets/player.png")
 -- Set by Material.set_texture; rarely built manually
-Material.set_texture(mat, MaterialMapIndex.DIFFUSE, tex)
+Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L838) · [Model reference](/raylib/reference/model.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L826) · [Model reference](/raylib/reference/model.html)
 
 ### `object Material` {#material}
 
@@ -272,7 +280,7 @@ Shader + set of 12 MaterialMaps + 4 float params. `Material.default()` for a pas
 val mat = Material.default()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L846) · [Model reference](/raylib/reference/model.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L834) · [Model reference](/raylib/reference/model.html)
 
 ### `object Model` {#model}
 
@@ -281,13 +289,14 @@ Category: [Models](#models) · raylib: `struct Model`
 Meshes + materials + embedded `ModelSkeleton` + runtime pose/matrix pointers + transform. Load from .obj/.gltf/.glb/.iqm/.vox/.m3d via `Model.load(path)`.
 
 ```iron
+val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
 val model = Model.load("tests/assets/models/cube.obj")
 if Model.is_valid(model) {
     Model.draw(model, origin, Float32(1.0), WHITE)
 }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L857) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L845) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
 ### `object ModelAnimation` {#modelanimation}
 
@@ -299,7 +308,7 @@ Skeletal animation clip — name + bone count + keyframe-pose table. Load via `M
 val anims: [ModelAnimation] = ModelAnimation.load("character.iqm")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L871) · [Animation reference](/raylib/reference/model.html#animation)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L859) · [Animation reference](/raylib/reference/model.html#animation)
 
 ### `object Transform` {#transform}
 
@@ -308,10 +317,13 @@ Category: [Models](#models) · raylib: `struct Transform`
 Translation Vector3 + rotation Quaternion + scale Vector3. Used per-bone in ModelAnimation frame poses.
 
 ```iron
+val translation = Vector3(Float32(0.0), Float32(1.0), Float32(0.0))
+val rotation = Quaternion(Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
+val scale = Vector3(Float32(1.0), Float32(1.0), Float32(1.0))
 val t = Transform(translation, rotation, scale)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L757) · [Math reference](/raylib/reference/math.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L745) · [Math reference](/raylib/reference/math.html)
 
 ### `object BoneInfo` {#boneinfo}
 
@@ -323,7 +335,7 @@ Bone name (fixed 32-char array) + parent index. Skeleton structure for skinned m
 -- BoneInfo is usually populated from loaded ModelAnimation data
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L765) · [Model reference](/raylib/reference/model.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L753) · [Model reference](/raylib/reference/model.html)
 
 ## Geometry types {#geometry}
 
@@ -334,11 +346,19 @@ Category: [Geometry](#geometry) · raylib: `struct Ray`
 Origin + direction. Core primitive for mouse picking, raycasting collision, camera-world queries.
 
 ```iron
+val cam = Camera3D(
+    Vector3(Float32(10.0), Float32(10.0), Float32(10.0)),
+    Vector3(Float32(0.0), Float32(0.0), Float32(0.0)),
+    Vector3(Float32(0.0), Float32(1.0), Float32(0.0)),
+    Float32(45.0),
+    CameraProjection.PERSPECTIVE
+)
+val bbox = BoundingBox(Vector3(Float32(-1.0), Float32(-1.0), Float32(-1.0)), Vector3(Float32(1.0), Float32(1.0), Float32(1.0)))
 val ray = Camera3D.screen_to_world_ray(cam, Mouse.get_position())
 val hit = Ray.hit_box(ray, bbox)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L914) · [Collision reference](/raylib/reference/coll.html#3d)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L902) · [Collision reference](/raylib/reference/coll.html#3d)
 
 ### `object RayCollision` {#raycollision}
 
@@ -347,11 +367,15 @@ Category: [Geometry](#geometry) · raylib: `struct RayCollision`
 Result of a ray hit test — hit/distance/point/normal.
 
 ```iron
+val ray = Ray(Vector3(Float32(0.0), Float32(10.0), Float32(0.0)), Vector3(Float32(0.0), Float32(-1.0), Float32(0.0)))
+val bbox = BoundingBox(Vector3(Float32(-1.0), Float32(-1.0), Float32(-1.0)), Vector3(Float32(1.0), Float32(1.0), Float32(1.0)))
 val hit = Ray.hit_box(ray, bbox)
-if hit.hit { -- inspect hit.distance, hit.point, hit.normal }
+if hit.hit {
+    -- inspect hit.distance, hit.point, hit.normal
+}
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L921) · [Collision reference](/raylib/reference/coll.html#3d)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L909) · [Collision reference](/raylib/reference/coll.html#3d)
 
 ### `object BoundingBox` {#boundingbox}
 
@@ -360,11 +384,12 @@ Category: [Geometry](#geometry) · raylib: `struct BoundingBox`
 Axis-aligned min/max Vector3 pair. Compute via `Mesh.bounding_box(mesh)` / `Model.bounding_box(model)`.
 
 ```iron
+val model = Model.load("assets/ship.obj")
 val bbox = Model.bounding_box(model)
 Draw.bounding_box(bbox, GREEN)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L929) · [3D Drawing reference](/raylib/reference/draw3d.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L917) · [3D Drawing reference](/raylib/reference/draw3d.html)
 
 ## Audio types {#audio}
 
@@ -379,7 +404,7 @@ val w = Wave.load("tests/assets/bounce.wav")
 val s = Wave.to_sound(w)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L935) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L923) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
 ### `object AudioStream` {#audiostream}
 
@@ -392,7 +417,7 @@ val st = AudioStream.load(UInt32(44100), UInt32(16), UInt32(2))
 AudioStream.play(st)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L946) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L934) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
 ### `object Sound` {#sound}
 
@@ -405,7 +430,7 @@ val bounce = Sound.load("tests/assets/bounce.wav")
 Sound.play(bounce)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L955) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L943) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `object Music` {#music}
 
@@ -418,7 +443,7 @@ val bgm = Music.load("tests/assets/loop.ogg")
 Music.play(bgm)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L962) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L950) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
 ## File types {#files}
 
@@ -426,14 +451,16 @@ Music.play(bgm)
 
 Category: [Files](#files) · raylib: `struct FilePathList`
 
-Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`.
+Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`. `FilePathList.count(list)` is the number of paths and `FilePathList.get(list, index)` is one of them.
+
+<!-- released: In v8.0.0-alpha `FilePathList.get` does not return the path: it gives an empty string or stops the program with a memory fault. `FilePathList.count(list)` is not affected. -->
 
 ```iron
 val list = Files.list("tests/assets")
 Files.unload_list(list)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L972) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L960) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ## Float buffer types {#support}
 
@@ -444,10 +471,11 @@ Category: [Support](#support) · raylib: `float v[3]` packed struct
 3-float buffer for shader uniform upload. Produced by `Vector3.to_float_v(v)`.
 
 ```iron
+val v = Vector3(Float32(1.0), Float32(2.0), Float32(3.0))
 val packed = Vector3.to_float_v(v)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L144) · [Shader reference](/raylib/reference/shader.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L144) · [Shader reference](/raylib/reference/shader.html)
 
 ### `object Float16` {#float16}
 
@@ -456,14 +484,17 @@ Category: [Support](#support) · raylib: `float v[16]` packed struct
 16-float buffer for matrix uniform upload. Produced by `Matrix.to_float_v(m)`.
 
 ```iron
+val m = Matrix.identity()
 val packed = Matrix.to_float_v(m)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L150) · [Shader reference](/raylib/reference/shader.html)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L150) · [Shader reference](/raylib/reference/shader.html)
 
 ## Constructor sugar {#constructors}
 
-Iron's `raylib.iron` ships four ergonomic constructors that auto-wrap primitive literals in their ABI types:
+Iron's `raylib.iron` ships five ergonomic constructors that auto-wrap primitive literals in their ABI types:
+
+<!-- released: All five compile but return wrong values in v8.0.0-alpha: their arguments arrive one place late (`Vector2.of(1.0, 2.0)` is `(0, 1)`, `Vector3.of(1.0, 2.0, 3.0)` is `(0, 0, 1)`, `Rectangle.of(1.0, 2.0, 3.0, 4.0)` is `(0, 0, 1, 2)`, `Color.rgb(230, 41, 55)` is `(0, 230, 41, 255)`). Use the plain constructors, `Vector2(Float32(1.0), Float32(2.0))` or `Color(230, 41, 55, 255)`, until the next release. -->
 
 ### `Color.rgb(r: UInt8, g: UInt8, b: UInt8) -> Color` {#color-rgb}
 
@@ -475,7 +506,7 @@ Category: [Constructor sugar](#constructors) · shortcut for `Color(r, g, b, 255
 val c = Color.rgb(UInt8(230), UInt8(41), UInt8(55))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3253) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1342) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
 
 ### `Color.rgba(r: UInt8, g: UInt8, b: UInt8, a: UInt8) -> Color` {#color-rgba}
 
@@ -487,7 +518,7 @@ Category: [Constructor sugar](#constructors) · shortcut for `Color(r, g, b, a)`
 val translucent = Color.rgba(UInt8(255), UInt8(0), UInt8(0), UInt8(128))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3254) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1343) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
 
 ### `Vector2.of(x: Float32, y: Float32) -> Vector2` {#vector2-of}
 
@@ -499,7 +530,7 @@ Accepts bare literals — skips the explicit `Float32(...)` wrap.
 val v = Vector2.of(1.0, 2.0)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3255) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1109) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
 
 ### `Vector3.of(x: Float32, y: Float32, z: Float32) -> Vector3` {#vector3-of}
 
@@ -511,7 +542,7 @@ Accepts bare literals.
 val origin = Vector3.of(0.0, 0.0, 0.0)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3256) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1162) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
 
 ### `Rectangle.of(x: Float32, y: Float32, width: Float32, height: Float32) -> Rectangle` {#rectangle-of}
 
@@ -523,7 +554,7 @@ Accepts bare literals.
 val r = Rectangle.of(0.0, 0.0, 800.0, -600.0)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3257) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2829) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
 
 ## Design notes {#design-notes}
 

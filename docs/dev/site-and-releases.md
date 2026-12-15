@@ -76,16 +76,23 @@ release:
   landing page shows the latest release tag; the syntax highlighter
   (`docs/site/src/ironLanguage.ts`) knows exactly the keywords of manual
   section 1.3 and of the lexer; the outputs the landing page shows are the
-  ones CI checks. `check_site.py` also resolves links to ironlang.dev and to
-  files of the repository on GitHub against the built site and the tree.
+  ones CI checks; the raylib reference, which is written by hand, names
+  only what the released binding declares, with its signatures, documents
+  every public method, type, enum and constant of it, and links each
+  declaration in the file at the release tag, where line numbers do not
+  move (`scripts/check_raylib_reference.py`). `check_site.py` also resolves
+  links to ironlang.dev and to files of the repository on GitHub against
+  the built site and the tree.
 - **With the released compiler** (run by `scripts/check_doc_examples.sh`,
   so by the `doc-test` workflow, after the pass with the build of main):
   `scripts/released_compiler.sh` downloads the archive of the latest release
   and checks its SHA-256; every `iron` block of every source above, in its
   released view, builds and runs with it, prints the output shown and fails
   with the diagnostic shown; the featured examples print what the pages
-  show; every example and sample builds; on Linux x86-64 the generated C and
-  assembly of the landing page are what it produces.
+  show; every example and sample builds; the fragments of the raylib
+  reference type-check (building each would link raylib about 380 times);
+  on Linux x86-64 the generated C and assembly of the landing page are what
+  it produces.
 
 A sample that passes with main and fails with the release is either about
 something unreleased (mark the passage) or wrong for the release (fix it).
@@ -105,7 +112,8 @@ After the release is published (the tag is pushed and `release.yml` has
 uploaded the archives), in one pull request:
 
 ```sh
-python3 scripts/released_docs.py release      # everything marked is now released
+python3 scripts/released_docs.py release             # everything marked is now released
+python3 scripts/check_raylib_reference.py --fix-links  # the reference links the binding at the new tag
 python3 scripts/check_site_release.py --no-markers   # downloads the new release and checks the site's sources with it
 ```
 

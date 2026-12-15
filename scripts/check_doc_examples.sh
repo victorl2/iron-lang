@@ -18,7 +18,7 @@ IRON_BIN="$(cd "$(dirname "${IRON_BIN_ARG}")" && pwd)/$(basename "${IRON_BIN_ARG
 
 cd "${ROOT}"
 
-files=(README.md docs/*.md docs/llms/*.md docs/site/content/raylib-reference/*.md)
+files=(README.md docs/*.md docs/llms/*.md)
 checked_files=0
 checked_blocks=0
 
@@ -38,6 +38,10 @@ for file in "${files[@]}"; do
     checked_files=$((checked_files + 1))
     checked_blocks=$((checked_blocks + blocks))
 done
+
+# The raylib reference of the site: hundreds of fragments, type-checked
+# (building each one links raylib; the guide's programs above are built).
+python3 scripts/check_raylib_reference.py --blocks "${IRON_BIN}" --full | tail -1
 
 # The sample files the site shows that are not in a Markdown file.
 for sample in docs/site/content/samples/*.iron; do

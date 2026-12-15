@@ -7,7 +7,10 @@ Iron's standard library binds [raylib 6.0](https://www.raylib.com/): every
 is callable as idiomatic Iron (`Draw.rectangle(...)`, `Texture.load(...)`,
 `Camera3D(...)`). Native (`iron build`) and web (`iron build --target=web`)
 programs compile against the same binding, and raylib itself is compiled
-into your program: there is nothing to install besides Iron.
+into your program: there is no raylib to install. On Linux the program
+links against the system's X11 and OpenGL libraries (the development
+packages are listed in [INSTALL.md](../INSTALL.md)), and the web target
+needs Emscripten (`emcc` on the `PATH`).
 
 Every Iron example in this guide is compiled in CI. The
 binding is organized in fourteen categories, each with a reference page:
@@ -25,8 +28,8 @@ binding is organized in fourteen categories, each with a reference page:
 [Shaders](https://ironlang.dev/raylib/reference/shader.html),
 [Math](https://ironlang.dev/raylib/reference/math.html) and
 [Files](https://ironlang.dev/raylib/reference/file.html). Every entry there
-lists the signature, a short example and links to the raylib.h declaration,
-the Iron source and a test that uses it.
+lists the signature, a short example and links to the raylib cheatsheet,
+the Iron source and a test that uses it or a related page.
 
 ## Your first window
 
@@ -67,7 +70,7 @@ ESC or when the window is closed. Every raylib program has this shape:
 - `Draw.text(text, x, y, size, color)` draws with the default font. raylib's
   C ABI takes `int`, so arguments that are not literals are written as
   `Int32(...)`; integer literals narrow on their own.
-- `Window.close()` releases the GL context, the audio device and the window.
+- `Window.close()` releases the GL context and the window.
 
 ## Pong, a complete 2D game
 
@@ -351,6 +354,7 @@ Window.close()
 Matrix uniforms, texture samplers and the full `ShaderUniformDataType`
 enum are in the [Shader reference](https://ironlang.dev/raylib/reference/shader.html).
 
+<!-- unreleased -->
 ## Without a window
 
 raylib keeps its OpenGL state, its window handle and its built-in font only
@@ -469,13 +473,14 @@ window, keyboard, mouse and text input (with real X events), drawing,
 fonts, textures, shaders, timing and resource lifetimes. The first frame
 is the one compared because raylib's frame time is zero on it, so nothing
 that moves with time has moved yet.
+<!-- /unreleased -->
 
 ## Examples
 
-Six programs under [examples/](../examples/) exercise every category of
+<!-- unreleased -->Six<!-- /unreleased --><!-- released: Five --> programs under [examples/](../examples/) exercise every category of
 the binding. Each builds with `iron build examples/<name>/<name>.iron` and
-runs natively and on the web target. The pictures are the first frame of
-each, taken by the test suite under software OpenGL.
+runs natively and on the web target.<!-- unreleased --> The pictures are the first frame of
+each, taken by the test suite under software OpenGL.<!-- /unreleased -->
 
 ![pong](https://ironlang.dev/raylib/examples/screenshots/pong.png)
 
@@ -499,14 +504,17 @@ bounding box and lets the camera orbit it. Models, 3D drawing, files.
 ![post_fx](https://ironlang.dev/raylib/examples/screenshots/post_fx.png)
 
 [post_fx](../examples/post_fx/post_fx.iron): the shader pipeline above,
-with a render texture and interactive uniforms. Shaders, textures.
+with a render texture, the two shaders toggled with SPACE and a uniform.
+Shaders, textures.
 
 ![raylib_showcase](https://ironlang.dev/raylib/examples/screenshots/raylib_showcase.png)
 
 [raylib_showcase](../examples/raylib_showcase/raylib_showcase.iron): a
 single file touching the whole binding, useful as a lookup of real call
 sites.
+<!-- released: In v8.0.0-alpha its `Color.rgb`, `Vector2.of` and `Vector3.of` calls return wrong values (see [Constructor sugar](https://ironlang.dev/raylib/reference/types.html#constructors)), so it does not draw what the picture shows. -->
 
+<!-- unreleased -->
 ![trading_ui](https://ironlang.dev/raylib/examples/screenshots/trading_ui_candles.png)
 
 [trading_ui](../examples/trading_ui/trading_ui.iron): the screen of a
@@ -520,14 +528,17 @@ is a ring, so the newest point replaces the oldest and memory stays flat.
 There is no widget library in the binding (raygui is not bound): a button
 here is fifteen lines of `Draw` and `Mouse`. Window, input, 2D drawing,
 text.
+<!-- /unreleased -->
 
 ```sh
 iron build examples/pong/pong.iron && ./pong
 iron build --target=web examples/pong/pong.iron    # dist/web/index.html
 ```
 
+<!-- unreleased -->
 What of raylib's API is bound and what is not is listed in
 [docs/dev/raylib-coverage.md](dev/raylib-coverage.md).
+<!-- /unreleased -->
 
 ## Contributing to the binding
 
@@ -535,7 +546,7 @@ The binding is `src/stdlib/raylib.iron` (the Iron declarations) with the C
 shim in `src/stdlib/iron_raylib.c` and `iron_raylib.h`. When a function
 is added, its category's reference page under
 `docs/site/content/raylib-reference/` gets an entry with the signature, a short
-description, an example and the three links (raylib.h, the Iron source
-line, a test); a function worth a tutorial gets a section in this guide,
+description, an example and the three links (the raylib cheatsheet, the
+Iron source line, a test); a function worth a tutorial gets a section in this guide,
 and a showcase-level feature gets an example and a screenshot under
 `docs/site/public/raylib/examples/screenshots/`.

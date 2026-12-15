@@ -1,3 +1,5 @@
+<!-- doctest-imports: raylib -->
+<!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **DRAW2D-01..16 reference**
 >
 > Every 2D primitive raylib exposes — pixels, lines, circles, ellipses, rings, rectangles, triangles, polygons, splines — plus the frame / camera / texture / shader / blend / scissor mode brackets.
@@ -17,7 +19,7 @@ Draw.clear(BLACK)
 Draw.end()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2197) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2444) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Draw.clear(color: Color)` {#draw-clear}
 
@@ -29,7 +31,7 @@ Wipe the framebuffer to a solid color. Call inside `Draw.begin / end`.
 Draw.clear(RAYWHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2204) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2448) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ## Modes (DRAW2D-02..06) {#modes}
 
@@ -40,13 +42,15 @@ Category: [Modes](#modes) · raylib: `BeginMode2D / EndMode2D`
 Apply a `Camera2D` view transform to subsequent 2D draws.
 
 ```iron
+val cam2 = Camera(Vector2(Float32(400.0), Float32(300.0)), Vector2(Float32(0.0), Float32(0.0)), Float32(0.0), Float32(1.0))
 Draw.begin_mode_2d(cam2)
 Draw.rectangle(10, 10, 50, 50, BLUE)
 Draw.end_mode_2d()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2213) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2450) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
+<!-- unreleased -->
 ### `Camera.world_to_screen(position: Vector2) -> Vector2 / screen_to_world(position) / matrix() -> Matrix` {#camera-2d-space}
 
 Category: [Modes](#modes) · raylib: `GetWorldToScreen2D / GetScreenToWorld2D / GetCameraMatrix2D`
@@ -59,7 +63,8 @@ val under_pointer = cam2.screen_to_world(Mouse.get_position())
 val on_screen = cam2.world_to_screen(under_pointer)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3217) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/raylib/nowindow/static_methods.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3227) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/raylib/nowindow/static_methods.iron)
+<!-- /unreleased -->
 
 ### `Draw.begin_texture_mode(target: RenderTexture) / end_texture_mode()` {#draw-texture-mode}
 
@@ -68,12 +73,13 @@ Category: [Modes](#modes) · raylib: `BeginTextureMode / EndTextureMode`
 Route subsequent draws to an offscreen `RenderTexture`. Core pattern for post-FX pipelines.
 
 ```iron
+val rt = RenderTexture.load(Int32(800), Int32(600))
 Draw.begin_texture_mode(rt)
 Draw.clear(RAYWHITE)
 Draw.end_texture_mode()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2223) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2454) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
 ### `Draw.begin_shader_mode(shader: Shader) / end_shader_mode()` {#draw-shader-mode}
 
@@ -82,12 +88,16 @@ Category: [Modes](#modes) · raylib: `BeginShaderMode / EndShaderMode`
 Subsequent draws go through `shader`'s fragment stage. See [Shaders](/raylib/reference/shader.html).
 
 ```iron
+val fx = Shader.load("", "assets/effect.fs")
+val rt = RenderTexture.load(Int32(800), Int32(600))
+val src_rec = Rectangle(Float32(0.0), Float32(0.0), Float32(800.0), Float32(-600.0))
+val pos = Vector2(Float32(100.0), Float32(100.0))
 Draw.begin_shader_mode(fx)
 Texture.draw_rec(rt.texture, src_rec, pos, WHITE)
 Draw.end_shader_mode()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2238) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2458) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
 ### `Draw.begin_blend_mode(mode: BlendMode) / end_blend_mode()` {#draw-blend-mode}
 
@@ -101,7 +111,7 @@ Draw.circle(100, 100, Float32(50.0), RED)
 Draw.end_blend_mode()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2240) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2462) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ### `Draw.begin_scissor_mode(x, y, w, h: Int32) / end_scissor_mode()` {#draw-scissor-mode}
 
@@ -114,7 +124,7 @@ Draw.begin_scissor_mode(Int32(50), Int32(50), Int32(200), Int32(200))
 Draw.end_scissor_mode()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2248) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2466) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Pixels (DRAW2D-07) {#pixel}
 
@@ -128,7 +138,7 @@ Single-pixel plot. Slow at scale — use textures for bulk plots.
 Draw.pixel(Int32(10), Int32(10), RED)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2256) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2470) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Lines (DRAW2D-08) {#lines}
 
@@ -139,10 +149,11 @@ Category: [Lines](#lines) · raylib: `DrawLine`
 1px line between two integer points.
 
 ```iron
+val divider = DARKGRAY
 Draw.line(400, 0, 400, 600, divider)  -- pong center divider
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2269) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2474) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Draw.line_v / line_ex / line_bezier / line_strip` {#draw-line-variants}
 
@@ -151,10 +162,12 @@ Category: [Lines](#lines) · raylib: `DrawLineV / Ex / Bezier / Strip`
 Vector2 endpoints (`line_v`); thickness (`line_ex`); Bezier curve (`line_bezier`); connected polyline from array (`line_strip`).
 
 ```iron
+val start = Vector2(Float32(100.0), Float32(100.0))
+val finish = Vector2(Float32(300.0), Float32(200.0))
 Draw.line_ex(start, finish, Float32(3.0), BLACK)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2270) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2476) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Circles (DRAW2D-09) {#circles}
 
@@ -168,7 +181,7 @@ Filled circle.
 Draw.circle(Int32(400), Int32(300), Float32(20.0), YELLOW)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2287) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2482) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ### `Draw.circle_sector / circle_sector_lines / circle_gradient / circle_v / circle_lines / circle_lines_v` {#draw-circle-variants}
 
@@ -180,7 +193,7 @@ Sectors (pie slices); radial gradient; Vector2-center variants; outline-only var
 Draw.circle_lines(Int32(400), Int32(300), Float32(20.0), WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2288) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2484) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Ellipses (DRAW2D-10) {#ellipses}
 
@@ -194,7 +207,7 @@ Filled + outlined ellipse.
 Draw.ellipse(Int32(200), Int32(200), Float32(40.0), Float32(20.0), BLUE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2299) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2496) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Rings (DRAW2D-11) {#rings}
 
@@ -205,10 +218,11 @@ Category: [Rings](#rings) · raylib: `DrawRing / DrawRingLines`
 Annulus sector with explicit inner/outer radii + angular range. Great for progress meters.
 
 ```iron
+val center = Vector2(Float32(400.0), Float32(300.0))
 Draw.ring(center, Float32(30.0), Float32(50.0), Float32(0.0), Float32(270.0), Int32(64), GREEN)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2308) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2500) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Rectangles (DRAW2D-12) {#rectangles}
 
@@ -219,10 +233,11 @@ Category: [Rectangles](#rectangles) · raylib: `DrawRectangle`
 Filled axis-aligned rectangle — the workhorse of 2D games.
 
 ```iron
+val fg = WHITE
 Draw.rectangle(0, 250, 10, 100, fg)  -- pong paddle
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2322) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2504) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Draw.rectangle_v / rectangle_rec / rectangle_pro` {#draw-rectangle-variants}
 
@@ -231,10 +246,12 @@ Category: [Rectangles](#rectangles) · raylib: `DrawRectangleV / Rec / Pro`
 Vector2 position/size (`_v`); Rectangle input (`_rec`); origin + rotation (`_pro`).
 
 ```iron
+val paddle = Rectangle(Float32(0.0), Float32(250.0), Float32(10.0), Float32(100.0))
+val fg = WHITE
 Draw.rectangle_rec(paddle, fg)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2323) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2506) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ### `Draw.rectangle_gradient_v / _h / _ex` {#draw-rectangle-gradient}
 
@@ -246,7 +263,7 @@ Two-color vertical gradient (`_v`); horizontal (`_h`); 4-corner (`_ex`). UI back
 Draw.rectangle_gradient_v(0, 0, 800, 600, SKYBLUE, DARKBLUE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2326) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2512) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ### `Draw.rectangle_lines / lines_ex` {#draw-rectangle-lines}
 
@@ -255,10 +272,11 @@ Category: [Rectangles](#rectangles) · raylib: `DrawRectangleLines / LinesEx`
 Outline-only rectangle. `lines_ex` takes a Rectangle + line thickness.
 
 ```iron
+val paddle = Rectangle(Float32(0.0), Float32(250.0), Float32(10.0), Float32(100.0))
 Draw.rectangle_lines_ex(paddle, Float32(2.0), WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2329) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2518) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ### `Draw.rectangle_rounded / _rounded_lines / _rounded_lines_ex` {#draw-rectangle-rounded}
 
@@ -267,10 +285,11 @@ Category: [Rectangles](#rectangles) · raylib: `DrawRectangleRounded*`
 Rounded corners + configurable segments. UI button primitive.
 
 ```iron
+val btn = Rectangle(Float32(300.0), Float32(200.0), Float32(200.0), Float32(60.0))
 Draw.rectangle_rounded(btn, Float32(0.3), Int32(8), ORANGE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2331) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2522) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Triangles (DRAW2D-13) {#triangles}
 
@@ -281,10 +300,13 @@ Category: [Triangles](#triangles) · raylib: `DrawTriangle / DrawTriangleLines`
 Single filled / outlined triangle. Winding matters for fill (CCW).
 
 ```iron
+val p1 = Vector2(Float32(100.0), Float32(300.0))
+val p2 = Vector2(Float32(200.0), Float32(300.0))
+val p3 = Vector2(Float32(150.0), Float32(200.0))
 Draw.triangle(p1, p2, p3, GREEN)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2348) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2528) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ### `Draw.triangle_fan / triangle_strip(points: [Vector2], count, color)` {#draw-triangle-list}
 
@@ -293,10 +315,11 @@ Category: [Triangles](#triangles) · raylib: `DrawTriangleFan / Strip`
 Batched triangulation from a point list: fan (common-vertex) or strip (alternating).
 
 ```iron
-Draw.triangle_fan(points, Int32(points.length), BLUE)
+val points: [Vector2] = [Vector2(Float32(200.0), Float32(200.0)), Vector2(Float32(150.0), Float32(300.0)), Vector2(Float32(250.0), Float32(300.0)), Vector2(Float32(300.0), Float32(200.0))]
+Draw.triangle_fan(points, Int32(points.len()), BLUE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2370) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2538) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Polygons (DRAW2D-14) {#polygons}
 
@@ -307,10 +330,11 @@ Category: [Polygons](#polygons) · raylib: `DrawPoly`
 Regular n-gon. 3 sides = triangle, 6 = hexagon, etc.
 
 ```iron
+val center = Vector2(Float32(400.0), Float32(300.0))
 Draw.poly(center, Int32(6), Float32(40.0), Float32(0.0), PURPLE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2357) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2532) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ### `Draw.poly_lines / poly_lines_ex` {#draw-poly-lines}
 
@@ -319,10 +343,11 @@ Category: [Polygons](#polygons) · raylib: `DrawPolyLines / LinesEx`
 Outline-only regular n-gon; `_ex` accepts line thickness.
 
 ```iron
+val center = Vector2(Float32(400.0), Float32(300.0))
 Draw.poly_lines_ex(center, Int32(6), Float32(40.0), Float32(0.0), Float32(2.0), WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2358) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2534) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Splines (DRAW2D-15) {#splines}
 
@@ -333,10 +358,14 @@ Category: [Splines](#splines) · raylib: `DrawSplineSegment*`
 Single-segment spline draws. Basis + Catmull-Rom need 4 points; quadratic needs 3; cubic needs 4.
 
 ```iron
+val p1 = Vector2(Float32(100.0), Float32(300.0))
+val c2 = Vector2(Float32(200.0), Float32(100.0))
+val c3 = Vector2(Float32(300.0), Float32(500.0))
+val p4 = Vector2(Float32(400.0), Float32(300.0))
 Draw.spline_segment_bezier_cubic(p1, c2, c3, p4, Float32(2.0), RED)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2383) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2542) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ### `Draw.spline_linear / spline_basis / spline_catmull_rom / spline_bezier_quadratic / spline_bezier_cubic(points: [Vector2], ...)` {#draw-spline-full}
 
@@ -345,10 +374,11 @@ Category: [Splines](#splines) · raylib: `DrawSpline*`
 Full-curve splines from a point list — raylib handles the segment chaining.
 
 ```iron
-Draw.spline_catmull_rom(waypoints, Int32(waypoints.length), Float32(2.0), GREEN)
+val waypoints: [Vector2] = [Vector2(Float32(100.0), Float32(300.0)), Vector2(Float32(250.0), Float32(100.0)), Vector2(Float32(400.0), Float32(500.0)), Vector2(Float32(550.0), Float32(300.0))]
+Draw.spline_catmull_rom(waypoints, Int32(waypoints.len()), Float32(2.0), GREEN)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2428) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2559) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ### `Draw.get_spline_point_linear / _basis / _catmull_rom / _bezier_quadratic / _bezier_cubic(..., t: Float32) -> Vector2` {#draw-get-spline-point}
 
@@ -357,10 +387,14 @@ Category: [Splines](#splines) · raylib: `GetSplinePoint*`
 Evaluate a spline at parametric `t` in \[0, 1]. Useful for driving objects along a path.
 
 ```iron
+val p1 = Vector2(Float32(100.0), Float32(300.0))
+val c2 = Vector2(Float32(200.0), Float32(100.0))
+val c3 = Vector2(Float32(300.0), Float32(500.0))
+val p4 = Vector2(Float32(400.0), Float32(300.0))
 val p = Draw.get_spline_point_bezier_cubic(p1, c2, c3, p4, Float32(0.5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2404) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2551) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Text (DRAW2D-16) {#text}
 
@@ -374,7 +408,7 @@ Default font text draw. For loaded fonts + measurement, see [Text reference](/ra
 Draw.text("Hello", Int32(200), Int32(280), Int32(24), WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2445) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2571) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Draw.fps(x: Int32, y: Int32)` {#draw-fps}
 
@@ -386,7 +420,7 @@ Shortcut for drawing the current FPS as text.
 Draw.fps(Int32(10), Int32(10))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2444) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2569) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## See also {#see-also}
 
