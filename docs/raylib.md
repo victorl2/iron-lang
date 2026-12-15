@@ -415,7 +415,7 @@ that moves with time has moved yet.
 
 ## Examples
 
-Five programs under [examples/](../examples/) exercise every category of
+Six programs under [examples/](../examples/) exercise every category of
 the binding. Each builds with `iron build examples/<name>/<name>.iron` and
 runs natively and on the web target. The pictures are the first frame of
 each, taken by the test suite under software OpenGL.
@@ -450,10 +450,27 @@ with a render texture and interactive uniforms. Shaders, textures.
 single file touching the whole binding, useful as a lookup of real call
 sites.
 
+![trading_ui](https://ironlang.dev/raylib/examples/screenshots/trading_ui_candles.png)
+
+[trading_ui](../examples/trading_ui/trading_ui.iron): the screen of a
+trading tool on made-up data. A watchlist whose rows change every tick,
+filtered by a text field and selected with the mouse; a chart of 50,000
+points as a line or as candles, zoomed with the wheel and panned by
+dragging; buttons and a status line. The chart draws one span per pixel
+column (or one candle per eight), so its cost follows the width of the
+window and the points in view, not the length of the history; the history
+is a ring, so the newest point replaces the oldest and memory stays flat.
+There is no widget library in the binding (raygui is not bound): a button
+here is fifteen lines of `Draw` and `Mouse`. Window, input, 2D drawing,
+text.
+
 ```sh
 iron build examples/pong/pong.iron && ./pong
 iron build --target=web examples/pong/pong.iron    # dist/web/index.html
 ```
+
+What of raylib's API is bound and what is not is listed in
+[docs/dev/raylib-coverage.md](dev/raylib-coverage.md).
 
 ## Contributing to the binding
 

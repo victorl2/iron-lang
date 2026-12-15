@@ -5906,6 +5906,41 @@ struct Iron_Vector2 Iron_camera3d_world_to_screen_ex(struct Iron_Camera3D camera
     return out;
 }
 
+/* The 2D camera: raylib.h GetWorldToScreen2D, GetScreenToWorld2D and
+ * GetCameraMatrix2D. Arithmetic on the camera only. */
+struct Iron_Vector2 Iron_camera_world_to_screen(struct Iron_Camera camera,
+                                                 struct Iron_Vector2 position) {
+    Camera2D cam;
+    Vector2  p;
+    memcpy(&cam, &camera,   sizeof(Camera2D));
+    memcpy(&p,   &position, sizeof(Vector2));
+    Vector2 r = GetWorldToScreen2D(p, cam);
+    struct Iron_Vector2 out;
+    memcpy(&out, &r, sizeof(Vector2));
+    return out;
+}
+
+struct Iron_Vector2 Iron_camera_screen_to_world(struct Iron_Camera camera,
+                                                 struct Iron_Vector2 position) {
+    Camera2D cam;
+    Vector2  p;
+    memcpy(&cam, &camera,   sizeof(Camera2D));
+    memcpy(&p,   &position, sizeof(Vector2));
+    Vector2 r = GetScreenToWorld2D(p, cam);
+    struct Iron_Vector2 out;
+    memcpy(&out, &r, sizeof(Vector2));
+    return out;
+}
+
+struct Iron_Matrix Iron_camera_matrix(struct Iron_Camera camera) {
+    Camera2D cam;
+    memcpy(&cam, &camera, sizeof(Camera2D));
+    Matrix r = GetCameraMatrix2D(cam);
+    struct Iron_Matrix out;
+    memcpy(&out, &r, sizeof(Matrix));
+    return out;
+}
+
 struct Iron_Matrix Iron_camera3d_matrix(struct Iron_Camera3D camera) {
     Camera3D cam;
     memcpy(&cam, &camera, sizeof(Camera3D));

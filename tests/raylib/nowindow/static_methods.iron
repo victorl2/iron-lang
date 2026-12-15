@@ -82,6 +82,14 @@ func main() -> Int32 {
     val ray = cam.screen_to_world_ray_ex(Vector2.of(Float32(400.0), Float32(300.0)), Int32(800), Int32(600))
     println("Camera3D.screen_to_world_ray_ex: from {ray.position.z > Float32(9.0)} towards -z {ray.direction.z < Float32(-0.99)}")
 
+    -- The 2D camera: offset (100, 50), looking at (10, 10), zoom 2.
+    val cam2 = Camera(Vector2.of(Float32(100.0), Float32(50.0)), Vector2.of(Float32(10.0), Float32(10.0)), Float32(0.0), Float32(2.0))
+    val on2 = cam2.world_to_screen(Vector2.of(Float32(15.0), Float32(10.0)))
+    println("Camera.world_to_screen: {close_to(on2.x, Float32(110.0)) and close_to(on2.y, Float32(50.0))}")
+    val back2 = cam2.screen_to_world(on2)
+    println("Camera.screen_to_world: {close_to(back2.x, Float32(15.0)) and close_to(back2.y, Float32(10.0))}")
+    println("Camera.matrix: {close_to(cam2.matrix().m0, Float32(2.0))}")
+
     println("Gamepad.get_name: '{Gamepad.get_name(Int32(0))}'")
     println("Gamepad.set_mappings: {Gamepad.set_mappings("")}")
     return Int32(0)

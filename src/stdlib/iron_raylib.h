@@ -1724,6 +1724,11 @@ struct Iron_Vector2 Iron_camera3d_world_to_screen_ex(struct Iron_Camera3D camera
                                                       struct Iron_Vector3 position,
                                                       int32_t width, int32_t height);
 struct Iron_Matrix  Iron_camera3d_matrix(struct Iron_Camera3D camera);
+struct Iron_Vector2 Iron_camera_world_to_screen(struct Iron_Camera camera,
+                                                 struct Iron_Vector2 position);
+struct Iron_Vector2 Iron_camera_screen_to_world(struct Iron_Camera camera,
+                                                 struct Iron_Vector2 position);
+struct Iron_Matrix  Iron_camera_matrix(struct Iron_Camera camera);
 
 /* Iron's [Vector3] lowers to Iron_List_Iron_Vector3 in C (ARRAY_PARAM_LIST
  * mode, first consumer is Iron_draw_triangle_strip_3d below). Layout-

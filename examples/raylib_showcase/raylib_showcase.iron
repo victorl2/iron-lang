@@ -112,7 +112,7 @@ func main() -> Int32 {
         Draw.end_shader_mode()
 
 -- ── TEXT: Draw.text status line (uses Font.default internally) ───────
-        Draw.text("raylib_showcase — SPACE plays bounce.wav, ESC exits",
+        Draw.text("raylib_showcase: SPACE plays bounce.wav, ESC exits",
                   Int32(10), Int32(570), Int32(20), DARKGRAY)
 
         -- Auxiliary diagnostics — not required for category coverage but

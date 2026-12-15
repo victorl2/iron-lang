@@ -3218,6 +3218,17 @@ patch object AudioStream {
 -- UpdateCamera — the returned Camera3D is bit-identical to the input.
 -- Users driving the camera manually should mutate via val re-binding
 -- directly (read-modify-write) and skip this call in .custom mode.
+-- The 2D camera (raylib's Camera2D): where a world position lands on the
+-- screen under the camera's offset, target, rotation and zoom, and back.
+-- Pure arithmetic on the camera: no window is needed. With these a chart
+-- or a map that pans and zooms can tell which point is under the pointer.
+//iron:caps none
+patch object Camera {
+    readonly func world_to_screen(position: Vector2) -> Vector2 {}
+    readonly func screen_to_world(position: Vector2) -> Vector2 {}
+    readonly func matrix() -> Matrix {}
+}
+
 //iron:caps io
 patch object Camera3D {
     //iron:summary main-thread
