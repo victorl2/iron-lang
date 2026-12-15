@@ -7273,7 +7273,13 @@ func main() {
 `for x in xs parallel { ... }` runs the iterations of the loop on several
 threads and waits for all of them. A bare `return` finishes one iteration.
 Returning a value from an iteration is an error (`E0215`). The body must
-not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate. `range(n)` and lists
+not write bindings of the enclosing scope (`E0208`); use a `Mutex` to accumulate. A write is an
+assignment to the binding or to a part of it, a call of a method that
+may change it, and giving it or a part of it to a `var` parameter,
+whatever the callee does with it; the call counts wherever it stands in
+the body, a condition, an argument and a `defer` included. With `i` the
+loop variable, `xs[i]` is the iteration's own element: it may be
+assigned, changed by a method and given to a `var` parameter. `range(n)` and lists
 may be iterated in parallel; a list is iterated through a binding
 (`for x in xs parallel`), not a list expression. A parallel body cannot
 capture a `nocopy` value (`E0286`): share it as `shared` and guard it with a

@@ -1,0 +1,102 @@
+// The body of a parallel `for` may not write a binding of the enclosing
+// scope (E0208, manual 7.4). Giving the binding, or a part of it, to a
+// `var` parameter is a write: the callee may change it, and the
+// iterations run on several threads (#2016). A local of the iteration,
+// and the element of this iteration (`qs[i]` with `i` the loop variable),
+// may be given.
+object Q {
+    var y: Int
+    var xs: [Int]
+    init() {
+        self.y = 0
+        self.xs = []
+    }
+    readonly func via(var o: Q) -> Int {
+        o.y = o.y + 1
+        return 1
+    }
+    readonly func get() -> Int { return self.y }
+}
+interface Sink {
+    readonly func put(var q: Q) -> Int
+}
+object Adder impl Sink {
+    val k: Int
+    init() { self.k = 1 }
+    readonly func put(var q: Q) -> Int {
+        q.y = q.y + self.k
+        return 1
+    }
+}
+object K {
+    val z: Int
+    init(var q: Q) {
+        q.y = q.y + 1
+        self.z = 1
+    }
+    static func st(var q: Q) -> Int {
+        q.y = q.y + 1
+        return 1
+    }
+}
+func bump(var q: Q) -> Int {
+    q.y = q.y + 1
+    return 1
+}
+func set_int(var n: Int) -> Int {
+    n = n + 1
+    return 1
+}
+func grow(var xs: [Int]) -> Int {
+    xs.push(1)
+    return 1
+}
+func through[T: Sink](s: T, var q: Q) -> Int {
+    return s.put(q)
+}
+func read(q: Q) -> Int { return q.y }
+
+func main() {
+    var q = Q()
+    val r = Q()
+    var n = 0
+    var xs = [1, 2, 3]
+    var qs = [Q(), Q(), Q(), Q()]
+    val sink: Sink = Adder()
+    val adder = Adder()
+    for i in range(4) parallel {
+        bump(q) // E0208
+        val a = bump(q) // E0208
+        set_int(n) // E0208
+        grow(xs) // E0208
+        grow(q.xs) // E0208
+        set_int(q.y) // E0208
+        val k = K(q) // E0208
+        K.st(q) // E0208
+        r.via(q) // E0208
+        sink.put(q) // E0208
+        through(adder, q) // E0208
+        bump(qs[0]) // E0208
+        if true {
+            bump(q) // E0208
+        } elif bump(q) > 0 { // E0208
+            val z = 1
+        }
+        val b = [bump(q), 2] // E0208
+        defer bump(q) // E0208
+
+        var c = Q()
+        bump(c)
+        var m = n
+        set_int(m)
+        var l = [1]
+        grow(l)
+        grow(c.xs)
+        val k2 = K(c)
+        r.via(c)
+        sink.put(c)
+        bump(qs[i])
+        val z = read(q) + r.get() + xs.len() + qs[i].y + a + k.z + k2.z + b.len()
+    }
+    println("{q.y} {n} {xs.len()}")
+}

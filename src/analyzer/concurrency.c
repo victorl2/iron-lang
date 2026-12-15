@@ -441,15 +441,25 @@ static const char *lambda_writes_capture(Iron_LambdaExpr *le, Iron_Node *n) {
 
 /* Scan an expression in a parallel-for body for writes that race: a
  * mutating method call on an outer binding (other than this iteration's
- * own element), or a call to a local closure that assigns a captured
- * variable (the closure's write is a write to the outer variable). */
-static void check_expr_for_mutation(ConcurrencyCtx *ctx, Iron_Node *n) {
-    if (!n) return;
+ * own element), an outer binding or a part of one given to a `var`
+ * parameter (the callee may write it, whatever it is), or a call to a
+ * local closure that assigns a captured variable (the closure's write is
+ * a write to the outer variable). Every expression inside the one given
+ * is looked at, wherever it stands: an operand, an argument, an element
+ * of a list or tuple literal, a condition. A lambda and a nested task
+ * are not entered: what their bodies do has its own rules. */
+static bool par_expr_visit(Iron_Visitor *v, Iron_Node *n) {
+    ConcurrencyCtx *ctx = (ConcurrencyCtx *)v->ctx;
     switch ((int)n->kind) {
+        case IRON_NODE_LAMBDA:
+        case IRON_NODE_SPAWN:
+        case IRON_NODE_COMPTIME:   /* runs in the compiler */
+            return false;
+        case IRON_NODE_FOR:
+            if (((Iron_ForStmt *)n)->is_parallel) return false;
+            break;
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-            check_expr_for_mutation(ctx, mc->object);
-            for (int i = 0; i < mc->arg_count; i++) check_expr_for_mutation(ctx, mc->args[i]);
             const char *root = expr_ident_name(mc->object);
             /* `Json.int(i)`, `Crypto.sha256(s)`: a static function called
              * through its type's name, not a method of an outer binding. */
@@ -469,7 +479,6 @@ static void check_expr_for_mutation(ConcurrencyCtx *ctx, Iron_Node *n) {
         }
         case IRON_NODE_CALL: {
             Iron_CallExpr *ce = (Iron_CallExpr *)n;
-            for (int i = 0; i < ce->arg_count; i++) check_expr_for_mutation(ctx, ce->args[i]);
             if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT) break;
             Iron_Ident *id = (Iron_Ident *)ce->callee;
             Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
@@ -490,24 +499,35 @@ static void check_expr_for_mutation(ConcurrencyCtx *ctx, Iron_Node *n) {
             }
             break;
         }
-        case IRON_NODE_BINARY:
-            check_expr_for_mutation(ctx, ((Iron_BinaryExpr *)n)->left);
-            check_expr_for_mutation(ctx, ((Iron_BinaryExpr *)n)->right);
-            break;
-        case IRON_NODE_UNARY: check_expr_for_mutation(ctx, ((Iron_UnaryExpr *)n)->operand); break;
-        case IRON_NODE_INTERP_STRING: {
-            Iron_InterpString *is_ = (Iron_InterpString *)n;
-            for (int i = 0; i < is_->part_count; i++) check_expr_for_mutation(ctx, is_->parts[i]);
+        case IRON_NODE_IDENT:
+        case IRON_NODE_FIELD_ACCESS:
+        case IRON_NODE_INDEX: {
+            bool var_arg = n->kind == IRON_NODE_IDENT ? ((Iron_Ident *)n)->is_var_arg
+                         : n->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)n)->is_var_arg
+                                                             : ((Iron_IndexExpr *)n)->is_var_arg;
+            const char *root = var_arg ? expr_ident_name(n) : NULL;
+            /* As for an assignment: `f(outer[i])` with i the parallel loop
+             * variable hands over this iteration's own element. */
+            if (root && !name_is_local(ctx, root) && !is_own_element(ctx, n)) {
+                char msg[256];
+                snprintf(msg, sizeof(msg),
+                         "cannot pass outer variable '%s' to a 'var' parameter in parallel "
+                         "for body; use mutex for shared state (E0208)",
+                         root);
+                emit_err(ctx, IRON_ERR_PARALLEL_MUTATION, n->span, msg);
+            }
             break;
         }
-        case IRON_NODE_FIELD_ACCESS: check_expr_for_mutation(ctx, ((Iron_FieldAccess *)n)->object); break;
-        case IRON_NODE_INDEX:
-            check_expr_for_mutation(ctx, ((Iron_IndexExpr *)n)->object);
-            check_expr_for_mutation(ctx, ((Iron_IndexExpr *)n)->index);
-            break;
         default:
             break;
     }
+    return true;
+}
+
+static void check_expr_for_mutation(ConcurrencyCtx *ctx, Iron_Node *n) {
+    if (!n) return;
+    Iron_Visitor v = { .ctx = ctx, .visit_node = par_expr_visit, .post_visit = NULL };
+    iron_ast_walk(n, &v);
 }
 
 static void check_body_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count);
@@ -563,8 +583,10 @@ static void check_stmt_for_mutation(ConcurrencyCtx *ctx, Iron_Node *node) {
             break;
         case IRON_NODE_IF: {
             Iron_IfStmt *is = (Iron_IfStmt *)node;
+            check_expr_for_mutation(ctx, is->condition);
             if (is->body) check_stmt_for_mutation(ctx, is->body);
             for (int i = 0; i < is->elif_count; i++) {
+                check_expr_for_mutation(ctx, is->elif_conds[i]);
                 check_stmt_for_mutation(ctx, is->elif_bodies[i]);
             }
             if (is->else_body) check_stmt_for_mutation(ctx, is->else_body);
@@ -572,9 +594,14 @@ static void check_stmt_for_mutation(ConcurrencyCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *ws = (Iron_WhileStmt *)node;
+            check_expr_for_mutation(ctx, ws->condition);
             if (ws->body) check_stmt_for_mutation(ctx, ws->body);
             break;
         }
+        /* What a `defer` runs at the end of the iteration is part of it. */
+        case IRON_NODE_DEFER:
+            check_stmt_for_mutation(ctx, ((Iron_DeferStmt *)node)->expr);
+            break;
         /* Sequential nested for loops within a parallel body:
          * still check their bodies for outer mutations. */
         case IRON_NODE_FOR: {
