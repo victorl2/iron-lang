@@ -12,7 +12,7 @@ IRON_SIMD_CLONE int64_t Iron_count_exact(Iron_List_uint8_t _v1, uint8_t _v2) {
     return _v17;
 }
 
-{ /* fused loop, line 7: filter reduce */
+{ /* fused loop, line 5: filter reduce */
     typedef bool (*_FuseFn_0)(void *, uint8_t);
     _FuseFn_0 _fuse_fn_0; iron_mem_copy(&_fuse_fn_0, &_v7.fn, sizeof(_fuse_fn_0));
     void *_fuse_env_0 = _v7.env;

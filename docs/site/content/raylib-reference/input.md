@@ -1,3 +1,5 @@
+<!-- doctest-imports: raylib -->
+<!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Input reference**
 >
 > Every raylib input binding across the `Keyboard`, `Mouse`, `Gamepad`, `Touch`, `Gestures`, and `Files` (drop) namespaces.
@@ -11,10 +13,12 @@ Category: [Keyboard](#keyboard) · raylib: `IsKeyPressed(key)`
 True for exactly one frame on the key-down edge.
 
 ```iron
-if Keyboard.is_pressed(KeyboardKey.SPACE) { -- start game }
+if Keyboard.is_pressed(KeyboardKey.SPACE) {
+    -- start game
+}
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2022) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2157) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Keyboard.is_pressed_repeat(key: KeyboardKey) -> Bool` {#keyboard-is-pressed-repeat}
 
@@ -26,7 +30,7 @@ True on the key-down edge *and* on OS-driven key-repeat events. Useful for text 
 if Keyboard.is_pressed_repeat(KeyboardKey.BACKSPACE) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2023) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2159) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Keyboard.is_down / is_released / is_up(key: KeyboardKey) -> Bool` {#keyboard-is-down}
 
@@ -35,11 +39,13 @@ Category: [Keyboard](#keyboard) · raylib: `IsKeyDown / IsKeyReleased / IsKeyUp`
 `is_down`: held. `is_released`: just released (edge). `is_up`: not held.
 
 ```iron
+var paddle_y = 250
+val speed = 5
 if Keyboard.is_down(KeyboardKey.W) { paddle_y = paddle_y - speed }
 if Keyboard.is_down(KeyboardKey.S) { paddle_y = paddle_y + speed }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2024) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2161) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Keyboard.get_pressed() -> KeyboardKey` {#keyboard-get-pressed}
 
@@ -51,7 +57,7 @@ Pops one key from the pressed-queue. Returns `KEY_NULL = 0` when queue empty.
 val k = Keyboard.get_pressed()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2027) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2167) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Keyboard.get_char_pressed() -> Int32` {#keyboard-get-char-pressed}
 
@@ -63,7 +69,7 @@ Pops one Unicode codepoint from the character-queue (respects keyboard layout, s
 val c = Keyboard.get_char_pressed()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2028) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2169) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Keyboard.set_exit_key(key: KeyboardKey)` {#keyboard-set-exit-key}
 
@@ -75,7 +81,7 @@ Which key makes `Window.should_close()` return true (default ESC). Pass `KEY_NUL
 Keyboard.set_exit_key(KeyboardKey.Q)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2029) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2171) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ## Mouse {#mouse}
 
@@ -86,10 +92,12 @@ Category: [Mouse](#mouse) · raylib: `IsMouseButton*`
 Edge vs held predicates for each MouseButton.
 
 ```iron
-if Mouse.is_button_pressed(MouseButton.LEFT) { -- on click }
+if Mouse.is_button_pressed(MouseButton.LEFT) {
+    -- on click
+}
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2045) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2191) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Mouse.get_x / get_y / get_position / get_delta` {#mouse-position}
 
@@ -102,7 +110,7 @@ val pos = Mouse.get_position()
 val d = Mouse.get_delta()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2049) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2199) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Mouse.set_position(x: Int32, y: Int32) / set_offset(x, y) / set_scale(x, y)` {#mouse-set-position}
 
@@ -114,7 +122,7 @@ Warp cursor; apply coordinate offset / scale (useful when window has letterboxin
 Mouse.set_position(Int32(400), Int32(300))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2053) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2207) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Mouse.get_wheel_move() -> Float32` {#mouse-wheel}
 
@@ -123,10 +131,11 @@ Category: [Mouse](#mouse) · raylib: `GetMouseWheelMove`
 Vertical wheel delta for this frame. `get_wheel_move_v()` returns Vector2 for 2D wheels.
 
 ```iron
+var zoom = Float32(1.0)
 zoom = zoom + Mouse.get_wheel_move() * Float32(0.1)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2056) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2213) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Mouse.set_cursor(cursor: MouseCursor)` {#mouse-set-cursor}
 
@@ -138,7 +147,7 @@ Change cursor shape. See [MouseCursor enum](/raylib/reference/enums.html#mousecu
 Mouse.set_cursor(MouseCursor.CROSSHAIR)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2058) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2217) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ## Gamepad {#gamepad}
 
@@ -152,7 +161,7 @@ True if gamepad at slot `gamepad` (0-3) is connected.
 if Gamepad.is_available(Int32(0)) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2079) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2242) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Gamepad.get_name(gamepad: Int32) -> String` {#gamepad-get-name}
 
@@ -164,7 +173,7 @@ Human-readable gamepad name from OS/SDL mapping database.
 val name = Gamepad.get_name(Int32(0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2080) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2244) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Gamepad.is_button_pressed / is_button_down / is_button_released / is_button_up(gamepad, button)` {#gamepad-buttons}
 
@@ -176,7 +185,7 @@ Edge + held predicates per gamepad slot and `GamepadButton`.
 if Gamepad.is_button_pressed(Int32(0), GamepadButton.RIGHT_FACE_DOWN) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2081) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2246) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Gamepad.get_button_pressed() -> GamepadButton` {#gamepad-get-button-pressed}
 
@@ -188,7 +197,7 @@ Pops one button from the pressed-queue. Useful for rebind-UI.
 val b = Gamepad.get_button_pressed()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2085) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2254) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Gamepad.get_axis_count(gamepad) / get_axis_movement(gamepad, axis)` {#gamepad-axis}
 
@@ -196,13 +205,13 @@ Category: [Gamepad](#gamepad) · raylib: `GetGamepadAxisCount / GetGamepadAxisMo
 
 Stick / trigger values in \[-1, 1] (sticks) or \[0, 1] (triggers).
 
-A gamepad number outside 0..3 is a gamepad that is not connected for every `Gamepad` function: `is_available` and the button queries are false, `get_name` is empty, `get_axis_count` is 0 and `get_axis_movement` is the resting value (-1 for a trigger, 0 for a stick).
+<!-- unreleased -->A gamepad number outside 0..3 is a gamepad that is not connected for every `Gamepad` function: `is_available` and the button queries are false, `get_name` is empty, `get_axis_count` is 0 and `get_axis_movement` is the resting value (-1 for a trigger, 0 for a stick).<!-- /unreleased -->
 
 ```iron
 val lx = Gamepad.get_axis_movement(Int32(0), GamepadAxis.LEFT_X)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2086) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2256) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Gamepad.set_mappings(mappings: String) -> Int32` {#gamepad-set-mappings}
 
@@ -211,10 +220,11 @@ Category: [Gamepad](#gamepad) · raylib: `SetGamepadMappings`
 Load SDL\_GameControllerDB strings (multiple mappings separated by newlines). Returns count loaded.
 
 ```iron
+val db_string = Files.load_text("assets/gamecontrollerdb.txt")
 Gamepad.set_mappings(db_string)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2088) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2260) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Gamepad.set_vibration(gamepad, left_motor, right_motor, duration)` {#gamepad-vibration}
 
@@ -226,7 +236,7 @@ Rumble both motors at \[0..1] intensity for `duration` seconds.
 Gamepad.set_vibration(Int32(0), Float32(1.0), Float32(1.0), Float32(0.25))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2089) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2261) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ## Touch {#touch}
 
@@ -236,14 +246,14 @@ Category: [Touch](#touch) · raylib: `GetTouchX / Y / Position / PointId / Point
 
 Multi-touch state (mobile + touch-enabled desktops). Indexed 0..point\_count-1.
 
-raylib tracks 8 touch points. For an index outside 0..7 `get_position` is `(-1, -1)` and `get_point_id` is -1.
+<!-- unreleased -->raylib tracks 8 touch points. For an index outside 0..7 `get_position` is `(-1, -1)` and `get_point_id` is -1.<!-- /unreleased -->
 
 ```iron
 val n = Touch.get_point_count()
 val p = Touch.get_position(Int32(0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2097) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2273) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ## Gestures {#gestures}
 
@@ -251,13 +261,13 @@ val p = Touch.get_position(Int32(0))
 
 Category: [Gestures](#gestures) · raylib: `SetGesturesEnabled`
 
-Bitmask of `Gesture` flags to detect (OR multiple).
+The `Gesture` to detect. One per call: Iron enum values do not combine with `|`.
 
 ```iron
 Gestures.set_enabled(Gesture.TAP)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2122) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2306) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Gestures.is_detected(gesture: Gesture) -> Bool / Gestures.get_detected() -> Gesture` {#gestures-is-detected}
 
@@ -269,7 +279,7 @@ Query if a specific gesture fired this frame, or get the current one.
 if Gestures.is_detected(Gesture.SWIPE_RIGHT) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2123) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2308) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Gestures.get_hold_duration / get_drag_vector / get_drag_angle / get_pinch_vector / get_pinch_angle` {#gestures-drag}
 
@@ -281,7 +291,7 @@ Gesture-specific continuous data (hold time in seconds, drag Vector2, angles in 
 val drag = Gestures.get_drag_vector()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2125) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2312) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ## File drop {#filedrop}
 
@@ -292,10 +302,12 @@ Category: [File drop](#filedrop) · raylib: `IsFileDropped`
 True if the user dragged-and-dropped one or more files onto the window this frame.
 
 ```iron
-if Files.is_dropped() { -- handle drop }
+if Files.is_dropped() {
+    -- handle drop
+}
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2138) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2333) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Files.load_dropped() -> FilePathList` {#files-load-dropped}
 
@@ -303,12 +315,14 @@ Category: [File drop](#filedrop) · raylib: `LoadDroppedFiles`
 
 Get the dropped paths. Access via `FilePathList.get(list, index)`; remember to `Files.unload_dropped(list)`.
 
+<!-- released: In v8.0.0-alpha `FilePathList.get` does not return the path: it gives an empty string or stops the program with a memory fault. `FilePathList.count(list)` is not affected. -->
+
 ```iron
 val list = Files.load_dropped()
 Files.unload_dropped(list)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2139) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2335) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Files.unload_dropped(list: FilePathList)` {#files-unload-dropped}
 
@@ -317,10 +331,11 @@ Category: [File drop](#filedrop) · raylib: `UnloadDroppedFiles`
 Release memory held by `Files.load_dropped`. Always pair.
 
 ```iron
+val list = Files.load_dropped()
 Files.unload_dropped(list)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2140) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2337) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ## See also {#see-also}
 

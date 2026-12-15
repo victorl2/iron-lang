@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Validate local links, fragments, and duplicate IDs in the built site (docs/site/dist)."""
+"""Validate the built site (docs/site/dist).
+
+Local links, fragments and duplicate IDs; links to ironlang.dev itself and to
+files of this repository on GitHub, which are checked against the built site
+and the working tree; and the static part of scripts/check_site_release.py:
+the site shows the latest release and nothing that is marked unreleased.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,28 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from check_branding import validate_repository
+from check_site_release import static_errors
+
+REPO = Path(__file__).resolve().parent.parent
+OWN_HOSTS = {"ironlang.dev", "www.ironlang.dev"}
+GITHUB_FILE = "/victorl2/iron-lang/"
+
+
+def repository_link_error(path: str, fragment: str) -> str | None:
+    """A link to a file or directory of this repository on main: it must exist."""
+    rest = path[len(GITHUB_FILE):].split("/", 2)
+    if len(rest) < 3 or rest[0] not in ("blob", "tree") or rest[1] != "main":
+        return None
+    target = REPO / unquote(rest[2])
+    if not target.exists():
+        return f"no {rest[2]} in the repository"
+    line = fragment[1:].split("-")[0] if fragment.startswith("L") else ""
+    if line.isdigit() and target.is_file():
+        with target.open("rb") as handle:
+            count = sum(1 for _ in handle)
+        if int(line) > count:
+            return f"{rest[2]} has {count} lines, the link names line {line}"
+    return None
 
 
 # Generated Raylib reference overload groups intentionally reuse anchors.
@@ -61,7 +89,8 @@ def main() -> int:
     site = args.site.resolve()
     pages = sorted(site.rglob("*.html"))
     parsed: dict[Path, PageParser] = {}
-    errors: list[str] = validate_repository(Path(__file__).resolve().parent.parent, site)
+    errors: list[str] = validate_repository(REPO, site)
+    errors += static_errors(site)
     warnings: list[str] = []
 
     for page in pages:
@@ -86,6 +115,14 @@ def main() -> int:
     for page, result in parsed.items():
         for line, href in result.links:
             parts = urlsplit(href)
+            if parts.netloc == "github.com" and parts.path.startswith(GITHUB_FILE):
+                problem = repository_link_error(parts.path, parts.fragment)
+                if problem:
+                    errors.append(f"{page}:{line}: {href!r}: {problem}")
+                continue
+            if parts.netloc in OWN_HOSTS:
+                parts = parts._replace(scheme="", netloc="", path=parts.path or "/")
+                href = parts.geturl()
             if parts.scheme or parts.netloc or href.startswith(("mailto:", "data:", "javascript:")):
                 continue
             if parts.path in generated_paths or parts.path.startswith("/llms/"):

@@ -25,9 +25,9 @@
   },
   "enums": {
     "title": "Enums",
-    "subtitle": "22 raylib enums exposed with explicit Iron ordinals matching C constants byte-for-byte.",
+    "subtitle": "21 raylib enums exposed with explicit Iron ordinals matching C constants byte-for-byte.",
     "pageTitle": "Enums | Iron raylib reference",
-    "description": "22 raylib enums exposed with explicit Iron ordinals matching C constants byte-for-byte."
+    "description": "21 raylib enums exposed with explicit Iron ordinals matching C constants byte-for-byte."
   },
   "file": {
     "title": "Files",
@@ -73,9 +73,9 @@
   },
   "types": {
     "title": "Types",
-    "subtitle": "30 raylib types bound to Iron as `object`s with exact C struct layout — byte-identical ABI at the FFI boundary.",
+    "subtitle": "34 raylib types bound to Iron as `object`s with exact C struct layout — byte-identical ABI at the FFI boundary.",
     "pageTitle": "Types | Iron raylib reference",
-    "description": "30 raylib types + 22 enums bound to Iron as exact-layout objects: Vector2/3/4, Matrix, Rectangle, Color, Image, Texture, Camera, Model, and more."
+    "description": "34 raylib types + 21 enums bound to Iron as exact-layout objects: Vector2/3/4, Matrix, Rectangle, Color, Image, Texture, Camera, Model, and more."
   },
   "window": {
     "title": "Window & System",

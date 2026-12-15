@@ -10,7 +10,7 @@ iron__simd_Iron_count_exact_2:
 43a5:  popcnt rax,rax
 
 Iron_main:
-3fef:  lea    r13,[rip+0x3046a]        # 34460 <Iron_g_SUMS__items>
+3fef:  lea    r13,[rip+0x303ea]        # 343e0 <Iron_g_SUMS__items>
 3ff6:  xor    ebx,ebx
 3ff8:  jmp    4009 <Iron_main+0xe9>
 3ffa:  nop    WORD PTR [rax+rax*1+0x0]

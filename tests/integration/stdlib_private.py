@@ -81,7 +81,12 @@ def check_list(private_decls, private_fields, decls, objects):
                 raise SystemExit(f"'{obj}.{field}: {typ}' holds a runtime handle and is neither "
                                  f"private to the library nor stated reachable in this test")
     # Internal means documented nowhere.
-    docs = "\n".join(p.read_text(errors="replace") for p in sorted((ROOT / "docs").rglob("*.md")))
+    # The documentation as written: a local build of the site (docs/site/dist,
+    # which carries the library's sources for the llms files) and its
+    # node_modules are not.
+    built = (ROOT / "docs" / "site" / "dist", ROOT / "docs" / "site" / "node_modules")
+    docs = "\n".join(p.read_text(errors="replace") for p in sorted((ROOT / "docs").rglob("*.md"))
+                     if not any(b in p.parents for b in built))
     for name in private_decls:
         if re.search(rf"\b{name}\b", docs):
             raise SystemExit(f"'{name}' is private to the library and named under docs/")

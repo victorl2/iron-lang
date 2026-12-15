@@ -165,6 +165,7 @@ pub object Broker {
 }
 ```
 
+<!-- unreleased -->
 The handler parameter of an `extern func` must be `threadsafe func`; a
 plain `func` there is an error (`E0841`), because the library may call the
 handler from any thread. The compiler then rejects a handler that captures
@@ -173,6 +174,14 @@ a `var` or another value that is not safe to use from several threads
 captures nobody checked. Declare the binding's own parameter `threadsafe`
 too, as above, so the check happens in the application, where the handler
 is written.
+<!-- /unreleased -->
+<!-- released:
+Declare the handler parameter as `threadsafe func`. The compiler then
+rejects a handler that captures a `var` or another value that is not safe
+to use from several threads (`E0840`). With a plain `func` parameter it
+accepts such a handler, and the program has a data race the moment the
+library calls it from a second thread.
+-->
 
 The comment after `//iron:noborrow:` is your statement of why the raw
 calls are sound. The borrow checker takes your word for it.
@@ -290,8 +299,8 @@ wine broker.exe
   sure; in a default prefix `Z:\` is the Linux root.
 - `WINEDEBUG=-all` turns off Wine's own diagnostics. They are expensive at
   high callback rates.
-- The first program run in a new prefix creates it, which takes tens of
-  seconds. Wine's server and services then stay for a few seconds after
+- The first program run in a new prefix creates it, which can take tens
+  of seconds. Wine's server and services then stay for a few seconds after
   the last program exits; `wineserver -k` stops them. When you start the
   program from another program, create the prefix first
   (`wine wineboot --init`) with no pipe attached, or Wine's services
@@ -306,7 +315,7 @@ wine broker.exe
 
 | | Checked by the compiler | On you |
 |---|---|---|
-| A handler's captures are safe on several threads | yes: a function parameter of an `extern func` must be `threadsafe` (`E0841`), and the handler is checked where it is made (`E0840`) | nothing |
+| A handler's captures are safe on several threads | <!-- unreleased -->yes: a function parameter of an `extern func` must be `threadsafe` (`E0841`), and the handler is checked where it is made (`E0840`) | nothing<!-- /unreleased --><!-- released: yes, when the parameter is `threadsafe func` | declaring it `threadsafe` --> |
 | A function hidden from the declaration (a field of an object passed to C, a function stored through a raw pointer) is safe on several threads | no | declaring the field `threadsafe`, or passing the function as a parameter |
 | The handler outlives the registration | no | retain and release in the adapter |
 | The C signature of the handler matches the Iron one | no | the typedef in the adapter |

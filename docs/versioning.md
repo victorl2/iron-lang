@@ -101,6 +101,11 @@ that gap.
   release tag. The `.github/workflows/changelog-on-release.yml` workflow
   (triggered on `release: published`) keeps these in sync automatically via
   `scripts/update_changelog_from_release.py`.
+- **The site.** ironlang.dev describes the latest release. After a release is published,
+  the passages of `docs/` marked as unreleased are unmarked and the site is
+  checked against the new release and deployed: step 10 of the
+  [release runbook](dev/release-runbook.md), with
+  `python3 scripts/check_site_release.py`.
 
 ## Verification
 

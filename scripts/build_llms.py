@@ -16,12 +16,20 @@ Writes into the site directory (default: docs/site/dist, the built site):
   llms/mysql.md          MySQL guide (docs/mysql.md)
   llms/guide.md          project guide (docs/guide.md)
   llms/raylib.md         raylib guide (docs/raylib.md)
+  llms/simd.md, llms/ml.md, llms/foreign-libraries.md
+                         the other guides, each from docs/<name>.md
   llms/examples.md       runnable examples (docs/examples/*.iron)
   llms/stdlib/<mod>.md   one page per stdlib module (src/stdlib/<mod>.iron)
 
 Everything is generated from files in the repository, so the output cannot
-drift from the sources. The pages workflow runs this before deploying; the
-docs-check workflow runs it with --check.
+drift from the sources. The site describes the latest release, so each guide
+is published in its released view (scripts/released_docs.py leaves out what
+is marked as merged after the release) and the standard library declarations
+are those of the release tag when the checkout has it (a shallow checkout
+without tags publishes the working tree's and says so). The pages workflow
+runs this before deploying; the docs-check workflow runs it with --check,
+which also fails when a module of src/stdlib or a guide of the site is in
+none of the lists below.
 
 Usage:
   scripts/build_llms.py [--site DIR]
@@ -32,9 +40,12 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from released_docs import released_view
 
 REPO = Path(__file__).resolve().parent.parent
 SITE_URL = "https://ironlang.dev"
@@ -48,6 +59,10 @@ BORROW = REPO / "docs" / "borrow-checking.md"
 MYSQL = REPO / "docs" / "mysql.md"
 PROJECTS = REPO / "docs" / "guide.md"
 RAYLIB = REPO / "docs" / "raylib.md"
+SIMD = REPO / "docs" / "simd.md"
+ML = REPO / "docs" / "ml.md"
+FOREIGN = REPO / "docs" / "foreign-libraries.md"
+SITE_PAGES = REPO / "docs" / "site" / "src" / "site.ts"
 EXAMPLES_DIR = REPO / "docs" / "examples"
 STDLIB_DIR = REPO / "src" / "stdlib"
 
@@ -56,6 +71,8 @@ PRIMARY_MODULES = {
     "io": "Files, directories, and paths: read, write, copy, move, list, file info",
     "math": "Math functions and constants on the Math object",
     "time": "Clock, sleep, timers, durations",
+    "os": "The process environment: environment variables",
+    "atomic": "AtomicInt and AtomicBool: lock-free counters and flags shared between tasks",
     "log": "Leveled logging",
     "net": "TCP, UDP, and DNS",
     "http": "HTTP/HTTPS clients and servers, REST, static files",
@@ -68,6 +85,7 @@ PRIMARY_MODULES = {
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {
+    "result": "Result[T, E], in the prelude: Ok, Err, is_ok, is_err, value_or, expect",
     "string": "String methods",
     "list": "List methods (map, filter, reduce, sum)",
     "int": "Integer to_string",
@@ -77,6 +95,7 @@ CORE_MODULES = {
     "channel": "Channels for message passing between tasks",
     "mutex": "Mutex",
     "rwlock": "Read-write lock",
+    "concurrency": "Pool, the worker pool behind spawn and parallel loops",
     "filehandle": "Low-level file handles",
     "ptr": "Raw pointers for FFI",
     "hashable": "Hashable interface for map keys",
@@ -88,6 +107,13 @@ CORE_MODULES = {
 # llms-full.txt so it stays focused on the language.
 OPTIONAL_MODULES = {
     "raylib": "Raylib bindings for graphics, input, and audio (large)",
+    "ml": "Tensors, autograd and devices on LibTorch (large; experimental)",
+    "ml_ops": "ml: the tensor operators generated from LibTorch's schemas (very large)",
+    "ml_autograd": "ml: gradient modes, hooks and custom autograd functions",
+    "ml_nn": "ml: modules, layers, losses and initialization",
+    "ml_optim": "ml: optimizers and learning-rate schedulers",
+    "ml_data": "ml: datasets, samplers, transforms and the data loader",
+    "ml_serialize": "ml: archives and checkpoints in LibTorch's format",
 }
 
 SUMMARY = (
@@ -100,7 +126,8 @@ KEY_RULES = """\
 Key rules for writing Iron (the language is in alpha; older examples online
 may use removed syntax):
 
-- Comments start with `--`. Blocks use braces; no semicolons.
+- Comments start with `//` (the older `--` is still accepted). Blocks use
+  braces; no semicolons.
 - `val` is immutable, `var` is mutable. A binding must be `var` to be
   reassigned, to have its fields written, or to call a mutating method.
 - String interpolation: `"{name} has {hp} HP"`. Print with `println`.
@@ -109,6 +136,11 @@ may use removed syntax):
 - Multiple results use tuples: `func f() -> (Int, Int)` and `val (a, b) = f()`.
 - Stdlib calls go through the capitalized module object after importing the
   lowercase module: `import io` then `IO.read_file(path)`.
+- A failure the caller may need to tell apart is a `Result[T, E]`, declared
+  for every program: `IO.read_file(path)` returns a `Result[String, IOError]`
+  and `"42".to_int()` a `Result[Int, ParseError]`. Take it apart with
+  `match r { Result.Ok(v) -> ...  Result.Err(e) -> ... }` or ask for a
+  fallback by name (`"42".to_int_or(0)`, `r.value_or(d)`).
 - No package manager: copy third-party Iron code into `vendor/`; `iron build`
   compiles it with the project.
 """
@@ -118,8 +150,46 @@ def module_path(name: str) -> Path:
     return STDLIB_DIR / f"{name}.iron"
 
 
-def stdlib_page(name: str) -> str:
-    src = module_path(name).read_text()
+def release_tag() -> str | None:
+    """The release main descends from, or None in a checkout without tags."""
+    found = subprocess.run(
+        ["git", "describe", "--first-parent", "--tags", "--match", "v[0-9]*.[0-9]*.[0-9]*", "--abbrev=0"],
+        cwd=REPO, capture_output=True, text=True)
+    return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
+
+
+def module_source(name: str, tag: str | None) -> str:
+    """The module's declarations as the release has them."""
+    if tag:
+        shown = subprocess.run(["git", "show", f"{tag}:src/stdlib/{name}.iron"],
+                               cwd=REPO, capture_output=True, text=True)
+        if shown.returncode == 0:
+            return shown.stdout
+    return module_path(name).read_text()
+
+
+def guide(path: Path) -> str:
+    """A guide as the site shows it: without what is not released yet."""
+    return released_view(path.read_text(encoding="utf-8"))
+
+
+def unlisted() -> list[str]:
+    """Modules of src/stdlib and guides of the site that no list here names."""
+    errors = []
+    listed = {*PRIMARY_MODULES, *CORE_MODULES, *OPTIONAL_MODULES}
+    for path in sorted(STDLIB_DIR.glob("*.iron")):
+        if path.stem not in listed:
+            errors.append(f"src/stdlib/{path.name} has no llms page: add it to a module list in scripts/build_llms.py")
+    published = {p.name for p in (MANUAL, NETWORKING, JSON_GUIDE, CRYPTO, BORROW, MYSQL, PROJECTS,
+                                  RAYLIB, SIMD, ML, FOREIGN)}
+    for source in re.findall(r"source: '([^']+\.md)'", SITE_PAGES.read_text(encoding="utf-8")):
+        if source not in published:
+            errors.append(f"docs/{source} is a page of the site with no llms copy: add it to scripts/build_llms.py")
+    return errors
+
+
+def stdlib_page(name: str, tag: str | None = None) -> str:
+    src = module_source(name, tag)
     header = f"# Iron stdlib: {name}\n\n"
     if name in PRIMARY_MODULES:
         header += f"Import with `import {name}`. "
@@ -133,8 +203,8 @@ def stdlib_page(name: str) -> str:
 def examples_page() -> str:
     parts = [
         "# Iron runnable examples\n",
-        "Each example compiles with the current compiler and runs with "
-        "`iron run <file>`.\n",
+        "Each example compiles with the latest release and runs with "
+        "`iron run <file>` (`game.iron` opens a window).\n",
     ]
     for path in sorted(EXAMPLES_DIR.glob("*.iron")):
         parts.append(f"\n## {path.name}\n\n```iron\n{path.read_text().rstrip()}\n```\n")
@@ -182,6 +252,17 @@ def llms_txt() -> str:
         link("llms/guide.md", "Project guide",
              "iron init/build/run/check/test, iron.toml, vendoring "
              "(HTML version at /guide/)"),
+        link("llms/simd.md", "SIMD guide",
+             "`Simd[T, N]` and `Mask[T, N]`, scanning bytes, per-CPU copies "
+             "of a function (HTML version at /simd/)"),
+        link("llms/ml.md", "ml guide",
+             "tensors, autograd, modules, optimizers, data loading and "
+             "checkpoints on LibTorch; installing a backend "
+             "(HTML version at /ml/)"),
+        link("llms/foreign-libraries.md", "Foreign libraries guide",
+             "binding a Windows DLL that calls back on its own threads, "
+             "through a C adapter, and running it under Wine "
+             "(HTML version at /foreign-libraries/)"),
         link("llms/raylib.md", "Raylib guide",
              "windows, 2D and 3D drawing, input, audio, shaders and the "
              "examples (HTML version at /raylib/, API reference at "
@@ -196,8 +277,8 @@ def llms_txt() -> str:
         lines.append(link(f"llms/stdlib/{name}.md", name, desc))
     lines += ["", "## Optional", ""]
     lines.append(link("llms-full.txt", "llms-full.txt",
-                      "the reference manual, guide, networking and crypto guides, stdlib "
-                      "declarations, and examples in one file"))
+                      "the reference manual and every guide above except ml, the "
+                      "stdlib declarations, and the examples in one file"))
     for name, desc in OPTIONAL_MODULES.items():
         lines.append(link(f"llms/stdlib/{name}.md", name, desc))
     lines.append(link("raylib/reference/types.html", "Raylib API reference",
@@ -209,6 +290,7 @@ def llms_full_txt(pages: dict[str, str]) -> str:
     order = ["llms/reference.md", "llms/iron.md", "llms/networking.md",
              "llms/json.md", "llms/crypto.md", "llms/borrow-checking.md",
              "llms/mysql.md", "llms/guide.md",
+             "llms/simd.md", "llms/foreign-libraries.md",
              "llms/raylib.md"]
     order += [f"llms/stdlib/{n}.md" for n in (*PRIMARY_MODULES, *CORE_MODULES)]
     order += ["llms/examples.md"]
@@ -219,20 +301,26 @@ def llms_full_txt(pages: dict[str, str]) -> str:
 
 
 def build(site: Path) -> list[str]:
+    tag = release_tag()
+    if tag is None:
+        print("llms: no release tag in this checkout: the stdlib pages show the working tree", file=sys.stderr)
     pages: dict[str, str] = {
-        "llms/reference.md": MANUAL.read_text(),
-        "llms/iron.md": GUIDE.read_text(),
-        "llms/networking.md": NETWORKING.read_text(),
-        "llms/json.md": JSON_GUIDE.read_text(),
-        "llms/crypto.md": CRYPTO.read_text(),
-        "llms/borrow-checking.md": BORROW.read_text(),
-        "llms/mysql.md": MYSQL.read_text(),
-        "llms/guide.md": PROJECTS.read_text(),
-        "llms/raylib.md": RAYLIB.read_text(),
+        "llms/reference.md": guide(MANUAL),
+        "llms/iron.md": guide(GUIDE),
+        "llms/networking.md": guide(NETWORKING),
+        "llms/json.md": guide(JSON_GUIDE),
+        "llms/crypto.md": guide(CRYPTO),
+        "llms/borrow-checking.md": guide(BORROW),
+        "llms/mysql.md": guide(MYSQL),
+        "llms/guide.md": guide(PROJECTS),
+        "llms/simd.md": guide(SIMD),
+        "llms/ml.md": guide(ML),
+        "llms/foreign-libraries.md": guide(FOREIGN),
+        "llms/raylib.md": guide(RAYLIB),
         "llms/examples.md": examples_page(),
     }
     for name in (*PRIMARY_MODULES, *CORE_MODULES, *OPTIONAL_MODULES):
-        pages[f"llms/stdlib/{name}.md"] = stdlib_page(name)
+        pages[f"llms/stdlib/{name}.md"] = stdlib_page(name, tag)
 
     written = []
     for rel, text in pages.items():
@@ -270,7 +358,8 @@ def main() -> int:
                         help="build into a temporary directory and verify links")
     args = parser.parse_args()
 
-    missing = [p for p in (MANUAL, GUIDE, NETWORKING, MYSQL, PROJECTS, RAYLIB, EXAMPLES_DIR)
+    missing = [p for p in (MANUAL, GUIDE, NETWORKING, JSON_GUIDE, CRYPTO, BORROW, MYSQL, PROJECTS,
+                           RAYLIB, SIMD, ML, FOREIGN, EXAMPLES_DIR)
                if not p.exists()]
     missing += [module_path(n) for n in (*PRIMARY_MODULES, *CORE_MODULES, *OPTIONAL_MODULES)
                 if not module_path(n).exists()]
@@ -283,7 +372,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             site = Path(tmp)
             written = build(site)
-            errors = check_links(site)
+            errors = check_links(site) + unlisted()
             size = (site / "llms-full.txt").stat().st_size
     else:
         written = build(args.site)

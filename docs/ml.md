@@ -2,11 +2,11 @@
 
 `import ml` gives Iron programs tensors and automatic differentiation backed
 by [LibTorch](https://docs.pytorch.org/cppdocs/), the C++ distribution of
-PyTorch. The native boundary, the ownership model and the backend packages
-came with the first milestone of issue #1100. The second milestone added the
-operators, generated from LibTorch's own schemas, with an inventory of every
-upstream overload (see [Operators](#operators) and the
-[design note](plans/2026-12-08-libtorch-stdlib-design.md)).
+PyTorch. The module is experimental. Its operators are generated from
+LibTorch's own schemas, with an inventory of every upstream overload (see
+[Operators](#operators)); the
+[design note](plans/2026-12-08-libtorch-stdlib-design.md) has the reasons
+behind the native boundary, the ownership model and the backend packages.
 
 <!-- doctest-skip: building installs the ml backend (LibTorch), see "Installing a backend" -->
 ```iron
@@ -48,13 +48,15 @@ use: the first `iron build`, `iron run` or `iron test` of such a program
 downloads it, and later builds use it.
 
 ```text
-iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 7); it is not installed, so it is installed now
+iron: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, 129 MB, bridge ABI 10); it is not installed, so it is installed now
 iron: ml backend cpu (auto: no NVIDIA driver found)
-iron: downloading the ml bridge (iron 6.1.0-alpha, linux-x86_64, cpu)
+iron: downloading the ml bridge (iron 8.0.0-alpha, linux-x86_64, cpu)
 iron: downloading LibTorch 2.15.0 cpu for linux-x86_64, 129 MB, once
 iron: unpacking LibTorch 2.15.0 cpu ...
-iron: ml backend cpu installed in ~/.iron/ml/libtorch-2.15.0-cpu-abi7 (prebuilt bridge)
+iron: ml backend cpu installed in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi10 (prebuilt bridge)
 ```
+
+Each `downloading` line is followed by the URL and a progress bar.
 
 Two downloads make a package, each checked before it is used:
 
@@ -127,8 +129,10 @@ runtime bundles as well. A missing package is then an error that names the
 command to run:
 
 ```text
-error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 7, linux-x86_64), and there is none in ~/.iron/ml/libtorch-2.15.0-cpu-abi7; downloads are off (--offline or IRON_OFFLINE)
+error: `import ml` needs the ml backend package (LibTorch 2.15.0 cpu, bridge ABI 10, linux-x86_64), and there is none in /home/you/.iron/ml/libtorch-2.15.0-cpu-abi10; downloads are off (--offline or IRON_OFFLINE)
   install it with: iron ml install cpu
+    (or select another with --ml-backend, IRON_ML_BACKEND or [ml] backend in iron.toml)
+  `iron check` and the editor work without the backend.
 ```
 
 ### Development builds
@@ -912,7 +916,7 @@ with Iron, read-only, for as long as the view lives.
 The bridge (`lib/ml/bridge/iron_ml_bridge.cpp`, built into the package)
 and its generated operator entries (`lib/ml/bridge/iron_ml_ops_*.cpp`)
 export the C ABI in `src/stdlib/iron_ml_abi.h` and the generated
-`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 9) and by a
+`iron_ml_ops_abi.h`, versioned by `IRON_ML_ABI_VERSION` (now 10) and by a
 digest of the operator table: opaque reference-counted handles,
 fixed-width integers and doubles, and pointer and length buffers. Every
 entry point catches all C++ exceptions, returns a status, hands an owned

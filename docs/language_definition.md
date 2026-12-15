@@ -1,7 +1,7 @@
 # Iron Reference Manual
 
 This manual describes the Iron programming language as implemented by the
-`iron` compiler that ships with this repository (version 5.0). It is a
+`iron` compiler that ships with this repository (version 8.0.0-alpha). It is a
 reference, not a tutorial: each section states what the compiler accepts and
 what the program does, with a small complete example. Every `iron` code block
 in this document is compiled and executed by `scripts/test_doc_examples.sh`,
@@ -445,7 +445,7 @@ linked list. The right operand of `and` is narrowed by a true left
 operand and the right operand of `or` by a false one, so
 `x != null and x > 0` and `s == null or s.len() == 0` need no `if`.
 Comparing a `T?` that was not checked with a value (`x == 3`, `s < "a"`)
-is an error (`E0204`): check it first, as in `x != null and x == 3`. A
+is an error (`E0204`; `E0202` for `<`, `>`, `<=` and `>=`): check it first, as in `x != null and x == 3`. A
 binding assigned inside a loop or a closure is not
 narrowed there by an outer check, since the assignment may already have
 run. Comparing a value whose type is not nullable with `null` warns
@@ -602,8 +602,9 @@ In a literal without an expected type, an element without a type of its
 own (`null`, `[]`, `weak null`, a variant without payload) takes the type
 of the other elements: `[Maybe.Nothing, Maybe.Just(1)]` is a
 `[Maybe[Int]]`, `[1, null]` an `[Int?]`.
-`fill(n, v)` builds a list of `n` copies of `v`; a negative `n` panics
+`fill(n, v)` builds a list of `n` copies of `v`<!-- released: . --><!-- unreleased -->; a negative `n` panics
 ("fill with a negative count").
+<!-- /unreleased -->
 
 A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an
@@ -618,8 +619,8 @@ A fixed array and a bounded vector are values, like objects: their
 elements live inline, and assigning one, passing it, returning it or
 storing it in a field or a list copies the elements, so a write through
 one binding is never seen through another. `filter` on either returns a
-list `[T]`; `fixed.copy()` gives the same copy as naming the array (6.7)
-and `take()` exists only on lists.
+list `[T]`; <!-- unreleased -->`fixed.copy()` gives the same copy as naming the array (6.7)
+and `take()` exists only on lists.<!-- /unreleased --><!-- released: `copy()` and `take()` exist only on lists. -->
 
 ```iron
 func main() {
@@ -875,9 +876,9 @@ function type can be a type argument (`Channel[func(Int) -> Int](4)`,
 name of a top-level function is a function value too (`val f = twice`,
 `apply(twice, 4)`, `xs.map(twice)`). A function type has no `var`
 parameters: a call through a function value passes every argument by
-value, so a function that declares a `var` parameter (section 5.2) has no
+value<!-- released: . --><!-- unreleased -->, so a function that declares a `var` parameter (section 5.2) has no
 function value and can only be called by name, and a lambda cannot
-declare one (`E0395`).
+declare one (`E0395`).<!-- /unreleased -->
 
 ### 2.6 Objects, enums and interfaces
 
@@ -954,7 +955,7 @@ instance with `T` = an interface whose body copies a `T` value (binds one
 from a binding or a lending getter, stores or returns a parameter) is `E0328`, reported in the
 generic body. Passing a `T` value as the key of a map or set lookup lends
 it, as passing it to a parameter does, and inserting it (`put`, `add`)
-stores it (section 9.10). The same body is `E0286` and `E0286` when an implementor of the interface is `nocopy`
+stores it (section 9.10). The same body is `E0286` when an implementor of the interface is `nocopy`
 (section 6.7). Each of the following
 keeps an interface type from satisfying a constraint, and `E0206` names
 the member:
@@ -1292,8 +1293,8 @@ prefix `*` operator.
 ### 3.5 List and tuple literals
 
 `[a, b, c]` is a list literal (a trailing comma is allowed and elements may
-be spread over lines); `[T; n]` is a typed array literal used to declare
-fixed arrays; `(a, b)` with two or more elements is a tuple literal.
+be spread over lines); a fixed array is a list literal checked against its `[T; n]` type (section 2.3), and
+`[T; n]` itself is a type, not a value (`E0202`); `(a, b)` with two or more elements is a tuple literal.
 
 ### 3.6 Enum values
 
@@ -1317,8 +1318,8 @@ a type parameter of a generic callee, the other arguments decide it
 `func apply[T](f: func(T) -> T, x: T)`); a type only the lambda could
 decide, such as the result type of `map[U]`, is taken from what the lambda writes
 (`xs.map(func(x) -> Int { return x * 2 })`; `E0324` when it is left
-out). A lambda's parameters cannot be `var` (`E0395`, section 2.5): to
-change a binding of the enclosing function, the lambda captures it. A lambda
+out). <!-- unreleased -->A lambda's parameters cannot be `var` (`E0395`, section 2.5): to
+change a binding of the enclosing function, the lambda captures it. <!-- /unreleased -->A lambda
 may refer to bindings of the enclosing function. A
 `val` binding is captured by value. A `var` binding that a lambda
 captures moves into a reference counted cell shared by the enclosing
@@ -1389,8 +1390,8 @@ clicked 3
 `heap T(args)`, `heap(in: arena) T(args)`, `shared T(args)`, `shared [a, b]`,
 `weak null` and `x.weak()` create values with an explicit
 lifecycle; they are described in section 6. `heap` and `shared` may only
-appear in front of an allocation expression, not in a type annotation, a
-parameter or a binding keyword position (`E0273`, `E0297`); the reserved
+appear in front of an allocation expression, not in a parameter or a binding keyword position, and `heap`
+not in a type annotation (`E0273`, `E0297`; `shared T` is a type, section 2.7); the reserved
 `pool` keyword is rejected with `E0298`. `heap` requires an object or
 collection allocation; `heap` of a number or `Bool` is a type mismatch
 (`E0202`).
@@ -1500,7 +1501,7 @@ operator alike. There is no assignment to several places at once: bind
 with `val (x, y) = expr` (section 4.2), then assign each place. The compound
 forms `+= -= *= /= &= |= ^= <<= >>=` compute `target op expr` and store
 it; they are statements, not expressions, and are only defined for numeric
-operands. A plain assignment evaluates `expr` before the index or receiver
+operands, and `+=` for a `var` string (section 3.3). A plain assignment evaluates `expr` before the index or receiver
 inside `target`; a compound one evaluates those first, once (section
 7.5.1). Assignment to a `val` parameter is an error (`E0266`); declare
 the parameter `var` to mutate it (section 5.2).
@@ -1644,10 +1645,10 @@ Patterns:
   `Type` and binds it as `name`, giving access to the object's fields. The
   arm takes a single name; a nested pattern in its place is an error (`E0202`).
 
-A binding of an arm is immutable. Whether it is a copy of the payload or a
+A binding of an arm is immutable. <!-- unreleased -->Whether it is a copy of the payload or a
 view of it inside the subject depends on the payload's type, and an arm
 that views its subject may not replace it while it reads the binding
-(`E0377`, section 6.9.7, "A match arm and its subject").
+(`E0377`, section 6.9.7, "A match arm and its subject").<!-- /unreleased -->
 
 An arm must be a pattern of the subject's kind: a variant pattern on an
 integer subject, or an arm of any other type that is not an integer
@@ -1873,14 +1874,14 @@ func name[T, U](p1: T1, var p2: T2) -> R { body }
 ```
 
 Parameters are `val` by default: a parameter cannot be reassigned or
-mutated (`E0266`, `E0234`). A function, method or initializer that declares
+mutated (`E0266`; `E0235` for a mutating method called on it). A function, method or initializer that declares
 `var p: T` receives the caller's place by reference. Every write through
 `p` is immediately visible through other references to that place. A closure
-or task that outlives the call cannot capture the parameter. A function
+or task that outlives the call cannot capture the parameter.<!-- unreleased --> A function
 with a `var` parameter is called by name only: its name anywhere but as
 the function of a call is `E0395`, since a function type does not carry
 `var` and a call through a function value would hand the body a copy
-of the argument to change (section 2.5).
+of the argument to change (section 2.5).<!-- /unreleased -->
 The argument must be a local, captured or module-level `var` binding,
 or a mutable field or element of one (E0267). Its storage stays alive
 for the call. The compiler pins an enclosing list or allocation, so
@@ -1955,15 +1956,15 @@ func main() {
 A top-level function name is a function value: `val f = twice`,
 `apply(twice, 4)` and `[twice]` work like the equivalent lambdas. The
 name of an `extern func` (section 5.8) is a function value in the same
-way. A function with a `var` parameter, generic or `extern` included, is
-not (`E0395`). Compiler built-ins such as `print`, `println`, `len`, `range` and `fill`
+way. <!-- unreleased -->A function with a `var` parameter, generic or `extern` included, is
+not (`E0395`). <!-- /unreleased -->Compiler built-ins such as `print`, `println`, `len`, `range` and `fill`
 are calls, not values: naming one without calling it is `E0202`.
 
 Compiler hints on the line directly above a function are
 `//iron:fusible`, `//iron:inline`, `//iron:noinline` and `//iron:cold`.
 They respectively allow list-loop fusion, require inlining, prevent
 inlining, and put an unlikely slow function on the backend's cold path.
-`inline` and `noinline` together are an error; recursive `inline` warns
+`inline` and `noinline` together warn with `W0617`; recursive `inline` warns
 with `W0631` because it cannot be honored everywhere. The older `@fusible`
 means `//iron:fusible` and is accepted while code migrates (section 1.2).
 
@@ -2174,9 +2175,9 @@ A field can carry a promise, for example `var job: threadsafe func() -> Int`.
 Every initialization and subsequent store must meet it. A type parameter
 constrained by the built-in `[T: ThreadSafe]` requires a thread-safe
 concrete type at each call or construction. These promises are part of a
-library's public signatures. A failed promise is `E0840`. A function
+library's public signatures. A failed promise is `E0840`.<!-- unreleased --> A function
 type in a parameter of an `extern func` must carry the promise (`E0841`,
-section 5.8).
+section 5.8).<!-- /unreleased -->
 
 ```iron
 threadsafe interface Job { func run() -> Int }
@@ -2605,6 +2606,7 @@ declare a summary for an `extern func` (section 6.9.9).
 
 #### Function values given to C
 
+<!-- unreleased -->
 Foreign code may call a function it is given from any thread, and may go
 on calling it until it lets go of it; nothing in the program shows when.
 So every function type in a parameter of an `extern func` must be
@@ -2618,13 +2620,29 @@ The rule covers a function type written anywhere in the parameter's type
 result of a function type, which the foreign caller receives. It does not
 cover the parameters of a function type or the result of the
 `extern func`: those values come from the foreign side.
+<!-- /unreleased -->
+<!-- released:
+Foreign code may call a function it is given from any thread, and may go
+on calling it until it lets go of it; nothing in the program shows when.
+Declare every function type in a parameter of an `extern func`
+`threadsafe` (section 5.3.1): the value passed is then checked where it is
+made, and a closure that captures a `var`, a list or a pointer is rejected
+(`E0840`). The compiler accepts a plain `func` there and then checks
+nothing.
+-->
 
 <!-- doctest-skip: Declares functions a C adapter defines. tests/integration/foreign_callbacks.sh builds and runs such a program. -->
 ```iron
 extern func feedOpen(handler: threadsafe func(Int, Float, String) -> Void) -> Bool
 extern func feedOpenAll(handlers: [threadsafe func(Int) -> Void]) -> Bool
+```
+
+<!-- unreleased -->
+<!-- doctest-skip: Declares a function a C adapter defines, to show the error. -->
+```iron
 extern func feedOpenPlain(handler: func(Int) -> Void) -> Bool   -- E0841
 ```
+<!-- /unreleased -->
 
 A function value arrives in C as an `Iron_Closure`, by value
 (`runtime/iron_runtime.h`): two words, the environment and a code pointer.
@@ -2707,8 +2725,8 @@ The Windows example's `client/src/native.iron` implements the binding.
 Its annotation covers the raw extern operations. Application code in
 `client/src/main.iron` needs no borrow annotation.
 
-The handler parameter of the registration function is `threadsafe`
-(`E0841` otherwise), so the captures are checked at registration. B7
+The handler parameter of the registration function is `threadsafe`<!-- unreleased -->
+(`E0841` otherwise)<!-- /unreleased -->, so the captures are checked at registration. B7
 (6.9.8) sees Iron task creation and joins, and knows nothing of the
 library's threads. The adapter answers for when native code
 invokes or releases a callback, for its argument lifetimes, and for
@@ -2727,7 +2745,7 @@ it must follow, the build commands and how to run the program under Wine.
 documents a dependency on a source file of the package: `import util`
 matches `src/util.iron` or any file under a directory named `util`, and a
 dotted path `import a.b` matches consecutive directory components. Importing
-an unknown module is an error (`E0209`); an unused import warns (`W0611`).
+an unknown module is an error (`E0209`); an unused import is accepted without a warning.
 `import x as y` is rejected: Iron has no module namespaces, so imported
 declarations are used by their own names.
 
@@ -2806,7 +2824,7 @@ are seven:
 
 | Capability | What uses it |
 |------------|--------------|
-| `io` | standard input and output (`println`, `print`, `readline`), files, directories, the environment, processes, logging, the window, keyboard, mouse and audio of `raylib` |
+| `io` | standard input and output (`println`, `print`, `IO.read_line`), files, directories, the environment, processes, logging, the window, keyboard, mouse and audio of `raylib` |
 | `net` | sockets, HTTP clients and servers, WebSockets, MySQL |
 | `spawn` | starting a task (`spawn`, section 7.1) or a parallel `for` (section 7.4) |
 | `time` | reading a clock (`Time.now`, `Time.now_ms`, `Window.get_time`, ...) |
@@ -2886,8 +2904,8 @@ its location and its bound, then totals:
 
 ```text
 none     digits  src/main.iron:6  [caps none]
-io       load    src/main.iron:12
-io time  main    src/main.iron:20
+io       load  src/main.iron:12
+io time  main  src/main.iron:20
 functions: 3, 1 with no capability, 1 bounded
 capabilities: io 2, time 1
 ```
@@ -3532,7 +3550,7 @@ list cleared), with `self` bound to the dying value. It may contain a
 cloning its list fields; on an interface value it is the same copy of the
 object the value holds, and has the interface type; on a tuple it copies
 each part; on an optional object, tuple or interface value it gives `null`
-or a copy, with no `null` check). `copy()` exists on every type: on a value
+or a copy, with no `null` check). <!-- unreleased -->`copy()` exists on every type: on a value
 that is copied implicitly (a number, a `Bool`, a string, an enum, a fixed
 array or bounded vector, a function value, a `shared` or weak handle, an
 optional of one of these) it gives the value, as naming it does, so a
@@ -3541,7 +3559,7 @@ optional list gives `null` or a copy of the list. A generic body can
 therefore store a parameter of any type with `v.copy()`. Three receivers
 keep a `copy` of their own: an object that declares a method named `copy`
 (also through a `shared` handle to it), and a `shared [T]`, `shared Map` or
-`shared Set`, whose `copy()` copies the collection. An object declared `nocopy object` (`pub nocopy
+`shared Set`, whose `copy()` copies the collection. <!-- /unreleased -->An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
 storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,
@@ -3988,33 +4006,37 @@ can reach.
 foreign     getpid      src/main.iron:1
 verified    Slot.init   src/main.iron:9
 verified    Slot.set    src/main.iron:12
-            summary: x>self
+            summary: writes(self), x>self, replaces(x>self)
 unverified  read_pid    src/main.iron:17
             E0374 at line 18: direct call to the extern function `getpid` in a function that is borrow-checked
 vouched     process_id  src/main.iron:22
+            vouch: no reason given
 verified    report      src/main.iron:26
             not fully verified: reaches read_pid (E0374 at src/main.iron:18)
 verified    main        src/main.iron:30
             not fully verified: reaches report -> read_pid (E0374 at src/main.iron:18)
 package: 4 verified, 1 vouched, 1 unverified, 1 foreign
-standard library: 2 verified, 2 vouched, 0 unverified, 73 foreign
+standard library: 7 verified, 2 vouched, 0 unverified, 81 foreign
 package: 2 of 4 verified functions are fully verified
-standard library: 2 of 2 verified functions are fully verified
+standard library: 7 of 7 verified functions are fully verified
 foreign boundary: the package reaches 1 runtime functions and 1 extern functions
 elision: 0 of 7 rules eligible to drop run-time checks (elide_checks)
   B1 not eligible  a loan does not outlive its origin: open gaps (#1110): ...
   ...
   B7 not eligible  threads: open gaps (#1110): ...
-cache: 10 analyzed, 0 loaded
 ```
+
+In a package each location is printed with the full path of its file; the
+examples of this section shorten it.
 
 The functions of a library used through its stub are counted on a line of
 their own, `libraries:`, with the stamps the stub states; those the
 library did not verify are listed too, marked `[library]`. The `elision:`
 lines are the table of 6.9.16: for each rule, whether a release build may
-drop the run-time checks it stands for, and if not, why. In a package,
+drop the run-time checks it stands for, and if not, why. In a package
+that stores its borrow results (section 10.4; a small package stores none),
 the report ends with how many functions were analyzed and how many were
-loaded from the stored results (section 10.4).
+loaded from the stored results (`cache: 80 analyzed, 0 loaded`).
 
 `--report-borrow=json` prints every function, the standard library's
 included, as JSON in a stable order, each with its `stamp`, its
@@ -4879,8 +4901,7 @@ The rule in full:
   held by a `val` of the same function counts as what its body does; a
   call of any other function value counts as changing every place that is
   not a local of the function free of captures and pointers, and every
-  place it is given as an argument (no function value has a `var`
-  parameter, section 2.5, which the checker does not use yet). A value whose type is an
+  place it is given as an argument<!-- released: : the type of a function value does not say which of its parameters are `var` --><!-- unreleased --> (no function value has a `var` parameter, section 2.5, which the checker does not use yet)<!-- /unreleased -->. A value whose type is an
   interface, a function or a type parameter may run any `drop` or `copy`
   block of the program. A built-in that ends, replaces or copies the
   values in its receiver (`clear`, `remove`, `pop`, `put`, `set`, `free`,
@@ -4931,6 +4952,7 @@ This rule is checked where borrow checking is on (section 6.9.1). A
 program built without it is not checked and can read freed memory in these
 calls.
 
+<!-- unreleased -->
 **A match arm and its subject.** An arm of a `match` that binds a payload
 does not always copy it. A payload that owns a list, a map or a set, that
 is or holds an interface value or a `nocopy` part, or that is a value of a
@@ -5020,6 +5042,7 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   not known where it is called. This is `E0377` where borrow checking is
   on. A program built without it is not checked for these and can read
   freed memory.
+<!-- /unreleased -->
 
 #### 6.9.8 A task shares only what is safe to share
 
@@ -6233,12 +6256,14 @@ body. It is not a proof about the program, for these reasons:
   storage may both write it. In Iron that cannot make either dangle; the
   writes that can are the list changes of 6.9.7.
 
-The repository's own fixtures give a measure. Of the 107 test programs
-written to show a memory error at run time, the checker rejects all 107
-at compile time: 39 dangling pointers, 41 stale pointers, 21 lists changed
-while borrowed, 2 data races, and 4 values replaced or reset while one of
-their methods runs. That counts these fixtures, not the flows listed
-above.
+The repository's own fixtures give a measure. Of the 174 test programs
+written to show a memory error at run time, the checker rejects 154
+at compile time: 46 dangling pointers, 49 stale pointers, 49 lists changed
+while borrowed, 2 data races, and 8 values replaced or reset while one of
+their methods runs. It accepts the other 20, which stop at their run-time
+check: 17 lists changed while borrowed, 2 values replaced while one of
+their methods runs and 1 stale pointer. That counts these fixtures, not
+the flows listed above.
 
 The run-time checks cover what the checker does not: the dangling and
 stale pointer checks of section 6.4, the list pin of sections 4.6 and 6.8,
@@ -6579,7 +6604,7 @@ Every borrow-check error carries its loan path (6.9.14), which is the
 static witness: the steps by which the program would go wrong.
 `iron check --emit-witness` also tries to show that it does. It builds the
 program (a file, or in a package the package as `iron check` packs it)
-with the borrow check off (its `//iron:borrow` and `//iron:strict` hints
+with the borrow check off (its `//iron:borrow` hints
 blanked out) and the borrow audit on (6.9.13), runs it with its run-time
 checks, and reads which check stopped it, in which function and for which
 rule. A borrow-check error of that rule in that function is then
@@ -6638,8 +6663,8 @@ witness: none for E0375 at consume_double_free.iron:10 (the run from main did no
   or mark `main` with //iron:noborrow and keep the run-time checks as its safety net
 ```
 
-Of the 243 traps of `tests/compile_fail/borrow`, 63 have a confirmed
-witness; their runnable programs are stored in its `witness/` directory.
+Of the 621 traps of `tests/compile_fail/borrow`, 63 have a confirmed
+witness on record; their runnable programs are stored in its `witness/` directory.
 
 `--emit-witness=DIR` stores each confirmed error of a single file run
 from `main` or a harness as a fixture: `DIR/<name>.iron` and
@@ -6662,7 +6687,7 @@ and the file is committed with the code. Nobody writes it by hand.
 # Borrow-check contracts of the public functions of this package (manual 6.9.17).
 # Written by `iron check --update-contracts`: commit it with the code, do not edit it.
 format 7
-rules 95
+rules 151
 
 Slot.init() verified full
 Slot.set(x: *P) verified full: writes(self), x>self, replaces(x>self)
@@ -6832,7 +6857,7 @@ such a spawn must be awaited), and keeps its own copy of the other values. A
 checked pointer a thread reads is checked like on the thread that took it
 (section 6.4): a pointer to a local of a function that has returned
 dangles. A thread that is still running when the program ends is stopped
-with it. The program's global bindings are released when `main` returns
+with it.<!-- unreleased --> The program's global bindings are released when `main` returns
 only if no thread and no pool job is still running or queued then:
 otherwise they stay as they are until the process ends, because such a
 thread may read them up to that moment, and the `drop` block of a global
@@ -6844,7 +6869,7 @@ make the release certain. The jobs of a `Pool` that is itself a global
 are waited for when `main` returns, before any global is released, as
 the end of that pool would wait for them; they are not when a thread or
 a job of the default pool is still running, which ends the program
-without the release.
+without the release.<!-- /unreleased -->
 
 `Pool(name, workers)` creates a named, fixed-size worker pool. The worker
 count must be a positive integer. A pool owns its workers and cannot be
@@ -7196,7 +7221,7 @@ sees the last write to the same place that happens before it. The edges:
 | `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
 | `shared`, `weak` | the release of the last strong handle, which runs the `drop` block, happens after everything every holder did with the object |
-| program end | `main` returning ends the program; a task still running is stopped where it is, and the globals are then not released (7.1) |
+| program end | `main` returning ends the program; a task still running is stopped where it is<!-- unreleased -->, and the globals are then not released<!-- /unreleased --> (7.1) |
 
 A lock, a channel or an atomic reached through a `shared` or `weak`
 handle is the same object, and these edges are those of the object,
@@ -7481,13 +7506,13 @@ These are available everywhere without an import.
 | `print(s: String)` | writes `s` without a newline |
 | `len(x) -> Int` | number of elements of a list, array or vector, or characters of a string |
 | `range(n: Int)` | the sequence `0 .. n-1`, only valid as the iterable of `for` |
-| `fill(n: Int, v: T) -> [T]` | a list of `n` copies of `v`; panics when `n` is negative |
+| `fill(n: Int, v: T) -> [T]` | a list of `n` copies of `v`<!-- unreleased -->; panics when `n` is negative<!-- /unreleased --> |
 | `min(a: Int, b: Int) -> Int`, `max(a: Int, b: Int) -> Int` | smaller or larger of two integers |
 | `clamp(x: Int, lo: Int, hi: Int) -> Int` | `x` limited to `[lo, hi]` |
 | `abs(x: Int) -> Int` | absolute value |
 | `assert(cond: Bool)`, `assert(cond: Bool, msg: String)` | abort with `msg` (or the source location) when `cond` is false |
 | `assert_eq(actual, expected)`, `assert_ne(a, b)` | abort, naming the source line and both values, unless `actual == expected` (`a != b`); a statement, for values that compare with `==` and have a text form |
-| `read_file(path: String) -> String` | file contents, only inside `comptime` |
+| `read_file(path: String) -> String` | file contents; meant for `comptime` (section 8), which reads the file while compiling. Called outside `comptime` it reads the file when the program runs and panics when the file cannot be read: use `IO.read_file` there (section 9.5) |
 
 `print` and `println` take exactly one `String`; interpolate other values.
 `min`, `max`, `clamp` and `abs` are `Int` only (use `Math` for floats).
@@ -7696,6 +7721,7 @@ for any other value.
 | `to_int_or(default: Int) -> Int`, `to_float_or(default: Float) -> Float` | parsing with a fallback |
 | `byte_at(i) -> Int`, `String.from_byte(b: Int) -> String` | byte access |
 | `byte_slice(start, end) -> String` | bytes `[start, end)`, clamped like `substring` (for binary data) |
+| `bytes() -> Bytes`, `String.from_utf8(bytes) -> String?` | the bytes as a borrowed view; a `String` copied from valid UTF-8 bytes, or `null` (section 2.3.1) |
 | `release()` | does nothing (kept for source compatibility) |
 
 `Int`, `Int32` and `Float` have a `to_string() -> String` method. `s[i]`
@@ -8492,14 +8518,16 @@ In summary: `net` provides `Net.tcp_dial(host, port, timeout)`,
 `TcpSocket.write`, `close`, UDP (`Net.udp_bind`, `Net.udp_sendto_v4`,
 `Net.udp_sendto_v6`, `UdpSocket.recvfrom`), `IPv4Addr` / `IPv6Addr`
 parsing and formatting and `Net.lookup_host`; every fallible call returns a
-tuple whose second element is a `NetError { code: Int }` (0 on success).
+tuple whose second element is a `NetError { code: Int }` (0 on success),
+except `UdpSocket.recvfrom`, which returns a `UdpPacket` with an `error`
+field.
 `http` provides a server (`Http.listen`, `HttpServer.accept`,
 `HttpConnection.read_request`, `send_response`, `Http.listen_tls`), a
 client (`Http.get`, `Http.post_json`, `Http.request`, `HttpClient.open`)
 and response builders (`Http.response`, `json_response`, `html_response`,
 `text_response`, `file_response`, `Http.header`); requests and responses
-are objects with `status`, `headers`, `body`, `error` and `error_message`
-fields. `websocket` provides `WebSocket.connect` (and the `_with_ca`,
+are objects with `headers`, `body`, `error` and `error_message` fields,
+and a response has a `status`. `websocket` provides `WebSocket.connect` (and the `_with_ca`,
 `_insecure` and `_with_protocols` variants), `send_text`, `send_bytes`,
 `ping`, `receive`, `close`, `abort`, `is_open` and the server side
 `HttpConnection.upgrade_websocket` (a server imports `http` too: section
@@ -8699,8 +8727,8 @@ and write files and do vector math, and hand the result to the main thread.
 
 ### 10.1 Single files
 
-`ironc build file.iron` compiles one file to a binary next to it (`-o`
-picks the path), `ironc run file.iron` compiles and runs it, and
+`ironc build file.iron` compiles one file to a binary in the current
+directory, named after the file without `.iron` (`-o` picks the path), `ironc run file.iron` compiles and runs it, and
 `ironc check file.iron` type-checks it. `iron build file.iron`, `iron run
 file.iron` and `iron check file.iron` do the same. A single file may
 `import` only standard library modules.
@@ -8709,7 +8737,8 @@ file.iron` and `iron check file.iron` do the same. A single file may
 
 `iron init name` (or `iron init --lib name`) creates a package: a
 directory with an `iron.toml` manifest, `src/main.iron` (or `src/lib.iron`
-for a library) and a `.gitignore`. Inside a package, `iron build` compiles
+for a library) and a `.gitignore`; it also runs `git init` there when the
+directory is not a git repository and `git` is installed. Inside a package, `iron build` compiles
 every `.iron` file under `src/` and `vendor/` into `target/`, `iron run`
 builds and runs it, `iron check` type-checks the same sources, `iron test`
 runs the package's `test "name" { ... }` blocks (section 10.2.1) and every
@@ -8723,8 +8752,9 @@ directory by default) to `//` and `//iron:fusible` (section 1.2); it
 changes only comments as the lexer reads them, checks that every rewritten
 file still lexes, parses and documents the same, and with `--check` only
 lists the files it would change. In a package, `iron build`, `iron run` and `iron
-check` take no file argument (program arguments follow `--` in `iron
-run`), and `iron test` takes one, a name filter (`iron test -- -name` for
+check` take no file argument (a `.iron` file given to them is compiled on
+its own, as a single file of section 10.1, without the package; program
+arguments follow `--` in `iron run`), and `iron test` takes one, a name filter (`iron test -- -name` for
 a filter that starts with `-`); any other argument is an error, as is a
 second file given to `ironc`. Builds and checks of the same package may run
 at the same time. All files of a package share one namespace: a
@@ -8862,6 +8892,12 @@ by `iron check`, `build`, `run` and `test`, ignores them, and with them
 were loaded. A single file given to `ironc` stores nothing, and neither
 does a package of fewer than 64 functions: there the stored results would
 cost more to read and write than analyzing again.
+`--simd=MODE` (`dispatch`, `baseline` or `off`) and `--target-cpu=CPU`
+choose the SIMD implementation and the CPU baseline (the
+[SIMD guide](simd.md)), `--ml-backend=FLAVOR` the backend of `import ml`
+(section 9.11.3), and with `--offline`, also accepted by `iron test`,
+nothing is downloaded (the toolchain, a runtime bundle, the ml backend): a
+missing one is an error.
 `--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles
@@ -8870,6 +8906,11 @@ compiler flags (separated by spaces, at most 16) to the compilation of the
 program and of the runtime built into it, for example
 `IRON_CFLAGS="-g -fsanitize=address,undefined" iron build` for a sanitizer
 build.
+
+`iron debug` builds the program with `--debug` and starts gdb on it (lldb
+on macOS; `--gdb` and `--lldb` choose), `iron dap` is the debug adapter
+that editors run, and `iron debug --check` shows what debugging needs on
+the machine and how to install it.
 
 On Linux and macOS a native build that compiles the runtime from source
 keeps the objects it compiles: the runtime and standard library C sources
@@ -8993,7 +9034,8 @@ the same compiler version and commit as `ironc`. The `IRON_RT_DIR` developer
 override warns on a version or commit mismatch. Every bundle must match the
 runtime ABI. Rebuild older bundles and external Iron static libraries when
 upgrading to ABI 2, which adds aligned list storage. In a package `iron build --target=`
-writes the binary to `target/<target>/<name>`; `iron run` and `ironc run`
+writes the binary to `target/<target>/<name>` (`<name>.exe` for Windows; a
+target that names the host is a native build, written to `target/<name>`); `iron run` and `ironc run`
 refuse a cross target because the binary cannot execute on the host, and
 `--target` is not accepted for library packages or together with
 `--target=web`.
@@ -9025,7 +9067,7 @@ codes cited in this manual:
 | E0175, E0176 | keyword used as a binding name; field without `val` or `var` |
 | E0200, E0201 | undefined identifier; duplicate declaration |
 | E0202, E0215, E0216, E0217, E0218 | type mismatch; return type; argument count; argument type; not callable |
-| E0203, E0234, E0235, E0266 | reassigning a `val`; writing a field of a `val`; mutating call on a `val`; writing a parameter |
+| E0203, E0234, E0235, E0266, E0267 | reassigning a `val`; writing a field of a `val`; mutating call on a `val`; writing a parameter; a read-only place passed to a `var` parameter |
 | E0204 | using a nullable value without a null check |
 | E0205, E0206 | missing interface method; unsatisfied generic constraint |
 | E0207, E0212, E0213, E0214, E0274, E0275 | heap value escapes; `free`/`leak` of a non-heap value; `leak` of a `shared`; `free`/`leak` of a non-binding |
@@ -9044,16 +9086,18 @@ codes cited in this manual:
 | E0246 to E0252 | `init` rules (read before assign, unassigned field, double assign, method on partial `self`, early return, delegation, return value) |
 | E0253, E0254, E0255 | patch adds a field; patch target not found; patch redefines a method |
 | E0256, E0257 | `init` in an interface; tier mismatch with the interface |
+| E0260 | the removed receiver form `func (r: T) method()` |
 | E0262, E0264, E0265 | inline field default; `var` fields without an `init`; assigning a `val` field after its init |
 | E0268, E0270, E0271, E0294, E0295, E0296 | pointer arithmetic; address of a temporary; escaping stack reference; regime errors; address of a `shared` handle |
-| E0273, E0274, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
+| E0273, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
 | E0278 | I/O in a `readonly` method |
 | E0840 | a written thread-safety promise fails (5.3.1) |
-| E0841 | a function type in a parameter of an `extern func` is not `threadsafe` (5.8) |
+| <!-- unreleased -->E0841 | a function type in a parameter of an `extern func` is not `threadsafe` (5.8)<!-- /unreleased --> |
 | E0284 to E0288 | duplicate `drop`/`copy`; copy of a `nocopy` value (also a capture that is not a borrow, 6.7); `readonly drop`; early return in `drop` |
 | E0289 | checked/unchecked pointer mismatch |
+| E0292 | a literal or constant expression that does not fit the type it takes |
 | E0293 | missing return |
-| E0299, E0301 | dereferencing a `weak`; `shared` inside an arena block |
+| E0299, E0301, E0302 | dereferencing a `weak`; `shared` inside an arena block; `shared` applied to an optional value |
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
 | E0320, E0321 | private declaration used from another file, or a name private to the standard library used in a program; standalone `func Type.method` form |
@@ -9066,7 +9110,7 @@ codes cited in this manual:
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
-| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; <!-- unreleased -->the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); <!-- /unreleased -->a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function |
@@ -9084,7 +9128,7 @@ codes cited in this manual:
 | E0392 | under `iron check`, fewer verified or fully verified functions than the ratchet in `iron.toml` asks (6.9.18) |
 | E0393 | a `//iron:noborrow` without the reason, or the issue, the package asks for (6.9.18) |
 | E0394 | under the ratchet, a `//iron:noborrow` on code the checker finds nothing in (6.9.18) |
-| E0395 | a function with a `var` parameter used as a value, or a lambda with a `var` parameter (2.5, 5.2) |
+| <!-- unreleased -->E0395 | a function with a `var` parameter used as a value, or a lambda with a `var` parameter (2.5, 5.2)<!-- /unreleased --> |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
@@ -9099,7 +9143,8 @@ codes cited in this manual:
 | E0501 | `await` on the web target |
 | E0700 to E0703 | web main loop rules |
 | W0601, W0604, W0605, W0606 | narrowing cast; spawn data race; arena skips `drop`; heap value never freed |
-| W0611, W0613, W0614 | unused import; `var` never reassigned; `var` parameter never reassigned |
+| W0611, W0613, W0614 | unused import (defined, but no compiler pass reports it yet); `var` never reassigned; `var` parameter never reassigned |
+| W0616, W0619 | comparing a value that is never null with `null`; reading a list known to be empty after `take()` or `clear()` |
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
 | W0625 | `iron.borrow` is out of date, under `iron build`, `run` and `test` (6.9.17) |
@@ -9162,8 +9207,7 @@ directive `//iron:fusible` (section 1.2).
 program        ::= { decl }
 
 decl           ::= import_decl
-                 | val_decl
-                 | var_decl
+                 | [ 'pub' ] ( val_decl | var_decl )
                  | [ 'pub' ] [ 'threadsafe' ] [ 'nocopy' ] object_decl
                  | [ 'pub' ] ( func_decl | extern_decl | patch_decl | interface_decl | enum_decl | array_ext_decl )
                  | test_decl
@@ -9206,6 +9250,7 @@ block          ::= '{' { stmt } '}'
 stmt           ::= val_decl | var_decl | return_stmt | if_stmt | while_stmt | for_stmt
                  | match_stmt | defer_stmt | free_stmt | leak_stmt | in_arena_stmt
                  | comptime_for_stmt | comptime_if_stmt | comptime_match_stmt
+                 | 'break' | 'continue'
                  | spawn_expr | block | expr_stmt
 return_stmt    ::= 'return' [ expr ]
 if_stmt        ::= 'if' expr block { 'elif' expr block } [ 'else' block ]

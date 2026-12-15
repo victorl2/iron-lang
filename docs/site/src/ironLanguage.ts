@@ -1,13 +1,15 @@
 import {createCodeLanguage, type CodeLanguageToken} from '@astryxdesign/core/CodeBlock';
 
-// Keywords from manual section 1.3. Reserved words are included so that the
-// examples showing their rejection highlight them the same way.
+// The keywords of manual section 1.3, which are those of the lexer
+// (src/lexer/lexer.c); scripts/check_site.py fails when the three differ.
+// Reserved words are included so that the examples showing their rejection
+// highlight them the same way.
 const KEYWORDS = new Set(
   (
-    'and await comptime copy defer drop elif else enum extends extern false for free func heap ' +
-    'if impl import in init interface is leak match mut nocopy not null object or parallel ' +
-    'patch pool private pub pure rc readonly return self shared spawn super true unchecked ' +
-    'val var weak while'
+    'and await break comptime continue copy defer drop elif else enum extends extern false for ' +
+    'free func heap if impl import in init interface is leak match mut nocopy not null object ' +
+    'or parallel patch pool private pub pure readonly return self shared spawn static super ' +
+    'threadsafe true unchecked val var weak while'
   ).split(' '),
 );
 

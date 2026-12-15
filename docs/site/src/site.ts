@@ -71,6 +71,38 @@ export const GUIDE_PAGES: GuidePage[] = [
     llms: '/llms/guide.md',
   },
   {
+    source: 'json.md',
+    path: 'json',
+    title: 'JSON',
+    description:
+      "JSON in Iron's standard library: the Json value, the strict parser and its errors, the serializer, the streaming JsonWriter and JsonReader, and encoding your own types.",
+    llms: '/llms/json.md',
+  },
+  {
+    source: 'simd.md',
+    path: 'simd',
+    title: 'SIMD',
+    description:
+      'Vectors in Iron: Simd[T, N] and Mask[T, N], loading and comparing lanes, counting matches, and the copies of a function the compiler builds for each CPU level.',
+    llms: '/llms/simd.md',
+  },
+  {
+    source: 'ml.md',
+    path: 'ml',
+    title: 'Machine learning',
+    description:
+      "The ml module of Iron's standard library: tensors and automatic differentiation on LibTorch, modules, optimizers, data loading, checkpoints, and installing a CPU or CUDA backend.",
+    llms: '/llms/ml.md',
+  },
+  {
+    source: 'foreign-libraries.md',
+    path: 'foreign-libraries',
+    title: 'Foreign libraries',
+    description:
+      'Binding a Windows DLL that calls back on its own threads from an Iron program: the C adapter, the extern declarations, building for Windows on Linux and running under Wine.',
+    llms: '/llms/foreign-libraries.md',
+  },
+  {
     source: 'raylib.md',
     path: 'raylib',
     title: 'Raylib',
@@ -118,7 +150,19 @@ export type PageMeta = {
 };
 
 /** The guides in the order the Docs navigation lists them. */
-export const DOCS_NAV: {label: string; href: string}[] = ['docs', 'guide', 'networking', 'crypto', 'mysql', 'borrow-checking', 'raylib'].map(
+export const DOCS_NAV: {label: string; href: string}[] = [
+  'docs',
+  'guide',
+  'borrow-checking',
+  'networking',
+  'json',
+  'crypto',
+  'mysql',
+  'simd',
+  'ml',
+  'foreign-libraries',
+  'raylib',
+].map(
   path => {
     const guide = GUIDE_PAGES.find(each => each.path === path);
     if (!guide) throw new Error(`no guide at /${path}/`);

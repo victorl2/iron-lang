@@ -133,7 +133,7 @@ iron build --target-cpu=native scan.iron
 
 Dispatch is the default. Baseline mode emits one version per kernel. Off mode
 uses scalar lane arrays and loops, which can help compare results during
-development. A program-wide target such as `--target-cpu=x86-64-v3` sets a
+development. A program-wide target such as `--target-cpu=x86-64-v2` sets a
 minimum CPU requirement for the binary. `native` targets the build machine.
 Cross-compilation accepts the explicit CPU names for the destination.
 Web builds use WebAssembly SIMD128 by default. Select `--simd=off` for a

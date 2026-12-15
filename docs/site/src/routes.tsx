@@ -15,6 +15,10 @@ const guideSources = import.meta.glob<string>(
     '@repo/docs/mysql.md',
     '@repo/docs/guide.md',
     '@repo/docs/raylib.md',
+    '@repo/docs/json.md',
+    '@repo/docs/simd.md',
+    '@repo/docs/ml.md',
+    '@repo/docs/foreign-libraries.md',
   ],
   {query: '?raw', import: 'default'},
 );

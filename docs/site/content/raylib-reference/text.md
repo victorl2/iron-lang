@@ -1,3 +1,5 @@
+<!-- doctest-imports: raylib -->
+<!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Text reference**
 >
 > Font loading, drawing, measurement, glyph lookup, UTF-8 + codepoint utilities, string helpers. Everything raylib's `rtext.c` ships.
@@ -14,7 +16,7 @@ raylib's built-in bitmap font. Always available, no load failure.
 val font = Font.default()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1596) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1670) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Font.load(filePath: String) -> Font` {#font-load}
 
@@ -26,7 +28,7 @@ Load TTF/OTF/FNT. Check `Font.is_valid(f)`; unload with `Font.unload(f)`.
 val font = Font.load("tests/assets/fonts/roboto.ttf")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1597) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1672) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Font.load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font` {#font-load-ex}
 
@@ -38,7 +40,7 @@ Load font with specific pixel size + subset of codepoints (smaller atlas). Empty
 val font = Font.load_ex("roboto.ttf", Int32(32), [])
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1598) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1674) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Font.from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font` {#font-from-image}
 
@@ -47,10 +49,11 @@ Category: [Loading](#font-load) · raylib: `LoadFontFromImage`
 Build font from an atlas image — `keyColor` pixels separate glyphs.
 
 ```iron
+val atlas = Image.load("assets/font_atlas.png")
 val font = Font.from_image(atlas, MAGENTA, Int32(32))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1599) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1676) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Font.from_memory(file_type, data: [UInt8], data_size, font_size, codepoints: [Int32]) -> Font` {#font-from-memory}
 
@@ -63,10 +66,11 @@ Load font from in-memory byte buffer (e.g. embedded resource).
 > Use this when the font bytes already live in memory, such as embedded assets or data loaded with `Files.load_data`.
 
 ```iron
-val font = Font.from_memory(".ttf", bytes, Int32(bytes.length), Int32(32), [])
+val bytes = Files.load_data("assets/data.bin")
+val font = Font.from_memory(".ttf", bytes, Int32(bytes.len()), Int32(32), [])
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3233) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1718) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Font.is_valid(font) -> Bool / Font.unload(font)` {#font-is-valid}
 
@@ -75,10 +79,11 @@ Category: [Loading](#font-load) · raylib: `IsFontValid / UnloadFont`
 Validity guard + release.
 
 ```iron
+val font = Font.load("assets/font.ttf")
 if Font.is_valid(font) { Font.unload(font) }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1603) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1677) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## Font export + atlas {#font-export}
 
@@ -86,15 +91,18 @@ if Font.is_valid(font) { Font.unload(font) }
 
 Category: [Export](#font-export) · raylib: `ExportFontAsCode / GenImageFontAtlas / UnloadFontData`
 
-Dump font as C source; pack glyphs into a new atlas image; free glyph table.
+Dump font as C source; pack glyphs into a new atlas image; free glyph table. `Font.load_data(file_data, data_size, font_size, codepoints, type)` loads that glyph table (`[GlyphInfo]`) from the bytes of a font file.
 
+<!-- unreleased -->
 `gen_image_atlas` returns the empty image and no rectangles when there is nothing it can pack: no glyphs, a `fontSize` below 1, a negative `padding`, a `packMethod` other than 0 and 1, or sizes whose atlas would not fit raylib's arithmetic (more than 32768 by 16384 pixels).
+<!-- /unreleased -->
 
 ```iron
+val font = Font.load("assets/font.ttf")
 Font.export_as_code(font, "embedded_font.h")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1605) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1681) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## Text draw {#text-draw}
 
@@ -108,7 +116,7 @@ Default-font text draw. For loaded fonts use `font.draw_ex`.
 Draw.text("Hello", Int32(200), Int32(280), Int32(24), WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L2445) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2571) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
 ### `Font.draw_ex(font, text, position, fontSize, spacing, tint)` {#font-draw-ex}
 
@@ -117,10 +125,12 @@ Category: [Draw](#text-draw) · raylib: `DrawTextEx`
 Draw with specific loaded font at float position + spacing.
 
 ```iron
+val font = Font.load("assets/font.ttf")
+val pos = Vector2(Float32(100.0), Float32(100.0))
 Font.draw_ex(font, "hi", pos, Float32(32.0), Float32(2.0), WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1607) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1683) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Font.draw_pro(font, text, position, origin, rotation, fontSize, spacing, tint)` {#font-draw-pro}
 
@@ -129,10 +139,13 @@ Category: [Draw](#text-draw) · raylib: `DrawTextPro`
 Draw with rotation around an origin point.
 
 ```iron
+val font = Font.load("assets/font.ttf")
+val pos = Vector2(Float32(100.0), Float32(100.0))
+val origin = Vector2(Float32(0.0), Float32(0.0))
 Font.draw_pro(font, "ROTATE", pos, origin, Float32(45.0), Float32(32.0), Float32(0.0), RED)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1611) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1687) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Font.draw_codepoint(font, codepoint, position, fontSize, tint) / draw_codepoints(font, codepoints: [Int32], ...)` {#font-draw-codepoint}
 
@@ -141,10 +154,12 @@ Category: [Draw](#text-draw) · raylib: `DrawTextCodepoint / Codepoints`
 Single codepoint or explicit array (skip UTF-8 decoding).
 
 ```iron
+val font = Font.load("assets/font.ttf")
+val pos = Vector2(Float32(100.0), Float32(100.0))
 Font.draw_codepoint(font, Int32(0x1F600), pos, Float32(64.0), WHITE)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1615) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1691) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## Text measure {#text-measure}
 
@@ -158,7 +173,7 @@ Default-font width; loaded-font Vector2; line-height override.
 val w = Text.measure("PLAY", Int32(48))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1664) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1743) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## Glyph lookup {#glyph}
 
@@ -168,13 +183,16 @@ Category: [Glyph](#glyph) · raylib: `GetGlyphIndex / GetGlyphInfo / GetGlyphAtl
 
 Per-codepoint metadata: slot in atlas, full `GlyphInfo` struct, source rectangle in the atlas texture. The returned glyph owns its image. Call `info.image.unload()` after using it.
 
+<!-- unreleased -->
 A font whose load failed has no glyphs: the index is 0, the glyph and the rectangle are zero.
+<!-- /unreleased -->
 
 ```iron
+val font = Font.load("assets/font.ttf")
 val info = Font.get_glyph_info(font, Int32(0x41))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1640) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1711) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## UTF-8 + codepoints {#utf8}
 
@@ -188,7 +206,7 @@ Decode UTF-8 string into codepoint array; encode codepoints back to UTF-8.
 val cps = Text.load_codepoints("héllo")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1691) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1745) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Text.codepoint_count(text: String) -> Int32 / codepoint_to_utf8(codepoint: Int32) -> String` {#text-codepoint-count}
 
@@ -200,7 +218,7 @@ Count logical characters (grapheme count ≈ codepoint count); single-codepoint 
 val n = Text.codepoint_count("こんにちは")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1711) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1748) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Text.codepoint_at / codepoint_next / codepoint_previous(text, offset) -> (Int32, Int32)` {#text-codepoint-iter}
 
@@ -208,13 +226,16 @@ Category: [UTF-8](#utf8) · raylib: `GetCodepoint / Next / Previous`
 
 Cursor-style UTF-8 iteration. Returns (codepoint, byteCount-consumed).
 
+<!-- unreleased -->
 `offset` is a byte offset in 0..length. At `length`, `codepoint_at` and `codepoint_next` read the end of the text and give `(0, 1)`. An offset outside 0..length gives `(0, 0)`: nothing was read. `codepoint_previous` at offset 0 gives `(0, 0)` as well.
+<!-- /unreleased -->
 
 ```iron
+val text = "Hello, Iron"
 val (cp, n) = Text.codepoint_next(text, Int32(0))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1716) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1749) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## String helpers {#strings}
 
@@ -225,22 +246,25 @@ Category: [Strings](#strings) · raylib: `TextCopy / IsEqual / Length`
 Basic string primitives.
 
 ```iron
+val a = "iron"
+val b = "iron"
 if Text.is_equal(a, b) { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1752) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1752) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Text.format_i / format_f / format_s` {#text-format}
 
 Category: [Strings](#strings) · raylib: `TextFormat`
 
-printf-style formatters for Int32, Float32, String. `fmt` holds at most one conversion, of the kind of the value: `%d %i %u %x %X %o %c` for `format_i`, `%f %e %g %a` for `format_f`, `%s` for `format_s`, with optional flags, width and precision as numbers below 1024 (`%04d`, `%8.3f`, `%-8s`); `%%` is a percent sign. Any other format gives the empty string.
+printf-style formatters for Int32, Float32, String. `fmt` holds at most one conversion, of the kind of the value: `%d %i %u %x %X %o %c` for `format_i`, `%f %e %g %a` for `format_f`, `%s` for `format_s`, with optional flags, width and precision as numbers below 1024 (`%04d`, `%8.3f`, `%-8s`); `%%` is a percent sign. <!-- unreleased -->Any other format gives the empty string.<!-- /unreleased --><!-- released: The format is not checked: any other format reaches C's `printf` as it is, and what it prints is undefined. -->
 
 ```iron
+val score = 42
 val s = Text.format_i("score: %i", Int32(score))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1761) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1755) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Text.subtext / replace / insert / find_index` {#text-subtext}
 
@@ -249,10 +273,11 @@ Category: [Strings](#strings) · raylib: `TextSubtext / Replace / Insert / FindI
 Substring extraction / replace / insertion / index search.
 
 ```iron
+val text = "Hello, Iron"
 val part = Text.subtext(text, Int32(0), Int32(5))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1765) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1758) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Text.join(parts: [String], delimiter: String) / split(text, delimiter) -> [String]` {#text-split}
 
@@ -264,7 +289,7 @@ Collection ↔ string conversions.
 val parts = Text.split("a,b,c", ",")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1771) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1761) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Text.to_upper / to_lower / to_pascal / to_snake / to_camel` {#text-case}
 
@@ -276,7 +301,7 @@ Case conversions (identifier-friendly for code generators).
 val id = Text.to_snake("HelloWorld")  -- "hello_world"
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1777) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1764) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Text.to_integer(text) -> Int32 / to_float(text) -> Float32` {#text-numbers}
 
@@ -288,7 +313,7 @@ String → numeric. Returns 0 on parse failure.
 val n = Text.to_integer("42")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L1782) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L1769) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## See also {#see-also}
 

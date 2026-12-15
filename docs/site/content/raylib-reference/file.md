@@ -1,3 +1,5 @@
+<!-- doctest-imports: raylib -->
+<!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Files reference**
 >
 > File I/O, filesystem queries, directory listing, compression, hashing, base64, random. `Files.*` namespace binds raylib's `rcore.c` file API; `Random.*` binds `SetRandom*`.
@@ -14,7 +16,7 @@ Load file contents as a byte array.
 val bytes = Files.load_data("assets/data.bin")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3145) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2338) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Files.save_data(path: String, data: [UInt8]) -> Bool / export_data_as_code(data, path) -> Bool` {#files-save-data}
 
@@ -23,10 +25,11 @@ Category: [I/O](#io) · raylib: `SaveFileData / ExportDataAsCode`
 Write bytes to file; embed as C source.
 
 ```iron
+val bytes = Files.load_data("assets/data.bin")
 Files.save_data("save.bin", bytes)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3148) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2339) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ## Text I/O {#text-io}
 
@@ -41,7 +44,7 @@ val config = Files.load_text("config.json")
 Files.save_text("out.txt", "hello")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3152) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2341) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ## Filesystem queries {#fs}
 
@@ -55,7 +58,7 @@ Path-type predicates.
 if Files.exists("tests/assets/bounce.wav") { }
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3156) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2343) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Files.is_extension(path, ext: String) -> Bool / extension(path) -> String / basename(path) / stem(path)` {#files-is-extension}
 
@@ -67,7 +70,7 @@ Extension match + parsing.
 val ext = Files.extension("sprite.png")  -- ".png"
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3158) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2346) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Files.directory(path) -> String / parent_directory(path) -> String / working_directory() / application_directory()` {#files-directory}
 
@@ -79,7 +82,7 @@ Path parts + process directories.
 val cwd = Files.working_directory()
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3163) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2355) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Files.change_directory(path) -> Bool / make_directory(path) -> Int32 / is_valid_name(path) -> Bool / mod_time(path) -> Int64 / length(path) -> Int32` {#files-change-dir}
 
@@ -91,7 +94,7 @@ Mutations + metadata.
 Files.make_directory("saves")
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3167) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2360) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ## Directory listing {#listing}
 
@@ -106,7 +109,7 @@ val list = Files.list("tests/assets")
 Files.unload_list(list)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3178) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2366) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ## Data utilities {#data-util}
 
@@ -117,11 +120,12 @@ Category: [Compression](#data-util) · raylib: `CompressData / DecompressData`
 DEFLATE compress / decompress.
 
 ```iron
+val bytes = Files.load_data("assets/data.bin")
 val packed = Files.compress(bytes)
 val unpacked = Files.decompress(packed)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3192) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2370) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Files.encode_base64(data: [UInt8]) -> String / decode_base64(b64: String) -> [UInt8]` {#files-base64}
 
@@ -130,10 +134,11 @@ Category: [Base64](#data-util) · raylib: `EncodeDataBase64 / DecodeDataBase64`
 Base64 round-trip.
 
 ```iron
+val bytes = Files.load_data("assets/data.bin")
 val b64 = Files.encode_base64(bytes)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3194) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2374) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Files.compute_crc32(data: [UInt8]) -> UInt32` {#files-hash-crc32}
 
@@ -142,10 +147,11 @@ Category: [Hashing](#data-util) · raylib: `ComputeCRC32`
 CRC32 checksum (ISO 3309 polynomial). Canonical vector: `"123456789"` → `0xcbf43926`.
 
 ```iron
+val bytes = Files.load_data("assets/data.bin")
 val crc = Files.compute_crc32(bytes)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3196) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2378) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Files.compute_md5(data: [UInt8]) -> [UInt8]` {#files-hash-md5}
 
@@ -154,10 +160,11 @@ Category: [Hashing](#data-util) · raylib: `ComputeMD5`
 16-byte MD5 digest (RFC 1321). Canonical vector: `"abc"` → `900150983cd24fb0d6963f7d28e17f72`.
 
 ```iron
+val bytes = Files.load_data("assets/data.bin")
 val digest = Files.compute_md5(bytes)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3197) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2380) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Files.compute_sha1(data: [UInt8]) -> [UInt8]` {#files-hash-sha1}
 
@@ -166,10 +173,11 @@ Category: [Hashing](#data-util) · raylib: `ComputeSHA1`
 20-byte SHA-1 digest (FIPS 180-1). Canonical vector: `"abc"` → `a9993e364706816aba3e25717850c26c9cd0d89d`.
 
 ```iron
+val bytes = Files.load_data("assets/data.bin")
 val digest = Files.compute_sha1(bytes)
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3198) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L2382) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ## Random {#random}
 
@@ -183,7 +191,7 @@ Seed the PRNG for reproducible sequences.
 Random.set_seed(UInt32(42))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3207) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3541) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Random.get_value(min, max: Int32) -> Int32` {#random-get-value}
 
@@ -195,19 +203,19 @@ Inclusive random integer in `[min, max]`.
 val d6 = Random.get_value(Int32(1), Int32(6))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3208) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3542) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ### `Random.load_sequence(count: UInt32, min: Int32, max: Int32) -> [Int32] / unload_sequence(seq)` {#random-load-sequence}
 
 Category: [Random](#random) · raylib: `LoadRandomSequence / UnloadRandomSequence`
 
-Generate a non-repeating shuffled sequence (Fisher-Yates). `unload_sequence` does nothing in Iron because the sequence is garbage-collected.
+Generate a non-repeating shuffled sequence (Fisher-Yates). `unload_sequence` does nothing in Iron: the sequence is an ordinary list, freed with its owner.
 
 ```iron
 val deal = Random.load_sequence(UInt32(52), Int32(0), Int32(51))
 ```
 
-[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L3209) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
+[raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v8.0.0-alpha/src/stdlib/raylib.iron#L3543) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
 ## See also {#see-also}
 

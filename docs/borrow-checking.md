@@ -189,6 +189,7 @@ func main() {
 parts of a string interpolation and a receiver against its arguments
 (manual section 6.9.7).
 
+<!-- unreleased -->
 **A match arm that replaces its subject (`E0377`).** An arm that binds a
 payload holding a list, an interface value or a `nocopy` object reads it
 inside the subject, without a copy. Replace the subject after the last use
@@ -238,6 +239,7 @@ it is an element of a list (`match jobs[i]`), the list cannot lose
 elements, be replaced or grow past its capacity while such an arm runs:
 with the checker that is `E0377`, without it the program stops with a
 panic (manual section 6.9.7).
+<!-- /unreleased -->
 
 ## Vouch for a function that needs raw memory
 
@@ -283,30 +285,32 @@ not. `--report-borrow` shows the result without changing anything:
 
 ```text
 $ iron check --report-borrow
-foreign     getpid      src/main.iron:1
-verified    Slot.init   src/main.iron:9
-verified    Slot.set    src/main.iron:12
-            summary: x>self
-unverified  read_pid    src/main.iron:17
+foreign     getpid      /home/you/inventory/src/main.iron:1
+verified    Slot.init   /home/you/inventory/src/main.iron:9
+verified    Slot.set    /home/you/inventory/src/main.iron:12
+            summary: writes(self), x>self, replaces(x>self)
+unverified  read_pid    /home/you/inventory/src/main.iron:17
             E0374 at line 18: direct call to the extern function `getpid` in a function that is borrow-checked
-vouched     process_id  src/main.iron:22
-verified    report      src/main.iron:26
-            not fully verified: reaches read_pid (E0374 at src/main.iron:18)
-verified    main        src/main.iron:30
-            not fully verified: reaches report -> read_pid (E0374 at src/main.iron:18)
+vouched     process_id  /home/you/inventory/src/main.iron:22
+            vouch: no reason given
+verified    report      /home/you/inventory/src/main.iron:26
+            not fully verified: reaches read_pid (E0374 at /home/you/inventory/src/main.iron:18)
+verified    main        /home/you/inventory/src/main.iron:30
+            not fully verified: reaches report -> read_pid (E0374 at /home/you/inventory/src/main.iron:18)
 package: 4 verified, 1 vouched, 1 unverified, 1 foreign
-standard library: 2 verified, 2 vouched, 0 unverified, 73 foreign
+standard library: 7 verified, 2 vouched, 0 unverified, 81 foreign
 package: 2 of 4 verified functions are fully verified
-standard library: 2 of 2 verified functions are fully verified
+standard library: 7 of 7 verified functions are fully verified
 foreign boundary: the package reaches 1 runtime functions and 1 extern functions
-cache: 10 analyzed, 0 loaded
+elision: 0 of 7 rules eligible to drop run-time checks (elide_checks)
 ```
 
 The `unverified` lines are the work list: each is a function that would
 stop the build if the checker were on, with its first failure. A
 `not fully verified` line under a verified function says that the function
 itself is fine but something it calls is not, and gives the chain of calls
-to it. There are
+to it. The `elision:` line is followed by one line per rule (see the
+end of this guide). There are
 two ways to get from there to a checked package.
 
 **Off by default, on for new code.** Leave the manifest alone and mark the
@@ -445,7 +449,8 @@ min_fully_verified = 180
 ```
 
 `vouch_reasons` makes every `//iron:noborrow` say why
-(`//iron:noborrow: <reason>`, or `"issue"` to require `#123` or a link),
+(`//iron:noborrow: <reason>`, or `"issue"` to require `#123` or a link;
+`E0393` otherwise),
 and `--report-borrow` lists them. `iron check` fails when the counts drop
 below the minimums (`E0392`), offers to raise them when they grow (`iron
 check --update-ratchet`), and treats a vouch the checker finds nothing in
@@ -462,24 +467,24 @@ followed yet (they are listed in
 The run-time checks stay in every build and catch what the checker does
 not, so a program is never less safe with the checker on.
 
-As a measure of what to expect: the Iron repository has 107 test programs
-written to show a memory error at run time. With the checker on, all 107
-of them no longer compile.
+As a measure of what to expect: the Iron repository has 174 test programs
+written to show a memory error at run time. With the checker on, 154 of
+them no longer compile; the other 20 still stop at their run-time check.
 
 | Mistake | Rejected at compile time |
 |---|---|
-| a pointer to a local that has ended | 39 of 39 |
-| a pointer to freed, reset or replaced storage | 41 of 41 |
-| a list changed while it is borrowed | 21 of 21 |
+| a pointer to a local that has ended | 46 of 46 |
+| a pointer to freed, reset or replaced storage | 49 of 50 |
+| a list changed while it is borrowed | 49 of 66 |
 | a data race on a captured variable | 2 of 2 |
-| a value replaced or reset while one of its methods runs | 4 of 4 |
+| a value replaced or reset while one of its methods runs | 8 of 10 |
 
 That is a count of these fixtures, not of every program: the flows the
 checker does not follow are listed in section 6.9.12 of the manual. In the
-other direction, of the 1,612 correct
-programs in the same tree, the checker rejects 32, all of them for using
-raw memory or calling C outside a `//iron:noborrow` function, which is the
-rule working as intended.
+other direction, of the 405 correct programs and packages of everyday code
+in the release's conventional corpus (`tests/conventional`), 13 are
+rejected with the checker on (3.21%), 6 of them with the checker off as
+well (1.48%); `tests/conventional/known.txt` lists each with its issue.
 
 If a run-time check ever stops code that is verified all the way down, the
 checker missed something. `iron test` says so in the failed test's output

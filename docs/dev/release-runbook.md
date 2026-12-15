@@ -78,6 +78,16 @@ blocking gate.
 
 ## Cutting the release (v1.2.0-alpha.7)
 
+Checklist; each line is a step below.
+
+- [ ] `main` is green (1)
+- [ ] `VERSION`, the CMake version, `CHANGELOG.md` and the release notes are merged (2 to 4)
+- [ ] the tag is pushed and `release.yml` has published every asset (5 to 8)
+- [ ] the extensions are published (9)
+- [ ] the site describes this release: `python3 scripts/check_site_release.py --no-markers`
+      passes and `python3 scripts/check_site_release.py --live` shows the new version (10)
+- [ ] announced (11)
+
 ### 1. Verify `main` is green
 
 On the GitHub PR page for `main`, the latest commit must show all 8
@@ -212,7 +222,26 @@ upload of a release.
 publish is a pull request to the registry, made by hand against the tagged
 source.
 
-### 10. Announce
+### 10. The site describes this release
+
+ironlang.dev describes the latest release, and a tag push does not deploy
+it (`docs/dev/site-and-releases.md`). Once the release is published:
+
+```
+python3 scripts/released_docs.py release             # what was marked unreleased is released now
+python3 scripts/check_raylib_reference.py --fix-links  # the raylib reference links the binding at the new tag
+python3 scripts/check_site_release.py --no-markers   # the site's sources, checked with the new release
+```
+
+Merge the result (the merge deploys the site; with nothing to merge, run
+`gh workflow run pages.yml --ref main`), wait for the `Deploy Website` run,
+then:
+
+```
+python3 scripts/check_site_release.py --live         # the deployed site shows the new version
+```
+
+### 11. Announce
 
 - Update the project README headline if v1.2.0-alpha.7 is the first
   external-user-facing tag (it is).
