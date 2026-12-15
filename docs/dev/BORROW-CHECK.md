@@ -2635,13 +2635,16 @@ and 4 that were inside the gap as worded and are closed all the same):
   (`closure_replaces_itself.iron`) and is not held; one read from a
   global, a field or an element is not kept (#1542), so a call of a
   function kept in a mutable global is rejected whatever the function does.
-- A place given to a function value (`operand_var_to_function_value`,
-  `operand_var_forwarded_to_function_value`,
-  `operand_callee_gives_to_function_value`): the type of a function value
-  does not say which parameters are `var` (#1541), so every place given to
-  one counts as replaced, and a function that gives a parameter on to a
-  function value has a write of that parameter in its list even when it
-  received it by value (`Change.given`).
+- A place given to a function value: every place given to one counts as
+  replaced, and a function that gives a parameter on to a function value
+  has a write of that parameter in its list even when it received it by
+  value (`Change.given`). The rule was written when a function with a
+  `var` parameter could be a function value (#1541). That is `E0395` in
+  the type checker now, in every mode, and its three fixtures are rejected
+  there (`tests/compile_fail/var_param_value_operand_*.iron`): with the
+  checker off they no longer build, so no program is left that shows the
+  rule standing for a failure at run time. The rule itself is unchanged;
+  whether it can go is part of #1540.
 - A fixed array and a bounded vector (`operand_fixed_array_element`,
   `operand_bounded_vector_element`, `operand_fixed_array_of_lists`) are
   read element by element: the exemption for an element replaced where it

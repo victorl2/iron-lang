@@ -68,6 +68,10 @@ A `val` cannot be reassigned, have its fields written, or call a mutating
 method. Use `var` for any of those. The same holds for lists: `push`, `pop`,
 `insert`, `remove`, `clear`, `sort`, `reverse` and index writes need a `var`
 list, and a function that changes a list it is given takes `var xs: [T]`.
+A function with a `var` parameter is called by name only: it cannot be
+stored or passed as a function value, and a lambda cannot declare a `var`
+parameter (`E0395`); a lambda changes a `var` of the enclosing function by
+capturing it.
 An empty list literal needs a type annotation.
 
 A list has one owner and is never copied implicitly. `val b = a`, storing

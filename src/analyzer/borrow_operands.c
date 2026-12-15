@@ -992,9 +992,10 @@ static bool value_call(const Iron_CallExpr *ce) {
     return !quiet;
 }
 
-/* The type of a function value does not say which of its parameters are
- * `var`: a function with a `var` parameter is a value of the same type as
- * one without. A place given to a function value may be replaced by it. */
+/* A place given to a function value counts as replaced by it. The rule was
+ * written when a function with a `var` parameter was a value of the same
+ * type as one without; such a function has no value now (E0395, #1541),
+ * and the rule is kept as it is until it is narrowed on its own evidence. */
 static void value_call_arguments(const Operands *c, const Iron_BorrowSummaries *table,
                                  const Iron_Node *n, Iron_Node **args, int argc, ChangeSink sink,
                                  void *ctx) {

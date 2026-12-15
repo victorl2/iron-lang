@@ -59,4 +59,15 @@ if(NOT WIN32)
     )
     set_tests_properties(test_match_arm_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # E0395: a function with a `var` parameter used as a value and a lambda
+    # with a `var` parameter, once for each, in every mode; calls by name
+    # stay accepted (#1541).
+    add_test(
+        NAME test_var_param_value_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/var_param_value_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_var_param_value_positions PROPERTIES
+        LABELS "integration;compile-fail")
 endif()

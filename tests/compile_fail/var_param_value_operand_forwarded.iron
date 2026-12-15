@@ -1,4 +1,6 @@
--- #1522: the callee gives its `var` list on to the function it was given.
+-- #1522, #1541: the callee gives its `var` list on to the function it was
+-- given. A function with a `var` parameter has no value now (E0395, in every
+-- mode), which stops the program before the operand rule.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 func width(k: String, n: Int) -> Int { return k.upper().len() + n }
 func drain(var xs: [String]) -> Int {
@@ -9,5 +11,5 @@ func call_with(f: func([String]) -> Int, var ys: [String]) -> Int { return f(ys)
 //iron:borrow
 func main() {
     var xs = [name(1), name(2)]
-    println("{width(xs[0], call_with(drain, xs))}")
+    println("{width(xs[0], call_with(drain, xs))}") // E0395 E0377
 }

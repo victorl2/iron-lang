@@ -974,6 +974,15 @@ static Iron_Type *shared_resource_inner(const Iron_Type *t) {
 
 static void emit_error(TypeCtx *ctx, int code, Iron_Span span,
                        const char *msg, const char *suggestion);
+/* A lambda's parameter cannot be declared `var` (E0395): the E0266 advice
+ * to add `var` would only trade one error for another. */
+#define LAMBDA_PARAM_READ_ONLY_HELP \
+    "a lambda's parameters are read-only and cannot be declared `var`"
+static bool sym_is_lambda_param(const Iron_Symbol *s) {
+    return s && s->sym_kind == IRON_SYM_PARAM && s->decl_node &&
+           s->decl_node->kind == IRON_NODE_PARAM &&
+           ((const Iron_Param *)s->decl_node)->of_lambda;
+}
 static void check_array_mutable(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
                                 const char *what) {
     if (!place || arg_source_is_mutable(ctx, place)) {
@@ -986,7 +995,8 @@ static void check_array_mutable(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
         snprintf(msg, sizeof(msg), "cannot %s read-only parameter '%s'", what,
                  root->name ? root->name : "");
         emit_error(ctx, IRON_ERR_PARM_READ_ONLY, span, msg,
-                   "add 'var' modifier to grant in-body mutation: 'var <name>: T'");
+                   sym_is_lambda_param(root) ? LAMBDA_PARAM_READ_ONLY_HELP
+                   : "add 'var' modifier to grant in-body mutation: 'var <name>: T'");
     } else {
         snprintf(msg, sizeof(msg), "cannot %s an immutable list", what);
         /* No binding to declare `var` (#322): the list is the result of a
@@ -7693,6 +7703,34 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
+            /* A function with a `var` parameter has no function value
+             * (#1541): a function type does not say which parameters are
+             * `var`, so a call through the value passed a copy of the
+             * argument and the callee freed the list the caller still
+             * held. Naming it anywhere but as the callee is an error in
+             * every mode; the type is kept so nothing follows from it. */
+            Iron_Symbol *value_sym = target_sym ? target_sym : id->resolved_sym;
+            if (id->name && node != ctx->call_callee && value_sym &&
+                value_sym->decl_node &&
+                value_sym->decl_node->kind == IRON_NODE_FUNC_DECL) {
+                Iron_FuncDecl *vfd = (Iron_FuncDecl *)value_sym->decl_node;
+                const char *var_name = NULL;
+                for (int vp = 0; vp < vfd->param_count && !var_name; vp++) {
+                    Iron_Param *prm = (Iron_Param *)vfd->params[vp];
+                    if (prm && prm->kind == IRON_NODE_PARAM && prm->is_var)
+                        var_name = prm->name ? prm->name : "?";
+                }
+                if (var_name) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "function '%s' cannot be used as a value: its parameter '%s' is `var`",
+                             id->name, var_name);
+                    emit_error(ctx, IRON_ERR_VAR_PARAM_FUNC_VALUE, id->span, msg,
+                               "a function value takes its arguments by value and cannot change "
+                               "the caller's: call the function by name");
+                }
+            }
+
             /* 1. Check narrowing map first */
             Iron_Type *narrowed = narrowing_get(ctx, id->name);
             if (narrowed) {
@@ -11723,6 +11761,20 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                 if (!param_types) { /* HARD-09 REPLACE (typecheck.c:check_expr LAMBDA param_types) */ return false; }
                 for (int p = 0; p < le->param_count; p++) {
                     Iron_Param *ap = (Iron_Param *)le->params[p];
+                    /* A lambda is only ever a function value, and a function
+                     * value takes its arguments by value (#1541). The `var`
+                     * was accepted and let the body push to, write through
+                     * and pass on a list the caller still owned. */
+                    ap->of_lambda = true;
+                    if (ap->is_var) {
+                        char vmsg[256];
+                        snprintf(vmsg, sizeof(vmsg),
+                                 "lambda parameter '%s' cannot be `var`",
+                                 ap->name ? ap->name : "?");
+                        emit_error(ctx, IRON_ERR_VAR_PARAM_FUNC_VALUE, ap->span, vmsg,
+                                   "a function value takes its arguments by value and cannot change "
+                                   "the caller's: remove `var`");
+                    }
                     if (ap->type_ann) {
                         param_types[p] = resolve_type_annotation(ctx, ap->type_ann);
                     } else if (expected_fn && expected_fn->func.param_types[p]) {
@@ -13523,7 +13575,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                              "parameters are read-only; declare it 'var %s: %s' to change it in the body",
                              target_name ? target_name : "x",
                              target_sym->type ? iron_type_to_string(target_sym->type, ctx->arena) : "T");
-                    emit_error(ctx, IRON_ERR_PARM_READ_ONLY, as->span, msg, phelp);
+                    emit_error(ctx, IRON_ERR_PARM_READ_ONLY, as->span, msg,
+                               sym_is_lambda_param(target_sym) ? LAMBDA_PARAM_READ_ONLY_HELP : phelp);
                 } else {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
@@ -13559,7 +13612,8 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                              "parameters are read-only; declare it 'var %s: %s' to change it in the body",
                              field_root_name ? field_root_name : "x",
                              field_root_sym->type ? iron_type_to_string(field_root_sym->type, ctx->arena) : "T");
-                    emit_error(ctx, IRON_ERR_PARM_READ_ONLY, as->span, msg, phelp);
+                    emit_error(ctx, IRON_ERR_PARM_READ_ONLY, as->span, msg,
+                               sym_is_lambda_param(field_root_sym) ? LAMBDA_PARAM_READ_ONLY_HELP : phelp);
                 } else {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
