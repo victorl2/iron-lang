@@ -618,7 +618,8 @@ A fixed array and a bounded vector are values, like objects: their
 elements live inline, and assigning one, passing it, returning it or
 storing it in a field or a list copies the elements, so a write through
 one binding is never seen through another. `filter` on either returns a
-list `[T]`; `copy()` and `take()` exist only on lists.
+list `[T]`; `fixed.copy()` gives the same copy as naming the array (6.7)
+and `take()` exists only on lists.
 
 ```iron
 func main() {
@@ -3531,7 +3532,16 @@ list cleared), with `self` bound to the dying value. It may contain a
 cloning its list fields; on an interface value it is the same copy of the
 object the value holds, and has the interface type; on a tuple it copies
 each part; on an optional object, tuple or interface value it gives `null`
-or a copy, with no `null` check). An object declared `nocopy object` (`pub nocopy
+or a copy, with no `null` check). `copy()` exists on every type: on a value
+that is copied implicitly (a number, a `Bool`, a string, an enum, a fixed
+array or bounded vector, a function value, a `shared` or weak handle, an
+optional of one of these) it gives the value, as naming it does, so a
+`shared` handle's `copy()` is another reference to the same object; an
+optional list gives `null` or a copy of the list. A generic body can
+therefore store a parameter of any type with `v.copy()`. Three receivers
+keep a `copy` of their own: an object that declares a method named `copy`
+(also through a `shared` handle to it), and a `shared [T]`, `shared Map` or
+`shared Set`, whose `copy()` copies the collection. An object declared `nocopy object` (`pub nocopy
 object` when it is public, in that order) cannot be
 copied. Giving a second owner an existing value by assignment, return or
 storage is an error (`E0286`), which is how `Box`, `Channel`, `Mutex`,

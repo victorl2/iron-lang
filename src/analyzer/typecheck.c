@@ -6888,6 +6888,53 @@ static bool receiver_names_type(const Iron_Node *recv) {
     return id->resolved_sym && id->resolved_sym->sym_kind == IRON_SYM_TYPE;
 }
 
+static bool object_declares_method(TypeCtx *ctx, const char *type_name, const char *method);
+static char hash_container_kind(const Iron_Type *t);
+
+/* The types whose `copy()` is the builtin of #1846: every type that has no
+ * `copy` of its own. Objects, interface values, tuples and optionals of
+ * those are typed before this is asked. */
+static bool copy_gives_the_value(TypeCtx *ctx, const Iron_Type *t) {
+    if (!t) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_VOID:
+        case IRON_TYPE_ERROR:
+        case IRON_TYPE_NULL:
+        case IRON_TYPE_INTERFACE:
+        case IRON_TYPE_TUPLE:
+        case IRON_TYPE_VIEW:
+            return false;
+        case IRON_TYPE_ARRAY:
+            /* A dynamic list has its own copy(). */
+            return t->array.size >= 0 || t->array.is_bounded;
+        case IRON_TYPE_OBJECT:
+            return false;
+        case IRON_TYPE_RC: {
+            /* `h.copy()` on a handle to an object that declares `copy`
+             * calls that method; on a shared list it copies the list. */
+            const Iron_Type *in = t->rc.inner;
+            if (!in) return false;
+            if (in->kind == IRON_TYPE_ARRAY || hash_container_kind(in)) return false;
+            if (in->kind == IRON_TYPE_OBJECT && in->object.decl &&
+                object_declares_method(ctx, in->object.decl->name, "copy"))
+                return false;
+            return true;
+        }
+        case IRON_TYPE_NULLABLE: {
+            const Iron_Type *in = t->nullable.inner;
+            if (!in) return false;
+            if (in->kind == IRON_TYPE_OBJECT || in->kind == IRON_TYPE_INTERFACE ||
+                in->kind == IRON_TYPE_TUPLE)
+                return false;
+            if (in->kind == IRON_TYPE_ARRAY && in->array.size < 0 && !in->array.is_bounded)
+                return true;
+            return copy_gives_the_value(ctx, in);
+        }
+        default:
+            return true;
+    }
+}
+
 /* ── The methods of Result[T, E] (#1868) ─────────────────────────────────
  *
  * An enum declares no methods (manual 5.6). The prelude's Result is the
@@ -9141,6 +9188,29 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                                                nc, "copy()", NULL);
                     }
                     mc->is_builtin_copy = true;
+                    result = ct;
+                    mc->resolved_type = result;
+                    break;
+                }
+                /* On every other type (#1846): `copy()` gives the value,
+                 * as naming it does for a type that is copied implicitly
+                 * (a number, a string, a shared handle, a function value),
+                 * and the copy of each part for one that is not (an enum,
+                 * a fixed array or an optional holding a list or an
+                 * interface value). A generic body can then ask for a copy
+                 * of a parameter whatever its type argument is. A dynamic
+                 * list, a map, a set and an object that declares its own
+                 * `copy` keep theirs. */
+                if (ct && copy_gives_the_value(ctx, ct) && !receiver_names_type(mc->object)) {
+                    if (!iron_report_lent_use(ctx->arena, ctx->diags, mc->object, "copy()", "copy")) {
+                        const Iron_Type *nc = iron_type_held_nocopy_part(ct);
+                        if (nc)
+                            iron_report_nocopy(ctx->diags, ctx->arena, mc->object, mc->span,
+                                               nc == ct, nc, "copy()", NULL);
+                    }
+                    mc->is_builtin_copy = true;
+                    /* Only an optional list is not copied by naming it. */
+                    mc->is_value_copy = !iron_type_owns_list(ct);
                     result = ct;
                     mc->resolved_type = result;
                     break;
