@@ -1,0 +1,59 @@
+-- #1981: once the field is `threadsafe`, what a handler stored in it
+-- captures is checked where the object is made, as for a handler passed
+-- as a parameter. Each handler below would race with the thread that
+-- registered it.
+import atomic
+
+object Hooks {
+    val onQuote: threadsafe func(Int) -> Void
+    val onClose: threadsafe func() -> Void
+}
+enum Registration {
+    Quiet,
+    Stream(threadsafe func(Int) -> Void),
+}
+extern func feedRegisterAll(hooks: Hooks) -> Bool
+extern func feedRegister(r: Registration) -> Bool
+
+//iron:noborrow: The stand-in joins its threads before it returns.
+object Feed {
+    static func all(hooks: Hooks) -> Bool { return feedRegisterAll(hooks) }
+    static func one(r: Registration) -> Bool { return feedRegister(r) }
+}
+
+//iron:borrow
+func counting() -> Int {
+    var total = 0
+    val closed = AtomicInt.new(0)
+    Feed.all(Hooks(func(seq: Int) { total += seq }, // E0840
+                   func() { closed.add(1) }))
+    return total
+}
+
+//iron:borrow
+func racingTeardown() -> Int {
+    var closed = false
+    val seen = AtomicInt.new(0)
+    Feed.all(Hooks(func(seq: Int) { seen.add(1) },
+                   func() { closed = true })) // E0840
+    return seen.get()
+}
+
+//iron:borrow
+func forwarded(handler: func(Int) -> Void) -> Bool {
+    val closed = AtomicInt.new(0)
+    return Feed.all(Hooks(handler, func() { closed.add(1) })) // E0840
+}
+
+//iron:borrow
+func inPayload() -> Int {
+    var total = 0
+    Feed.one(Registration.Stream(func(seq: Int) { total += seq })) // E0840
+    return total
+}
+
+func main() {
+    var total = 0
+    println("{counting()} {racingTeardown()} {inPayload()}")
+    println("{forwarded(func(seq: Int) { total += seq })}")
+}

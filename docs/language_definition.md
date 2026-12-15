@@ -2176,7 +2176,8 @@ Every initialization and subsequent store must meet it. A type parameter
 constrained by the built-in `[T: ThreadSafe]` requires a thread-safe
 concrete type at each call or construction. These promises are part of a
 library's public signatures. A failed promise is `E0840`.<!-- unreleased --> A function
-type in a parameter of an `extern func` must carry the promise (`E0841`,
+type in a parameter of an `extern func`, or in a field or an enum payload
+of what the parameter hands over, must carry the promise (`E0841`,
 section 5.8).<!-- /unreleased -->
 
 ```iron
@@ -2617,9 +2618,16 @@ value whose captures nobody checked, are rejected (`E0840`).
 
 The rule covers a function type written anywhere in the parameter's type
 (an element of a list or a tuple, a pointee, a type argument) and the
-result of a function type, which the foreign caller receives. It does not
-cover the parameters of a function type or the result of the
-`extern func`: those values come from the foreign side.
+result of a function type, which the foreign caller receives. It also
+covers a function the parameter hands over without spelling it: one in a
+field of an object, passed by value, behind a pointer or a `shared` or
+`weak` handle, or held in a list, a tuple or a type argument, and one in
+the payload of an enum, through the objects and enums those hold in
+turn. The error is reported at the parameter and names the field or the
+variant where `threadsafe` is missing. The rule does not cover the
+parameters of a function type or the result of the `extern func`: those
+values come from the foreign side. It does not look into an interface
+value, whose type does not say what it holds.
 <!-- /unreleased -->
 <!-- released:
 Foreign code may call a function it is given from any thread, and may go
@@ -2641,6 +2649,12 @@ extern func feedOpenAll(handlers: [threadsafe func(Int) -> Void]) -> Bool
 <!-- doctest-skip: Declares a function a C adapter defines, to show the error. -->
 ```iron
 extern func feedOpenPlain(handler: func(Int) -> Void) -> Bool   -- E0841
+
+object Hooks {
+    val onQuote: threadsafe func(Int) -> Void
+    val onClose: func() -> Void
+}
+extern func feedOpenHooks(hooks: Hooks) -> Bool   -- E0841: the field `Hooks.onClose`
 ```
 <!-- /unreleased -->
 
@@ -9092,7 +9106,7 @@ codes cited in this manual:
 | E0273, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
 | E0278 | I/O in a `readonly` method |
 | E0840 | a written thread-safety promise fails (5.3.1) |
-| <!-- unreleased -->E0841 | a function type in a parameter of an `extern func` is not `threadsafe` (5.8)<!-- /unreleased --> |
+| <!-- unreleased -->E0841 | a function type in a parameter of an `extern func`, or in a field or an enum payload of what the parameter hands over, is not `threadsafe` (5.8)<!-- /unreleased --> |
 | E0284 to E0288 | duplicate `drop`/`copy`; copy of a `nocopy` value (also a capture that is not a borrow, 6.7); `readonly drop`; early return in `drop` |
 | E0289 | checked/unchecked pointer mismatch |
 | E0292 | a literal or constant expression that does not fit the type it takes |

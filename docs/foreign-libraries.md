@@ -183,6 +183,13 @@ accepts such a handler, and the program has a data race the moment the
 library calls it from a second thread.
 -->
 
+<!-- unreleased -->
+The same holds for a library that takes a record of callbacks. A function
+in a field of an object passed to an `extern func`, by value or behind a
+pointer, or in the payload of an enum, must be `threadsafe func` as well;
+the error (`E0841`) is reported at the `extern func` and names the field.
+<!-- /unreleased -->
+
 The comment after `//iron:noborrow:` is your statement of why the raw
 calls are sound. The borrow checker takes your word for it.
 
@@ -315,8 +322,8 @@ wine broker.exe
 
 | | Checked by the compiler | On you |
 |---|---|---|
-| A handler's captures are safe on several threads | <!-- unreleased -->yes: a function parameter of an `extern func` must be `threadsafe` (`E0841`), and the handler is checked where it is made (`E0840`) | nothing<!-- /unreleased --><!-- released: yes, when the parameter is `threadsafe func` | declaring it `threadsafe` --> |
-| A function hidden from the declaration (a field of an object passed to C, a function stored through a raw pointer) is safe on several threads | no | declaring the field `threadsafe`, or passing the function as a parameter |
+| A handler's captures are safe on several threads | <!-- unreleased -->yes: a function type in a parameter of an `extern func`, and in a field or an enum payload of an object or enum the parameter hands over, must be `threadsafe` (`E0841`), and the handler is checked where it is made (`E0840`) | nothing<!-- /unreleased --><!-- released: yes, when the parameter is `threadsafe func` | declaring it `threadsafe` --> |
+| A function hidden from the declaration (<!-- unreleased -->inside an interface value passed to C<!-- /unreleased --><!-- released: a field of an object passed to C -->, a function stored through a raw pointer) is safe on several threads | no | <!-- unreleased -->passing the function as a parameter or in a `threadsafe` field<!-- /unreleased --><!-- released: declaring the field `threadsafe`, or passing the function as a parameter --> |
 | The handler outlives the registration | no | retain and release in the adapter |
 | The C signature of the handler matches the Iron one | no | the typedef in the adapter |
 | An `extern func` declaration matches the C function | no | the declaration |

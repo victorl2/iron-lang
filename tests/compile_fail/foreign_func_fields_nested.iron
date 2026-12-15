@@ -1,0 +1,86 @@
+-- #1981: the rule follows the types a parameter of an `extern func` names:
+-- the fields of an object passed by value, behind a pointer or a handle,
+-- in a list, a tuple or a type argument, the payloads of an enum, and the
+-- objects and enums those hold in turn. The object may be declared after
+-- the `extern func`. Not covered, as for a function type written in the
+-- parameter (#1452): the parameters of a function type and the result of
+-- the `extern func`, which come from the foreign side.
+extern func declaredLater(hooks: Hooks) -> Bool // E0841
+
+object Hooks {
+    val id: Int
+    val onQuote: func(Int) -> Void
+}
+object Outer {
+    val name: String
+    val hooks: Hooks
+}
+object Chain {
+    val next: shared Chain?
+    val onDone: func() -> Void
+}
+object Holder[T] {
+    val held: T
+}
+object Returning {
+    val make: threadsafe func() -> func(Int) -> Void
+}
+enum Event {
+    Idle,
+    Quote(Int, func(Int) -> Void),
+}
+enum Slot[T] {
+    Empty,
+    Full(T),
+}
+enum Tree {
+    Leaf(Hooks),
+    Fork(Tree, Tree),
+}
+
+extern func byValue(hooks: Hooks) -> Bool // E0841
+extern func behindUnchecked(hooks: *unchecked Hooks) -> Bool // E0841
+extern func behindChecked(hooks: *Hooks) -> Bool // E0841
+extern func behindHandle(hooks: shared Hooks) -> Bool // E0841
+extern func behindWeak(hooks: weak Hooks) -> Bool // E0841
+extern func optional(hooks: Hooks?) -> Bool // E0841
+extern func inList(hooks: [Hooks]) -> Bool // E0841
+extern func inFixedList(hooks: [Hooks; 2]) -> Bool // E0841
+extern func inTuple(pair: (Int, Hooks)) -> Bool // E0841
+extern func inMap(hooks: Map[String, Hooks]) -> Bool // E0841
+extern func inObject(outer: Outer) -> Bool // E0841
+extern func inListInObject(outer: Holder[[Outer]]) -> Bool // E0841
+extern func recursive(chain: Chain) -> Bool // E0841
+extern func inInstance(holder: Holder[Hooks]) -> Bool // E0841
+extern func resultOfField(r: Returning) -> Bool // E0841
+extern func inPayload(event: Event) -> Bool // E0841
+extern func inPayloadOfInstance(slot: Slot[Hooks]) -> Bool // E0841
+extern func inRecursiveEnum(tree: Tree) -> Bool // E0841
+extern func enumBehindPointer(event: *unchecked Event) -> Bool // E0841
+extern func second(id: Int, hooks: Hooks, name: String) -> Bool // E0841
+extern func resultOfParameter(make: threadsafe func() -> Hooks) -> Bool // E0841
+
+object SafeHooks {
+    val id: Int
+    val onQuote: threadsafe func(Int) -> Void
+    val make: threadsafe func() -> threadsafe func(Int) -> Void
+    val takes: threadsafe func(Hooks) -> Void
+    val names: [String]
+}
+object SafeChain {
+    val next: shared SafeChain?
+    val hooks: SafeHooks
+}
+enum SafeEvent {
+    Idle,
+    Quote(Int, threadsafe func(Int) -> Void),
+    Nested(SafeHooks),
+    More(SafeEvent),
+}
+extern func ok(a: SafeHooks, b: *unchecked SafeHooks, c: [SafeHooks], d: SafeChain,
+               e: SafeEvent, f: Holder[SafeHooks], g: Slot[SafeEvent],
+               h: Holder[threadsafe func(Int) -> Void], i: (Int, SafeHooks?),
+               j: threadsafe func(Hooks) -> Void) -> Bool
+extern func current() -> Hooks
+
+func main() {}
