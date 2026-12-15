@@ -79,7 +79,7 @@ static bool has_message(const char *part) {
 void test_call_order_guarded_and_stale_are_read_and_printed(void) {
     Iron_BorrowResult *res = analyze(
         "//iron:summary stale(a), calls(f: a b), calls(g), globals(guarded)\n"
-        "extern func mix(a: *Int, b: *Int, f: func() -> Void, g: func() -> Void)\n"
+        "extern func mix(a: *Int, b: *Int, f: threadsafe func() -> Void, g: threadsafe func() -> Void)\n"
         "func main() {}\n",
         STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
@@ -241,11 +241,11 @@ void test_main_thread_is_read_printed_and_inferred(void) {
 
 void test_calls_names_parameters(void) {
     analyze("//iron:summary calls(h)\n"
-            "extern func a(f: func() -> Void)\n"
+            "extern func a(f: threadsafe func() -> Void)\n"
             "//iron:summary calls(f: z)\n"
-            "extern func b(f: func() -> Void)\n"
+            "extern func b(f: threadsafe func() -> Void)\n"
             "//iron:summary calls()\n"
-            "extern func c(f: func() -> Void)\n"
+            "extern func c(f: threadsafe func() -> Void)\n"
             "func main() {}\n",
             STDLIB_FILE);
     TEST_ASSERT_EQUAL_INT(3, count_code(IRON_ERR_BORROW_SUMMARY));
@@ -1284,7 +1284,7 @@ void test_literal_short_circuit_callback(void) {
 void test_high_callback_preserves_uses_of_slot_zero(void) {
     Iron_StrBuf params = iron_strbuf_create(1024);
     for (int i = 0; i < 64; i++) iron_strbuf_appendf(&params, "p%d: Int, ", i);
-    iron_strbuf_appendf(&params, "f: func() -> Void");
+    iron_strbuf_appendf(&params, "f: threadsafe func() -> Void");
     Iron_StrBuf src = iron_strbuf_create(3072);
     iron_strbuf_appendf(&src,
                         "func rd(%s) -> Int {\n    f()\n    return p0\n}\n"

@@ -2110,6 +2110,18 @@ if(NOT WIN32)
             SKIP_REGULAR_EXPRESSION "borrow_tsan SKIP"
             TIMEOUT 600
         )
+        # Functions handed to foreign code (#1452): the reject fixtures in
+        # three modes, and a handler called on foreign threads, re-entered
+        # and racing teardown, run plain and under the thread sanitizer.
+        add_test(
+            NAME test_foreign_callbacks
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/foreign_callbacks.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_foreign_callbacks PROPERTIES
+            LABELS "integration;borrow;tsan"
+            PASS_REGULAR_EXPRESSION "foreign_callbacks OK"
+            TIMEOUT 600
+        )
         # The happens-before litmus tests of manual 7.5.2 under the thread
         # sanitizer (#1162).
         add_test(

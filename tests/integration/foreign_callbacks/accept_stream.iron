@@ -1,0 +1,81 @@
+-- A handler given to foreign code that calls it on threads of its own
+-- (#1452): the parameter is `threadsafe`, so what the handler captures is
+-- checked where it is made. The program opens and closes the library many
+-- times. In each cycle every library thread calls back into the library
+-- from inside its first callback, which may be before open has returned
+-- (re-entry), callbacks keep arriving while close
+-- runs, and close fires the last one on the thread that called it.
+extern func fcOpen(handler: threadsafe func(Int, Int) -> Void, threads: Int) -> Int
+extern func fcSnapshot() -> Int
+extern func fcWait(count: Int)
+extern func fcClose() -> Int
+extern func fcLate() -> Int
+
+//iron:noborrow: The adapter holds its own share of the handler from open until close has joined every library thread.
+object Feed {
+    static func open(handler: threadsafe func(Int, Int) -> Void, threads: Int) -> Int {
+        return fcOpen(handler, threads)
+    }
+    static func snapshot() -> Int { return fcSnapshot() }
+    static func wait(count: Int) { fcWait(count) }
+    static func close() -> Int { return fcClose() }
+    static func late() -> Int { return fcLate() }
+}
+
+object Event {
+    val lane: Int
+    val seq: Int
+}
+
+func consume(q: shared Channel[shared Event], threads: Int) -> Int {
+    var next = [0, 0, 0, 0, 0, 0, 0, 0]
+    var snapshots = 0
+    var finals = 0
+    var count = 0
+    while true {
+        val e: shared Event = q.recv()
+        if e.lane == -1 { break }
+        if e.lane < 8 {
+            assert(e.seq == next[e.lane], "missing, duplicated or reordered callback")
+            next[e.lane] += 1
+        } elif e.lane == 8 {
+            snapshots += 1
+        } else {
+            finals += 1
+        }
+        count += 1
+    }
+    assert(snapshots == threads, "one nested callback for each library thread")
+    assert(finals == 1, "one last callback from inside close")
+    return count
+}
+
+func register(q: shared Channel[shared Event], threads: Int) {
+    val opened = Feed.open(func(lane: Int, seq: Int) {
+        if lane < 8 and seq == 0 {
+            assert(Feed.snapshot() == 0, "a call into the library from inside its callback")
+        }
+        q.send(shared Event(lane, seq))
+    }, threads)
+    assert(opened == 0, "opening the library")
+}
+
+func main() {
+    val threads = 4
+    val cycles = 25
+    var total = 0
+    for cycle in range(cycles) {
+        val q = shared Channel[shared Event](64)
+        val consumer = spawn("events") { return consume(q, threads) }
+        register(q, threads)
+        Feed.wait(500)
+        val sent = Feed.close()
+        q.send(shared Event(-1, 0))
+        val received = await consumer
+        assert(sent >= 500 and received == sent, "library and consumer totals differ")
+        assert(Feed.snapshot() == -1, "a call after close is refused")
+        total += received
+    }
+    assert(Feed.late() >= cycles * threads, "callbacks begun after close was entered")
+    println("cycles {cycles} complete {total >= cycles * 500}")
+}

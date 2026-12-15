@@ -1,0 +1,1 @@
+error[E0841]: parameter 'hooks' of extern func 'inList' takes a function that is not `threadsafe`

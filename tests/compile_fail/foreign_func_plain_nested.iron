@@ -1,0 +1,25 @@
+-- #1452: the rule covers a function type written anywhere in the type of
+-- an `extern func` parameter, and the result of a function type, which the
+-- foreign caller receives. Not covered: the parameters of a function type
+-- (those values come from the foreign side) and the result of the
+-- `extern func` itself.
+object Hook {
+    val id: Int
+}
+extern func inList(hooks: [func(Int) -> Void]) -> Bool // E0841
+extern func inFixedList(hooks: [func(Int) -> Void; 2]) -> Bool // E0841
+extern func inNestedList(hooks: [[func(Int) -> Void]]) -> Bool // E0841
+extern func inTuple(hook: (Int, func(Int) -> Void)) -> Bool // E0841
+extern func behindPointer(hook: *unchecked func(Int) -> Void) -> Bool // E0841
+extern func inMap(hooks: Map[String, func(Int) -> Void]) -> Bool // E0841
+extern func inChannel(hooks: shared Channel[func(Int) -> Void]) -> Bool // E0841
+extern func returned(make: threadsafe func() -> func(Int) -> Void) -> Bool // E0841
+extern func second(id: Int, hook: func(Int) -> Void, name: String) -> Bool // E0841
+extern func noParameters(hook: func() -> Int) // E0841
+extern func ok(a: threadsafe func(Int) -> Void, b: [threadsafe func(Int) -> Void],
+               c: (Int, threadsafe func(Int) -> Void),
+               d: threadsafe func() -> threadsafe func(Int) -> Void,
+               e: threadsafe func(func(Int) -> Void) -> Void, f: Hook) -> Bool
+extern func current() -> func(Int) -> Void
+
+func main() {}

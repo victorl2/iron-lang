@@ -2173,7 +2173,9 @@ A field can carry a promise, for example `var job: threadsafe func() -> Int`.
 Every initialization and subsequent store must meet it. A type parameter
 constrained by the built-in `[T: ThreadSafe]` requires a thread-safe
 concrete type at each call or construction. These promises are part of a
-library's public signatures. A failed promise is `E0840`.
+library's public signatures. A failed promise is `E0840`. A function
+type in a parameter of an `extern func` must carry the promise (`E0841`,
+section 5.8).
 
 ```iron
 threadsafe interface Job { func run() -> Int }
@@ -2600,13 +2602,75 @@ In a borrow-checked function a direct call to an `extern func` is an error
 `extern func` taken to keep nothing of what it is given; a program cannot
 declare a summary for an `extern func` (section 6.9.9).
 
+#### Function values given to C
+
+Foreign code may call a function it is given from any thread, and may go
+on calling it until it lets go of it; nothing in the program shows when.
+So every function type in a parameter of an `extern func` must be
+`threadsafe` (section 5.3.1); a plain `func` there is an error (`E0841`).
+The value passed is then checked where it is made, in every mode: a
+closure that captures a `var`, a list or a pointer, and a plain function
+value whose captures nobody checked, are rejected (`E0840`).
+
+The rule covers a function type written anywhere in the parameter's type
+(an element of a list or a tuple, a pointee, a type argument) and the
+result of a function type, which the foreign caller receives. It does not
+cover the parameters of a function type or the result of the
+`extern func`: those values come from the foreign side.
+
+<!-- doctest-skip: Declares functions a C adapter defines. tests/integration/foreign_callbacks.sh builds and runs such a program. -->
+```iron
+extern func feedOpen(handler: threadsafe func(Int, Float, String) -> Void) -> Bool
+extern func feedOpenAll(handlers: [threadsafe func(Int) -> Void]) -> Bool
+extern func feedOpenPlain(handler: func(Int) -> Void) -> Bool   -- E0841
+```
+
+A function value arrives in C as an `Iron_Closure`, by value
+(`runtime/iron_runtime.h`): two words, the environment and a code pointer.
+
+```c
+typedef struct { void *env; void (*fn)(void *); } Iron_Closure;
+```
+
+The code pointer is stored as `void (*)(void *)` and has a different real
+type. To call the function, convert `fn` to a C function type that takes
+the environment first, as `void *`, and then the parameters of the Iron
+function type in order, and returns its result; pass `env` as the first
+argument, also when it is null (a function that captures nothing, a named
+function). Parameters and result use the table above, with one
+difference: a `String` is an `Iron_String`, by value, and not a
+`const char *`.
+
+| Iron function type | C type to call `fn` through |
+|---|---|
+| `threadsafe func() -> Void` | `void (*)(void *env)` |
+| `threadsafe func(Int, Float) -> Bool` | `bool (*)(void *env, int64_t, double)` |
+| `threadsafe func(Int32, String) -> Void` | `void (*)(void *env, int32_t, Iron_String)` |
+| `threadsafe func(String) -> String` | `Iron_String (*)(void *env, Iron_String)` |
+
+A `String` argument is lent for the call: the C caller makes it (for
+example with `iron_string_from_cstr`, which copies) and releases it with
+`iron_string_release` after the call returns. A `String` result belongs to
+the C caller, which releases it. The convention is specified for the
+types of the table above and `String`; for other parameter and result
+types it is whatever the compiler emits and may change. The compiler does
+not check the C type against the Iron one.
+
+The `Iron_Closure` an `extern func` receives is lent for the call. C code
+that keeps it calls `iron_closure_retain` before the `extern func`
+returns and `iron_closure_release` once, after the last call through it
+has returned; the count is atomic, and the two calls may be made on
+different threads. A thread the Iron runtime did not start calls
+`iron_thread_adopt()` before it calls `fn`, and does not call it when
+that returns false.
+
 #### Calling a C library that calls back on its own threads
 
 On Windows x64 a C adapter can load a DLL with `LoadLibraryW`, resolve
 its exports with `GetProcAddress`, and register a C function with the
 signature in the DLL's header. Declare the adapter's registration
-function in Iron with a parameter such as `threadsafe func(Int) -> Void`.
-An Iron function value carries an environment and a code pointer.
+function in Iron with a parameter such as `threadsafe func(Int) -> Void`;
+the previous section gives the C side of that value.
 Build the adapter against the matching compiler's `runtime/iron_runtime.h`.
 Retain its `Iron_Closure` before registration, call `iron_thread_adopt()`
 on the calling thread and check that it returned true before entering
@@ -2642,8 +2706,10 @@ The Windows example's `client/src/native.iron` implements the binding.
 Its annotation covers the raw extern operations. Application code in
 `client/src/main.iron` needs no borrow annotation.
 
-`threadsafe func` checks the captures at registration. B7 (6.9.8) sees
-Iron task creation and joins. The adapter answers for when native code
+The handler parameter of the registration function is `threadsafe`
+(`E0841` otherwise), so the captures are checked at registration. B7
+(6.9.8) sees Iron task creation and joins, and knows nothing of the
+library's threads. The adapter answers for when native code
 invokes or releases a callback, for its argument lifetimes, and for
 synchronization of any state shared with C. The runnable example checks
 these boundaries using two callback signatures, an aligned and a packed
@@ -8973,6 +9039,7 @@ codes cited in this manual:
 | E0273, E0274, E0297, E0298 | `heap`/`shared`/`pool` in an invalid position |
 | E0278 | I/O in a `readonly` method |
 | E0840 | a written thread-safety promise fails (5.3.1) |
+| E0841 | a function type in a parameter of an `extern func` is not `threadsafe` (5.8) |
 | E0284 to E0288 | duplicate `drop`/`copy`; copy of a `nocopy` value (also a capture that is not a borrow, 6.7); `readonly drop`; early return in `drop` |
 | E0289 | checked/unchecked pointer mismatch |
 | E0293 | missing return |
