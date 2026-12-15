@@ -589,6 +589,10 @@ typedef struct {
     bool          is_mut_receiver;
     /* Mutating a binding or passing it to a var parameter requires mutable storage. */
     bool          requires_mutable;
+    /* Set by the type checker on a lambda's parameters. A lambda cannot
+     * have a `var` parameter (E0395), so the advice to add `var` to a
+     * read-only parameter does not apply to these. */
+    bool          of_lambda;
 } Iron_Param;
 
 typedef struct {

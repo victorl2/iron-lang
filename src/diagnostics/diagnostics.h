@@ -759,6 +759,11 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_RATCHET           392   /* fewer verified or fully verified functions than `min_verified` / `min_fully_verified` in `[borrow]` */
 #define IRON_ERR_BORROW_VOUCH_REASON      393   /* `//iron:noborrow` without the reason (or issue) the package requires */
 #define IRON_ERR_BORROW_VOUCH_UNNEEDED    394   /* under the ratchet, `//iron:noborrow` on code the checker finds nothing in */
+/* A function with a `var` parameter used as a value, or a lambda with a
+ * `var` parameter (#1541). A function type does not say which parameters
+ * are `var`, so a call through the value passes a copy of the argument's
+ * header and the callee replaces or grows a list the caller still owns. */
+#define IRON_ERR_VAR_PARAM_FUNC_VALUE     395
 #define IRON_ERR_GLOBAL_INIT_CYCLE        345   /* a global depends on itself through its initializer */
 #define IRON_ERR_NOT_STRINGABLE           334   /* `{x}` where x has no text form: not a number, Bool, String, enum, their nullable, or an object with to_string() */
 /* Static functions and `Self` in interfaces (#455). */

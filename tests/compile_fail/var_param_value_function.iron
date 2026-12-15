@@ -1,0 +1,102 @@
+-- A function with a `var` parameter has no function value (E0395, #1541):
+-- a function type does not say which parameters are `var`, so a call through
+-- the value was given a copy of the caller's list and freed the buffer the
+-- caller still held. The name is an error wherever it is not the callee;
+-- the unmarked lines are calls by name and stay accepted.
+extern func c_fill(var n: Int) -> Int
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func drain(var xs: [String]) -> Int {
+    xs = [name(7)]
+    return 5
+}
+func grow[T](var xs: [T], x: T) -> Int {
+    xs.push(x)
+    return xs.len()
+}
+func second(n: Int, var xs: [String]) -> Int {
+    xs.push(name(n))
+    return n
+}
+func bump(var n: Int) -> Bool {
+    n += 1
+    return true
+}
+func add(a: Int, var b: Int) -> Int {
+    b += a
+    return b
+}
+func each(var s: String) { s = name(3) }
+enum Callback {
+    Run(func([String]) -> Int),
+    Idle
+}
+object Boxed[T] {
+    val f: func(T) -> Bool
+}
+func size(xs: [String]) -> Int { return xs.len() }
+func via(f: func([String]) -> Int, ys: [String]) -> Int { return f(ys) }
+func via_any[T](f: func([T]) -> Int, ys: [T]) -> Int { return f(ys) }
+func pick() -> func([String]) -> Int {
+    return drain // E0395
+}
+object Holder {
+    val f: func([String]) -> Int
+    func run(ys: [String]) -> Int {
+        val g = drain // E0395
+        return self.f(ys) + g(ys)
+    }
+}
+val global_f = drain // E0395
+//iron:noborrow: calls an extern function
+func raw() -> Int {
+    val ext = c_fill // E0395
+    var count = 1
+    return c_fill(count) + ext(count)
+}
+func main() {
+    var ys = [name(1), name(2)]
+    val f = drain // E0395
+    val g: func([String]) -> Int = drain // E0395
+    var h = size
+    h = drain // E0395
+    val n = via(drain, ys) // E0395
+    val m = via_any(drain, ys) // E0395
+    val fs = [drain] // E0395
+    val (pf, pn) = (drain, 1) // E0395
+    var holder = Holder(drain) // E0395
+    val two = second // E0395
+    val inner = func(zs: [String]) -> Int {
+        val k = drain // E0395
+        return k(zs)
+    }
+    val lists: [[String]] = []
+    val sizes = lists.map(drain) // E0395
+    val ns = [1, 2, 3]
+    val small = ns.filter(bump) // E0395
+    val total = ns.reduce(0, add) // E0395
+    ys.forEach(each) // E0395
+    val payload = Callback.Run(drain) // E0395
+    val boxed = Boxed[Int](bump) // E0395
+    var table = Map[String, func([String]) -> Int]()
+    table.put("d", drain) // E0395
+    val chan = Channel[func([String]) -> Int](2)
+    chan.send(drain) // E0395
+    var later: [func([String]) -> Int] = []
+    later.push(drain) // E0395
+    println("{small.len()} {total} {table.len()} {later.len()} {boxed.f(1)}")
+    match payload {
+        Callback.Run(run) -> println("{run(ys)}")
+        Callback.Idle -> println("idle")
+    }
+    println("{f(ys)} {g(ys)} {h(ys)} {n} {m} {fs[0](ys)} {pf(ys)} {pn}")
+    println("{holder.run(ys)} {two(1, ys)} {inner(ys)} {sizes.len()}")
+    println("{pick()(ys)} {global_f(ys)}")
+    val a = drain(ys)
+    val b = (drain)(ys)
+    val c = grow(ys, name(3))
+    val d = second(4, ys)
+    val e = raw()
+    val ok = size
+    val also = via(size, ys)
+    println("{a} {b} {c} {d} {e} {ok(ys)} {also} {ys.len()}")
+}

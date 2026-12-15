@@ -1,0 +1,28 @@
+-- A lambda is only ever a function value, so none of its parameters can be
+-- `var` (E0395, #1541). The `var` was accepted and let the body push to,
+-- write through and pass on a list the caller still owned.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object P {
+    var x: Int
+    init(x: Int) { self.x = x }
+}
+func take(var xs: [String]) { xs = [name(9)] }
+func via(f: func([String]) -> Int, ys: [String]) -> Int { return f(ys) }
+func main() {
+    val ys = [name(1), name(2)]
+    val p = P(1)
+    val f = func(var xs: [String], var q: P) -> Int { // E0395 E0395
+        xs.push(name(3))
+        q.x = 4
+        take(xs)
+        return 5
+    }
+    val n = via(func(var xs) { return xs.len() }, ys) // E0395
+    val fs = [func(k: Int, var xs: [String]) -> Int { return k }] // E0395
+    val outer = func(k: Int) -> Int {
+        val inner = func(var j: Int) -> Int { return j } // E0395
+        return inner(k)
+    }
+    val plain = func(xs: [String], q: P) -> Int { return xs.len() + q.x }
+    println("{f(ys, p)} {n} {fs[0](1, ys)} {outer(2)} {plain(ys, p)} {ys[0]} {p.x}")
+}

@@ -1,5 +1,7 @@
--- #1522: the callee reads what it was lent, gives its `var` list to the function
--- it was given, and uses what it read.
+-- #1522, #1541: the callee reads what it was lent, gives its `var` list to the
+-- function it was given, and uses what it read. A function with a `var`
+-- parameter has no value now (E0395, in every mode), which stops the program
+-- before the operand rule.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 func width(k: String, n: Int) -> Int { return k.upper().len() + n }
 func drain(var xs: [String]) -> Int {
@@ -11,5 +13,5 @@ return width(k, n) }
 //iron:borrow
 func main() {
     var xs = [name(1), name(2)]
-    println("{use2(xs[0], drain, xs)}")
+    println("{use2(xs[0], drain, xs)}") // E0395 E0377
 }

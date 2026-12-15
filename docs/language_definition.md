@@ -871,7 +871,11 @@ can be stored in bindings, fields and lists and passed as arguments, and a
 function type can be a type argument (`Channel[func(Int) -> Int](4)`,
 `Map[String, func(Int) -> Int]()`, section 13). The
 name of a top-level function is a function value too (`val f = twice`,
-`apply(twice, 4)`, `xs.map(twice)`).
+`apply(twice, 4)`, `xs.map(twice)`). A function type has no `var`
+parameters: a call through a function value passes every argument by
+value, so a function that declares a `var` parameter (section 5.2) has no
+function value and can only be called by name, and a lambda cannot
+declare one (`E0395`).
 
 ### 2.6 Objects, enums and interfaces
 
@@ -1311,7 +1315,8 @@ a type parameter of a generic callee, the other arguments decide it
 `func apply[T](f: func(T) -> T, x: T)`); a type only the lambda could
 decide, such as the result type of `map[U]`, is taken from what the lambda writes
 (`xs.map(func(x) -> Int { return x * 2 })`; `E0324` when it is left
-out). A lambda
+out). A lambda's parameters cannot be `var` (`E0395`, section 2.5): to
+change a binding of the enclosing function, the lambda captures it. A lambda
 may refer to bindings of the enclosing function. A
 `val` binding is captured by value. A `var` binding that a lambda
 captures moves into a reference counted cell shared by the enclosing
@@ -1864,7 +1869,11 @@ Parameters are `val` by default: a parameter cannot be reassigned or
 mutated (`E0266`, `E0234`). A function, method or initializer that declares
 `var p: T` receives the caller's place by reference. Every write through
 `p` is immediately visible through other references to that place. A closure
-or task that outlives the call cannot capture the parameter.
+or task that outlives the call cannot capture the parameter. A function
+with a `var` parameter is called by name only: its name anywhere but as
+the function of a call is `E0395`, since a function type does not carry
+`var` and a call through a function value would hand the body a copy
+of the argument to change (section 2.5).
 The argument must be a local, captured or module-level `var` binding,
 or a mutable field or element of one (E0267). Its storage stays alive
 for the call. The compiler pins an enclosing list or allocation, so
@@ -1939,7 +1948,8 @@ func main() {
 A top-level function name is a function value: `val f = twice`,
 `apply(twice, 4)` and `[twice]` work like the equivalent lambdas. The
 name of an `extern func` (section 5.8) is a function value in the same
-way. Compiler built-ins such as `print`, `println`, `len`, `range` and `fill`
+way. A function with a `var` parameter, generic or `extern` included, is
+not (`E0395`). Compiler built-ins such as `print`, `println`, `len`, `range` and `fill`
 are calls, not values: naming one without calling it is `E0202`.
 
 Compiler hints on the line directly above a function are
@@ -4787,8 +4797,8 @@ The rule in full:
   held by a `val` of the same function counts as what its body does; a
   call of any other function value counts as changing every place that is
   not a local of the function free of captures and pointers, and every
-  place it is given as an argument: the type of a function value does not
-  say which of its parameters are `var`. A value whose type is an
+  place it is given as an argument (no function value has a `var`
+  parameter, section 2.5, which the checker does not use yet). A value whose type is an
   interface, a function or a type parameter may run any `drop` or `copy`
   block of the program. A built-in that ends, replaces or copies the
   values in its receiver (`clear`, `remove`, `pop`, `put`, `set`, `free`,
@@ -8889,6 +8899,7 @@ codes cited in this manual:
 | E0392 | under `iron check`, fewer verified or fully verified functions than the ratchet in `iron.toml` asks (6.9.18) |
 | E0393 | a `//iron:noborrow` without the reason, or the issue, the package asks for (6.9.18) |
 | E0394 | under the ratchet, a `//iron:noborrow` on code the checker finds nothing in (6.9.18) |
+| E0395 | a function with a `var` parameter used as a value, or a lambda with a `var` parameter (2.5, 5.2) |
 | E0335 | `break` / `continue` outside a loop, in a lambda, `defer` or `spawn` body inside one, or in a `parallel` loop |
 | E0336 | `return` inside a `defer` body |
 | E0346 | a `for` loop body adds to, removes from or replaces the list it iterates |
