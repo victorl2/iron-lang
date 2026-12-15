@@ -168,7 +168,7 @@ See [editors/vscode/README.md](editors/vscode/README.md).
 
 Quick start:
 
-- **From the VS Code Marketplace**: search **Iron LSP** (publisher
+- **From the VS Code Marketplace**: search **Iron Language** (publisher
   `IronLanguage`) and choose **Install Pre-Release Version**, or run
   `code --install-extension IronLanguage.iron-lsp --pre-release`. While Iron is
   an alpha, every version there is a pre-release.

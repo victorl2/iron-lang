@@ -1,7 +1,7 @@
 {
   "name": "iron-lsp",
-  "displayName": "Iron LSP",
-  "description": "Iron language support: completion, diagnostics, navigation, formatting, tasks and debugging, with the ironls language server and the standard library included.",
+  "displayName": "Iron Language",
+  "description": "Basic language support for the Iron programming language. IntelliSense, Debugging, linting, formatting, unit tests, and more",
   "publisher": "IronLanguage",
   "version": "8.0.0",
   "license": "Apache-2.0",
@@ -236,7 +236,7 @@
       }
     ],
     "configuration": {
-      "title": "Iron LSP",
+      "title": "Iron",
       "properties": {
         "iron.channel": {
           "type": "string", "enum": ["release", "dev"], "default": "release", "scope": "machine",
@@ -285,7 +285,7 @@
           "type": "string",
           "enum": ["error", "warn", "info", "debug"],
           "default": "info",
-          "description": "Minimum severity for Iron LSP editor-side log events (ext.activate, ironls.discovered, lsp.initialize.*)."
+          "description": "Minimum severity for the extension's own log events (ext.activate, ironls.discovered, lsp.initialize.*)."
         },
         "iron.inlayHints.parameterNames": {
           "type": "boolean",
@@ -308,8 +308,8 @@
       {"command": "iron-lsp.explainFunction", "title": "Explain Function Borrow Summary", "category": "Iron"},
       {
         "command": "iron-lsp.diagnose",
-        "title": "Iron LSP: Diagnose",
-        "category": "Iron LSP"
+        "title": "Diagnose",
+        "category": "Iron"
       },
       {
         "command": "iron.runFile",

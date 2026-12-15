@@ -1,4 +1,4 @@
-# Iron LSP: VS Code extension changelog
+# Iron Language: VS Code extension changelog
 
 The extension's version is the version of the Iron release it comes from,
 without the pre-release tag. The changes of the language, the compiler and
@@ -7,8 +7,8 @@ without the pre-release tag. The changes of the language, the compiler and
 
 ## 8.0.0 (pre-release), 2026-12-15
 
-The first version on the Visual Studio Marketplace, as
-`IronLanguage.iron-lsp`. It comes from Iron
+The first version on the Visual Studio Marketplace, as **Iron Language**
+(`IronLanguage.iron-lsp`). It comes from Iron
 `v8.0.0-alpha` and includes that release's `ironls` and standard library, for
 Linux x64, macOS arm64 and x64 and Windows x64.
 

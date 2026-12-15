@@ -92,7 +92,7 @@ By hand, on macOS and on Windows, with the release's CLI installed:
 1. `code --install-extension iron-lsp-<target>-X.Y.Z.vsix`, open a folder with
    an `.iron` file. The status bar reads `Iron X.Y.Z-alpha: Running | release
    | CLI X.Y.Z-alpha`.
-2. **Iron LSP: Diagnose**: the resolved server path is inside the extension's
+2. **Iron: Diagnose**: the resolved server path is inside the extension's
    own directory, under `server/bin`.
 3. A misspelled name is underlined; completion after `IO.` lists the file
    functions; hover on a function shows its signature; **Go to Definition** on
@@ -154,9 +154,11 @@ distinguishes case when it looks an extension up:
   including this publisher. Unpublish instead: it hides the extension and
   keeps the name and the statistics.
 - **The publisher ID and the extension name** (`IronLanguage`, `iron-lsp`) cannot
-  be renamed. The display name (`Iron LSP`) and the description can change
-  with any later version. The display name must be unique on the Marketplace;
-  `Iron` alone is the display name of an unrelated extension.
+  be renamed. The display name (`Iron Language`) and the description can
+  change with any later version. The display name must be unique on the
+  Marketplace; `Iron` alone is the display name of an unrelated extension.
+  Inside the editor the extension uses the short prefix `Iron`: commands read
+  **Iron: ...**, and the settings section is **Iron**.
 - **A pre-release flag stays with its version.** A version uploaded as a
   pre-release cannot become a release; a release is a new, higher version
   without the flag.

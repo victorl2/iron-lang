@@ -36,6 +36,9 @@ suite('Installed package', () => {
     assert.ok(report.includes(server), report);
     assert.ok(report.includes('Extension version:   ' + pkg.version + '\n'), report);
     assert.match(report, /Channel:\s+release/);
+    // The package is the one the Marketplace lists as Iron Language.
+    assert.equal(extension.packageJSON.displayName, 'Iron Language');
+    assert.ok(report.startsWith('Iron Diagnose Report\n'), report);
     // The standard library ironls analyzes against is the bundled one.
     assert.ok(fs.existsSync(path.join(installed, 'server', 'lib', 'stdlib', 'io.iron')));
     // IRON_E2E_EXPECT_IRON: the version of the release whose CLI is on PATH. The

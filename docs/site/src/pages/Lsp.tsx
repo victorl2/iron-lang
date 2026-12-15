@@ -74,7 +74,7 @@ const EDITORS: LedgerRow[] = [
     icon: <EditorIcon editor="vscode" />,
     body: (
       <>
-        Not in the Marketplace yet. Each release carries one extension file per platform,{' '}
+        Not in the Marketplace yet; it will be listed there as “Iron Language”. Each release carries one extension file per platform,{' '}
         <Code size="inherit">{'iron-lsp-<platform>-<version>.vsix'}</Code> for <Code size="inherit">linux-x64</Code>,{' '}
         <Code size="inherit">darwin-arm64</Code>, <Code size="inherit">darwin-x64</Code> and{' '}
         <Code size="inherit">win32-x64</Code>, with <Code size="inherit">ironls</Code> and the standard library inside. Download the
