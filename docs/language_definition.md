@@ -2047,9 +2047,18 @@ implicit receiver `self` of the object type, and are called as
 
 `readonly` and `pure` methods may be called on `val` bindings; a mutating
 method needs a `var` binding (`E0235`). A `pure` method may also not write
-its parameters (`E0243`) or read a global `var` (`E0241`). The modifiers
-are only valid inside object, patch and interface bodies (`E0245`), and
-`init` takes none.
+its parameters (`E0243`) or read a global `var` (`E0241`). A write of a
+`var` parameter is an assignment to it, to a field of it or to an element
+of it, a call on it or on a part of it that may change it (a method of a
+list, a map, a set or a `StringBuilder` that changes it, `take()`,
+`view_mut()`, an interface method that some implementation uses to change
+itself), and giving it or a part of it to another `var` parameter,
+whatever the callee does with it. An object reached through a `shared` or
+`weak` handle, a pointer or a writable view held in the parameter is not
+part of the parameter. A function writes a global, so that a `pure` method
+may not call it (`E0242`), when it or a function it calls does one of
+these to a global `var`. The modifiers are only valid inside object, patch
+and interface bodies (`E0245`), and `init` takes none.
 
 **Static functions.** `static func name(params) -> R { body }` declares a
 function of the type rather than of a value: it has no receiver (`self` in

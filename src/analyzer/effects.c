@@ -4,6 +4,8 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
+#include "analyzer/intrinsics.h"
+#include "analyzer/method_index.h"
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
@@ -94,6 +96,7 @@ typedef struct {
     Iron_Arena                  *arena;
     Iron_DiagList               *diags;
     bool                         in_pure;
+    Iron_MethodIndex            *methods;     /* built when first asked */
 } EffCtx;
 
 /* ── Labels and hints ────────────────────────────────────────────────────── */
@@ -411,8 +414,109 @@ static bool is_global_ident(EffCtx *c, Iron_Ident *id) {
 
 static bool is_list_mutator(const char *m) {
     static const char *const k[] = { "push", "pop", "set", "insert", "remove",
-                                     "clear", "reverse", "sort", NULL };
+                                     "clear", "reverse", "sort", "take",
+                                     "set_unchecked", NULL };
     for (int i = 0; k[i]; i++) if (m && strcmp(m, k[i]) == 0) return true;
+    return false;
+}
+
+/* The value a method call is made on: `x` in `x.m()`, and in `T.m(x)`,
+ * where the type is named and the receiver is the first argument. */
+static Iron_Node *call_receiver_of(Iron_MethodCallExpr *mc, const Iron_Node *target) {
+    if (mc->object && mc->object->kind == IRON_NODE_IDENT) {
+        Iron_Symbol *sym = ((Iron_Ident *)mc->object)->resolved_sym;
+        if (sym && sym->sym_kind == IRON_SYM_TYPE) {
+            if (!target || target->kind != IRON_NODE_METHOD_DECL ||
+                ((const Iron_MethodDecl *)target)->is_static)
+                return NULL;
+            return mc->arg_count > 0 ? mc->args[0] : NULL;
+        }
+    }
+    return mc->object;
+}
+
+/* May the call change the value `recv` it is made on? A method of the
+ * program says so by its tier, an interface method with no tier by the
+ * tiers of its implementations (as E0235 has it); a list, a map, a set
+ * and a `StringBuilder` by the operation. */
+static bool receiver_may_change(EffCtx *c, Iron_MethodCallExpr *mc, Iron_Node *recv,
+                                const Iron_Node *target) {
+    if (!recv || !mc->method) return false;
+    const Iron_Type *t = ((Iron_ExprNode *)recv)->resolved_type;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (mc->intrinsic) {
+        const Iron_IntrinsicInfo *info = iron_intrinsic_info((Iron_Intrinsic)mc->intrinsic);
+        return info && (info->recv & IRON_INTR_RECV_SB) && !(info->recv & IRON_INTR_RECV_STATIC) &&
+               info->id != IRON_INTR_SB_LEN && info->id != IRON_INTR_SB_BYTES;
+    }
+    if (t && t->kind == IRON_TYPE_ARRAY) return is_list_mutator(mc->method);
+    if (t && t->kind == IRON_TYPE_INTERFACE && t->interface.decl) {
+        const Iron_InterfaceDecl *iface = t->interface.decl;
+        const Iron_FuncDecl *sig = NULL;
+        for (int i = 0; !sig && i < iface->method_count; i++) {
+            const Iron_Node *m = iface->method_sigs[i];
+            if (m && m->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)m)->name &&
+                strcmp(((const Iron_FuncDecl *)m)->name, mc->method) == 0)
+                sig = (const Iron_FuncDecl *)m;
+        }
+        if (!sig || !iface->name) return true;
+        if (sig->is_readonly || sig->is_pure) return false;
+        if (!c->methods)
+            c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
+        return iron_method_index_iface_may_mutate(c->methods, iface->name, sig->name);
+    }
+    const char *tn = t && t->kind == IRON_TYPE_OBJECT && t->object.decl ? t->object.decl->name : NULL;
+    if (tn && strcmp(tn, "Map") == 0)
+        return strcmp(mc->method, "put") == 0 || strcmp(mc->method, "remove") == 0 ||
+               strcmp(mc->method, "clear") == 0;
+    if (tn && strcmp(tn, "Set") == 0)
+        return strcmp(mc->method, "add") == 0 || strcmp(mc->method, "remove") == 0 ||
+               strcmp(mc->method, "clear") == 0;
+    if (target && target->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)target;
+        return !md->is_static && !md->is_readonly && !md->is_pure;
+    }
+    return false;
+}
+
+/* Is an argument of the call `n` to `target` that a `var` parameter takes
+ * a global or a part of one? */
+static bool var_arg_is_global(EffCtx *c, Iron_Node *n, const Iron_Node *target) {
+    Iron_Node **args, **params;
+    int argc, paramc;
+    if (n->kind == IRON_NODE_CALL) {
+        args = ((Iron_CallExpr *)n)->args;
+        argc = ((Iron_CallExpr *)n)->arg_count;
+    } else if (n->kind == IRON_NODE_METHOD_CALL) {
+        Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
+        args = mc->args;
+        argc = mc->arg_count;
+        Iron_Node *recv = call_receiver_of(mc, target);
+        if (recv && recv != mc->object) {
+            args++;
+            argc--;
+        }
+    } else {
+        args = ((Iron_ConstructExpr *)n)->args;
+        argc = ((Iron_ConstructExpr *)n)->arg_count;
+    }
+    if (target->kind == IRON_NODE_FUNC_DECL) {
+        params = ((const Iron_FuncDecl *)target)->params;
+        paramc = ((const Iron_FuncDecl *)target)->param_count;
+    } else if (target->kind == IRON_NODE_METHOD_DECL) {
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)target;
+        int recv = iron_method_recv_count(md);
+        params = md->params + recv;
+        paramc = md->param_count - recv;
+    } else {
+        return false;
+    }
+    for (int i = 0; i < argc && i < paramc; i++) {
+        const Iron_Param *p = (const Iron_Param *)params[i];
+        if (p && p->kind == IRON_NODE_PARAM && p->is_var && args[i] &&
+            is_global_ident(c, root_ident(args[i])))
+            return true;
+    }
     return false;
 }
 
@@ -576,18 +680,17 @@ static bool visit_direct(Iron_Visitor *v, Iron_Node *n) {
                 }
             }
             if (n->kind == IRON_NODE_METHOD_CALL) {
-                /* A mutating call on a global writes global state. */
+                /* A call that may change the value it is called on, made
+                 * on a global, writes global state. */
                 Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-                if (is_global_ident(c, root_ident(mc->object))) {
-                    const Iron_MethodDecl *md = target && target->kind == IRON_NODE_METHOD_DECL
-                                                    ? (const Iron_MethodDecl *)target : NULL;
-                    Iron_Type *t = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
-                    bool mutating = md ? (!md->is_readonly && !md->is_pure)
-                                       : (t && t->kind == IRON_TYPE_ARRAY &&
-                                          is_list_mutator(mc->method));
-                    if (mutating) add_direct(c, EFF_GLOBAL_WRITE, NULL, n->span);
-                }
+                Iron_Node *recv = call_receiver_of(mc, target);
+                if (is_global_ident(c, root_ident(recv)) && receiver_may_change(c, mc, recv, target))
+                    add_direct(c, EFF_GLOBAL_WRITE, NULL, n->span);
             }
+            /* So does giving a global, or a part of one, to a `var`
+             * parameter: the callee may write it. */
+            if (target && var_arg_is_global(c, n, target))
+                add_direct(c, EFF_GLOBAL_WRITE, NULL, n->span);
             break;
         }
         case IRON_NODE_ASSIGN: {
@@ -1023,5 +1126,6 @@ done:
     arrfree(c.walk_met);
     arrfree(c.hinted);
     arrfree(c.reported);
+    if (c.methods) iron_method_index_free(c.methods);
     return result;
 }

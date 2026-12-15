@@ -983,10 +983,45 @@ static bool sym_is_lambda_param(const Iron_Symbol *s) {
            s->decl_node->kind == IRON_NODE_PARAM &&
            ((const Iron_Param *)s->decl_node)->of_lambda;
 }
+#define PURE_PARAM_WRITE_HELP \
+    "a pure method changes nothing its caller can see: return the new value, or drop `pure`"
+/* E0243: a `pure` method changes nothing its caller can see, so it may not
+ * write one of its parameters. `place` is a place the surrounding
+ * construct writes (an assignment target, the receiver of a call that
+ * changes it, an argument given to a `var` parameter). It is a write of
+ * the parameter when the place is the parameter itself or a field or an
+ * element inside it. Past a `shared` or `weak` handle, a pointer or a
+ * view the place is another object, which the parameter only refers to.
+ * A read-only parameter is left to E0266 / E0267, and `self` to E0244. */
+static void check_pure_param_write(TypeCtx *ctx, Iron_Node *place, Iron_Span span) {
+    if (!ctx->in_pure_method || ctx->in_synth_accessor) return;
+    Iron_Node *cur = place;
+    while (cur && (cur->kind == IRON_NODE_FIELD_ACCESS || cur->kind == IRON_NODE_INDEX)) {
+        cur = cur->kind == IRON_NODE_FIELD_ACCESS ? ((Iron_FieldAccess *)cur)->object
+                                                  : ((Iron_IndexExpr *)cur)->object;
+        Iron_Type *t = cur ? ((Iron_ExprNode *)cur)->resolved_type : NULL;
+        if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC ||
+                  t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW))
+            return;
+    }
+    if (!cur || cur->kind != IRON_NODE_IDENT) return;
+    Iron_Ident *id = (Iron_Ident *)cur;
+    if (!id->name || strcmp(id->name, "self") == 0) return;
+    Iron_Symbol *sym = tc_lookup(ctx, id->name);
+    if (!sym) sym = id->resolved_sym;
+    if (!sym || sym->sym_kind != IRON_SYM_PARAM || !sym->is_mutable) return;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "cannot write parameter '%s' in pure method", id->name);
+    emit_error(ctx, IRON_ERR_PURE_PARAM_WRITE, span, msg, PURE_PARAM_WRITE_HELP);
+}
 static void check_array_mutable(TypeCtx *ctx, Iron_Node *place, Iron_Span span,
                                 const char *what) {
     if (!place || arg_source_is_mutable(ctx, place)) {
-        if (place) mark_requires_mutable(ctx, place);
+        if (place) {
+            mark_requires_mutable(ctx, place);
+            check_pure_param_write(ctx, place, span);
+        }
         return;
     }
     Iron_Symbol *root = iron_walk_to_root_binding(place);
@@ -4915,6 +4950,7 @@ static void check_mutating_receiver(TypeCtx *ctx, Iron_MethodCallExpr *mc,
     if (!sym && id->name) sym = tc_lookup(ctx, id->name);
     if (!sym || sym->sym_kind == IRON_SYM_TYPE) return;
     mark_requires_mutable(ctx, receiver);
+    check_pure_param_write(ctx, receiver, mc->span);
     if (!sym->is_mutable) {
         char mmsg[256], mhelp[256];
         if (via_element)
@@ -4996,6 +5032,9 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg) {
         }
     }
     mark_requires_mutable(ctx, arg);
+    /* What the callee does with its `var` parameter is not read: giving
+     * it the place is the write, as for the thread rule (6.9). */
+    check_pure_param_write(ctx, arg, arg->span);
     if (arg->kind == IRON_NODE_IDENT) {
         Iron_Ident *id = (Iron_Ident *)arg;
         if (id->resolved_sym && id->resolved_sym->is_mutable) return;
@@ -9242,8 +9281,10 @@ static Iron_Type *check_expr_impl(TypeCtx *ctx, Iron_Node *node) {
                      * local may be a `val` that is taken from. */
                     {
                         Iron_Symbol *root = iron_walk_to_root_binding(mc->object);
-                        if (root && root->sym_kind == IRON_SYM_PARAM)
+                        if (root && root->sym_kind == IRON_SYM_PARAM) {
                             mark_requires_mutable(ctx, mc->object);
+                            check_pure_param_write(ctx, mc->object, mc->span);
+                        }
                     }
                     mc->is_task_take = true;
                     mc->resolved_type = result = recv_t;
@@ -13645,7 +13686,7 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                                      "cannot write parameter '%s' in pure method",
                                      target_name);
                             emit_error(ctx, IRON_ERR_PURE_PARAM_WRITE,
-                                       as->span, msg, NULL);
+                                       as->span, msg, PURE_PARAM_WRITE_HELP);
                         }
                     }
                 }
@@ -13719,6 +13760,12 @@ static void check_stmt(TypeCtx *ctx, Iron_Node *node) {
                 else
                     narrowing_kill(ctx, narrowed_name);
             }
+
+            /* A field or an element of a parameter (the parameter itself
+             * is reported above). */
+            if (as->target && (as->target->kind == IRON_NODE_FIELD_ACCESS ||
+                               as->target->kind == IRON_NODE_INDEX))
+                check_pure_param_write(ctx, as->target, as->span);
 
             bool is_field_target_immut = false;
             const char *field_root_name = NULL;
