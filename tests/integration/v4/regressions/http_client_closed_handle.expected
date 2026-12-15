@@ -1,0 +1,13 @@
+open: 0
+request on the open client fails otherwise: true
+closed three times
+request after close: 1013
+request through the copy: 1013
+second open: 0
+stale request with a new client open: 1013
+the stale close left the new client open: true
+new client after its close: 1013
+request in the task that closed: 1013
+request here after the task closed: 1013
+bad origin: 5008
+request on a client that never opened: 5008

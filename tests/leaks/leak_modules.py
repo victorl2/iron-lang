@@ -101,7 +101,6 @@ MODULES = []
 # left out of `--list` and of the runner's suites until the issue is fixed:
 # take the entry out with the fix.
 KNOWN_FAILING = {
-    'closed_handles': 1947,     # HttpClient and TLS handles: close twice, use after close
 }
 
 

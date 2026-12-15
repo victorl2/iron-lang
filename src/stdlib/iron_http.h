@@ -16,6 +16,10 @@ typedef struct Iron_HttpsPendingConnection {
 typedef struct Iron_HttpsConnection { int64_t fd; int64_t tls; } Iron_HttpsConnection;
 typedef struct Iron_HttpClient { int64_t handle; } Iron_HttpClient;
 
+/* The `context`, `tls` and `handle` members above are not addresses: each
+ * is the number under which iron_http.c registered the native state, so a
+ * copy of a value that was closed names nothing (see "Handles" there). */
+
 typedef struct Iron_HttpServerResult {
     Iron_HttpServer server;
     int64_t error;
@@ -190,5 +194,17 @@ void Iron_httppollernative_free(int64_t h);
 int64_t Iron_httppollernative_count(int64_t h, int64_t what);
 Iron_String Iron_httppollernative_error_message(int64_t code);
 bool Iron_httppollernative_closed(int64_t h);
+
+/* For the WebSocket upgrade of an HTTPS connection (iron_websocket.c).
+ * `take` gives the caller the socket and the TLS stream of an open
+ * connection for its exclusive use and returns false for a closed one;
+ * then either `taken`
+ * (the caller owns the socket and the stream, the HttpsConnection names
+ * nothing any more) or `give_back` (the connection is as it was). */
+struct Iron_TlsStream;
+bool iron_http_tls_connection_take(Iron_HttpsConnection connection,
+                                   int64_t *fd, struct Iron_TlsStream **tls);
+void iron_http_tls_connection_taken(Iron_HttpsConnection connection);
+void iron_http_tls_connection_give_back(Iron_HttpsConnection connection);
 
 #endif

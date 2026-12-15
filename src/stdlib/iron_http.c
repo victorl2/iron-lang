@@ -648,6 +648,243 @@ static void transport_close(HttpTransport transport) {
     Iron_tcpsocket_close(transport.socket);
 }
 
+/* ── Handles ────────────────────────────────────────────────────────────────
+ * An HttpClient, HttpsServer, HttpsPendingConnection or HttpsConnection is
+ * a small record that a program copies freely: into a task, a list, a
+ * second variable. Its handle field used to be the address of the native
+ * state, so a close through one copy left every other copy holding the
+ * address of freed memory: a second close freed it again, a request or a
+ * read after the close used it (#1909, #1947).
+ *
+ * The field now holds the number of a registration in the table below,
+ * never an address. A call acts on the native state only while it is
+ * registered under that number:
+ *
+ *   - close ends the registration; a later close through any copy does
+ *     nothing, and any other call returns IRON_ERR_NET_CLOSED;
+ *   - a call in progress pins the registration, and close frees the state
+ *     only after the last pin is released, so a task inside a request or
+ *     a read never has the state freed under it by a close in another
+ *     task. Close wakes such a call first (it shuts the socket down, or
+ *     the call waits in slices and asks http_handle_closing).
+ *
+ * A number is (generation << 24) | (slot + 1): the slot finds the entry,
+ * the generation makes every registration differ from all earlier ones.
+ * The kind keeps the number of one type from naming the state of another.
+ * Zero is the handle of a value that never held anything. */
+
+enum {
+    HTTP_HANDLE_CLIENT = 1,
+    HTTP_HANDLE_TLS_SERVER = 2,
+    HTTP_HANDLE_TLS_PENDING = 3,
+    HTTP_HANDLE_TLS_CONNECTION = 4
+};
+
+#define HTTP_HANDLE_SLOT_BITS 24
+#define HTTP_HANDLE_SLOT_MASK (((int64_t)1 << HTTP_HANDLE_SLOT_BITS) - 1)
+
+typedef struct HttpHandleSlot {
+    void *object;       /* NULL: the slot is free */
+    int64_t id;
+    int64_t users;      /* calls in progress */
+    int kind;
+    int closing;        /* close or a take has begun: no new pin */
+    int64_t next_free;  /* slot index, -1: none */
+} HttpHandleSlot;
+
+static HttpHandleSlot *http_handle_slots;
+static int64_t http_handle_count, http_handle_cap;
+static int64_t http_handle_free = -1;
+static int64_t http_handle_generation;
+static iron_mutex_t http_handle_lock;
+static iron_cond_t http_handle_idle;
+static iron_once_t http_handle_once = IRON_ONCE_INIT;
+
+static void http_handle_init(void) {
+    iron_mutex_init(&http_handle_lock);
+    iron_cond_init(&http_handle_idle);
+}
+
+/* The slot `id` names while it is registered as `kind` (0: any kind),
+ * else NULL. Call with the lock held; the pointer is good until the lock
+ * is released (the table may move when it grows). */
+static HttpHandleSlot *http_handle_find_locked(int kind, int64_t id) {
+    int64_t index = (id & HTTP_HANDLE_SLOT_MASK) - 1;
+    if (id <= 0 || index < 0 || index >= http_handle_count) return NULL;
+    HttpHandleSlot *slot = &http_handle_slots[index];
+    if (!slot->object || slot->id != id) return NULL;
+    if (kind != 0 && slot->kind != kind) return NULL;
+    return slot;
+}
+
+/* Registers native state: its handle, or 0 when there is no memory for
+ * the entry (the caller releases the state). */
+static int64_t http_handle_register(int kind, void *object) {
+    if (!object) return 0;
+    iron_once(&http_handle_once, http_handle_init);
+    int64_t id = 0;
+    iron_mutex_lock(&http_handle_lock);
+    int64_t index = http_handle_free;
+    if (index >= 0) {
+        http_handle_free = http_handle_slots[index].next_free;
+    } else if (http_handle_count < HTTP_HANDLE_SLOT_MASK) {
+        if (http_handle_count == http_handle_cap) {
+            int64_t cap = http_handle_cap ? http_handle_cap * 2 : 64;
+            HttpHandleSlot *grown = (HttpHandleSlot *)realloc(
+                http_handle_slots, (size_t)cap * sizeof(*grown));
+            if (grown) {
+                http_handle_slots = grown;
+                http_handle_cap = cap;
+            }
+        }
+        if (http_handle_count < http_handle_cap) index = http_handle_count++;
+    }
+    if (index >= 0) {
+        HttpHandleSlot *slot = &http_handle_slots[index];
+        http_handle_generation++;
+        id = (http_handle_generation << HTTP_HANDLE_SLOT_BITS) | (index + 1);
+        slot->object = object;
+        slot->id = id;
+        slot->users = 0;
+        slot->kind = kind;
+        slot->closing = 0;
+        slot->next_free = -1;
+    }
+    iron_mutex_unlock(&http_handle_lock);
+    return id;
+}
+
+/* Starts a call on a handle: the native state, pinned until
+ * http_handle_unpin, or NULL when the handle is closed (or being closed)
+ * or never named anything of this kind. */
+static void *http_handle_pin(int kind, int64_t id) {
+    if (id <= 0) return NULL;
+    iron_once(&http_handle_once, http_handle_init);
+    void *object = NULL;
+    iron_mutex_lock(&http_handle_lock);
+    HttpHandleSlot *slot = http_handle_find_locked(kind, id);
+    if (slot && !slot->closing) {
+        slot->users++;
+        object = slot->object;
+    }
+    iron_mutex_unlock(&http_handle_lock);
+    return object;
+}
+
+static void http_handle_unpin(int64_t id) {
+    iron_mutex_lock(&http_handle_lock);
+    HttpHandleSlot *slot = http_handle_find_locked(0, id);
+    if (slot && slot->users > 0) {
+        slot->users--;
+        if (slot->users == 0 && slot->closing)
+            iron_cond_broadcast(&http_handle_idle);
+    }
+    iron_mutex_unlock(&http_handle_lock);
+}
+
+/* Whether a close of the handle has begun (or finished). A pinned call
+ * that waits in slices asks this between them. */
+static int http_handle_closing(int64_t id) {
+    int closing = 1;
+    iron_mutex_lock(&http_handle_lock);
+    HttpHandleSlot *slot = http_handle_find_locked(0, id);
+    if (slot) closing = slot->closing;
+    iron_mutex_unlock(&http_handle_lock);
+    return closing;
+}
+
+/* Begins the close of a handle, or the take of what it holds. Only the
+ * first of these on a registration gets the native state; every later
+ * one, through any copy of the value, gets NULL. No new call can pin the
+ * handle from here on. The caller wakes the calls in progress, then ends
+ * with http_handle_retire, or http_handle_restore to give the handle
+ * back. */
+static void *http_handle_begin_close(int kind, int64_t id) {
+    if (id <= 0) return NULL;
+    iron_once(&http_handle_once, http_handle_init);
+    void *object = NULL;
+    iron_mutex_lock(&http_handle_lock);
+    HttpHandleSlot *slot = http_handle_find_locked(kind, id);
+    if (slot && !slot->closing) {
+        slot->closing = 1;
+        object = slot->object;
+    }
+    iron_mutex_unlock(&http_handle_lock);
+    return object;
+}
+
+/* Waits until no call is in progress on a handle whose close has begun.
+ * Call with the lock held. */
+static HttpHandleSlot *http_handle_wait_idle_locked(int64_t id) {
+    for (;;) {
+        HttpHandleSlot *slot = http_handle_find_locked(0, id);
+        if (!slot || slot->users == 0) return slot;
+        iron_cond_wait(&http_handle_idle, &http_handle_lock);
+    }
+}
+
+/* Waits for the calls in progress to leave, without ending the
+ * registration. After http_handle_begin_close. */
+static void http_handle_wait_idle(int64_t id) {
+    iron_mutex_lock(&http_handle_lock);
+    (void)http_handle_wait_idle_locked(id);
+    iron_mutex_unlock(&http_handle_lock);
+}
+
+/* Ends the registration once no call is in progress: the caller, who
+ * began the close, then owns the native state alone and frees it. */
+static void http_handle_retire(int64_t id) {
+    iron_mutex_lock(&http_handle_lock);
+    HttpHandleSlot *slot = http_handle_wait_idle_locked(id);
+    if (slot) {
+        int64_t index = (id & HTTP_HANDLE_SLOT_MASK) - 1;
+        slot->object = NULL;
+        slot->id = 0;
+        slot->closing = 0;
+        slot->next_free = http_handle_free;
+        http_handle_free = index;
+    }
+    iron_mutex_unlock(&http_handle_lock);
+}
+
+/* Gives back a handle whose take did not happen: it is open again. */
+static void http_handle_restore(int64_t id) {
+    iron_mutex_lock(&http_handle_lock);
+    HttpHandleSlot *slot = http_handle_find_locked(0, id);
+    if (slot) slot->closing = 0;
+    iron_mutex_unlock(&http_handle_lock);
+}
+
+/* The error of a call on a handle that could not be pinned. */
+static int64_t http_handle_error(int64_t id, int64_t never_opened) {
+    return id > 0 ? IRON_ERR_NET_CLOSED : never_opened;
+}
+
+static void http_shutdown_fd(int64_t fd) {
+    if (fd < 0) return;
+#ifdef _WIN32
+    shutdown((SOCKET)fd, SD_BOTH);
+#else
+    shutdown((int)fd, SHUT_RDWR);
+#endif
+}
+
+/* What the handles of the HTTPS types name. */
+typedef struct HttpTlsServer {
+    int64_t fd;
+    Iron_TlsServerContext *context;
+} HttpTlsServer;
+
+typedef struct HttpTlsPending {
+    int64_t fd;
+    Iron_TlsServerContext *context;     /* a reference of its own */
+} HttpTlsPending;
+
+typedef struct HttpTlsConnection {
+    int64_t fd;
+    Iron_TlsStream *tls;
+} HttpTlsConnection;
+
 static HttpHead receive_head(HttpTransport transport, size_t max_header,
                              Iron_Deadline deadline) {
     HttpHead h;
@@ -1299,79 +1536,144 @@ void Iron_httpconnection_close(Iron_HttpConnection connection) {
     iron_net_lingering_close(connection.fd);
 }
 
-Iron_HttpsServerResult Iron_http_listen_tls(Iron_String host, int64_t port,
-                                             Iron_String certificate_file,
-                                             Iron_String private_key_file) {
+static Iron_HttpsServerResult https_server_error(int64_t error) {
     Iron_HttpsServerResult out;
     memset(&out, 0, sizeof(out));
     out.server.fd = -1;
-    out.error_message = http_str("");
+    out.error = error;
+    out.error_message = http_str(error ? http_error_message(error) : "");
+    return out;
+}
+
+static Iron_HttpsPendingConnectionResult https_pending_error(int64_t error) {
+    Iron_HttpsPendingConnectionResult out;
+    memset(&out, 0, sizeof(out));
+    out.connection.fd = -1;
+    out.error = error;
+    out.error_message = http_str(error ? http_error_message(error) : "");
+    return out;
+}
+
+static Iron_HttpsConnectionResult https_connection_error(int64_t error) {
+    Iron_HttpsConnectionResult out;
+    memset(&out, 0, sizeof(out));
+    out.connection.fd = -1;
+    out.error = error;
+    out.error_message = http_str(error ? http_error_message(error) : "");
+    return out;
+}
+
+Iron_HttpsServerResult Iron_http_listen_tls(Iron_String host, int64_t port,
+                                             Iron_String certificate_file,
+                                             Iron_String private_key_file) {
     Iron_TlsContextResult tls = iron_tls_server_context_new(
         certificate_file, private_key_file);
-    if (tls.error.code != 0) {
-        out.error = tls.error.code;
-        out.error_message = http_str(http_error_message(out.error));
-        return out;
-    }
+    if (tls.error.code != 0) return https_server_error(tls.error.code);
     Iron_Result_TcpListener_Error listener = iron_net_tcp_listen_raw(host, port);
     if (listener.v1.code != 0) {
         iron_tls_server_context_free(tls.context);
-        out.error = listener.v1.code;
-        out.error_message = http_str(http_error_message(out.error));
-        return out;
+        return https_server_error(listener.v1.code);
     }
+    HttpTlsServer *state = (HttpTlsServer *)calloc(1, sizeof(*state));
+    int64_t handle = 0;
+    if (state) {
+        state->fd = listener.v0.fd;
+        state->context = tls.context;
+        handle = http_handle_register(HTTP_HANDLE_TLS_SERVER, state);
+    }
+    if (handle == 0) {
+        free(state);
+        Iron_tcplistener_close(listener.v0);
+        iron_tls_server_context_free(tls.context);
+        return https_server_error(IRON_ERR_NET_NO_MEMORY);
+    }
+    Iron_HttpsServerResult out = https_server_error(0);
     out.server.fd = listener.v0.fd;
-    out.server.context = (int64_t)(intptr_t)tls.context;
+    out.server.context = handle;
     return out;
 }
 
 Iron_HttpsPendingConnectionResult Iron_httpsserver_accept_tcp(
     Iron_HttpsServer server, int64_t timeout) {
-    Iron_HttpsPendingConnectionResult out;
-    memset(&out, 0, sizeof(out));
-    out.connection.fd = -1;
-    out.error_message = http_str("");
-    if (timeout < 0) {
-        out.error = IRON_ERR_HTTP_INVALID_ARGUMENT;
-        out.error_message = http_str(http_error_message(out.error));
-        return out;
+    if (timeout < 0) return https_pending_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
+    HttpTlsServer *state = (HttpTlsServer *)http_handle_pin(
+        HTTP_HANDLE_TLS_SERVER, server.context);
+    if (!state)
+        return https_pending_error(
+            http_handle_error(server.context, IRON_ERR_TLS_CONTEXT));
+    Iron_TlsServerContext *context = state->context;
+    if (!iron_tls_server_context_retain(context)) {
+        http_handle_unpin(server.context);
+        return https_pending_error(IRON_ERR_TLS_CONTEXT);
     }
-    Iron_TlsServerContext *context =
-        (Iron_TlsServerContext *)(intptr_t)server.context;
-    if (server.fd < 0 || !iron_tls_server_context_retain(context)) {
-        out.error = IRON_ERR_TLS_CONTEXT;
-        out.error_message = http_str(http_error_message(out.error));
-        return out;
+    /* Wait in slices: a server closed by another task (the shutdown
+     * pattern of the guide) is noticed within one slice even where
+     * shutting the listener down does not wake the wait (macOS). The
+     * descriptor stays open, and its number this server's, until this
+     * call has left (http_handle_retire in close). */
+    Iron_TcpListener listener = { state->fd, 0 };
+    Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
+    Iron_Result_TcpSocket_Error accepted;
+    for (;;) {
+        int remaining = Iron_deadline_remaining_ms(deadline);
+        if (remaining < 0) remaining = 0;
+        int slice = remaining > 100 ? 100 : remaining;
+        accepted = Iron_tcplistener_accept(listener, slice);
+        if (http_handle_closing(server.context)) {
+            if (accepted.v1.code == 0) Iron_tcpsocket_close(accepted.v0);
+            accepted.v0.fd = -1;
+            accepted.v1.code = IRON_ERR_NET_CLOSED;
+            break;
+        }
+        if (accepted.v1.code != IRON_ERR_NET_TIMEOUT || slice == remaining) break;
     }
-    Iron_TcpListener listener = { server.fd, 0 };
-    Iron_Result_TcpSocket_Error accepted = Iron_tcplistener_accept(
-        listener, timeout);
+    http_handle_unpin(server.context);
     if (accepted.v1.code != 0) {
         iron_tls_server_context_free(context);
-        out.error = accepted.v1.code;
-        out.error_message = http_str(http_error_message(out.error));
-        return out;
+        return https_pending_error(accepted.v1.code);
     }
+    HttpTlsPending *pending = (HttpTlsPending *)calloc(1, sizeof(*pending));
+    int64_t handle = 0;
+    if (pending) {
+        pending->fd = accepted.v0.fd;
+        pending->context = context;
+        handle = http_handle_register(HTTP_HANDLE_TLS_PENDING, pending);
+    }
+    if (handle == 0) {
+        free(pending);
+        Iron_tcpsocket_close(accepted.v0);
+        iron_tls_server_context_free(context);
+        return https_pending_error(IRON_ERR_NET_NO_MEMORY);
+    }
+    Iron_HttpsPendingConnectionResult out = https_pending_error(0);
     out.connection.fd = accepted.v0.fd;
-    out.connection.context = (int64_t)(intptr_t)context;
+    out.connection.context = handle;
     return out;
+}
+
+/* Handshake and close both consume the pending connection: whichever
+ * comes first takes the socket and the context reference, and the value
+ * names nothing afterwards. */
+static HttpTlsPending *https_pending_take(Iron_HttpsPendingConnection connection) {
+    HttpTlsPending *pending = (HttpTlsPending *)http_handle_begin_close(
+        HTTP_HANDLE_TLS_PENDING, connection.context);
+    if (pending) http_handle_retire(connection.context);
+    return pending;
 }
 
 Iron_HttpsConnectionResult Iron_httpspendingconnection_handshake(
     Iron_HttpsPendingConnection connection, int64_t timeout) {
-    Iron_HttpsConnectionResult out;
-    memset(&out, 0, sizeof(out));
-    out.connection.fd = -1;
-    out.error_message = http_str("");
-    Iron_TcpSocket socket = { connection.fd, 0 };
-    Iron_TlsServerContext *context =
-        (Iron_TlsServerContext *)(intptr_t)connection.context;
-    if (timeout < 0 || socket.fd < 0 || !context) {
-        out.error = IRON_ERR_HTTP_INVALID_ARGUMENT;
-        out.error_message = http_str(http_error_message(out.error));
-        if (socket.fd >= 0) Iron_tcpsocket_close(socket);
-        if (context) iron_tls_server_context_free(context);
-        return out;
+    HttpTlsPending *pending = https_pending_take(connection);
+    if (!pending)
+        return https_connection_error(
+            http_handle_error(connection.context, IRON_ERR_HTTP_INVALID_ARGUMENT));
+    Iron_TcpSocket socket = { pending->fd, 0 };
+    Iron_TlsServerContext *context = pending->context;
+    free(pending);
+    if (timeout < 0) {
+        Iron_tcpsocket_close(socket);
+        iron_tls_server_context_free(context);
+        return https_connection_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
     }
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     Iron_TlsStreamResult tls = iron_tls_server_accept(
@@ -1379,63 +1681,131 @@ Iron_HttpsConnectionResult Iron_httpspendingconnection_handshake(
     iron_tls_server_context_free(context);
     if (tls.error.code != 0) {
         Iron_tcpsocket_close(socket);
-        out.error = tls.error.code;
-        out.error_message = http_str(http_error_message(out.error));
-        return out;
+        return https_connection_error(tls.error.code);
     }
+    HttpTlsConnection *state = (HttpTlsConnection *)calloc(1, sizeof(*state));
+    int64_t handle = 0;
+    if (state) {
+        state->fd = socket.fd;
+        state->tls = tls.stream;
+        handle = http_handle_register(HTTP_HANDLE_TLS_CONNECTION, state);
+    }
+    if (handle == 0) {
+        free(state);
+        iron_tls_stream_close(tls.stream);
+        Iron_tcpsocket_close(socket);
+        return https_connection_error(IRON_ERR_NET_NO_MEMORY);
+    }
+    Iron_HttpsConnectionResult out = https_connection_error(0);
     out.connection.fd = socket.fd;
-    out.connection.tls = (int64_t)(intptr_t)tls.stream;
+    out.connection.tls = handle;
     return out;
 }
 
 void Iron_httpspendingconnection_close(Iron_HttpsPendingConnection connection) {
-    http_pending_clear(connection.fd);
-    Iron_TcpSocket socket = { connection.fd, 0 };
-    if (socket.fd >= 0) Iron_tcpsocket_close(socket);
-    iron_tls_server_context_free(
-        (Iron_TlsServerContext *)(intptr_t)connection.context);
+    HttpTlsPending *pending = https_pending_take(connection);
+    if (!pending) return;
+    http_pending_clear(pending->fd);
+    Iron_TcpSocket socket = { pending->fd, 0 };
+    Iron_tcpsocket_close(socket);
+    iron_tls_server_context_free(pending->context);
+    free(pending);
 }
 
 Iron_HttpsConnectionResult Iron_httpsserver_accept(Iron_HttpsServer server,
                                                     int64_t timeout) {
-    Iron_HttpsConnectionResult out;
-    memset(&out, 0, sizeof(out));
-    out.connection.fd = -1;
-    out.error_message = http_str("");
-    if (timeout < 0) {
-        out.error = IRON_ERR_HTTP_INVALID_ARGUMENT;
-        out.error_message = http_str(http_error_message(out.error));
-        return out;
-    }
+    if (timeout < 0) return https_connection_error(IRON_ERR_HTTP_INVALID_ARGUMENT);
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     Iron_HttpsPendingConnectionResult accepted = Iron_httpsserver_accept_tcp(
         server, Iron_deadline_remaining_ms(deadline));
     if (accepted.error != 0) {
+        Iron_HttpsConnectionResult out = https_connection_error(0);
         out.error = accepted.error;
+        iron_string_release(&out.error_message);
         out.error_message = accepted.error_message;
         return out;
     }
+    iron_string_release(&accepted.error_message);
     return Iron_httpspendingconnection_handshake(
         accepted.connection, Iron_deadline_remaining_ms(deadline));
 }
 
 int64_t Iron_httpsserver_port(Iron_HttpsServer server) {
-    Iron_HttpServer plain = { server.fd };
-    return Iron_httpserver_port(plain);
+    HttpTlsServer *state = (HttpTlsServer *)http_handle_pin(
+        HTTP_HANDLE_TLS_SERVER, server.context);
+    if (!state) return -1;
+    Iron_HttpServer plain = { state->fd };
+    int64_t port = Iron_httpserver_port(plain);
+    http_handle_unpin(server.context);
+    return port;
 }
 
 void Iron_httpsserver_close(Iron_HttpsServer server) {
-    Iron_TcpListener listener = { server.fd, 0 };
+    HttpTlsServer *state = (HttpTlsServer *)http_handle_begin_close(
+        HTTP_HANDLE_TLS_SERVER, server.context);
+    if (!state) return;
+    /* Wake a task waiting in accept on this server; the descriptor is
+     * closed once that task has left. */
+    http_shutdown_fd(state->fd);
+    http_handle_retire(server.context);
+    Iron_TcpListener listener = { state->fd, 0 };
     Iron_tcplistener_close(listener);
-    iron_tls_server_context_free(
-        (Iron_TlsServerContext *)(intptr_t)server.context);
+    iron_tls_server_context_free(state->context);
+    free(state);
 }
 
 void Iron_httpsconnection_close(Iron_HttpsConnection connection) {
-    http_pending_clear(connection.fd);
-    iron_tls_stream_close((Iron_TlsStream *)(intptr_t)connection.tls);
-    Iron_TcpSocket socket = { connection.fd, 0 };
+    HttpTlsConnection *state = (HttpTlsConnection *)http_handle_begin_close(
+        HTTP_HANDLE_TLS_CONNECTION, connection.tls);
+    if (!state) return;
+    /* A task still reading or writing on this connection is pinned to it:
+     * the shutdown makes its wait return, and the stream is freed after
+     * it has left. A connection nobody else is using is closed as before,
+     * with the TLS close notification. */
+    iron_mutex_lock(&http_handle_lock);
+    HttpHandleSlot *slot = http_handle_find_locked(0, connection.tls);
+    int in_use = slot && slot->users > 0;
+    iron_mutex_unlock(&http_handle_lock);
+    if (in_use) http_shutdown_fd(state->fd);
+    http_handle_retire(connection.tls);
+    http_pending_clear(state->fd);
+    iron_tls_stream_close(state->tls);
+    Iron_TcpSocket socket = { state->fd, 0 };
     Iron_tcpsocket_close(socket);
+    free(state);
+}
+
+/* For the WebSocket upgrade of an HTTPS connection (iron_websocket.c),
+ * which on success owns the socket and the TLS stream from then on.
+ * `take` gives the two exclusively: it waits for calls in progress on the
+ * connection, and until `taken` or `give_back` every other call through
+ * the value finds it closed. `taken` ends the registration without closing
+ * anything (a later HttpsConnection.close does nothing); `give_back`
+ * leaves the connection as it was. */
+bool iron_http_tls_connection_take(Iron_HttpsConnection connection,
+                                   int64_t *fd, Iron_TlsStream **tls) {
+    HttpTlsConnection *state = (HttpTlsConnection *)http_handle_begin_close(
+        HTTP_HANDLE_TLS_CONNECTION, connection.tls);
+    if (!state) return false;
+    http_handle_wait_idle(connection.tls);
+    *fd = state->fd;
+    *tls = state->tls;
+    return true;
+}
+
+void iron_http_tls_connection_taken(Iron_HttpsConnection connection) {
+    iron_mutex_lock(&http_handle_lock);
+    HttpHandleSlot *slot = http_handle_find_locked(
+        HTTP_HANDLE_TLS_CONNECTION, connection.tls);
+    HttpTlsConnection *state = slot ? (HttpTlsConnection *)slot->object : NULL;
+    iron_mutex_unlock(&http_handle_lock);
+    if (!state) return;
+    http_handle_retire(connection.tls);
+    free(state);
+}
+
+void iron_http_tls_connection_give_back(Iron_HttpsConnection connection) {
+    http_handle_restore(connection.tls);
 }
 
 Iron_String Iron_http_header(Iron_String headers, Iron_String name) {
@@ -1603,11 +1973,19 @@ Iron_HttpRequest Iron_httpsconnection_read_request(Iron_HttpsConnection connecti
                                                     int64_t max_header_bytes,
                                                     int64_t max_body_bytes,
                                                     int64_t timeout) {
-    HttpTransport transport = {
-        { connection.fd, 0 }, (Iron_TlsStream *)(intptr_t)connection.tls, NULL
-    };
-    return read_request_transport(transport, max_header_bytes, max_body_bytes,
-                                  timeout);
+    HttpTlsConnection *state = (HttpTlsConnection *)http_handle_pin(
+        HTTP_HANDLE_TLS_CONNECTION, connection.tls);
+    if (!state) {
+        Iron_HttpRequest out = http_request_empty();
+        http_request_error(&out, http_handle_error(
+            connection.tls, IRON_ERR_NET_BAD_FD));
+        return out;
+    }
+    HttpTransport transport = { { state->fd, 0 }, state->tls, NULL };
+    Iron_HttpRequest out = read_request_transport(
+        transport, max_header_bytes, max_body_bytes, timeout);
+    http_handle_unpin(connection.tls);
+    return out;
 }
 
 static const char *status_reason(int64_t status) {
@@ -1857,22 +2235,30 @@ int64_t Iron_httpconnection_send_response_keep_alive(
     return send_response_transport(transport, response, keep_alive, timeout);
 }
 
+static int64_t https_send_response(Iron_HttpsConnection connection,
+                                   Iron_HttpResponse response,
+                                   bool keep_alive, int64_t timeout) {
+    HttpTlsConnection *state = (HttpTlsConnection *)http_handle_pin(
+        HTTP_HANDLE_TLS_CONNECTION, connection.tls);
+    if (!state)
+        return http_handle_error(connection.tls, IRON_ERR_NET_BAD_FD);
+    HttpTransport transport = { { state->fd, 0 }, state->tls, NULL };
+    int64_t error = send_response_transport(transport, response, keep_alive,
+                                            timeout);
+    http_handle_unpin(connection.tls);
+    return error;
+}
+
 int64_t Iron_httpsconnection_send_response(Iron_HttpsConnection connection,
                                             Iron_HttpResponse response,
                                             int64_t timeout) {
-    HttpTransport transport = {
-        { connection.fd, 0 }, (Iron_TlsStream *)(intptr_t)connection.tls, NULL
-    };
-    return send_response_transport(transport, response, false, timeout);
+    return https_send_response(connection, response, false, timeout);
 }
 
 int64_t Iron_httpsconnection_send_response_keep_alive(
     Iron_HttpsConnection connection, Iron_HttpResponse response,
     bool keep_alive, int64_t timeout) {
-    HttpTransport transport = {
-        { connection.fd, 0 }, (Iron_TlsStream *)(intptr_t)connection.tls, NULL
-    };
-    return send_response_transport(transport, response, keep_alive, timeout);
+    return https_send_response(connection, response, keep_alive, timeout);
 }
 
 static Iron_HttpResponse read_one_client_response(HttpTransport transport,
@@ -2375,16 +2761,23 @@ Iron_HttpClientResult Iron_httpclient_open(
     client->slot_count = max_connections;
     for (int64_t i = 0; i < max_connections; i++)
         client->slots[i].transport.socket.fd = -1;
+    int64_t handle = http_handle_register(HTTP_HANDLE_CLIENT, client);
+    if (handle == 0) {
+        http_client_lock_destroy(client);
+        free(client->slots);
+        free(client->ca_file);
+        free(client);
+        return http_client_result_error(IRON_ERR_NET_NO_MEMORY);
+    }
     Iron_HttpClientResult out = http_client_result_error(0);
-    out.client.handle = (int64_t)(intptr_t)client;
+    out.client.handle = handle;
     return out;
 }
 
-Iron_HttpResponse Iron_httpclient_request(
-    Iron_HttpClient handle, Iron_String method_value, Iron_String target_value,
+static Iron_HttpResponse http_client_request(
+    HttpClientState *client, Iron_String method_value, Iron_String target_value,
     Iron_String headers_value, Iron_String body_value,
     int64_t max_body_bytes, int64_t timeout) {
-    HttpClientState *client = (HttpClientState *)(intptr_t)handle.handle;
     Iron_HttpResponse out = http_response_empty();
     const char *method = iron_string_cstr(&method_value);
     size_t method_length = iron_string_byte_len(&method_value);
@@ -2454,6 +2847,27 @@ Iron_HttpResponse Iron_httpclient_request(
     }
     http_response_error(&out, IRON_ERR_NET_CLOSED);
     http_client_release(client, slot, 0);
+    return out;
+}
+
+Iron_HttpResponse Iron_httpclient_request(
+    Iron_HttpClient handle, Iron_String method_value, Iron_String target_value,
+    Iron_String headers_value, Iron_String body_value,
+    int64_t max_body_bytes, int64_t timeout) {
+    /* Pinned for the whole request: a close in another task waits for it
+     * (and makes a request waiting for a connection return at once). */
+    HttpClientState *client = (HttpClientState *)http_handle_pin(
+        HTTP_HANDLE_CLIENT, handle.handle);
+    if (!client) {
+        Iron_HttpResponse out = http_response_empty();
+        http_response_error(&out, http_handle_error(
+            handle.handle, IRON_ERR_HTTP_INVALID_ARGUMENT));
+        return out;
+    }
+    Iron_HttpResponse out = http_client_request(
+        client, method_value, target_value, headers_value, body_value,
+        max_body_bytes, timeout);
+    http_handle_unpin(handle.handle);
     return out;
 }
 
@@ -2548,13 +2962,20 @@ uint64_t iron_http_bench_serialize_response(
 
 /* What the debugger formatters (src/debug) show for an HttpClient, whose
  * Iron object holds only a handle: the origin and the state of its
- * connections. Called by the debugger while the program is stopped, so it
+ * connections, or "closed" for a handle whose client was closed. Called by the debugger while the program is stopped, so it
  * reads without the client's lock. The text lives in a per-thread buffer
  * until the next call. */
 __attribute__((used)) const char *iron_http_debug_text(int64_t h) {
     static _Thread_local char out[HTTP_MAX_HOST + 160];
-    HttpClientState *client = (HttpClientState *)(intptr_t)h;
-    if (!client) return "null";
+    if (h == 0) return "null";
+    /* No lock either on the table of handles: the program is stopped. */
+    int64_t index = (h & HTTP_HANDLE_SLOT_MASK) - 1;
+    HttpClientState *client = NULL;
+    if (h > 0 && index >= 0 && index < http_handle_count &&
+        http_handle_slots[index].id == h &&
+        http_handle_slots[index].kind == HTTP_HANDLE_CLIENT)
+        client = (HttpClientState *)http_handle_slots[index].object;
+    if (!client) return "closed";
     int64_t open = 0, busy = 0;
     for (int64_t i = 0; i < client->slot_count && client->slots; i++) {
         if (client->slots[i].connected) open++;
@@ -2568,10 +2989,15 @@ __attribute__((used)) const char *iron_http_debug_text(int64_t h) {
 }
 
 void Iron_httpclient_close(Iron_HttpClient handle) {
-    HttpClientState *client = (HttpClientState *)(intptr_t)handle.handle;
+    /* Only the first close of a client gets its state; a second one,
+     * through any copy of the value, does nothing. */
+    HttpClientState *client = (HttpClientState *)http_handle_begin_close(
+        HTTP_HANDLE_CLIENT, handle.handle);
     if (!client) return;
     http_client_lock(client);
     client->closing = 1;
+    /* Requests waiting for a free connection return IRON_ERR_NET_CLOSED. */
+    http_client_signal(client);
     for (;;) {
         int busy = 0;
         for (int64_t i = 0; i < client->slot_count; i++)
@@ -2582,6 +3008,9 @@ void Iron_httpclient_close(Iron_HttpClient handle) {
     for (int64_t i = 0; i < client->slot_count; i++)
         http_client_slot_close(&client->slots[i]);
     http_client_unlock(client);
+    /* A request that has given its connection back may still be on its
+     * way out of the client's lock: wait until none is left. */
+    http_handle_retire(handle.handle);
     http_client_lock_destroy(client);
     free(client->slots);
     free(client->ca_file);

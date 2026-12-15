@@ -69,7 +69,15 @@ The `release` helpers (`HttpRequest.release`, `HttpResponse.release`,
 compatibility and do nothing.
 
 Resource handles have a separate lifetime: close or transfer the server,
-connection, client, or socket when you are done with it. Response
+connection, client, or socket when you are done with it. An `HttpClient`,
+`HttpsServer`, `HttpsPendingConnection` or `HttpsConnection` is a small
+value that copies freely, into a task or a list, and every copy names the
+same native resource. Closing it through any copy closes it for all of
+them: a second close does nothing, and any other call through any copy
+fails with code `1013` instead of touching what was freed. A close while
+another task is inside a call on the same value waits for that call, and
+wakes it when it is an accept or a read: it returns with an error at once
+rather than at its timeout. Response
 constructors clone their header and body inputs. Low-level `iron_tls.h`
 result structs contain only resource handles and numeric `Iron_NetError`
 values.
@@ -332,7 +340,9 @@ On the server, first read the HTTP request and then transfer connection
 ownership with `HttpConnection.upgrade_websocket` or
 `HttpsConnection.upgrade_websocket`. A server imports both modules:
 `import websocket` alone does not give the names of `http`. A successful upgrade owns the original
-connection, so do not close it separately. See
+connection, so do not close it separately (closing the `HttpsConnection`
+afterwards does nothing; for an `HttpConnection` it must not be done). A
+failed upgrade leaves the connection with the caller. See
 [websocket_echo_server.iron](../examples/networking/websocket_echo_server.iron)
 and
 [websocket_echo_secure_server.iron](../examples/networking/websocket_echo_secure_server.iron).

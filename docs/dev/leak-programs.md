@@ -131,8 +131,9 @@ above it), cut it down, and fix the cause. Do not remove the scenario: a
 form that is known to leak and is not fixed yet gets an issue and a
 `when=` condition in the generator that names it, and a module program
 that fails gets an entry in `KNOWN_FAILING` of `leak_modules.py` with its
-issue (`closed_handles`, #1947: handles closed twice and used after the
-close, which must give errors and today frees or reads freed memory).
+issue. The table is empty today; `closed_handles` (handles closed twice
+and used after the close, which must give errors and not memory errors)
+was in it until #1947 was fixed.
 
 ## What they do not cover
 
