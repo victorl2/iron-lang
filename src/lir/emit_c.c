@@ -1127,11 +1127,16 @@ static bool capture_env_owns_copy(const Iron_Type *t) {
 /* A val capture a spawned task must keep alive: an rc handle, or a Mutex,
  * Channel, RWLock or Arena, which the owning block destroys at its end
  * while a task that was never awaited may still use it (manual 7.1).
- * Returns the kind: 'r' rc, 'm' Mutex, 'c' Channel, 'w' RWLock, 'a' Arena. */
+ * A weak handle counts too (#1785): the block that made it releases its
+ * weak count at its end, and with the last strong handle gone that freed
+ * the control block the task was about to upgrade.
+ * Returns the kind: 'r' rc, 'k' weak rc, 'm' Mutex, 'c' Channel,
+ * 'w' RWLock, 'a' Arena. */
 static char spawn_shared_capture(const Iron_CaptureEntry *cap) {
     if (cap->is_mutable || cap->is_heap_handle || !cap->type) return 0;
     const Iron_Type *t = cap->type;
     if (t->kind == IRON_TYPE_RC) return 'r';
+    if (t->kind == IRON_TYPE_WEAK_RC) return 'k';
     if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return 0;
     const char *n = t->object.decl->name;
     if (strcmp(n, "Arena") == 0) return 'a';
@@ -1152,6 +1157,7 @@ static void emit_spawn_env_string_releases(Iron_StrBuf *sb, EmitCtx *ctx,
             const char *esc = shared == 'm' || shared == 'c' || shared == 'w'
                 ? emit_elem_c_escaped(ctx, caps[ci].type->object.elem) : NULL;
             if (shared == 'r') iron_strbuf_appendf(sb, "    iron_rc_release((void *)_e->%s);\n", f);
+            else if (shared == 'k') iron_strbuf_appendf(sb, "    iron_weak_rc_release((void *)_e->%s);\n", f);
             else if (shared == 'a') iron_strbuf_appendf(sb, "    iron_arena_rt_destroy(_e->%s);\n", f);
             else if (shared == 'm') iron_strbuf_appendf(sb, "    Iron_Mutex_%s_destroy(&_e->%s);\n", esc, f);
             else if (shared == 'c') iron_strbuf_appendf(sb, "    Iron_Channel_%s_destroy(&_e->%s);\n", esc, f);
@@ -1188,6 +1194,8 @@ static void emit_spawn_env_cell_retains(Iron_StrBuf *sb, EmitCtx *ctx, int ind, 
             emit_indent(sb, ind);
             if (shared == 'r')
                 iron_strbuf_appendf(sb, "iron_rc_retain((void *)_env_%u->%s);\n", env_id, f);
+            else if (shared == 'k')
+                iron_strbuf_appendf(sb, "iron_weak_rc_retain((void *)_env_%u->%s);\n", env_id, f);
             else if (shared == 'a')
                 iron_strbuf_appendf(sb, "iron_arena_rt_retain(_env_%u->%s);\n", env_id, f);
             else if (shared == 'm')
