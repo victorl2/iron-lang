@@ -9,3 +9,5 @@ measure true 32
 lit true
 euro lit true
 bad valid false glyphs 0
+bad font image text true true
+bad font image draw lit true

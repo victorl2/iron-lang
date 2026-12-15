@@ -27,7 +27,7 @@ func main() -> Int32 {
     if c == "mouse_set" { Mouse.set_position(Int32(1), Int32(1)) }
     if c == "hide_cursor" { Window.hide_cursor() }
     if c == "set_clipboard" { Window.set_clipboard_text("x") }
-    if c == "screenshot" { Window.take_screenshot("/tmp/iron_raylib_never.png") }
+    if c == "screenshot" { Window.take_screenshot("iron_raylib_never.png") }
     if c == "wait_time" { Window.wait_time(0.01) }
     if c == "image_from_screen" { val i = Window.load_image_from_screen()  i.unload() }
     if c == "close" {

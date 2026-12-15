@@ -3917,6 +3917,18 @@ struct Iron_Image Iron_image_draw_text(struct Iron_Image img, Iron_String text, 
  * internally to look up glyphs).
  */
 
+/* ImageTextEx reads the glyph images of the font it is given and does not
+ * check that there are any: a font whose load failed has none. raylib's
+ * own text drawing falls back to the default font for such a font
+ * (DrawTextEx), and so do these two; with no window there is no default
+ * font either, and the text is empty. */
+static bool iron_rl_font_for_image_text(Font *f) {
+    if (f->glyphs && f->recs && f->glyphCount > 0) return true;
+    if (!IsWindowReady()) return false;
+    *f = GetFontDefault();
+    return f->glyphs && f->recs && f->glyphCount > 0;
+}
+
 struct Iron_Image Iron_image_text_ex(struct Iron_Image self, const struct Iron_Font *font, Iron_String text,
                                       float font_size, float spacing,
                                       struct Iron_Color tint) {
@@ -3926,7 +3938,10 @@ struct Iron_Image Iron_image_text_ex(struct Iron_Image self, const struct Iron_F
     memcpy(&f, font, sizeof(Font));
     memcpy(&c, &tint, sizeof(Color));
     const char *ctext = iron_string_cstr(&text);
-    Image rl = ImageTextEx(f, ctext ? ctext : "", font_size, spacing, c);
+    Image rl = { 0 };
+    if (iron_rl_font_for_image_text(&f)) {
+        rl = ImageTextEx(f, ctext ? ctext : "", font_size, spacing, c);
+    }
     struct Iron_Image out;
     memcpy(&out, &rl, sizeof(struct Iron_Image));
     return out;
@@ -3945,7 +3960,9 @@ struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, const struct Ir
     memcpy(&p,   &position, sizeof(Vector2));
     memcpy(&c,   &tint,     sizeof(Color));
     const char *ctext = iron_string_cstr(&text);
-    ImageDrawTextEx(&src, f, ctext ? ctext : "", p, font_size, spacing, c);
+    if (src.data && iron_rl_font_for_image_text(&f)) {
+        ImageDrawTextEx(&src, f, ctext ? ctext : "", p, font_size, spacing, c);
+    }
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;

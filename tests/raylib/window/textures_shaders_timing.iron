@@ -5,6 +5,7 @@
 -- against the clock with wide margins.
 
 import raylib
+import os
 
 func show(label: String, c: Color) {
     println("{label}: {c.r} {c.g} {c.b} {c.a}")
@@ -18,8 +19,9 @@ func main() -> Int32 {
     -- images
     val img = Image.checked(Int32(16), Int32(16), Int32(8), Int32(8), RED, BLUE)
     println("img {img.width}x{img.height} mip {img.mipmaps}")
-    println("export {img.export("/tmp/iron_raylib_test_export.png")}")
-    val back = Image.load("/tmp/iron_raylib_test_export.png")
+    val file = OS.env_or("IRON_RAYLIB_WORK", ".") + "/iron_raylib_test_export.png"
+    println("export {img.export(file)}")
+    val back = Image.load(file)
     println("reload valid {back.is_valid()} {back.width}x{back.height}")
     show("reload 0,0", back.get_color(Int32(0), Int32(0)))
     show("reload 8,0", back.get_color(Int32(8), Int32(0)))
