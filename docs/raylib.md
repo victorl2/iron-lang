@@ -474,6 +474,18 @@ fonts, textures, shaders, timing and resource lifetimes. The first frame
 is the one compared because raylib's frame time is zero on it, so nothing
 that moves with time has moved yet.
 <!-- /unreleased -->
+<!-- released:
+## Numbers outside a range
+
+In v8.0.0-alpha the binding hands most numbers to raylib as they are, and
+raylib checks few of them. A negative gamepad or touch point index, a byte offset outside a text given to `Text.codepoint_at`,
+`codepoint_next` or `codepoint_previous`, and a count larger than the list
+it comes with (the `Draw` strips, fans and splines, `Mesh.draw_instanced`,
+`Shader.set_value_v`, `Sound.update`, `AudioStream.update`, the
+`data_size` of the `load_from_memory` functions) make raylib read or write
+outside the table, the list or the text: undefined behaviour. Pass only
+numbers inside the range.
+-->
 
 ## Examples
 

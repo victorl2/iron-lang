@@ -205,7 +205,7 @@ Category: [Gamepad](#gamepad) · raylib: `GetGamepadAxisCount / GetGamepadAxisMo
 
 Stick / trigger values in \[-1, 1] (sticks) or \[0, 1] (triggers).
 
-A gamepad number outside 0..3 is a gamepad that is not connected for every `Gamepad` function: `is_available` and the button queries are false, `get_name` is empty, `get_axis_count` is 0 and `get_axis_movement` is the resting value (-1 for a trigger, 0 for a stick).
+<!-- unreleased -->A gamepad number outside 0..3 is a gamepad that is not connected for every `Gamepad` function: `is_available` and the button queries are false, `get_name` is empty, `get_axis_count` is 0 and `get_axis_movement` is the resting value (-1 for a trigger, 0 for a stick).<!-- /unreleased -->
 
 ```iron
 val lx = Gamepad.get_axis_movement(Int32(0), GamepadAxis.LEFT_X)
@@ -246,7 +246,7 @@ Category: [Touch](#touch) · raylib: `GetTouchX / Y / Position / PointId / Point
 
 Multi-touch state (mobile + touch-enabled desktops). Indexed 0..point\_count-1.
 
-raylib tracks 8 touch points. For an index outside 0..7 `get_position` is `(-1, -1)` and `get_point_id` is -1.
+<!-- unreleased -->raylib tracks 8 touch points. For an index outside 0..7 `get_position` is `(-1, -1)` and `get_point_id` is -1.<!-- /unreleased -->
 
 ```iron
 val n = Touch.get_point_count()

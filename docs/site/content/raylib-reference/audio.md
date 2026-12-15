@@ -215,7 +215,7 @@ Category: [Sound](#sound) · raylib: `UpdateSound`
 
 Overwrite the sample buffer with new data. Useful for generated sounds.
 
-The buffer holds frames of two `Float32` (left, right), whatever the format of the wave the sound came from. The count is in frames and is held to what the list has (its length / 2) and to the sound's `frameCount`.
+<!-- unreleased -->The buffer holds frames of two `Float32` (left, right), whatever the format of the wave the sound came from. The count is in frames and is held to what the list has (its length / 2) and to the sound's `frameCount`.<!-- /unreleased -->
 
 ```iron
 val s = Sound.load("assets/bounce.wav")
