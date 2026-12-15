@@ -1,0 +1,73 @@
+-- #1452: what a handler given to foreign code captures is checked where
+-- the handler is made, because the parameter is `threadsafe`. Each handler
+-- below would race with the thread that registered it: one counts in a
+-- `var`, one is re-entered by the library while it tracks its depth, one
+-- reads a flag that teardown writes, and one is a plain function value
+-- whose captures nobody checked.
+extern func fcOpen(handler: threadsafe func(Int, Int) -> Void, threads: Int) -> Int
+extern func fcOpenAll(handlers: [threadsafe func(Int, Int) -> Void]) -> Int
+extern func fcSnapshot() -> Int
+extern func fcClose() -> Int
+
+//iron:noborrow: The adapter holds its own share of the handler from open until close has joined every library thread.
+object Feed {
+    static func open(handler: threadsafe func(Int, Int) -> Void, threads: Int) -> Int {
+        return fcOpen(handler, threads)
+    }
+    static func openAll(handlers: [threadsafe func(Int, Int) -> Void]) -> Int {
+        return fcOpenAll(handlers)
+    }
+    static func snapshot() -> Int { return fcSnapshot() }
+    static func close() -> Int { return fcClose() }
+}
+
+//iron:borrow
+func counting() -> Int {
+    var total = 0
+    Feed.open(func(lane: Int, seq: Int) { total += 1 }, 4) // E0840
+    Feed.close()
+    return total
+}
+
+//iron:borrow
+func reentered() -> Int {
+    var depth = 0
+    var deepest = 0
+    Feed.open(func(lane: Int, seq: Int) { // E0840
+        depth += 1
+        if depth > deepest { deepest = depth }
+        if lane < 8 { Feed.snapshot() }
+        depth -= 1
+    }, 4)
+    Feed.close()
+    return deepest
+}
+
+//iron:borrow
+func racingTeardown() -> Int {
+    var closed = false
+    var late = 0
+    Feed.open(func(lane: Int, seq: Int) { // E0840
+        if closed { late += 1 }
+    }, 4)
+    closed = true
+    Feed.close()
+    return late
+}
+
+//iron:borrow
+func forwarded(handler: func(Int, Int) -> Void) -> Int {
+    return Feed.open(handler, 4) // E0840
+}
+
+//iron:borrow
+func inList() -> Int {
+    var total = 0
+    return Feed.openAll([func(lane: Int, seq: Int) { total += 1 }]) // E0840
+}
+
+func main() {
+    var total = 0
+    println("{counting()} {reentered()} {racingTeardown()} {inList()}")
+    println("{forwarded(func(lane: Int, seq: Int) { total += 1 })}")
+}

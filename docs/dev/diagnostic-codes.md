@@ -117,6 +117,7 @@ the invalid internal state being reported.
 | E0285 | `IRON_ERR_COPY_DUPLICATE` | Object declares more than one `copy`. | Two `copy` blocks in one object. | emitted |
 | E0286 | `IRON_ERR_COPY_OF_NOCOPY_TYPE` | An operation would copy a single-owner value or consume a value lent by the caller, including reading one out of a list or table by copy (binding `m.get(k)`, `values()`, `get_or`, `copy()`, destructuring a tuple binding). The diagnostic identifies the source, operation and nocopy type. | Store a closure that captures a nocopy handle. | emitted |
 | E0840 | `IRON_ERR_THREADSAFE` | A written thread-safety promise fails. The diagnostic identifies the first unsafe field, capture, or type argument. | Store a closure capturing a mutable local in a `threadsafe func() -> Void` field. | emitted |
+| E0841 | `IRON_ERR_FOREIGN_FUNC_NOT_THREADSAFE` | A parameter of an `extern func` hands foreign code a function whose type is not `threadsafe`. Foreign code may call it from any thread, so its captures must be checked. | `extern func register(cb: func(Int) -> Void)` | emitted |
 | E0287 | `IRON_ERR_DROP_NOT_READONLY` | `drop` carries the forbidden readonly modifier. | `readonly drop {}` | emitted |
 | E0288 | `IRON_ERR_DROP_NO_EARLY_RETURN` | `drop` returns before cleanup finishes. | `return` inside `drop`. | emitted |
 | E0289 | `IRON_ERR_PTR_REGIME_MISMATCH` | Checked and unchecked pointer regimes are mixed. | Assign `*T` to `*unchecked T`. | emitted |

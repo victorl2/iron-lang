@@ -1,0 +1,18 @@
+-- Known gap (#1981): E0841 reads the type written in the parameter of an
+-- `extern func`. A function that reaches C in a field of an object is not
+-- seen, so this program is accepted in every mode, and `total` races if
+-- the library calls `onQuote` from a thread of its own. When the rule is
+-- extended, this file moves to tests/compile_fail.
+object Hooks {
+    val onQuote: func(Int) -> Void
+}
+extern func feedRegisterAll(hooks: Hooks) -> Bool
+
+//iron:noborrow: test
+func start(hooks: Hooks) { assert(feedRegisterAll(hooks)) }
+
+func main() {
+    var total = 0
+    start(Hooks(func(seq: Int) { total += seq }))
+    println("{total}")
+}

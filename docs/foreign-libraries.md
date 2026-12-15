@@ -67,15 +67,19 @@ status 3.
 
 An Iron function value is two words, `Iron_Closure { void *env; void (*fn)(void *); }`.
 To call it, cast `fn` to the real signature, which takes the environment
-first and then the parameters in order:
+first and then the parameters in order. The manual specifies this calling
+convention (section 5.8, "Function values given to C"):
 
 | Iron parameter | C parameter |
 |---|---|
 | `Int` | `int64_t` |
+| `Int32`, `UInt8` and the other sized integers | `int32_t`, `uint8_t`, ... |
 | `Float` | `double` |
-| `String` | `Iron_String`, by value |
+| `Bool` | `bool` |
+| `String` | `Iron_String`, by value, lent for the call |
 
-These three are what the test passes; keep a handler to them.
+Keep a handler to these: for any other type the convention is not
+specified. Pass `env` also when it is null.
 
 ```c
 /* threadsafe func(Int, Int, Float, String) -> Void */
@@ -161,11 +165,14 @@ pub object Broker {
 }
 ```
 
-Declare the handler parameter as `threadsafe func`. The compiler then
-rejects a handler that captures a `var` or another value that is not safe
-to use from several threads (`E0840`). With a plain `func` parameter it
-accepts such a handler, and the program has a data race the moment the
-library calls it from a second thread.
+The handler parameter of an `extern func` must be `threadsafe func`; a
+plain `func` there is an error (`E0841`), because the library may call the
+handler from any thread. The compiler then rejects a handler that captures
+a `var` or another value that is not safe to use from several threads
+(`E0840`), and a plain function value passed on from elsewhere, whose
+captures nobody checked. Declare the binding's own parameter `threadsafe`
+too, as above, so the check happens in the application, where the handler
+is written.
 
 The comment after `//iron:noborrow:` is your statement of why the raw
 calls are sound. The borrow checker takes your word for it.
@@ -299,7 +306,8 @@ wine broker.exe
 
 | | Checked by the compiler | On you |
 |---|---|---|
-| A handler's captures are safe on several threads | yes, when the parameter is `threadsafe func` | declaring it `threadsafe` |
+| A handler's captures are safe on several threads | yes: a function parameter of an `extern func` must be `threadsafe` (`E0841`), and the handler is checked where it is made (`E0840`) | nothing |
+| A function hidden from the declaration (a field of an object passed to C, a function stored through a raw pointer) is safe on several threads | no | declaring the field `threadsafe`, or passing the function as a parameter |
 | The handler outlives the registration | no | retain and release in the adapter |
 | The C signature of the handler matches the Iron one | no | the typedef in the adapter |
 | An `extern func` declaration matches the C function | no | the declaration |

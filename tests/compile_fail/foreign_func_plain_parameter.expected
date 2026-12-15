@@ -1,0 +1,1 @@
+error[E0841]: parameter 'cb' of extern func 'feedRegister' takes a function that is not `threadsafe`

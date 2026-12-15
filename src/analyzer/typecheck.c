@@ -15786,6 +15786,41 @@ static bool can_set_global_type(TypeCtx *ctx, Iron_Symbol *sym, Iron_Node *decl)
     return !prelude || iron_scope_lookup_local(prelude, sym->name) != sym;
 }
 
+/* Foreign code may call a function it is given from any thread, at any
+ * time until it lets go of it, and nothing in the program shows when
+ * (#1452). So every function type an `extern func` takes must be
+ * `threadsafe`: the value is then checked where it is made (E0840), in
+ * every mode. This covers a function type written anywhere in the
+ * parameter's type (a list, a tuple, a pointer, a type argument) and the
+ * result of such a function type, which the foreign caller receives. The
+ * parameters of a function type travel the other way and are not covered. */
+static void check_foreign_func_types(TypeCtx *ctx, const Iron_FuncDecl *fd,
+                                     const Iron_Param *p, Iron_Node *node, int depth) {
+    if (!node || node->kind != IRON_NODE_TYPE_ANNOTATION || depth > 64) return;
+    Iron_TypeAnnotation *ann = (Iron_TypeAnnotation *)node;
+    if (ann->is_func) {
+        if (!ann->is_threadsafe) {
+            char msg[384];
+            snprintf(msg, sizeof(msg),
+                     "parameter '%s' of extern func '%s' takes a function that is not `threadsafe`",
+                     p->name ? p->name : "?", fd->name ? fd->name : "?");
+            emit_error(ctx, IRON_ERR_FOREIGN_FUNC_NOT_THREADSAFE, ann->span, msg,
+                       "write `threadsafe func`: foreign code may call the function from any "
+                       "thread, so what it captures must be safe to share");
+        }
+        check_foreign_func_types(ctx, fd, p, ann->func_return, depth + 1);
+        return;
+    }
+    for (int i = 0; i < ann->generic_arg_count; i++)
+        check_foreign_func_types(ctx, fd, p, ann->generic_args[i], depth + 1);
+    for (int i = 0; i < ann->tuple_elem_count; i++)
+        check_foreign_func_types(ctx, fd, p, ann->tuple_elems[i], depth + 1);
+    check_foreign_func_types(ctx, fd, p, ann->array_elem_ann, depth + 1);
+    check_foreign_func_types(ctx, fd, p, ann->pointer_pointee, depth + 1);
+    check_foreign_func_types(ctx, fd, p, ann->rc_inner, depth + 1);
+    check_foreign_func_types(ctx, fd, p, ann->weak_rc_inner, depth + 1);
+}
+
 static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     /* The entry point takes nothing or the command-line arguments,
      * `func main(args: [String])`. */
@@ -15871,6 +15906,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
         Iron_Param *p = (Iron_Param *)fd->params[i];
         param_types[i] = resolve_type_annotation(ctx, p->type_ann);
         p->resolved_type = param_types[i];
+        if (fd->is_extern) check_foreign_func_types(ctx, fd, p, p->type_ann, 0);
     }
 
     /* Phase 33 OQ-02: restore the real global scope now that all annotation
