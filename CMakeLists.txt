@@ -2664,7 +2664,8 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(raylib_headless STATIC src/stdlib/iron_raylib.c
         src/vendor/raylib/rcore.c src/vendor/raylib/raudio.c
-        src/vendor/raylib/rtextures.c src/vendor/raylib/rmodels.c)
+        src/vendor/raylib/rtextures.c src/vendor/raylib/rmodels.c
+        src/vendor/raylib/rtext.c src/vendor/raylib/rshapes.c)
     target_include_directories(raylib_headless PRIVATE src/vendor/raylib)
     target_compile_definitions(raylib_headless PRIVATE PLATFORM_MEMORY GRAPHICS_API_OPENGL_SOFTWARE
         MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_NULL)
@@ -2685,7 +2686,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # What a program can hand a shim: formats, indexes, a material without maps (#1923).
     add_executable(test_raylib_shims tests/unit/test_raylib_shims.c)
     target_link_libraries(test_raylib_shims PRIVATE raylib_headless)
-    add_test(NAME test_stdlib_raylib_shims COMMAND test_raylib_shims)
+    add_test(NAME test_stdlib_raylib_shims COMMAND test_raylib_shims
+        ${CMAKE_SOURCE_DIR}/tests/assets/bounce.wav ${CMAKE_BINARY_DIR})
     set_tests_properties(test_stdlib_raylib_audio_threads test_stdlib_raylib_audio_threads_wav PROPERTIES TIMEOUT 30)
 endif()
 

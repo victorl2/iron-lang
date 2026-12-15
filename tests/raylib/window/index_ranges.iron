@@ -1,0 +1,154 @@
+-- Numbers a program can give where raylib expects an index of one of its
+-- tables, an offset into a text, or a count or a size that goes with a
+-- list (#1944). Each call here was a read or a write outside the table,
+-- the text or the list, or an allocation smaller than what was written
+-- to it. The three programs of the report come first.
+
+import raylib
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.ERROR)
+    Window.init(Int32(320), Int32(240), "index_ranges")
+    val far = Int32(100000000)
+    val back = Int32(-100000000)
+
+    println("axes {Gamepad.get_axis_count(far)}")
+    println("available {Gamepad.is_available(back)}")
+    val (cp, size) = Text.codepoint_next("abc", far)
+    println("cp={cp} size={size}")
+
+    -- Gamepad and touch tables.
+    println("gamepad name '{Gamepad.get_name(back)}' axes {Gamepad.get_axis_count(back)} down {Gamepad.is_button_down(far, GamepadButton.LEFT_FACE_UP)} up {Gamepad.is_button_up(back, GamepadButton.LEFT_FACE_UP)}")
+    println("stick {Gamepad.get_axis_movement(back, GamepadAxis.LEFT_X) == Float32(0.0)} trigger {Gamepad.get_axis_movement(far, GamepadAxis.LEFT_TRIGGER) == Float32(-1.0)}")
+    Gamepad.set_vibration(back, Float32(1.0), Float32(1.0), Float32(0.1))
+    val touch = Touch.get_position(back)
+    println("touch {touch.x == Float32(-1.0) and touch.y == Float32(-1.0)} id {Touch.get_point_id(back)} id {Touch.get_point_id(far)}")
+
+    -- Offsets into a text.
+    val (cp_a, size_a) = Text.codepoint_at("abc", back)
+    val (cp_p, size_p) = Text.codepoint_previous("abc", Int32(0))
+    val (cp_q, size_q) = Text.codepoint_previous("abc", far)
+    val (cp_c, size_c) = Text.codepoint_previous("abc", Int32(3))
+    println("at {cp_a},{size_a} previous {cp_p},{size_p} {cp_q},{size_q} {cp_c},{size_c}")
+
+    -- A font that did not load has no glyph table.
+    val bad = Font.load("/nonexistent/font.ttf")
+    val glyph = bad.get_glyph_info(Int32(65))
+    val rec = bad.get_glyph_atlas_rec(Int32(65))
+    println("glyph {glyph.value} rec {rec.width == Float32(0.0)} index {bad.get_glyph_index(Int32(65))}")
+
+    -- A count larger than its list, and a list with nothing in it.
+    val points: [Vector2] = [Vector2.of(Float32(10.0), Float32(10.0)), Vector2.of(Float32(10.0), Float32(60.0)), Vector2.of(Float32(60.0), Float32(60.0)), Vector2.of(Float32(60.0), Float32(10.0))]
+    val no_points: [Vector2] = []
+    val points3: [Vector3] = [Vector3.of(Float32(0.0), Float32(0.0), Float32(0.0)), Vector3.of(Float32(1.0), Float32(0.0), Float32(0.0)), Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0))]
+    val cam = Camera3D(
+        Vector3.of(Float32(4.0), Float32(4.0), Float32(4.0)),
+        Vector3.of(Float32(0.0), Float32(0.0), Float32(0.0)),
+        Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0)),
+        Float32(45.0),
+        CameraProjection.PERSPECTIVE
+    )
+    Draw.begin()
+    Draw.clear(BLACK)
+    Draw.triangle_fan(points, far, RED)
+    Draw.triangle_strip(points, far, RED)
+    Draw.line_strip(points, far, RED)
+    Draw.spline_linear(points, far, Float32(2.0), RED)
+    Draw.spline_basis(points, far, Float32(2.0), RED)
+    Draw.spline_catmull_rom(points, far, Float32(2.0), RED)
+    Draw.spline_bezier_quadratic(points, far, Float32(2.0), RED)
+    Draw.spline_bezier_cubic(points, far, Float32(2.0), RED)
+    Draw.triangle_fan(no_points, Int32(3), RED)
+    Draw.line_strip(no_points, far, RED)
+    Draw.spline_basis(no_points, far, Float32(2.0), RED)
+    Draw.triangle_fan(points, back, RED)
+    bad.draw_codepoint(Int32(65), Vector2.of(Float32(100.0), Float32(100.0)), Float32(20.0), WHITE)
+    Draw.begin_mode_3d(cam)
+    Draw.triangle_strip_3d(points3, far, RED)
+    Draw.triangle_strip_3d(points3, back, RED)
+    Draw.end_mode_3d()
+    Draw.end()
+    println("drawn")
+
+    -- Mesh generators: a count that wraps the size of the buffers.
+    val m1 = Mesh.sphere(Float32(1.0), Int32(65536), Int32(65536))
+    val m2 = Mesh.sphere(Float32(1.0), Int32(30000), Int32(30000))
+    val m3 = Mesh.hemi_sphere(Float32(1.0), far, far)
+    val m4 = Mesh.cylinder(Float32(1.0), Float32(1.0), far)
+    val m5 = Mesh.cone(Float32(1.0), Float32(1.0), Int32(480000000))
+    val m6 = Mesh.torus(Float32(1.0), Float32(1.0), Int32(65536), Int32(65536))
+    val m7 = Mesh.knot(Float32(1.0), Float32(1.0), far, Int32(3))
+    val m8 = Mesh.poly(Int32(300000000), Float32(1.0))
+    val m9 = Mesh.plane(Float32(1.0), Float32(1.0), Int32(50000), Int32(50000))
+    val m10 = Mesh.plane(Float32(1.0), Float32(1.0), Int32(-5), Int32(2))
+    val m11 = Mesh.plane(Float32(1.0), Float32(1.0), Int32(-5), Int32(-5))
+    println("too large {m1.vertexCount} {m2.vertexCount} {m3.vertexCount} {m4.vertexCount} {m5.vertexCount} {m6.vertexCount} {m7.vertexCount} {m8.vertexCount} {m9.vertexCount} {m10.vertexCount} {m11.vertexCount}")
+    val thin = Image.color(Int32(1), Int32(5), WHITE)
+    val m12 = Mesh.heightmap(thin, Vector3.of(Float32(1.0), Float32(1.0), Float32(1.0)))
+    println("heightmap of 1x5 {m12.vertexCount}")
+    thin.unload()
+    val sphere = Mesh.sphere(Float32(1.0), Int32(16), Int32(16))
+    val plane = Mesh.plane(Float32(1.0), Float32(1.0), Int32(4), Int32(4))
+    val poly = Mesh.poly(Int32(6), Float32(1.0))
+    val cylinder = Mesh.cylinder(Float32(1.0), Float32(1.0), Int32(12))
+    println("made {sphere.vertexCount > Int32(0)} {plane.vertexCount > Int32(0)} {poly.vertexCount > Int32(0)} {cylinder.vertexCount > Int32(0)}")
+
+    -- Mesh.update_buffer: the index of the vertex buffer, and a size
+    -- larger than the list.
+    val bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0)]
+    val no_bytes: [UInt8] = []
+    Mesh.update_buffer(sphere, Int32(7), bytes, Int32(12), Int32(0))
+    Mesh.update_buffer(sphere, far, bytes, Int32(12), Int32(0))
+    Mesh.update_buffer(sphere, back, bytes, Int32(12), Int32(0))
+    Mesh.update_buffer(sphere, Int32(0), bytes, far, Int32(0))
+    Mesh.update_buffer(sphere, Int32(0), no_bytes, Int32(12), Int32(0))
+    Mesh.update_buffer(sphere, Int32(0), bytes, Int32(12), back)
+    Mesh.update_buffer(m1, Int32(0), bytes, Int32(12), Int32(0))
+    println("buffers updated")
+
+    -- Shader.set_value: a list shorter than the uniform, a count larger
+    -- than the list.
+    val fs = "#version 330\nin vec2 fragTexCoord;\nin vec4 fragColor;\nuniform sampler2D texture0;\nuniform vec4 u_tint;\nuniform float u_gains[4];\nout vec4 finalColor;\nvoid main() \{ finalColor = texture(texture0, fragTexCoord) * fragColor * u_tint * u_gains[3]; \}\n"
+    val sh = Shader.load_from_memory("", fs)
+    val tint = sh.get_location("u_tint")
+    val gains = sh.get_location("u_gains")
+    println("shader {sh.is_valid()} locations {tint >= Int32(0)} {gains >= Int32(0)}")
+    sh.set_value(tint, bytes, ShaderUniformDataType.VEC4)
+    sh.set_value(tint, no_bytes, ShaderUniformDataType.VEC4)
+    sh.set_value_v(gains, bytes, ShaderUniformDataType.FLOAT, far)
+    sh.set_value_v(gains, bytes, ShaderUniformDataType.FLOAT, back)
+    sh.set_value_v(gains, no_bytes, ShaderUniformDataType.FLOAT, Int32(4))
+    println("uniforms set")
+    sh.unload()
+
+    -- Text drawn into an image at sizes the scaling divides by.
+    var canvas = Image.color(Int32(64), Int32(32), BLACK)
+    canvas = canvas.draw_text("Ag", Int32(1), Int32(1), Int32(0), WHITE)
+    canvas = canvas.draw_text("Ag", Int32(1), Int32(1), Int32(1), WHITE)
+    canvas = canvas.draw_text("Ag", Int32(1), Int32(1), Int32(-20), WHITE)
+    canvas = canvas.draw_text("Ag", Int32(1), Int32(1), Int32(1000), WHITE)
+    canvas = canvas.draw_text("Ag", Int32(1), Int32(1), far, WHITE)
+    println("canvas {canvas.width}x{canvas.height}")
+    canvas.unload()
+
+    m1.unload()
+    m2.unload()
+    m3.unload()
+    m4.unload()
+    m5.unload()
+    m6.unload()
+    m7.unload()
+    m8.unload()
+    m9.unload()
+    m10.unload()
+    m11.unload()
+    m12.unload()
+    sphere.unload()
+    plane.unload()
+    poly.unload()
+    cylinder.unload()
+    bad.unload()
+    Window.close()
+    println("done")
+    return Int32(0)
+}

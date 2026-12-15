@@ -1,0 +1,17 @@
+axes 0
+available false
+cp=0 size=0
+gamepad name '' axes 0 down false up false
+stick true trigger true
+touch true id -1 id -1
+at 0,0 previous 0,0 0,0 99,1
+glyph 0 rec true index 0
+drawn
+too large 0 0 0 0 0 0 0 0 0 0 0
+heightmap of 1x5 0
+made true true true true
+buffers updated
+shader true locations true true
+uniforms set
+canvas 64x32
+done
