@@ -2473,6 +2473,15 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = _bv->data[--_bv->len];\n");
     } else if (strcmp(m, "clear") == 0) {
+        /* The elements end with the clear, as a list's do (#1785): only
+         * the length was reset, so the strings, handles and objects of a
+         * cleared vector were never released and their drop blocks never
+         * ran. */
+        if (bvec_needs_glue(ctx, bt, false)) {
+            emit_ensure_bvec_glue(ctx, bt, true);
+            iron_strbuf_appendf(sb, "%s_drop(_bv);\n", bv_c);
+            emit_indent(sb, ind + 1);
+        }
         iron_strbuf_appendf(sb, "_bv->len = 0;\n");
     } else if (strcmp(m, "remove") == 0) {
         iron_strbuf_appendf(sb, "int64_t _bi = ");
