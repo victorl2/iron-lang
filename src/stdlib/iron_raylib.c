@@ -84,6 +84,28 @@ __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int, unsigned l
 #define IRON_RL_NEED_WINDOW(call) \
     do { if (!IsWindowReady()) iron_panic_no_window(call); } while (0)
 
+/* A count of items that comes next to a list: the program's number, never
+ * more than the list holds, and 0 for a negative number or an empty list
+ * (#1944). raylib is given the list's pointer and this count and reads
+ * that many items. */
+static int iron_rl_count_in_list(int64_t list_count, int64_t wanted) {
+    if (list_count <= 0 || wanted <= 0) return 0;
+    if (wanted > list_count) wanted = list_count;
+    return wanted > INT32_MAX ? INT32_MAX : (int)wanted;
+}
+
+/* The same for the `data_size` of a list of bytes. */
+static int iron_rl_bytes_in_list(int64_t list_count, int64_t wanted) {
+    return iron_rl_count_in_list(list_count, wanted);
+}
+
+/* raylib takes the length of a buffer as int. A list longer than INT_MAX
+ * cannot be described to it: cast, its length is negative or a small
+ * number. The shims that pass a whole list refuse such a list. */
+static bool iron_rl_list_fits_int(int64_t list_count) {
+    return list_count >= 0 && list_count <= INT32_MAX;
+}
+
 /* Unattended runs (docs/raylib.md, "Running without a person"). Two
  * environment variables, read once when the window opens, let a program
  * with an ordinary `while not Window.should_close()` loop be run by a
@@ -502,8 +524,25 @@ void Iron_mouse_set_cursor(int32_t cursor) {
 
 /* Gamepad (INPUT-08, INPUT-09, INPUT-10) */
 
+/* raylib keeps one row per gamepad (MAX_GAMEPADS, 4), with
+ * MAX_GAMEPAD_BUTTONS (32) buttons and MAX_GAMEPAD_AXES (8) axes in each,
+ * and indexes them with the numbers it is given: GetGamepadAxisCount and
+ * GetGamepadName with no check, the others with a check of the upper
+ * bound only. The numbers are a program's, so each shim checks them and
+ * answers for a number outside the table what raylib answers for a
+ * gamepad that is not connected (#1944). */
+enum { iron_rl_gamepads = 4, iron_rl_gamepad_buttons = 32, iron_rl_gamepad_axes = 8 };
+
+static bool iron_rl_gamepad_in_table(int32_t gamepad) {
+    return gamepad >= 0 && gamepad < iron_rl_gamepads;
+}
+
+static bool iron_rl_gamepad_button_in_table(int32_t gamepad, int32_t button) {
+    return iron_rl_gamepad_in_table(gamepad) && button >= 0 && button < iron_rl_gamepad_buttons;
+}
+
 bool Iron_gamepad_is_available(int32_t gamepad) {
-    return IsGamepadAvailable((int)gamepad);
+    return iron_rl_gamepad_in_table(gamepad) && IsGamepadAvailable((int)gamepad);
 }
 
 /* A copy of raylib's name for the gamepad, and the empty string where
@@ -511,7 +550,7 @@ bool Iron_gamepad_is_available(int32_t gamepad) {
  * (4) names with the number it is given, so a number outside it stops
  * here (#1923). */
 Iron_String Iron_gamepad_get_name(int32_t gamepad) {
-    if (gamepad < 0 || gamepad >= 4) {
+    if (!iron_rl_gamepad_in_table(gamepad)) {
         return iron_string_from_cstr("", 0);
     }
     const char *name = GetGamepadName((int)gamepad);
@@ -522,19 +561,23 @@ Iron_String Iron_gamepad_get_name(int32_t gamepad) {
 }
 
 bool Iron_gamepad_is_button_pressed(int32_t gamepad, int32_t button) {
-    return IsGamepadButtonPressed((int)gamepad, (int)button);
+    return iron_rl_gamepad_button_in_table(gamepad, button) &&
+           IsGamepadButtonPressed((int)gamepad, (int)button);
 }
 
 bool Iron_gamepad_is_button_down(int32_t gamepad, int32_t button) {
-    return IsGamepadButtonDown((int)gamepad, (int)button);
+    return iron_rl_gamepad_button_in_table(gamepad, button) &&
+           IsGamepadButtonDown((int)gamepad, (int)button);
 }
 
 bool Iron_gamepad_is_button_released(int32_t gamepad, int32_t button) {
-    return IsGamepadButtonReleased((int)gamepad, (int)button);
+    return iron_rl_gamepad_button_in_table(gamepad, button) &&
+           IsGamepadButtonReleased((int)gamepad, (int)button);
 }
 
 bool Iron_gamepad_is_button_up(int32_t gamepad, int32_t button) {
-    return IsGamepadButtonUp((int)gamepad, (int)button);
+    return iron_rl_gamepad_button_in_table(gamepad, button) &&
+           IsGamepadButtonUp((int)gamepad, (int)button);
 }
 
 /* GetGamepadButtonPressed returns 0 (UNKNOWN) when the queue is
@@ -548,10 +591,15 @@ int32_t Iron_gamepad_get_button_pressed(void) {
 }
 
 int32_t Iron_gamepad_get_axis_count(int32_t gamepad) {
+    if (!iron_rl_gamepad_in_table(gamepad)) return 0;
     return (int32_t)GetGamepadAxisCount((int)gamepad);
 }
 
 float Iron_gamepad_get_axis_movement(int32_t gamepad, int32_t axis) {
+    if (!iron_rl_gamepad_in_table(gamepad) || axis < 0 || axis >= iron_rl_gamepad_axes) {
+        /* The resting value: a trigger rests at -1, a stick at 0. */
+        return (axis == GAMEPAD_AXIS_LEFT_TRIGGER || axis == GAMEPAD_AXIS_RIGHT_TRIGGER) ? -1.0f : 0.0f;
+    }
     return GetGamepadAxisMovement((int)gamepad, (int)axis);
 }
 
@@ -563,6 +611,7 @@ int32_t Iron_gamepad_set_mappings(Iron_String mappings) {
 }
 
 void Iron_gamepad_set_vibration(int32_t gamepad, float left_motor, float right_motor, float duration) {
+    if (!iron_rl_gamepad_in_table(gamepad)) return;
     SetGamepadVibration((int)gamepad, left_motor, right_motor, duration);
 }
 
@@ -571,15 +620,23 @@ void Iron_gamepad_set_vibration(int32_t gamepad, float left_motor, float right_m
 int32_t Iron_touch_get_x(void) { return (int32_t)GetTouchX(); }
 int32_t Iron_touch_get_y(void) { return (int32_t)GetTouchY(); }
 
+/* raylib has MAX_TOUCH_POINTS (8) touch points and checks the index it is
+ * given against that number only, so a negative one read before its
+ * table. Outside 0..7 the answers are raylib's own for an index too
+ * large: the position (-1, -1) and the id -1 (#1944). */
+enum { iron_rl_touch_points = 8 };
+
 struct Iron_Vector2 Iron_touch_get_position(int32_t index) {
+    struct Iron_Vector2 out = {-1.0f, -1.0f};
+    if (index < 0 || index >= iron_rl_touch_points) return out;
     Vector2 v = GetTouchPosition((int)index);
-    struct Iron_Vector2 out;
     out.x = v.x;
     out.y = v.y;
     return out;
 }
 
 int32_t Iron_touch_get_point_id(int32_t index) {
+    if (index < 0 || index >= iron_rl_touch_points) return -1;
     return (int32_t)GetTouchPointId((int)index);
 }
 
@@ -1098,14 +1155,14 @@ void Iron_draw_triangle_fan(Iron_List_Iron_Vector2 points, int32_t count, struct
     IRON_RL_NEED_WINDOW("Draw.triangle_fan");
     Color c;
     memcpy(&c, &color, sizeof(Color));
-    DrawTriangleFan((const Vector2 *)points.items, (int)count, c);
+    DrawTriangleFan((const Vector2 *)points.items, iron_rl_count_in_list(points.count, count), c);
 }
 
 void Iron_draw_triangle_strip(Iron_List_Iron_Vector2 points, int32_t count, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Draw.triangle_strip");
     Color c;
     memcpy(&c, &color, sizeof(Color));
-    DrawTriangleStrip((const Vector2 *)points.items, (int)count, c);
+    DrawTriangleStrip((const Vector2 *)points.items, iron_rl_count_in_list(points.count, count), c);
 }
 
 /* Spline segment primitives (DRAW2D-15 — fixed-point-count variants) */
@@ -1249,42 +1306,42 @@ void Iron_draw_line_strip(Iron_List_Iron_Vector2 points, int32_t count, struct I
     IRON_RL_NEED_WINDOW("Draw.line_strip");
     Color c;
     memcpy(&c, &color, sizeof(Color));
-    DrawLineStrip((const Vector2 *)points.items, (int)count, c);
+    DrawLineStrip((const Vector2 *)points.items, iron_rl_count_in_list(points.count, count), c);
 }
 
 void Iron_draw_spline_linear(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Draw.spline_linear");
     Color c;
     memcpy(&c, &color, sizeof(Color));
-    DrawSplineLinear((const Vector2 *)points.items, (int)count, thick, c);
+    DrawSplineLinear((const Vector2 *)points.items, iron_rl_count_in_list(points.count, count), thick, c);
 }
 
 void Iron_draw_spline_basis(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Draw.spline_basis");
     Color c;
     memcpy(&c, &color, sizeof(Color));
-    DrawSplineBasis((const Vector2 *)points.items, (int)count, thick, c);
+    DrawSplineBasis((const Vector2 *)points.items, iron_rl_count_in_list(points.count, count), thick, c);
 }
 
 void Iron_draw_spline_catmull_rom(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Draw.spline_catmull_rom");
     Color c;
     memcpy(&c, &color, sizeof(Color));
-    DrawSplineCatmullRom((const Vector2 *)points.items, (int)count, thick, c);
+    DrawSplineCatmullRom((const Vector2 *)points.items, iron_rl_count_in_list(points.count, count), thick, c);
 }
 
 void Iron_draw_spline_bezier_quadratic(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Draw.spline_bezier_quadratic");
     Color c;
     memcpy(&c, &color, sizeof(Color));
-    DrawSplineBezierQuadratic((const Vector2 *)points.items, (int)count, thick, c);
+    DrawSplineBezierQuadratic((const Vector2 *)points.items, iron_rl_count_in_list(points.count, count), thick, c);
 }
 
 void Iron_draw_spline_bezier_cubic(Iron_List_Iron_Vector2 points, int32_t count, float thick, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Draw.spline_bezier_cubic");
     Color c;
     memcpy(&c, &color, sizeof(Color));
-    DrawSplineBezierCubic((const Vector2 *)points.items, (int)count, thick, c);
+    DrawSplineBezierCubic((const Vector2 *)points.items, iron_rl_count_in_list(points.count, count), thick, c);
 }
 
 /* Phase 67 extension: default-font draws (TEXT-07, TEXT-08 default variant).
@@ -3051,11 +3108,21 @@ struct Iron_Image Iron_image_from_screen(struct Iron_Image self) {
 }
 
 /* TEX-03 procedural generators (9 functions) */
+/* The image generators allocate width*height pixels, counted in int and
+ * unchecked: a product that wraps gives a buffer smaller than the size
+ * the image then claims, and a negative one gives none. An image has at
+ * least one pixel, and its four bytes a pixel fit int; for any other size
+ * the generators give the empty image, as a load that failed (#1944). */
+static bool iron_rl_image_size(int32_t width, int32_t height) {
+    return width >= 1 && height >= 1 && (int64_t)width * (int64_t)height <= INT32_MAX / 4;
+}
+
 struct Iron_Image Iron_image_color(struct Iron_Image self, int32_t width, int32_t height, struct Iron_Color color) {
     (void)self;
     Color col;
     memcpy(&col, &color, sizeof(Color));
-    Image src = GenImageColor((int)width, (int)height, col);
+    Image src = { 0 };
+    if (iron_rl_image_size(width, height)) src = GenImageColor((int)width, (int)height, col);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3067,7 +3134,10 @@ struct Iron_Image Iron_image_gradient_linear(struct Iron_Image self, int32_t wid
     Color a, b;
     memcpy(&a, &start,  sizeof(Color));
     memcpy(&b, &finish, sizeof(Color));
-    Image src = GenImageGradientLinear((int)width, (int)height, (int)direction, a, b);
+    Image src = { 0 };
+    if (iron_rl_image_size(width, height)) {
+        src = GenImageGradientLinear((int)width, (int)height, (int)direction, a, b);
+    }
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3079,7 +3149,8 @@ struct Iron_Image Iron_image_gradient_radial(struct Iron_Image self, int32_t wid
     Color i, o;
     memcpy(&i, &inner, sizeof(Color));
     memcpy(&o, &outer, sizeof(Color));
-    Image src = GenImageGradientRadial((int)width, (int)height, density, i, o);
+    Image src = { 0 };
+    if (iron_rl_image_size(width, height)) src = GenImageGradientRadial((int)width, (int)height, density, i, o);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3091,7 +3162,8 @@ struct Iron_Image Iron_image_gradient_square(struct Iron_Image self, int32_t wid
     Color i, o;
     memcpy(&i, &inner, sizeof(Color));
     memcpy(&o, &outer, sizeof(Color));
-    Image src = GenImageGradientSquare((int)width, (int)height, density, i, o);
+    Image src = { 0 };
+    if (iron_rl_image_size(width, height)) src = GenImageGradientSquare((int)width, (int)height, density, i, o);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3103,7 +3175,11 @@ struct Iron_Image Iron_image_checked(struct Iron_Image self, int32_t width, int3
     Color a, b;
     memcpy(&a, &c1, sizeof(Color));
     memcpy(&b, &c2, sizeof(Color));
-    Image src = GenImageChecked((int)width, (int)height, (int)checks_x, (int)checks_y, a, b);
+    /* The size of a check divides each coordinate. */
+    Image src = { 0 };
+    if (iron_rl_image_size(width, height) && checks_x >= 1 && checks_y >= 1) {
+        src = GenImageChecked((int)width, (int)height, (int)checks_x, (int)checks_y, a, b);
+    }
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3111,7 +3187,8 @@ struct Iron_Image Iron_image_checked(struct Iron_Image self, int32_t width, int3
 
 struct Iron_Image Iron_image_white_noise(struct Iron_Image self, int32_t width, int32_t height, float factor) {
     (void)self;
-    Image src = GenImageWhiteNoise((int)width, (int)height, factor);
+    Image src = { 0 };
+    if (iron_rl_image_size(width, height)) src = GenImageWhiteNoise((int)width, (int)height, factor);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3120,8 +3197,10 @@ struct Iron_Image Iron_image_white_noise(struct Iron_Image self, int32_t width, 
 struct Iron_Image Iron_image_perlin_noise(struct Iron_Image self, int32_t width, int32_t height, int32_t offset_x,
                                            int32_t offset_y, float scale) {
     (void)self;
-    Image src = GenImagePerlinNoise((int)width, (int)height,
-                                     (int)offset_x, (int)offset_y, scale);
+    Image src = { 0 };
+    if (iron_rl_image_size(width, height)) {
+        src = GenImagePerlinNoise((int)width, (int)height, (int)offset_x, (int)offset_y, scale);
+    }
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3129,7 +3208,11 @@ struct Iron_Image Iron_image_perlin_noise(struct Iron_Image self, int32_t width,
 
 struct Iron_Image Iron_image_cellular(struct Iron_Image self, int32_t width, int32_t height, int32_t tile_size) {
     (void)self;
-    Image src = GenImageCellular((int)width, (int)height, (int)tile_size);
+    /* The tile size divides the width and the height. */
+    Image src = { 0 };
+    if (iron_rl_image_size(width, height) && tile_size >= 1) {
+        src = GenImageCellular((int)width, (int)height, (int)tile_size);
+    }
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3141,7 +3224,8 @@ struct Iron_Image Iron_image_cellular(struct Iron_Image self, int32_t width, int
 struct Iron_Image Iron_image_text(struct Iron_Image self, int32_t width, int32_t height, Iron_String text) {
     (void)self;
     const char *ctext = iron_string_cstr(&text);
-    Image src = GenImageText((int)width, (int)height, ctext ? ctext : "");
+    Image src = { 0 };
+    if (iron_rl_image_size(width, height)) src = GenImageText((int)width, (int)height, ctext ? ctext : "");
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3276,7 +3360,15 @@ Iron_List_Iron_Color Iron_image_load_palette(struct Iron_Image img, int32_t max_
     Image src;
     memcpy(&src, &img, sizeof(Image));
     int color_count = 0;
-    Color *colors = LoadImagePalette(src, (int)max_palette_size, &color_count);
+    /* The palette is a table of max_palette_size colours, allocated
+     * unchecked and written from entry 0: no table for a size below 1, and
+     * no more entries than the image has pixels (#1944). */
+    Color *colors = NULL;
+    if (src.data && src.width >= 1 && src.height >= 1 && max_palette_size >= 1) {
+        int64_t pixels = (int64_t)src.width * (int64_t)src.height;
+        int size = (int64_t)max_palette_size > pixels ? (int)pixels : (int)max_palette_size;
+        colors = LoadImagePalette(src, size, &color_count);
+    }
     Iron_List_Iron_Color out = {0};
     out.items    = NULL;
     out.count    = 0;
@@ -3434,7 +3526,14 @@ struct Iron_Image Iron_image_alpha_premultiply(struct Iron_Image img) {
 struct Iron_Image Iron_image_blur_gaussian(struct Iron_Image img, int32_t blur_size) {
     Image src;
     memcpy(&src, &img, sizeof(Image));
-    ImageBlurGaussian(&src, (int)blur_size);
+    /* raylib sums blur_size pixels from the start of each row and each
+     * column and reads blur_size before and after each pixel: a negative
+     * size reads outside the image, and so does one larger than a row or
+     * a column, which is held to the shorter of the two (#1944). */
+    if (src.data && src.width >= 1 && src.height >= 1 && blur_size >= 0) {
+        int most = src.width < src.height ? src.width : src.height;
+        ImageBlurGaussian(&src, blur_size > most ? most : (int)blur_size);
+    }
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3443,7 +3542,12 @@ struct Iron_Image Iron_image_blur_gaussian(struct Iron_Image img, int32_t blur_s
 struct Iron_Image Iron_image_resize(struct Iron_Image img, int32_t new_width, int32_t new_height) {
     Image src;
     memcpy(&src, &img, sizeof(Image));
-    ImageResize(&src, (int)new_width, (int)new_height);
+    /* The new size as for a generated image: its byte count is computed
+     * in int (#1944). */
+    if (iron_rl_image_size(new_width, new_height) &&
+        (int64_t)new_width * (int64_t)new_height <= INT32_MAX / 16) {
+        ImageResize(&src, (int)new_width, (int)new_height);
+    }
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3452,7 +3556,7 @@ struct Iron_Image Iron_image_resize(struct Iron_Image img, int32_t new_width, in
 struct Iron_Image Iron_image_resize_nn(struct Iron_Image img, int32_t new_width, int32_t new_height) {
     Image src;
     memcpy(&src, &img, sizeof(Image));
-    ImageResizeNN(&src, (int)new_width, (int)new_height);
+    if (iron_rl_image_size(new_width, new_height)) ImageResizeNN(&src, (int)new_width, (int)new_height);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3464,7 +3568,17 @@ struct Iron_Image Iron_image_resize_canvas(struct Iron_Image img, int32_t new_wi
     Color col;
     memcpy(&src, &img,  sizeof(Image));
     memcpy(&col, &fill, sizeof(Color));
-    ImageResizeCanvas(&src, (int)new_width, (int)new_height, (int)offset_x, (int)offset_y, col);
+    /* The canvas has a size an image can have, and the image, placed at
+     * the offset, has at least one pixel on it: raylib computes the part
+     * to copy as a width and a height that go negative when it has none,
+     * and copies that many bytes (#1944). */
+    if (src.data && src.width >= 1 && src.height >= 1 &&
+        iron_rl_image_size(new_width, new_height) &&
+        (int64_t)new_width * (int64_t)new_height <= INT32_MAX / 16 &&
+        (int64_t)offset_x > -(int64_t)src.width && offset_x < new_width &&
+        (int64_t)offset_y > -(int64_t)src.height && offset_y < new_height) {
+        ImageResizeCanvas(&src, (int)new_width, (int)new_height, (int)offset_x, (int)offset_y, col);
+    }
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3483,7 +3597,16 @@ struct Iron_Image Iron_image_dither(struct Iron_Image img, int32_t r_bpp, int32_
                                      int32_t b_bpp, int32_t a_bpp) {
     Image src;
     memcpy(&src, &img, sizeof(Image));
-    ImageDither(&src, (int)r_bpp, (int)g_bpp, (int)b_bpp, (int)a_bpp);
+    /* Bits for each channel of a 16-bit pixel. raylib refuses a total
+     * above 16, and marks the image with no format for a split it does
+     * not know after converting it; a negative count shifts by it. Only
+     * the three splits raylib has a format for are passed on (#1944). */
+    if (r_bpp >= 0 && g_bpp >= 0 && b_bpp >= 0 && a_bpp >= 0 &&
+        ((r_bpp == 5 && g_bpp == 6 && b_bpp == 5 && a_bpp == 0) ||
+         (r_bpp == 5 && g_bpp == 5 && b_bpp == 5 && a_bpp == 1) ||
+         (r_bpp == 4 && g_bpp == 4 && b_bpp == 4 && a_bpp == 4))) {
+        ImageDither(&src, (int)r_bpp, (int)g_bpp, (int)b_bpp, (int)a_bpp);
+    }
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3858,7 +3981,7 @@ struct Iron_Image Iron_image_draw_triangle_fan(struct Iron_Image img, Iron_List_
     Color col;
     memcpy(&src, &img,   sizeof(Image));
     memcpy(&col, &color, sizeof(Color));
-    ImageDrawTriangleFan(&src, (Vector2 *)points.items, (int)point_count, col);
+    ImageDrawTriangleFan(&src, (Vector2 *)points.items, iron_rl_count_in_list(points.count, point_count), col);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -3870,7 +3993,7 @@ struct Iron_Image Iron_image_draw_triangle_strip(struct Iron_Image img, Iron_Lis
     Color col;
     memcpy(&src, &img,   sizeof(Image));
     memcpy(&col, &color, sizeof(Color));
-    ImageDrawTriangleStrip(&src, (Vector2 *)points.items, (int)point_count, col);
+    ImageDrawTriangleStrip(&src, (Vector2 *)points.items, iron_rl_count_in_list(points.count, point_count), col);
     struct Iron_Image out;
     memcpy(&out, &src, sizeof(struct Iron_Image));
     return out;
@@ -4230,6 +4353,29 @@ struct Iron_Font Iron_font_load(struct Iron_Font self, Iron_String file_name) {
     return out;
 }
 
+/* A list of codepoints for a font loader. raylib reads 95 codepoints
+ * from the pointer when the count is not positive, unless the pointer is
+ * null, in which case it generates the 95 itself: an empty list that
+ * still has its buffer (one that was filled and cleared) must reach it
+ * as null (#1944). A list of more than INT_MAX codepoints is not a list
+ * of codepoints of any font and loads the default set as well. */
+static const int *iron_rl_codepoints(Iron_List_int32_t codepoints, int *count) {
+    if (!codepoints.items || codepoints.count <= 0 || codepoints.count > INT32_MAX) {
+        *count = 0;
+        return NULL;
+    }
+    *count = (int)codepoints.count;
+    return (const int *)codepoints.items;
+}
+
+/* Whether a font has the glyph and rectangle tables raylib indexes. A
+ * font whose load failed has none, and GetGlyphInfo, GetGlyphAtlasRec,
+ * DrawTextCodepoint and DrawTextCodepoints read entry 0 of them without
+ * looking (#1944). */
+static bool iron_rl_font_has_glyphs(const Font *f) {
+    return f->glyphs && f->recs && f->glyphCount > 0 && f->baseSize > 0;
+}
+
 struct Iron_Font Iron_font_load_ex(struct Iron_Font self, Iron_String file_name, int32_t font_size,
                                     Iron_List_int32_t codepoints) {
     (void)self;
@@ -4237,8 +4383,9 @@ struct Iron_Font Iron_font_load_ex(struct Iron_Font self, Iron_String file_name,
     /* codepoints.items is int32_t * (pre-declared in iron_runtime.h:826);
      * raylib's LoadFontEx expects int *. Same type on all 64-bit targets
      * Iron supports. */
-    Font rl = LoadFontEx(cpath ? cpath : "", (int)font_size,
-                         (int *)codepoints.items, (int)codepoints.count);
+    int codepoint_count = 0;
+    const int *cps = iron_rl_codepoints(codepoints, &codepoint_count);
+    Font rl = LoadFontEx(cpath ? cpath : "", (int)font_size, cps, codepoint_count);
     struct Iron_Font out;
     memcpy(&out, &rl, sizeof(struct Iron_Font));
     return out;
@@ -4297,14 +4444,73 @@ bool Iron_font_export_as_code(struct Iron_Font font, Iron_String file_name) {
  * See iron_raylib.h Phase 67 section comment for full defer rationale.
  */
 
+/* Whether GenImageFontAtlas can be given these glyphs and numbers. It
+ * computes the atlas size, the place of every glyph and, for the default
+ * packing, a height it doubles when a row does not fit, all in int and
+ * with no check; a count that is not positive makes it read 95 glyphs;
+ * a packing method other than 0 and 1 leaves the rectangles it returns
+ * unwritten. The same arithmetic is done here in 64 bits, and the atlas is
+ * made only when every step of it stays inside int (#1944). */
+static bool iron_rl_atlas_fits(const GlyphInfo *glyphs, int64_t count, int32_t font_size,
+                               int32_t padding, int32_t pack_method) {
+    if (!glyphs || count <= 0 || count > INT32_MAX) return false;
+    if (font_size <= 0 || padding < 0 || (pack_method != 0 && pack_method != 1)) return false;
+    int64_t total_width = 0;
+    for (int64_t i = 0; i < count; i++) {
+        const Image *im = &glyphs[i].image;
+        if (im->width < 0 || im->height < 0) return false;
+        if (im->width > 0 && im->height > 0 && !im->data) return false;
+        total_width += (int64_t)im->width + 2 * (int64_t)padding;
+        if (total_width > INT32_MAX) return false;
+    }
+    int64_t padded = (int64_t)font_size + 2 * (int64_t)padding;
+    if (total_width == 0 || total_width * padded > INT32_MAX) return false;
+    /* The side raylib chooses: the power of two that holds 1.2 times the
+     * area of the glyphs. Above 32768 its square leaves int. */
+    float total_area = (int)(total_width * padded) * 1.2f;
+    float side = powf(2, ceilf(logf(sqrtf(total_area)) / logf(2)));
+    if (!(side >= 1.0f && side <= 32768.0f)) return false;
+    int64_t width = (int64_t)side;
+    int64_t height = total_area < (float)((width * width) / 2) ? width / 2 : width;
+    /* The finished atlas has two bytes a pixel, counted in int. */
+    if (width * height * 2 > INT32_MAX) return false;
+    if (pack_method == 1) return true;  /* no growth; every write is clipped */
+    int64_t x = padding, y = padding;
+    for (int64_t i = 0; i < count; i++) {
+        int64_t w = glyphs[i].image.width, h = glyphs[i].image.height;
+        if (x >= width - w - 2 * (int64_t)padding) {
+            x = padding;
+            y += padded;
+            if (y > height - font_size - padding) {
+                height *= 2;
+                if (width * height * 2 > INT32_MAX) return false;
+            }
+        }
+        if (y + h > INT32_MAX) return false;
+        x += w + 2 * (int64_t)padding;
+        if (x > INT32_MAX) return false;
+    }
+    return true;
+}
+
 Iron_Tuple_Image__Rectangle_
 Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
                            int32_t padding, int32_t pack_method) {
     (void)self;
     Rectangle *recs_out = NULL;
-    Image rl = GenImageFontAtlas((const GlyphInfo *)glyphs.items, &recs_out,
-                                  (int)glyphs.count, (int)font_size,
-                                  (int)padding, (int)pack_method);
+    Image rl = { 0 };
+    /* What cannot be packed gives the empty image and no rectangles, as
+     * raylib gives for no glyphs at all. */
+    if (iron_rl_atlas_fits((const GlyphInfo *)glyphs.items, glyphs.count, font_size, padding,
+                           pack_method)) {
+        rl = GenImageFontAtlas((const GlyphInfo *)glyphs.items, &recs_out,
+                               (int)glyphs.count, (int)font_size,
+                               (int)padding, (int)pack_method);
+    }
+    if (!rl.data) {
+        free(recs_out);
+        recs_out = NULL;
+    }
 
     /* Build Iron_List_Iron_Rectangle by memcpy'ing each rec into an
      * Iron-owned calloc buffer. raylib allocates recs_out via RL_MALLOC
@@ -4416,6 +4622,9 @@ void Iron_font_draw_codepoint(struct Iron_Font font, int32_t codepoint,
     memcpy(&f, &font,     sizeof(Font));
     memcpy(&p, &position, sizeof(Vector2));
     memcpy(&c, &tint,     sizeof(Color));
+    /* As DrawTextEx does for a font that did not load. */
+    if (!iron_rl_font_has_glyphs(&f)) f = GetFontDefault();
+    if (!iron_rl_font_has_glyphs(&f)) return;
     DrawTextCodepoint(f, (int)codepoint, p, font_size, c);
 }
 
@@ -4431,6 +4640,9 @@ void Iron_font_draw_codepoints(struct Iron_Font font, Iron_List_int32_t codepoin
     memcpy(&c, &tint,     sizeof(Color));
     /* Iron_List_int32_t.items is int32_t *; raylib wants const int *.
      * Same int32==int target-ABI assumption as Plan 67-01 Font.load_ex. */
+    if (!codepoints.items || codepoints.count <= 0 || codepoints.count > INT32_MAX) return;
+    if (!iron_rl_font_has_glyphs(&f)) f = GetFontDefault();
+    if (!iron_rl_font_has_glyphs(&f)) return;
     DrawTextCodepoints(f, (const int *)codepoints.items, (int)codepoints.count,
                         p, font_size, spacing, c);
 }
@@ -4458,8 +4670,12 @@ int32_t Iron_font_get_glyph_index(struct Iron_Font font, int32_t codepoint) {
 struct Iron_GlyphInfo Iron_font_get_glyph_info(struct Iron_Font font, int32_t codepoint) {
     Font f;
     memcpy(&f, &font, sizeof(Font));
-    GlyphInfo rl = GetGlyphInfo(f, (int)codepoint);
-    rl.image = ImageCopy(rl.image);
+    /* A font without glyphs has no glyph to describe: the zero glyph. */
+    GlyphInfo rl = { 0 };
+    if (iron_rl_font_has_glyphs(&f)) {
+        rl = GetGlyphInfo(f, (int)codepoint);
+        rl.image = ImageCopy(rl.image);
+    }
     struct Iron_GlyphInfo out;
     memcpy(&out, &rl, sizeof(struct Iron_GlyphInfo));
     return out;
@@ -4468,7 +4684,8 @@ struct Iron_GlyphInfo Iron_font_get_glyph_info(struct Iron_Font font, int32_t co
 struct Iron_Rectangle Iron_font_get_glyph_atlas_rec(struct Iron_Font font, int32_t codepoint) {
     Font f;
     memcpy(&f, &font, sizeof(Font));
-    Rectangle rv = GetGlyphAtlasRec(f, (int)codepoint);
+    Rectangle rv = { 0 };
+    if (iron_rl_font_has_glyphs(&f)) rv = GetGlyphAtlasRec(f, (int)codepoint);
     struct Iron_Rectangle out;
     memcpy(&out, &rv, sizeof(struct Iron_Rectangle));
     return out;
@@ -4552,28 +4769,70 @@ int32_t Iron_text_codepoint_count(Iron_String text) {
     return (int32_t)GetCodepointCount(iron_string_cstr(&text));
 }
 
+/* The three codepoint readers take a byte offset into the text. raylib is
+ * given a pointer and reads from it (GetCodepointPrevious also walks back
+ * from it) with nothing to tell it where the text starts or ends, so the
+ * offset is checked here against the text's length, which ends at its
+ * first NUL as for the other Text functions (#1944).
+ *
+ * An offset in 0..length reads what raylib reads: at `length` that is the
+ * terminator, codepoint 0. Outside it there is nothing to read and the
+ * answer is (0, 0): no codepoint, and no bytes consumed. A multi-byte
+ * sequence cut short by the end of the text stops at the terminator in
+ * raylib's decoders, which test each continuation byte before the next. */
+static bool iron_rl_text_offset(const char *s, int32_t offset, size_t *len) {
+    *len = strlen(s);
+    return offset >= 0 && (size_t)offset <= *len;
+}
+
 Iron_Tuple_Int32_Int32 Iron_text_codepoint_at(Iron_String text, int32_t offset) {
+    Iron_Tuple_Int32_Int32 out = {0, 0};
+    const char *s = iron_string_cstr(&text);
+    size_t len;
+    if (!iron_rl_text_offset(s, offset, &len)) return out;
     int size = 0;
-    int cp = GetCodepoint(iron_string_cstr(&text) + offset, &size);
-    Iron_Tuple_Int32_Int32 out;
+    int cp = GetCodepoint(s + offset, &size);
     out.v0 = (int32_t)cp;
     out.v1 = (int32_t)size;
     return out;
 }
 
 Iron_Tuple_Int32_Int32 Iron_text_codepoint_next(Iron_String text, int32_t offset) {
+    Iron_Tuple_Int32_Int32 out = {0, 0};
+    const char *s = iron_string_cstr(&text);
+    size_t len;
+    if (!iron_rl_text_offset(s, offset, &len)) return out;
     int size = 0;
-    int cp = GetCodepointNext(iron_string_cstr(&text) + offset, &size);
-    Iron_Tuple_Int32_Int32 out;
+    int cp = GetCodepointNext(s + offset, &size);
     out.v0 = (int32_t)cp;
     out.v1 = (int32_t)size;
     return out;
 }
 
+/* The codepoint that ends just before `offset`. GetCodepointPrevious steps
+ * back over continuation bytes until it finds a byte that is not one, and
+ * nothing stops it at the start of the text: it is called only when such a
+ * byte lies between the start and `offset`. At offset 0 nothing comes
+ * before. */
 Iron_Tuple_Int32_Int32 Iron_text_codepoint_previous(Iron_String text, int32_t offset) {
+    Iron_Tuple_Int32_Int32 out = {0, 0};
+    const char *s = iron_string_cstr(&text);
+    size_t len;
+    if (!iron_rl_text_offset(s, offset, &len) || offset == 0) return out;
+    size_t at = (size_t)offset - 1;
+    while (at > 0 && ((unsigned char)s[at] & 0xc0) == 0x80) at--;
     int size = 0;
-    int cp = GetCodepointPrevious(iron_string_cstr(&text) + offset, &size);
-    Iron_Tuple_Int32_Int32 out;
+    int cp;
+    if (((unsigned char)s[at] & 0xc0) != 0x80) {
+        /* A byte that starts a codepoint lies inside the text: raylib's
+         * own walk back stops on it. */
+        cp = GetCodepointPrevious(s + offset, &size);
+    } else {
+        /* Only continuation bytes back to the start: read from there. */
+        cp = GetCodepointNext(s, &size);
+    }
+    /* Never more bytes than were stepped over. */
+    if ((size_t)size > (size_t)offset - at) size = (int)((size_t)offset - at);
     out.v0 = (int32_t)cp;
     out.v1 = (int32_t)size;
     return out;
@@ -5066,9 +5325,9 @@ struct Iron_Wave Iron_wave_load_from_memory(struct Iron_Wave self, Iron_String f
     (void)self;
     /* Pass Iron_List_uint8_t.items directly — raylib takes
      * `const unsigned char *fileData`. items is already uint8_t *. */
-    Wave rl = LoadWaveFromMemory(iron_string_cstr(&file_type),
-                                  file_data.items,
-                                  (int)data_size);
+    int size = iron_rl_bytes_in_list(file_data.count, data_size);
+    Wave rl = { 0 };
+    if (size > 0) rl = LoadWaveFromMemory(iron_string_cstr(&file_type), file_data.items, size);
     struct Iron_Wave out;
     memcpy(&out, &rl, sizeof(struct Iron_Wave));
     return out;
@@ -5165,7 +5424,20 @@ struct Iron_Wave Iron_wave_format(struct Iron_Wave wave, int32_t sample_rate, in
     /* Same Phase 66-03 mutating-return-by-value shape. */
     Wave local;
     memcpy(&local, &wave, sizeof(Wave));
-    WaveFormat(&local, (int)sample_rate, (int)sample_size, (int)channels);
+    /* WaveFormat converts to float for any sample size other than 8 and
+     * 16 and allocates frames*channels*(size/8) bytes: for a size that is
+     * not 8, 16 or 32 the conversion writes past that. The byte count is a
+     * 32-bit product. The wave is returned as it was for a format raylib
+     * cannot hold (#1944); miniaudio has 254 channels at most. */
+    bool can = local.data && local.frameCount > 0 && local.sampleRate > 0 &&
+               (sample_size == 8 || sample_size == 16 || sample_size == 32) &&
+               sample_rate >= 1 && channels >= 1 && channels <= 254;
+    if (can) {
+        uint64_t frames = (uint64_t)local.frameCount * (uint64_t)sample_rate / local.sampleRate + 2;
+        uint64_t bytes = frames * (uint64_t)channels * (uint64_t)(sample_size / 8);
+        can = bytes <= INT32_MAX;
+    }
+    if (can) WaveFormat(&local, (int)sample_rate, (int)sample_size, (int)channels);
     struct Iron_Wave out;
     memcpy(&out, &local, sizeof(struct Iron_Wave));
     return out;
@@ -5237,7 +5509,10 @@ struct Iron_Sound Iron_sound_alias(struct Iron_Sound source) {
      * outlive every alias, or aliases dangle. */
     Sound rl;
     memcpy(&rl, &source, sizeof(Sound));
-    Sound dup = LoadSoundAlias(rl);
+    /* LoadSoundAlias reads the source's buffer without looking; a sound
+     * that did not load has none, and neither has its alias. */
+    Sound dup = { 0 };
+    if (rl.stream.buffer) dup = LoadSoundAlias(rl);
     struct Iron_Sound out;
     memcpy(&out, &dup, sizeof(struct Iron_Sound));
     return out;
@@ -5394,11 +5669,10 @@ void Iron_sound_set_pan(struct Iron_Sound sound, float pan) {
  * `const void *` (C implicitly converts any object pointer to
  * `void *`; no cast needed).
  *
- * Sample count semantics (raudio.c): sampleCount is the number of
- * individual samples (NOT frames). For stereo 16-bit:
- *   bytes_to_write = sampleCount × sizeof(short) × 2    -- 16-bit
- *   bytes_to_write = sampleCount × sizeof(float)        -- 32-bit
- * raylib internally reinterprets based on sound.stream.sampleSize.
+ * Count semantics (raudio.c, UpdateSound): the count is in frames of the
+ * sound's buffer, which LoadSoundFromWave always makes in the device's
+ * format (AUDIO_DEVICE_FORMAT float, AUDIO_DEVICE_CHANNELS 2): eight
+ * bytes a frame, whatever the wave's own format was.
  *
  * Iron_List element-type mangling: the list type is `Iron_List_float`
  * (emit_type_to_c output for Float32 = "float"). Plan 68-02 SUMMARY
@@ -5411,7 +5685,15 @@ void Iron_sound_update(struct Iron_Sound sound,
                         int32_t sample_count) {
     Sound rl;
     memcpy(&rl, &sound, sizeof(Sound));
-    UpdateSound(rl, data.items, (int)sample_count);
+    /* UpdateSound copies `count` frames into the sound's buffer, which
+     * holds sound.frameCount frames in the device's format (two Float32 a
+     * frame), and checks neither the buffer nor the list: the count is
+     * held to both (#1944). */
+    int frames = iron_rl_count_in_list(data.count / 2, sample_count);
+    if (!rl.stream.buffer || frames <= 0) return;
+    if ((unsigned int)frames > rl.frameCount) frames = (int)rl.frameCount;
+    if (frames <= 0) return;
+    UpdateSound(rl, data.items, frames);
 }
 
 /* ── AUDIO-09 Music load/unload (4 shims) ──────────────────────────── */
@@ -5444,9 +5726,9 @@ struct Iron_Music Iron_music_load_from_memory(struct Iron_Music self, Iron_Strin
                                                 Iron_List_uint8_t data,
                                                 int32_t data_size) {
     (void)self;
-    Music rl = LoadMusicStreamFromMemory(iron_string_cstr(&file_type),
-                                          data.items,
-                                          (int)data_size);
+    int size = iron_rl_bytes_in_list(data.count, data_size);
+    Music rl = { 0 };
+    if (size > 0) rl = LoadMusicStreamFromMemory(iron_string_cstr(&file_type), data.items, size);
     struct Iron_Music out;
     memcpy(&out, &rl, sizeof(struct Iron_Music));
     return out;
@@ -5631,6 +5913,8 @@ int32_t Iron_audio_active_slot_count(void) {
 void Iron_music_seek(struct Iron_Music music, float position) {
     Music rl;
     memcpy(&rl, &music, sizeof(Music));
+    /* A music stream that did not load has no buffer to seek in. */
+    if (!rl.stream.buffer) return;
     SeekMusicStream(rl, position);
 }
 
@@ -5682,9 +5966,14 @@ struct Iron_AudioStream Iron_audiostream_load(struct Iron_AudioStream self, uint
                                                uint32_t sample_size,
                                                uint32_t channels) {
     (void)self;
-    AudioStream rl = LoadAudioStream((unsigned int)sample_rate,
-                                      (unsigned int)sample_size,
-                                      (unsigned int)channels);
+    /* raylib allocates the buffer as float for any sample size other
+     * than 8 and 16 and then writes sampleSize/8 bytes a sample: a stream
+     * with a size that is not 8, 16 or 32 does not load (#1944). */
+    AudioStream rl = { 0 };
+    if (sample_size == 8 || sample_size == 16 || sample_size == 32) {
+        rl = LoadAudioStream((unsigned int)sample_rate, (unsigned int)sample_size,
+                             (unsigned int)channels);
+    }
     struct Iron_AudioStream out;
     memcpy(&out, &rl, sizeof(struct Iron_AudioStream));
     return out;
@@ -5709,7 +5998,15 @@ void Iron_audiostream_update(struct Iron_AudioStream stream,
      * frame_count is the number of FRAMES (interleaved for multi-channel). */
     AudioStream rl;
     memcpy(&rl, &stream, sizeof(AudioStream));
-    UpdateAudioStream(rl, data.items, (int)frame_count);
+    /* raylib reads frame_count frames of channels*(sampleSize/8) bytes
+     * from the list, which holds four bytes an item: the count is held to
+     * what the list has (#1944). */
+    uint64_t frame_bytes = (uint64_t)rl.channels * (rl.sampleSize / 8);
+    if (!rl.buffer || frame_count < 0 || frame_bytes == 0) return;
+    static const float no_data[1] = {0};
+    uint64_t have = data.items && data.count > 0 ? (uint64_t)data.count * 4 / frame_bytes : 0;
+    int frames = (uint64_t)frame_count > have ? (int)have : (int)frame_count;
+    UpdateAudioStream(rl, data.items ? (const void *)data.items : (const void *)no_data, frames);
 }
 
 bool Iron_audiostream_is_processed(struct Iron_AudioStream stream) {
@@ -5768,6 +6065,11 @@ void Iron_audiostream_set_pan(struct Iron_AudioStream stream, float pan) {
 
 void Iron_audiostream_set_buffer_size_default(struct Iron_AudioStream self, int32_t size) {
     (void)self;
+    /* The next stream's buffer is 2*size frames, sized in 32 bits; a
+     * negative or very large size gives a buffer smaller than what is
+     * written to it, or none. Such a size is not taken (#1944). 0 is
+     * raylib's own default. */
+    if (size < 0 || size > (1 << 20)) return;
     SetAudioStreamBufferSizeDefault((int)size);
 }
 
@@ -5776,6 +6078,7 @@ void Iron_audiostream_set_callback(struct Iron_AudioStream self, const struct Ir
     (void)self;
     AudioStream s;
     memcpy(&s, stream, sizeof(s));
+    if (!s.buffer) return;  /* a stream that did not load has no processors */
     lock_audio_registry(&callback_lock);
     AudioCallback fn = audio_cb_alloc(cb);
     if (fn) SetAudioStreamCallback(s, fn);
@@ -5786,6 +6089,7 @@ void Iron_audiostream_attach_processor(struct Iron_AudioStream self, const struc
     (void)self;
     AudioStream s;
     memcpy(&s, stream, sizeof(s));
+    if (!s.buffer) return;  /* a stream that did not load has no processors */
     lock_audio_registry(&callback_lock);
     AudioCallback fn = audio_cb_alloc(cb);
     if (fn) AttachAudioStreamProcessor(s, fn);
@@ -5795,6 +6099,7 @@ void Iron_audiostream_attach_processor(struct Iron_AudioStream self, const struc
 void Iron_audiostream_detach_processor(struct Iron_AudioStream stream) {
     AudioStream s;
     memcpy(&s, &stream, sizeof(s));
+    if (!s.buffer) return;
     lock_audio_registry(&callback_lock);
     for (int i = 0; i < callback_count; i++)
         DetachAudioStreamProcessor(s, g_audio_cb_fns[i]);
@@ -6037,7 +6342,8 @@ void Iron_draw_triangle_strip_3d(Iron_List_Iron_Vector3 points,
     IRON_RL_NEED_WINDOW("Draw.triangle_strip_3d");
     Color c;
     memcpy(&c, &color, sizeof(Color));
-    DrawTriangleStrip3D((const Vector3 *)points.items, (int)count, c);
+    DrawTriangleStrip3D((const Vector3 *)points.items,
+                        iron_rl_count_in_list(points.count, count), c);
 }
 
 void Iron_draw_cube(struct Iron_Vector3 position, float width, float height,
@@ -6379,8 +6685,13 @@ void Iron_mesh_update_buffer(struct Iron_Mesh self, const struct Iron_Mesh *mesh
     (void)self;
     Mesh rm;
     memcpy(&rm, mesh, sizeof(Mesh));
-    UpdateMeshBuffer(rm, (int)index, (const void *)data.items,
-                     (int)data_size, (int)offset);
+    /* UpdateMeshBuffer indexes the mesh's table of vertex buffers
+     * (MAX_MESH_VERTEX_BUFFERS, 7) with `index` and has OpenGL read
+     * data_size bytes of the list (#1944). A mesh that was not uploaded
+     * has no table. */
+    int size = iron_rl_bytes_in_list(data.count, data_size);
+    if (!rm.vboId || index < 0 || index >= 7 || offset < 0 || size <= 0) return;
+    UpdateMeshBuffer(rm, (int)index, (const void *)data.items, size, (int)offset);
 }
 
 void Iron_mesh_unload(struct Iron_Mesh mesh) {
@@ -6490,7 +6801,10 @@ void Iron_mesh_draw_instanced(struct Iron_Mesh self, const struct Iron_Mesh *mes
     Material rmat;
     memcpy(&rm,   mesh,     sizeof(Mesh));
     memcpy(&rmat, material, sizeof(Material));
-    DrawMeshInstanced(rm, rmat, (const Matrix *)transforms.items, (int)instances);
+    /* One transform is read for each instance. */
+    int count = iron_rl_count_in_list(transforms.count, instances);
+    if (count <= 0) return;
+    DrawMeshInstanced(rm, rmat, (const Matrix *)transforms.items, count);
 }
 
 /* MODEL-06: Mesh generation (Plan 70-03 Task 1 probe) — raylib.h:1585
@@ -6522,10 +6836,25 @@ struct Iron_Mesh Iron_mesh_cube(struct Iron_Mesh self, float width, float height
  * probe). Heightmap + Cubicmap also take Image (40 B) + Vector3 (12 B)
  * by value — Template B composition. */
 
+/* The mesh generators size their buffers from the counts they are given,
+ * in int and without a check: a large count wraps to a small buffer the
+ * loops then run past. raylib gives the empty mesh for a count too small
+ * to make a shape (fewer than 3 sides, rings or slices); these shims give
+ * it as well for a count too large (#1944). The limit is what the
+ * generator can address: the parametric shapes and the plane index their
+ * vertices with 16 bits. */
+enum { iron_rl_mesh_points = 65536, iron_rl_mesh_slices = 4096, iron_rl_mesh_sides = 1 << 20 };
+
+static bool iron_rl_mesh_grid(int32_t a, int32_t b, int32_t least) {
+    return a >= least && b >= least &&
+           ((int64_t)a + 1) * ((int64_t)b + 1) <= iron_rl_mesh_points;
+}
+
 struct Iron_Mesh Iron_mesh_poly(struct Iron_Mesh self, int32_t sides, float radius) {
     IRON_RL_NEED_WINDOW("Mesh.poly");
     (void)self;
-    Mesh rl = GenMeshPoly((int)sides, radius);
+    Mesh rl = { 0 };
+    if (sides <= iron_rl_mesh_sides) rl = GenMeshPoly((int)sides, radius);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6534,7 +6863,8 @@ struct Iron_Mesh Iron_mesh_poly(struct Iron_Mesh self, int32_t sides, float radi
 struct Iron_Mesh Iron_mesh_plane(struct Iron_Mesh self, float width, float length, int32_t res_x, int32_t res_z) {
     IRON_RL_NEED_WINDOW("Mesh.plane");
     (void)self;
-    Mesh rl = GenMeshPlane(width, length, (int)res_x, (int)res_z);
+    Mesh rl = { 0 };
+    if (iron_rl_mesh_grid(res_x, res_z, 1)) rl = GenMeshPlane(width, length, (int)res_x, (int)res_z);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6543,7 +6873,8 @@ struct Iron_Mesh Iron_mesh_plane(struct Iron_Mesh self, float width, float lengt
 struct Iron_Mesh Iron_mesh_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices) {
     IRON_RL_NEED_WINDOW("Mesh.sphere");
     (void)self;
-    Mesh rl = GenMeshSphere(radius, (int)rings, (int)slices);
+    Mesh rl = { 0 };
+    if (iron_rl_mesh_grid(rings, slices, 3)) rl = GenMeshSphere(radius, (int)rings, (int)slices);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6552,7 +6883,8 @@ struct Iron_Mesh Iron_mesh_sphere(struct Iron_Mesh self, float radius, int32_t r
 struct Iron_Mesh Iron_mesh_hemi_sphere(struct Iron_Mesh self, float radius, int32_t rings, int32_t slices) {
     IRON_RL_NEED_WINDOW("Mesh.hemi_sphere");
     (void)self;
-    Mesh rl = GenMeshHemiSphere(radius, (int)rings, (int)slices);
+    Mesh rl = { 0 };
+    if (iron_rl_mesh_grid(rings, slices, 3)) rl = GenMeshHemiSphere(radius, (int)rings, (int)slices);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6561,7 +6893,8 @@ struct Iron_Mesh Iron_mesh_hemi_sphere(struct Iron_Mesh self, float radius, int3
 struct Iron_Mesh Iron_mesh_cylinder(struct Iron_Mesh self, float radius, float height, int32_t slices) {
     IRON_RL_NEED_WINDOW("Mesh.cylinder");
     (void)self;
-    Mesh rl = GenMeshCylinder(radius, height, (int)slices);
+    Mesh rl = { 0 };
+    if (slices <= iron_rl_mesh_slices) rl = GenMeshCylinder(radius, height, (int)slices);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6570,7 +6903,8 @@ struct Iron_Mesh Iron_mesh_cylinder(struct Iron_Mesh self, float radius, float h
 struct Iron_Mesh Iron_mesh_cone(struct Iron_Mesh self, float radius, float height, int32_t slices) {
     IRON_RL_NEED_WINDOW("Mesh.cone");
     (void)self;
-    Mesh rl = GenMeshCone(radius, height, (int)slices);
+    Mesh rl = { 0 };
+    if (slices <= iron_rl_mesh_slices) rl = GenMeshCone(radius, height, (int)slices);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6579,7 +6913,8 @@ struct Iron_Mesh Iron_mesh_cone(struct Iron_Mesh self, float radius, float heigh
 struct Iron_Mesh Iron_mesh_torus(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides) {
     IRON_RL_NEED_WINDOW("Mesh.torus");
     (void)self;
-    Mesh rl = GenMeshTorus(radius, size, (int)rad_seg, (int)sides);
+    Mesh rl = { 0 };
+    if (iron_rl_mesh_grid(rad_seg, sides, 3)) rl = GenMeshTorus(radius, size, (int)rad_seg, (int)sides);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6588,7 +6923,8 @@ struct Iron_Mesh Iron_mesh_torus(struct Iron_Mesh self, float radius, float size
 struct Iron_Mesh Iron_mesh_knot(struct Iron_Mesh self, float radius, float size, int32_t rad_seg, int32_t sides) {
     IRON_RL_NEED_WINDOW("Mesh.knot");
     (void)self;
-    Mesh rl = GenMeshKnot(radius, size, (int)rad_seg, (int)sides);
+    Mesh rl = { 0 };
+    if (iron_rl_mesh_grid(rad_seg, sides, 3)) rl = GenMeshKnot(radius, size, (int)rad_seg, (int)sides);
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6601,7 +6937,14 @@ struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Mesh self, const struct Iron_Im
     Vector3 sz;
     memcpy(&hm, heightmap, sizeof(Image));
     memcpy(&sz, &size,      sizeof(Vector3));
-    Mesh rl = GenMeshHeightmap(hm, sz);
+    /* Two triangles for each square of four pixels, counted in int: an
+     * image with a side below 2 has no square (raylib computes a negative
+     * count for it), and the vertex index of a very large one leaves int. */
+    Mesh rl = { 0 };
+    if (hm.data && hm.width >= 2 && hm.height >= 2 &&
+        ((int64_t)hm.width - 1) * ((int64_t)hm.height - 1) * 18 <= INT32_MAX) {
+        rl = GenMeshHeightmap(hm, sz);
+    }
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6614,7 +6957,13 @@ struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Mesh self, const struct Iron_Ima
     Vector3 sz;
     memcpy(&cm, cubicmap,  sizeof(Image));
     memcpy(&sz, &cube_size, sizeof(Vector3));
-    Mesh rl = GenMeshCubicmap(cm, sz);
+    /* Up to 12 triangles of three vertices of three floats a pixel,
+     * counted in int. */
+    Mesh rl = { 0 };
+    if (cm.data && cm.width >= 1 && cm.height >= 1 &&
+        (int64_t)cm.width * (int64_t)cm.height * 12 * 3 * 3 <= INT32_MAX) {
+        rl = GenMeshCubicmap(cm, sz);
+    }
     struct Iron_Mesh out;
     memcpy(&out, &rl, sizeof(struct Iron_Mesh));
     return out;
@@ -6710,7 +7059,14 @@ struct Iron_Model Iron_model_set_mesh_material(struct Iron_Model model,
                                                int32_t mesh_id, int32_t material_id) {
     Model local;
     memcpy(&local, &model, sizeof(Model));
-    SetModelMeshMaterial(&local, (int)mesh_id, (int)material_id);
+    /* raylib checks the two ids against the counts and not against 0: a
+     * negative mesh id wrote before the table, and a negative material id
+     * was stored for the next draw to index the materials with (#1944).
+     * The model is returned as it was, as for an id too large. */
+    if (local.meshMaterial && mesh_id >= 0 && mesh_id < local.meshCount &&
+        material_id >= 0 && material_id < local.materialCount) {
+        SetModelMeshMaterial(&local, (int)mesh_id, (int)material_id);
+    }
     struct Iron_Model out;
     memcpy(&out, &local, sizeof(struct Iron_Model));
     return out;
@@ -6763,6 +7119,20 @@ bool Iron_model_animation_valid(struct Iron_Model model,
     return (bool)(IsModelAnimationValid(rm, ra) != 0);
 }
 
+/* Whether raylib can pose `model` with `frame` of `anim`. It turns the
+ * frame into an index of the animation's keyframes, wrapping one that is
+ * too large and not one below 0, and reads one pose for each bone of the
+ * model from a keyframe that has one for each bone of the animation
+ * (#1944). A frame that is negative, not a number or beyond int, and an
+ * animation made for another skeleton, leave the model as it is. */
+static bool iron_rl_animation_frame(const Model *model, const ModelAnimation *anim, float frame) {
+    if (!model->boneMatrices) return true;  /* raylib does nothing */
+    return anim->keyframeCount > 0 && anim->keyframePoses && model->currentPose &&
+           model->skeleton.bones && model->skeleton.bindPose &&
+           anim->boneCount == model->skeleton.boneCount &&
+           frame >= 0.0f && frame < 2147483520.0f;
+}
+
 void Iron_model_update_animation(struct Iron_Model model,
                                  const struct Iron_ModelAnimation *anim,
                                  float frame) {
@@ -6771,6 +7141,7 @@ void Iron_model_update_animation(struct Iron_Model model,
     ModelAnimation ra;
     memcpy(&rm, &model, sizeof(Model));
     memcpy(&ra, anim,  sizeof(ModelAnimation));
+    if (!iron_rl_animation_frame(&rm, &ra, frame)) return;
     UpdateModelAnimation(rm, ra, frame);
 }
 
@@ -6787,6 +7158,8 @@ void Iron_model_update_animation_ex(struct Iron_Model model,
     memcpy(&rm, &model,  sizeof(Model));
     memcpy(&ra, anim_a, sizeof(ModelAnimation));
     memcpy(&rb, anim_b, sizeof(ModelAnimation));
+    if (!iron_rl_animation_frame(&rm, &ra, frame_a) ||
+        !iron_rl_animation_frame(&rm, &rb, frame_b)) return;
     UpdateModelAnimationEx(rm, ra, frame_a, rb, frame_b, blend);
 }
 
@@ -6955,11 +7328,30 @@ void Iron_shader_set_location(struct Iron_Shader shader, int32_t index, int32_t 
 /* SHADER-03: Scalar / vec uniform setter. `value.items` is already
  * uint8_t *; cast to const void * for raylib's opaque-payload API.
  * ABI-UINT8 pattern from Phase 68-01 (4th live consumer). */
+/* How many values of a uniform type the bytes of a list hold, `wanted` at
+ * most. OpenGL reads four bytes for each component of each value from
+ * the pointer it is given and knows nothing of the list (#1944). 0 for a
+ * type raylib does not know. */
+static int iron_rl_uniform_count(Iron_List_uint8_t bytes, int32_t data_type, int32_t wanted) {
+    int components;
+    switch (data_type) {
+    case SHADER_UNIFORM_FLOAT: case SHADER_UNIFORM_INT: case SHADER_UNIFORM_UINT:
+    case SHADER_UNIFORM_SAMPLER2D: components = 1; break;
+    case SHADER_UNIFORM_VEC2: case SHADER_UNIFORM_IVEC2: case SHADER_UNIFORM_UIVEC2: components = 2; break;
+    case SHADER_UNIFORM_VEC3: case SHADER_UNIFORM_IVEC3: case SHADER_UNIFORM_UIVEC3: components = 3; break;
+    case SHADER_UNIFORM_VEC4: case SHADER_UNIFORM_IVEC4: case SHADER_UNIFORM_UIVEC4: components = 4; break;
+    default: return 0;
+    }
+    if (!bytes.items || bytes.count <= 0) return 0;
+    return iron_rl_count_in_list(bytes.count / (4 * components), wanted);
+}
+
 void Iron_shader_set_value(struct Iron_Shader shader, int32_t loc,
                            Iron_List_uint8_t value, int32_t data_type) {
     IRON_RL_NEED_WINDOW("Shader.set_value");
     Shader rs;
     memcpy(&rs, &shader, sizeof(Shader));
+    if (iron_rl_uniform_count(value, data_type, 1) != 1) return;
     SetShaderValue(rs, (int)loc, (const void *)value.items, (int)data_type);
 }
 
@@ -6970,7 +7362,9 @@ void Iron_shader_set_value_v(struct Iron_Shader shader, int32_t loc,
     IRON_RL_NEED_WINDOW("Shader.set_value_v");
     Shader rs;
     memcpy(&rs, &shader, sizeof(Shader));
-    SetShaderValueV(rs, (int)loc, (const void *)values.items, (int)data_type, (int)count);
+    int have = iron_rl_uniform_count(values, data_type, count);
+    if (have <= 0) return;
+    SetShaderValueV(rs, (int)loc, (const void *)values.items, (int)data_type, have);
 }
 
 /* SHADER-03: Dedicated 64 B Matrix path (Template F — simultaneous
@@ -7030,6 +7424,7 @@ Iron_List_uint8_t Iron_files_load_data(Iron_String path) {
 /* FILE-01: Save + Export (Iron_List_uint8_t INPUT — Phase 68-01 pattern). */
 bool Iron_files_save_data(Iron_String path, Iron_List_uint8_t data) {
     const char *cpath = iron_string_cstr(&path);
+    if (!iron_rl_list_fits_int(data.count)) return false;
     return (bool)(SaveFileData(cpath, (void *)data.items, (int)data.count) != 0);
 }
 
@@ -7264,8 +7659,9 @@ void Iron_files_unload_list(struct Iron_FilePathList list) {
 /* Pitfall 3: raylib heap buffer (RL_CALLOC in rcore.c:2473) — memcpy + MemFree. */
 Iron_List_uint8_t Iron_files_compress(Iron_List_uint8_t data) {
     int comp_size = 0;
-    unsigned char *buf = CompressData((const unsigned char *)data.items,
-                                      (int)data.count, &comp_size);
+    unsigned char *buf = iron_rl_list_fits_int(data.count)
+        ? CompressData((const unsigned char *)data.items, (int)data.count, &comp_size)
+        : NULL;
     Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
@@ -7285,8 +7681,9 @@ Iron_List_uint8_t Iron_files_compress(Iron_List_uint8_t data) {
 /* Pitfall 3: raylib heap buffer (RL_MALLOC + RL_REALLOC in rcore.c:2491). */
 Iron_List_uint8_t Iron_files_decompress(Iron_List_uint8_t data) {
     int orig_size = 0;
-    unsigned char *buf = DecompressData((const unsigned char *)data.items,
-                                        (int)data.count, &orig_size);
+    unsigned char *buf = iron_rl_list_fits_int(data.count)
+        ? DecompressData((const unsigned char *)data.items, (int)data.count, &orig_size)
+        : NULL;
     Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
@@ -7307,8 +7704,9 @@ Iron_List_uint8_t Iron_files_decompress(Iron_List_uint8_t data) {
  * Pitfall 3: raylib heap buffer (RL_MALLOC in rcore.c:2522). */
 Iron_String Iron_files_encode_base64(Iron_List_uint8_t data) {
     int out_size = 0;
-    char *b64 = EncodeDataBase64((const unsigned char *)data.items,
-                                 (int)data.count, &out_size);
+    char *b64 = iron_rl_list_fits_int(data.count)
+        ? EncodeDataBase64((const unsigned char *)data.items, (int)data.count, &out_size)
+        : NULL;
     Iron_String out = b64 ? iron_string_from_cstr(b64, strlen(b64))
                           : iron_string_from_literal("", 0);
     MemFree(b64);
@@ -7338,6 +7736,7 @@ Iron_List_uint8_t Iron_files_decode_base64(Iron_String b64) {
 
 /* Scalar return — no allocation. */
 uint32_t Iron_files_compute_crc32(Iron_List_uint8_t data) {
+    if (!iron_rl_list_fits_int(data.count)) return 0;
     return (uint32_t)ComputeCRC32((unsigned char *)data.items, (int)data.count);
 }
 
@@ -7428,12 +7827,16 @@ struct Iron_Font Iron_font_from_memory(struct Iron_Font self, Iron_String file_t
                                         Iron_List_int32_t codepoints) {
     (void)self;
     const char *cft = iron_string_cstr(&file_type);
-    Font rl = LoadFontFromMemory(cft ? cft : "",
-                                 (const unsigned char *)data.items,
-                                 (int)data_size,
-                                 (int)font_size,
-                                 (int *)codepoints.items,
-                                 (int)codepoints.count);
+    /* `data_size` bytes of the list, and never more than it holds; with
+     * nothing to read there is no font (#1944). */
+    int size = iron_rl_bytes_in_list(data.count, data_size);
+    int codepoint_count = 0;
+    const int *cps = iron_rl_codepoints(codepoints, &codepoint_count);
+    /* raylib's answer for data it cannot read is its default font. */
+    Font rl = size > 0
+        ? LoadFontFromMemory(cft ? cft : "", (const unsigned char *)data.items, size,
+                             (int)font_size, cps, codepoint_count)
+        : GetFontDefault();
     struct Iron_Font out;
     memcpy(&out, &rl, sizeof(struct Iron_Font));
     return out;
@@ -7454,13 +7857,15 @@ Iron_List_Iron_GlyphInfo Iron_font_load_data(struct Iron_Font self, Iron_List_ui
                                               int32_t type) {
     (void)self;
     int glyph_count = 0;
-    GlyphInfo *raw = LoadFontData((const unsigned char *)file_data.items,
-                                  (int)data_size,
-                                  (int)font_size,
-                                  (const int *)codepoints.items,
-                                  (int)codepoints.count,
-                                  (int)type,
-                                  &glyph_count);
+    int size = iron_rl_bytes_in_list(file_data.count, data_size);
+    int codepoint_count = 0;
+    const int *cps = iron_rl_codepoints(codepoints, &codepoint_count);
+    GlyphInfo *raw = NULL;
+    if (size > 0) {
+        raw = LoadFontData((const unsigned char *)file_data.items, size, (int)font_size,
+                           cps, codepoint_count, (int)type, &glyph_count);
+    }
+    if (!raw) glyph_count = 0;
     /* Transfer both the glyph images and their malloc-compatible array. */
     Iron_List_Iron_GlyphInfo out = {0};
     out.items = (struct Iron_GlyphInfo *)raw;
@@ -7474,9 +7879,20 @@ struct Iron_Image Iron_image_load_raw(struct Iron_Image self, Iron_String file_n
                                        int32_t format, int32_t header_size) {
     (void)self;
     const char *cpath = iron_string_cstr(&file_name);
-    Image rl = LoadImageRaw(cpath ? cpath : "",
-                            (int)width, (int)height,
-                            (int)format, (int)header_size);
+    /* LoadImageRaw computes the byte count of width*height pixels of
+     * `format` in int and compares it with the file's size: a negative
+     * count passes, an unknown format counts 0 bytes for an image that
+     * then claims its size, and a header size added to the count wraps.
+     * The image is empty unless the size is one an image can have, the
+     * format is one of raylib's 24 and the header size is not negative
+     * (#1944). 16 bytes is the largest pixel. */
+    Image rl = { 0 };
+    if (width >= 1 && height >= 1 && (int64_t)width * (int64_t)height <= INT32_MAX / 16 &&
+        format >= PIXELFORMAT_UNCOMPRESSED_GRAYSCALE && format <= PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA &&
+        header_size >= 0 &&
+        (int64_t)header_size + GetPixelDataSize((int)width, (int)height, (int)format) <= INT32_MAX) {
+        rl = LoadImageRaw(cpath ? cpath : "", (int)width, (int)height, (int)format, (int)header_size);
+    }
     struct Iron_Image out;
     memcpy(&out, &rl, sizeof(struct Iron_Image));
     return out;
@@ -7488,9 +7904,11 @@ struct Iron_Image Iron_image_load_from_memory(struct Iron_Image self, Iron_Strin
                                                int32_t data_size) {
     (void)self;
     const char *cft = iron_string_cstr(&file_type);
-    Image rl = LoadImageFromMemory(cft ? cft : "",
-                                    (const unsigned char *)file_data.items,
-                                    (int)data_size);
+    int size = iron_rl_bytes_in_list(file_data.count, data_size);
+    Image rl = { 0 };
+    if (size > 0) {
+        rl = LoadImageFromMemory(cft ? cft : "", (const unsigned char *)file_data.items, size);
+    }
     struct Iron_Image out;
     memcpy(&out, &rl, sizeof(struct Iron_Image));
     return out;
@@ -7507,9 +7925,12 @@ Iron_image_load_anim_from_memory(struct Iron_Image self, Iron_String file_type,
     (void)self;
     const char *cft = iron_string_cstr(&file_type);
     int frames = 0;
-    Image rl = LoadImageAnimFromMemory(cft ? cft : "",
-                                        (const unsigned char *)file_data.items,
-                                        (int)data_size, &frames);
+    int size = iron_rl_bytes_in_list(file_data.count, data_size);
+    Image rl = { 0 };
+    if (size > 0) {
+        rl = LoadImageAnimFromMemory(cft ? cft : "", (const unsigned char *)file_data.items,
+                                     size, &frames);
+    }
     Iron_Tuple_Image_Int32 out;
     memcpy(&out.v0, &rl, sizeof(struct Iron_Image));
     out.v1 = (int32_t)frames;
@@ -7549,7 +7970,12 @@ struct Iron_Image Iron_image_kernel_convolution(struct Iron_Image image,
                                                  int32_t kernel_size) {
     Image img;
     memcpy(&img, &image, sizeof(Image));
-    ImageKernelConvolution(&img, kernel.items, (int)kernel_size);
+    /* raylib reads kernel_size values of the list (a square number of
+     * them) and makes a table of as many: the image is returned as it was
+     * for a size the list does not hold (#1944). */
+    if (kernel.items && kernel_size > 0 && (int64_t)kernel_size <= kernel.count) {
+        ImageKernelConvolution(&img, kernel.items, (int)kernel_size);
+    }
     struct Iron_Image out;
     memcpy(&out, &img, sizeof(struct Iron_Image));
     return out;

@@ -1802,6 +1802,12 @@ patch object Text {
 -- Text.codepoint_at: read codepoint at byte-offset. Returns
 -- (codepoint, byteSize). Invalid UTF-8 returns (0x3F, 1) — the '?'
 -- fallback (raylib convention).
+--
+-- The offset of the three readers is a byte offset in 0..length, where
+-- the length ends at the first NUL as for the other Text functions. At
+-- `length` codepoint_at and codepoint_next read the end of the text,
+-- (0, 1). An offset outside 0..length reads nothing and gives (0, 0),
+-- and so does codepoint_previous at offset 0, where nothing comes before.
 
 -- Text.codepoint_next: read next codepoint from byte-offset. Returns
 -- (codepoint, byteSize). Typical iteration pattern:
@@ -2243,6 +2249,10 @@ patch object Mouse {
 -- string and returns the count of new mappings registered.
 -- `get_name` is the empty string for a gamepad raylib has no name for,
 -- and for a number outside 0..3.
+-- A gamepad number outside 0..3 is a gamepad that is not connected:
+-- `is_available` and the button queries are false, `get_axis_count` is 0,
+-- `get_axis_movement` is the resting value (-1 for a trigger, 0 for a
+-- stick) and `set_vibration` does nothing.
 //iron:caps io
 patch object Gamepad {
     //iron:summary main-thread
@@ -3017,10 +3027,11 @@ patch object Sound {
 -- First live ABI-FLOAT32 INPUT consumer in the raylib binding. Mirror
 -- of Plan 68-02's Wave.load_samples ABI-FLOAT32 RETURN path. The shim
 -- passes data.items directly to raylib's UpdateSound as a const void *.
--- sampleCount is the number of individual samples (NOT frames) —
--- raylib reinterprets based on sound.stream.sampleSize (16-bit short
--- or 32-bit float). Callers must match the sample format declared
--- at Sound load time.
+-- A sound's buffer is in the device's format whatever the wave it came
+-- from: frames of two Float32 (left, right). raylib copies sampleCount
+-- frames from the list into it; the count is held to the frames the list
+-- has (its length / 2) and to the sound's frameCount, so a number larger
+-- than either copies what there is.
     readonly func update(data: [Float32], sampleCount: Int32) {}
 }
 

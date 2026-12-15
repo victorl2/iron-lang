@@ -1701,12 +1701,20 @@ void ImageResizeNN(Image *image, int newWidth, int newHeight)
     // Security check to avoid program crash
     if ((image->data == NULL) || (image->width == 0) || (image->height == 0)) return;
 
+    // Iron: a size below 1 divided by zero below, and a pixel count beyond int wrapped the allocation
+    if ((newWidth <= 0) || (newHeight <= 0) || ((long long)newWidth*newHeight > 0x7fffffff/(long long)sizeof(Color))) return;
+
     Color *pixels = LoadImageColors(*image);
-    Color *output = (Color *)RL_MALLOC(newWidth*newHeight*sizeof(Color));
+    if (pixels == NULL) return;
+    Color *output = (Color *)RL_MALLOC((size_t)newWidth*newHeight*sizeof(Color));
+    if (output == NULL) { UnloadImageColors(pixels); return; }
 
     // EDIT: added +1 to account for an early rounding problem
-    int xRatio = (int)((image->width << 16)/newWidth) + 1;
-    int yRatio = (int)((image->height << 16)/newHeight) + 1;
+    // Iron: the ratios and the products are computed in 64 bits (width << 16 leaves int from 32768),
+    // and the source position is held inside the image: with the +1 it reached one row and one
+    // column past it for a large enough upscale
+    long long xRatio = (((long long)image->width << 16)/newWidth) + 1;
+    long long yRatio = (((long long)image->height << 16)/newHeight) + 1;
 
     int x2 = 0;
     int y2 = 0;
@@ -1714,10 +1722,12 @@ void ImageResizeNN(Image *image, int newWidth, int newHeight)
     {
         for (int x = 0; x < newWidth; x++)
         {
-            x2 = ((x*xRatio) >> 16);
-            y2 = ((y*yRatio) >> 16);
+            x2 = (int)((x*xRatio) >> 16);
+            y2 = (int)((y*yRatio) >> 16);
+            if (x2 > image->width - 1) x2 = image->width - 1;
+            if (y2 > image->height - 1) y2 = image->height - 1;
 
-            output[(y*newWidth) + x] = pixels[(y2*image->width) + x2] ;
+            output[((size_t)y*newWidth) + x] = pixels[((size_t)y2*image->width) + x2] ;
         }
     }
 

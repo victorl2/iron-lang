@@ -88,6 +88,8 @@ Category: [Export](#font-export) · raylib: `ExportFontAsCode / GenImageFontAtla
 
 Dump font as C source; pack glyphs into a new atlas image; free glyph table.
 
+`gen_image_atlas` returns the empty image and no rectangles when there is nothing it can pack: no glyphs, a `fontSize` below 1, a negative `padding`, a `packMethod` other than 0 and 1, or sizes whose atlas would not fit raylib's arithmetic (more than 32768 by 16384 pixels).
+
 ```iron
 Font.export_as_code(font, "embedded_font.h")
 ```
@@ -166,6 +168,8 @@ Category: [Glyph](#glyph) · raylib: `GetGlyphIndex / GetGlyphInfo / GetGlyphAtl
 
 Per-codepoint metadata: slot in atlas, full `GlyphInfo` struct, source rectangle in the atlas texture. The returned glyph owns its image. Call `info.image.unload()` after using it.
 
+A font whose load failed has no glyphs: the index is 0, the glyph and the rectangle are zero.
+
 ```iron
 val info = Font.get_glyph_info(font, Int32(0x41))
 ```
@@ -203,6 +207,8 @@ val n = Text.codepoint_count("こんにちは")
 Category: [UTF-8](#utf8) · raylib: `GetCodepoint / Next / Previous`
 
 Cursor-style UTF-8 iteration. Returns (codepoint, byteCount-consumed).
+
+`offset` is a byte offset in 0..length. At `length`, `codepoint_at` and `codepoint_next` read the end of the text and give `(0, 1)`. An offset outside 0..length gives `(0, 0)`: nothing was read. `codepoint_previous` at offset 0 gives `(0, 0)` as well.
 
 ```iron
 val (cp, n) = Text.codepoint_next(text, Int32(0))

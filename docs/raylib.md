@@ -386,6 +386,63 @@ are left to raylib, which answers without touching what is gone:
 
 A window can be opened again after it was closed.
 
+## Numbers outside a range
+
+raylib indexes its own tables, and reads the lists and texts it is given,
+with the numbers that come with them, and checks few of them. The binding
+checks them before raylib sees them, so a number a program computed wrongly
+is never a read or a write outside a table, a list or a text. What such a
+call answers is what the function answers when there is nothing there:
+
+- **An index of one of raylib's tables.** A gamepad outside 0..3 is a
+  gamepad that is not connected: `Gamepad.is_available` and the button
+  queries are false, `get_name` is empty, `get_axis_count` is 0,
+  `get_axis_movement` is the resting value. A touch point outside 0..7 is
+  at `(-1, -1)` with id -1. `Mesh.update_buffer` does nothing for a vertex
+  buffer outside 0..6, and `Model.set_mesh_material` returns the model as
+  it was for a mesh or a material the model does not have.
+- **An offset into a text.** `Text.codepoint_at`, `codepoint_next` and
+  `codepoint_previous` take a byte offset in 0..length; outside it they
+  return `(0, 0)`, no codepoint and no bytes consumed, and so does
+  `codepoint_previous` at offset 0.
+- **A count or a size that comes with a list.** The count is held to the
+  length of the list: `Draw.triangle_fan`, `triangle_strip`, `line_strip`,
+  the five `Draw.spline_*` and `Draw.triangle_strip_3d` (points),
+  `Image.draw_triangle_fan` and `draw_triangle_strip`,
+  `Mesh.draw_instanced` (transforms), `Shader.set_value_v` (values of the
+  uniform's type), `Sound.update` and `AudioStream.update` (frames), and
+  the `data_size` of `Image.load_from_memory`,
+  `Image.load_anim_from_memory`, `Wave.load_from_memory`,
+  `Music.load_from_memory`, `Font.from_memory`, `Font.load_data` and
+  `Mesh.update_buffer`. A list too short for the request does nothing or
+  loads nothing: `Shader.set_value` with fewer bytes than the uniform has,
+  `Image.kernel_convolution` with a `kernel_size` larger than the kernel.
+- **A size raylib computes a buffer from.** An image has at least one
+  pixel and at most 536870911 (four bytes each fit `Int32`): the `Image`
+  generators return the empty image for any other size, as a load that
+  failed does, and `Image.resize`, `resize_nn` and `resize_canvas` return
+  the image as it was. `Image.checked` and `Image.cellular` need a check
+  and a tile size of at least 1. `Image.blur_gaussian` holds its size to
+  the image and does nothing for a negative one; `Image.load_palette`
+  returns no colours for a size below 1; `Image.dither` takes the three
+  splits of 16 bits raylib has a format for (5-6-5-0, 5-5-5-1, 4-4-4-4).
+  The mesh generators return the empty mesh for a count too large to
+  address (65536 points for the sphere, hemisphere, torus, knot and plane,
+  4096 slices for the cylinder and the cone, 1048576 sides for the
+  polygon), as raylib does for one too small. `Wave.format` and
+  `AudioStream.load` take 8, 16 or 32 bits a sample;
+  `AudioStream.set_buffer_size_default` takes 0 to 1048576 frames.
+- **A handle of a load that failed.** `Font.get_glyph_info` and
+  `get_glyph_atlas_rec` return the zero glyph and rectangle,
+  `Font.draw_codepoint` and `draw_codepoints` draw with the default font,
+  `Sound.alias` returns a sound that is not valid, and `Music.seek` and
+  the stream processors do nothing.
+
+These answers are the ones the functions already gave for a number too
+large where raylib did check. Reporting them as failures instead, by the
+convention of [failure-convention.md](failure-convention.md), is the
+subject of #1888.
+
 ## Running without a person
 
 A program with the usual `while not Window.should_close()` loop can be run
