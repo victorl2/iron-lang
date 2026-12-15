@@ -1,0 +1,17 @@
+-- B3 (#1571): the subject is an element of a fixed array, which no run-time
+-- pin protects, and the array is replaced in the arm.
+enum Bag {
+    Items([Int]),
+    None,
+}
+
+func main() {
+    var a: [Bag; 2] = [Bag.Items([1, 2, 3]), Bag.None]
+    match a[0] {
+        Bag.Items(xs) -> {
+            a = [Bag.None, Bag.None]
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+}

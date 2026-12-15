@@ -1642,6 +1642,11 @@ Patterns:
   `Type` and binds it as `name`, giving access to the object's fields. The
   arm takes a single name; a nested pattern in its place is an error (`E0202`).
 
+A binding of an arm is immutable. Whether it is a copy of the payload or a
+view of it inside the subject depends on the payload's type, and an arm
+that views its subject may not replace it while it reads the binding
+(`E0377`, section 6.9.7, "A match arm and its subject").
+
 An arm must be a pattern of the subject's kind: a variant pattern on an
 integer subject, or an arm of any other type that is not an integer
 (`String`, `Float`, `Bool`, `null`, another enum) on an integer or enum
@@ -4848,6 +4853,96 @@ then `width(xs[0], n)`), or pass a copy (`xs[0].copy()`).
 This rule is checked where borrow checking is on (section 6.9.1). A
 program built without it is not checked and can read freed memory in these
 calls.
+
+**A match arm and its subject.** An arm of a `match` that binds a payload
+does not always copy it. A payload that owns a list, a map or a set, that
+is or holds an interface value or a `nocopy` part, or that is a value of a
+recursive enum is read where the subject keeps it, and the binding of an
+arm of a type match on a local variable is the variable itself, read as
+the type the arm names. Such a binding is a *view* of the subject. A
+`String`, a number and an object of plain fields are copied into the arm.
+A subject that is the result of a call, including `m.get(k)` of a map that
+hands out a copy, belongs to the match and cannot be replaced.
+
+An arm may not replace the subject of its `match` while it reads a view:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+enum State {
+    Idle,
+    Running(String, [Int]),
+}
+
+object Runner {
+    var state: State
+    var total: Int
+
+    init() {
+        self.state = State.Running("job", [1, 2, 3])
+        self.total = 0
+    }
+
+    func finish() {
+        match self.state {
+            State.Running(name, steps) -> {
+                self.state = State.Idle
+                self.total = steps.sum()
+            }
+            State.Idle -> println("idle")
+        }
+    }
+}
+
+func main() {
+    var r = Runner()
+    r.finish()
+}
+```
+
+The assignment frees the list `steps` refers to. Finish with the payload
+first (`self.total = steps.sum()`, then `self.state = State.Idle`), or
+copy what is needed (`val kept = steps.copy()`). The rule in full:
+
+- *The subject is a variable or a path of fields* (`s`, `self.state`,
+  `w.slot.state`, a global), and the arm replaces it or a place it lies
+  in: by an assignment, by a function or method it calls, by a lambda
+  written in the arm, by `free` of the object it is a field of. Reading a
+  view after that is `E0377` **on every build**, with or without borrow
+  checking; only `--no-borrow-check` on the command line and
+  `//iron:noborrow` waive it. "After" follows the order of evaluation: an
+  arm that replaces the subject as the last thing it does is accepted, a
+  change in one branch does not count in the other, and a change in a
+  loop counts for the next round. A number or a Boolean read out of a
+  view is a value from then on (`use(steps[0], reset())` is accepted).
+- *What reads a view.* Naming it; a `match` on it or a `for` loop over
+  it; a pointer, a `View` or a function value made out of it (`val p:
+  *Token = t`, `val v = steps.view()`, `val f = func() { ... steps ...
+  }`), wherever that is used; a task that names it, from its `spawn`
+  until it is awaited; and a call that is given the view and itself
+  makes the change (`self.handle(steps)` where `handle` assigns
+  `self.state`): the parameter refers to the payload until the call
+  returns, as for the operands above.
+- *The subject is an element of a growable list, or lies in one*
+  (`xs[i]`, `xs.get(i)`, `rows[i].state`). The list is pinned while an
+  arm that binds a view runs, as it is for the body of a `for` loop over
+  it (section 4.6): removing from it, clearing it, replacing or freeing
+  it, or growing it past its capacity, in the arm or in what it calls,
+  is a panic (`list changed while a pointer to one of its elements is in
+  use`), whether or not the arm reads the payload again. Where borrow
+  checking is on, the change is `E0377` at compile time. An arm that
+  binds no view (`Slot.Empty -> xs.clear()`) is not pinned. Assigning
+  the matched element where it is (`xs[i] = v`), or an element of a
+  fixed array or the array itself, moves no buffer and no pin sees it:
+  it follows the first rule and is an error on every build when a view
+  is read afterwards. The index is not compared, so `xs[j] = v` counts
+  as the element that was matched. A `match` on what `m.get(k)` lends
+  keeps the table pinned in the same way (section 6.7).
+- *A change that only may reach the subject*: through another handle or
+  pointer to the object that holds it, through a `var` parameter that
+  may be given the same variable, or by a function value whose body is
+  not known where it is called. This is `E0377` where borrow checking is
+  on. A program built without it is not checked for these and can read
+  freed memory.
 
 #### 6.9.8 A task shares only what is safe to share
 
@@ -8881,7 +8976,7 @@ codes cited in this manual:
 | E0374 | an unchecked pointer or a direct `extern` call in a borrow-checked function |
 | E0375 | a resource used after a consuming call; a binding used after it was freed, or freed twice; a task handle used after `await` or `take()`; a `Box` unwrapped after `free()`, in a borrow-checked function |
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
-| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
+| E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function |

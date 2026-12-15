@@ -1,0 +1,18 @@
+-- B3 (#1571): the arm replaces the subject and then reads the list it
+-- bound, which the assignment freed.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+func main() {
+    var b = Bag.Items([1, 2, 3])
+    match b {
+        Bag.Items(xs) -> {
+            b = Bag.None
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+    println("end")
+}

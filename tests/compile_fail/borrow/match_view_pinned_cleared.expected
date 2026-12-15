@@ -1,0 +1,1 @@
+error[E0377]: `xs` is changed while an arm of a `match` on `xs[..]` reads the payload in place

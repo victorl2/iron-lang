@@ -2739,6 +2739,81 @@ Evidence at the time of the change: the generated test's `operand` area
 break the rule was checked under valgrind with the compiler before the
 change, which accepted all of them.
 
+### A match arm that views its subject (#1571)
+
+`borrow_operands.c` ("A match arm that views its subject"), a client of
+the flow engine (`borrow_flow.h`) run after the operand rule on the same
+change lists. The fact is in the generated C: the binding of an arm is
+`_v18 = _v10.data.Items._0`, a list header, an object or an interface
+value read out of the subject without a copy or a retain, when the
+payload owns a list, is or holds an interface value or a `nocopy` part, or
+is a value of a recursive enum (`iron_type_pattern_views_payload` and
+`iron_type_enum_has_boxed_payload` in `types.c`, which lowering and the
+rule share), and the binding of a type match on a local is the local,
+read through a cast. `self.state = State.Idle` in the arm frees what
+`steps` refers to. It was accepted in every mode and valgrind reports the
+read; a type match read the new value as the old type.
+
+The state of the flow is four bits for each match: the subject was
+replaced and nothing stops the program (`always`); it may have been
+(`checked`); an arm that binds a view is running (`active`); a task that
+reads a view was started (`task`). A view is the binding of such an arm,
+the bindings of a `match` on a view, the variable of a `for` loop over
+one, and a `val`, a `var` or an assigned local whose type can carry a
+reference (a pointer, a `View`, a function value, an object with such a
+field) and whose value mentions a view. Changes are the ones the operand
+rule lists (`node_changes`, `callee_changes`, `change_hits`), plus `free`.
+
+| Case | Verdict | Why |
+|------|---------|-----|
+| The same variable is changed (by name, by a callee that is given it, by a lambda written in the arm) and a view is read afterwards, is lent to the call that makes the change, or is read by a task that was not awaited | `E0377` on every build (`iron_borrow_violation_always`) | nothing stops the program at run time; decided on #1571 |
+| The list the subject is an element of, or a place around that list, is changed while an arm that binds a view runs | pinned at run time for that arm (`$iter_pin` in `hir_to_lir.c`, the pin of `for`); `E0377` with the checker, at the change, with or without a later read | the pin does not wait for a read, and what the checker accepts must not stop at it |
+| The matched element is assigned where it is, or the subject is an element of a fixed array | as the first row | no buffer moves and no pin sees it |
+| The change only may reach the subject: a handle or pointer to a value of its type, a `var` parameter beside the subject, a function value | `E0377` with the checker only | the operand rule's "may" (`change_hits`); a default build is not checked for it |
+| The subject is a temporary: a call's result, a getter, `m.get(k)` of a map that copies | no rule | the match owns it (`iron_hir_expr_is_place`) |
+
+`--no-borrow-check` on the command line (not the manifest's `off`) and
+`//iron:noborrow` waive the every-build error: `borrow_witness.c` and the
+memory test below build the rejected programs that way to show what they
+do.
+
+Which lists are pinned is decided twice and must agree: `match_subject_lists`
+in `hir_to_lir.c` and `pinned_step` in `borrow_operands.c` (a growable list
+that is a place to read again; `reads_only` mirrors
+`match_place_reads_only`). The generated test fails when they differ: a
+subject the rule takes for pinned that is not stops nothing and reads
+freed memory.
+
+The clear and free helpers of a list of lists and of a list of handles
+(`emit_helpers.c`) did not check the pin. `hs.clear()` under `match
+hs[0].state` with `hs: [shared Box]` let go of the object the arm was
+reading; they check it now, as the helpers of every other list do.
+
+Known limits, each with a fixture or a line in the generated test:
+
+- The index is not compared: `xs[j] = v` under `match xs[i]` is the
+  element matched. An arm that assigns another element and then reads the
+  payload is rejected.
+- A lambda written in the arm counts where it is written, whether or not
+  it is called before the read.
+- A task that reads a view keeps reading it until its handle is awaited;
+  with two such tasks, or one without a handle, until the function ends.
+- A callee that is given the view and changes the subject is rejected
+  whether or not it reads its parameter after the change: the summary of
+  a function does not order its reads and its changes.
+- The "may" row is not checked in a default build
+  (`tests/compile_fail/borrow/match_view_may_*.iron` read freed memory
+  when built without the checker).
+- The subject is the variable of a `for` loop and the element is assigned
+  in place: the hole of #1538 (the loop variable), which this rule
+  inherits and does not close.
+
+Evidence at the time of the change: `tests/integration/borrow_match_view_memcheck.sh`
+builds every `match_view_*` fixture with `--no-borrow-check` and requires
+a valgrind error or the pin's panic, and runs the accepted near misses
+clean; the generated test's `matchview` area (`prog_fuzz_borrow_matchview`,
+seeds of its own).
+
 ### Globals of a library in its consumers (#1612)
 
 A stub declares the `pub` globals of its library, so a consumer names

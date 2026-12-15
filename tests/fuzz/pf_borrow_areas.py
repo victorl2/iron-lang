@@ -3221,6 +3221,350 @@ def area_hcopy(g):
     return b
 
 
+def area_matchview(g):
+    """A match arm that reads a payload in place after its subject was
+    replaced (#1571).
+
+    `payload` is what the arm binds: a list, an object with a list field, a
+    nocopy object, a value of a recursive enum (all read where the subject
+    keeps them), or a String, which is copied into the arm. `subject` is
+    what the match is on: a local, a field of a local object, a field of
+    the receiver, a global, a `var` parameter, an element of a list or a
+    field of one. `op` is the change: the subject assigned, the object or
+    the list around it replaced, the list cleared or popped. `depth` is
+    where the change is written: the arm, a function, a function that calls
+    it, a closure bound to a `val`, a lambda given to a function. `read` is
+    how the arm reads the payload afterwards: directly, in a nested match,
+    in the next round of a loop, as an operand of the call whose later
+    operand makes the change (`operand`; a number read out of it there is a
+    value before the change, `operandval`), by a callee that is given it,
+    makes the change and reads its parameter (`lent`), through a pointer
+    or a `View` made out of it (`ptr`, `viewof`), in a task started before
+    the change (`task`).
+
+    What is expected (`g.expect`):
+      always   an error on every build: the check without a flag rejects it
+      pinned   the list the subject is an element of is changed: accepted
+               without a flag, E0377 with the checker, and the run stops at
+               the pin of the list
+      may      the twin of a `var` parameter is changed, which may be the
+               same variable: E0377 with the checker, and the run, which
+               gives two variables, goes to its end
+      pinned_branch  the same change in a branch the run does not take:
+               E0377 with the checker, and the run goes to its end
+    Near misses (`g.safe`), which are exact and run to their end: the change
+    is the last thing the arm does (`last`), the arm reads a copy it made
+    first (`copy`) (both only when the change is not of a pinned list: the
+    pin holds for the whole arm), the twin of the subject is changed (`other`), the change
+    comes after the match (`after`), the change and the read are in two
+    branches (`branch`), and a payload that is copied (`copied`)."""
+    g.family = 'matchview'
+    payload = g.pick('list', 'list', 'obj', 'nocopy', 'rec', 'str')
+    subject = g.pick('local', 'local', 'objfield', 'self', 'global', 'varparam', 'elem', 'elem',
+                     'elemfield')
+    near = g.pick(None, None, None, 'last', 'copy', 'other', 'after', 'branch')
+    if payload == 'str':
+        near = 'copied'
+    if payload in ('nocopy', 'rec') and near == 'copy':
+        near = 'last'
+    read = g.pick('direct', 'direct', 'nested', 'loop', 'operand', 'operandval', 'lent', 'ptr',
+                  'viewof', 'task')
+    if payload == 'rec' and read == 'nested':
+        read = 'direct'
+    if read == 'operand' and payload == 'nocopy':
+        read = 'operandval'
+    if read in ('lent', 'ptr', 'viewof', 'task'):
+        # the payload given to a callee that makes the change and then reads
+        # its parameter; a pointer or a `View` made out of it and read after
+        # the change; a task that reads it while the arm makes the change
+        fits = {'lent': payload in ('list', 'obj', 'rec') and
+                        subject in ('global', 'self', 'local', 'objfield'),
+                'ptr': payload in ('obj', 'nocopy'),
+                'viewof': payload == 'list',
+                'task': payload in ('list', 'obj')}[read]
+        if not fits:
+            read = 'direct'
+        elif near in ('last', 'copy', 'branch'):
+            near = None
+
+    # the enum, a value of it with payload, one without, and how a view `v`
+    # is read to a number
+    if payload == 'list':
+        g.tops.append('enum MBag {\n    Full([Int]),\n    Empty\n}')
+        full, got = 'MBag.Full([1, 2, 3])', lambda v: f'{v}[0]'
+    elif payload == 'obj':
+        g.tops.append('object MJob {\n    val n: Int\n    val steps: [Int]\n}')
+        g.tops.append('enum MBag {\n    Full(MJob),\n    Empty\n}')
+        full, got = 'MBag.Full(MJob(1, [1, 2, 3]))', lambda v: f'{v}.steps[0]'
+    elif payload == 'nocopy':
+        g.tops.append('nocopy object MTok {\n    val n: Int\n    val steps: [Int]\n}')
+        g.tops.append('enum MBag {\n    Full(MTok),\n    Empty\n}')
+        full, got = 'MBag.Full(MTok(1, [1, 2, 3]))', lambda v: f'{v}.steps[0]'
+    elif payload == 'rec':
+        g.tops.append('enum MBag {\n    Full(MBag, Int),\n    Empty\n}')
+        g.tops.append('func mdepth(b: MBag) -> Int {\n    match b {\n        MBag.Full(inner, n) -> return n + mdepth(inner)\n'
+                      '        MBag.Empty -> return 1\n    }\n    return 0\n}')
+        full, got = 'MBag.Full(MBag.Full(MBag.Empty, 2), 1)', lambda v: f'mdepth({v})'
+    else:
+        g.tops.append('enum MBag {\n    Full(String),\n    Empty\n}')
+        g.tops.append('func mname(i: Int) -> String {\n    return "name number {i} long enough for the heap"\n}')
+        full, got = 'MBag.Full(mname(1))', lambda v: f'{v}.len()'
+    pattern = 'MBag.Full(v, k)' if payload == 'rec' else 'MBag.Full(v)'
+    g.tops.append('func mbeat(n: Int) {\n}')
+    g.tops.append('func mrun(f: func() -> Void) {\n    f()\n}')
+    g.tops.append('func mpair(a: Int, b: Int) -> Int {\n    return a + b\n}')
+    ptype = {'list': '[Int]', 'obj': 'MJob', 'nocopy': 'MTok', 'rec': 'MBag', 'str': 'String'}[payload]
+    if read == 'operand':
+        g.tops.append(f'func mhold(xs: {ptype}, n: Int) -> Int {{\n    return {got("xs")} + n\n}}')
+    b = Body()
+
+    # the subject and its twin as the scenario names them, and the changes
+    whole = None           # the object or the list the subject lies in
+    if subject == 'local':
+        b.line(f'var ms = {full}')
+        b.line(f'var mq = {full}')
+        subj, twin = 'ms', 'mq'
+    elif subject == 'global':
+        g.tops.append(f'var gms = {full}')
+        g.tops.append(f'var gmq = {full}')
+        subj, twin = 'gms', 'gmq'
+    elif subject in ('objfield', 'self'):
+        g.tops.append(f'object MHold {{\n    var s: MBag\n    var q: MBag\n    init() {{\n'
+                      f'        self.s = {full}\n        self.q = {full}\n    }}\n}}')
+        if subject == 'objfield':
+            b.line('var mh = MHold()')
+            subj, twin, whole = 'mh.s', 'mh.q', 'mh'
+        else:
+            subj, twin = 'self.s', 'self.q'
+    elif subject == 'varparam':
+        subj, twin = 'ms', 'mq'
+    elif subject == 'elem':
+        b.line('var mxs: [MBag] = []')
+        b.line(f'mxs.push({full})')
+        b.line('var mqs: [MBag] = []')
+        b.line(f'mqs.push({full})')
+        at = g.pick('[0]', '[0]', '.get(0)')
+        subj, twin, whole = f'mxs{at}', 'mqs[0]', 'mxs'
+    else:
+        g.tops.append(f'object MRow {{\n    var s: MBag\n    init() {{\n        self.s = {full}\n    }}\n}}')
+        b.line('var mrows: [MRow] = []')
+        b.line('mrows.push(MRow())')
+        b.line('var mquiet: [MRow] = []')
+        b.line('mquiet.push(MRow())')
+        subj, twin, whole = 'mrows[0].s', 'mquiet[0].s', 'mrows'
+
+    ops = ['assign', 'assign']
+    if subject == 'objfield':
+        ops.append('whole')
+    if subject in ('elem', 'elemfield'):
+        ops += ['clear', 'pop', 'relist', 'clear']
+    op = g.pick(*ops)
+    if op == 'pop' and read == 'loop':
+        op = 'clear'     # a second `pop` of a list of one stops the run by itself
+    target = twin if near == 'other' else subj
+    target = target.replace('.get(0)', '[0]')
+    if op == 'assign':
+        change = f'{target} = MBag.Empty'
+    elif op == 'whole':
+        change = 'mh = MHold()'
+    else:
+        lst = whole if near != 'other' else ('mqs' if subject == 'elem' else 'mquiet')
+        change = f'{lst}.clear()' if op == 'clear' else f'{lst}.pop()' if op == 'pop' else f'{lst} = []'
+    pinned = op in ('clear', 'pop', 'relist')
+    if near == 'other' and op == 'whole':
+        change = 'mh.q = MBag.Empty'
+
+    # where the change is written
+    local = subject in ('local', 'objfield', 'elem', 'elemfield', 'varparam')
+    depths = ['body', 'body', 'closure', 'lambda'] if local else \
+             ['body', 'body', 'callee', 'callee2', 'closure', 'lambda']
+    if subject == 'varparam':
+        # a closure may not capture a `var` parameter (E0271)
+        depths = ['body', 'body', 'helper', 'helper']
+        if read in ('operand', 'operandval'):
+            read = 'direct'
+    if subject in ('elem', 'elemfield'):
+        # a closure bound to a `val` may not capture a local list (E0328)
+        depths = ['body', 'body', 'lambda']
+        if read in ('operand', 'operandval'):
+            read = 'direct'
+    depth = g.pick(*depths)
+    if read in ('operand', 'operandval'):
+        # the change is a later operand of the call that is given the view
+        # (`operand`), or a number read out of it (`operandval`)
+        depth = 'operand'
+    if read in ('lent', 'ptr', 'viewof', 'task'):
+        depth = 'body'
+    if depth == 'helper' and (op != 'assign' or near == 'other'):
+        depth = 'body'
+    stmt = change
+    if depth in ('callee', 'callee2'):
+        if subject == 'self':
+            method = f'    func mwork() {{\n        {change}\n    }}'
+            if depth == 'callee2':
+                method += '\n    func mwork2() {\n        self.mwork()\n    }'
+            hold = next(i for i, t in enumerate(g.tops) if t.startswith('object MHold'))
+            g.tops[hold] = g.tops[hold][:-1] + method + '\n}'
+            stmt = 'self.mwork2()' if depth == 'callee2' else 'self.mwork()'
+        else:
+            g.tops.append(f'func mwork() {{\n    {change}\n}}')
+            if depth == 'callee2':
+                g.tops.append('func mwork2() {\n    mwork()\n}')
+            stmt = 'mwork2()' if depth == 'callee2' else 'mwork()'
+    elif depth == 'closure':
+        stmt = 'mdo()'
+    elif depth == 'lambda':
+        stmt = f'mrun(func() {{\n    {change}\n}})'
+    elif depth == 'helper':
+        g.tops.append('func mreset(var x: MBag) {\n    x = MBag.Empty\n}')
+        stmt = f'mreset({subj})'
+    elif depth == 'operand':
+        if subject == 'self':
+            hold = next(i for i, t in enumerate(g.tops) if t.startswith('object MHold'))
+            g.tops[hold] = g.tops[hold][:-1] + f'    func mchange() -> Int {{\n        {change}\n        return 1\n    }}\n}}'
+            stmt = None
+        elif local:
+            stmt = None
+        else:
+            g.tops.append(f'func mchange() -> Int {{\n    {change}\n    return 1\n}}')
+            stmt = None
+
+    g.tag(payload, subject, op, depth, read, near or 'breaks')
+    lines = Body(b.depth)
+    if depth == 'closure':
+        lines.line(f'val mdo = func() {{\n    {change}\n}}')
+    if depth == 'operand' and local:
+        lines.line(f'val mchange = func() -> Int {{\n    {change}\n    return 1\n}}')
+    lines.open(f'match {subj}')
+    lines.open(f'{pattern} ->')
+    use = got('v')
+    call_change = 'self.mchange()' if subject == 'self' else 'mchange()'
+    if near == 'copy':
+        lines.line('val kept = v.copy()')
+        use = got('kept')
+    if read in ('lent', 'ptr', 'viewof', 'task'):
+        if read == 'lent':
+            eat = f'{change}\n    return {got("xs")}'
+            if subject == 'global':
+                g.tops.append(f'func meat(xs: {ptype}) -> Int {{\n    {eat}\n}}')
+            elif subject == 'self':
+                hold = next(i for i, t in enumerate(g.tops) if t.startswith('object MHold'))
+                g.tops[hold] = g.tops[hold][:-1] + f'    func meat(xs: {ptype}) -> Int {{\n    {eat}\n    }}\n}}'
+            else:
+                lines.lines.insert(0, f'val meat = func(xs: {ptype}) -> Int {{\n    {eat}\n}}')
+            call = 'self.meat(v)' if subject == 'self' else 'meat(v)'
+            lines.line(f'mbeat({use})' if near == 'after' else f'mbeat({call})')
+        elif read == 'ptr':
+            lines.line(f'val mp: *{ptype} = v')
+            if near != 'after':
+                lines.line(stmt)
+            lines.line('mbeat(mp.steps[0])')
+        elif read == 'viewof':
+            lines.line('val mw = v.view()')
+            if near != 'after':
+                lines.line(stmt)
+            lines.line('mbeat(mw[0])')
+        else:
+            lines.line(f'val mt = spawn("mt") {{\n    mbeat({use})\n}}')
+            if near != 'after':
+                lines.line(stmt)
+            lines.line('await mt')
+    elif depth == 'operand':
+        if near == 'last':
+            lines.line(f'mbeat(mpair({call_change}, 1))')
+        elif near == 'after':
+            lines.line(f'mbeat({use})')
+        elif near == 'branch':
+            lines.open('if g_flip() == 0')
+            lines.line(f'mbeat({call_change})')
+            lines.close(' else {')
+            lines.depth += 1
+            lines.line(f'mbeat({use})')
+            lines.close()
+        elif read == 'operand':
+            lines.line(f'mbeat(mhold({"kept" if near == "copy" else "v"}, {call_change}))')
+        else:
+            lines.line(f'mbeat(mpair({use}, {call_change}))')
+    elif near == 'last':
+        lines.line(f'mbeat({use})')
+        lines.line(stmt)
+    elif near == 'after':
+        lines.line(f'mbeat({use})')
+    elif near == 'branch':
+        lines.open('if g_flip() == 0')
+        lines.line(stmt)
+        lines.close(' else {')
+        lines.depth += 1
+        lines.line(f'mbeat({use})')
+        lines.close()
+    elif read == 'nested' and payload in ('obj', 'nocopy', 'list', 'str') and near != 'copy':
+        lines.line(stmt)
+        lines.open(f'match {twin.replace(".get(0)", "[0]")}' if near == 'other' and False else 'match mprobe()')
+        lines.line(f'MBag.Full(w{", k2" if payload == "rec" else ""}) -> mbeat({use})')
+        lines.line(f'MBag.Empty -> mbeat({use})')
+        lines.close()
+        g.tops.append(f'func mprobe() -> MBag {{\n    return MBag.Empty\n}}')
+    elif read == 'loop':
+        lines.line('var mi = 0')
+        lines.open('while mi < 2')
+        lines.line(f'mbeat({use})')
+        lines.line(stmt)
+        lines.line('mi += 1')
+        lines.close()
+    else:
+        lines.line(stmt)
+        lines.line(f'mbeat({use})')
+    lines.close()
+    lines.line('MBag.Empty -> mbeat(0)')
+    lines.close()
+    if near == 'after':
+        lines.line(f'mbeat({call_change})' if depth == 'operand' else stmt)
+    if near == 'branch':
+        g.tops.append('var g_flips = 0\nfunc g_flip() -> Int {\n    g_flips += 1\n    return g_flips % 2\n}')
+
+    # the scenario runs in a method of the object, or in a function that
+    # takes the subject by reference
+    if subject == 'self':
+        at = next(i for i, t in enumerate(g.tops) if t.startswith('object MHold'))
+        body = '\n'.join('    ' + x for x in lines.lines)
+        scene = f'    func mscene() {{\n{body}\n    }}\n'
+        g.tops[at] = g.tops[at][:-1] + scene + '}'
+        b.line('var mh = MHold()')
+        b.line('mh.mscene()')
+    elif subject == 'varparam':
+        body = '\n'.join(lines.lines)
+        g.tops.append(f'func mscene(var ms: MBag, var mq: MBag) {{\n{body}\n}}')
+        b.line(f'var ma = {full}')
+        b.line(f'var mb = {full}')
+        b.line('mscene(ma, mb)')
+    else:
+        b.lines.extend(lines.lines)
+    b.line('println("done")')
+    g.safe = near is not None
+    g.must = False
+    # A list is pinned for the whole of an arm that views the payload, as
+    # it is for the body of a `for` loop: a change of it there is E0377
+    # with the checker and stops the run, whether or not the arm reads the
+    # payload afterwards (`last`, `copy`). In one of two branches the
+    # checker still rejects it and the run does not reach it.
+    if read == 'operandval' and near is None:
+        # a number read out of the payload before the change is a value
+        g.safe = not pinned
+        g.expect = 'pinned' if pinned else 'safe'
+    elif pinned and near in ('last', 'copy'):
+        g.safe = False
+        g.expect = 'pinned'
+    elif pinned and near == 'branch':
+        g.expect = 'pinned_branch'
+    elif subject == 'varparam' and near == 'other':
+        # two `var` parameters may be given the same variable: the checker
+        # takes the twin for the subject, and this run gives it two
+        g.expect = 'may'
+    else:
+        g.expect = 'safe' if g.safe else 'pinned' if pinned else 'always'
+    return b
+
+
 AREAS = {'lang': area_lang, 'iter2': area_iter, 'conc': area_conc, 'shapes': area_shapes,
          'views': area_views, 'comptime': area_comptime, 'stdlib': area_stdlib}
 # against the 11 of pf_borrow's own families (life 5, iter 3, consume 2,
@@ -3231,7 +3575,7 @@ OLD = {'life': 5, 'iter': 3, 'consume': 2, 'pinned': 1}
 # the seeds above stay what they were (the test `prog_fuzz_borrow_operands`).
 OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_chanreach,
        'wide': area_wide, 'blocks': area_blocks, 'clash': area_clash, 'values': area_values,
-       'elempath': area_elempath, 'hcopy': area_hcopy}
+       'elempath': area_elempath, 'hcopy': area_hcopy, 'matchview': area_matchview}
 
 
 def choose(g):
@@ -3286,6 +3630,34 @@ def settle(g, res):
         elif not g.safe and st in ('clean', 'reject_ran'):
             st = res['status'] = 'missed'
             res['detail'] = f'the program was built to abort and ran to its end ({",".join(g.tags)})'
+    if g.family == 'matchview':
+        # the breaks and the near misses are exact (area_matchview)
+        want = getattr(g, 'expect', None)
+        if want == 'safe':
+            if st in ('rejected', 'false_reject'):
+                res['status'] = 'over_reject'
+        elif want == 'always':
+            # an error on every build: the check without a flag rejects it
+            if st != 'rejected' or res.get('code') != 'E0377':
+                res['detail'] = f'built to read a freed payload and not rejected without a flag ({",".join(g.tags)}): {st}'
+                st = res['status'] = 'missed'
+        elif want == 'may':
+            if st != 'false_reject' or res.get('code') != 'E0377':
+                res['detail'] = f'the twin of a `var` parameter changed and not rejected with the checker ({",".join(g.tags)}): {st}'
+                st = res['status'] = 'missed'
+            else:
+                st = res['status'] = 'agree'
+        elif want == 'pinned_branch':
+            if st not in ('agree', 'false_reject'):
+                res['detail'] = f'a pinned list changed in an arm that views its element and not rejected with the checker ({",".join(g.tags)}): {st}'
+                st = res['status'] = 'missed'
+            elif st == 'false_reject':
+                st = res['status'] = 'agree'
+        elif st != 'agree':
+            # accepted without a flag, rejected with the checker, and the
+            # run stops at the pin of the list
+            res['detail'] = f'built to stop at the pin of the list and did not ({",".join(g.tags)}): {st}'
+            st = res['status'] = 'missed'
     if g.family == 'chanreach' and g.safe and st == 'false_reject' and 'chan_outlives' not in g.tags:
         # the near misses are exact: the local outlives the channel
         res['status'] = 'over_reject'

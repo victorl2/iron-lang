@@ -1,0 +1,24 @@
+-- B3 (#1571): the payload is given to a function that calls another one,
+-- which replaces the global the match is on, and then reads its parameter.
+enum Bag {
+    Items([Int]),
+    None,
+}
+
+var bag = Bag.Items([1, 2, 3])
+
+func reset() {
+    bag = Bag.None
+}
+
+func show(xs: [Int]) {
+    reset()
+    println("{xs[0]}")
+}
+
+func main() {
+    match bag {
+        Bag.Items(xs) -> show(xs)
+        Bag.None -> println("none")
+    }
+}

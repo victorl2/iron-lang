@@ -189,6 +189,56 @@ func main() {
 parts of a string interpolation and a receiver against its arguments
 (manual section 6.9.7).
 
+**A match arm that replaces its subject (`E0377`).** An arm that binds a
+payload holding a list, an interface value or a `nocopy` object reads it
+inside the subject, without a copy. Replace the subject after the last use
+of the payload, or copy what is needed first:
+
+```iron
+enum State {
+    Idle,
+    Running(String, [Int]),
+}
+
+object Runner {
+    var state: State
+    var total: Int
+
+    init() {
+        self.state = State.Running("job", [1, 2, 3])
+        self.total = 0
+    }
+
+    func finish() {
+        match self.state {
+            State.Running(name, steps) -> {
+                self.total = steps.sum()
+                self.state = State.Idle
+            }
+            State.Idle -> println("idle")
+        }
+    }
+}
+
+func main() {
+    var r = Runner()
+    r.finish()
+    println("{r.total}")
+}
+```
+
+```output
+6
+```
+
+With the two statements of the arm the other way round, `steps` would be
+read after the assignment freed it. When the subject is a variable or a
+field, this is an error on every build, with the checker on or off. When
+it is an element of a list (`match jobs[i]`), the list cannot lose
+elements, be replaced or grow past its capacity while such an arm runs:
+with the checker that is `E0377`, without it the program stops with a
+panic (manual section 6.9.7).
+
 ## Vouch for a function that needs raw memory
 
 A checked function may not call C directly or touch `*unchecked T`,

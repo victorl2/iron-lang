@@ -15,6 +15,7 @@ typedef struct {
 } BorrowPathRule;
 
 static _Thread_local Iron_BorrowMode g_default = IRON_BORROW_OFF;
+static _Thread_local bool            g_waived;   /* `--no-borrow-check` was given */
 static _Thread_local BorrowPathRule  g_rules[IRON_BORROW_PATH_MAX];
 static _Thread_local int             g_rule_count;
 
@@ -40,6 +41,7 @@ void iron_borrow_config_reset(void) {
     for (int i = 0; i < g_rule_count; i++) free(g_rules[i].prefix);
     g_rule_count = 0;
     g_default = IRON_BORROW_OFF;
+    g_waived = false;
     changed_clear();
     g_changed_only = false;
 }
@@ -154,6 +156,9 @@ bool iron_borrow_decl_changed(const Iron_Node *decl) {
 void iron_borrow_config_set_default(Iron_BorrowMode mode) { g_default = mode; }
 
 Iron_BorrowMode iron_borrow_config_default(void) { return g_default; }
+
+void iron_borrow_config_set_waived(bool waived) { g_waived = waived; }
+bool iron_borrow_config_waived(void) { return g_waived; }
 
 bool iron_borrow_config_add_path(const char *prefix, Iron_BorrowMode mode) {
     if (!prefix || !prefix[0] || g_rule_count >= IRON_BORROW_PATH_MAX) return false;

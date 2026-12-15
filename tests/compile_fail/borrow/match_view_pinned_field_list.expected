@@ -1,0 +1,1 @@
+error[E0377]: `self.rows` is changed while an arm of a `match` on `self.rows[..].b` reads the payload in place

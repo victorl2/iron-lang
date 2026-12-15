@@ -453,9 +453,11 @@ static int ironc_main(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--borrow-check") == 0) {
             iron_borrow_config_set_default(IRON_BORROW_ON);
+            iron_borrow_config_set_waived(false);
             iron_borrow_config_set_changed_only(false);
         } else if (strcmp(argv[i], "--no-borrow-check") == 0) {
             iron_borrow_config_set_default(IRON_BORROW_OFF);
+            iron_borrow_config_set_waived(true);
             iron_borrow_config_set_changed_only(false);
         } else if (strcmp(argv[i], "--borrow-base") == 0 ||
                    strncmp(argv[i], "--borrow-base=", 14) == 0) {
@@ -467,6 +469,7 @@ static int ironc_main(int argc, char **argv) {
             /* On for what changed since the base revision, whose lines
              * `--borrow-changed` gives (borrow_config.h). */
             iron_borrow_config_set_default(IRON_BORROW_ON);
+            iron_borrow_config_set_waived(false);
             iron_borrow_config_set_changed_only(true);
         } else if (strncmp(argv[i], "--borrow-changed=", 17) == 0) {
             const char *why = NULL;
@@ -493,6 +496,7 @@ static int ironc_main(int argc, char **argv) {
                 return 1;
             }
             iron_borrow_config_set_default(borrow_mode);
+            iron_borrow_config_set_waived(false);
             iron_borrow_config_set_changed_only(false);
         } else if (strncmp(argv[i], "--borrow-cache-dir=", 19) == 0) {
             /* Written by `iron`: where the package keeps borrow-check results. */

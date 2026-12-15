@@ -194,7 +194,8 @@ static void account(Iron_BorrowFunc *fn, Iron_Arena *arena, int code, Iron_Span 
 /* A violation is an error only where the checker is enforced. */
 static void emit(const Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
                  const Iron_BorrowViolation *v) {
-    if (fn->enforcement.vouched || fn->enforcement.mode == IRON_BORROW_OFF) return;
+    if (fn->enforcement.vouched) return;
+    if (fn->enforcement.mode == IRON_BORROW_OFF && (!v->always || iron_borrow_config_waived())) return;
     Iron_DiagLevel level = v->code == IRON_WARN_BORROW_EMPTY_LIST ? IRON_DIAG_WARNING : IRON_DIAG_ERROR;
     iron_diag_emit_path(diags, arena, level, v->code, v->span, v->message, v->label,
                         v->related_span, v->related_label, NULL, v->hint, v->steps,
@@ -255,10 +256,17 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
                 for (int k = 0; k < found[i].step_count; k++)
                     iron_borrow_note_step(fn, found[i].steps[k].role, found[i].steps[k].span,
                                           found[i].steps[k].label);
-                iron_borrow_violation_labeled(fn, arena, diags, found[i].code, found[i].span,
-                                              found[i].message, found[i].label,
-                                              found[i].related_span, found[i].related_label,
-                                              found[i].hint);
+                /* An error of every build is one when it is replayed. */
+                if (found[i].always)
+                    iron_borrow_violation_always(fn, arena, diags, found[i].code, found[i].span,
+                                                 found[i].message, found[i].label,
+                                                 found[i].related_span, found[i].related_label,
+                                                 found[i].hint);
+                else
+                    iron_borrow_violation_labeled(fn, arena, diags, found[i].code, found[i].span,
+                                                  found[i].message, found[i].label,
+                                                  found[i].related_span, found[i].related_label,
+                                                  found[i].hint);
             }
             result->loaded++;
             fn->loaded = true;
@@ -502,19 +510,35 @@ static void build_steps(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_BorrowViola
     v->step_count = n;
 }
 
-void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
-                                   int code, Iron_Span span, const char *message,
-                                   const char *label, Iron_Span related_span,
-                                   const char *related_label, const char *hint) {
+static void violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                      int code, Iron_Span span, const char *message,
+                      const char *label, Iron_Span related_span,
+                      const char *related_label, const char *hint, bool always) {
     if (!fn || fn->stamp == IRON_BORROW_STAMP_FOREIGN) { if (fn) fn->noted_count = 0; return; }
     Iron_BorrowViolation v = { code, span, message, label, related_span, related_label, hint,
-                               NULL, 0 };
+                               NULL, 0, always };
     build_steps(fn, arena, &v);
     /* Kept for the end of the pass when the pass is running; if it cannot
      * be kept it is reported now, and the function is not cached. */
     bool kept = fn->log && log_add(fn->log, arena, &v);
     if (code != IRON_WARN_BORROW_EMPTY_LIST) account(fn, arena, code, span, message);
     if (!kept) emit(fn, arena, diags, &v);
+}
+
+void iron_borrow_violation_labeled(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                                   int code, Iron_Span span, const char *message,
+                                   const char *label, Iron_Span related_span,
+                                   const char *related_label, const char *hint) {
+    violation(fn, arena, diags, code, span, message, label, related_span, related_label, hint,
+              false);
+}
+
+void iron_borrow_violation_always(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                                  int code, Iron_Span span, const char *message,
+                                  const char *label, Iron_Span related_span,
+                                  const char *related_label, const char *hint) {
+    violation(fn, arena, diags, code, span, message, label, related_span, related_label, hint,
+              true);
 }
 
 /* ── Report ──────────────────────────────────────────────────────────────── */

@@ -45,10 +45,6 @@ reject/objects/lost_update_map_value.iron accepted:on #1831
 reject/objects/lost_update_map_value.iron accepted:strict #1831
 reject/collections/add_alerts_in_map_loop.iron accepted:on #1833
 reject/collections/add_alerts_in_map_loop.iron accepted:strict #1833
-reject/enums/match_replaces_state.iron accepted:on #1571
-reject/enums/match_replaces_state.iron accepted:strict #1571
-reject/enums/match_reset_through_method.iron accepted:on #1571
-reject/enums/match_reset_through_method.iron accepted:strict #1571
 reject/strings/narrowed_field_cleared_by_call.iron accepted:on #1672
 reject/strings/narrowed_field_cleared_by_call.iron accepted:strict #1672
 reject/closures/handler_subscribes_during_emit.iron accepted:on #1740

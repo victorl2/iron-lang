@@ -2083,6 +2083,19 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "borrow_operands_memcheck (OK|SKIPPED)")
     endif()
+    # A match arm that reads a payload in place after its subject was
+    # replaced (#1571): rejected on every build, and the same programs read
+    # freed memory, or stop at a run-time pin, when built with
+    # --no-borrow-check; the near misses run clean.
+    if(NOT WIN32)
+        add_test(
+            NAME test_borrow_match_view_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/borrow_match_view_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_borrow_match_view_memcheck PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "borrow_match_view_memcheck (OK|SKIPPED)")
+    endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -3152,6 +3165,20 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_hcopy PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=hcopy")
+    # A match arm that reads a payload in place and the subject of the match
+    # replaced (#1571): the payload a list, an object, a nocopy object, a
+    # recursive enum; the subject a local, a field, a global, a `var`
+    # parameter, an element of a list; the change in the arm, in a callee,
+    # in a closure; the payload read directly, through a pointer or a
+    # `View`, by a callee it is lent to, by a task. Seeds of their own. A
+    # break that is accepted and a near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_matchview
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchview 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_matchview_runtime)
+    set_tests_properties(prog_fuzz_borrow_matchview PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=matchview")
     # The same pointer with more drawn (#1639): where the channel reaches
     # (another task, a closure, a callee), a `shared` handle, an object that
     # carries the pointer, bodies inside one another. A program the rule

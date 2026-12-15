@@ -59,6 +59,7 @@ typedef struct {
     uint32_t span[4];      /* line (relative to the function's), col, end line, end col */
     uint32_t related[4];   /* the same; all 0 when there is none */
     bool     has_related;
+    bool     always;        /* an error on every build (Iron_BorrowViolation.always) */
     char    *message, *label, *related_label, *hint;   /* malloc'd or NULL */
     /* The loan path: the role of each step (an index into STEP_ROLES), its
      * span relative to the function as above, and its label. */
@@ -90,7 +91,7 @@ typedef struct {
 /* A table larger than this drops what the current run did not use. */
 #define TABLE_MAX_ENTRIES 131072
 #define TABLE_MAGIC       0x43425249u   /* "IRBC" */
-#define TABLE_FORMAT      2u
+#define TABLE_FORMAT      3u
 #define TABLE_FILE        "table-v1.bin"
 
 static void entry_free(Entry *e) {
@@ -192,6 +193,7 @@ static void table_parse(Table *t, const unsigned char *data, size_t n) {
             v->code = (int)rd_u32(&r);
             for (int j = 0; j < 4; j++) v->span[j] = rd_u32(&r);
             v->has_related = rd_u32(&r) != 0;
+            v->always = rd_u32(&r) != 0;
             for (int j = 0; j < 4; j++) v->related[j] = rd_u32(&r);
             v->message = rd_str(&r);
             v->label = rd_str(&r);
@@ -298,6 +300,7 @@ static void table_save(Table *t, const char *dir) {
             wr_u32(&w, (uint32_t)v->code);
             for (int j = 0; j < 4; j++) wr_u32(&w, v->span[j]);
             wr_u32(&w, v->has_related ? 1u : 0u);
+            wr_u32(&w, v->always ? 1u : 0u);
             for (int j = 0; j < 4; j++) wr_u32(&w, v->related[j]);
             wr_str(&w, v->message);
             wr_str(&w, v->label);
@@ -471,6 +474,7 @@ bool iron_borrow_cache_lookup(Iron_BorrowCache *cache, const Iron_BorrowKeys *ke
                         const StoredViolation *v = &e->violations[i];
                         memset(&out[i], 0, sizeof(out[i]));
                         out[i].code = v->code;
+                        out[i].always = v->always;
                         out[i].span = span_at(fn, v->span);
                         if (v->has_related) out[i].related_span = span_at(fn, v->related);
                         out[i].message = arena_dup(arena, v->message);
@@ -539,6 +543,7 @@ void iron_borrow_cache_store(Iron_BorrowCache *cache, uint64_t key, uint64_t lay
         StoredViolation *v = &e.violations[i];
         e.count = i + 1;
         v->code = src->code;
+        v->always = src->always;
         v->has_related = src->related_span.line != 0;
         if (!span_rel(fn, src->span, v->span) ||
             (v->has_related && !span_rel(fn, src->related_span, v->related))) {

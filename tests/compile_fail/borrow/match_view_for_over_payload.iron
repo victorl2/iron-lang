@@ -1,0 +1,36 @@
+-- B3 (#1571): a loop over the list the arm bound, whose body replaces the
+-- subject: the next round reads the freed list.
+enum State {
+    Idle,
+    Running(String, [Int]),
+}
+
+object Runner {
+    var state: State
+    var total: Int
+
+    init() {
+        self.state = State.Running("job", [1, 2, 3])
+        self.total = 0
+    }
+
+    func walk() {
+        match self.state {
+            State.Running(name, steps) -> {
+                for s in steps {
+                    if s == 2 {
+                        self.state = State.Idle
+                    }
+                    self.total += s
+                }
+            }
+            State.Idle -> println("idle")
+        }
+    }
+}
+
+func main() {
+    var q = Runner()
+    q.walk()
+    println("{q.total}")
+}

@@ -1,0 +1,23 @@
+-- B3 (#1571): the object the subject is a field of is replaced.
+enum Inner {
+    Items([Int]),
+    None
+}
+
+object Wrap {
+    var i: Inner
+    init() {
+        self.i = Inner.Items([1, 2, 3])
+    }
+}
+
+func main() {
+    var w = Wrap()
+    match w.i {
+        Inner.Items(xs) -> {
+            w = Wrap()
+            println("{xs[0]}")
+        }
+        Inner.None -> println("none")
+    }
+}

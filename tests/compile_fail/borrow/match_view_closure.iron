@@ -1,0 +1,18 @@
+-- B3 (#1571): a closure of the function, called in the arm, replaces the
+-- subject.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+func main() {
+    var b = Bag.Items([1, 2, 3])
+    val clear = func() { b = Bag.None }
+    match b {
+        Bag.Items(xs) -> {
+            clear()
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+}

@@ -29,6 +29,16 @@ void iron_borrow_config_reset(void);
 void iron_borrow_config_set_default(Iron_BorrowMode mode);
 Iron_BorrowMode iron_borrow_config_default(void);
 
+/* `--no-borrow-check` on the command line: the author asked for a build
+ * with no borrow-check error at all. The few violations that are errors
+ * on every build (Iron_BorrowViolation.always) are then not reported
+ * either, in code whose mode is off. A package default of off, from the
+ * manifest or from nothing, does not waive them. The tools that build a
+ * rejected program to show what it does at run time pass the flag
+ * (borrow_witness.c, the memcheck tests). */
+void iron_borrow_config_set_waived(bool waived);
+bool iron_borrow_config_waived(void);
+
 /* Files whose name starts with `prefix` use `mode` in place of the package
  * default. The longest matching prefix wins. False when the table is full
  * or memory ran out. */

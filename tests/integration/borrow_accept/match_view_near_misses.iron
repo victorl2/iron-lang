@@ -1,0 +1,287 @@
+-- B3 (#1571): what the rule for a match arm that views its subject leaves
+-- alone. Each function replaces the subject of a match and is right to.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+enum Named {
+    Tag(String, Int),
+    Bare
+}
+
+interface Shape {
+    readonly func area() -> Int
+}
+
+object Circle impl Shape {
+    val r: Int
+    val marks: [Int]
+    readonly func area() -> Int { return self.r }
+}
+
+object Square impl Shape {
+    val s: Int
+    readonly func area() -> Int { return self.s }
+}
+
+object Holder {
+    var b: Bag
+    var sh: Shape
+    var seen: Int
+
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+        self.sh = Circle(3, [7, 8])
+        self.seen = 0
+    }
+
+    func reset() {
+        self.b = Bag.None
+    }
+
+    -- The arm is done with the payload when it replaces the subject.
+    func last() {
+        match self.b {
+            Bag.Items(xs) -> {
+                self.seen = xs.sum()
+                self.b = Bag.Items([xs[1], 9])
+            }
+            Bag.None -> println("none")
+        }
+    }
+
+    -- A method replaces the field after the last read.
+    func by_method() {
+        match self.b {
+            Bag.Items(xs) -> {
+                self.seen += xs.len()
+                self.reset()
+            }
+            Bag.None -> println("none")
+        }
+    }
+
+    -- A type match on a field reads a copy of the field.
+    func on_field() {
+        match self.sh {
+            Circle(c) -> {
+                self.sh = Square(2)
+                println("field {c.marks[0]} {c.r}")
+            }
+            Square(q) -> println("square {q.s}")
+        }
+    }
+}
+
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func make() -> Bag {
+    return Bag.Items([4, 5])
+}
+
+-- A copy made before the change is the arm's own.
+func copy_first() {
+    var b = Bag.Items([1, 2, 3])
+    match b {
+        Bag.Items(xs) -> {
+            val kept = xs.copy()
+            b = Bag.None
+            println("kept {kept[0]} {kept.len()}")
+        }
+        Bag.None -> println("none")
+    }
+}
+
+-- The change is in one branch and the read in the other.
+func branches(flag: Bool) {
+    var b = Bag.Items([1, 2, 3])
+    match b {
+        Bag.Items(xs) -> {
+            if flag {
+                b = Bag.None
+            } else {
+                println("branch {xs[2]}")
+            }
+        }
+        Bag.None -> println("none")
+    }
+}
+
+-- A String and a number are copied into the arm.
+func copied_payload() {
+    var n = Named.Tag(name(1), 7)
+    match n {
+        Named.Tag(s, k) -> {
+            n = Named.Bare
+            println("{s} {k}")
+        }
+        Named.Bare -> println("bare")
+    }
+}
+
+-- Another variable of the same type is not the subject.
+func other_variable() {
+    var b = Bag.Items([1, 2, 3])
+    var other = Bag.Items([4])
+    match b {
+        Bag.Items(xs) -> {
+            other = Bag.None
+            println("other {xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+    match other {
+        Bag.Items(ys) -> println("{ys[0]}")
+        Bag.None -> println("other is none")
+    }
+}
+
+-- A temporary subject belongs to the match.
+func temporary() {
+    var b = Bag.None
+    match make() {
+        Bag.Items(xs) -> {
+            b = Bag.Items([6])
+            println("temporary {xs[1]}")
+        }
+        Bag.None -> println("none")
+    }
+    match b {
+        Bag.Items(ys) -> println("{ys[0]}")
+        Bag.None -> println("none")
+    }
+}
+
+-- The arm leaves after the change.
+func leaves() -> Int {
+    var b = Bag.Items([1, 2, 3])
+    match b {
+        Bag.Items(xs) -> {
+            val n = xs.len()
+            b = Bag.None
+            return n
+        }
+        Bag.None -> return 0
+    }
+    return -1
+}
+
+-- Each round of the loop matches the subject again.
+func rounds() {
+    var b = Bag.Items([1, 2, 3])
+    var i = 0
+    while i < 3 {
+        match b {
+            Bag.Items(xs) -> {
+                println("round {xs[0]}")
+                b = Bag.Items([xs[0] + 10])
+            }
+            Bag.None -> println("none")
+        }
+        i += 1
+    }
+}
+
+-- An element is matched and assigned last; another list grows.
+func elements() {
+    var bs: [Bag] = []
+    var log: [Int] = []
+    bs.push(Bag.Items([1, 2, 3]))
+    bs.push(Bag.None)
+    match bs[0] {
+        Bag.Items(xs) -> {
+            log.push(xs[2])
+            bs[0] = Bag.None
+        }
+        Bag.None -> println("none")
+    }
+    match bs[0] {
+        Bag.Items(xs) -> println("still {xs[0]}")
+        Bag.None -> println("element {log[0]}")
+    }
+}
+
+-- An arm that binds nothing it views is not pinned: it may clear the list
+-- the subject is an element of.
+func other_arm() {
+    var bs: [Bag] = [Bag.None, Bag.Items([1, 2, 3])]
+    match bs[0] {
+        Bag.Items(xs) -> println("items {xs[0]}")
+        Bag.None -> bs.clear()
+    }
+    println("cleared {bs.len()}")
+}
+
+var counter = Bag.Items([4, 5, 6])
+
+func drain() -> Int {
+    counter = Bag.None
+    return 10
+}
+
+func add(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+-- A number read out of the payload is a value of its own before a later
+-- operand replaces the subject.
+func scalar_operand() {
+    match counter {
+        Bag.Items(xs) -> println("sum {add(xs[0], drain())}")
+        Bag.None -> println("none")
+    }
+}
+
+-- `get` of a map hands out a copy, which the match keeps.
+func map_copy() {
+    var m: Map[String, Bag] = Map()
+    m.put("a", Bag.Items([9, 8]))
+    match m.get("a") {
+        Bag.Items(xs) -> {
+            m.clear()
+            println("map {xs[0]} {m.len()}")
+        }
+        Bag.None -> println("none")
+    }
+}
+
+func total(xs: [Int]) -> Int {
+    return xs.sum()
+}
+
+-- The payload lent to a function that leaves the subject alone, and the
+-- subject replaced once the call is over.
+func lent_quietly() {
+    var b = Bag.Items([1, 2])
+    match b {
+        Bag.Items(xs) -> {
+            val n = total(xs)
+            b = Bag.None
+            println("lent {n}")
+        }
+        Bag.None -> println("none")
+    }
+}
+
+func main() {
+    var h = Holder()
+    h.last()
+    println("{h.seen}")
+    h.by_method()
+    println("{h.seen}")
+    h.on_field()
+    copy_first()
+    branches(true)
+    branches(false)
+    copied_payload()
+    other_variable()
+    temporary()
+    println("{leaves()}")
+    rounds()
+    elements()
+    other_arm()
+    scalar_operand()
+    map_copy()
+    lent_quietly()
+}
