@@ -1,0 +1,42 @@
+-- A program that waits for everything it started releases its globals
+-- when main returns, as before #1929: the `drop` block of a global runs,
+-- every time. Each way of waiting is here: an `await`, a pool that ends,
+-- a parallel for.
+import atomic
+
+object Journal {
+    val name: String
+    drop {
+        println("journal {self.name} closed")
+    }
+}
+
+val journal = Journal("orders")
+val seen = AtomicInt.new(0)
+
+func in_pool() {
+    val workers = Pool("workers", 2)
+    for i in range(8) {
+        spawn("job", workers) {
+            seen.add(journal.name.len())
+        }
+    }
+}
+
+func main() {
+    val h = spawn("counter") {
+        var n = 0
+        for i in range(1000) {
+            n = n + journal.name.len()
+        }
+        seen.add(n)
+        return n
+    }
+    val n = await h
+    val two = 2
+    in_pool()
+    for i in range(64) parallel {
+        seen.add(1)
+    }
+    println("counted {n} and {two}, seen {seen.get()}")
+}

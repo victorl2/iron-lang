@@ -14776,9 +14776,12 @@ void emit_program_main(EmitCtx *ctx) {
         iron_strbuf_appendf(&ctx->main_wrapper,
                              "    Iron_main();\n");
     }
+    /* The globals are released only when no task is still running: one
+     * that is, is stopped with the program and reads them until then
+     * (#1929). */
     if (has_module_deinit) {
         iron_strbuf_appendf(&ctx->main_wrapper,
-                             "    __iron_module_deinit();\n");
+                             "    if (!iron_runtime_tasks_running()) __iron_module_deinit();\n");
     }
     emit_library_exit_call(&ctx->main_wrapper, module);
     iron_strbuf_appendf(&ctx->main_wrapper,
@@ -15829,7 +15832,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                                 emit_mangle_func_name(module->test_funcs[t], ctx.arena));
         iron_strbuf_appendf(mw, "        default: break;\n        }\n    }\n");
         if (has_module_deinit)
-            iron_strbuf_appendf(mw, "    __iron_module_deinit();\n");
+            iron_strbuf_appendf(mw, "    if (!iron_runtime_tasks_running()) __iron_module_deinit();\n");
         emit_library_exit_call(mw, module);
         iron_strbuf_appendf(mw,
             "    iron_runtime_shutdown();\n"

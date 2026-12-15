@@ -634,6 +634,9 @@ void iron_runtime_library_exit(void (*fn)(void)) {
 }
 
 void iron_runtime_library_exits(void) {
+    /* A task that is still running may be inside a library: its globals
+     * stay, like the program's (#1929). */
+    if (iron_runtime_tasks_running()) return;
     while (s_library_exit_count > 0) s_library_exits[--s_library_exit_count]();
     free(s_library_exits);
     s_library_exits = NULL;
@@ -653,8 +656,13 @@ void iron_runtime_shutdown(void) {
     iron_debug_quarantine_drain();
 #endif
 
+    /* A task that is still running reads interned strings until the
+     * process ends (#1929): the pools stop taking work, the table stays. */
+    bool tasks_running = iron_runtime_tasks_running();
+
     /* Shut down thread pool before freeing strings */
     iron_threads_shutdown();
+    if (tasks_running) return;
 
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);
