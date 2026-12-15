@@ -16,7 +16,6 @@ const guideSources = import.meta.glob<string>(
     '@repo/docs/guide.md',
     '@repo/docs/raylib.md',
     '@repo/docs/json.md',
-    '@repo/docs/failure-convention.md',
     '@repo/docs/simd.md',
     '@repo/docs/ml.md',
     '@repo/docs/foreign-libraries.md',

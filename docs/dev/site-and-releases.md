@@ -11,7 +11,7 @@ yet is marked, and the site leaves it out until the next release.
 
 | Source | Published as |
 |---|---|
-| `docs/language_definition.md`, `guide.md`, `borrow-checking.md`, `failure-convention.md`, `networking.md`, `json.md`, `crypto.md`, `mysql.md`, `simd.md`, `ml.md`, `foreign-libraries.md`, `raylib.md` | one page each (`GUIDE_PAGES` in `docs/site/src/site.ts`) and a Markdown copy under `/llms/` |
+| `docs/language_definition.md`, `guide.md`, `borrow-checking.md`, `networking.md`, `json.md`, `crypto.md`, `mysql.md`, `simd.md`, `ml.md`, `foreign-libraries.md`, `raylib.md` | one page each (`GUIDE_PAGES` in `docs/site/src/site.ts`) and a Markdown copy under `/llms/` |
 | `docs/site/content/raylib-reference/*.md` | `/raylib/reference/<name>.html` |
 | `docs/llms/iron.md` | `/llms/iron.md` and `llms-full.txt` |
 | `docs/examples/*.iron`, `docs/site/content/samples/*.iron`, `docs/site/content/hero/*` | the landing page, `/llms/examples.md` |

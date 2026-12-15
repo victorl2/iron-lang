@@ -79,14 +79,6 @@ export const GUIDE_PAGES: GuidePage[] = [
     llms: '/llms/json.md',
   },
   {
-    source: 'failure-convention.md',
-    path: 'failure-convention',
-    title: 'Failure convention',
-    description:
-      "How Iron's standard library reports failure: an optional for absence, Result[T, E] with an error enum for a failure the caller may tell apart, a panic for a broken invariant, and how each operation that can fail reports it.",
-    llms: '/llms/failure-convention.md',
-  },
-  {
     source: 'simd.md',
     path: 'simd',
     title: 'SIMD',
@@ -162,7 +154,6 @@ export const DOCS_NAV: {label: string; href: string}[] = [
   'docs',
   'guide',
   'borrow-checking',
-  'failure-convention',
   'networking',
   'json',
   'crypto',

@@ -290,8 +290,8 @@ wine broker.exe
   sure; in a default prefix `Z:\` is the Linux root.
 - `WINEDEBUG=-all` turns off Wine's own diagnostics. They are expensive at
   high callback rates.
-- The first program run in a new prefix creates it, which takes tens of
-  seconds. Wine's server and services then stay for a few seconds after
+- The first program run in a new prefix creates it, which can take tens
+  of seconds. Wine's server and services then stay for a few seconds after
   the last program exits; `wineserver -k` stops them. When you start the
   program from another program, create the prefix first
   (`wine wineboot --init`) with no pipe attached, or Wine's services

@@ -16,7 +16,7 @@ Writes into the site directory (default: docs/site/dist, the built site):
   llms/mysql.md          MySQL guide (docs/mysql.md)
   llms/guide.md          project guide (docs/guide.md)
   llms/raylib.md         raylib guide (docs/raylib.md)
-  llms/failure-convention.md, llms/simd.md, llms/ml.md, llms/foreign-libraries.md
+  llms/simd.md, llms/ml.md, llms/foreign-libraries.md
                          the other guides, each from docs/<name>.md
   llms/examples.md       runnable examples (docs/examples/*.iron)
   llms/stdlib/<mod>.md   one page per stdlib module (src/stdlib/<mod>.iron)
@@ -59,7 +59,6 @@ BORROW = REPO / "docs" / "borrow-checking.md"
 MYSQL = REPO / "docs" / "mysql.md"
 PROJECTS = REPO / "docs" / "guide.md"
 RAYLIB = REPO / "docs" / "raylib.md"
-FAILURE = REPO / "docs" / "failure-convention.md"
 SIMD = REPO / "docs" / "simd.md"
 ML = REPO / "docs" / "ml.md"
 FOREIGN = REPO / "docs" / "foreign-libraries.md"
@@ -182,7 +181,7 @@ def unlisted() -> list[str]:
         if path.stem not in listed:
             errors.append(f"src/stdlib/{path.name} has no llms page: add it to a module list in scripts/build_llms.py")
     published = {p.name for p in (MANUAL, NETWORKING, JSON_GUIDE, CRYPTO, BORROW, MYSQL, PROJECTS,
-                                  RAYLIB, FAILURE, SIMD, ML, FOREIGN)}
+                                  RAYLIB, SIMD, ML, FOREIGN)}
     for source in re.findall(r"source: '([^']+\.md)'", SITE_PAGES.read_text(encoding="utf-8")):
         if source not in published:
             errors.append(f"docs/{source} is a page of the site with no llms copy: add it to scripts/build_llms.py")
@@ -253,10 +252,6 @@ def llms_txt() -> str:
         link("llms/guide.md", "Project guide",
              "iron init/build/run/check/test, iron.toml, vendoring "
              "(HTML version at /guide/)"),
-        link("llms/failure-convention.md", "Failure convention",
-             "how the standard library reports failure (`T?`, `Result[T, E]`, "
-             "panic) and what every operation that can fail returns "
-             "(HTML version at /failure-convention/)"),
         link("llms/simd.md", "SIMD guide",
              "`Simd[T, N]` and `Mask[T, N]`, scanning bytes, per-CPU copies "
              "of a function (HTML version at /simd/)"),
@@ -294,7 +289,7 @@ def llms_txt() -> str:
 def llms_full_txt(pages: dict[str, str]) -> str:
     order = ["llms/reference.md", "llms/iron.md", "llms/networking.md",
              "llms/json.md", "llms/crypto.md", "llms/borrow-checking.md",
-             "llms/mysql.md", "llms/guide.md", "llms/failure-convention.md",
+             "llms/mysql.md", "llms/guide.md",
              "llms/simd.md", "llms/foreign-libraries.md",
              "llms/raylib.md"]
     order += [f"llms/stdlib/{n}.md" for n in (*PRIMARY_MODULES, *CORE_MODULES)]
@@ -318,7 +313,6 @@ def build(site: Path) -> list[str]:
         "llms/borrow-checking.md": guide(BORROW),
         "llms/mysql.md": guide(MYSQL),
         "llms/guide.md": guide(PROJECTS),
-        "llms/failure-convention.md": guide(FAILURE),
         "llms/simd.md": guide(SIMD),
         "llms/ml.md": guide(ML),
         "llms/foreign-libraries.md": guide(FOREIGN),
@@ -365,7 +359,7 @@ def main() -> int:
     args = parser.parse_args()
 
     missing = [p for p in (MANUAL, GUIDE, NETWORKING, JSON_GUIDE, CRYPTO, BORROW, MYSQL, PROJECTS,
-                           RAYLIB, FAILURE, SIMD, ML, FOREIGN, EXAMPLES_DIR)
+                           RAYLIB, SIMD, ML, FOREIGN, EXAMPLES_DIR)
                if not p.exists()]
     missing += [module_path(n) for n in (*PRIMARY_MODULES, *CORE_MODULES, *OPTIONAL_MODULES)
                 if not module_path(n).exists()]
