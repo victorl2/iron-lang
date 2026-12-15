@@ -5,13 +5,13 @@
 
 The vendored raylib (`src/vendor/raylib/raylib.h`) declares 600 public functions.
 A function counts as bound when a shim of `src/stdlib/iron_raylib.c` calls it;
-the binding (`src/stdlib/raylib.iron`) declares 695 methods, which also cover
+the binding (`src/stdlib/raylib.iron`) declares 693 methods, which also cover
 raymath and helpers that have no single raylib function behind them.
 
 | | functions |
 |---|---|
-| bound | 542 |
-| not bound, on purpose | 28 |
+| bound | 540 |
+| not bound, on purpose | 30 |
 | not bound | 30 |
 
 raygui is not vendored and not bound: there is no immediate-mode widget
@@ -29,7 +29,7 @@ text field from `Draw`, `Mouse` and `Keyboard`.
 | rgestures | 8 | 8 | 0 | 0 |
 | rcamera | 2 | 2 | 0 | 0 |
 | shapes | 69 | 63 | 0 | 6 |
-| textures | 115 | 115 | 0 | 0 |
+| textures | 115 | 113 | 2 | 0 |
 | text | 59 | 48 | 2 | 9 |
 | models | 73 | 72 | 1 | 0 |
 | audio | 66 | 66 | 0 | 0 |
@@ -97,6 +97,7 @@ text field from `Draw`, `Mouse` and `Keyboard`.
 - `TextAppend`: write into a caller's C buffer: use Iron strings.
 - `ComputeMD5`, `ComputeSHA1`, `ComputeSHA256`: raw buffers: use `import encoding` and `import crypto`.
 - `GetWindowHandle`: returns the platform's raw window pointer.
+- `GetPixelColor`, `SetPixelColor`: read and write a pixel through a raw address: use `Image.get_color` and `Image.draw_pixel`.
 - `BeginVrStereoMode`, `EndVrStereoMode`, `LoadVrStereoConfig`, `UnloadVrStereoConfig`: VR stereo rendering.
 - `LoadAutomationEventList`, `UnloadAutomationEventList`, `ExportAutomationEventList`, `SetAutomationEventList`, `SetAutomationEventBaseFrame`, `StartAutomationEventRecording`, `StopAutomationEventRecording`, `PlayAutomationEvent`: raylib's input recording and replay.
 - `SwapScreenBuffer`, `PollInputEvents`: custom frame control: `Draw.end()` does both.

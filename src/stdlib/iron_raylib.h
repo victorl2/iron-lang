@@ -955,15 +955,14 @@ bool Iron_quaternion_equals(struct Iron_Quaternion self, struct Iron_Quaternion 
 
 /* Color math — TEX-13 (Plan 66-01).
  *
- * 18 Color-math shims forwarding to raylib's ColorIsEqual/Fade/ColorToInt/
+ * 16 Color-math shims forwarding to raylib's ColorIsEqual/Fade/ColorToInt/
  * ColorNormalize/ColorFromNormalized/ColorToHSV/ColorFromHSV/ColorTint/
  * ColorBrightness/ColorContrast/ColorAlpha/ColorAlphaBlend/ColorLerp/
- * GetColor/GetPixelColor/SetPixelColor/GetPixelDataSize. Iron-side methods
- * live on the Color namespace (Color.is_equal, Color.fade, Color.to_hsv,
- * ...). Bool returns use the Phase 62 `(bool)(... != 0)` coercion for
- * ColorIsEqual. Opaque `void *` pixel-buffer arguments cross the FFI as
- * Iron `Int` (int64_t) and are recovered via `(void *)(intptr_t)data` —
- * first opaque-pointer function argument in this TU.
+ * GetColor/GetPixelDataSize. Iron-side methods live on the Color
+ * namespace (Color.is_equal, Color.fade, Color.to_hsv, ...). Bool returns
+ * use the Phase 62 `(bool)(... != 0)` coercion for ColorIsEqual.
+ * GetPixelColor and SetPixelColor take an address and are not bound
+ * (#1942).
  */
 bool                Iron_color_is_equal(struct Iron_Color c1, struct Iron_Color c2);
 struct Iron_Color   Iron_color_fade(struct Iron_Color c, float alpha);
@@ -979,8 +978,6 @@ struct Iron_Color   Iron_color_alpha(struct Iron_Color c, float alpha);
 struct Iron_Color   Iron_color_alpha_blend(struct Iron_Color dst, struct Iron_Color src, struct Iron_Color tint);
 struct Iron_Color   Iron_color_lerp(struct Iron_Color c1, struct Iron_Color c2, float factor);
 struct Iron_Color   Iron_color_from_int(uint32_t hex_value);
-struct Iron_Color   Iron_color_from_pixel_data(int64_t data, int32_t format);
-void                Iron_color_to_pixel_data(int64_t data, struct Iron_Color c, int32_t format);
 int32_t             Iron_color_pixel_data_size(int32_t width, int32_t height, int32_t format);
 
 /* Iron's [Color] lowers to Iron_List_Iron_Color in C (ARRAY_PARAM_LIST
@@ -1172,9 +1169,9 @@ struct Iron_Image Iron_image_draw_text(struct Iron_Image img, Iron_String text, 
  *
  * First Texture-by-value INPUT at scale (config methods) and first
  * RenderTexture-by-value RETURN (44 B — under Phase 64's 120 B ceiling,
- * zero `-Wlarge-by-value-copy` warnings). Opaque void* ARG for texture
- * updates extends Plan 66-01's Color.from_pixel_data probe (Int →
- * (void *)(intptr_t) cast). TextureCubemap / RenderTexture2D are plain
+ * zero `-Wlarge-by-value-copy` warnings). Texture updates take the pixels
+ * as a list of bytes whose length the shim checks against the texture
+ * (#1942). TextureCubemap / RenderTexture2D are plain
  * typedef aliases of Texture / RenderTexture in raylib.h, so the Iron
  * mirror is shared (Pitfall 8).
  *
@@ -1190,8 +1187,8 @@ struct Iron_Texture       Iron_texture_load_cubemap(struct Iron_Texture self, co
 struct Iron_RenderTexture Iron_rendertexture_load(struct Iron_RenderTexture self, int32_t width, int32_t height);
 void                      Iron_rendertexture_unload(struct Iron_RenderTexture rt);
 bool                      Iron_rendertexture_is_valid(struct Iron_RenderTexture rt);
-void Iron_texture_update(struct Iron_Texture tex, int64_t pixels);
-void Iron_texture_update_rec(struct Iron_Texture tex, struct Iron_Rectangle rec, int64_t pixels);
+void Iron_texture_update(struct Iron_Texture tex, Iron_List_uint8_t pixels);
+void Iron_texture_update_rec(struct Iron_Texture tex, struct Iron_Rectangle rec, Iron_List_uint8_t pixels);
 void                Iron_texture_set_filter(struct Iron_Texture tex, int32_t filter);
 void                Iron_texture_set_wrap(struct Iron_Texture tex, int32_t wrap);
 struct Iron_Texture Iron_texture_gen_mipmaps(struct Iron_Texture tex);

@@ -40,6 +40,8 @@ ON_PURPOSE = [
     (r"^(CompressData|DecompressData|EncodeDataBase64|DecodeDataBase64|ComputeCRC32|ComputeMD5|ComputeSHA1|ComputeSHA256)$",
      "raw buffers: use `import encoding` and `import crypto`"),
     (r"^GetWindowHandle$", "returns the platform's raw window pointer"),
+    (r"^(GetPixelColor|SetPixelColor)$",
+     "read and write a pixel through a raw address: use `Image.get_color` and `Image.draw_pixel`"),
     (r"^(LoadVrStereoConfig|UnloadVrStereoConfig|BeginVrStereoMode|EndVrStereoMode)$", "VR stereo rendering"),
     (r"AutomationEvent", "raylib's input recording and replay"),
     (r"^(SwapScreenBuffer|PollInputEvents)$", "custom frame control: `Draw.end()` does both"),

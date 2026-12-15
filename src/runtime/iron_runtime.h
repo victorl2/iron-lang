@@ -863,6 +863,19 @@ __attribute__((noreturn))
 #endif
 void iron_panic_no_window(const char *call);
 
+/* A list of pixels shorter than the texture it updates, and a rectangle
+ * that is not inside the texture (#1942). Called by the shims of
+ * src/stdlib/iron_raylib.c. Definitions in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_short_pixels(const char *call, int64_t need, int64_t have);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_rectangle_outside(const char *call, bool whole, int64_t x, int64_t y, int64_t width,
+                                  int64_t height, int64_t in_width, int64_t in_height);
+
 /* A shift by a negative count. Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))

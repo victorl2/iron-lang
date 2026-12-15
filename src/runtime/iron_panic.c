@@ -533,6 +533,83 @@ void iron_panic_no_window(const char *call) {
     abort();
 }
 
+/* A raylib call that is given a list of bytes shorter than what raylib
+ * reads from it (#1942): raylib takes a pointer and computes the size from
+ * the texture, so the shim compares the two before the call.
+ * JSON channel:  {"panic":"short_pixels","call":"Texture.update","need":N,"have":M}
+ * Text channel:  iron: Texture.update needs N bytes of pixels, and the list has M
+ *                  hint: ... */
+void iron_panic_short_pixels(const char *call, int64_t need, int64_t have) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = call ? call : "<unknown>";
+    if (iron_in_destructor) {
+        iron_destructor_panic("a list of pixels shorter than the texture needs", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"short_pixels\",\"call\":", stderr);
+        write_json_string(name);
+        fprintf(stderr, ",\"need\":%lld,\"have\":%lld}\n", (long long)need, (long long)have);
+    } else {
+        fprintf(stderr, "iron: %s needs %lld bytes of pixels, and the list has %lld\n",
+                name, (long long)need, (long long)have);
+        fputs("  hint: the list holds width x height pixels in the texture's format; "
+              "Color.pixel_data_size(width, height, format) is that number of bytes\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* Texture.update_rec with a rectangle that is not inside the texture
+ * (#1942). x, y, width and height are the rectangle as raylib would use
+ * it (whole pixels). `whole` is false for a rectangle with a coordinate
+ * that is not a number or is beyond any pixel count; the four numbers are
+ * then not printed.
+ * JSON channel:  {"panic":"rectangle_outside","call":"Texture.update_rec",
+ *                 "rectangle":[x,y,w,h],"size":[W,H]}   ("rectangle":null)
+ * Text channel:  iron: Texture.update_rec: the rectangle 3,0 2x1 is not inside the texture (4x4)
+ *                iron: Texture.update_rec: the rectangle has a coordinate that is not a number
+ *                      or is out of range (the texture is 4x4)
+ *                  hint: ... */
+void iron_panic_rectangle_outside(const char *call, bool whole, int64_t x, int64_t y, int64_t width,
+                                  int64_t height, int64_t in_width, int64_t in_height) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *name = call ? call : "<unknown>";
+    if (iron_in_destructor) {
+        iron_destructor_panic("a rectangle that is not inside the texture", name, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"rectangle_outside\",\"call\":", stderr);
+        write_json_string(name);
+        if (whole) {
+            fprintf(stderr, ",\"rectangle\":[%lld,%lld,%lld,%lld]",
+                    (long long)x, (long long)y, (long long)width, (long long)height);
+        } else {
+            fputs(",\"rectangle\":null", stderr);
+        }
+        fprintf(stderr, ",\"size\":[%lld,%lld]}\n", (long long)in_width, (long long)in_height);
+    } else {
+        if (whole) {
+            fprintf(stderr, "iron: %s: the rectangle %lld,%lld %lldx%lld is not inside the texture (%lldx%lld)\n",
+                    name, (long long)x, (long long)y, (long long)width, (long long)height,
+                    (long long)in_width, (long long)in_height);
+        } else {
+            fprintf(stderr, "iron: %s: the rectangle has a coordinate that is not a number "
+                    "or is out of range (the texture is %lldx%lld)\n",
+                    name, (long long)in_width, (long long)in_height);
+        }
+        fputs("  hint: x and y are from 0, and x + width and y + height are at most "
+              "the texture's width and height\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A shift by a negative count. Counts of the operand's width or more are
  * defined (<< gives 0, >> the sign fill); a negative count is a bug.
  * JSON channel:  {"panic":"negative_shift","site":{...},"count":N}

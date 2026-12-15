@@ -43,12 +43,7 @@ func main() -> Int32 {
     val alpha_c      = Color.alpha(PURPLE, Float32(0.8))
     val as_c         = Color.from_int(UInt32(16711680))  -- 0xFF0000
     val pd_size      = Color.pixel_data_size(Int32(64), Int32(64), PixelFormat.UNCOMPRESSED_R8G8B8A8)
-    -- Color.from_pixel_data / Color.to_pixel_data take a raw void* pixel
-    -- pointer. Passing Int(0) would crash (SetPixelColor / GetPixelColor
-    -- unconditionally dereference dstPtr / srcPtr). The shim is proven
-    -- via `clang -c iron_raylib.c` in Plan 66-01 — live call from Iron
-    -- needs Image._data accessor (deferred to a follow-up phase).
-    print("TEX-13: color math operational (15 of 17 Color methods called live)")
+    print("TEX-13: color math operational")
 
 -- ── TEX-03: Procedural image generation ───────────────────────────
     val img_color   = Image.color(Int32(32), Int32(32), BLUE)
@@ -178,13 +173,14 @@ func main() -> Int32 {
     val rt_valid = RenderTexture.is_valid(rt)
     print("TEX-09: cubemap + render_texture operational")
 
--- ── TEX-10: Texture update (opaque void* via Int) ─────────────────
-    -- Texture.update / update_rec require a live pixel buffer; glTexSubImage2D
-    -- with NULL is NOT null-safe on macOS OpenGL 4.1 (Apple driver derefs).
-    -- The shim is proven via `clang -c` in Plan 66-04; live call-site proof
-    -- needs Image._data pointer accessor (deferred to follow-up phase when
-    -- opaque-handle accessors are exposed on Iron objects).
-    print("TEX-10: texture.update opaque-pointer surface (shim compiled, live call deferred)")
+-- ── TEX-10: Texture update from a list of bytes ───────────────────
+    var update_pixels: [UInt8] = []
+    for i in range(Int(tex_mips.width) * Int(tex_mips.height) * 4) {
+        update_pixels.push(UInt8(128))
+    }
+    Texture.update(tex_mips, update_pixels)
+    Texture.update_rec(tex_mips, Rectangle(Float32(0.0), Float32(0.0), Float32(1.0), Float32(1.0)), update_pixels)
+    print("TEX-10: texture.update / update_rec operational")
 
 -- ── TEX-12: Texture draw variants (inside Draw.begin/end) ─────────
     Draw.begin()

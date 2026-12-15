@@ -2883,10 +2883,9 @@ bool Iron_quaternion_equals(struct Iron_Quaternion self, struct Iron_Quaternion 
  * toolchains) — coerced to Iron Bool via `(bool)(... != 0)` per the
  * Phase 62 precedent used for Vector2Equals/Vector3Equals/Vector4Equals.
  *
- * GetPixelColor / SetPixelColor take `void *` pixel buffers. The Iron
- * receiver is `data: Int` (int64_t); the shim casts via
- * `(void *)(intptr_t)data`. sizeof(int64_t) == sizeof(void *) on every
- * 64-bit target Iron supports (iron_raylib.h top-of-file contract).
+ * GetPixelColor / SetPixelColor read and write through a `void *` and
+ * are not bound (#1942): Image.get_color and Image.draw_pixel do the same
+ * inside an image's bounds.
  */
 
 bool Iron_color_is_equal(struct Iron_Color c1, struct Iron_Color c2) {
@@ -3008,24 +3007,6 @@ struct Iron_Color Iron_color_from_int(uint32_t hex_value) {
     struct Iron_Color out;
     memcpy(&out, &r, sizeof(struct Iron_Color));
     return out;
-}
-
-/* Opaque void* arg probe — first in iron_raylib.c. sizeof(int64_t)
- * equals sizeof(void *) on every 64-bit target Iron supports. The
- * intptr_t hop is the canonical pointer-round-trip cast. */
-struct Iron_Color Iron_color_from_pixel_data(int64_t data, int32_t format) {
-    void *src_ptr = (void *)(intptr_t)data;
-    Color r = GetPixelColor(src_ptr, (int)format);
-    struct Iron_Color out;
-    memcpy(&out, &r, sizeof(struct Iron_Color));
-    return out;
-}
-
-void Iron_color_to_pixel_data(int64_t data, struct Iron_Color c, int32_t format) {
-    void *dst_ptr = (void *)(intptr_t)data;
-    Color col;
-    memcpy(&col, &c, sizeof(Color));
-    SetPixelColor(dst_ptr, col, (int)format);
 }
 
 int32_t Iron_color_pixel_data_size(int32_t width, int32_t height, int32_t format) {
@@ -4095,8 +4076,7 @@ struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, const struct Ir
  * TEX-08/09/10/11 Texture + RenderTexture (Plan 66-04 Task 1 — 12 shims).
  *
  * First RenderTexture-by-value RETURN (44 B, under -Wlarge-by-value-copy
- * 64 B threshold). Opaque void* ARG for texture updates via int64_t →
- * (void *)(intptr_t) cast (Pattern 4 from Plan 66-01 probe).
+ * 64 B threshold). Texture updates take the pixels as a list of bytes.
  * TextureCubemap / RenderTexture2D are plain typedef aliases of
  * Texture / RenderTexture in raylib.h (Pitfall 8) — the memcpy shares
  * the same Iron mirror structs.
@@ -4169,24 +4149,93 @@ bool Iron_rendertexture_is_valid(struct Iron_RenderTexture rt) {
     return (bool)(IsRenderTextureValid(t) != 0);
 }
 
-/* TEX-10: Texture update via opaque Int → void* cast (2 shims).
- * Extends Plan 66-01's Color.from_pixel_data probe. */
+/* TEX-10: Texture update from a list of bytes (#1942). raylib takes a
+ * pointer and has OpenGL read width x height pixels of the texture's
+ * format from it, so the list is compared with that size first and a
+ * shorter one stops the program (the bounds case of
+ * docs/failure-convention.md). Rows are not padded: rlLoadTexture sets
+ * GL_UNPACK_ALIGNMENT to 1, and Window.init loads raylib's default
+ * texture through it before any program texture exists. */
 
-void Iron_texture_update(struct Iron_Texture tex, int64_t pixels) {
+/* Bytes of one pixel of an uncompressed format; 0 for a compressed format
+ * or a number that is no format, which raylib does not update. */
+static int64_t iron_rl_pixel_bytes(int format) {
+    switch (format) {
+        case PIXELFORMAT_UNCOMPRESSED_GRAYSCALE:    return 1;
+        case PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA:
+        case PIXELFORMAT_UNCOMPRESSED_R5G6B5:
+        case PIXELFORMAT_UNCOMPRESSED_R5G5B5A1:
+        case PIXELFORMAT_UNCOMPRESSED_R4G4B4A4:
+        case PIXELFORMAT_UNCOMPRESSED_R16:          return 2;
+        case PIXELFORMAT_UNCOMPRESSED_R8G8B8:       return 3;
+        case PIXELFORMAT_UNCOMPRESSED_R8G8B8A8:
+        case PIXELFORMAT_UNCOMPRESSED_R32:          return 4;
+        case PIXELFORMAT_UNCOMPRESSED_R16G16B16:    return 6;
+        case PIXELFORMAT_UNCOMPRESSED_R16G16B16A16: return 8;
+        case PIXELFORMAT_UNCOMPRESSED_R32G32B32:    return 12;
+        case PIXELFORMAT_UNCOMPRESSED_R32G32B32A32: return 16;
+        default:                                    return 0;
+    }
+}
+
+/* The pixels raylib may read for `width` x `height` pixels of `tex`, or
+ * NULL when there is nothing to upload (no pixels, or a format raylib
+ * does not update, with its warning). Stops the program when the list is
+ * shorter than the upload. Both counts are at most INT32_MAX, so their
+ * product fits in int64_t; times the bytes of a pixel it may not, and a
+ * size no list can have is reported as INT64_MAX. */
+static const void *iron_rl_texture_pixels(const char *call, struct Iron_Texture tex,
+                                          int64_t width, int64_t height, Iron_List_uint8_t pixels) {
+    int64_t pixel = iron_rl_pixel_bytes(tex.format);
+    if (pixel == 0) {
+        TraceLog(LOG_WARNING, "TEXTURE: [ID %u] Failed to update for current texture format (%i)",
+                 tex.id, tex.format);
+        return NULL;
+    }
+    if (width <= 0 || height <= 0) return NULL;
+    int64_t count = width * height;
+    int64_t need = count > INT64_MAX / pixel ? INT64_MAX : count * pixel;
+    int64_t have = (pixels.items && pixels.count > 0) ? pixels.count : 0;
+    if (have < need) iron_panic_short_pixels(call, need, have);
+    return pixels.items;
+}
+
+void Iron_texture_update(struct Iron_Texture tex, Iron_List_uint8_t pixels) {
     IRON_RL_NEED_WINDOW("Texture.update");
+    const void *px = iron_rl_texture_pixels("Texture.update", tex, tex.width, tex.height, pixels);
+    if (!px) return;
     Texture t;
     memcpy(&t, &tex, sizeof(Texture));
-    const void *px = (const void *)(intptr_t)pixels;
     UpdateTexture(t, px);
 }
 
-void Iron_texture_update_rec(struct Iron_Texture tex, struct Iron_Rectangle rec, int64_t pixels) {
+/* A coordinate of the rectangle as raylib uses it: the whole part, as an
+ * int. False for a value that is not a number or does not fit (the cast
+ * raylib makes is undefined for those). */
+static bool iron_rl_whole(float value, int64_t *out) {
+    if (!(value > -2147483648.0f && value < 2147483648.0f)) return false;
+    *out = (int64_t)value;
+    return true;
+}
+
+/* The rectangle lies inside the texture, as raylib requires and OpenGL
+ * otherwise refuses without a word; the list holds the rectangle's
+ * pixels. */
+void Iron_texture_update_rec(struct Iron_Texture tex, struct Iron_Rectangle rec, Iron_List_uint8_t pixels) {
     IRON_RL_NEED_WINDOW("Texture.update_rec");
+    int64_t x = 0, y = 0, width = 0, height = 0;
+    if (!iron_rl_whole(rec.x, &x) || !iron_rl_whole(rec.y, &y)
+        || !iron_rl_whole(rec.width, &width) || !iron_rl_whole(rec.height, &height))
+        iron_panic_rectangle_outside("Texture.update_rec", false, 0, 0, 0, 0, tex.width, tex.height);
+    if (x < 0 || y < 0 || width < 0 || height < 0
+        || x + width > tex.width || y + height > tex.height)
+        iron_panic_rectangle_outside("Texture.update_rec", true, x, y, width, height, tex.width, tex.height);
+    const void *px = iron_rl_texture_pixels("Texture.update_rec", tex, width, height, pixels);
+    if (!px) return;
     Texture t;
-    Rectangle r;
     memcpy(&t, &tex, sizeof(Texture));
-    memcpy(&r, &rec, sizeof(Rectangle));
-    const void *px = (const void *)(intptr_t)pixels;
+    /* The whole values, so that raylib's own casts give the same numbers. */
+    Rectangle r = { (float)x, (float)y, (float)width, (float)height };
     UpdateTextureRec(t, r, px);
 }
 

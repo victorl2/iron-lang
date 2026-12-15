@@ -1,0 +1,59 @@
+== updates
+formats 7 4 1
+before 0,0: 230 41 55 255
+whole 0,0: 7 7 7 7
+whole 3,3: 7 7 7 7
+longer 3,3: 9 9 9 9
+rec 0,0: 9 9 9 9
+rec 1,1: 200 200 200 200
+rec 2,2: 200 200 200 200
+rec 3,3: 9 9 9 9
+corner 3,3: 50 50 50 50
+all 0,3: 60 60 60 60
+empty rec 1,1: 60 60 60 60
+rgb 2,2: 11 11 11 255
+gray 2,4: 33 33 33 255
+gray rec 0,4: 33 33 33 255
+gray rec 2,4: 44 44 44 255
+after 0,0: 60 60 60 60
+exit 0
+== short
+formats 7 4 1
+iron: Texture.update needs 64 bytes of pixels, and the list has 63
+exit 134
+== empty
+formats 7 4 1
+iron: Texture.update needs 64 bytes of pixels, and the list has 0
+exit 134
+== one_short_rgb
+formats 7 4 1
+iron: Texture.update needs 27 bytes of pixels, and the list has 26
+exit 134
+== rec_short
+formats 7 4 1
+iron: Texture.update_rec needs 16 bytes of pixels, and the list has 15
+exit 134
+== rec_right
+formats 7 4 1
+iron: Texture.update_rec: the rectangle 3,0 2x1 is not inside the texture (4x4)
+exit 134
+== rec_below
+formats 7 4 1
+iron: Texture.update_rec: the rectangle 0,4 1x1 is not inside the texture (4x4)
+exit 134
+== rec_negative
+formats 7 4 1
+iron: Texture.update_rec: the rectangle -1,0 2x2 is not inside the texture (4x4)
+exit 134
+== rec_negative_size
+formats 7 4 1
+iron: Texture.update_rec: the rectangle 2,2 -1x1 is not inside the texture (4x4)
+exit 134
+== rec_not_a_number
+formats 7 4 1
+iron: Texture.update_rec: the rectangle has a coordinate that is not a number or is out of range (the texture is 4x4)
+exit 134
+== rec_huge
+formats 7 4 1
+iron: Texture.update_rec: the rectangle has a coordinate that is not a number or is out of range (the texture is 4x4)
+exit 134
