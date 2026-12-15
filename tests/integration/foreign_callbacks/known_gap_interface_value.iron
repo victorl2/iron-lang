@@ -1,0 +1,24 @@
+-- Known gap (#2001): E0841 follows the fields of objects and the payloads
+-- of enums that a parameter of an `extern func` hands over, and stops at
+-- an interface value, whose type does not say what it holds. An object
+-- with a plain `func` field passed as an interface that is not
+-- `threadsafe` is accepted in every mode, and `total` races if the
+-- library calls `onQuote` from a thread of its own. When the rule is
+-- extended, this file moves to tests/compile_fail.
+interface Listener {
+    func id() -> Int
+}
+object Hooks impl Listener {
+    val onQuote: func(Int) -> Void
+    func id() -> Int { return 1 }
+}
+extern func feedRegisterListener(listener: Listener) -> Bool
+
+//iron:noborrow: test
+func start(listener: Listener) { assert(feedRegisterListener(listener)) }
+
+func main() {
+    var total = 0
+    start(Hooks(func(seq: Int) { total += seq }))
+    println("{total}")
+}

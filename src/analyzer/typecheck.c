@@ -15891,6 +15891,106 @@ static void check_foreign_func_types(TypeCtx *ctx, const Iron_FuncDecl *fd,
     check_foreign_func_types(ctx, fd, p, ann->weak_rc_inner, depth + 1);
 }
 
+/* The same rule for a function the parameter does not spell (#1981): one
+ * that reaches foreign code in a field of an object the parameter hands
+ * over, by value or behind a pointer or a handle, or in the payload of an
+ * enum, at any depth. The walk follows resolved types, so a field of a
+ * generic instance is read with its type arguments in place. It is
+ * reported at the parameter and names the field or the variant, which is
+ * where `threadsafe` has to be written. An interface value is not looked
+ * into: its type does not say what it holds. */
+typedef struct {
+    TypeCtx *ctx;
+    const Iron_FuncDecl *fd;
+    const Iron_Param *p;
+    struct { const void *key; int value; } *seen;   /* stb_ds: declarations and enum types entered */
+    int found;
+    bool too_deep;
+} ForeignWalk;
+
+static void foreign_walk_report(ForeignWalk *w, const char *where) {
+    char msg[512];
+    snprintf(msg, sizeof(msg),
+             "parameter '%s' of extern func '%s' takes a function that is not `threadsafe`: %s",
+             w->p->name ? w->p->name : "?", w->fd->name ? w->fd->name : "?", where);
+    emit_error(w->ctx, IRON_ERR_FOREIGN_FUNC_NOT_THREADSAFE,
+               w->p->type_ann ? w->p->type_ann->span : w->p->span, msg,
+               "write `threadsafe func` there: foreign code may call the function from any "
+               "thread, so what it captures must be safe to share");
+    w->found++;
+}
+
+/* `where` is NULL until the walk has entered a declaration: a function
+ * type met before that is written in the parameter and is reported there
+ * by check_foreign_func_types. */
+static void foreign_walk(ForeignWalk *w, const Iron_Type *t, const char *where, int depth) {
+    if (!t || w->found >= 8) return;
+    if (depth > 256) { w->too_deep = true; return; }
+    switch ((int)t->kind) {
+        case IRON_TYPE_FUNC:
+            if (!t->func.is_threadsafe && where) foreign_walk_report(w, where);
+            foreign_walk(w, t->func.return_type, where, depth + 1);
+            return;
+        case IRON_TYPE_NULLABLE: foreign_walk(w, t->nullable.inner, where, depth + 1); return;
+        case IRON_TYPE_RC:       foreign_walk(w, t->rc.inner, where, depth + 1); return;
+        case IRON_TYPE_WEAK_RC:  foreign_walk(w, t->weak_rc.inner, where, depth + 1); return;
+        case IRON_TYPE_PTR:      foreign_walk(w, t->ptr.pointee, where, depth + 1); return;
+        case IRON_TYPE_ARRAY:    foreign_walk(w, t->array.elem, where, depth + 1); return;
+        case IRON_TYPE_VIEW:     foreign_walk(w, t->view.elem, where, depth + 1); return;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                foreign_walk(w, t->tuple.elem_types[i], where, depth + 1);
+            return;
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            if (!ed || !t->enu.variant_payload_types) return;
+            /* A generic enum has one declaration and a type per instance. */
+            const void *key = t->enu.type_arg_count > 0 ? (const void *)t : (const void *)ed;
+            if (hmgeti(w->seen, key) >= 0) return;
+            hmput(w->seen, key, 1);
+            const char *owner = iron_type_to_string(t, w->ctx->arena);
+            for (int v = 0; v < ed->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
+                if (!ev || !t->enu.variant_payload_types[v]) continue;
+                char at[256];
+                snprintf(at, sizeof(at), "the payload of `%s.%s`", owner ? owner : "?",
+                         ev->name ? ev->name : "?");
+                for (int k = 0; k < ev->payload_count; k++)
+                    foreign_walk(w, t->enu.variant_payload_types[v][k], at, depth + 1);
+            }
+            return;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            /* Box[T], Map[K, V], Set[T], Mutex[T], a channel: what they hold. */
+            foreign_walk(w, t->object.elem, where, depth + 1);
+            foreign_walk(w, t->object.elem2, where, depth + 1);
+            if (!od || hmgeti(w->seen, (const void *)od) >= 0) return;
+            hmput(w->seen, (const void *)od, 1);
+            const char *owner = iron_type_to_string(t, w->ctx->arena);
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (!f) continue;
+                char at[256];
+                snprintf(at, sizeof(at), "the field `%s.%s`", owner ? owner : "?",
+                         f->name ? f->name : "?");
+                foreign_walk(w, f->resolved_type, at, depth + 1);
+            }
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+static void check_foreign_func_fields(TypeCtx *ctx, const Iron_FuncDecl *fd, const Iron_Param *p) {
+    ForeignWalk w = { .ctx = ctx, .fd = fd, .p = p };
+    foreign_walk(&w, p->resolved_type, NULL, 0);
+    hmfree(w.seen);
+    if (w.too_deep && !w.found)
+        foreign_walk_report(&w, "its type is nested too deeply to tell");
+}
+
 static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     /* The entry point takes nothing or the command-line arguments,
      * `func main(args: [String])`. */
@@ -15976,7 +16076,13 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
         Iron_Param *p = (Iron_Param *)fd->params[i];
         param_types[i] = resolve_type_annotation(ctx, p->type_ann);
         p->resolved_type = param_types[i];
-        if (fd->is_extern) check_foreign_func_types(ctx, fd, p, p->type_ann, 0);
+        if (fd->is_extern) {
+            int before = ctx->diags ? ctx->diags->count : 0;
+            check_foreign_func_types(ctx, fd, p, p->type_ann, 0);
+            /* A function type written in the parameter is reported there;
+             * the fields are looked at once that is settled. */
+            if (!ctx->diags || ctx->diags->count == before) check_foreign_func_fields(ctx, fd, p);
+        }
     }
 
     /* Phase 33 OQ-02: restore the real global scope now that all annotation
