@@ -42,13 +42,27 @@ out silently.
 The *feature* programs (`strings`, `lists`, `locks`, `arenas`) hold the
 operations that belong to one type: string methods and `StringBuilder`,
 `map` / `filter` / `reduce`, slices, bounded vectors, locks as fields,
-guards, atomics, arenas, `Box`. The *module* programs do the same for
-files, sockets, HTTP, WebSocket, TLS, JSON, time and the rest.
+guards, atomics, arenas, `Box`. The *module* programs (`leak_modules.py --list`) do the same for
+the standard library: `files`, `json`, `time`, `os_log`, `url`, `crypto`,
+`tcp`, `udp`, `http`, `http_keepalive`, `http_poller`, `websocket`, `tls`
+and `ml_cpu`, some 520 scenarios, each one operation of a module (`read_missing_file`,
+`client_retries_stale_connection`, `ws_echo_text`,
+`parse_error_trailing_comma`, `train_three_steps_adam`). A server side is
+a task on a loopback listener the program opens once; every accept, read
+and receive has a timeout, and one that expires where a peer was expected
+fails the run instead of hanging it. The runner makes the certificate the
+`tls` program needs with `openssl`, gives every program a scratch directory
+in `LEAK_TMP`, runs the programs that use the network one at a time, and
+names a program it had to skip (no `openssl`, no ml backend, no free port).
+A module program runs a tenth of the rounds of the others: a round is a
+file written and read back or a connection made and closed.
 
 ```sh
 python3 tests/leaks/leak_gen.py --list          # the fixed programs
 python3 tests/leaks/leak_gen.py l_o_res         # one program
 python3 tests/leaks/leak_gen.py --seed 7        # a random kind
+python3 tests/leaks/leak_modules.py --list      # the module programs
+python3 tests/leaks/leak_modules.py websocket   # one of them
 ```
 
 `prog ITERS [SCENARIO]` runs all scenarios, or one, ITERS times and prints
@@ -65,7 +79,8 @@ of the objects that have a `drop` block and `dropped` the runs of it.
 
 ```sh
 python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --quick     # seconds
-python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --suite     # about two minutes
+python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --suite     # minutes: the network programs take most of it
+python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --modules   # the module programs alone
 python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --nightly   # about twenty minutes
 python3 tests/leaks/leak_run.py build/ironc /tmp/leaks --kinds l_o_res,strings --iters 1000000 --each
 ```
@@ -93,8 +108,8 @@ a hang and nothing else.
 | Test | When | What |
 |---|---|---|
 | `test_leak_programs_quick` | every pull request (the quick subset) | the self-test and six programs, 3000 iterations, no valgrind |
-| `test_leak_programs` | the full suite | every fixed program, 2000 iterations and valgrind |
-| `test_leak_programs_nightly` | `ctest -C Nightly` | every fixed program and forty random kinds, 200000 iterations, valgrind on a short run |
+| `test_leak_programs` | the full suite | every fixed program at 2000 iterations and every module program at 200, each also under valgrind |
+| `test_leak_programs_nightly` | `ctest -C Nightly` | every fixed program and forty random kinds at 200000 iterations, every module program at 20000, valgrind on a short run of each |
 
 A short run cannot show a small leak in resident memory (16 bytes an
 iteration over 2250 iterations is 36 kB); the drop counts and valgrind
@@ -114,7 +129,10 @@ fails. Run the scenario alone (`./lists 100000 5`), read its text in
 `lists.iron` (each scenario is a short function with its name in a comment
 above it), cut it down, and fix the cause. Do not remove the scenario: a
 form that is known to leak and is not fixed yet gets an issue and a
-`when=` condition in the generator that names it.
+`when=` condition in the generator that names it, and a module program
+that fails gets an entry in `KNOWN_FAILING` of `leak_modules.py` with its
+issue (`closed_handles`, #1947: handles closed twice and used after the
+close, which must give errors and today frees or reads freed memory).
 
 ## What they do not cover
 
@@ -122,7 +140,10 @@ form that is known to leak and is not fixed yet gets an issue and a
 - Windows and macOS: resident memory is read from `/proc/self/statm`; the
   programs run elsewhere and print `-1`, and the counts and the leak
   detector of the platform are what is left.
-- CUDA tensors.
+- CUDA tensors, and of ml on the CPU: convolution, batch norm, recurrent
+  layers, hooks, data loader workers, LBFGS and saving optimizers.
+- `mysql`, `raylib`, reading standard input, a full disk and a refused
+  permission, many clients at once against one poller.
 - The forms with an open issue of their own: a lock held directly by an
   optional, a fixed array, an enum payload or a map value (#1871), an
   assignment through a guard's `get()` (#1861), `reduce` with an

@@ -32,6 +32,12 @@ test_undo_check
 test_fixture_tmp_paths
 test_windows_syntax
 
+# The leak programs (#1785, docs/dev/leak-programs.md): the runner's
+# self-test and six generated programs, each a few thousand rounds of
+# create, store, replace and drop; the counts of drop blocks must agree and
+# resident memory must not grow. No valgrind here: the full suite has it.
+test_leak_programs_quick
+
 # Unit tests of the front end: lexer, parser, resolver, type checker, analyzer.
 test_analyzer_addr_of_codegen
 test_analyzer_auto_address_call

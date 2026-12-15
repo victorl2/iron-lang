@@ -86,6 +86,11 @@ def native(binary, iters, which, confirm=True):
     m = LINE.search(out)
     if rc != 0 or not m:
         return ['exit status %d: %s' % (rc, (err or out).strip()[-600:])]
+    skip = re.search(r'^LEAKSKIP (.*)$', out, re.M)
+    if skip:
+        # The program could not get what its scenarios need (a port, a
+        # certificate) and did nothing: that is not a pass.
+        return ['SKIP ' + skip.group(1)]
     _, early, late, made, dropped, _ = (int(x) for x in m.groups())
     problems = []
     if made != dropped:
@@ -136,6 +141,9 @@ def one_program(ironc, outdir, name, iters, viters, use_valgrind, each):
     """(name, list of failure lines)."""
     fails = []
     if name in leak_modules.MODS:
+        # A round of a module program is a file written and read back or a
+        # connection made and closed: a tenth of the rounds takes as long.
+        iters = max(64, iters // 10)
         text, manifest = leak_modules.program(name)
         missing = leak_modules.prepare(name, ENV['LEAK_TMP'])
         if missing is None and 'ml' in manifest['needs'] and not ml_installed(ironc):
@@ -170,6 +178,8 @@ def one_program(ironc, outdir, name, iters, viters, use_valgrind, each):
         alone(lambda s: native(binary, n_for(s, iters), s['index']))
     else:
         p = native(binary, iters, None)
+        if p and p[0].startswith('SKIP '):
+            return name, ['SKIP %s: %s' % (name, p[0][5:])]
         if p:
             # Name the scenarios. A count that is off shows in few
             # iterations; growth needs the whole run.
@@ -301,22 +311,34 @@ def main(argv):
             work.append(n)
     ENV['LEAK_TMP'] = os.path.join(outdir, 'tmp')
     os.makedirs(ENV['LEAK_TMP'], exist_ok=True)
-    failed = 0
-    skipped = 0
+    # The programs that use the network run one at a time, after the
+    # others: two of them at once compete for loopback ports, and a
+    # listener that finds none skips its scenarios.
+    def uses_net(n):
+        return n in leak_modules.MODS and 'net' in leak_modules.MODS[n].needs
+
+    def report(result):
+        name, fails = result
+        if fails and fails[0].startswith('SKIP'):
+            print(fails[0])
+        elif fails:
+            print('\n'.join(fails))
+        else:
+            print('ok   %s' % shown(name))
+        sys.stdout.flush()
+        return (1 if fails and not fails[0].startswith('SKIP') else 0,
+                1 if fails and fails[0].startswith('SKIP') else 0)
+
+    counts = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         futs = [pool.submit(one_program, ironc, outdir, n, iters, viters, use_valgrind, each)
-                for n in work]
-        for f in futs:
-            name, fails = f.result()
-            if fails and fails[0].startswith('SKIP'):
-                skipped += 1
-                print(fails[0])
-            elif fails:
-                failed += 1
-                print('\n'.join(fails))
-            else:
-                print('ok   %s' % shown(name))
-            sys.stdout.flush()
+                for n in work if not uses_net(n)]
+        counts += [report(f.result()) for f in futs]
+    for n in work:
+        if uses_net(n):
+            counts.append(report(one_program(ironc, outdir, n, iters, viters, use_valgrind, each)))
+    failed = sum(c[0] for c in counts)
+    skipped = sum(c[1] for c in counts)
     if skipped:
         print('leak_run: skipped %d programs, which checked nothing here' % skipped)
     how = 'valgrind' if use_valgrind else 'no valgrind here: resident memory and drop counts only'

@@ -74,6 +74,9 @@ The subset is chosen for what it covers per second:
   `build --no-optimize` and `run`;
 - the language server smoke (`lsp_smoke` and the short `lsp_*` runs), the
   formatter and the CLI/LSP parity tests;
+- the leak programs in their short form (`test_leak_programs_quick`,
+  [leak-programs.md](leak-programs.md)): the runner's self-test and six
+  generated programs, by drop counts and resident memory, without valgrind;
 - the import and visibility tests of the standard library
   (`test_stdlib_imports`, `test_stdlib_private`, `test_enum_visibility`,
   `test_reflection_visibility`), library stubs, packages and the command
@@ -114,7 +117,8 @@ opened as a file as a permission error), a test that fails only under a
 sanitizer, and a failure that needs another job on the same machine (a
 fixed port taken by a parallel job). Those are the full CI's.
 
-Left out: fuzzers, sanitizer and valgrind runs, the leak check, soak, the
+Left out: fuzzers, sanitizer and valgrind runs, the leak check (the valgrind
+runs of the corpus and of the leak programs), soak, the
 ml library, the optimizer and elision parity oracles, the whole-corpus
 borrow runs, anything that needs the network (the `npm install` of the
 grammar tests), any test over about ten seconds unless nothing else

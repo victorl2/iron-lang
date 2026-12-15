@@ -1,0 +1,4662 @@
+#!/usr/bin/env python3
+"""Leak programs for the standard library modules (#1785).
+
+The programs of leak_gen.py exercise the language: values created, copied,
+stored and dropped. The ones here do the same for the modules a network
+and file program is made of: files, sockets, HTTP, TLS, WebSocket, JSON,
+time, URLs, digests and encodings, logging, the process environment and ml
+tensors on the CPU. A program has the shape leak_run.py drives:
+
+    prog ITERS [SCENARIO]
+    LEAKRUN iters=N early=PAGES late=PAGES made=A dropped=B acc=C
+
+(see leak_gen.py). Every scenario is a function `sN(i: Int) -> Int` that
+does one operation of the module and leaves nothing alive when it returns:
+what it opens it closes, what it starts it joins. A flat resident memory
+and nothing lost under valgrind are the expected results.
+
+    leak_modules.py --list              the program names
+    leak_modules.py NAME                print the program NAME
+    leak_modules.py --manifest NAME     its scenarios, as JSON
+    leak_modules.py --prepare NAME DIR  write what NAME needs into DIR
+
+The manifest names what a program needs to run in "needs":
+
+    tmpdir   a scratch directory, given in the environment variable LEAK_TMP
+             (the program uses /tmp without it). The files it writes there
+             are named leak_<pid>_* and it removes them itself.
+    tls      a certificate and its key, LEAK_TMP/leak_cert.pem and
+             LEAK_TMP/leak_key.pem, for the name `localhost` and the
+             address 127.0.0.1. `prepare(name, dir)` (or --prepare) makes
+             them with the openssl command; without them the program's
+             scenarios do nothing and it prints `LEAKSKIP no certificate`
+             before its LEAKRUN line.
+    ml       the ml backend package of the compiler (`ironc ml status`).
+    net      loopback sockets. Listeners take the port the system gives
+             them where the API tells the port (HTTP); TCP and UDP take one
+             derived from the process id, different for any two processes
+             alive at once (net binds a UDP port that is in use without an
+             error, so a search for a free one would find a taken one).
+
+Servers: an HTTP, HTTPS or WebSocket scenario starts its server side as a
+bound task (`val h = spawn("server") {...}`) for the one connection it
+makes, and awaits the task before it returns. The listener is opened once,
+by the initializer of a global of the program, and stays open until the
+program exits: it is "still reachable" at exit, not lost. (In http_poller
+a poller takes over the accepting of the listener, so each of its scenarios
+opens and closes a poller of its own on the program's listener.) TCP and UDP need no
+task: a connection to a listening loopback socket completes before it is
+accepted, and a datagram waits in the receiver's buffer.
+
+Scenarios marked slow (a wait for a timeout, a large file, a long
+exchange) run once every `fast_per_slow` iterations of an "all" run.
+
+Two things keep a run from passing without having tested anything. A
+listener or a certificate that cannot be had makes a program print a line
+starting with LEAKSKIP before its LEAKRUN line: its scenarios then ran
+their failure paths only. (A listener is tried for a minute and a half: a
+machine that just closed tens of thousands of loopback connections has no
+free port until they leave TIME_WAIT.) And a server task whose client never
+came, or a datagram that never arrived, adds one to `made`, so the run
+fails with made != dropped; after 20 of them the program prints a line
+starting with LEAKFAIL and exits with status 3. Every accept, read and
+receive of the programs has a timeout (5 s at most), so no call blocks
+for ever.
+
+closed_handles is not a leak program in the strict sense: it closes
+handles twice and uses them after the close, which the language allows
+(a handle is a copyable value) and which must give errors, not memory
+errors. It is kept apart because its failures end the process.
+"""
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import leak_gen  # noqa: E402
+
+
+class Module:
+    def __init__(self, name, imports, decls, needs=(), fast_per_slow=None):
+        self.name = name
+        self.imports = list(imports)
+        self.decls = decls.strip('\n')
+        self.needs = list(needs)
+        self.fast_per_slow = fast_per_slow or leak_gen.FAST_PER_SLOW
+        self.scen = []      # (name, body, slow)
+        self.after = ''     # statements run after every scenario
+
+    def add(self, name, body, slow=False):
+        assert all(name != s[0] for s in self.scen), name
+        self.scen.append((name, body.strip('\n'), slow))
+
+
+MODS = {}
+MODULES = []
+
+# Programs that fail today, with the issue that says why. They are
+# generated and can be run by name (`leak_run.py ... --kinds NAME`), and are
+# left out of `--list` and of the runner's suites until the issue is fixed:
+# take the entry out with the fix.
+KNOWN_FAILING = {
+    'closed_handles': 1947,     # HttpClient and TLS handles: close twice, use after close
+}
+
+
+def module(name, imports, decls='', needs=(), fast_per_slow=None):
+    m = Module(name, imports, decls, needs, fast_per_slow)
+    MODS[name] = m
+    if name not in KNOWN_FAILING:
+        MODULES.append(name)
+    return m
+
+
+PORT_DECLS = '''
+-- Where this process looks for a port: below the range the system hands
+-- out, away from the fixed ports of the other network tests (34xxx), and
+-- different for any two processes alive at once (7919 and 20000 share no
+-- factor), so that two programs run side by side never meet.
+func first_port() -> Int {
+    return 12000 + (OS.pid() * 7919) % 20000
+}
+'''
+
+NEVER_CAME = '''-- A peer that never came (a timeout where a scenario expects a client or a
+-- datagram): the scenario tested nothing. It counts as an object never
+-- dropped, so the run fails with made != dropped, and after 20 of them
+-- the program stops instead of waiting out a timeout for every iteration.
+func never_came(what: String) {
+    made.add(1)
+    if made.get() - dropped.get() > 20 {
+        println("LEAKFAIL {what}: the peer never came, 20 times; giving up")
+        OS.exit(3)
+    }
+}
+'''
+
+# A scratch path of this process: several programs may share LEAK_TMP.
+TMP_DECLS = '''
+val TMP = OS.env_or("LEAK_TMP", "/tmp")
+
+func tmp_path(name: String) -> String {
+    return "{TMP}/leak_{OS.pid()}_{name}"
+}
+'''
+
+# ------------------------------------------------------------------ files
+
+FILES_DECLS = TMP_DECLS + '''
+-- About `size` bytes of text in lines.
+func payload(i: Int, size: Int) -> String {
+    return "row {i} 0123456789 abcdefghijklmnopqrstuvwxyz\\n".repeat(size / 44 + 1)
+}
+
+-- A number for every IOError, reading what it holds.
+func io_code(e: IOError) -> Int {
+    match e {
+        IOError.NotFound(path) -> return 1000 + path.len()
+        IOError.PermissionDenied(path) -> return 2000 + path.len()
+        IOError.IsDirectory(path) -> return 3000 + path.len()
+        IOError.NotDirectory(path) -> return 4000 + path.len()
+        IOError.AlreadyExists(path) -> return 5000 + path.len()
+        IOError.InvalidPath(path) -> return 6000 + path.len()
+        IOError.TooLarge(path, limit) -> return 7000 + path.len() + limit
+        IOError.DiskFull(path, written) -> return 8000 + path.len() + written
+        IOError.Other(path, errno, message) -> return 9000 + path.len() + errno + message.len()
+    }
+    return 0
+}
+
+func wr(path: String, content: String) -> Int {
+    match IO.write_file(path, content) {
+        Result.Ok(_) -> return 1
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+}
+
+func rm(path: String) -> Int {
+    match IO.delete_file(path) {
+        Result.Ok(_) -> return 1
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+}
+
+func rd(path: String) -> Int {
+    match IO.read_file(path) {
+        Result.Ok(t) -> return t.byte_len()
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+}
+'''
+
+files = module('files', ['os'], FILES_DECLS, needs=['tmpdir'])
+
+for label, size, slow in (('small', 40, False), ('page', 4096, False), ('large', 262144, True)):
+    files.add('write_read_delete_%s' % label, '''
+    val p = tmp_path("wr_%(label)s")
+    var n = wr(p, payload(i, %(size)d))
+    n += rd(p)
+    return n + rm(p)
+''' % dict(label=label, size=size), slow)
+    files.add('overwrite_%s' % label, '''
+    val p = tmp_path("ow_%(label)s")
+    var n = wr(p, payload(i, %(size)d))
+    n += wr(p, payload(i + 1, %(size)d / 2))
+    n += wr(p, "")
+    n += rd(p)
+    return n + rm(p)
+''' % dict(label=label, size=size), slow)
+    files.add('append_%s' % label, '''
+    val p = tmp_path("ap_%(label)s")
+    var n = 0
+    for k in range(3) {
+        match IO.append_file(p, payload(i + k, %(size)d)) {
+            Result.Ok(_) -> n += 1
+            Result.Err(e) -> n += io_code(e)
+        }
+    }
+    n += rd(p)
+    return n + rm(p)
+''' % dict(label=label, size=size), slow)
+    files.add('copy_%s' % label, '''
+    val p = tmp_path("cp_%(label)s")
+    val q = tmp_path("cp_%(label)s_copy")
+    var n = wr(p, payload(i, %(size)d))
+    match IO.copy_file(p, q, false) {
+        Result.Ok(bytes) -> n += bytes
+        Result.Err(e) -> n += io_code(e)
+    }
+    match IO.copy_file(p, q, true) {
+        Result.Ok(bytes) -> n += bytes
+        Result.Err(e) -> n += io_code(e)
+    }
+    n += rd(q)
+    return n + rm(p) + rm(q)
+''' % dict(label=label, size=size), slow)
+    files.add('move_%s' % label, '''
+    val p = tmp_path("mv_%(label)s")
+    val q = tmp_path("mv_%(label)s_moved")
+    var n = wr(p, payload(i, %(size)d))
+    match IO.move_file(p, q, false) {
+        Result.Ok(_) -> n += 1
+        Result.Err(e) -> n += io_code(e)
+    }
+    n += wr(p, "again")
+    match IO.move_file(p, q, true) {
+        Result.Ok(_) -> n += 1
+        Result.Err(e) -> n += io_code(e)
+    }
+    n += rd(q)
+    return n + rm(q)
+''' % dict(label=label, size=size), slow)
+    files.add('read_lines_%s' % label, '''
+    val p = tmp_path("rl_%(label)s")
+    var n = wr(p, payload(i, %(size)d))
+    match IO.read_lines(p) {
+        Result.Ok(lines) -> {
+            n += lines.len()
+            for line in lines {
+                n += line.len()
+            }
+        }
+        Result.Err(e) -> n += io_code(e)
+    }
+    return n + rm(p)
+''' % dict(label=label, size=size), slow)
+    files.add('read_file_max_%s' % label, '''
+    val p = tmp_path("rm_%(label)s")
+    var n = wr(p, payload(i, %(size)d))
+    match IO.read_file_max(p, 1048576) {
+        Result.Ok(t) -> n += t.byte_len()
+        Result.Err(e) -> n += io_code(e)
+    }
+    match IO.read_file_max(p, 8) {
+        Result.Ok(t) -> n += t.byte_len()
+        Result.Err(e) -> n += io_code(e)
+    }
+    return n + rm(p)
+''' % dict(label=label, size=size), slow)
+
+files.add('binary_round_trip', '''
+    val p = tmp_path("bin")
+    val zero = String.from_byte(0)
+    val data = "head" + zero + String.from_byte(255) + text(i) + zero + "tail"
+    var n = wr(p, data)
+    match IO.read_file(p) {
+        Result.Ok(t) -> {
+            if t == data {
+                n += t.byte_len()
+            }
+        }
+        Result.Err(e) -> n += io_code(e)
+    }
+    return n + rm(p)
+''')
+files.add('file_info_exists', '''
+    val p = tmp_path("fi")
+    var n = wr(p, text(i))
+    match IO.file_info(p) {
+        Result.Ok(info) -> {
+            if info.exists and info.is_file and not info.is_dir {
+                n += info.size + info.modified_unix % 2
+            }
+        }
+        Result.Err(e) -> n += io_code(e)
+    }
+    return n + rm(p)
+''')
+files.add('file_info_missing', '''
+    match IO.file_info(tmp_path("no_such_file_{i % 3}")) {
+        Result.Ok(info) -> {
+            if info.exists {
+                return 1
+            }
+            return 2
+        }
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+''')
+files.add('file_exists_is_dir', '''
+    val p = tmp_path("ex")
+    var n = wr(p, "x")
+    if IO.file_exists(p) {
+        n += 1
+    }
+    if IO.is_dir(TMP) {
+        n += 1
+    }
+    if IO.is_dir(p) {
+        n += 100
+    }
+    if IO.file_exists(tmp_path("absent")) {
+        n += 100
+    }
+    return n + rm(p)
+''')
+files.add('create_list_delete_dir', '''
+    val d = tmp_path("dir")
+    var n = 0
+    match IO.create_dir(d) {
+        Result.Ok(_) -> n += 1
+        Result.Err(e) -> n += io_code(e)
+    }
+    match IO.create_dir(d) {
+        Result.Ok(_) -> n += 1
+        Result.Err(e) -> n += io_code(e)
+    }
+    for k in range(4) {
+        n += wr(IO.join_path(d, "entry_{k}.txt"), text(i + k))
+    }
+    match IO.list_files(d) {
+        Result.Ok(names) -> {
+            for name in names.split("\\n") {
+                n += name.len()
+            }
+        }
+        Result.Err(e) -> n += io_code(e)
+    }
+    for k in range(4) {
+        n += rm(IO.join_path(d, "entry_{k}.txt"))
+    }
+    return n + rm(d)
+''')
+files.add('list_files_tmp', '''
+    match IO.list_files(TMP) {
+        Result.Ok(names) -> return names.len()
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+''')
+files.add('filehandle_open_close', '''
+    val p = tmp_path("fh")
+    var n = 0
+    match FileHandle.open(p) {
+        Result.Ok(h) -> {
+            n += h.fd % 2 + 1
+            h.close()
+            h.close()
+        }
+        Result.Err(e) -> n += io_code(e)
+    }
+    return n + rm(p)
+''')
+files.add('filehandle_open_drop', '''
+    val p = tmp_path("fhd")
+    var n = wr(p, text(i))
+    match FileHandle.open(p) {
+        Result.Ok(h) -> n += h.fd % 2 + 1
+        Result.Err(e) -> n += io_code(e)
+    }
+    return n + rm(p)
+''')
+files.add('filehandle_two_open', '''
+    val p = tmp_path("fh2")
+    var n = wr(p, text(i))
+    val a = FileHandle.open(p)
+    val b = FileHandle.open(p)
+    if a.is_ok() and b.is_ok() {
+        n += 1
+    }
+    return n + rm(p)
+''')
+files.add('filehandle_open_missing_dir', '''
+    match FileHandle.open(tmp_path("no_dir/inside.txt")) {
+        Result.Ok(h) -> return 1
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+''')
+files.add('read_missing_file', '''
+    return rd(tmp_path("missing_{i % 5}.txt"))
+''')
+files.add('read_lines_missing_file', '''
+    match IO.read_lines(tmp_path("missing_lines.txt")) {
+        Result.Ok(lines) -> return lines.len()
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+''')
+files.add('read_directory', '''
+    return rd(TMP)
+''')
+files.add('read_invalid_path', '''
+    return rd("") + rd("a" + String.from_byte(0) + "b")
+''')
+files.add('write_missing_dir', '''
+    return wr(tmp_path("no_dir/out.txt"), text(i))
+''')
+files.add('append_missing_dir', '''
+    match IO.append_file(tmp_path("no_dir/out.txt"), text(i)) {
+        Result.Ok(_) -> return 1
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+''')
+files.add('copy_missing_source', '''
+    match IO.copy_file(tmp_path("missing_src"), tmp_path("copy_dst"), true) {
+        Result.Ok(bytes) -> return bytes
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+''')
+files.add('copy_existing_no_overwrite', '''
+    val p = tmp_path("ce_src")
+    val q = tmp_path("ce_dst")
+    var n = wr(p, text(i)) + wr(q, "kept")
+    match IO.copy_file(p, q, false) {
+        Result.Ok(bytes) -> n += bytes
+        Result.Err(e) -> n += io_code(e)
+    }
+    return n + rm(p) + rm(q)
+''')
+files.add('copy_onto_itself', '''
+    val p = tmp_path("self")
+    var n = wr(p, text(i))
+    match IO.copy_file(p, p, true) {
+        Result.Ok(bytes) -> n += bytes
+        Result.Err(e) -> n += io_code(e)
+    }
+    return n + rm(p)
+''')
+files.add('move_missing_source', '''
+    match IO.move_file(tmp_path("missing_src"), tmp_path("move_dst"), true) {
+        Result.Ok(_) -> return 1
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+''')
+files.add('move_existing_no_overwrite', '''
+    val p = tmp_path("me_src")
+    val q = tmp_path("me_dst")
+    var n = wr(p, text(i)) + wr(q, "kept")
+    match IO.move_file(p, q, false) {
+        Result.Ok(_) -> n += 1
+        Result.Err(e) -> n += io_code(e)
+    }
+    return n + rm(p) + rm(q)
+''')
+files.add('delete_missing_file', '''
+    return rm(tmp_path("never_made"))
+''')
+files.add('list_missing_dir', '''
+    match IO.list_files(tmp_path("no_dir")) {
+        Result.Ok(names) -> return names.len()
+        Result.Err(e) -> return io_code(e)
+    }
+    return 0
+''')
+files.add('result_helpers', '''
+    val p = tmp_path("rh")
+    var n = 0
+    if IO.write_file(p, text(i)).is_ok() {
+        n += 1
+    }
+    n += IO.read_file(p).value_or("fallback").len()
+    n += IO.read_file(tmp_path("rh_missing")).value_or("fallback").len()
+    n += IO.copy_file(tmp_path("rh_missing"), p, true).value_or(7)
+    if IO.delete_file(p).is_err() {
+        n += 100
+    }
+    return n
+''')
+files.add('path_helpers', '''
+    val p = IO.join_path(IO.join_path(TMP, "sub{i % 9}"), "name{i}.tar.gz")
+    return IO.basename(p).len() + IO.dirname(p).len() + IO.extension(p).len() + p.len()
+''')
+
+
+# ------------------------------------------------------------------- json
+
+# The documents, as functions of the iteration so that no two are the same
+# text, and the malformed ones. An Iron string escapes an opening brace.
+JSON_DECLS = r'''
+func doc_flat(i: Int) -> String {
+    return "\{\"id\": {i}, \"name\": \"{text(i)}\", \"px\": {i}.25, \"ok\": true, \"none\": null}"
+}
+
+func doc_nested(i: Int) -> String {
+    return "\{\"user\": \{\"id\": {i}, \"tags\": [\"a\", \"b{i}\"], \"addr\": \{\"city\": \"X{i}\", \"geo\": [1.5, -2.25e3]}}, \"rows\": [\{\"k\": 1}, \{\"k\": 2, \"v\": [[], \{}]}], \"user\": 7}"
+}
+
+func doc_array(i: Int) -> String {
+    return "[{i}, 2, 3.5, \"four\", null, true, [1, [2, [3, [4]]]], 9223372036854775807, 1e300]"
+}
+
+func doc_strings(i: Int) -> String {
+    return "[\"plain {i}\", \"esc \\n \\t \\\" \\\\ \\u00e9 \\ud83d\\ude00\", \"\", \"{text(i).repeat(6)}\"]"
+}
+
+func doc_rows(i: Int) -> String {
+    var parts: [String] = []
+    for k in range(40) {
+        parts.push("\{\"sym\": \"S{k}\", \"px\": {i + k}.5, \"qty\": {k}, \"side\": \"buy\"}")
+    }
+    return "[" + ", ".join(parts) + "]"
+}
+
+func doc_scalar(i: Int) -> String {
+    if i % 3 == 0 {
+        return "{i}"
+    }
+    if i % 3 == 1 {
+        return "\"only a string {i}\""
+    }
+    return "-{i}.5e-3"
+}
+
+func bad_doc(i: Int, k: Int) -> String {
+    if k == 0 { return "[1, {i},]" }
+    if k == 1 { return "\{\"a\" {i}}" }
+    if k == 2 { return "[0{i}1]" }
+    if k == 3 { return "[\"{text(i)}\", \"\\ud800\"]" }
+    if k == 4 { return "\{\"a\": [1, \{\"b\": \"unterminated {i}" }
+    if k == 5 { return "[".repeat(600) }
+    if k == 6 { return "" }
+    if k == 7 { return "[\"" + String.from_byte(255) + "{i}\"]" }
+    if k == 8 { return "\{\"k\": nul}" }
+    if k == 9 { return "\{\"k\": [{i}]} trailing" }
+    if k == 10 {
+        val whole = doc_rows(i)
+        return whole.substring(0, whole.len() - 9)
+    }
+    return "\{\"deep\": \{\"deeper\": [\{\"x\": \"{text(i)}\", \"y\": [1, 2, \{\"z\": tru}]}]}}"
+}
+
+-- Reads every value of a tree.
+func walk(v: Json) -> Int {
+    var n = 1
+    match v.node {
+        JsonNode.Null -> n += 1
+        JsonNode.Bool(b) -> n += 2
+        JsonNode.Int(x) -> n += x % 5
+        JsonNode.Float(f) -> n += 3
+        JsonNode.Str(s) -> n += s.len()
+        JsonNode.Arr(items) -> {
+            for item in v.items() {
+                n += walk(item)
+            }
+        }
+        JsonNode.Obj(o) -> {
+            for key in v.keys() {
+                n += key.len() + walk(v.get(key))
+            }
+        }
+    }
+    return n
+}
+
+object Quote impl JsonEncodable {
+    val sym: String
+    val px: Float
+    val qty: Int
+    readonly func write_json(w: JsonWriter) {
+        w.begin_object()
+        w.field_string("sym", self.sym)
+        w.field_float("px", self.px)
+        w.field_int("qty", self.qty)
+        w.end_object()
+    }
+}
+
+func quote_from(j: Json) -> Quote {
+    return Quote(j.get("sym").string_or(""), j.get("px").float_or(0.0), j.get("qty").int_or(0))
+}
+'''
+
+jsonm = module('json', ['json'], JSON_DECLS)
+
+JSON_DOCS = ['flat', 'nested', 'array', 'strings', 'rows', 'scalar']
+JSON_OPS = [
+    ('parse_walk', '''
+    val r = Json.parse(doc_%(d)s(i))
+    if not r.ok() {
+        return 0 - r.error
+    }
+    return walk(r.value) + r.value.len()
+'''),
+    ('parse_drop', '''
+    val r = Json.parse(doc_%(d)s(i))
+    return r.error + r.line + r.column + r.offset + r.error_message.len()
+'''),
+    ('parse_with_limits', '''
+    val r = Json.parse_with(doc_%(d)s(i), JsonLimits(64, 1048576))
+    return r.error + r.value.len()
+'''),
+    ('to_string', '''
+    val v = Json.parse(doc_%(d)s(i)).value
+    val interpolated = "{v}"
+    return v.to_string().len() + interpolated.len()
+'''),
+    ('pretty_format', '''
+    val v = Json.parse(doc_%(d)s(i)).value
+    return v.pretty().len() + v.format(4, true).len() + v.format(0, true).len()
+'''),
+    ('clone_equals', '''
+    val v = Json.parse(doc_%(d)s(i)).value
+    val c = v.clone()
+    val again = Json.parse(c.to_string()).value
+    var n = 0
+    if c.equals(v) and again.equals(v) {
+        n += 1
+    }
+    return n + c.len()
+'''),
+    ('validate', '''
+    val t = doc_%(d)s(i)
+    var n = 0
+    if Json.validate(t) {
+        n += 1
+    }
+    if Json.validate_with(t, JsonLimits(2, 64)) {
+        n += 2
+    }
+    return n
+'''),
+    ('tape_doc', '''
+    val d = JsonDoc(doc_%(d)s(i))
+    if d.error() != 0 {
+        return 0 - d.error()
+    }
+    var n = d.value().len()
+    val first = d.at(0)
+    if first != null {
+        n += first.value().len() + 1
+    }
+    val user = d.get("user")
+    if user != null {
+        n += 2
+    }
+    val name = d.get("name")
+    if name != null {
+        val s = name.string()
+        if s != null {
+            n += s.len()
+        }
+    }
+    return n
+'''),
+    ('tape_vector', '''
+    val d = JsonDoc.vector(doc_%(d)s(i))
+    if d.error() != 0 {
+        return 0 - d.error()
+    }
+    var n = d.value().len()
+    val last = d.at(-1)
+    if last != null {
+        n += walk(last.value())
+    }
+    return n
+'''),
+    ('reader_value', '''
+    var r = JsonReader(doc_%(d)s(i))
+    if r.error != 0 {
+        return 0 - r.error
+    }
+    return walk(r.value())
+'''),
+    ('reader_skip', '''
+    var r = JsonReader.with_limits(doc_%(d)s(i), JsonLimits(64, 1048576))
+    val n = r.error
+    r.skip()
+    return n
+'''),
+]
+for d in JSON_DOCS:
+    for op, body in JSON_OPS:
+        jsonm.add('%s_%s' % (op, d), body % dict(d=d))
+
+JSON_BAD = ['trailing_comma', 'missing_colon', 'leading_zero', 'lone_surrogate',
+            'unterminated', 'too_deep', 'empty', 'bad_utf8', 'bad_literal',
+            'trailing_text', 'cut_rows', 'nested_bad_literal']
+JSON_BAD_OPS = [
+    ('parse_error', '''
+    val r = Json.parse(bad_doc(i, %(k)d))
+    return r.error + r.line + r.column + r.offset + r.error_message.len() + r.value.len()
+'''),
+    ('parse_with_error', '''
+    val r = Json.parse_with(bad_doc(i, %(k)d), JsonLimits(8, 300))
+    return r.error + r.error_message.len()
+'''),
+    ('validate_error', '''
+    val t = bad_doc(i, %(k)d)
+    var n = 0
+    if Json.validate(t) {
+        n += 1
+    }
+    if Json.validate_with(t, JsonLimits(8, 300)) {
+        n += 1
+    }
+    return n
+'''),
+    ('tape_doc_error', '''
+    val d = JsonDoc(bad_doc(i, %(k)d))
+    return d.error() + d.error_message().len() + d.line() + d.column() + d.offset()
+'''),
+    ('tape_vector_error', '''
+    val d = JsonDoc.vector(bad_doc(i, %(k)d))
+    val e = JsonDoc.with_limits(bad_doc(i, %(k)d), JsonLimits(8, 300))
+    return d.error() + d.error_message().len() + e.error()
+'''),
+    ('reader_error', '''
+    val r = JsonReader(bad_doc(i, %(k)d))
+    return r.error + r.error_message.len() + r.line + r.column
+'''),
+]
+for k, bad in enumerate(JSON_BAD):
+    for op, body in JSON_BAD_OPS:
+        jsonm.add('%s_%s' % (op, bad), body % dict(k=k))
+
+jsonm.add('parse_too_large', '''
+    val r = Json.parse_with(doc_rows(i), JsonLimits(64, 100))
+    return r.error + r.error_message.len()
+''')
+jsonm.add('read_accessors', '''
+    val v = Json.parse(doc_nested(i)).value
+    var n = v.get("user").int_or(0) + v.get("rows").at(-1).get("k").int_or(0)
+    n += v.get("missing").get("deeper").at(3).len()
+    val found = v.find("rows")
+    if found != null {
+        n += found.len()
+    }
+    if v.has("user") and not v.has("nope") {
+        n += 1
+    }
+    n += v.key_at(0).len() + v.value_at(1).len() + v.type_name().len()
+    val p = v.pointer("/rows/1/v/0")
+    if p != null {
+        n += p.len() + 1
+    }
+    val q = v.path("rows.0.k")
+    if q != null {
+        n += q.int_or(0)
+    }
+    if v.pointer("/rows/9/x") == null and v.path("a.b.c") == null {
+        n += 1
+    }
+    return n
+''')
+jsonm.add('read_typed_getters', '''
+    val v = Json.parse(doc_flat(i)).value
+    var n = 0
+    val name = v.get_string("name")
+    if name != null {
+        n += name.len()
+    }
+    val id = v.get_int("id")
+    if id != null {
+        n += id % 7
+    }
+    val px = v.get_float("px")
+    if px != null {
+        n += 1
+    }
+    val ok = v.get_bool("ok")
+    if ok != null {
+        n += 1
+    }
+    n += v.get("name").string_or("none").len() + v.get("id").string_or("none").len()
+    val wrong = v.get("id").as_string()
+    if wrong == null {
+        n += 1
+    }
+    return n
+''')
+jsonm.add('build_object', '''
+    val o = Json.obj()
+    o.set("id", Json.int(i))
+    o.set("name", Json.str(text(i)))
+    o.set("px", Json.float(1.5))
+    o.set("ok", Json.bool(true))
+    o.set("none", Json.null())
+    o.set("name", Json.str(text(i + 1)))
+    o.set("tags", Json.strings([text(i), "b"]))
+    o.set("sizes", Json.ints([i, 2, 3]))
+    o.remove("px")
+    o.remove("absent")
+    return o.to_string().len() + o.len()
+''')
+jsonm.add('build_array', '''
+    val a = Json.array()
+    for k in range(6) {
+        a.push(Json.str(text(i + k)))
+    }
+    a.insert(0, Json.int(i))
+    a.set_at(2, Json.obj())
+    a.remove_at(1)
+    a.remove_at(-1)
+    val n = a.to_string().len() + a.len()
+    a.clear()
+    return n + a.len()
+''')
+jsonm.add('build_nested_shared', '''
+    val root = Json.obj()
+    val rows = Json.array()
+    root.set("rows", rows)
+    for k in range(4) {
+        val row = Json.obj()
+        row.set("k", Json.int(k))
+        row.set("label", Json.str(text(i + k)))
+        rows.push(row)
+        row.set("late", Json.bool(true))
+    }
+    val alias = root.get("rows")
+    alias.push(Json.array_of([Json.int(1), Json.str("x"), Json.null()]))
+    val snapshot = root.clone()
+    rows.clear()
+    return root.to_string().len() + snapshot.to_string().len()
+''')
+jsonm.add('build_replace_subtree', '''
+    val root = Json.parse(doc_nested(i)).value
+    root.set("user", Json.parse(doc_rows(i)).value)
+    root.set("rows", Json.str(text(i)))
+    root.set("user", Json.null())
+    return root.to_string().len()
+''')
+jsonm.add('list_of_json', '''
+    var docs: [Json] = []
+    for k in range(5) {
+        docs.push(Json.parse(doc_flat(i + k)).value)
+    }
+    var n = 0
+    for d in docs {
+        n += d.len()
+    }
+    var m: Map[String, Json] = Map()
+    m.put("a", Json.parse(doc_array(i)).value)
+    m.put("a", Json.parse(doc_nested(i)).value)
+    return n + m.len()
+''')
+jsonm.add('writer_compact', '''
+    val w = JsonWriter.compact()
+    w.begin_object()
+    w.field_int("id", i)
+    w.field_string("name", text(i))
+    w.field_float("px", 2.5)
+    w.field_bool("ok", true)
+    w.field_null("none")
+    w.key("rows")
+    w.begin_array()
+    for k in range(8) {
+        w.begin_object()
+        w.field_string("sym", "S{k}")
+        w.key("px")
+        w.float(1.25)
+        w.end_object()
+    }
+    w.string("tail")
+    w.int(i)
+    w.bool(false)
+    w.null()
+    w.end_array()
+    w.end_object()
+    val n = w.len()
+    return n + w.finish().len()
+''')
+jsonm.add('writer_pretty_value_raw', '''
+    val w = JsonWriter.pretty(2)
+    w.begin_array()
+    w.value(Json.parse(doc_nested(i)).value)
+    w.raw("\\{\\"raw\\": {i}}")
+    w.begin_object()
+    w.field_value("doc", Json.parse(doc_flat(i)).value)
+    w.end_object()
+    w.end_array()
+    return w.finish().len()
+''')
+jsonm.add('writer_reuse_reset', '''
+    val w = JsonWriter.compact()
+    var n = 0
+    for k in range(3) {
+        w.begin_array()
+        w.string(text(i + k))
+        w.end_array()
+        n += w.finish().len()
+    }
+    w.begin_object()
+    w.field_string("abandoned", text(i).repeat(20))
+    w.reset()
+    return n + w.len()
+''')
+jsonm.add('writer_abandoned', '''
+    val w = JsonWriter.compact()
+    w.begin_object()
+    w.field_string("never finished", text(i).repeat(20))
+    return w.len()
+''')
+jsonm.add('typed_encode', '''
+    val q = Quote("S{i}", 1.5, i)
+    val quotes = [Quote(text(i), 2.5, 1), Quote("B", 3.5, 2), q]
+    return Json.encode(q).len() + Json.encode_list(quotes).len() + json_encode_list(quotes).len()
+''')
+jsonm.add('typed_decode_list', '''
+    val back = Json.decode_list(Json.parse(doc_rows(i)).value, quote_from)
+    var n = 0
+    if back != null {
+        n += back.len() + back[3].sym.len() + back[4].qty
+    }
+    val not_a_list = Json.decode_list(Json.parse(doc_flat(i)).value, quote_from)
+    if not_a_list == null {
+        n += 1
+    }
+    var out: [Quote] = []
+    if json_decode_list(Json.parse(doc_rows(i)).value, quote_from, out) {
+        n += out.len()
+    }
+    return n
+''')
+jsonm.add('typed_reader_decode', '''
+    var out: [Quote] = []
+    var r = JsonReader(doc_rows(i))
+    if r.error != 0 or not r.begin_array() {
+        return -1
+    }
+    while r.next_item() {
+        var sym = ""
+        var px = 0.0
+        var qty = 0
+        if r.begin_object() {
+            var k = r.next_key()
+            while k != null {
+                if k == "sym" {
+                    sym = r.string_or("")
+                } elif k == "px" {
+                    px = r.float_or(0.0)
+                } elif k == "qty" {
+                    qty = r.int_or(0)
+                } else {
+                    r.skip()
+                }
+                k = r.next_key()
+            }
+        }
+        out.push(Quote(sym, px, qty))
+    }
+    return out.len() + out[7].sym.len()
+''')
+jsonm.add('reader_wrong_types', '''
+    var r = JsonReader(doc_array(i))
+    var n = 0
+    if r.begin_array() {
+        val s = r.string()
+        if s == null {
+            n += 1
+        }
+        n += r.int_or(0)
+        val f = r.float()
+        if f != null {
+            n += 1
+        }
+        n += r.string_or("x").len()
+        if r.null() {
+            n += 1
+        }
+        val b = r.bool()
+        if b != null {
+            n += 1
+        }
+        n += r.value().len()
+        while r.next_item() {
+            r.skip()
+        }
+    }
+    return n
+''')
+jsonm.add('reader_abandoned_midway', '''
+    var r = JsonReader(doc_nested(i))
+    var n = 0
+    if r.begin_object() {
+        val k = r.next_key()
+        if k != null {
+            n += k.len()
+        }
+    }
+    return n
+''')
+
+
+# ------------------------------------------------------------------- time
+
+timem = module('time', ['time', 'math'])
+timem.add('clocks', '''
+    val a = Time.now()
+    val ms = Time.now_ms()
+    val ns = Time.now_ns()
+    val wall = Time.unix_ms()
+    var n = 0
+    if Time.since(a) >= 0.0 and Time.now_ms() >= ms and Time.now_ns() >= ns and wall > 0 {
+        n += 1
+    }
+    return n
+''')
+timem.add('sleep_zero', '''
+    Time.sleep(0)
+    Time.sleep(-1)
+    return 1
+''')
+timem.add('sleep_one_ms', '''
+    val before = Time.now_ms()
+    Time.sleep(1)
+    return Time.now_ms() - before
+''', slow=True)
+timem.add('timer', '''
+    var t = Time.Timer(0.05)
+    var n = 0
+    for k in range(8) {
+        t.update(0.01)
+        if t.done() {
+            n += 1
+            t.reset()
+        }
+    }
+    return n + t.elapsed_ms + t.duration_ms
+''')
+timem.add('timers_in_list', '''
+    var timers: [Timer] = []
+    for k in range(5) {
+        timers.push(Time.Timer(0.001 * Float(k + i % 3)))
+    }
+    var n = 0
+    for t in timers {
+        if t.done() {
+            n += 1
+        }
+    }
+    return n
+''')
+timem.add('duration', '''
+    val d = Duration.seconds(i % 60)
+    val e = Duration.minutes(2)
+    val f = Duration.millis(i)
+    val g = Duration.from_ms(d.to_ms() + e.to_ms())
+    return (d.to_ms() + e.to_ms() + f.to_ms() + g.to_ms()) % 1000
+''')
+timem.add('time_formatted', '''
+    val stamp = "at {Time.unix_ms()} after {Time.now_ms()} ms, {Time.now()} s"
+    return stamp.len() % 2
+''')
+timem.add('math_functions', '''
+    val x = Float(i % 100) + 0.5
+    val y = Math.sqrt(x) + Math.sin(x) + Math.cos(x) + Math.pow(x, 1.5) + Math.floor(x) + Math.ceil(x) + Math.round(x) + Math.lerp(0.0, x, 0.5) + Math.log(x) + Math.exp(0.5) + Math.hypot(x, 2.0) + Math.atan2(x, 1.0)
+    val label = "{y}"
+    return label.len() + Math.sign(y)
+''')
+timem.add('math_random', '''
+    Math.seed(i)
+    val r = Math.random()
+    val f = Math.random_float(1.0, 2.0)
+    var n = Math.random_int(0, 9)
+    if r >= 0.0 and f >= 1.0 {
+        n += 1
+    }
+    return n
+''')
+
+
+# ----------------------------------------------------------------- os, log
+
+oslog = module('os_log', ['os', 'log'])
+oslog.add('env_or_set', '''
+    return OS.env_or("PATH", "none").len() + OS.env_or("HOME", text(i)).len()
+''')
+oslog.add('env_or_missing', '''
+    return OS.env_or("LEAK_NO_SUCH_VARIABLE_{i % 4}", text(i)).len()
+''')
+oslog.add('env_optional', '''
+    var n = 0
+    val path = OS.env("PATH")
+    if path != null {
+        n += path.len()
+    }
+    val missing = OS.env("LEAK_NO_SUCH_VARIABLE")
+    if missing == null {
+        n += 1
+    }
+    if OS.has_env("PATH") and not OS.has_env("LEAK_NO_SUCH_VARIABLE") {
+        n += 1
+    }
+    return n
+''')
+oslog.add('pid_cpu_count_signal', '''
+    return OS.pid() % 2 + OS.cpu_count() + OS.shutdown_signal()
+''')
+oslog.add('trap_shutdown_signals', '''
+    OS.trap_shutdown_signals()
+    return OS.shutdown_signal()
+''')
+# The messages below the level are built and thrown away without output.
+oslog.add('log_filtered', '''
+    Log.set_level(Log.ERROR)
+    Log.debug("debug {text(i)}")
+    Log.info("info {text(i)}")
+    Log.warn("warn {text(i)}")
+    return 1
+''')
+# These write to standard error: a few lines for every 64 iterations.
+oslog.add('log_emitted', '''
+    Log.set_level(Log.DEBUG)
+    Log.debug("debug {text(i)}")
+    Log.info("info {text(i)}")
+    Log.warn("warn {text(i)}")
+    Log.error("error {text(i)}")
+    Log.info("")
+    Log.info("long {text(i).repeat(40)}")
+    Log.set_level(Log.ERROR)
+    return 1
+''', slow=True)
+oslog.add('log_levels', '''
+    Log.set_level(Log.WARN)
+    Log.set_level(Log.INFO)
+    Log.set_level(Log.ERROR)
+    return Log.DEBUG + Log.INFO + Log.WARN + Log.ERROR
+''')
+
+
+# -------------------------------------------------------------------- url
+
+URL_DECLS = '''
+func url_text(i: Int, k: Int) -> String {
+    if k == 0 { return "https://user{i}:secret@example.com:8443/a/b{i}/c.html?q={i}&r=two#frag{i}" }
+    if k == 1 { return "http://example.com" }
+    if k == 2 { return "ws://127.0.0.1:{9000 + i % 100}/stream?token={text(i)}" }
+    if k == 3 { return "http://[2001:db8::{i % 9}]:8080/path/../other/./x" }
+    if k == 4 { return "mailto:someone{i}@example.com" }
+    if k == 5 { return "file:///var/data/{text(i)}/table.csv" }
+    return "https://example.com/a%20b/%E2%82%AC{i}?k=v%26w"
+}
+
+func bad_url(i: Int, k: Int) -> String {
+    if k == 0 { return "" }
+    if k == 1 { return "://no-scheme/{i}" }
+    if k == 2 { return "http://host:port{i}/x" }
+    if k == 3 { return "http://host:99999999{i}/" }
+    if k == 4 { return "1http://bad-scheme/{i}" }
+    if k == 5 { return "http://[::1/{i}" }
+    return "no scheme at all {i}"
+}
+
+func url_size(u: Url) -> Int {
+    return u.scheme.len() + u.userinfo.len() + u.host.len() + u.path.len() + u.query.len() + u.fragment.len() + u.port % 3
+}
+'''
+
+urlm = module('url', ['url'], URL_DECLS)
+URL_KINDS = ['full', 'bare', 'ws_query', 'ipv6_dots', 'mailto', 'file', 'escaped']
+for k, kind in enumerate(URL_KINDS):
+    urlm.add('parse_%s' % kind, '''
+    val (u, e) = Url.parse(url_text(i, %d))
+    return url_size(u) + e.code
+''' % k)
+    urlm.add('parse_build_%s' % kind, '''
+    val (u, e) = Url.parse(url_text(i, %d))
+    if e.code != 0 {
+        return 0 - e.code
+    }
+    val again = Url.build(u)
+    val (v, f) = Url.parse(again)
+    return again.len() + url_size(v) + f.code
+''' % k)
+for k, kind in enumerate(['empty', 'no_scheme', 'port_text', 'port_range', 'bad_scheme',
+                          'open_bracket', 'no_colon']):
+    urlm.add('parse_error_%s' % kind, '''
+    val (u, e) = Url.parse(bad_url(i, %d))
+    return url_size(u) + e.code
+''' % k)
+urlm.add('percent_encode_decode', '''
+    val raw = "a b/c?d={i}&e=é€ {text(i)}"
+    val enc = Url.percent_encode(raw, false)
+    val keep = Url.percent_encode(raw, true)
+    val (dec, e) = Url.percent_decode(enc)
+    var n = enc.len() + keep.len() + e.code
+    if dec == raw {
+        n += 1
+    }
+    return n
+''')
+urlm.add('percent_decode_error', '''
+    val (a, e1) = Url.percent_decode("bad%zz{i}")
+    val (b, e2) = Url.percent_decode("cut{i}%4")
+    val (c, e3) = Url.percent_decode("%")
+    return a.len() + b.len() + c.len() + e1.code + e2.code + e3.code
+''')
+urlm.add('builder', '''
+    val s = Url.builder().set_scheme("https").set_userinfo("u{i}").set_host("example.com").set_port(8443).set_path("/v1/items/{i}").set_query("limit=10&after={text(i)}").set_fragment("top").build()
+    val b = Url.builder().set_host("partial{i}")
+    val t = b.set_scheme("http").build()
+    return s.len() + t.len()
+''')
+urlm.add('resolve', '''
+    val (base, e) = Url.parse("http://example.com/a/b/c/d;p?q#f")
+    var n = e.code
+    for ref in ["g", "./g", "g/", "/g", "//other{i}/x", "?y={i}", "#s", "../../g", "../../../../g", "g;x?y#s", "http:g", ""] {
+        val (u, re) = Url.resolve(base, ref)
+        n += Url.build(u).len() + re.code
+    }
+    return n
+''')
+urlm.add('resolve_error', '''
+    val (u, re) = Url.resolve(Url.empty(), "relative/{i}")
+    return url_size(u) + re.code
+''')
+urlm.add('helpers', '''
+    val d = Url.remove_dot_segments("/a/./b/../../c{i}/./d/..")
+    var n = d.len() + Url.default_port("https") + Url.default_port("x{i}") + Url.parse_port("{i % 70000}")
+    n += Url.int_to_string(i).len() + Url.byte_to_hex(i % 256).len()
+    if Url.valid_scheme("h{i}") and Url.all_digits("{i}") {
+        n += 1
+    }
+    return n
+''')
+urlm.add('urls_in_list_and_map', '''
+    var urls: [Url] = []
+    var by_host: Map[String, Url] = Map()
+    for k in range(5) {
+        val (u, e) = Url.parse(url_text(i, k))
+        by_host.put(u.host, u)
+        urls.push(u)
+    }
+    var n = by_host.len()
+    for u in urls {
+        n += url_size(u)
+    }
+    return n
+''')
+
+
+# ------------------------------------------------------ crypto, encoding
+
+CRYPTO_DECLS = TMP_DECLS + '''
+-- The RSA key pair that prepare() wrote, "" when there is none.
+func pem(name: String) -> String {
+    match IO.read_file("{TMP}/{name}") {
+        Result.Ok(t) -> return t
+        Result.Err(e) -> return ""
+    }
+    return ""
+}
+
+val RSA_PUBLIC = pem("leak_pub.pem")
+val RSA_PRIVATE = pem("leak_key.pem")
+
+func cr(r: CryptoResult) -> Int {
+    return r.data.byte_len() + r.error + r.error_message.len()
+}
+
+func dr(r: DecodeResult) -> Int {
+    return r.data.byte_len() + r.error + r.error_message.len()
+}
+
+func hash_alg(k: Int) -> HashAlgorithm {
+    if k == 0 { return HashAlgorithm.Sha1 }
+    if k == 1 { return HashAlgorithm.Sha224 }
+    if k == 2 { return HashAlgorithm.Sha256 }
+    if k == 3 { return HashAlgorithm.Sha384 }
+    if k == 4 { return HashAlgorithm.Sha512 }
+    if k == 5 { return HashAlgorithm.Sha3_256 }
+    if k == 6 { return HashAlgorithm.Sha3_512 }
+    return HashAlgorithm.Md5
+}
+'''
+
+crypto = module('crypto', ['crypto', 'encoding', 'os'], CRYPTO_DECLS, needs=['tmpdir', 'tls'])
+crypto.add('digest_shortcuts', '''
+    val t = text(i)
+    return Crypto.sha1(t).byte_len() + Crypto.sha224(t).byte_len() + Crypto.sha256(t).byte_len() + Crypto.sha384(t).byte_len() + Crypto.sha512(t).byte_len() + Crypto.sha3_256(t).byte_len() + Crypto.sha3_512(t).byte_len() + Crypto.md5(t).byte_len()
+''')
+crypto.add('digest_by_algorithm', '''
+    var n = 0
+    for k in range(8) {
+        n += Crypto.hash(hash_alg(k), text(i + k)).byte_len() + Crypto.hash_size(hash_alg(k))
+    }
+    return n
+''')
+crypto.add('digest_large_input', '''
+    return Hex.encode(Crypto.sha256(text(i).repeat(2000))).len()
+''')
+crypto.add('hmac', '''
+    var n = 0
+    for k in range(8) {
+        n += Crypto.hmac(hash_alg(k), "key {i}", text(i)).byte_len()
+    }
+    return n + Crypto.hmac(HashAlgorithm.Sha256, "", "").byte_len()
+''')
+crypto.add('hasher_update_finish', '''
+    var h = Hasher.new(HashAlgorithm.Sha256)
+    for k in range(4) {
+        h.update(text(i + k))
+    }
+    val first = h.finish()
+    h.update("second message {i}")
+    return first.byte_len() + h.finish().byte_len()
+''')
+crypto.add('hasher_hmac', '''
+    var h = Hasher.hmac(HashAlgorithm.Sha512, "key {i}")
+    h.update(text(i))
+    var n = h.finish().byte_len()
+    h.update(text(i + 1))
+    n += h.finish().byte_len()
+    return n
+''')
+crypto.add('hasher_dropped_unfinished', '''
+    var h = Hasher.new(hash_alg(i % 8))
+    h.update(text(i))
+    var g = Hasher.hmac(hash_alg(i % 5), text(i))
+    g.update(text(i))
+    val never_used = Hasher.new(HashAlgorithm.Sha1)
+    return never_used.handle % 2
+''')
+crypto.add('hkdf', '''
+    return cr(Crypto.hkdf(HashAlgorithm.Sha256, text(i), "salt", "info {i}", 42)) + cr(Crypto.hkdf(HashAlgorithm.Sha512, text(i), "", "", 64))
+''')
+crypto.add('hkdf_error', '''
+    return cr(Crypto.hkdf(HashAlgorithm.Sha256, text(i), "salt", "info", 0)) + cr(Crypto.hkdf(HashAlgorithm.Sha256, text(i), "salt", "info", 999999))
+''')
+crypto.add('pbkdf2', '''
+    return cr(Crypto.pbkdf2(HashAlgorithm.Sha256, "password {i}", "salt", 50, 32))
+''')
+crypto.add('pbkdf2_error', '''
+    return cr(Crypto.pbkdf2(HashAlgorithm.Sha256, "password {i}", "salt", 0, 32)) + cr(Crypto.pbkdf2(HashAlgorithm.Sha256, "password", "salt", 10, 0))
+''')
+crypto.add('scrypt', '''
+    return cr(Crypto.scrypt("password {i}", "salt", 4, 8, 1, 32))
+''')
+crypto.add('scrypt_error', '''
+    return cr(Crypto.scrypt("password {i}", "salt", 0, 8, 1, 32)) + cr(Crypto.scrypt("password", "salt", 40, 8, 1, 32))
+''')
+crypto.add('password_scrypt_verify', '''
+    val h = Crypto.hash_password_scrypt("hunter{i}", 4, 8, 1)
+    var n = cr(h)
+    if Crypto.verify_password("hunter{i}", h.data) {
+        n += 1
+    }
+    if Crypto.verify_password("wrong", h.data) {
+        n += 100
+    }
+    if Crypto.password_needs_rehash(h.data) {
+        n += 1
+    }
+    return n
+''')
+crypto.add('password_pbkdf2_verify', '''
+    val h = Crypto.hash_password_pbkdf2("hunter{i}", HashAlgorithm.Sha256, 20)
+    var n = cr(h)
+    if Crypto.verify_password("hunter{i}", h.data) {
+        n += 1
+    }
+    return n
+''')
+crypto.add('password_default_cost', '''
+    val h = Crypto.hash_password("hunter{i}")
+    var n = h.len()
+    if Crypto.verify_password("hunter{i}", h) and not Crypto.password_needs_rehash(h) {
+        n += 1
+    }
+    return n
+''', slow=True)
+crypto.add('password_error', '''
+    var n = cr(Crypto.hash_password_scrypt("p", 0, 0, 0)) + cr(Crypto.hash_password_pbkdf2("p", HashAlgorithm.Md5, 10))
+    if Crypto.verify_password("p", "not a hash {i}") or Crypto.verify_password("p", "$scrypt$ln=4,r=8,p=1$bad$bad") {
+        n += 100
+    }
+    if Crypto.password_needs_rehash("garbage {i}") {
+        n += 1
+    }
+    return n
+''')
+crypto.add('random', '''
+    val b = Crypto.random_bytes(32 + i % 8)
+    val t = Crypto.random_token(24)
+    val none = Crypto.random_bytes(0)
+    return b.byte_len() + t.len() + none.byte_len() + Crypto.random_int(0, 10) % 1
+''')
+crypto.add('compare_xor', '''
+    val a = Crypto.sha256(text(i))
+    val b = Crypto.xor(a, "key{i}")
+    val c = Crypto.xor(b, "key{i}")
+    var n = Crypto.xor(a, "").byte_len()
+    if Crypto.constant_time_equal(a, c) and not Crypto.constant_time_equal(a, b) {
+        n += 1
+    }
+    return n
+''')
+for alg in ('Aes256Gcm', 'ChaCha20Poly1305'):
+    crypto.add('seal_open_%s' % alg.lower(), '''
+    val key = Crypto.sha256("key {i}")
+    val nonce = Crypto.random_bytes(Crypto.aead_nonce_size(AeadAlgorithm.%(a)s))
+    val sealed = Crypto.seal(AeadAlgorithm.%(a)s, key, nonce, text(i).repeat(3), "aad {i}")
+    val opened = Crypto.open(AeadAlgorithm.%(a)s, key, nonce, sealed.data, "aad {i}")
+    return cr(sealed) + cr(opened) + Crypto.aead_key_size(AeadAlgorithm.%(a)s) + Crypto.aead_tag_size(AeadAlgorithm.%(a)s)
+''' % dict(a=alg))
+    crypto.add('encrypt_decrypt_%s' % alg.lower(), '''
+    val key = Crypto.sha256("key {i}")
+    val message = Crypto.encrypt(AeadAlgorithm.%(a)s, key, text(i), "")
+    val plain = Crypto.decrypt(AeadAlgorithm.%(a)s, key, message.data, "")
+    return cr(message) + cr(plain)
+''' % dict(a=alg))
+    crypto.add('open_forged_%s' % alg.lower(), '''
+    val key = Crypto.sha256("key {i}")
+    val message = Crypto.encrypt(AeadAlgorithm.%(a)s, key, text(i), "aad")
+    val wrong_aad = Crypto.decrypt(AeadAlgorithm.%(a)s, key, message.data, "other")
+    val wrong_key = Crypto.decrypt(AeadAlgorithm.%(a)s, Crypto.sha256("no"), message.data, "aad")
+    val cut = Crypto.decrypt(AeadAlgorithm.%(a)s, key, message.data.byte_slice(0, 20), "aad")
+    val empty = Crypto.decrypt(AeadAlgorithm.%(a)s, key, "", "aad")
+    return cr(wrong_aad) + cr(wrong_key) + cr(cut) + cr(empty)
+''' % dict(a=alg))
+    crypto.add('seal_bad_key_nonce_%s' % alg.lower(), '''
+    val key = Crypto.sha256("key {i}")
+    val short_key = Crypto.seal(AeadAlgorithm.%(a)s, "short", "123456789012", text(i), "")
+    val short_nonce = Crypto.seal(AeadAlgorithm.%(a)s, key, "1234", text(i), "")
+    val bad_open = Crypto.open(AeadAlgorithm.%(a)s, key, "1234", text(i), "")
+    val bad_encrypt = Crypto.encrypt(AeadAlgorithm.%(a)s, "short", text(i), "")
+    return cr(short_key) + cr(short_nonce) + cr(bad_open) + cr(bad_encrypt)
+''' % dict(a=alg))
+# The key pair is the one prepare() wrote; without it these return 0.
+crypto.add('rsa_oaep_round_trip', '''
+    if RSA_PUBLIC == "" or RSA_PRIVATE == "" {
+        return 0
+    }
+    val sealed = Crypto.rsa_encrypt_oaep(RSA_PUBLIC, HashAlgorithm.Sha256, "secret {i}")
+    val opened = Crypto.rsa_decrypt_oaep(RSA_PRIVATE, HashAlgorithm.Sha256, sealed.data)
+    return cr(sealed) + cr(opened)
+''', slow=True)
+crypto.add('rsa_oaep_encrypt', '''
+    if RSA_PUBLIC == "" {
+        return 0
+    }
+    return cr(Crypto.rsa_encrypt_oaep(RSA_PUBLIC, HashAlgorithm.Sha1, "secret {i}"))
+''')
+crypto.add('rsa_oaep_errors', '''
+    var n = cr(Crypto.rsa_encrypt_oaep("not a key {i}", HashAlgorithm.Sha256, "secret"))
+    n += cr(Crypto.rsa_decrypt_oaep("not a key {i}", HashAlgorithm.Sha256, "ciphertext"))
+    if RSA_PUBLIC != "" and RSA_PRIVATE != "" {
+        n += cr(Crypto.rsa_encrypt_oaep(RSA_PUBLIC, HashAlgorithm.Sha256, text(i).repeat(40)))
+        n += cr(Crypto.rsa_decrypt_oaep(RSA_PRIVATE, HashAlgorithm.Sha256, text(i)))
+        n += cr(Crypto.rsa_decrypt_oaep(RSA_PUBLIC, HashAlgorithm.Sha256, text(i)))
+    }
+    return n
+''')
+crypto.add('hex_round_trip', '''
+    val raw = Crypto.sha256(text(i)) + String.from_byte(0) + text(i)
+    val enc = Hex.encode(raw)
+    val dec = Hex.decode(enc)
+    val upper = Hex.decode(enc.upper())
+    var n = enc.len() + dr(dec) + dr(upper) + Hex.encode("").len()
+    if dec.data == raw {
+        n += 1
+    }
+    return n
+''')
+crypto.add('hex_decode_error', '''
+    return dr(Hex.decode("abc")) + dr(Hex.decode("zz{i}")) + dr(Hex.decode("0g")) + dr(Hex.decode("00 11"))
+''')
+crypto.add('base64_round_trip', '''
+    val raw = Crypto.sha512(text(i)).byte_slice(0, 30 + i % 4)
+    val enc = Base64.encode(raw)
+    val dec = Base64.decode(enc)
+    val url = Base64.url_encode(raw)
+    val url_dec = Base64.url_decode(url)
+    var n = enc.len() + url.len() + dr(dec) + dr(url_dec) + Base64.encode("").len()
+    if dec.data == raw and url_dec.data == raw {
+        n += 1
+    }
+    return n
+''')
+crypto.add('base64_decode_error', '''
+    return dr(Base64.decode("abc")) + dr(Base64.decode("ab=c")) + dr(Base64.decode("a b c d{i}")) + dr(Base64.url_decode("a+b/{i}")) + dr(Base64.url_decode("abcde===")) + dr(Base64.decode("!!!!"))
+''')
+
+
+# --------------------------------------------------------------- tcp, udp
+
+# net tells no port of a listener it opened on port 0, so the listeners
+# look for a free port from one derived from the process id (programs that
+# run side by side start their searches apart).
+TCP_DECLS = PORT_DECLS + '''
+object TcpEnv {
+    val listener: TcpListener
+    val port: Int
+}
+
+-- The listener every scenario connects to: opened once, here, and open
+-- until the program exits.
+func tcp_open() -> TcpEnv {
+    val p = first_port()
+    for k in range(200) {
+        val (l, e) = Net.tcp_listen("127.0.0.1", p + k)
+        if e.code == 0 {
+            return TcpEnv(l, p + k)
+        }
+    }
+    println("LEAKSKIP no free port")
+    return TcpEnv(TcpListener(-1), 0)
+}
+
+val TCP = tcp_open()
+
+-- A connected pair: dialing a listening loopback socket completes before
+-- the accept, so one task holds both ends.
+func pair_code(de: NetError, ae: NetError) -> Int {
+    return de.code * 10000 + ae.code
+}
+'''
+
+tcp = module('tcp', ['net', 'os'], TCP_DECLS, needs=['net'])
+tcp.add('dial_accept_close', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    TcpSocket.close(s)
+    TcpSocket.close(c)
+    return pair_code(de, ae)
+''')
+tcp.add('send_recv_small', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (w, we) = TcpSocket.write(c, text(i), 5000)
+    val (got, re) = TcpSocket.read(s, 4096, 5000)
+    val (w2, we2) = TcpSocket.write(s, "echo " + got, 5000)
+    val (back, re2) = TcpSocket.read(c, 4096, 5000)
+    TcpSocket.close(s)
+    TcpSocket.close(c)
+    return pair_code(de, ae) + w + w2 + back.len() + we.code + re.code + we2.code + re2.code
+''')
+tcp.add('send_recv_many_small', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    var n = pair_code(de, ae)
+    for k in range(10) {
+        val (w, we) = TcpSocket.write(c, "message {k} of {i}", 5000)
+        val (got, re) = TcpSocket.read(s, 64, 5000)
+        n += w + got.len() + we.code + re.code
+    }
+    TcpSocket.close(c)
+    TcpSocket.close(s)
+    return n
+''')
+tcp.add('send_recv_binary', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val data = String.from_byte(0) + text(i) + String.from_byte(0) + String.from_byte(255)
+    val (w, we) = TcpSocket.write(c, data, 5000)
+    val (got, re) = TcpSocket.read(s, 4096, 5000)
+    TcpSocket.close(s)
+    TcpSocket.close(c)
+    var n = pair_code(de, ae) + w + we.code + re.code
+    if got == data {
+        n += 1
+    }
+    return n
+''')
+# The reader is a task of its own: 1 MiB does not fit the socket buffers.
+tcp.add('send_recv_large_task', '''
+    val drain = spawn("drain") {
+        val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+        var total = 0
+        var going = ae.code == 0
+        while going {
+            val (d, re) = TcpSocket.read(s, 65536, 5000)
+            total += d.byte_len()
+            going = re.code == 0 and d.byte_len() > 0
+        }
+        TcpSocket.close(s)
+        return total
+    }
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (w, we) = TcpSocket.write(c, "0123456789abcdef".repeat(65536), 20000)
+    TcpSocket.close(c)
+    val total = await drain
+    return de.code + we.code + w - total
+''', slow=True)
+tcp.add('echo_task', '''
+    val server = spawn("echo") {
+        val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+        val (got, re) = TcpSocket.read(s, 4096, 5000)
+        val (w, we) = TcpSocket.write(s, got, 5000)
+        TcpSocket.close(s)
+        return ae.code + re.code + we.code + w
+    }
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (w, we) = TcpSocket.write(c, text(i), 5000)
+    val (back, re) = TcpSocket.read(c, 4096, 5000)
+    TcpSocket.close(c)
+    val served = await server
+    return de.code + we.code + re.code + w + back.len() + served
+''')
+tcp.add('read_end_of_stream', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    TcpSocket.close(c)
+    val (got, re) = TcpSocket.read(s, 4096, 5000)
+    TcpSocket.close(s)
+    return pair_code(de, ae) + got.len() + re.code
+''')
+tcp.add('read_timeout', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (got, re) = TcpSocket.read(s, 4096, 1)
+    TcpSocket.close(s)
+    TcpSocket.close(c)
+    return pair_code(de, ae) + got.len() + re.code
+''', slow=True)
+tcp.add('read_zero_bytes_wanted', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (w, we) = TcpSocket.write(c, text(i), 5000)
+    val (got, re) = TcpSocket.read(s, 0, 100)
+    val (neg, re2) = TcpSocket.read(s, -5, 100)
+    TcpSocket.close(s)
+    TcpSocket.close(c)
+    return pair_code(de, ae) + w + we.code + got.len() + neg.len() + re.code + re2.code
+''')
+tcp.add('write_after_peer_close', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    TcpSocket.close(s)
+    var n = pair_code(de, ae)
+    for k in range(3) {
+        val (w, we) = TcpSocket.write(c, text(i), 1000)
+        n += w + we.code
+    }
+    TcpSocket.close(c)
+    return n
+''')
+tcp.add('use_after_close', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    TcpSocket.close(c)
+    TcpSocket.close(c)
+    TcpSocket.close(s)
+    val (w, we) = TcpSocket.write(c, text(i), 100)
+    val (got, re) = TcpSocket.read(c, 64, 100)
+    return pair_code(de, ae) + w + we.code + got.len() + re.code
+''')
+tcp.add('dial_refused', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", 1, 2000)
+    TcpSocket.close(c)
+    return de.code
+''')
+tcp.add('dial_invalid_arguments', '''
+    val (a, e1) = Net.tcp_dial("127.0.0.1", 70000, 500)
+    val (b, e2) = Net.tcp_dial("127.0.0.1", -1, 500)
+    val (c, e3) = Net.tcp_dial("", TCP.port, 500)
+    val (d, e4) = Net.tcp_dial("127.0.0.1" + String.from_byte(0) + "x{i}", TCP.port, 500)
+    return e1.code + e2.code + e3.code + e4.code
+''')
+tcp.add('listen_close', '''
+    var n = 0
+    for k in range(3) {
+        val (l, e) = Net.tcp_listen("127.0.0.1", TCP.port + 300 + (i + k) % 100)
+        n += e.code
+        TcpListener.close(l)
+    }
+    return n
+''')
+tcp.add('listen_address_in_use', '''
+    val (l, e) = Net.tcp_listen("127.0.0.1", TCP.port)
+    val (m, e2) = Net.tcp_listen("127.0.0.1", 70000 + i)
+    val (o, e3) = Net.tcp_listen("not an address {i}" + String.from_byte(0), 0)
+    return e.code + e2.code + e3.code
+''')
+tcp.add('accept_timeout', '''
+    val (s, ae) = TcpListener.accept(TCP.listener, 1)
+    TcpSocket.close(s)
+    return ae.code
+''', slow=True)
+tcp.add('accept_backlog_of_five', '''
+    var clients: [TcpSocket] = []
+    var n = 0
+    for k in range(5) {
+        val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+        n += de.code
+        clients.push(c)
+    }
+    for k in range(5) {
+        val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+        n += ae.code
+        TcpSocket.close(s)
+    }
+    for c in clients {
+        TcpSocket.close(c)
+    }
+    return n
+''')
+tcp.add('dropped_unread_data', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TCP.port, 5000)
+    val (s, ae) = TcpListener.accept(TCP.listener, 5000)
+    val (w, we) = TcpSocket.write(c, text(i).repeat(50), 5000)
+    TcpSocket.close(s)
+    TcpSocket.close(c)
+    return pair_code(de, ae) + w + we.code
+''')
+tcp.add('address_parse_format', '''
+    val (a, e) = IPv4Addr.parse("192.168.{i % 256}.7")
+    val (b, e2) = IPv6Addr.parse("2001:db8::{i % 9}")
+    val (z, e3) = IPv6Addr.parse("fe80::1%25eth{i % 4}")
+    return IPv4Addr.format(a).len() + IPv6Addr.format(b).len() + IPv6Addr.format(z).len() + z.zone.len() + e.code + e2.code + e3.code
+''')
+tcp.add('address_parse_error', '''
+    val (a, e) = IPv4Addr.parse("300.1.1.{i}")
+    val (b, e2) = IPv6Addr.parse("::g{i}")
+    val (c, e3) = IPv6Addr.parse("fe80::1%")
+    val (d, e4) = IPv4Addr.parse("")
+    return e.code + e2.code + e3.code + e4.code + IPv4Addr.format(IPv4Addr(256, 0, 0, 1)).len()
+''')
+# Address literals and localhost (the hosts file): no resolver is asked.
+tcp.add('lookup_host_literal', '''
+    val (v4, e) = Net.lookup_host("127.0.0.{1 + i % 200}", 5000)
+    val (v6, e2) = Net.lookup_host("2001:0db8:0000:0000:0000:0000:0000:{1000 + i % 1000}", 5000)
+    var n = e.code + e2.code + v4.len() + v6.len()
+    for a in v4 {
+        match a {
+            Address.V4(x) -> n += IPv4Addr.format(x).len()
+            Address.V6(x) -> n += IPv6Addr.format(x).len()
+        }
+    }
+    for a in v6 {
+        match a {
+            Address.V4(x) -> n += IPv4Addr.format(x).len()
+            Address.V6(x) -> n += IPv6Addr.format(x).len()
+        }
+    }
+    return n
+''')
+tcp.add('lookup_host_localhost', '''
+    val (addrs, e) = Net.lookup_host("localhost", 5000)
+    return e.code + addrs.len()
+''')
+tcp.add('lookup_host_error', '''
+    val (a, e) = Net.lookup_host("", 1000)
+    val (b, e2) = Net.lookup_host("127.0.0.1" + String.from_byte(0) + "evil{i}", 1000)
+    return e.code + e2.code + a.len() + b.len()
+''')
+
+UDP_DECLS = PORT_DECLS + NEVER_CAME + '''
+object UdpEnv {
+    val receiver: UdpSocket
+    val port: Int
+}
+
+-- The socket every scenario sends to: bound once, here.
+func udp_open() -> UdpEnv {
+    val p = first_port()
+    for k in range(200) {
+        val (s, e) = Net.udp_bind("127.0.0.1", p + k)
+        if e.code == 0 {
+            return UdpEnv(s, p + k)
+        }
+    }
+    println("LEAKSKIP no free port")
+    return UdpEnv(UdpSocket(-1), 0)
+}
+
+val UDP = udp_open()
+
+-- A datagram a scenario has just sent to the receiver.
+func expect_packet(max_bytes: Int) -> UdpPacket {
+    val p = UdpSocket.recvfrom(UDP.receiver, max_bytes, 1000)
+    if p.error.code == 1004 {
+        never_came("recvfrom")
+    }
+    return p
+}
+
+func loopback() -> IPv4Addr {
+    val (a, e) = IPv4Addr.parse("127.0.0.1")
+    return a
+}
+'''
+
+udp = module('udp', ['net', 'os'], UDP_DECLS, needs=['net'])
+udp.add('bind_close', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    UdpSocket.close(s)
+    UdpSocket.close(s)
+    return e.code
+''')
+udp.add('send_recv', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (sent, se) = Net.udp_sendto_v4(s, text(i), loopback(), UDP.port, 1000)
+    val p = expect_packet(2048)
+    UdpSocket.close(s)
+    return e.code + se.code + sent + p.data.len() + p.address.len() + p.port % 2 + p.truncated + p.error.code
+''')
+udp.add('send_recv_reply', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (sent, se) = Net.udp_sendto_v4(s, "ping {i}", loopback(), UDP.port, 1000)
+    val p = expect_packet(2048)
+    val (from, pe) = IPv4Addr.parse(p.address)
+    val (sent2, se2) = Net.udp_sendto_v4(UDP.receiver, "pong " + p.data, from, p.port, 1000)
+    val q = UdpSocket.recvfrom(s, 2048, 1000)
+    UdpSocket.close(s)
+    return e.code + se.code + pe.code + se2.code + sent + sent2 + q.data.len() + q.error.code
+''')
+udp.add('send_recv_burst', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    var n = e.code
+    for k in range(8) {
+        val (sent, se) = Net.udp_sendto_v4(s, "datagram {k} of {i}", loopback(), UDP.port, 1000)
+        n += sent + se.code
+    }
+    for k in range(8) {
+        val p = expect_packet(2048)
+        n += p.data.len() + p.error.code
+    }
+    UdpSocket.close(s)
+    return n
+''')
+udp.add('recv_empty_datagram', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (sent, se) = Net.udp_sendto_v4(s, "", loopback(), UDP.port, 1000)
+    val p = expect_packet(2048)
+    UdpSocket.close(s)
+    return e.code + se.code + sent + p.data.len() + p.error.code
+''')
+udp.add('recv_truncated', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (sent, se) = Net.udp_sendto_v4(s, text(i).repeat(20), loopback(), UDP.port, 1000)
+    val p = expect_packet(16)
+    UdpSocket.close(s)
+    return e.code + se.code + sent + p.data.len() + p.truncated + p.error.code
+''')
+udp.add('recv_large', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (sent, se) = Net.udp_sendto_v4(s, "0123456789abcdef".repeat(2048), loopback(), UDP.port, 1000)
+    val p = expect_packet(65536)
+    UdpSocket.close(s)
+    return e.code + se.code + sent - p.data.byte_len() + p.error.code
+''')
+udp.add('recv_timeout', '''
+    val p = UdpSocket.recvfrom(UDP.receiver, 2048, 1)
+    return p.data.len() + p.address.len() + p.error.code
+''', slow=True)
+udp.add('recv_invalid_size', '''
+    val p = UdpSocket.recvfrom(UDP.receiver, 0, 10)
+    val q = UdpSocket.recvfrom(UdpSocket(-1), 64, 10)
+    return p.error.code + q.error.code + p.data.len()
+''')
+udp.add('send_too_large', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (sent, se) = Net.udp_sendto_v4(s, "x".repeat(70000), loopback(), UDP.port, 1000)
+    UdpSocket.close(s)
+    return e.code + se.code + sent
+''')
+udp.add('send_invalid_arguments', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    val (n1, e1) = Net.udp_sendto_v4(s, "x{i}", loopback(), 70000, 100)
+    val (n2, e2) = Net.udp_sendto_v4(s, "x{i}", IPv4Addr(127, 0, 0, 300), 9, 100)
+    UdpSocket.close(s)
+    val (n3, e3) = Net.udp_sendto_v4(s, "after close {i}", loopback(), UDP.port, 100)
+    return e.code + e1.code + e2.code + e3.code + n1 + n2 + n3
+''')
+udp.add('bind_error', '''
+    -- (binding the receiver's port again succeeds: net sets SO_REUSEADDR
+    -- on a UDP socket. The second socket is closed at once, since it would
+    -- take the receiver's datagrams.)
+    val (a, e) = Net.udp_bind("127.0.0.1", UDP.port)
+    UdpSocket.close(a)
+    val (b, e2) = Net.udp_bind("127.0.0.1", 65536 + i)
+    val (c, e3) = Net.udp_bind("no address {i}" + String.from_byte(0), 0)
+    return e.code + e2.code + e3.code
+''')
+# IPv6 loopback, where the machine has one; an error path where not.
+udp.add('send_recv_ipv6', '''
+    val (r, e) = Net.udp_bind("::1", UDP.port)
+    val (s, e2) = Net.udp_bind("::1", 0)
+    val (six, pe) = IPv6Addr.parse("::1")
+    val (sent, se) = Net.udp_sendto_v6(s, text(i), six, UDP.port, 1000)
+    var n = e.code + e2.code + pe.code + se.code + sent
+    if e.code == 0 and se.code == 0 {
+        val p = UdpSocket.recvfrom(r, 2048, 1000)
+        n += p.data.len() + p.address.len() + p.error.code
+    }
+    UdpSocket.close(s)
+    UdpSocket.close(r)
+    return n
+''')
+udp.add('packets_in_list', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    var got: [UdpPacket] = []
+    for k in range(4) {
+        val (sent, se) = Net.udp_sendto_v4(s, text(i + k), loopback(), UDP.port, 1000)
+        got.push(expect_packet(2048))
+    }
+    UdpSocket.close(s)
+    var n = e.code
+    for p in got {
+        n += p.data.len() + p.address.len()
+    }
+    return n
+''')
+
+
+# ------------------------------------------------------------------- http
+
+# The server side of the HTTP programs. `serve_connection` is what a
+# scenario runs as its bound task: one accepted connection, answered until
+# the client closes it or asks for no keep-alive.
+HTTP_SERVER_DECLS = TMP_DECLS + NEVER_CAME + r'''
+object HttpEnv {
+    val server: HttpServer
+    val port: Int
+    val base: String
+}
+
+-- The listener of every scenario: opened once, here, on a port the system
+-- chose, and open until the program exits.
+func http_open() -> HttpEnv {
+    var listening = Http.listen("127.0.0.1", 0)
+    var tries = 0
+    while listening.error != 0 and tries < 90 {
+        Time.sleep(1000)
+        listening = Http.listen("127.0.0.1", 0)
+        tries += 1
+    }
+    if listening.error != 0 {
+        println("LEAKSKIP no listener: {listening.error_message}")
+        return HttpEnv(listening.server, 0, "")
+    }
+    val port = HttpServer.port(listening.server)
+    return HttpEnv(listening.server, port, "http://127.0.0.1:{port}")
+}
+
+val HTTP = http_open()
+
+func route(request: HttpRequest) -> HttpResponse {
+    if request.method == "HEAD" {
+        -- (a kept connection must carry no body after the answer to a HEAD)
+        return Http.response(200, "X-Head: {request.path}", "")
+    }
+    if request.path == "/text" {
+        return Http.text_response(200, "plain text for {request.query}")
+    }
+    if request.path == "/json" {
+        return Http.json_response(200, "\{\"method\": \"{request.method}\", \"length\": {request.body.byte_len()}}")
+    }
+    if request.path == "/html" {
+        return Http.html_response(200, "<html><body><h1>{request.target}</h1></body></html>")
+    }
+    if request.path == "/echo" {
+        return Http.response(201, "Content-Type: application/octet-stream\r\nX-Echo-Agent: {Http.header(request.headers, "user-agent")}\r\nX-Token: {Http.header(request.headers, "X-Token")}", request.body)
+    }
+    if request.path == "/big" {
+        return Http.text_response(200, "0123456789abcdef".repeat(16384))
+    }
+    if request.path == "/empty" {
+        return Http.response(204, "", "")
+    }
+    if request.path == "/file" {
+        return Http.file_response(200, tmp_path("served.txt"), "text/plain", 1048576)
+    }
+    if request.path == "/no-file" {
+        return Http.file_response(200, tmp_path("not-there.txt"), "text/plain", 1048576)
+    }
+    return Http.json_response(404, "\{\"error\": \"no route {request.path}\"}")
+}
+
+-- Answers the requests of one connection; the number answered, or the
+-- accept error negated.
+func serve_connection(limit: Int) -> Int {
+    val accepted = HttpServer.accept(HTTP.server, 5000)
+    if accepted.error != 0 {
+        never_came("accept")
+        return 0 - accepted.error
+    }
+    var served = 0
+    var running = true
+    while running {
+        val request = HttpConnection.read_request(accepted.connection, 16384, 1048576, 5000)
+        if request.error != 0 {
+            running = false
+        } else {
+            served += 1
+            val keep = request.keep_alive and served < limit
+            val sent = HttpConnection.send_response_keep_alive(accepted.connection, route(request), keep, 5000)
+            running = sent == 0 and keep
+        }
+    }
+    HttpConnection.close(accepted.connection)
+    return served
+}
+
+func resp(r: HttpResponse) -> Int {
+    return r.status + r.reason.len() + r.headers.len() + r.body.byte_len() + r.error + r.error_message.len()
+}
+'''
+
+# A second listener, a plain TCP one, for the answers no HttpServer sends:
+# chunked, delimited by the close, cut short, not HTTP at all.
+RAW_SERVER_DECLS = PORT_DECLS + r'''
+object RawEnv {
+    val listener: TcpListener
+    val port: Int
+}
+
+func raw_open() -> RawEnv {
+    val p = first_port()
+    for k in range(200) {
+        val (l, e) = Net.tcp_listen("127.0.0.1", p + k)
+        if e.code == 0 {
+            return RawEnv(l, p + k)
+        }
+    }
+    println("LEAKSKIP no free port")
+    return RawEnv(TcpListener(-1), 0)
+}
+
+val RAW = raw_open()
+
+-- Reads one request off a TCP connection and writes `answer` as it is.
+func raw_answer(answer: String) -> Int {
+    val (s, ae) = TcpListener.accept(RAW.listener, 5000)
+    if ae.code != 0 {
+        never_came("accept")
+        return 0 - ae.code
+    }
+    val (request, re) = TcpSocket.read(s, 16384, 5000)
+    val (w, we) = TcpSocket.write(s, answer, 5000)
+    TcpSocket.close(s)
+    return request.len() + w + re.code + we.code
+}
+'''
+
+http = module('http', ['http', 'net', 'os'], HTTP_SERVER_DECLS + RAW_SERVER_DECLS,
+              needs=['net', 'tmpdir'])
+
+for name, path in (('text', '/text?q={i}'), ('json', '/json'), ('html', '/html?page={i}'),
+                   ('not_found', '/nothing/{i}'), ('big_body', '/big'), ('empty_body', '/empty')):
+    http.add('get_%s' % name, '''
+    val server = spawn("server") {
+        return serve_connection(1)
+    }
+    val r = Http.get("{HTTP.base}%s", 5000)
+    val served = await server
+    return resp(r) + served
+''' % path)
+http.add('post_json', r'''
+    val server = spawn("server") {
+        return serve_connection(1)
+    }
+    val r = Http.post_json("{HTTP.base}/json", "\{\"name\": \"{text(i)}\"}", 5000)
+    val served = await server
+    return resp(r) + served
+''')
+http.add('request_put_with_headers', r'''
+    val server = spawn("server") {
+        return serve_connection(1)
+    }
+    val r = Http.request("PUT", "{HTTP.base}/echo", "X-Token: {text(i)}\r\nUser-Agent: leak/{i}\r\nContent-Type: text/plain", text(i).repeat(10), 1048576, 5000)
+    val served = await server
+    return resp(r) + served + Http.header(r.headers, "x-token").len() + Http.header(r.headers, "X-Absent").len()
+''')
+http.add('request_head', '''
+    val server = spawn("server") {
+        return serve_connection(1)
+    }
+    val r = Http.request("HEAD", "{HTTP.base}/big", "", "", 1048576, 5000)
+    val served = await server
+    return resp(r) + served
+''')
+http.add('request_large_body', '''
+    val server = spawn("server") {
+        return serve_connection(1)
+    }
+    val r = Http.request("POST", "{HTTP.base}/echo", "", "0123456789abcdef".repeat(8192), 1048576, 5000)
+    val served = await server
+    return resp(r) + served
+''')
+http.add('response_over_body_limit', '''
+    val server = spawn("server") {
+        return serve_connection(1)
+    }
+    val r = Http.request("GET", "{HTTP.base}/big", "", "", 1000, 5000)
+    val served = await server
+    return resp(r) + served
+''')
+http.add('request_body_over_server_limit', '''
+    val server = spawn("server") {
+        val accepted = HttpServer.accept(HTTP.server, 5000)
+        if accepted.error != 0 {
+            return 0 - accepted.error
+        }
+        val request = HttpConnection.read_request(accepted.connection, 16384, 100, 5000)
+        val sent = HttpConnection.send_response(accepted.connection, Http.text_response(413, "too large"), 5000)
+        HttpConnection.close(accepted.connection)
+        return request.error + request.error_message.len() + sent
+    }
+    val r = Http.request("POST", "{HTTP.base}/echo", "", text(i).repeat(100), 1048576, 5000)
+    val served = await server
+    return resp(r) + served
+''')
+http.add('serve_file', '''
+    var n = 0
+    if IO.write_file(tmp_path("served.txt"), text(i).repeat(30)).is_ok() {
+        n += 1
+    }
+    val server = spawn("server") {
+        return serve_connection(1)
+    }
+    val r = Http.get("{HTTP.base}/file", 5000)
+    val served = await server
+    if IO.delete_file(tmp_path("served.txt")).is_ok() {
+        n += 1
+    }
+    return n + resp(r) + served
+''')
+http.add('serve_missing_file', '''
+    val server = spawn("server") {
+        return serve_connection(1)
+    }
+    val r = Http.get("{HTTP.base}/no-file", 5000)
+    val served = await server
+    return resp(r) + served
+''')
+http.add('response_constructors_unsent', r'''
+    val a = Http.response(200, "X-A: {i}\r\nX-B: two", text(i))
+    val b = Http.json_response(200, "\{\"i\": {i}}")
+    val c = Http.html_response(500, "<p>{text(i)}</p>")
+    val d = Http.text_response(404, text(i))
+    val e = Http.file_response(200, tmp_path("not-there.txt"), "text/plain", 100)
+    val f = Http.response(200, "Bad Header Line {i}", "")
+    return resp(a) + resp(b) + resp(c) + resp(d) + resp(e) + resp(f)
+''')
+http.add('header_lookup', r'''
+    val block = "Content-Type: application/json\r\nX-Request-Id: {text(i)}\r\nSet-Cookie: a={i}\r\nSet-Cookie: b=2"
+    return Http.header(block, "content-type").len() + Http.header(block, "X-REQUEST-ID").len() + Http.header(block, "set-cookie").len() + Http.header(block, "absent").len() + Http.header("", "x").len()
+''')
+http.add('get_connection_refused', '''
+    val r = Http.get("http://127.0.0.1:1/x{i}", 2000)
+    return resp(r)
+''')
+http.add('get_bad_url', '''
+    val a = Http.get("not a url {i}", 500)
+    val b = Http.get("ftp://127.0.0.1/{i}", 500)
+    val c = Http.get("http://127.0.0.1:99999/{i}", 500)
+    val d = Http.get("", 500)
+    val e = Http.get("http://", 500)
+    return resp(a) + resp(b) + resp(c) + resp(d) + resp(e)
+''')
+http.add('request_rejected_headers', r'''
+    val a = Http.request("GET", "{HTTP.base}/text", "Host: evil{i}", "", 1000, 500)
+    val b = Http.request("GET", "{HTTP.base}/text", "X-A: 1\r\nContent-Length: 5", "", 1000, 500)
+    val c = Http.request("GET", "{HTTP.base}/text", "no colon here {i}", "", 1000, 500)
+    val d = Http.request("BAD METHOD", "{HTTP.base}/text", "", "", 1000, 500)
+    return resp(a) + resp(b) + resp(c) + resp(d)
+''')
+http.add('client_times_out', '''
+    val server = spawn("server") {
+        val accepted = HttpServer.accept(HTTP.server, 5000)
+        if accepted.error != 0 {
+            return 0 - accepted.error
+        }
+        val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
+        Time.sleep(30)
+        HttpConnection.close(accepted.connection)
+        return request.error
+    }
+    val r = Http.get("{HTTP.base}/text", 10)
+    val served = await server
+    return resp(r) + served
+''', slow=True)
+http.add('server_accept_times_out', '''
+    val accepted = HttpServer.accept(HTTP.server, 1)
+    return accepted.error + accepted.error_message.len()
+''', slow=True)
+http.add('server_read_times_out', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val accepted = HttpServer.accept(HTTP.server, 5000)
+    val (w, we) = TcpSocket.write(c, "GET /partial HTTP/1.1\\r\\nHost: x", 1000)
+    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 2)
+    HttpConnection.close(accepted.connection)
+    TcpSocket.close(c)
+    return de.code + accepted.error + w + we.code + request.error + request.error_message.len()
+''', slow=True)
+# A request written on a plain socket; the accept completes after the dial
+# on loopback, so one task plays both sides.
+for name, raw in (
+        ('garbage', 'this is not http {i}\\r\\n\\r\\n'),
+        ('no_host', 'GET /text HTTP/1.1\\r\\nX-A: {i}\\r\\n\\r\\n'),
+        ('two_lengths', 'POST /echo HTTP/1.1\\r\\nHost: x\\r\\nContent-Length: 3\\r\\nContent-Length: 4\\r\\n\\r\\nabcd'),
+        ('bad_chunk', 'POST /echo HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\nzz\\r\\nabc'),
+        ('cut_body', 'POST /echo HTTP/1.1\\r\\nHost: x\\r\\nContent-Length: 300\\r\\n\\r\\nonly this {i}'),
+        ('header_too_long', 'GET /text HTTP/1.1\\r\\nHost: x\\r\\nX-Long: {"x".repeat(20000)}\\r\\n\\r\\n'),
+        ('closed_at_once', ''),
+):
+    http.add('server_reads_%s' % name, '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val accepted = HttpServer.accept(HTTP.server, 5000)
+    val (w, we) = TcpSocket.write(c, "%s", 1000)
+    TcpSocket.close(c)
+    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
+    HttpConnection.close(accepted.connection)
+    return de.code + accepted.error + w + we.code + request.error + request.error_message.len() + request.method.len() + request.body.len()
+''' % raw)
+http.add('server_reads_chunked_request', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val accepted = HttpServer.accept(HTTP.server, 5000)
+    val (w, we) = TcpSocket.write(c, "POST /echo?k={i} HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n5\\r\\nhello\\r\\n6\\r\\n world\\r\\n0\\r\\nX-Trailer: {i}\\r\\n\\r\\n", 1000)
+    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
+    val sent = HttpConnection.send_response(accepted.connection, route(request), 1000)
+    val (answer, re) = TcpSocket.read(c, 4096, 1000)
+    HttpConnection.close(accepted.connection)
+    TcpSocket.close(c)
+    return de.code + accepted.error + w + we.code + request.error + request.body.len() + request.query.len() + request.version.len() + request.headers.len() + sent + answer.len() + re.code
+''', slow=True)
+http.add('server_sends_to_closed_client', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val accepted = HttpServer.accept(HTTP.server, 5000)
+    val (w, we) = TcpSocket.write(c, "GET /big HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000)
+    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
+    TcpSocket.close(c)
+    val sent = HttpConnection.send_response(accepted.connection, route(request), 1000)
+    val again = HttpConnection.send_response(accepted.connection, route(request), 1000)
+    HttpConnection.close(accepted.connection)
+    return de.code + accepted.error + w + we.code + request.error + sent % 2 + again % 2
+''')
+# Answers written by hand on the TCP listener.
+for name, answer in (
+        ('chunked', 'HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\nX-I: {i}\\r\\n\\r\\n5\\r\\nhello\\r\\n10\\r\\n0123456789abcdef\\r\\n0\\r\\nX-Trailer: t\\r\\n\\r\\n'),
+        ('close_delimited', 'HTTP/1.0 200 OK\\r\\nContent-Type: text/plain\\r\\n\\r\\nbody until the close {i}'),
+        ('bad_status_line', 'HTTP/9 banana {i}\\r\\n\\r\\n'),
+        ('not_http', 'SSH-2.0-OpenSSH {i}\\r\\n'),
+        ('cut_body', 'HTTP/1.1 200 OK\\r\\nContent-Length: 500\\r\\n\\r\\nshort {i}'),
+        ('bad_chunk', 'HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\nzz\\r\\nhello\\r\\n'),
+        ('two_lengths', 'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nContent-Length: 3\\r\\n\\r\\nabc'),
+        ('empty_answer', ''),
+        ('redirect', 'HTTP/1.1 302 Found\\r\\nLocation: http://127.0.0.1:1/elsewhere{i}\\r\\nContent-Length: 0\\r\\n\\r\\n'),
+):
+    http.add('client_reads_%s' % name, '''
+    val server = spawn("raw") {
+        return raw_answer("%s")
+    }
+    val r = Http.get("http://127.0.0.1:{RAW.port}/raw/{i}", 5000)
+    val served = await server
+    return resp(r) + served
+''' % answer)
+http.add('listen_close', '''
+    val listening = Http.listen("127.0.0.1", 0)
+    val port = HttpServer.port(listening.server)
+    HttpServer.close(listening.server)
+    return listening.error + port % 2
+''', slow=True)
+http.add('listen_error', '''
+    val a = Http.listen("127.0.0.1", HTTP.port)
+    val b = Http.listen("127.0.0.1", 70000 + i)
+    val c = Http.listen("not an address {i}" + String.from_byte(0), 0)
+    return a.error + a.error_message.len() + b.error + b.error_message.len() + c.error + c.error_message.len()
+''')
+http.add('accept_then_close_unread', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val accepted = HttpServer.accept(HTTP.server, 5000)
+    TcpSocket.close(c)
+    HttpConnection.close(accepted.connection)
+    return de.code + accepted.error
+''')
+
+
+# --------------------------------------------------------- http_keepalive
+
+keep = module('http_keepalive', ['http', 'net', 'os'], HTTP_SERVER_DECLS, needs=['net', 'tmpdir'])
+keep.add('client_five_requests_one_connection', r'''
+    val server = spawn("server") {
+        return serve_connection(100)
+    }
+    val opened = HttpClient.open(HTTP.base, "", false, 1, 30000)
+    var n = opened.error
+    for k in range(5) {
+        n += resp(HttpClient.request(opened.client, "GET", "/text?k={k}&i={i}", "", "", 1048576, 5000))
+    }
+    HttpClient.close(opened.client)
+    val served = await server
+    return n + served
+''')
+keep.add('client_mixed_methods', r'''
+    val server = spawn("server") {
+        return serve_connection(100)
+    }
+    val opened = HttpClient.open(HTTP.base + "/", "", false, 2, 30000)
+    var n = opened.error
+    n += resp(HttpClient.request(opened.client, "POST", "/json", "Content-Type: application/json", "\{\"i\": {i}}", 1048576, 5000))
+    n += resp(HttpClient.request(opened.client, "PUT", "/echo", "X-Token: {text(i)}", text(i), 1048576, 5000))
+    n += resp(HttpClient.request(opened.client, "HEAD", "/big", "", "", 1048576, 5000))
+    n += resp(HttpClient.request(opened.client, "GET", "/big", "", "", 1048576, 5000))
+    n += resp(HttpClient.request(opened.client, "DELETE", "/nothing", "", "", 1048576, 5000))
+    n += resp(HttpClient.request(opened.client, "GET", "/empty", "", "", 1048576, 5000))
+    HttpClient.close(opened.client)
+    val served = await server
+    return n + served
+''')
+keep.add('client_open_close_unused', '''
+    val opened = HttpClient.open(HTTP.base, "", false, 4, 30000)
+    HttpClient.close(opened.client)
+    return opened.error + opened.error_message.len()
+''')
+keep.add('client_open_error', '''
+    val a = HttpClient.open(HTTP.base + "/path/{i}", "", false, 1, 1000)
+    val b = HttpClient.open(HTTP.base, "/no/such/ca.pem", false, 1, 1000)
+    val c = HttpClient.open(HTTP.base, "", true, 1, 1000)
+    val d = HttpClient.open("gopher://127.0.0.1:{i % 1000}", "", false, 1, 1000)
+    val e = HttpClient.open(HTTP.base, "", false, 0, 1000)
+    val f = HttpClient.open("", "", false, 1, 1000)
+    var n = a.error + b.error + c.error + d.error + e.error + f.error
+    n += a.error_message.len() + b.error_message.len() + c.error_message.len() + d.error_message.len() + e.error_message.len() + f.error_message.len()
+    if a.error == 0 { HttpClient.close(a.client) }
+    if b.error == 0 { HttpClient.close(b.client) }
+    if c.error == 0 { HttpClient.close(c.client) }
+    if d.error == 0 { HttpClient.close(d.client) }
+    if e.error == 0 { HttpClient.close(e.client) }
+    if f.error == 0 { HttpClient.close(f.client) }
+    return n
+''')
+keep.add('client_request_refused', '''
+    val opened = HttpClient.open("http://127.0.0.1:1", "", false, 1, 1000)
+    var n = opened.error
+    n += resp(HttpClient.request(opened.client, "GET", "/x{i}", "", "", 1000, 1000))
+    n += resp(HttpClient.request(opened.client, "POST", "/x{i}", "", text(i), 1000, 1000))
+    HttpClient.close(opened.client)
+    return n
+''')
+keep.add('client_bad_target_and_headers', r'''
+    val opened = HttpClient.open(HTTP.base, "", false, 1, 1000)
+    var n = opened.error
+    n += resp(HttpClient.request(opened.client, "GET", "no-slash/{i}", "", "", 1000, 500))
+    n += resp(HttpClient.request(opened.client, "GET", "", "", "", 1000, 500))
+    n += resp(HttpClient.request(opened.client, "GET", "/x", "Host: evil{i}", "", 1000, 500))
+    n += resp(HttpClient.request(opened.client, "GET", "/x", "Connection: close\r\nX-A: 1", "", 1000, 500))
+    HttpClient.close(opened.client)
+    return n
+''')
+# The server closes after one answer that promised keep-alive: the client
+# finds its idle connection stale and retries the GET on a new one.
+keep.add('client_retries_stale_connection', '''
+    val server = spawn("server") {
+        var served = 0
+        for k in range(2) {
+            val accepted = HttpServer.accept(HTTP.server, 5000)
+            if accepted.error == 0 {
+                val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
+                if request.error == 0 and HttpConnection.send_response_keep_alive(accepted.connection, route(request), true, 5000) == 0 {
+                    served += 1
+                }
+                HttpConnection.close(accepted.connection)
+            }
+        }
+        return served
+    }
+    val opened = HttpClient.open(HTTP.base, "", false, 1, 30000)
+    var n = opened.error
+    n += resp(HttpClient.request(opened.client, "GET", "/text?first={i}", "", "", 1048576, 5000))
+    Time.sleep(2)
+    n += resp(HttpClient.request(opened.client, "GET", "/text?second={i}", "", "", 1048576, 5000))
+    HttpClient.close(opened.client)
+    val served = await server
+    return n + served
+''', slow=True)
+keep.add('client_server_says_close', '''
+    val server = spawn("server") {
+        return serve_connection(1) + serve_connection(1)
+    }
+    val opened = HttpClient.open(HTTP.base, "", false, 1, 30000)
+    var n = opened.error
+    n += resp(HttpClient.request(opened.client, "GET", "/text?first={i}", "", "", 1048576, 5000))
+    n += resp(HttpClient.request(opened.client, "GET", "/json", "", "", 1048576, 5000))
+    HttpClient.close(opened.client)
+    val served = await server
+    return n + served
+''')
+keep.add('client_closed_with_idle_connection', '''
+    val server = spawn("server") {
+        return serve_connection(100)
+    }
+    val opened = HttpClient.open(HTTP.base, "", false, 4, 30000)
+    val n = opened.error + resp(HttpClient.request(opened.client, "GET", "/big", "", "", 1048576, 5000))
+    HttpClient.close(opened.client)
+    val served = await server
+    return n + served
+''')
+keep.add('client_response_over_limit', '''
+    val server = spawn("server") {
+        return serve_connection(100)
+    }
+    val opened = HttpClient.open(HTTP.base, "", false, 1, 30000)
+    var n = opened.error
+    n += resp(HttpClient.request(opened.client, "GET", "/big", "", "", 100, 5000))
+    HttpClient.close(opened.client)
+    val served = await server
+    return n + served
+''')
+keep.add('server_keep_alive_by_hand', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", HTTP.port, 5000)
+    val accepted = HttpServer.accept(HTTP.server, 5000)
+    var n = de.code + accepted.error
+    for k in range(4) {
+        val (w, we) = TcpSocket.write(c, "GET /text?k={k} HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000)
+        val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
+        val sent = HttpConnection.send_response_keep_alive(accepted.connection, route(request), request.keep_alive, 1000)
+        val (answer, re) = TcpSocket.read(c, 4096, 1000)
+        n += w + we.code + request.error + sent + answer.len() + re.code
+    }
+    val (w, we) = TcpSocket.write(c, "GET /text HTTP/1.0\\r\\n\\r\\n", 1000)
+    val last = HttpConnection.read_request(accepted.connection, 16384, 1024, 1000)
+    if last.keep_alive {
+        n += 1000
+    }
+    n += HttpConnection.send_response(accepted.connection, route(last), 1000)
+    HttpConnection.close(accepted.connection)
+    val (answer, re) = TcpSocket.read(c, 4096, 1000)
+    TcpSocket.close(c)
+    return n + w + we.code + answer.len() + re.code
+''', slow=True)
+
+
+# ------------------------------------------------------------ http_poller
+
+# Http.poller takes over the accepting of its listener, so this program
+# has a listener that only pollers accept from: opened once, like the
+# others, with a poller of its own for every scenario. (A listener for
+# every scenario would use up the ports of the machine: a closed
+# connection keeps its port for a minute.)
+POLLER_DECLS = NEVER_CAME + r'''
+object PollEnv {
+    val server: HttpServer
+    val poller: HttpPoller
+    val base: String
+}
+
+func poll_listen() -> HttpServer {
+    var listening = Http.listen("127.0.0.1", 0)
+    var tries = 0
+    while listening.error != 0 and tries < 90 {
+        Time.sleep(1000)
+        listening = Http.listen("127.0.0.1", 0)
+        tries += 1
+    }
+    if listening.error != 0 {
+        println("LEAKSKIP no listener: {listening.error_message}")
+    }
+    return listening.server
+}
+
+val LISTENER = poll_listen()
+
+func poll_open(idle_timeout: Int) -> PollEnv {
+    val poller = Http.poller(LISTENER, idle_timeout)
+    return PollEnv(LISTENER, poller, "http://127.0.0.1:{HttpServer.port(LISTENER)}")
+}
+
+func poll_close(env: PollEnv) {
+    env.poller.close()
+}
+
+-- Answers `count` requests as the poller hands their connections out, on
+-- this task (the scenarios have one client at a time).
+func poll_serve(poller: HttpPoller, count: Int, park: Bool) -> Int {
+    var served = 0
+    var tries = 0
+    while served < count and tries < 200 {
+        tries += 1
+        val ready = poller.next(100)
+        if ready.error == 0 {
+            val request = HttpConnection.read_request(ready.connection, 16384, 65536, 5000)
+            if request.error != 0 {
+                poller.discard(ready.connection)
+            } else {
+                val body = "\{\"len\": {request.body.len()}, \"path\": \"{request.path}\"}"
+                val sent = HttpConnection.send_response_keep_alive(ready.connection, Http.json_response(200, body), request.keep_alive and park, 5000)
+                if sent == 0 and request.keep_alive and park {
+                    poller.park(ready.connection)
+                } else {
+                    poller.discard(ready.connection)
+                }
+                served += 1
+            }
+        }
+    }
+    if served < count {
+        never_came("poller.next")
+    }
+    return served
+}
+
+func resp(r: HttpResponse) -> Int {
+    return r.status + r.reason.len() + r.headers.len() + r.body.byte_len() + r.error + r.error_message.len()
+}
+'''
+
+poll = module('http_poller', ['http', 'net', 'os'], POLLER_DECLS, needs=['net'])
+poll.add('poller_open_close_unused', '''
+    val env = poll_open(1000)
+    var n = env.poller.error + env.poller.error_message.len() + env.poller.parked() + env.poller.waiting() + env.poller.accepted() + env.poller.expired()
+    if env.poller.ok() and not env.poller.closed() {
+        n += 1
+    }
+    poll_close(env)
+    if env.poller.closed() {
+        n += 1
+    }
+    return n
+''')
+poll.add('poller_keep_alive_six_requests', '''
+    val env = poll_open(60000)
+    val poller = env.poller
+    val server = spawn("server") {
+        return poll_serve(poller, 6, true)
+    }
+    val opened = HttpClient.open(env.base, "", false, 1, 30000)
+    var n = opened.error
+    for k in range(6) {
+        n += resp(HttpClient.request(opened.client, "POST", "/echo/{k}", "Content-Type: text/plain", text(i + k), 65536, 5000))
+    }
+    val served = await server
+    n += env.poller.parked() + env.poller.accepted()
+    HttpClient.close(opened.client)
+    poll_close(env)
+    return n + served
+''')
+poll.add('poller_one_shot_clients', '''
+    val env = poll_open(60000)
+    val poller = env.poller
+    val server = spawn("server") {
+        return poll_serve(poller, 3, true)
+    }
+    var n = 0
+    for k in range(3) {
+        n += resp(Http.get("{env.base}/one/{k}/{i}", 5000))
+    }
+    val served = await server
+    poll_close(env)
+    return n + served
+''')
+poll.add('poller_discard_after_answer', '''
+    val env = poll_open(60000)
+    val poller = env.poller
+    val server = spawn("server") {
+        return poll_serve(poller, 2, false)
+    }
+    val opened = HttpClient.open(env.base, "", false, 1, 30000)
+    var n = opened.error
+    n += resp(HttpClient.request(opened.client, "GET", "/a/{i}", "", "", 65536, 5000))
+    n += resp(HttpClient.request(opened.client, "GET", "/b/{i}", "", "", 65536, 5000))
+    val served = await server
+    HttpClient.close(opened.client)
+    poll_close(env)
+    return n + served
+''')
+poll.add('poller_closed_with_parked_connections', '''
+    val env = poll_open(60000)
+    val poller = env.poller
+    val server = spawn("server") {
+        return poll_serve(poller, 3, true)
+    }
+    var clients: [HttpClient] = []
+    var n = 0
+    for k in range(3) {
+        val opened = HttpClient.open(env.base, "", false, 1, 30000)
+        n += opened.error + resp(HttpClient.request(opened.client, "GET", "/parked/{k}", "", "", 65536, 5000))
+        clients.push(opened.client)
+    }
+    val served = await server
+    n += env.poller.parked()
+    poll_close(env)
+    for c in clients {
+        HttpClient.close(c)
+    }
+    return n + served
+''')
+poll.add('poller_closed_with_waiting_connections', '''
+    val env = poll_open(60000)
+    var n = 0
+    var socks: [TcpSocket] = []
+    for k in range(3) {
+        val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000)
+        n += de.code
+        socks.push(c)
+    }
+    val none = env.poller.next(5)
+    n += none.error + env.poller.waiting()
+    poll_close(env)
+    for c in socks {
+        TcpSocket.close(c)
+    }
+    return n
+''', slow=True)
+poll.add('poller_malformed_request_discarded', '''
+    val env = poll_open(60000)
+    val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000)
+    val (w, we) = TcpSocket.write(c, "not http at all {i}\\r\\n\\r\\n", 1000)
+    val ready = env.poller.next(2000)
+    var n = de.code + w + we.code + ready.error
+    if ready.error == 0 {
+        val request = HttpConnection.read_request(ready.connection, 16384, 1024, 1000)
+        n += request.error + request.error_message.len()
+        env.poller.discard(ready.connection)
+    }
+    TcpSocket.close(c)
+    poll_close(env)
+    return n
+''')
+poll.add('poller_next_times_out', '''
+    val env = poll_open(60000)
+    val a = env.poller.next(1)
+    val b = env.poller.next(0)
+    poll_close(env)
+    val c = env.poller.next(1)
+    return a.error + a.error_message.len() + b.error + c.error + c.error_message.len()
+''', slow=True)
+poll.add('poller_idle_connection_expires', '''
+    val env = poll_open(5)
+    val opened = HttpClient.open(env.base, "", false, 1, 30000)
+    val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(env.server), 5000)
+    val a = env.poller.next(30)
+    val n = opened.error + de.code + a.error + env.poller.expired() + env.poller.accepted()
+    TcpSocket.close(c)
+    HttpClient.close(opened.client)
+    poll_close(env)
+    return n
+''', slow=True)
+poll.add('poller_handle_copies', '''
+    val env = poll_open(1000)
+    val a = env.poller
+    var held: [HttpPoller] = []
+    for k in range(4) {
+        held.push(a)
+    }
+    var n = 0
+    for p in held {
+        n += p.accepted()
+    }
+    poll_close(env)
+    return n
+''')
+
+
+# -------------------------------------------------------------- websocket
+
+WS_DECLS = NEVER_CAME + r'''
+object WsEnv {
+    val server: HttpServer
+    val port: Int
+    val url: String
+}
+
+-- The listener of every scenario: opened once, here.
+func ws_open() -> WsEnv {
+    var listening = Http.listen("127.0.0.1", 0)
+    var tries = 0
+    while listening.error != 0 and tries < 90 {
+        Time.sleep(1000)
+        listening = Http.listen("127.0.0.1", 0)
+        tries += 1
+    }
+    if listening.error != 0 {
+        println("LEAKSKIP no listener: {listening.error_message}")
+        return WsEnv(listening.server, 0, "")
+    }
+    val port = HttpServer.port(listening.server)
+    return WsEnv(listening.server, port, "ws://127.0.0.1:{port}/stream")
+}
+
+val WS = ws_open()
+
+func ws_upgrade(connection: HttpConnection, request: HttpRequest, mode: Int) -> WebSocketResult {
+    if mode == 2 {
+        return HttpConnection.upgrade_websocket_protocol(connection, request, "v2", 65536, 5000)
+    }
+    return HttpConnection.upgrade_websocket(connection, request, 65536, 5000)
+}
+
+-- The server side of one connection, run as the scenario's bound task.
+--   0  echo text and binary messages until the client closes
+--   1  answer 200 without upgrading
+--   2  select the subprotocol "v2", then echo
+--   3  send a close first
+--   4  send a ping, then echo
+--   5  send 8000 bytes, then echo
+--   6  abort straight after the upgrade
+func ws_serve(mode: Int) -> Int {
+    val accepted = HttpServer.accept(WS.server, 5000)
+    if accepted.error != 0 {
+        never_came("accept")
+        return 0 - accepted.error
+    }
+    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
+    if request.error != 0 {
+        HttpConnection.close(accepted.connection)
+        return 0 - request.error
+    }
+    if mode == 1 {
+        val sent = HttpConnection.send_response(accepted.connection, Http.text_response(200, "not a websocket"), 5000)
+        HttpConnection.close(accepted.connection)
+        return sent
+    }
+    val upgraded = ws_upgrade(accepted.connection, request, mode)
+    if upgraded.error != 0 {
+        HttpConnection.close(accepted.connection)
+        return 0 - upgraded.error
+    }
+    val socket = upgraded.socket
+    if mode == 6 {
+        WebSocket.abort(socket)
+        return 1
+    }
+    if mode == 3 {
+        return WebSocket.close(socket, 1001, "going away", 2000) + 1
+    }
+    var n = 0
+    if mode == 4 {
+        n += WebSocket.ping(socket, "are you there", 5000)
+    }
+    if mode == 5 {
+        n += WebSocket.send_text(socket, "x".repeat(8000), 5000)
+    }
+    var running = true
+    while running {
+        val m = WebSocket.receive(socket, 5000)
+        if m.error != 0 or m.kind == 8 {
+            running = false
+        } elif m.kind == 1 {
+            n += 1 + WebSocket.send_text(socket, m.data, 5000)
+        } elif m.kind == 2 {
+            n += 1 + WebSocket.send_bytes(socket, m.data, 5000)
+        }
+    }
+    WebSocket.abort(socket)
+    return n
+}
+
+func msg(m: WebSocketMessage) -> Int {
+    return m.kind + m.data.byte_len() + m.close_code + m.error + m.error_message.len()
+}
+'''
+
+# A message costs tens of milliseconds on loopback (the sockets of this
+# module do not set TCP_NODELAY), so the long scenarios run rarely.
+ws = module('websocket', ['http', 'websocket', 'net', 'os'], WS_DECLS, needs=['net'], fast_per_slow=16)
+ws.add('ws_echo_text', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error + c.error_message.len() + c.protocol.len()
+    n += WebSocket.send_text(c.socket, text(i), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    return n + await server
+''')
+ws.add('ws_echo_binary', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error
+    n += WebSocket.send_bytes(c.socket, String.from_byte(0) + text(i) + String.from_byte(255), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "", 5000)
+    return n + await server
+''', slow=True)
+ws.add('ws_echo_twenty_messages', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "X-Client: leak-{i}", 65536, 5000)
+    var n = c.error
+    for k in range(20) {
+        n += WebSocket.send_text(c.socket, "tick {k} {text(i)}", 5000)
+        n += msg(WebSocket.receive(c.socket, 5000))
+    }
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    return n + await server
+''', slow=True)
+ws.add('ws_echo_large_message', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "", 1048576, 5000)
+    var n = c.error
+    n += WebSocket.send_bytes(c.socket, "0123456789abcdef".repeat(3750), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    return n + await server
+''', slow=True)
+ws.add('ws_client_ping', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error
+    n += WebSocket.ping(c.socket, "ping {i}", 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    if WebSocket.is_open(c.socket) {
+        n += 1
+    }
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    if WebSocket.is_open(c.socket) {
+        n += 100
+    }
+    return n + await server
+''', slow=True)
+ws.add('ws_server_ping', '''
+    val server = spawn("server") {
+        return ws_serve(4)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.send_text(c.socket, text(i), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    return n + await server
+''', slow=True)
+ws.add('ws_client_aborts', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error
+    n += WebSocket.send_text(c.socket, text(i), 5000)
+    WebSocket.abort(c.socket)
+    return n + await server
+''', slow=True)
+ws.add('ws_client_aborts_unread_messages', '''
+    val server = spawn("server") {
+        return ws_serve(5)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error
+    for k in range(5) {
+        n += WebSocket.send_text(c.socket, text(i + k), 5000)
+    }
+    Time.sleep(1)
+    WebSocket.abort(c.socket)
+    val served = await server
+    return n + served % 2
+''', slow=True)
+ws.add('ws_server_closes_first', '''
+    val server = spawn("server") {
+        return ws_serve(3)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "bye", 5000) % 2
+    return n + await server
+''', slow=True)
+ws.add('ws_server_aborts', '''
+    val server = spawn("server") {
+        return ws_serve(6)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.send_text(c.socket, text(i), 1000) % 2
+    WebSocket.abort(c.socket)
+    return n + await server
+''', slow=True)
+ws.add('ws_connect_not_a_websocket', '''
+    val server = spawn("server") {
+        return ws_serve(1)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    val n = c.error + c.error_message.len()
+    if c.error == 0 {
+        WebSocket.abort(c.socket)
+    }
+    return n + await server
+''', slow=True)
+ws.add('ws_message_over_client_limit', '''
+    val server = spawn("server") {
+        return ws_serve(5)
+    }
+    val c = WebSocket.connect(WS.url, "", 1024, 5000)
+    var n = c.error
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += msg(WebSocket.receive(c.socket, 1000))
+    WebSocket.abort(c.socket)
+    return n + await server
+''', slow=True)
+ws.add('ws_message_over_server_limit', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "", 1048576, 5000)
+    var n = c.error
+    n += WebSocket.send_text(c.socket, "y".repeat(100000), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    WebSocket.abort(c.socket)
+    return n + await server
+''', slow=True)
+ws.add('ws_invalid_utf8_text', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error
+    -- (send_text refuses text that is not UTF-8; binary frames carry it)
+    val refused = WebSocket.send_text(c.socket, "bad " + String.from_byte(255) + text(i), 5000)
+    if refused == 0 {
+        n += msg(WebSocket.receive(c.socket, 5000)) % 2
+    }
+    n += refused % 2
+    WebSocket.abort(c.socket)
+    val served = await server
+    return n + served
+''', slow=True)
+ws.add('ws_protocol_selected', '''
+    val server = spawn("server") {
+        return ws_serve(2)
+    }
+    val c = WebSocket.connect_with_protocols(WS.url, "", ["v1", "v2", "x{i}"], 65536, 5000)
+    var n = c.error + c.protocol.len()
+    n += WebSocket.send_text(c.socket, text(i), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    return n + await server
+''', slow=True)
+ws.add('ws_protocol_not_offered', '''
+    val server = spawn("server") {
+        return ws_serve(2)
+    }
+    val c = WebSocket.connect_with_protocols(WS.url, "", ["only-this-{i}"], 65536, 5000)
+    val n = c.error + c.error_message.len()
+    if c.error == 0 {
+        WebSocket.abort(c.socket)
+    }
+    val served = await server
+    return n + served
+''', slow=True)
+# An ordinary GET where the server expects an upgrade request: the upgrade
+# fails and the connection stays the server's to close.
+ws.add('ws_upgrade_of_plain_request', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val r = Http.get("http://127.0.0.1:{WS.port}/stream", 5000)
+    val served = await server
+    return r.status + r.error + r.body.len() + served
+''')
+ws.add('ws_connect_refused', '''
+    val c = WebSocket.connect("ws://127.0.0.1:1/x{i}", "", 65536, 2000)
+    return c.error + c.error_message.len()
+''')
+ws.add('ws_connect_bad_arguments', r'''
+    val a = WebSocket.connect("http://127.0.0.1:{WS.port}/", "", 65536, 500)
+    val b = WebSocket.connect("not a url {i}", "", 65536, 500)
+    val c = WebSocket.connect(WS.url, "Sec-WebSocket-Key: mine{i}", 65536, 500)
+    val d = WebSocket.connect(WS.url, "Upgrade: other\r\nX-A: {i}", 65536, 500)
+    val e = WebSocket.connect(WS.url, "", 0, 500)
+    val f = WebSocket.connect_with_protocols(WS.url, "", ["bad protocol name {i}", ""], 65536, 500)
+    val g = WebSocket.connect("", "", 65536, 500)
+    return a.error + b.error + c.error + d.error + e.error + f.error + g.error + a.error_message.len() + f.error_message.len()
+''')
+ws.add('ws_receive_times_out', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var n = c.error
+    n += msg(WebSocket.receive(c.socket, 2))
+    n += WebSocket.send_text(c.socket, text(i), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    return n + await server
+''', slow=True)
+ws.add('ws_connect_times_out', '''
+    val (raw, de) = Net.tcp_dial("127.0.0.1", WS.port, 5000)
+    val accepted = HttpServer.accept(WS.server, 5000)
+    val server = spawn("silent") {
+        val late = HttpServer.accept(WS.server, 5000)
+        Time.sleep(20)
+        HttpConnection.close(late.connection)
+        return late.error
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5)
+    val n = c.error + c.error_message.len() + de.code + accepted.error
+    HttpConnection.close(accepted.connection)
+    TcpSocket.close(raw)
+    return n + await server
+''', slow=True)
+ws.add('ws_messages_in_list', '''
+    val server = spawn("server") {
+        return ws_serve(0)
+    }
+    val c = WebSocket.connect(WS.url, "", 65536, 5000)
+    var got: [WebSocketMessage] = []
+    var n = c.error
+    for k in range(6) {
+        n += WebSocket.send_text(c.socket, text(i + k), 5000)
+        got.push(WebSocket.receive(c.socket, 5000))
+    }
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    for m in got {
+        n += msg(m)
+    }
+    return n + await server
+''', slow=True)
+
+
+# -------------------------------------------------------------------- tls
+
+# HTTPS and secure WebSocket. The certificate is the one prepare() wrote
+# into LEAK_TMP: it names localhost and 127.0.0.1 and is its own root, so
+# it is also the CA file the clients are given.
+TLS_DECLS = TMP_DECLS + NEVER_CAME + r'''
+val CERT = "{TMP}/leak_cert.pem"
+val KEY = "{TMP}/leak_key.pem"
+
+object TlsEnv {
+    val server: HttpsServer
+    val port: Int
+    val base: String
+    val ok: Bool
+}
+
+-- The listener of every scenario: opened once, here.
+func tls_open() -> TlsEnv {
+    var listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
+    var tries = 0
+    while listening.error == 1006 and tries < 90 {
+        Time.sleep(1000)
+        listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
+        tries += 1
+    }
+    if listening.error != 0 {
+        if IO.file_exists(CERT) and IO.file_exists(KEY) {
+            println("LEAKSKIP no TLS listener: {listening.error_message}")
+        } else {
+            println("LEAKSKIP no certificate")
+        }
+        return TlsEnv(listening.server, 0, "", false)
+    }
+    val port = HttpsServer.port(listening.server)
+    return TlsEnv(listening.server, port, "https://127.0.0.1:{port}", true)
+}
+
+val TLS = tls_open()
+
+func tls_answer(connection: HttpsConnection, limit: Int) -> Int {
+    var served = 0
+    var running = true
+    while running {
+        val request = HttpsConnection.read_request(connection, 16384, 1048576, 5000)
+        if request.error != 0 {
+            running = false
+        } else {
+            served += 1
+            val keep = request.keep_alive and served < limit
+            var body = "\{\"path\": \"{request.path}\", \"length\": {request.body.byte_len()}}"
+            if request.path == "/big" {
+                body = "0123456789abcdef".repeat(8192)
+            }
+            val sent = HttpsConnection.send_response_keep_alive(connection, Http.json_response(200, body), keep, 5000)
+            running = sent == 0 and keep
+        }
+    }
+    HttpsConnection.close(connection)
+    return served
+}
+
+-- One connection, accepted and shaken hands with in one step.
+func tls_serve(limit: Int) -> Int {
+    val accepted = HttpsServer.accept(TLS.server, 5000)
+    if accepted.error != 0 {
+        if accepted.error == 1004 {
+            -- (a handshake that failed is what some scenarios are for)
+            never_came("accept")
+        }
+        return 0 - accepted.error
+    }
+    return tls_answer(accepted.connection, limit)
+}
+
+-- The same in two steps: the TCP accept, then the handshake.
+func tls_serve_two_step(limit: Int) -> Int {
+    val pending = HttpsServer.accept_tcp(TLS.server, 5000)
+    if pending.error != 0 {
+        never_came("accept_tcp")
+        return 0 - pending.error
+    }
+    val secure = HttpsPendingConnection.handshake(pending.connection, 5000)
+    if secure.error != 0 {
+        return 0 - secure.error
+    }
+    return tls_answer(secure.connection, limit)
+}
+
+-- A secure WebSocket echo of one connection.
+func wss_serve() -> Int {
+    val accepted = HttpsServer.accept(TLS.server, 5000)
+    if accepted.error != 0 {
+        if accepted.error == 1004 {
+            -- (a handshake that failed is what some scenarios are for)
+            never_came("accept")
+        }
+        return 0 - accepted.error
+    }
+    val request = HttpsConnection.read_request(accepted.connection, 16384, 1024, 5000)
+    if request.error != 0 {
+        HttpsConnection.close(accepted.connection)
+        return 0 - request.error
+    }
+    val upgraded = HttpsConnection.upgrade_websocket(accepted.connection, request, 65536, 5000)
+    if upgraded.error != 0 {
+        HttpsConnection.close(accepted.connection)
+        return 0 - upgraded.error
+    }
+    var n = 0
+    var running = true
+    while running {
+        val m = WebSocket.receive(upgraded.socket, 5000)
+        if m.error != 0 or m.kind == 8 {
+            running = false
+        } elif m.kind == 1 {
+            n += 1 + WebSocket.send_text(upgraded.socket, m.data, 5000)
+        } elif m.kind == 2 {
+            n += 1 + WebSocket.send_bytes(upgraded.socket, m.data, 5000)
+        }
+    }
+    WebSocket.abort(upgraded.socket)
+    return n
+}
+
+func resp(r: HttpResponse) -> Int {
+    return r.status + r.reason.len() + r.headers.len() + r.body.byte_len() + r.error + r.error_message.len()
+}
+
+func msg(m: WebSocketMessage) -> Int {
+    return m.kind + m.data.byte_len() + m.close_code + m.error + m.error_message.len()
+}
+'''
+
+# A handshake costs about a millisecond: 8 iterations of the others for one
+# of the slow ones keeps a long run within minutes.
+tls = module('tls', ['http', 'websocket', 'net', 'os'], TLS_DECLS, needs=['net', 'tmpdir', 'tls'],
+             fast_per_slow=16)
+TLS_GUARD = '''    if not TLS.ok {
+        return 0
+    }
+'''
+
+
+def tls_add(name, body, slow=False):
+    tls.add(name, TLS_GUARD + body.strip('\n'), slow)
+
+
+tls_add('https_get_with_ca', '''
+    val server = spawn("server") {
+        return tls_serve(1)
+    }
+    val r = Http.get_with_ca("{TLS.base}/item/{i}", CERT, 5000)
+    return resp(r) + await server
+''')
+tls_add('https_get_with_ca_by_name', '''
+    val server = spawn("server") {
+        return tls_serve(1)
+    }
+    val r = Http.get_with_ca("https://localhost:{TLS.port}/item/{i}", CERT, 5000)
+    val served = await server
+    return resp(r) % 2 + served % 2
+''', slow=True)
+tls_add('https_get_insecure', '''
+    val server = spawn("server") {
+        return tls_serve(1)
+    }
+    val r = Http.get_insecure("{TLS.base}/item/{i}", 5000)
+    return resp(r) + await server
+''', slow=True)
+tls_add('https_post_with_ca', r'''
+    val server = spawn("server") {
+        return tls_serve(1)
+    }
+    val r = Http.request_with_ca("POST", "{TLS.base}/items", "Content-Type: application/json\r\nX-Token: {text(i)}", "\{\"name\": \"{text(i)}\"}", 1048576, CERT, 5000)
+    return resp(r) + await server
+''')
+tls_add('https_request_insecure_big_body', '''
+    val server = spawn("server") {
+        return tls_serve(1)
+    }
+    val r = Http.request_insecure("GET", "{TLS.base}/big", "", "", 1048576, 5000)
+    return resp(r) + await server
+''', slow=True)
+tls_add('https_get_untrusted_certificate', '''
+    val server = spawn("server") {
+        return tls_serve(1)
+    }
+    val r = Http.get("{TLS.base}/item/{i}", 5000)
+    val served = await server
+    return resp(r) + served % 2
+''', slow=True)
+tls_add('https_get_bad_ca_file', '''
+    val a = Http.get_with_ca("{TLS.base}/item/{i}", "{TMP}/no_such_ca_{i % 3}.pem", 1000)
+    val b = Http.get_with_ca("{TLS.base}/item/{i}", KEY, 1000)
+    var n = resp(a) + resp(b)
+    -- (a client that got as far as connecting leaves a connection behind)
+    var pending = HttpsServer.accept_tcp(TLS.server, 1)
+    while pending.error == 0 {
+        HttpsPendingConnection.close(pending.connection)
+        n += 1
+        pending = HttpsServer.accept_tcp(TLS.server, 1)
+    }
+    return n
+''', slow=True)
+tls_add('https_response_over_limit', '''
+    val server = spawn("server") {
+        return tls_serve(1)
+    }
+    val r = Http.request_with_ca("GET", "{TLS.base}/big", "", "", 100, CERT, 5000)
+    val served = await server
+    return resp(r) + served
+''', slow=True)
+tls_add('https_two_step_accept', '''
+    val server = spawn("server") {
+        return tls_serve_two_step(1)
+    }
+    val r = Http.get_with_ca("{TLS.base}/two-step/{i}", CERT, 5000)
+    return resp(r) + await server
+''')
+tls_add('https_pending_connection_closed', '''
+    val server = spawn("server") {
+        val pending = HttpsServer.accept_tcp(TLS.server, 5000)
+        HttpsPendingConnection.close(pending.connection)
+        return pending.error
+    }
+    val r = Http.get_with_ca("{TLS.base}/never", CERT, 5000)
+    val served = await server
+    return resp(r) + served
+''')
+tls_add('https_plain_client_fails_handshake', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TLS.port, 5000)
+    val (w, we) = TcpSocket.write(c, "GET / HTTP/1.1\\r\\nHost: plain{i}\\r\\n\\r\\n", 1000)
+    val accepted = HttpsServer.accept(TLS.server, 2000)
+    val n = de.code + w + we.code + accepted.error + accepted.error_message.len()
+    if accepted.error == 0 {
+        HttpsConnection.close(accepted.connection)
+    }
+    TcpSocket.close(c)
+    return n
+''')
+tls_add('https_client_closes_before_handshake', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TLS.port, 5000)
+    val pending = HttpsServer.accept_tcp(TLS.server, 2000)
+    TcpSocket.close(c)
+    val secure = HttpsPendingConnection.handshake(pending.connection, 2000)
+    val n = de.code + pending.error + secure.error + secure.error_message.len()
+    if secure.error == 0 {
+        HttpsConnection.close(secure.connection)
+    }
+    return n
+''')
+tls_add('https_handshake_times_out', '''
+    val (c, de) = Net.tcp_dial("127.0.0.1", TLS.port, 5000)
+    val pending = HttpsServer.accept_tcp(TLS.server, 2000)
+    val secure = HttpsPendingConnection.handshake(pending.connection, 2)
+    val n = de.code + pending.error + secure.error + secure.error_message.len()
+    if secure.error == 0 {
+        HttpsConnection.close(secure.connection)
+    }
+    TcpSocket.close(c)
+    return n
+''', slow=True)
+tls_add('https_accept_times_out', '''
+    val a = HttpsServer.accept(TLS.server, 1)
+    val b = HttpsServer.accept_tcp(TLS.server, 1)
+    return a.error + a.error_message.len() + b.error + b.error_message.len()
+''', slow=True)
+tls_add('https_client_keep_alive', r'''
+    val server = spawn("server") {
+        return tls_serve(100)
+    }
+    val opened = HttpClient.open(TLS.base, CERT, false, 1, 30000)
+    var n = opened.error + opened.error_message.len()
+    for k in range(4) {
+        n += resp(HttpClient.request(opened.client, "POST", "/order/{k}", "Content-Type: application/json", "\{\"i\": {i}}", 1048576, 5000))
+    }
+    HttpClient.close(opened.client)
+    return n + await server
+''', slow=True)
+tls_add('https_client_keep_alive_insecure', '''
+    val server = spawn("server") {
+        return tls_serve(100)
+    }
+    val opened = HttpClient.open(TLS.base, "", true, 2, 30000)
+    var n = opened.error
+    n += resp(HttpClient.request(opened.client, "GET", "/a/{i}", "", "", 1048576, 5000))
+    n += resp(HttpClient.request(opened.client, "GET", "/big", "", "", 1048576, 5000))
+    HttpClient.close(opened.client)
+    return n + await server
+''', slow=True)
+tls_add('https_client_untrusted', '''
+    val server = spawn("server") {
+        return tls_serve(100)
+    }
+    val opened = HttpClient.open(TLS.base, "", false, 1, 30000)
+    var n = opened.error
+    n += resp(HttpClient.request(opened.client, "GET", "/a/{i}", "", "", 1048576, 5000))
+    HttpClient.close(opened.client)
+    val served = await server
+    return n + served % 2
+''', slow=True)
+tls_add('https_client_open_bad_ca', '''
+    val opened = HttpClient.open(TLS.base, "{TMP}/no_such_ca_{i % 3}.pem", false, 1, 1000)
+    val n = opened.error + opened.error_message.len()
+    if opened.error == 0 {
+        val r = HttpClient.request(opened.client, "GET", "/a", "", "", 1000, 1000)
+        HttpClient.close(opened.client)
+        var pending = HttpsServer.accept_tcp(TLS.server, 1)
+        while pending.error == 0 {
+            HttpsPendingConnection.close(pending.connection)
+            pending = HttpsServer.accept_tcp(TLS.server, 1)
+        }
+        return n + resp(r)
+    }
+    return n
+''', slow=True)
+tls_add('https_to_plain_http_port', '''
+    val plain = Http.listen("127.0.0.1", 0)
+    val port = HttpServer.port(plain.server)
+    val server = spawn("plain") {
+        val accepted = HttpServer.accept(plain.server, 5000)
+        val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 100)
+        HttpConnection.close(accepted.connection)
+        return accepted.error + request.error
+    }
+    val r = Http.get_insecure("https://127.0.0.1:{port}/x{i}", 3000)
+    val served = await server
+    HttpServer.close(plain.server)
+    return plain.error + resp(r) + served
+''', slow=True)
+tls_add('listen_tls_close', '''
+    val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
+    val port = HttpsServer.port(listening.server)
+    if listening.error == 0 {
+        HttpsServer.close(listening.server)
+    }
+    return listening.error + port % 2
+''', slow=True)
+tls_add('listen_tls_served_once_then_closed', '''
+    val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
+    if listening.error != 0 {
+        return 0 - listening.error
+    }
+    val own = listening.server
+    val server = spawn("server") {
+        val accepted = HttpsServer.accept(own, 5000)
+        if accepted.error != 0 {
+            return 0 - accepted.error
+        }
+        return tls_answer(accepted.connection, 1)
+    }
+    val r = Http.get_with_ca("https://127.0.0.1:{HttpsServer.port(own)}/x{i}", CERT, 5000)
+    val served = await server
+    HttpsServer.close(own)
+    return resp(r) + served
+''', slow=True)
+tls_add('listen_tls_error', '''
+    val a = Http.listen_tls("127.0.0.1", 0, "{TMP}/no_cert_{i % 3}.pem", KEY)
+    val b = Http.listen_tls("127.0.0.1", 0, CERT, "{TMP}/no_key_{i % 3}.pem")
+    val c = Http.listen_tls("127.0.0.1", 0, KEY, CERT)
+    val d = Http.listen_tls("127.0.0.1", TLS.port, CERT, KEY)
+    val e = Http.listen_tls("127.0.0.1", 70000, CERT, KEY)
+    return a.error + b.error + c.error + d.error + e.error + a.error_message.len() + c.error_message.len() + d.error_message.len()
+''')
+tls_add('wss_echo_with_ca', '''
+    val server = spawn("server") {
+        return wss_serve()
+    }
+    val c = WebSocket.connect_with_ca("wss://127.0.0.1:{TLS.port}/stream", "", CERT, 65536, 5000)
+    var n = c.error + c.error_message.len()
+    n += WebSocket.send_text(c.socket, "tick {text(i)}", 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.send_bytes(c.socket, String.from_byte(0) + text(i), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    return n + await server
+''', slow=True)
+tls_add('wss_echo_insecure', '''
+    val server = spawn("server") {
+        return wss_serve()
+    }
+    val c = WebSocket.connect_insecure("wss://127.0.0.1:{TLS.port}/stream", "X-I: {i}", 65536, 5000)
+    var n = c.error
+    n += WebSocket.send_text(c.socket, text(i), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    return n + await server
+''', slow=True)
+tls_add('wss_with_ca_and_protocols', '''
+    val server = spawn("server") {
+        return wss_serve()
+    }
+    val c = WebSocket.connect_with_ca_and_protocols("wss://127.0.0.1:{TLS.port}/stream", "", CERT, ["v1", "w{i}"], 65536, 5000)
+    var n = c.error + c.protocol.len()
+    n += WebSocket.send_text(c.socket, text(i), 5000)
+    n += msg(WebSocket.receive(c.socket, 5000))
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    return n + await server
+''', slow=True)
+tls_add('wss_client_aborts', '''
+    val server = spawn("server") {
+        return wss_serve()
+    }
+    val c = WebSocket.connect_insecure_with_protocols("wss://127.0.0.1:{TLS.port}/stream", "", ["v1"], 65536, 5000)
+    var n = c.error
+    n += WebSocket.send_text(c.socket, text(i), 5000)
+    WebSocket.abort(c.socket)
+    return n + await server
+''', slow=True)
+tls_add('wss_untrusted_certificate', '''
+    val server = spawn("server") {
+        return wss_serve()
+    }
+    val c = WebSocket.connect("wss://127.0.0.1:{TLS.port}/stream", "", 65536, 5000)
+    val n = c.error + c.error_message.len()
+    if c.error == 0 {
+        WebSocket.abort(c.socket)
+    }
+    val served = await server
+    return n + served % 2
+''', slow=True)
+tls_add('wss_upgrade_of_plain_request', '''
+    val server = spawn("server") {
+        return wss_serve()
+    }
+    val r = Http.get_with_ca("{TLS.base}/stream", CERT, 5000)
+    val served = await server
+    return r.status + r.error + r.body.len() + served
+''', slow=True)
+
+
+# ----------------------------------------------------------------- ml_cpu
+
+# Tensors on the CPU. A failed step ends a scenario with a negative
+# number, so a wrong program shows in `acc`, not as a leak. After every
+# scenario the count of live native tensors, which must be zero, is added
+# to `made`: a handle that outlives its last Tensor shows as made != dropped.
+ML_DECLS = TMP_DECLS + r'''
+func must[T](r: MlResult[T]) -> T? {
+    match r {
+        MlResult.Ok(x) -> return x
+        MlResult.Err(e) -> return null
+    }
+    return null
+}
+
+-- The value of a one-element tensor, as an Int.
+func num(r: MlResult[Tensor]) -> Int {
+    match r {
+        MlResult.Ok(x) -> {
+            match x.item() {
+                MlResult.Ok(s) -> return Int(s.to_float())
+                MlResult.Err(e) -> return -1000 - e.message.len()
+            }
+        }
+        MlResult.Err(e) -> return -2000 - e.message.len()
+    }
+    return 0
+}
+
+-- 0 for success, the size of the message for an error.
+func fail(e: MlError?) -> Int {
+    if e != null {
+        return e.to_string().len()
+    }
+    return 0
+}
+
+-- An n by n Float64 tensor that differs with i.
+func square(i: Int, n: Int) -> MlResult[Tensor] {
+    var values: [Float] = []
+    for k in range(n * n) {
+        values.push(Float((i + k) % 17) * 0.25 + 0.5)
+    }
+    return Ml.from_floats(values, [n, n], MlDevice.cpu())
+}
+
+-- The same in Float32, the element type of the layers.
+func batch(i: Int, n: Int) -> MlResult[Tensor] {
+    var values: [Float32] = []
+    for k in range(n * n) {
+        values.push(Float32(Float((i + k) % 17) * 0.25 + 0.5))
+    }
+    return Ml.from_float32s(values, [n, n], MlDevice.cpu())
+}
+
+-- A model written in Iron: two linear layers and a ReLU between them.
+object Net impl MlLayer {
+    val core: MlModule
+    val fc1: MlLinear
+    val fc2: MlLinear
+
+    readonly func module() -> MlModule {
+        return self.core
+    }
+
+    readonly func forward(x: Tensor) -> MlResult[Tensor] {
+        match self.fc1.forward(x) {
+            MlResult.Ok(h) -> {
+                match h.relu() {
+                    MlResult.Ok(a) -> return self.fc2.forward(a)
+                    MlResult.Err(e) -> {
+                        val err: MlResult[Tensor] = MlResult.Err(e)
+                        return err
+                    }
+                }
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[Tensor] = MlResult.Err(e)
+                return err
+            }
+        }
+    }
+}
+
+func net(inputs: Int, hidden: Int) -> Net? {
+    val fc1 = must(MlLinear.new(inputs, hidden))
+    val fc2 = must(MlLinear.new(hidden, 1))
+    if fc1 == null or fc2 == null {
+        return null
+    }
+    val core = MlModule.new("net")
+    if fail(core.register_module("fc1", fc1.module())) + fail(core.register_module("fc2", fc2.module())) != 0 {
+        return null
+    }
+    return Net(core, fc1, fc2)
+}
+'''
+
+ml = module('ml_cpu', ['ml', 'os'], ML_DECLS, needs=['ml', 'tmpdir'])
+ml.after = '    made.add(Ml.live_tensors())'
+
+for label, n in (('4x4', 4), ('64x64', 64)):
+    for op in ('relu', 'sigmoid', 'tanh', 'exp', 'neg', 'abs', 'sqrt', 'log', 'clone', 'detach',
+               'contiguous', 'squeeze'):
+        ml.add('unary_%s_%s' % (op, label), '''
+    val x = must(square(i, %(n)d))
+    if x == null {
+        return -1
+    }
+    val y = must(x.%(op)s())
+    if y == null {
+        return -2
+    }
+    return num(y.sum()) %% 1000 + y.numel()
+''' % dict(op=op, n=n))
+    for op in ('add_tensor', 'sub_tensor', 'mul_tensor', 'div_tensor', 'matmul'):
+        ml.add('binary_%s_%s' % (op, label), '''
+    val x = must(square(i, %(n)d))
+    val w = must(square(i + 3, %(n)d))
+    if x == null or w == null {
+        return -1
+    }
+    val y = must(x.%(op)s(w))
+    if y == null {
+        return -2
+    }
+    return num(y.mean()) %% 1000 + y.dim()
+''' % dict(op=op, n=n))
+    for op in ('sum', 'mean', 'max', 'min', 'argmax'):
+        ml.add('reduce_%s_%s' % (op, label), '''
+    val x = must(square(i, %(n)d))
+    if x == null {
+        return -1
+    }
+    return num(x.%(op)s()) %% 1000
+''' % dict(op=op, n=n))
+    ml.add('shape_ops_%s' % label, '''
+    val x = must(square(i, %(n)d))
+    if x == null {
+        return -1
+    }
+    val a = must(x.reshape([%(n)d * %(n)d]))
+    val b = must(x.transpose_int(0, 1))
+    val c = must(x.view([1, %(n)d, %(n)d]))
+    val d = must(x.unsqueeze(0))
+    val e = must(x.narrow(0, 1, 2))
+    val f = must(x.permute([1, 0]))
+    if a == null or b == null or c == null or d == null or e == null or f == null {
+        return -2
+    }
+    var n = a.numel() + b.sizes().len() + c.dim() + d.strides().len() + e.numel() + f.storage_offset()
+    if b.is_alias_of(x) and not b.is_contiguous() {
+        n += 1
+    }
+    return n
+''' % dict(n=n))
+    ml.add('cat_stack_%s' % label, '''
+    val x = must(square(i, %(n)d))
+    val w = must(square(i + 1, %(n)d))
+    if x == null or w == null {
+        return -1
+    }
+    val joined = must(Ml.cat([x, w, x]))
+    val piled = must(Ml.stack([x, w]))
+    if joined == null or piled == null {
+        return -2
+    }
+    return joined.numel() + piled.dim()
+''' % dict(n=n))
+    ml.add('scalar_ops_%s' % label, '''
+    val x = must(square(i, %(n)d))
+    if x == null {
+        return -1
+    }
+    val a = must(x.add_scalar(MlScalar.float(1.5)))
+    val b = must(x.mul_scalar(MlScalar.int(i %% 5)))
+    val c = must(x.pow_tensor_scalar(MlScalar.float(2.0)))
+    if a == null or b == null or c == null {
+        return -2
+    }
+    return num(a.sum()) %% 100 + num(b.sum()) %% 100 + num(c.sum()) %% 100
+''' % dict(n=n))
+    ml.add('read_back_%s' % label, '''
+    val x = must(square(i, %(n)d))
+    if x == null {
+        return -1
+    }
+    var n = 0
+    match x.to_floats() {
+        MlResult.Ok(values) -> n += values.len()
+        MlResult.Err(e) -> n -= 1000
+    }
+    match x.to_ints() {
+        MlResult.Ok(values) -> n += values.len()
+        MlResult.Err(e) -> n -= 1000
+    }
+    match x.host_floats() {
+        MlResult.Ok(view) -> n += view.len() + Int(view.get(1))
+        MlResult.Err(e) -> n -= 1000
+    }
+    match x.host_ints() {
+        MlResult.Ok(view) -> n += 100000
+        MlResult.Err(e) -> n += e.message.len() %% 2
+    }
+    return n + x.dtype_name().len() + x.device().to_string().len()
+''' % dict(n=n))
+    ml.add('factories_%s' % label, '''
+    val a = must(Ml.zeros([%(n)d, %(n)d]))
+    val b = must(Ml.ones([%(n)d, %(n)d]))
+    val c = must(Ml.full([%(n)d], MlScalar.float(2.5)))
+    val d = must(Ml.rand([%(n)d, %(n)d]))
+    val e = must(Ml.randn([%(n)d]))
+    val f = must(Ml.arange(MlScalar.int(%(n)d)))
+    val g = must(Ml.eye(%(n)d))
+    val h = must(Ml.linspace(MlScalar.float(0.0), MlScalar.float(1.0), %(n)d))
+    if a == null or b == null or c == null or d == null or e == null or f == null or g == null or h == null {
+        return -1
+    }
+    val like = must(Ml.zeros_like(d))
+    val noise = must(Ml.randn_like(d))
+    if like == null or noise == null {
+        return -2
+    }
+    return a.numel() + b.numel() + c.numel() + d.numel() + e.numel() + f.numel() + g.numel() + h.numel() + like.numel() + noise.numel()
+''' % dict(n=n))
+    ml.add('host_view_outlives_tensor_%s' % label, '''
+    var views: [MlFloatView] = []
+    for k in range(3) {
+        val x = must(square(i + k, %(n)d))
+        if x != null {
+            match x.host_floats() {
+                MlResult.Ok(view) -> views.push(view)
+                MlResult.Err(e) -> return -1
+            }
+        }
+    }
+    var n = 0
+    for v in views {
+        n += v.len() + Int(v.get(0))
+    }
+    return n
+''' % dict(n=n))
+
+ml.add('from_ints_bools_float32s', '''
+    val a = must(Ml.from_ints([i, 2, 3, 4, 5, 6], [2, 3], MlDevice.cpu()))
+    val b = must(Ml.from_bools([true, false, i % 2 == 0], [3], MlDevice.cpu()))
+    val c = must(Ml.from_float32s([Float32(1.5), Float32(2.5)], [2], MlDevice.cpu()))
+    if a == null or b == null or c == null {
+        return -1
+    }
+    var n = a.dtype_name().len() + b.dtype_name().len() + c.dtype_name().len()
+    match b.to_bools() {
+        MlResult.Ok(values) -> n += values.len()
+        MlResult.Err(e) -> n -= 1000
+    }
+    match c.to_float32s() {
+        MlResult.Ok(values) -> n += values.len()
+        MlResult.Err(e) -> n -= 1000
+    }
+    match a.host_ints() {
+        MlResult.Ok(view) -> n += view.get(1)
+        MlResult.Err(e) -> n -= 1000
+    }
+    return n
+''')
+ml.add('dtype_conversion', '''
+    val x = must(square(i, 8))
+    if x == null {
+        return -1
+    }
+    val f32 = must(x.to_dtype(MlDtype.Float32))
+    val i64 = must(x.to_dtype(MlDtype.Int64))
+    val same = must(x.to(MlDevice.cpu()))
+    if f32 == null or i64 == null or same == null {
+        return -2
+    }
+    return f32.dtype_name().len() + i64.dtype_name().len() + same.numel()
+''')
+ml.add('scalars_and_item', '''
+    val x = must(Ml.from_floats([Float(i) + 0.5], [1], MlDevice.cpu()))
+    if x == null {
+        return -1
+    }
+    var n = 0
+    match x.item() {
+        MlResult.Ok(s) -> n += s.to_int() % 7 + s.to_string().len()
+        MlResult.Err(e) -> n -= 1000
+    }
+    return n + MlScalar.bool(true).to_string().len() + MlScalar.int(i).to_string().len()
+''')
+ml.add('error_shape_mismatch', '''
+    val x = must(square(i, 4))
+    val w = must(Ml.from_floats([1.0, 2.0, 3.0], [3], MlDevice.cpu()))
+    if x == null or w == null {
+        return -1
+    }
+    var n = 0
+    match x.matmul(w) {
+        MlResult.Ok(bad) -> n += 100000
+        MlResult.Err(e) -> n += e.to_string().len() % 2 + e.op.len()
+    }
+    match x.add_tensor(w) {
+        MlResult.Ok(bad) -> n += 100000
+        MlResult.Err(e) -> n += e.message.len() % 2
+    }
+    match x.reshape([5, 5]) {
+        MlResult.Ok(bad) -> n += 100000
+        MlResult.Err(e) -> n += e.message.len() % 2
+    }
+    match Ml.cat([x, w]) {
+        MlResult.Ok(bad) -> n += 100000
+        MlResult.Err(e) -> n += e.message.len() % 2
+    }
+    return n
+''')
+ml.add('error_bad_sizes', '''
+    var n = 0
+    match Ml.from_floats([1.0, 2.0, Float(i)], [2, 2], MlDevice.cpu()) {
+        MlResult.Ok(bad) -> n += 100000
+        MlResult.Err(e) -> n += e.to_string().len() % 2 + 1
+    }
+    match Ml.from_ints([1, 2, 3], [-1], MlDevice.cpu()) {
+        MlResult.Ok(bad) -> n += 100000
+        MlResult.Err(e) -> n += e.message.len() % 2 + 1
+    }
+    match Ml.zeros([-3, i]) {
+        MlResult.Ok(bad) -> n += 100000
+        MlResult.Err(e) -> n += e.message.len() % 2 + 1
+    }
+    return n
+''')
+ml.add('error_item_of_many', '''
+    val x = must(square(i, 4))
+    if x == null {
+        return -1
+    }
+    match x.item() {
+        MlResult.Ok(s) -> return 100000
+        MlResult.Err(e) -> return e.message.len() % 2 + 1
+    }
+    return 0
+''')
+ml.add('error_no_cuda_device', '''
+    var n = 0
+    match Ml.from_floats([1.0, Float(i)], [2], MlDevice.cuda(7)) {
+        MlResult.Ok(t) -> n += 1
+        MlResult.Err(e) -> n += e.to_string().len() % 2 + 2
+    }
+    val x = must(square(i, 4))
+    if x != null {
+        match x.to(MlDevice.cuda(7)) {
+            MlResult.Ok(t) -> n += 1
+            MlResult.Err(e) -> n += e.message.len() % 2 + 2
+        }
+    }
+    return n + Ml.backend_kind().len()
+''')
+ml.add('tensors_in_list_and_map', '''
+    var held: [Tensor] = []
+    var by_name: Map[String, Tensor] = Map()
+    for k in range(6) {
+        val x = must(square(i + k, 4))
+        if x != null {
+            held.push(x)
+            by_name.put("t{k % 3}", x)
+        }
+    }
+    var n = by_name.len()
+    for t in held {
+        n += t.numel()
+    }
+    val first = held[0]
+    held.clear()
+    return n + first.numel()
+''')
+ml.add('tensor_shared_with_task', '''
+    val x = must(square(i, 16))
+    if x == null {
+        return -1
+    }
+    val worker = spawn("sum") {
+        return num(x.sum())
+    }
+    val here = num(x.mean())
+    return here % 100 + await worker % 100
+''')
+ml.add('in_place_ops', '''
+    val x = must(square(i, 8))
+    val w = must(square(i + 1, 8))
+    if x == null or w == null {
+        return -1
+    }
+    val a = must(x.copy_(w))
+    val b = must(x.zero_())
+    if a == null or b == null {
+        return -2
+    }
+    return num(x.sum())
+''')
+ml.add('generator_and_seed', '''
+    Ml.manual_seed(i)
+    val g = must(MlGenerator.new(MlDevice.cpu(), i))
+    val r = must(Ml.rand([4]))
+    if g == null or r == null {
+        return -1
+    }
+    return r.numel()
+''')
+ml.add('autograd_backward', '''
+    val x = must(square(i, 4))
+    if x == null {
+        return -1
+    }
+    val leaf = must(x.requires_grad_())
+    val sq = must(x.mul_tensor(x))
+    if leaf == null or sq == null {
+        return -2
+    }
+    val total = must(sq.sum())
+    if total == null {
+        return -3
+    }
+    var n = fail(total.backward())
+    val g = x.grad()
+    if g != null {
+        n += num(g.sum()) % 100
+    }
+    val name = total.grad_fn_name()
+    if name != null {
+        n += name.len()
+    }
+    if x.requires_grad() {
+        n += 1
+    }
+    return n
+''')
+ml.add('autograd_backward_twice_error', '''
+    val x = must(square(i, 4))
+    if x == null {
+        return -1
+    }
+    val leaf = must(x.requires_grad_())
+    val y = must(x.exp())
+    if leaf == null or y == null {
+        return -2
+    }
+    val total = must(y.sum())
+    if total == null {
+        return -3
+    }
+    return fail(total.backward()) + fail(total.backward()) % 2
+''')
+ml.add('autograd_retain_graph', '''
+    val x = must(square(i, 4))
+    if x == null {
+        return -1
+    }
+    val leaf = must(x.requires_grad_())
+    val y = must(x.tanh())
+    if leaf == null or y == null {
+        return -2
+    }
+    val total = must(y.sum())
+    if total == null {
+        return -3
+    }
+    var o = MlBackwardOptions.defaults()
+    o.retain_graph = true
+    return fail(total.backward_with(o)) + fail(total.backward_with(o)) + fail(x.set_grad(null))
+''')
+ml.add('autograd_grad_function', '''
+    val x = must(square(i, 4))
+    if x == null {
+        return -1
+    }
+    val leaf = must(x.requires_grad_())
+    val y = must(x.mul_tensor(x))
+    if leaf == null or y == null {
+        return -2
+    }
+    val total = must(y.sum())
+    if total == null {
+        return -3
+    }
+    match Ml.grad([total], [x]) {
+        MlResult.Ok(gs) -> {
+            val g = gs[0]
+            if g != null {
+                return gs.len() + num(g.sum()) % 100
+            }
+            return gs.len()
+        }
+        MlResult.Err(e) -> return -4
+    }
+    return 0
+''')
+ml.add('autograd_second_order', '''
+    val x = must(square(i, 4))
+    if x == null {
+        return -1
+    }
+    val leaf = must(x.requires_grad_())
+    val y = must(x.pow_tensor_scalar(MlScalar.float(3.0)))
+    if leaf == null or y == null {
+        return -2
+    }
+    val total = must(y.sum())
+    if total == null {
+        return -3
+    }
+    var o = MlGradOptions.defaults()
+    o.create_graph = true
+    match Ml.grad_with([total], [x], o) {
+        MlResult.Ok(gs) -> {
+            val g = gs[0]
+            if g != null {
+                val again = must(g.sum())
+                if again != null {
+                    return fail(again.backward()) + 1
+                }
+            }
+            return -5
+        }
+        MlResult.Err(e) -> return -4
+    }
+    return 0
+''')
+ml.add('autograd_no_grad_guard', '''
+    val x = must(square(i, 4))
+    if x == null {
+        return -1
+    }
+    val leaf = must(x.requires_grad_())
+    var n = 0
+    if true {
+        val guard = MlNoGradGuard.new()
+        val y = must(x.exp())
+        if y != null and not y.requires_grad() and not Ml.is_grad_enabled() {
+            n += 1
+        }
+    }
+    if Ml.is_grad_enabled() {
+        n += 1
+    }
+    return n
+''')
+ml.add('autograd_graph_dropped_unused', '''
+    val x = must(square(i, 16))
+    if x == null {
+        return -1
+    }
+    val leaf = must(x.requires_grad_())
+    var y = must(x.matmul(x))
+    for k in range(5) {
+        if y != null {
+            y = must(y.tanh())
+        }
+    }
+    if y == null {
+        return -2
+    }
+    return y.numel()
+''')
+ml.add('linear_forward', '''
+    val layer = must(MlLinear.new(4, 3))
+    val x = must(batch(i, 4))
+    if layer == null or x == null {
+        return -1
+    }
+    val y = must(layer.forward(x))
+    if y == null {
+        return -2
+    }
+    return y.numel() + layer.parameters().len()
+''')
+ml.add('sequential_forward', '''
+    val l1 = must(MlLinear.new(8, 16))
+    val act = must(MlReLU.new())
+    val l2 = must(MlLinear.new(16, 2))
+    val x = must(batch(i, 8))
+    if l1 == null or act == null or l2 == null or x == null {
+        return -1
+    }
+    var model = MlSequential.new()
+    val n = fail(model.push(l1)) + fail(model.push(act)) + fail(model.push(l2))
+    val y = must(model.forward(x))
+    if y == null {
+        return -2
+    }
+    return n + y.numel() + model.len() + model.parameters().len()
+''')
+ml.add('module_inspection', '''
+    val model = net(4, 8)
+    if model == null {
+        return -1
+    }
+    var n = model.parameters().len()
+    for p in model.named_parameters() {
+        n += p.name.len() + p.tensor.numel()
+    }
+    val m = model.module()
+    n += m.to_string().len() % 2 + m.name().len() + m.buffers().len()
+    val w = m.parameter("fc1.weight")
+    if w != null {
+        n += w.numel()
+    }
+    if m.parameter("no.such") == null {
+        n += 1
+    }
+    n += fail(model.eval()) + fail(model.train()) + fail(model.zero_grad())
+    if model.is_training() {
+        n += 1
+    }
+    return n
+''')
+ml.add('module_built_and_dropped', '''
+    val model = net(16, 32)
+    if model == null {
+        return -1
+    }
+    return 1
+''')
+ml.add('custom_layer_forward_backward', '''
+    val model = net(4, 8)
+    val x = must(batch(i, 4))
+    if model == null or x == null {
+        return -1
+    }
+    val y = must(model.forward(x))
+    if y == null {
+        return -2
+    }
+    val total = must(y.sum())
+    if total == null {
+        return -3
+    }
+    var n = fail(total.backward())
+    for p in model.parameters() {
+        val g = p.grad()
+        if g != null {
+            n += g.numel()
+        }
+    }
+    return n + fail(model.zero_grad())
+''')
+ml.add('loss_modules', '''
+    val x = must(square(i, 4))
+    val target = must(square(i + 5, 4))
+    val mse = must(MlMSELoss.new())
+    val l1 = must(MlL1Loss.new())
+    if x == null or target == null or mse == null or l1 == null {
+        return -1
+    }
+    return num(mse.forward(x, target)) % 100 + num(l1.forward(x, target)) % 100 + num(Ml.mse_loss(x, target)) % 100 + num(Ml.l1_loss(x, target)) % 100
+''')
+for opt, make in (('sgd', 'MlOptimizer.sgd(model.parameters(), MlSGDOptions.of(0.01))'),
+                  ('adam', 'MlOptimizer.adam(model.parameters(), MlAdamOptions.defaults())')):
+    ml.add('train_three_steps_%s' % opt, '''
+    val model = net(4, 8)
+    val x = must(batch(i, 4))
+    val target = must(Ml.ones([4, 1]))
+    if model == null or x == null or target == null {
+        return -1
+    }
+    val opt = must(%s)
+    if opt == null {
+        return -2
+    }
+    var n = 0
+    for k in range(3) {
+        n += fail(opt.zero_grad())
+        val y = must(model.forward(x))
+        if y == null {
+            return -3
+        }
+        val loss = must(Ml.mse_loss(y, target))
+        if loss == null {
+            return -4
+        }
+        n += fail(loss.backward()) + fail(opt.step())
+    }
+    return n + opt.group_count()
+''' % make)
+ml.add('optimizer_step_with_closure', '''
+    val model = net(4, 8)
+    val x = must(batch(i, 4))
+    val target = must(Ml.ones([4, 1]))
+    if model == null or x == null or target == null {
+        return -1
+    }
+    val opt = must(MlOptimizer.sgd(model.parameters(), MlSGDOptions.of(0.01)))
+    if opt == null {
+        return -2
+    }
+    val stepped = opt.step_with(func() -> MlResult[Tensor] {
+        val cleared = opt.zero_grad()
+        match model.forward(x) {
+            MlResult.Ok(y) -> {
+                match Ml.mse_loss(y, target) {
+                    MlResult.Ok(loss) -> {
+                        val e = loss.backward()
+                        return Ml.mse_loss(y, target)
+                    }
+                    MlResult.Err(e) -> {
+                        val err: MlResult[Tensor] = MlResult.Err(e)
+                        return err
+                    }
+                }
+            }
+            MlResult.Err(e) -> {
+                val err: MlResult[Tensor] = MlResult.Err(e)
+                return err
+            }
+        }
+    })
+    match stepped {
+        MlResult.Ok(loss) -> return 1
+        MlResult.Err(e) -> return -3
+    }
+    return 0
+''')
+ml.add('optimizer_and_scheduler', '''
+    val layer = must(MlLinear.new(4, 2))
+    if layer == null {
+        return -1
+    }
+    val opt = must(MlOptimizer.sgd(layer.parameters(), MlSGDOptions.of(0.1)))
+    if opt == null {
+        return -2
+    }
+    val sched = must(MlScheduler.step_lr(opt, 1, 0.5))
+    if sched == null {
+        return -3
+    }
+    var n = fail(opt.step()) + fail(sched.step()) + fail(sched.step())
+    match opt.lr(0) {
+        MlResult.Ok(lr) -> {
+            if lr < 0.1 {
+                n += 1
+            }
+        }
+        MlResult.Err(e) -> n -= 1000
+    }
+    match opt.group_params(0) {
+        MlResult.Ok(params) -> n += params.len()
+        MlResult.Err(e) -> n -= 1000
+    }
+    n += fail(opt.set_lr(0, 0.05)) + fail(opt.set_lr(9, 0.05)) % 2
+    return n
+''')
+ml.add('optimizer_built_and_dropped', '''
+    val layer = must(MlLinear.new(8, 8))
+    if layer == null {
+        return -1
+    }
+    val a = must(MlOptimizer.adam(layer.parameters(), MlAdamOptions.defaults()))
+    val b = must(MlOptimizer.sgd(layer.parameters(), MlSGDOptions.of(0.5)))
+    if a == null or b == null {
+        return -2
+    }
+    return a.group_count() + b.group_count()
+''')
+ml.add('clip_and_flatten_parameters', '''
+    val model = net(4, 8)
+    val x = must(batch(i, 4))
+    if model == null or x == null {
+        return -1
+    }
+    val y = must(model.forward(x))
+    if y == null {
+        return -2
+    }
+    val total = must(y.sum())
+    if total == null {
+        return -3
+    }
+    var n = fail(total.backward())
+    match Ml.clip_grad_norm(model.parameters(), 0.5, 2.0) {
+        MlResult.Ok(norm) -> n += 1
+        MlResult.Err(e) -> n -= 1000
+    }
+    val flat = must(Ml.parameters_to_vector(model.parameters()))
+    if flat != null {
+        n += flat.numel()
+    }
+    return n
+''')
+ml.add('save_load_tensors', '''
+    val p = tmp_path("tensors.pt")
+    val x = must(square(i, 8))
+    val w = must(square(i + 1, 4))
+    if x == null or w == null {
+        return -1
+    }
+    var n = fail(Ml.save_tensors(p, [x, w]))
+    match Ml.load_tensors(p) {
+        MlResult.Ok(back) -> n += back.len() + back[0].numel()
+        MlResult.Err(e) -> n -= 1000
+    }
+    if IO.delete_file(p).is_ok() {
+        n += 1
+    }
+    return n
+''', slow=True)
+ml.add('save_load_module', '''
+    val p = tmp_path("model.pt")
+    val model = net(4, 8)
+    val other = net(4, 8)
+    if model == null or other == null {
+        return -1
+    }
+    var n = fail(model.save_to(p)) + fail(other.load_from(p))
+    if IO.delete_file(p).is_ok() {
+        n += 1
+    }
+    return n
+''', slow=True)
+ml.add('load_missing_file_error', '''
+    val model = net(4, 8)
+    if model == null {
+        return -1
+    }
+    var n = fail(model.load_from(tmp_path("no_such_model_{i % 3}.pt"))) % 2
+    match Ml.load_tensors(tmp_path("no_such_tensors.pt")) {
+        MlResult.Ok(back) -> n += 100000
+        MlResult.Err(e) -> n += e.message.len() % 2 + 1
+    }
+    match MlInputArchive.load_from(tmp_path("no_such_archive.pt")) {
+        MlResult.Ok(a) -> n += 100000
+        MlResult.Err(e) -> n += e.message.len() % 2 + 1
+    }
+    return n
+''')
+ml.add('archive_write_read', '''
+    val p = tmp_path("archive.pt")
+    val x = must(square(i, 4))
+    if x == null {
+        return -1
+    }
+    val out = MlOutputArchive.new()
+    var n = fail(out.write_tensor("x", x)) + fail(out.write_int("i", i)) + fail(out.write_string("name", text(i))) + fail(out.save_to(p))
+    match MlInputArchive.load_from(p) {
+        MlResult.Ok(a) -> {
+            val back = must(a.read_tensor("x"))
+            if back != null {
+                n += back.numel()
+            }
+            match a.read_string("name") {
+                MlResult.Ok(s) -> n += s.len()
+                MlResult.Err(e) -> n -= 1000
+            }
+            match a.read_tensor("absent") {
+                MlResult.Ok(t) -> n += 100000
+                MlResult.Err(e) -> n += 1
+            }
+        }
+        MlResult.Err(e) -> n -= 2000
+    }
+    if IO.delete_file(p).is_ok() {
+        n += 1
+    }
+    return n
+''', slow=True)
+ml.add('data_loader_epoch', '''
+    val data = must(square(i, 8))
+    val target = must(Ml.ones([8, 1]))
+    val sampler = must(MlSampler.sequential(8))
+    if data == null or target == null or sampler == null {
+        return -1
+    }
+    var loader = MlDataLoader.new(MlTensorDataset(data, target), sampler, MlDataLoaderOptions.of(3))
+    var n = 0
+    var batch = loader.next()
+    while batch != null {
+        match batch {
+            MlResult.Ok(examples) -> {
+                n += examples.len()
+                match MlExample.stack(examples) {
+                    MlResult.Ok(stacked) -> n += stacked.data.numel()
+                    MlResult.Err(e) -> n -= 1000
+                }
+            }
+            MlResult.Err(e) -> n -= 2000
+        }
+        batch = loader.next()
+    }
+    return n
+''')
+
+
+# --------------------------------------------------------- closed_handles
+
+# What the handles of the network modules do after they were closed: a
+# second close, a use after the close. The values are plain copies of a
+# descriptor or of a native handle, so nothing in the language stops a
+# program from writing these; they must be errors, not memory errors.
+# This program is kept apart from the others because a failure here ends
+# the process (a double free) rather than growing it.
+CLOSED_DECLS = TMP_DECLS + r'''
+val CERT = "{TMP}/leak_cert.pem"
+val KEY = "{TMP}/leak_key.pem"
+
+func resp(r: HttpResponse) -> Int {
+    return r.status + r.body.byte_len() + r.error + r.error_message.len()
+}
+
+func msg(m: WebSocketMessage) -> Int {
+    return m.kind + m.data.byte_len() + m.close_code + m.error + m.error_message.len()
+}
+
+-- One WebSocket connection served until the client closes it.
+func ws_echo(server: HttpServer) -> Int {
+    val accepted = HttpServer.accept(server, 5000)
+    if accepted.error != 0 {
+        return 0 - accepted.error
+    }
+    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 5000)
+    val upgraded = HttpConnection.upgrade_websocket(accepted.connection, request, 65536, 5000)
+    if upgraded.error != 0 {
+        HttpConnection.close(accepted.connection)
+        return 0 - upgraded.error
+    }
+    var n = 0
+    var running = true
+    while running {
+        val m = WebSocket.receive(upgraded.socket, 5000)
+        if m.error != 0 or m.kind == 8 {
+            running = false
+        } else {
+            n += 1 + WebSocket.send_text(upgraded.socket, m.data, 5000)
+        }
+    }
+    WebSocket.abort(upgraded.socket)
+    -- The handle is stale now: every call must say so.
+    n += WebSocket.send_text(upgraded.socket, "late", 100) % 2
+    n += msg(WebSocket.receive(upgraded.socket, 100)) % 2
+    WebSocket.abort(upgraded.socket)
+    return n
+}
+'''
+
+closed = module('closed_handles', ['http', 'websocket', 'net', 'os'], CLOSED_DECLS,
+                needs=['net', 'tmpdir', 'tls'])
+closed.add('tcp_socket_closed_twice_then_used', '''
+    val (l, le) = Net.tcp_listen("127.0.0.1", 20000 + (OS.pid() + i) % 20000)
+    TcpListener.close(l)
+    TcpListener.close(l)
+    val (s, ae) = TcpListener.accept(l, 10)
+    val (c, de) = Net.tcp_dial("127.0.0.1", 1, 200)
+    TcpSocket.close(c)
+    TcpSocket.close(c)
+    val (w, we) = TcpSocket.write(c, text(i), 10)
+    val (got, re) = TcpSocket.read(c, 64, 10)
+    return ae.code + de.code + we.code + re.code + w + got.len() + le.code % 2
+''')
+closed.add('udp_socket_closed_twice_then_used', '''
+    val (s, e) = Net.udp_bind("127.0.0.1", 0)
+    UdpSocket.close(s)
+    UdpSocket.close(s)
+    val p = UdpSocket.recvfrom(s, 64, 10)
+    val (lo, pe) = IPv4Addr.parse("127.0.0.1")
+    val (n, se) = Net.udp_sendto_v4(s, text(i), lo, 9, 10)
+    return e.code + p.error.code + se.code + n
+''')
+closed.add('http_server_closed_twice_then_used', '''
+    val listening = Http.listen("127.0.0.1", 0)
+    HttpServer.close(listening.server)
+    HttpServer.close(listening.server)
+    val accepted = HttpServer.accept(listening.server, 10)
+    return listening.error + accepted.error + accepted.error_message.len() + HttpServer.port(listening.server) % 1
+''', slow=True)
+closed.add('http_connection_closed_twice_then_used', '''
+    val listening = Http.listen("127.0.0.1", 0)
+    val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(listening.server), 5000)
+    val accepted = HttpServer.accept(listening.server, 5000)
+    HttpConnection.close(accepted.connection)
+    HttpConnection.close(accepted.connection)
+    val request = HttpConnection.read_request(accepted.connection, 16384, 1024, 10)
+    val sent = HttpConnection.send_response(accepted.connection, Http.text_response(200, text(i)), 10)
+    TcpSocket.close(c)
+    HttpServer.close(listening.server)
+    return de.code + accepted.error + request.error + sent % 2
+''', slow=True)
+closed.add('http_client_request_after_close', '''
+    val opened = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000)
+    HttpClient.close(opened.client)
+    return opened.error + resp(HttpClient.request(opened.client, "GET", "/x{i}", "", "", 1000, 200))
+''')
+closed.add('http_client_closed_twice', '''
+    val opened = HttpClient.open("http://127.0.0.1:1", "", false, 2, 1000)
+    HttpClient.close(opened.client)
+    HttpClient.close(opened.client)
+    return opened.error
+''')
+closed.add('http_poller_used_after_close', '''
+    val listening = Http.listen("127.0.0.1", 0)
+    val poller = Http.poller(listening.server, 1000)
+    val (c, de) = Net.tcp_dial("127.0.0.1", HttpServer.port(listening.server), 5000)
+    val (w, we) = TcpSocket.write(c, "GET / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n", 1000)
+    val ready = poller.next(2000)
+    poller.close()
+    poller.close()
+    var n = de.code + w + we.code + ready.error
+    if ready.error == 0 {
+        poller.park(ready.connection)
+        poller.discard(ready.connection)
+        poller.discard(ready.connection)
+    }
+    val late = poller.next(10)
+    n += late.error + poller.parked() + poller.waiting() + poller.accepted()
+    TcpSocket.close(c)
+    HttpServer.close(listening.server)
+    return n
+''', slow=True)
+closed.add('websocket_used_after_close', '''
+    val listening = Http.listen("127.0.0.1", 0)
+    val own = listening.server
+    val server = spawn("server") {
+        return ws_echo(own)
+    }
+    val c = WebSocket.connect("ws://127.0.0.1:{HttpServer.port(own)}/x", "", 65536, 5000)
+    var n = c.error + WebSocket.send_text(c.socket, text(i), 5000) + msg(WebSocket.receive(c.socket, 5000))
+    val second = c.socket
+    n += WebSocket.close(c.socket, 1000, "done", 5000)
+    n += WebSocket.close(c.socket, 1000, "again", 100) % 2
+    n += WebSocket.send_text(second, "late", 100) % 2
+    n += WebSocket.send_bytes(second, "late", 100) % 2
+    n += WebSocket.ping(second, "late", 100) % 2
+    n += msg(WebSocket.receive(second, 100)) % 2
+    WebSocket.abort(second)
+    WebSocket.abort(c.socket)
+    if WebSocket.is_open(second) {
+        n += 1000
+    }
+    val served = await server
+    HttpServer.close(own)
+    return n + served
+''', slow=True)
+closed.add('websocket_never_connected', '''
+    val c = WebSocket.connect("ws://127.0.0.1:1/x{i}", "", 65536, 500)
+    var n = c.error + WebSocket.send_text(c.socket, "x", 100) % 2 + msg(WebSocket.receive(c.socket, 100)) % 2
+    n += WebSocket.close(c.socket, 1000, "", 100) % 2
+    WebSocket.abort(c.socket)
+    if WebSocket.is_open(c.socket) {
+        n += 1000
+    }
+    return n
+''')
+closed.add('https_server_closed_twice_then_used', '''
+    val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
+    if listening.error != 0 {
+        return 0
+    }
+    HttpsServer.close(listening.server)
+    HttpsServer.close(listening.server)
+    val a = HttpsServer.accept(listening.server, 10)
+    val b = HttpsServer.accept_tcp(listening.server, 10)
+    return a.error + b.error
+''', slow=True)
+closed.add('https_connection_closed_twice_then_used', '''
+    val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
+    if listening.error != 0 {
+        return 0
+    }
+    val own = listening.server
+    val server = spawn("server") {
+        val accepted = HttpsServer.accept(own, 5000)
+        if accepted.error != 0 {
+            return 0 - accepted.error
+        }
+        val request = HttpsConnection.read_request(accepted.connection, 16384, 1024, 5000)
+        val sent = HttpsConnection.send_response(accepted.connection, Http.text_response(200, "ok"), 5000)
+        HttpsConnection.close(accepted.connection)
+        HttpsConnection.close(accepted.connection)
+        val late = HttpsConnection.read_request(accepted.connection, 16384, 1024, 10)
+        val late_sent = HttpsConnection.send_response(accepted.connection, Http.text_response(200, "late"), 10)
+        return request.error + sent + late.error % 2 + late_sent % 2
+    }
+    val r = Http.get_with_ca("https://127.0.0.1:{HttpsServer.port(own)}/x{i}", CERT, 5000)
+    val served = await server
+    HttpsServer.close(own)
+    return resp(r) + served
+''', slow=True)
+closed.add('https_pending_closed_twice_then_handshake', '''
+    val listening = Http.listen_tls("127.0.0.1", 0, CERT, KEY)
+    if listening.error != 0 {
+        return 0
+    }
+    val (c, de) = Net.tcp_dial("127.0.0.1", HttpsServer.port(listening.server), 5000)
+    val pending = HttpsServer.accept_tcp(listening.server, 5000)
+    HttpsPendingConnection.close(pending.connection)
+    HttpsPendingConnection.close(pending.connection)
+    val secure = HttpsPendingConnection.handshake(pending.connection, 10)
+    TcpSocket.close(c)
+    HttpsServer.close(listening.server)
+    return de.code + pending.error + secure.error
+''', slow=True)
+
+
+# ------------------------------------------------------------- the driver
+
+
+def program(name):
+    """The text of the program NAME and its manifest."""
+    m = MODS[name]
+    imports = ''.join('import %s\n' % x for x in m.imports if x not in ('atomic', 'io'))
+    out = [imports + leak_gen.PRELUDE]
+    if m.decls:
+        out.append(m.decls)
+    for n, (sname, body, slow) in enumerate(m.scen):
+        if m.after:
+            out.append('// %s\nfunc run%d(i: Int) -> Int {\n%s\n}\n\nfunc s%d(i: Int) -> Int {\n'
+                       '    val n = run%d(i)\n%s\n    return n\n}' % (sname, n, body, n, n, m.after))
+        else:
+            out.append('// %s\nfunc s%d(i: Int) -> Int {\n%s\n}' % (sname, n, body))
+    fast = ['    t += s%d(i)' % n for n, s in enumerate(m.scen) if not s[2]]
+    slow = ['    t += s%d(i)' % n for n, s in enumerate(m.scen) if s[2]]
+    for fname, calls in (('all_fast', fast), ('all_slow', slow)):
+        if calls:
+            out.append('func %s(i: Int) -> Int {\n    var t = 0\n%s\n    return t\n}' % (fname, '\n'.join(calls)))
+        else:
+            out.append('func %s(i: Int) -> Int {\n    return 0\n}' % fname)
+    one = ['    if which == %d {\n        return s%d(i)\n    }' % (n, n) for n in range(len(m.scen))]
+    out.append('func one(which: Int, i: Int) -> Int {\n%s\n    return 0\n}' % '\n'.join(one))
+    out.append(leak_gen.MAIN.replace('%(per)d', str(m.fast_per_slow)))
+    manifest = {
+        'kind': name,
+        'type': 'module',
+        'fast_per_slow': m.fast_per_slow,
+        'scenarios': [{'index': n, 'name': s[0], 'slow': s[2]} for n, s in enumerate(m.scen)],
+        'needs': m.needs,
+    }
+    return '\n\n'.join(out) + '\n', manifest
+
+
+def prepare(name, tmpdir):
+    """Writes what the program NAME needs into tmpdir (the LEAK_TMP of its
+    runs). Returns a text saying what is missing, or None."""
+    m = MODS[name]
+    if 'tls' not in m.needs:
+        return None
+    cert = os.path.join(tmpdir, 'leak_cert.pem')
+    key = os.path.join(tmpdir, 'leak_key.pem')
+    pub = os.path.join(tmpdir, 'leak_pub.pem')
+    if os.path.exists(cert) and os.path.exists(key) and os.path.exists(pub):
+        return None
+    try:
+        p = subprocess.run(
+            ['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes',
+             '-days', '2', '-subj', '/CN=localhost',
+             '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+             '-addext', 'basicConstraints=critical,CA:TRUE',
+             '-keyout', key, '-out', cert],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        if p.returncode == 0:
+            p = subprocess.run(['openssl', 'pkey', '-in', key, '-pubout', '-out', pub],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 'no certificate: openssl did not run (%s)' % e
+    if p.returncode != 0:
+        return 'no certificate: openssl failed: %s' % p.stderr.decode('utf-8', 'replace')[-300:]
+    return None
+
+
+def main(argv):
+    if not argv or argv[0] in ('-h', '--help'):
+        print(__doc__)
+        return 0
+    if argv[0] == '--list':
+        print('\n'.join(MODULES))
+        return 0
+    if argv[0] == '--prepare':
+        problem = prepare(argv[1], argv[2])
+        if problem:
+            print(problem)
+            return 1
+        return 0
+    want_manifest = '--manifest' in argv
+    argv = [a for a in argv if a != '--manifest']
+    if argv[0] not in MODS:
+        print('unknown program %s (see --list)' % argv[0])
+        return 2
+    text, manifest = program(argv[0])
+    if want_manifest:
+        print(json.dumps(manifest, indent=1))
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
