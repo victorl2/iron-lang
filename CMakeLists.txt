@@ -2648,9 +2648,46 @@ if(WIN32 AND Python3_FOUND)
         TIMEOUT 900
     )
 endif()
+# Building the Windows runtime on Linux (#1797): the SDK helper, the pins
+# and the choice of runtime for the Wine tests; with IRON_WINSDK set, also
+# that the installed SDK is the pinned one.
+if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(
+        NAME test_windows_runtime_on_linux
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/winrt_test.py
+                $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_windows_runtime_on_linux PROPERTIES
+        PASS_REGULAR_EXPRESSION "winrt_test OK"
+        LABELS "integration"
+        TIMEOUT 300
+    )
+endif()
+# Callbacks from a foreign DLL's own threads into Iron, under Wine (#1797).
+# The adapter includes <windows.h>: skipped (77) without the pinned Windows
+# SDK in IRON_WINSDK, Wine or the MinGW-w64 compiler. It shares the runtime
+# bundle that test_windows_broker_standin builds and must not build it at
+# the same time.
+if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(
+        NAME test_windows_callbacks
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/callbacks/run.py
+                $<TARGET_FILE:ironc> --runtime-cache ${CMAKE_BINARY_DIR}/windows-runtime
+    )
+    set_tests_properties(test_windows_callbacks PROPERTIES
+        LABELS "integration"
+        SKIP_RETURN_CODE 77
+        RUN_SERIAL TRUE
+        TIMEOUT 3600
+    )
+endif()
 # A stand-in market-data and order-routing DLL driven by an Iron program
-# under Wine (#1783). Skipped (77) without Wine, the MinGW-w64 compiler or
-# a Windows runtime that matches this checkout. RUN_SERIAL: it reports
+# under Wine (#1783). Without IRON_RT_DIR the runtime bundle is built from
+# this checkout when IRON_WINSDK names the pinned Windows SDK (#1797), and
+# is otherwise the development release's when the runtime sources match
+# it. Skipped (77) without Wine, the MinGW-w64 compiler or such a runtime;
+# with IRON_WINDOWS_TESTS_REQUIRED=1, as on the CI runners that have all
+# three, that is a failure. RUN_SERIAL: it reports
 # callback rates and delays. It requires a rate (50,000 callbacks a second)
 # only as perf_windows_broker_rate, by hand (#1825).
 if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

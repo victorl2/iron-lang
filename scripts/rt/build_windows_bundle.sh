@@ -42,7 +42,9 @@
 # the same options. Three things differ from the published bundle:
 #   - the export tables are read from the SDK's import libraries, not from
 #     the DLLs of a Windows installation, so ucrtbase.lib carries the names
-#     the SDK declares rather than everything ucrtbase.dll exports;
+#     the SDK declares rather than everything ucrtbase.dll exports, and a
+#     function comes from the DLL the SDK names for it (timeBeginPeriod
+#     from winmm, where a Windows installation's kernel32 exports it too);
 #   - there is no OpenSSL (its Windows build needs nmake): the bundle has no
 #     iron_tls.lib, libssl.lib or libcrypto.lib, the manifest says
 #     `tls none`, and a program that imports http, websocket, crypto or
@@ -78,7 +80,7 @@
 set -euo pipefail
 
 if [ $# -ne 3 ]; then
-    sed -n '2,79p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,81p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 fi
 target=$1 version=$2

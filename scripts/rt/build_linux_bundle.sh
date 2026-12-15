@@ -197,5 +197,12 @@ MANIFEST
 
 ( cd "$out" && tar -czf "$name.tar.gz" "$name" && \
   (shasum -a 256 "$name.tar.gz" 2>/dev/null || sha256sum "$name.tar.gz") > "$name.tar.gz.sha256" )
+# Microsoft's SDK and CRT are never redistributed (#1797): on a machine
+# that has them, no file of them may be in the archive.
+if [ -n "${IRON_WINSDK:-}" ] && [ -d "$IRON_WINSDK" ] \
+   && ! python3 "$here/scripts/rt/winsdk.py" check "$IRON_WINSDK" "$out/$name.tar.gz"; then
+    rm -f "$out/$name.tar.gz" "$out/$name.tar.gz.sha256"
+    exit 1
+fi
 echo "== wrote $out/$name.tar.gz"
 cat "$out/$name.tar.gz.sha256"

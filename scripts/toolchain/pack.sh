@@ -106,6 +106,13 @@ else
     ( cd "$out" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" )
 fi
 du -sh "$dest" "$out/$name.tar.gz"
+# Microsoft's SDK and CRT are never redistributed (#1797): on a machine
+# that has them, no file of them may be in the archive.
+if [ -n "${IRON_WINSDK:-}" ] && [ -d "$IRON_WINSDK" ] \
+   && ! python3 "$(cd "$(dirname "$0")/../.." && pwd)/scripts/rt/winsdk.py" check "$IRON_WINSDK" "$out/$name.tar.gz"; then
+    rm -f "$out/$name.tar.gz" "$out/$name.tar.gz.sha256"
+    exit 1
+fi
 cat "$out/$name.tar.gz.sha256"
 # A release bundle must have every tool; the workflow checks this line is absent.
 [ -z "$missing" ] || echo "pack.sh: optional tools not in $prefix:$missing"

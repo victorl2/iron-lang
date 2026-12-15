@@ -92,13 +92,18 @@ def suites_for_path(path):
                         "src/lir/", "src/diagnostics/", "src/project/", "src/util/")):
         return NATIVE
     if path == "scripts/rt/build_windows_bundle.sh":
-        return {"bundle_windows"}
+        # The Linux job builds the bundle too, for the Wine tests (#1797).
+        return {"bundle_windows", "core"}
+    if path in {"scripts/rt/winsdk.py", "scripts/toolchain/install_winsdk.sh",
+                "scripts/toolchain/install_windows_builtins.sh"}:
+        return {"core"}
     if path in {"scripts/rt/build_linux_bundle.sh", "scripts/rt/fetch_verified.sh"}:
         return {"bundle_linux"}
     if path in {"scripts/rt/build_macos_bundle.sh", "scripts/rt/macos_stubs.py"}:
         return {"bundle_macos"}
     if path.startswith("tests/windows/"):
-        return {"windows"}
+        # The Wine tests are in the Linux job.
+        return {"windows", "core"}
     if path.startswith(("scripts/rt/", "scripts/toolchain/")) or path in {
         "scripts/build-release-artifacts.sh", "scripts/sign-and-notarize-macos.sh",
         "scripts/ci/sign_and_notarize_macos.sh", "scripts/install.sh", "scripts/install.ps1",

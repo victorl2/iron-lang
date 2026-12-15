@@ -1,4 +1,6 @@
 # GitHub Actions runner for victorl2/iron-lang: the iron-dev toolchain plus the runner.
+# Built from the root of a checkout (see README.md):
+#   podman build -t localhost/iron-runner:latest -f scripts/ci/self-hosted/Containerfile .
 FROM localhost/learntohack-runner:latest AS dist
 FROM localhost/iron-dev:latest
 COPY --from=dist /opt/runner-dist /opt/runner-dist
@@ -24,11 +26,27 @@ RUN curl -fsSL https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-li
     && node --version && npm --version
 # The workflows pip-install into the system Python, as GitHub's images allow (PEP 668).
 RUN printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf
+# Microsoft's Windows SDK and CRT, so every Linux run compiles the Windows
+# runtime of its checkout and the Wine tests never skip (#1797). xwin
+# fetches them; --accept-license accepts Microsoft's licence terms, which
+# the project owner did for this image on 2026-12-14 (#1797). They stay in
+# this image: never in the repository, a release, a toolchain or a runtime
+# bundle. Everything fetched is pinned in src/cli/toolchain_pins.h, and the
+# image must be rebuilt when those pins change. The compiler builtins for
+# Windows come from the project's own pinned Windows toolchain.
+COPY scripts/toolchain/install_winsdk.sh scripts/toolchain/install_windows_builtins.sh /opt/iron-winsdk-install/scripts/toolchain/
+COPY scripts/rt/winsdk.py /opt/iron-winsdk-install/scripts/rt/
+COPY src/cli/toolchain_pins.h /opt/iron-winsdk-install/src/cli/
+RUN /opt/iron-winsdk-install/scripts/toolchain/install_winsdk.sh --accept-license /opt/iron-winsdk \
+    && /opt/iron-winsdk-install/scripts/toolchain/install_windows_builtins.sh /opt/iron-windows-builtins \
+    && rm -rf /opt/iron-winsdk-install
+ENV IRON_WINSDK=/opt/iron-winsdk \
+    IRON_WINDOWS_BUILTINS=/opt/iron-windows-builtins
 ENV RUNNER_ALLOW_RUNASROOT=1 \
     ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/runner-job-cleanup.sh \
     ImageOS=ubuntu24 \
     AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache \
     RUNNER_TOOL_CACHE=/opt/hostedtoolcache
-COPY runner-entrypoint runner-job-cleanup.sh /usr/local/bin/
+COPY scripts/ci/self-hosted/runner-entrypoint scripts/ci/self-hosted/runner-job-cleanup.sh /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/runner-entrypoint"]
 CMD ["run"]
