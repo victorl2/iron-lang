@@ -779,7 +779,7 @@ static void prep_free(MyPrep *p) {
 static void conn_destroy(MyConn *c) {
     if (c->tls) iron_tls_stream_close(c->tls);
     if (c->fd >= 0) {
-        Iron_TcpSocket s = { c->fd };
+        Iron_TcpSocket s = { c->fd, 0 };
         Iron_tcpsocket_close(s);
     }
     buf_free(&c->r);
@@ -834,7 +834,7 @@ static void conn_shutdown(MyConn *c, int send_quit) {
     }
     if (c->tls) { iron_tls_stream_close(c->tls); c->tls = NULL; }
     if (c->fd >= 0) {
-        Iron_TcpSocket s = { c->fd };
+        Iron_TcpSocket s = { c->fd, 0 };
         Iron_tcpsocket_close(s);
         c->fd = -1;
     }
@@ -1616,7 +1616,7 @@ static int conn_handshake(MyConn *c, const MyCfg *k, MyErr *e) {
         int mode = k->tls == IRON_MYSQL_TLS_VERIFY_IDENTITY ? IRON_TLS_VERIFY_FULL
                  : k->tls == IRON_MYSQL_TLS_VERIFY_CA ? IRON_TLS_VERIFY_CA
                  : IRON_TLS_VERIFY_NONE;
-        Iron_TcpSocket sock = { c->fd };
+        Iron_TcpSocket sock = { c->fd, 0 };
         Iron_String host = str_c(k->host);
         Iron_String ca = str_c(k->ca_file);
         Iron_TlsStreamResult t = iron_tls_client_connect_mode(sock, host, ca, mode, c->deadline);
@@ -1735,7 +1735,7 @@ static MyConn *conn_open(const MyCfg *k) {
     int64_t connect_ms = k->connect_timeout > 0 ? k->connect_timeout : 0;
     c->deadline = deadline_after(connect_ms);
     Iron_String host = str_c(k->host);
-    Iron_Result_TcpSocket_Error d = Iron_net_tcp_dial(
+    Iron_Result_TcpSocket_Error d = iron_net_tcp_dial_raw(
         host, k->port, connect_ms > 0 ? connect_ms : 365LL * 24 * 3600 * 1000);
     iron_string_release(&host);
     if (d.v1.code != 0) {

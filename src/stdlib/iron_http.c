@@ -1250,7 +1250,7 @@ Iron_HttpServerResult Iron_http_listen(Iron_String host, int64_t port) {
     memset(&out, 0, sizeof(out));
     out.server.fd = -1;
     out.error_message = http_str("");
-    Iron_Result_TcpListener_Error lr = Iron_net_tcp_listen(host, port);
+    Iron_Result_TcpListener_Error lr = iron_net_tcp_listen_raw(host, port);
     out.server.fd = lr.v0.fd;
     out.error = lr.v1.code;
     if (out.error) out.error_message = http_str(http_error_message(out.error));
@@ -1263,7 +1263,7 @@ Iron_HttpConnectionResult Iron_httpserver_accept(Iron_HttpServer server,
     memset(&out, 0, sizeof(out));
     out.connection.fd = -1;
     out.error_message = http_str("");
-    Iron_TcpListener listener = { server.fd };
+    Iron_TcpListener listener = { server.fd, 0 };
     Iron_Result_TcpSocket_Error ar = Iron_tcplistener_accept(listener, timeout);
     out.connection.fd = ar.v0.fd;
     out.error = ar.v1.code;
@@ -1287,7 +1287,7 @@ int64_t Iron_httpserver_port(Iron_HttpServer server) {
 }
 
 void Iron_httpserver_close(Iron_HttpServer server) {
-    Iron_TcpListener l = { server.fd };
+    Iron_TcpListener l = { server.fd, 0 };
     Iron_tcplistener_close(l);
 }
 
@@ -1313,7 +1313,7 @@ Iron_HttpsServerResult Iron_http_listen_tls(Iron_String host, int64_t port,
         out.error_message = http_str(http_error_message(out.error));
         return out;
     }
-    Iron_Result_TcpListener_Error listener = Iron_net_tcp_listen(host, port);
+    Iron_Result_TcpListener_Error listener = iron_net_tcp_listen_raw(host, port);
     if (listener.v1.code != 0) {
         iron_tls_server_context_free(tls.context);
         out.error = listener.v1.code;
@@ -1343,7 +1343,7 @@ Iron_HttpsPendingConnectionResult Iron_httpsserver_accept_tcp(
         out.error_message = http_str(http_error_message(out.error));
         return out;
     }
-    Iron_TcpListener listener = { server.fd };
+    Iron_TcpListener listener = { server.fd, 0 };
     Iron_Result_TcpSocket_Error accepted = Iron_tcplistener_accept(
         listener, timeout);
     if (accepted.v1.code != 0) {
@@ -1363,7 +1363,7 @@ Iron_HttpsConnectionResult Iron_httpspendingconnection_handshake(
     memset(&out, 0, sizeof(out));
     out.connection.fd = -1;
     out.error_message = http_str("");
-    Iron_TcpSocket socket = { connection.fd };
+    Iron_TcpSocket socket = { connection.fd, 0 };
     Iron_TlsServerContext *context =
         (Iron_TlsServerContext *)(intptr_t)connection.context;
     if (timeout < 0 || socket.fd < 0 || !context) {
@@ -1390,7 +1390,7 @@ Iron_HttpsConnectionResult Iron_httpspendingconnection_handshake(
 
 void Iron_httpspendingconnection_close(Iron_HttpsPendingConnection connection) {
     http_pending_clear(connection.fd);
-    Iron_TcpSocket socket = { connection.fd };
+    Iron_TcpSocket socket = { connection.fd, 0 };
     if (socket.fd >= 0) Iron_tcpsocket_close(socket);
     iron_tls_server_context_free(
         (Iron_TlsServerContext *)(intptr_t)connection.context);
@@ -1425,7 +1425,7 @@ int64_t Iron_httpsserver_port(Iron_HttpsServer server) {
 }
 
 void Iron_httpsserver_close(Iron_HttpsServer server) {
-    Iron_TcpListener listener = { server.fd };
+    Iron_TcpListener listener = { server.fd, 0 };
     Iron_tcplistener_close(listener);
     iron_tls_server_context_free(
         (Iron_TlsServerContext *)(intptr_t)server.context);
@@ -1434,7 +1434,7 @@ void Iron_httpsserver_close(Iron_HttpsServer server) {
 void Iron_httpsconnection_close(Iron_HttpsConnection connection) {
     http_pending_clear(connection.fd);
     iron_tls_stream_close((Iron_TlsStream *)(intptr_t)connection.tls);
-    Iron_TcpSocket socket = { connection.fd };
+    Iron_TcpSocket socket = { connection.fd, 0 };
     Iron_tcpsocket_close(socket);
 }
 
@@ -1594,7 +1594,7 @@ Iron_HttpRequest Iron_httpconnection_read_request(Iron_HttpConnection connection
                                                    int64_t max_header_bytes,
                                                    int64_t max_body_bytes,
                                                    int64_t timeout) {
-    HttpTransport transport = { { connection.fd }, NULL, NULL };
+    HttpTransport transport = { { connection.fd, 0 }, NULL, NULL };
     return read_request_transport(transport, max_header_bytes, max_body_bytes,
                                   timeout);
 }
@@ -1604,7 +1604,7 @@ Iron_HttpRequest Iron_httpsconnection_read_request(Iron_HttpsConnection connecti
                                                     int64_t max_body_bytes,
                                                     int64_t timeout) {
     HttpTransport transport = {
-        { connection.fd }, (Iron_TlsStream *)(intptr_t)connection.tls, NULL
+        { connection.fd, 0 }, (Iron_TlsStream *)(intptr_t)connection.tls, NULL
     };
     return read_request_transport(transport, max_header_bytes, max_body_bytes,
                                   timeout);
@@ -1846,14 +1846,14 @@ static int64_t send_response_transport(HttpTransport transport,
 int64_t Iron_httpconnection_send_response(Iron_HttpConnection connection,
                                            Iron_HttpResponse response,
                                            int64_t timeout) {
-    HttpTransport transport = { { connection.fd }, NULL, NULL };
+    HttpTransport transport = { { connection.fd, 0 }, NULL, NULL };
     return send_response_transport(transport, response, false, timeout);
 }
 
 int64_t Iron_httpconnection_send_response_keep_alive(
     Iron_HttpConnection connection, Iron_HttpResponse response,
     bool keep_alive, int64_t timeout) {
-    HttpTransport transport = { { connection.fd }, NULL, NULL };
+    HttpTransport transport = { { connection.fd, 0 }, NULL, NULL };
     return send_response_transport(transport, response, keep_alive, timeout);
 }
 
@@ -1861,7 +1861,7 @@ int64_t Iron_httpsconnection_send_response(Iron_HttpsConnection connection,
                                             Iron_HttpResponse response,
                                             int64_t timeout) {
     HttpTransport transport = {
-        { connection.fd }, (Iron_TlsStream *)(intptr_t)connection.tls, NULL
+        { connection.fd, 0 }, (Iron_TlsStream *)(intptr_t)connection.tls, NULL
     };
     return send_response_transport(transport, response, false, timeout);
 }
@@ -1870,7 +1870,7 @@ int64_t Iron_httpsconnection_send_response_keep_alive(
     Iron_HttpsConnection connection, Iron_HttpResponse response,
     bool keep_alive, int64_t timeout) {
     HttpTransport transport = {
-        { connection.fd }, (Iron_TlsStream *)(intptr_t)connection.tls, NULL
+        { connection.fd, 0 }, (Iron_TlsStream *)(intptr_t)connection.tls, NULL
     };
     return send_response_transport(transport, response, keep_alive, timeout);
 }
@@ -2019,7 +2019,7 @@ static Iron_HttpResponse http_request_tls_options(
     }
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     Iron_String host = http_str(parsed.host);
-    Iron_Result_TcpSocket_Error dr = Iron_net_tcp_dial(
+    Iron_Result_TcpSocket_Error dr = iron_net_tcp_dial_raw(
         host, parsed.port, Iron_deadline_remaining_ms(deadline));
     if (dr.v1.code != 0) {
         iron_string_release(&host);
@@ -2273,7 +2273,7 @@ static int64_t http_client_connect_slot(HttpClientState *client,
                                         HttpClientSlot *slot,
                                         Iron_Deadline deadline) {
     Iron_String host = http_str(client->origin.host);
-    Iron_Result_TcpSocket_Error dial = Iron_net_tcp_dial(
+    Iron_Result_TcpSocket_Error dial = iron_net_tcp_dial_raw(
         host, client->origin.port, Iron_deadline_remaining_ms(deadline));
     if (dial.v1.code != 0) {
         iron_string_release(&host);
@@ -2469,7 +2469,7 @@ uint64_t iron_http_bench_parse_requests(
         memset(&memory, 0, sizeof(memory));
         memory.input = data;
         memory.input_len = len;
-        HttpTransport transport = {{memory_fd}, NULL, &memory};
+        HttpTransport transport = {{ memory_fd, 0 }, NULL, &memory};
         for (size_t message = 0; message < message_count; message++) {
             Iron_HttpRequest request = read_request_transport(
                 transport, HTTP_DEFAULT_MAX_HEADER, HTTP_DEFAULT_MAX_BODY,
@@ -2526,7 +2526,7 @@ uint64_t iron_http_bench_serialize_response(
         memset(&memory, 0, sizeof(memory));
         memory.output = output;
         memory.output_cap = capacity;
-        HttpTransport transport = {{INT64_MIN + 9110}, NULL, &memory};
+        HttpTransport transport = {{ INT64_MIN + 9110, 0 }, NULL, &memory};
         int64_t error = send_response_transport(
             transport, response, true, 1000);
         if (error != 0) {
@@ -2698,7 +2698,7 @@ static void http_poller_unlock(HttpPollerState *st) {
 }
 
 static void http_poller_close_fd(int64_t fd) {
-    Iron_TcpSocket s = { fd };
+    Iron_TcpSocket s = { fd, 0 };
     Iron_tcpsocket_close(s);
 }
 

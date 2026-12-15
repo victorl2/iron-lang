@@ -1126,7 +1126,7 @@ static Iron_WebSocketResult websocket_connect_options(
     if (parsed.error) return ws_result_error(parsed.error);
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     Iron_String host = ws_cstr(parsed.host);
-    Iron_Result_TcpSocket_Error dial = Iron_net_tcp_dial(
+    Iron_Result_TcpSocket_Error dial = iron_net_tcp_dial_raw(
         host, parsed.port, Iron_deadline_remaining_ms(deadline));
     if (dial.v1.code != 0) return ws_result_error(dial.v1.code);
     WsTransport transport = { dial.v0, NULL };
@@ -1384,7 +1384,7 @@ static Iron_WebSocketResult upgrade_server(WsTransport transport,
 Iron_WebSocketResult Iron_httpconnection_upgrade_websocket(
     Iron_HttpConnection connection, Iron_HttpRequest request,
     int64_t max_message_bytes, int64_t timeout) {
-    WsTransport transport = { { connection.fd }, NULL };
+    WsTransport transport = { { connection.fd, 0 }, NULL };
     return upgrade_server(transport, request, ws_cstr(""),
                           max_message_bytes, timeout);
 }
@@ -1392,7 +1392,7 @@ Iron_WebSocketResult Iron_httpconnection_upgrade_websocket(
 Iron_WebSocketResult Iron_httpsconnection_upgrade_websocket(
     Iron_HttpsConnection connection, Iron_HttpRequest request,
     int64_t max_message_bytes, int64_t timeout) {
-    WsTransport transport = { { connection.fd },
+    WsTransport transport = { { connection.fd, 0 },
         (Iron_TlsStream *)(intptr_t)connection.tls };
     return upgrade_server(transport, request, ws_cstr(""),
                           max_message_bytes, timeout);
@@ -1401,7 +1401,7 @@ Iron_WebSocketResult Iron_httpsconnection_upgrade_websocket(
 Iron_WebSocketResult Iron_httpconnection_upgrade_websocket_protocol(
     Iron_HttpConnection connection, Iron_HttpRequest request,
     Iron_String protocol, int64_t max_message_bytes, int64_t timeout) {
-    WsTransport transport = { { connection.fd }, NULL };
+    WsTransport transport = { { connection.fd, 0 }, NULL };
     return upgrade_server(transport, request, protocol,
                           max_message_bytes, timeout);
 }
@@ -1409,7 +1409,7 @@ Iron_WebSocketResult Iron_httpconnection_upgrade_websocket_protocol(
 Iron_WebSocketResult Iron_httpsconnection_upgrade_websocket_protocol(
     Iron_HttpsConnection connection, Iron_HttpRequest request,
     Iron_String protocol, int64_t max_message_bytes, int64_t timeout) {
-    WsTransport transport = { { connection.fd },
+    WsTransport transport = { { connection.fd, 0 },
         (Iron_TlsStream *)(intptr_t)connection.tls };
     return upgrade_server(transport, request, protocol,
                           max_message_bytes, timeout);
@@ -1531,6 +1531,7 @@ int64_t iron_websocket_fuzz_frames(const uint8_t *data, size_t length,
     fcntl(pair[0], F_SETFL, fcntl(pair[0], F_GETFL, 0) | O_NONBLOCK);
     Iron_TcpSocket sock;
     sock.fd = pair[0];
+    sock.stamp = 0;
     WsTransport transport = { sock, NULL };
     WsSession *session = session_new(transport, is_client, max_message ? max_message : 1);
     if (!session) { close(pair[0]); return -1; }

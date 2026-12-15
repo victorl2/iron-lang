@@ -36,12 +36,18 @@
 
 /* ── Object types — must stay layout-compatible with the Iron-side
  * `object NetError { val code: Int }`,
- * `object TcpSocket { val fd: Int }`,
- * `object TcpListener { val fd: Int }`
- * declared in src/stdlib/net.iron. */
+ * `object TcpSocket { val fd: Int  val stamp: Int }`,
+ * `object TcpListener { val fd: Int  val stamp: Int }`
+ * declared in src/stdlib/net.iron.
+ *
+ * `stamp` says which socket the value owns: the registration iron_net.c
+ * made when it opened the descriptor. An operation acts on `fd` only
+ * while it is registered under that stamp, so a value whose socket was
+ * closed (through any copy) reaches no descriptor. Stamp 0 with fd >= 0
+ * is a value that owns nothing and names a descriptor its maker manages. */
 typedef struct Iron_NetError    { int64_t code; } Iron_NetError;
-typedef struct Iron_TcpSocket   { int64_t fd;   } Iron_TcpSocket;
-typedef struct Iron_TcpListener { int64_t fd;   } Iron_TcpListener;
+typedef struct Iron_TcpSocket   { int64_t fd; int64_t stamp; } Iron_TcpSocket;
+typedef struct Iron_TcpListener { int64_t fd; int64_t stamp; } Iron_TcpListener;
 
 /* ── Tuple typedefs — layout-compatible with emit_ensure_tuple output
  * for (TcpSocket, NetError), (TcpListener, NetError), (Int, NetError). */
@@ -83,6 +89,13 @@ Iron_Result_TcpListener_Error Iron_net_tcp_listen(Iron_String host, int64_t port
 
 Iron_Result_TcpSocket_Error Iron_tcplistener_accept(Iron_TcpListener l, int64_t timeout);
 void                         Iron_tcplistener_close(Iron_TcpListener l);
+
+/* dial and listen for a module of the library that manages the descriptor
+ * itself (http, websocket, mysql): the result owns nothing (stamp 0), the
+ * module keeps the number and operates and closes through values built
+ * from it. accept on such a listener returns such a socket. */
+Iron_Result_TcpSocket_Error   iron_net_tcp_dial_raw(Iron_String host, int64_t port, int64_t timeout);
+Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t port);
 
 Iron_Result_String_NetError Iron_tcpsocket_read(Iron_TcpSocket s, int64_t max_bytes,
                                                  int64_t timeout);
@@ -133,8 +146,9 @@ static inline void Iron_TcpListener_close(Iron_TcpListener l) {
 
 /* ── Phase 59 P03: UDP + IP address types ─────────────────────────────── */
 
-/* UDP socket handle — layout-compatible with Iron `object UdpSocket { val fd: Int }` */
-typedef struct Iron_UdpSocket { int64_t fd; } Iron_UdpSocket;
+/* UDP socket handle — layout-compatible with Iron
+ * `object UdpSocket { val fd: Int  val stamp: Int }` (stamp: see TcpSocket) */
+typedef struct Iron_UdpSocket { int64_t fd; int64_t stamp; } Iron_UdpSocket;
 
 /* IPv4 address — LAYOUT-COMPATIBLE with compiler-emitted
  * `struct Iron_IPv4Addr { int64_t a, b, c, d; }`.

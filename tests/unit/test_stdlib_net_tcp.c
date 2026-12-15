@@ -126,7 +126,7 @@ static DWORD WINAPI loopback_server_thread(LPVOID arg) {
 static void *loopback_server_thread(void *arg) {
 #endif
     loopback_ctx_t *ctx = (loopback_ctx_t *)arg;
-    Iron_TcpListener l = { ctx->listener_fd };
+    Iron_TcpListener l = { ctx->listener_fd, 0 };
     Iron_Result_TcpSocket_Error ar = Iron_TcpListener_accept_result(l, TEST_IO_TIMEOUT_MS);
     if (ar.v1.code != 0) {
         ctx->server_err = ar.v1.code;
@@ -434,7 +434,7 @@ void test_tcp_dualstack_v4_to_v6(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, ctx.dial_err, "client dial should have succeeded");
 
     if (ctx.dial_fd >= 0) {
-        Iron_TcpSocket s = { ctx.dial_fd };
+        Iron_TcpSocket s = { ctx.dial_fd, 0 };
         Iron_TcpSocket_close(s);
     }
     Iron_TcpSocket_close(ar.v0);
@@ -476,6 +476,189 @@ void test_tcp_iron_read_returns_binary_string(void) {
     Iron_TcpListener_close(lr.v0);
 }
 
+/* ── #1905: a socket value reaches only the socket it was made for ──────
+ *
+ * After a close, the next socket the process opens usually gets the same
+ * descriptor number. A second close, a read or a write through the old
+ * value (or a copy of it) must leave that new socket alone. */
+static uint16_t listener_port(Iron_TcpListener l) {
+    struct sockaddr_in addr;
+    socklen_t alen = sizeof(addr);
+    TEST_ASSERT_EQUAL_INT(0, getsockname((int)l.fd, (struct sockaddr *)&addr, &alen));
+    return ntohs(addr.sin_port);
+}
+
+void test_tcp_stale_value_reaches_no_other_socket(void) {
+    Iron_String host = make_iron_string("127.0.0.1");
+    Iron_Result_TcpListener_Error lr = Iron_Net_tcp_listen_result(host, 0);
+    TEST_ASSERT_EQUAL_INT(0, lr.v1.code);
+    uint16_t port = listener_port(lr.v0);
+
+    Iron_Result_TcpSocket_Error first = Iron_Net_tcp_dial_result(host, port, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, first.v1.code);
+    Iron_Result_TcpSocket_Error first_peer = Iron_TcpListener_accept_result(lr.v0, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, first_peer.v1.code);
+    TEST_ASSERT_NOT_EQUAL(0, first.v0.stamp);
+    TEST_ASSERT_NOT_EQUAL(0, first_peer.v0.stamp);
+    TEST_ASSERT_NOT_EQUAL(first.v0.stamp, first_peer.v0.stamp);
+
+    Iron_TcpSocket stale = first.v0;   /* a copy, as a task or a list holds one */
+    Iron_TcpSocket_close(first.v0);
+    Iron_TcpSocket_close(first_peer.v0);
+
+    /* The next connection takes over the freed numbers. */
+    Iron_Result_TcpSocket_Error second = Iron_Net_tcp_dial_result(host, port, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, second.v1.code);
+    Iron_Result_TcpSocket_Error second_peer = Iron_TcpListener_accept_result(lr.v0, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, second_peer.v1.code);
+    TEST_ASSERT_NOT_EQUAL(stale.stamp, second.v0.stamp);
+    TEST_ASSERT_NOT_EQUAL(stale.stamp, second_peer.v0.stamp);
+
+    /* Nothing through the stale value reaches it. */
+    const uint8_t junk[5] = { 's', 't', 'a', 'l', 'e' };
+    uint8_t buf[16];
+    Iron_Result_Int_Error w = Iron_TcpSocket_write_result(stale, junk, 5, 100);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, w.v1.code);
+    TEST_ASSERT_EQUAL_INT64(0, w.v0);
+    Iron_Result_Int_Error r = Iron_TcpSocket_read_result(stale, buf, sizeof(buf), 100);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, r.v1.code);
+    Iron_Result_Int_Error whole = Iron_tcpsocket_write(stale, make_iron_string("stale"), 100);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, whole.v1.code);
+    Iron_Result_String_NetError text = Iron_tcpsocket_read(stale, 16, 100);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, text.v1.code);
+    Iron_TcpSocket_close(stale);
+    Iron_TcpSocket_close(first.v0);
+    Iron_TcpSocket_close(first_peer.v0);
+
+    /* The new connection is whole: what it sends arrives, and nothing else. */
+    const uint8_t fresh[5] = { 'f', 'r', 'e', 's', 'h' };
+    Iron_Result_Int_Error sent = Iron_TcpSocket_write_result(second.v0, fresh, 5, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, sent.v1.code);
+    TEST_ASSERT_EQUAL_INT64(5, sent.v0);
+    Iron_TcpSocket_close(second.v0);
+    int64_t total = 0;
+    for (;;) {
+        Iron_Result_Int_Error got = Iron_TcpSocket_read_result(
+            second_peer.v0, buf + total, (int64_t)sizeof(buf) - total, TEST_IO_TIMEOUT_MS);
+        TEST_ASSERT_EQUAL_INT(0, got.v1.code);
+        if (got.v0 == 0) break;
+        total += got.v0;
+    }
+    TEST_ASSERT_EQUAL_INT64(5, total);
+    TEST_ASSERT_EQUAL_MEMORY("fresh", buf, 5);
+    Iron_TcpSocket_close(second_peer.v0);
+
+    /* The listener the same way. */
+    Iron_TcpListener stale_listener = lr.v0;
+    Iron_TcpListener_close(lr.v0);
+    Iron_Result_TcpListener_Error again = Iron_Net_tcp_listen_result(host, 0);
+    TEST_ASSERT_EQUAL_INT(0, again.v1.code);
+    Iron_TcpListener_close(stale_listener);
+    Iron_Result_TcpSocket_Error none = Iron_TcpListener_accept_result(stale_listener, 100);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, none.v1.code);
+    TEST_ASSERT_EQUAL_INT64(-1, none.v0.fd);
+    (void)listener_port(again.v0);   /* still a bound listener */
+    Iron_Result_TcpSocket_Error idle = Iron_TcpListener_accept_result(again.v0, 50);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_TIMEOUT, idle.v1.code);
+    Iron_TcpListener_close(again.v0);
+
+    /* A value that never held a socket. */
+    Iron_TcpSocket never = { -1, 0 };
+    Iron_Result_Int_Error bad = Iron_TcpSocket_read_result(never, buf, sizeof(buf), 100);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_BAD_FD, bad.v1.code);
+    Iron_TcpSocket_close(never);
+}
+
+/* A thread waits in read (or accept) while another closes the socket: the
+ * wait ends with IRON_ERR_NET_CLOSED, and the descriptor is closed only
+ * once the waiter left it. */
+typedef struct {
+    Iron_TcpSocket   socket;
+    Iron_TcpListener listener;
+    int              code;
+} closed_under_ctx_t;
+
+#ifdef _WIN32
+static DWORD WINAPI blocked_reader_thread(LPVOID arg) {
+#else
+static void *blocked_reader_thread(void *arg) {
+#endif
+    closed_under_ctx_t *ctx = (closed_under_ctx_t *)arg;
+    uint8_t buf[8];
+    ctx->code = Iron_TcpSocket_read_result(ctx->socket, buf, sizeof(buf), 60000).v1.code;
+#ifdef _WIN32
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+#ifdef _WIN32
+static DWORD WINAPI blocked_acceptor_thread(LPVOID arg) {
+#else
+static void *blocked_acceptor_thread(void *arg) {
+#endif
+    closed_under_ctx_t *ctx = (closed_under_ctx_t *)arg;
+    ctx->code = Iron_TcpListener_accept_result(ctx->listener, 60000).v1.code;
+#ifdef _WIN32
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+static void pause_ms(int ms) {
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
+#endif
+}
+
+void test_tcp_close_ends_a_wait_in_another_thread(void) {
+    Iron_String host = make_iron_string("127.0.0.1");
+    Iron_Result_TcpListener_Error lr = Iron_Net_tcp_listen_result(host, 0);
+    TEST_ASSERT_EQUAL_INT(0, lr.v1.code);
+    uint16_t port = listener_port(lr.v0);
+    Iron_Result_TcpSocket_Error client = Iron_Net_tcp_dial_result(host, port, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, client.v1.code);
+    Iron_Result_TcpSocket_Error server = Iron_TcpListener_accept_result(lr.v0, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT(0, server.v1.code);
+
+    closed_under_ctx_t reader = { client.v0, lr.v0, -1 };
+    closed_under_ctx_t acceptor = { client.v0, lr.v0, -1 };
+#ifdef _WIN32
+    HANDLE rt = CreateThread(NULL, 0, blocked_reader_thread, &reader, 0, NULL);
+    HANDLE at = CreateThread(NULL, 0, blocked_acceptor_thread, &acceptor, 0, NULL);
+    TEST_ASSERT_NOT_NULL(rt);
+    TEST_ASSERT_NOT_NULL(at);
+#else
+    pthread_t rt, at;
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&rt, NULL, blocked_reader_thread, &reader));
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&at, NULL, blocked_acceptor_thread, &acceptor));
+#endif
+    /* Either order gives the same result: closed before the wait starts,
+     * the wait is refused; closed during it, the wait is ended. */
+    pause_ms(100);
+    Iron_TcpSocket_close(client.v0);
+    Iron_TcpListener_close(lr.v0);
+    Iron_TcpSocket_close(client.v0);
+    Iron_TcpListener_close(lr.v0);
+#ifdef _WIN32
+    WaitForSingleObject(rt, INFINITE);
+    WaitForSingleObject(at, INFINITE);
+    CloseHandle(rt);
+    CloseHandle(at);
+#else
+    pthread_join(rt, NULL);
+    pthread_join(at, NULL);
+#endif
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, reader.code);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, acceptor.code);
+    Iron_TcpSocket_close(server.v0);
+}
+
 /* ── Runner ─────────────────────────────────────────────────────────────── */
 int main(void) {
     UNITY_BEGIN();
@@ -488,5 +671,7 @@ int main(void) {
     RUN_TEST(test_tcp_accept_timeout);
     RUN_TEST(test_tcp_dualstack_v4_to_v6);
     RUN_TEST(test_tcp_iron_read_returns_binary_string);
+    RUN_TEST(test_tcp_stale_value_reaches_no_other_socket);
+    RUN_TEST(test_tcp_close_ends_a_wait_in_another_thread);
     return UNITY_END();
 }

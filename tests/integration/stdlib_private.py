@@ -29,7 +29,7 @@ OPEN_DECLS = {"json_encode_list", "json_decode_list",
               "json_matching_prefix", "json_validate_repeated_spans"}
 # Fields that hold a runtime handle and stay reachable because a test or an
 # app of the repository uses them. Descriptors (`fd`) are left as a family:
-# apps/inventory writes to a connection with TcpSocket(connection.fd).
+# apps/inventory writes to a connection with TcpSocket(connection.fd, 0).
 # tests/fuzz/pf_ws.py passes made-up WebSocket handles to the runtime.
 OPEN_FIELDS = {("Hasher", "handle"), ("MysqlStmt", "handle"), ("MysqlResult", "handle"),
                ("WebSocket", "handle")}

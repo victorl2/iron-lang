@@ -1,0 +1,233 @@
+-- A socket value reaches only the socket it was made for (#1905).
+--
+-- TcpSocket, TcpListener and UdpSocket copy freely, and used to be the
+-- descriptor number alone. After a close the system hands that number to
+-- the next file or socket the program opens, so a second close (or a
+-- read, write or accept through a copy) acted on that other file or
+-- socket. Now the value also says which socket it owns, and once that
+-- socket is closed every operation through any copy touches nothing: a
+-- close does nothing, the others fail with code 1013.
+--
+-- The system hands out the lowest free descriptor number, so a file
+-- opened right after a close takes the closed socket's number, and a
+-- file that is still open keeps its number away from the next open.
+import net
+import io
+import time
+
+-- The descriptor a fresh open gets right now (closed again at once).
+func next_fd(path: String) -> Int {
+    var fd = -1
+    match FileHandle.open(path) {
+        Result.Ok(h) -> { fd = h.fd }
+        Result.Err(_) -> {}
+    }
+    return fd
+}
+
+func listen_from(first: Int) -> (TcpListener, Int) {
+    var p = first
+    while p < first + 100 {
+        val (cand, ce) = Net.tcp_listen("127.0.0.1", p)
+        if ce.code == 0 {
+            return (cand, p)
+        }
+        p += 1
+    }
+    return (TcpListener(-1, 0), 0)
+}
+
+func bind_from(first: Int) -> (UdpSocket, Int) {
+    var p = first
+    while p < first + 100 {
+        val (cand, ce) = Net.udp_bind("127.0.0.1", p)
+        if ce.code == 0 {
+            return (cand, p)
+        }
+        p += 1
+    }
+    return (UdpSocket(-1, 0), 0)
+}
+
+func read_all(s: TcpSocket) -> String {
+    var got = ""
+    var going = true
+    while going {
+        val (part, re) = TcpSocket.read(s, 4096, 10000)
+        if re.code != 0 or part.byte_len() == 0 {
+            going = false
+        } else {
+            got = got + part
+        }
+    }
+    return got
+}
+
+-- close, open a file, close again: the file stays open.
+func tcp_socket_second_close(l: TcpListener, port: Int, p: String, q: String) {
+    val (c, ce) = Net.tcp_dial("127.0.0.1", port, 5000)
+    val (s, ae) = TcpListener.accept(l, 5000)
+    val other = c
+    TcpSocket.close(c)
+    match FileHandle.open(p) {
+        Result.Ok(kept) -> {
+            println("TcpSocket: a file took the closed socket's number: {kept.fd == c.fd}")
+            TcpSocket.close(c)
+            TcpSocket.close(other)
+            println("TcpSocket: a second close spares the file: {next_fd(q) != kept.fd}")
+            val (d, re) = TcpSocket.read(other, 16, 100)
+            val (n, we) = TcpSocket.write(other, "stale", 100)
+            println("TcpSocket: read and write after close: {re.code} {d.byte_len()} {we.code} {n}")
+            println("TcpSocket: they left the file open: {next_fd(q) != kept.fd}")
+        }
+        Result.Err(_) -> println("TcpSocket: open failed")
+    }
+    TcpSocket.close(s)
+}
+
+-- close, dial again: what a stale copy writes does not reach the new
+-- connection, and its close does not end it.
+func tcp_socket_stale_write(l: TcpListener, port: Int) {
+    val (c, ce) = Net.tcp_dial("127.0.0.1", port, 5000)
+    val (s, ae) = TcpListener.accept(l, 5000)
+    val stale = c
+    TcpSocket.close(c)
+    TcpSocket.close(s)
+    val (c2, ce2) = Net.tcp_dial("127.0.0.1", port, 5000)
+    val (s2, ae2) = TcpListener.accept(l, 5000)
+    println("TcpSocket: a new connection took the number: {c2.fd == stale.fd}")
+    val (n, we) = TcpSocket.write(stale, "stale", 1000)
+    TcpSocket.close(stale)
+    val (n2, we2) = TcpSocket.write(c2, "fresh", 1000)
+    TcpSocket.close(c2)
+    println("TcpSocket: the stale copy wrote {n} ({we.code}), the new socket {n2} ({we2.code}), the peer read <{read_all(s2)}>")
+    TcpSocket.close(s2)
+}
+
+func tcp_listener_second_close(p: String, q: String) {
+    val (l, port) = listen_from(34880)
+    val other = l
+    TcpListener.close(l)
+    match FileHandle.open(p) {
+        Result.Ok(kept) -> {
+            println("TcpListener: a file took the closed listener's number: {kept.fd == l.fd}")
+            TcpListener.close(l)
+            TcpListener.close(other)
+            println("TcpListener: a second close spares the file: {next_fd(q) != kept.fd}")
+            val (s, ae) = TcpListener.accept(other, 100)
+            println("TcpListener: accept after close: {ae.code} {s.fd}")
+        }
+        Result.Err(_) -> println("TcpListener: open failed")
+    }
+}
+
+func udp_socket_second_close(p: String, q: String) {
+    val (u, port) = bind_from(34880)
+    val (lo, pe) = IPv4Addr.parse("127.0.0.1")
+    val other = u
+    UdpSocket.close(u)
+    match FileHandle.open(p) {
+        Result.Ok(kept) -> {
+            println("UdpSocket: a file took the closed socket's number: {kept.fd == u.fd}")
+            UdpSocket.close(u)
+            UdpSocket.close(other)
+            println("UdpSocket: a second close spares the file: {next_fd(q) != kept.fd}")
+            val (n, se) = Net.udp_sendto_v4(other, "stale", lo, port, 100)
+            val packet = UdpSocket.recvfrom(other, 16, 100)
+            println("UdpSocket: sendto and recvfrom after close: {se.code} {n} {packet.error.code} {packet.data.byte_len()}")
+        }
+        Result.Err(_) -> println("UdpSocket: open failed")
+    }
+}
+
+-- A task waits on a socket and another closes it: the wait ends with
+-- 1013 (it used to wait out its timeout on a number that could by then
+-- be another socket's). Whichever comes first, the wait or the close,
+-- the result is the same.
+func closed_under_a_task(l: TcpListener, port: Int) {
+    val (c, ce) = Net.tcp_dial("127.0.0.1", port, 5000)
+    val (s, ae) = TcpListener.accept(l, 5000)
+    val reader = spawn("reader") {
+        val (d, re) = TcpSocket.read(c, 16, 30000)
+        return re.code
+    }
+    Time.sleep(150)
+    TcpSocket.close(c)
+    println("task: a read on a socket closed meanwhile: {await reader}")
+    TcpSocket.close(s)
+
+    val (l2, port2) = listen_from(34880)
+    val acceptor = spawn("acceptor") {
+        val (a, e) = TcpListener.accept(l2, 30000)
+        return e.code
+    }
+    Time.sleep(150)
+    TcpListener.close(l2)
+    println("task: an accept on a listener closed meanwhile: {await acceptor}")
+
+    val (u, uport) = bind_from(34880)
+    val receiver = spawn("receiver") {
+        val packet = UdpSocket.recvfrom(u, 16, 30000)
+        return packet.error.code
+    }
+    Time.sleep(150)
+    UdpSocket.close(u)
+    println("task: a recvfrom on a socket closed meanwhile: {await receiver}")
+}
+
+-- Many sockets opened and closed: every value keeps naming its own
+-- socket, whatever numbers and registry slots are reused.
+func reuse(l: TcpListener, port: Int) {
+    var olds: [TcpSocket] = []
+    var wrong = 0
+    for i in range(200) {
+        val (c, ce) = Net.tcp_dial("127.0.0.1", port, 5000)
+        val (s, ae) = TcpListener.accept(l, 5000)
+        for old in olds {
+            val (n, we) = TcpSocket.write(old, "stale", 100)
+            if we.code != 1013 or n != 0 {
+                wrong += 1
+            }
+            TcpSocket.close(old)
+        }
+        val (n, we) = TcpSocket.write(c, "ok", 1000)
+        TcpSocket.close(c)
+        if we.code != 0 or read_all(s) != "ok" {
+            wrong += 1
+        }
+        TcpSocket.close(s)
+        if olds.len() < 8 {
+            olds.push(c)
+            olds.push(s)
+        }
+    }
+    println("reuse: wrong results in 200 rounds: {wrong}")
+}
+
+func main() {
+    val p = "net_close_owns_descriptor_a.txt"
+    val q = "net_close_owns_descriptor_b.txt"
+    val (l, port) = listen_from(34780)
+    println("listening: {port != 0}")
+
+    tcp_socket_second_close(l, port, p, q)
+    tcp_socket_stale_write(l, port)
+    tcp_listener_second_close(p, q)
+    udp_socket_second_close(p, q)
+    closed_under_a_task(l, port)
+    reuse(l, port)
+
+    -- a value that never held a socket
+    val none = TcpSocket(-1, 0)
+    val (d, re) = TcpSocket.read(none, 16, 100)
+    TcpSocket.close(none)
+    TcpListener.close(TcpListener(-1, 0))
+    UdpSocket.close(UdpSocket(-1, 0))
+    println("no socket: {re.code}")
+
+    TcpListener.close(l)
+    val (gone, ge) = TcpListener.accept(l, 100)
+    println("the listener, closed: {ge.code}")
+    val removed_a = IO.delete_file(p)
+    val removed_b = IO.delete_file(q)
+}

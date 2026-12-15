@@ -140,8 +140,27 @@ void test_udp_sendto_closed_socket(void) {
     Iron_String buf = iron_string_from_cstr("x", 1);
     Iron_Result_Int_NetError wr = Iron_Net_udp_sendto_v4_result(
         r.v0, buf, dst, 9999, 100);
-    TEST_ASSERT_NOT_EQUAL_MESSAGE(0, wr.v1.code,
+    TEST_ASSERT_EQUAL_INT_MESSAGE(IRON_ERR_NET_CLOSED, wr.v1.code,
         "sendto on closed socket should return a typed error");
+
+    /* #1905: the next socket usually takes the closed one's number. A
+     * second close, a send or a receive through the old value leaves it
+     * alone. */
+    Iron_Result_UdpSocket_NetError next = Iron_Net_udp_bind_result(host, 0);
+    TEST_ASSERT_EQUAL_INT(0, next.v1.code);
+    TEST_ASSERT_NOT_EQUAL(r.v0.stamp, next.v0.stamp);
+    Iron_UdpSocket_close(r.v0);
+    wr = Iron_Net_udp_sendto_v4_result(r.v0, buf, dst, 9999, 100);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, wr.v1.code);
+    uint8_t bytes[8];
+    Iron_UdpRecvResult rr = Iron_UdpSocket_recvfrom_result(r.v0, bytes, sizeof(bytes), 50);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, rr.err.code);
+    Iron_UdpPacket packet = Iron_udpsocket_recvfrom(r.v0, 8, 50);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_CLOSED, packet.error.code);
+    /* still open: it waits for a datagram instead of failing */
+    rr = Iron_UdpSocket_recvfrom_result(next.v0, bytes, sizeof(bytes), 50);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_NET_TIMEOUT, rr.err.code);
+    Iron_UdpSocket_close(next.v0);
 }
 
 /* ── Test 5: dual-stack UDP listener sets IPV6_V6ONLY=0 ───────────────── */
