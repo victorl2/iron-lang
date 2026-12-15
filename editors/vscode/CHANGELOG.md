@@ -1,9 +1,17 @@
 # Iron Language: VS Code extension changelog
 
 The extension's version is the version of the Iron release it comes from,
-without the pre-release tag. The changes of the language, the compiler and
+without the pre-release tag. A version that changes only the extension, with
+the same Iron release inside, takes the next patch number. The changes of the language, the compiler and
 `ironls` are in the
 [Iron changelog](https://github.com/victorl2/iron-lang/blob/main/CHANGELOG.md).
+
+## 8.0.1 (pre-release), 2026-12-15
+
+- The icon is Iron's mark from [ironlang.dev](https://ironlang.dev): `Fe` on
+  the orange disc.
+- Nothing else changes: Iron `v8.0.0-alpha`, its `ironls` and its standard
+  library, as in 8.0.0.
 
 ## 8.0.0 (pre-release), 2026-12-15
 

@@ -7,6 +7,10 @@
 //   IRON_VSIX_VERSION  the Iron version of that server. Required when the
 //                      server cannot run on this host; otherwise it is asked,
 //                      and a value given here must agree with its answer.
+//   IRON_VSIX_REPACKAGING  which package of a release that is already on the
+//                      Marketplace (docs/versioning.md): 0 is the package
+//                      made with the release. Default: the latest repackaging
+//                      recorded in marketplace.mjs.
 //   IRON_VSIX_STDLIB   the standard library to bundle (default: src/stdlib)
 //   IRON_VSIX_OUT      the file to write (default: iron-lsp.vsix here)
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, statSync, readFileSync, writeFileSync } from 'node:fs';
@@ -43,7 +47,9 @@ if (target === host) {
 } else if (!iron) {
   throw new Error(`${binary} is built for ${target} and cannot be asked for its version on ${host}: set IRON_VSIX_VERSION`);
 }
-const { version, preRelease } = packageVersion(iron);
+const which = process.env.IRON_VSIX_REPACKAGING;
+if (which !== undefined && !/^\d+$/.test(which)) throw new Error('IRON_VSIX_REPACKAGING is a number: ' + which);
+const { version, preRelease, repackaging } = packageVersion(iron, which === undefined ? undefined : Number(which));
 
 const stage = mkdtempSync(join(tmpdir(), 'iron-vsix-'));
 const server = join(stage, 'server');
@@ -70,7 +76,8 @@ try {
   });
   const out = resolve(process.env.IRON_VSIX_OUT ?? join(root, 'iron-lsp.vsix'));
   await createVSIX({ cwd: stage, packagePath: out, target, preRelease, dependencies: false });
-  console.log(`${out}: iron-lsp ${version} for ${target}${preRelease ? ' (pre-release)' : ''}, ironls ${iron}`);
+  console.log(`${out}: iron-lsp ${version} for ${target}${preRelease ? ' (pre-release)' : ''}, ironls ${iron}` +
+    (repackaging ? `, repackaging ${repackaging}` : ''));
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }

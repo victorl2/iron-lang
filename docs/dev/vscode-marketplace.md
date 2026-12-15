@@ -23,8 +23,10 @@ the package (`TargetPlatform` in `extension.vsixmanifest`), so the Marketplace
 knows which platform a file is for without being told.
 
 `X.Y.Z` is the numbers of the tag, and a tag with a pre-release suffix gives a
-package with the Marketplace's pre-release flag. The rule, and what it means
-for the tags that can follow, is in
+package with the Marketplace's pre-release flag. A release that was
+[repackaged](#repackage-a-release) also has the packages of each repackaging,
+under the next patch numbers; the highest is the one on the Marketplace. The
+rule, and what it means for the tags that can follow, is in
 [Versioning](../versioning.md#the-vs-code-marketplace-version).
 
 There is no package for Linux arm64, Windows arm64 or Alpine, because there is
@@ -55,6 +57,42 @@ IRONLS_PATH=../../build/ironls npm run package      # writes iron-lsp.vsix
 `editors/vscode/package.mjs` documents the other variables. The version comes
 from the server (`ironls --version --json`), never from the command line, so a
 package cannot claim a release its server is not from.
+
+## Repackage a release
+
+To change the extension of a release that is already on the Marketplace
+without a new Iron release (the icon, the README, the manifest, a fix in the
+extension's own code): the same `ironls` and standard library, the next patch
+number. `v8.0.0-alpha` was uploaded as 8.0.0 and repackaged as 8.0.1 for the
+icon.
+
+1. On `main`, with the change to the extension: add one to the release's
+   count in `repackagings` in `editors/vscode/marketplace.mjs` (a new line
+   for a first repackaging), set `version` in `editors/vscode/package.json`
+   and `package-lock.json` to the new number, and add its entry to
+   `editors/vscode/CHANGELOG.md`. `npm run package` runs the tests that hold
+   the three together.
+2. Build from that checkout, not from the tag:
+
+   ```sh
+   scripts/vscode-release-packages.sh v8.0.0-alpha dist/vscode      # the latest repackaging: 8.0.1
+   scripts/vscode-release-packages.sh v8.0.0-alpha dist/vscode 0    # 8.0.0 again, for comparison
+   ```
+
+   The script refuses a repackaging that is not recorded, and checks as
+   always that each package holds the release's server byte for byte.
+3. Check the packages as below, then attach them to the same release with
+   `gh release upload <tag> dist/vscode/iron-lsp-*-8.0.1.vsix*`, never with
+   `--clobber`, and never deleting the files of the version before: they are
+   what the Marketplace has.
+4. Upload by hand (**Update** on the extension's row, four files), or start
+   **Publish extension** by hand with the tag and `dry_run` off: no Release
+   run starts it for a repackaging. `publish-plan.mjs` takes the latest
+   repackaging of the tag, ignores the files of its earlier versions, and
+   uploads the four because their number is higher than what is listed.
+
+The next Iron release must take numbers above the repackaging
+([Versioning](../versioning.md#the-vs-code-marketplace-version)).
 
 ## Check a package before it is uploaded
 
@@ -149,7 +187,10 @@ distinguishes case when it looks an extension up:
 
 - **A version number is used once.** After `8.0.0` is uploaded for a target,
   no other file can be uploaded as `8.0.0` for that target, even after the
-  version is deleted. A wrong package is corrected by the next Iron release.
+  version is deleted. A wrong package is corrected by a
+  [repackaging](#repackage-a-release) under the next patch number when the
+  extension is wrong, and by the next Iron release when the server or the
+  standard library is.
 - **Removing the extension reserves its name for ever**, for everybody,
   including this publisher. Unpublish instead: it hides the extension and
   keeps the name and the statistics.
@@ -187,11 +228,12 @@ of the release failed. It is the last thing that happens to a release.
 
 1. `plan`, without any credential: resolves the tag (the tag must be the
    commit the Release run built, and the release must not be a draft),
-   downloads the four packages and their checksums from the release, and runs
+   downloads the packages and their checksums from the release, and runs
    `editors/vscode/publish-plan.mjs`. That refuses unless there are exactly
-   four packages, each matching its `.sha256` and the tag: publisher
-   `IronLanguage`, name, the tag's Marketplace version, its target, and the
-   pre-release flag the tag implies. It then asks the Marketplace's public
+   four packages of the version to publish, each matching its `.sha256` and the tag: publisher
+   `IronLanguage`, name, the tag's Marketplace version (its latest
+   repackaging when it has one; the packages of its earlier versions are
+   ignored), its target, and the pre-release flag the tag implies. It then asks the Marketplace's public
    listing which versions exist:
    - the extension is not listed, or the listing cannot be read: refused;
    - a higher version is listed: refused;
@@ -249,4 +291,4 @@ Run the failed workflow again (or start it by hand with the tag and
 target that was uploaded a moment ago and is still being verified is not
 listed yet, and `--skip-duplicate` skips it. If the Marketplace refused a
 package for its content, that version is spent for that target: the fix is
-the next Iron release.
+a [repackaging](#repackage-a-release) or the next Iron release.

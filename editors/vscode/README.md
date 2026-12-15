@@ -21,12 +21,12 @@ code --install-extension IronLanguage.iron-lsp --pre-release
 
 While Iron is an alpha, every version on the Marketplace is a pre-release: choose **Install Pre-Release Version** when VS Code offers it. VS Code picks the package for the operating system and architecture of the extension host (Linux x64, macOS arm64 and x64, Windows x64). For Remote SSH, that is the remote machine. The package includes the extension, `ironls` and the Iron standard library used for analysis, so editing works offline.
 
-The extension's version is the version of the Iron release it comes from, without the pre-release tag: extension 8.0.0 carries `ironls` 8.0.0-alpha. The status bar shows the version of the running server.
+The extension's version is the version of the Iron release it comes from, without the pre-release tag: extension 8.0.0 carries `ironls` 8.0.0-alpha. A version that changes only the extension takes the next patch number with the same Iron release inside: 8.0.1 also carries `ironls` 8.0.0-alpha. The status bar shows the version of the running server.
 
 The same packages are attached to each [Iron release](https://github.com/victorl2/iron-lang/releases) as `iron-lsp-<target>-<version>.vsix`. To install one by hand:
 
 ```sh
-code --install-extension iron-lsp-linux-x64-8.0.0.vsix
+code --install-extension iron-lsp-linux-x64-8.0.1.vsix
 ```
 
 Running, building and testing require the Iron CLI and its installed compiler toolchain, from the same release. Debugging uses `iron dap`, Python and either LLDB DAP or GDB 14 or newer. Run `iron debug --check` to check the debugger installation.

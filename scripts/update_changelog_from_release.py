@@ -207,8 +207,61 @@ def tags_sharing_numbers(tag: str, tags: list[str]) -> list[str]:
     return shared
 
 
+MARKETPLACE_PATH = REPO_ROOT / "editors" / "vscode" / "marketplace.mjs"
+_REPACKAGINGS_RE = re.compile(r"export const repackagings = \{(.*?)\};", re.S)
+_REPACKAGING_RE = re.compile(r"'(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)'\s*:\s*(\d+)")
+
+
+def recorded_repackagings(source: str) -> dict[str, int]:
+    """The repackagings recorded in editors/vscode/marketplace.mjs: release -> count.
+
+    >>> recorded_repackagings("export const repackagings = { '8.0.0-alpha': 1,   // '8.0.1': 7\\n '9.1.0': 2, };")
+    {'8.0.0-alpha': 1, '9.1.0': 2}
+    >>> recorded_repackagings("export const repackagings = {};")
+    {}
+    """
+    block = _REPACKAGINGS_RE.search(source)
+    if not block:
+        raise SystemExit("ERROR: editors/vscode/marketplace.mjs has no `repackagings` record.")
+    # A comment may name a version; a record is a quoted release and its count.
+    lines = [line.split("//")[0] for line in block.group(1).splitlines()]
+    return {m.group(1): int(m.group(2)) for m in _REPACKAGING_RE.finditer("\n".join(lines))}
+
+
+def repackaging_holding_numbers(tag: str, repackagings: dict[str, int]) -> tuple[str, str] | None:
+    """The release whose repackaging has the numbers of `tag`, and the lowest free patch version.
+
+    A repackaging of a release takes the next patch number on the Marketplace
+    (docs/versioning.md), so the release after it must go above it.
+
+    >>> repackaging_holding_numbers("v8.0.1-alpha", {"8.0.0-alpha": 1})
+    ('8.0.0-alpha', '8.0.2')
+    >>> repackaging_holding_numbers("v8.0.2-alpha", {"8.0.0-alpha": 1}) is None
+    True
+    >>> repackaging_holding_numbers("v8.0.0-alpha", {"8.0.0-alpha": 1}) is None
+    True
+    >>> repackaging_holding_numbers("v8.1.0", {"8.0.0-alpha": 3}) is None
+    True
+    """
+    numeric, display = parse_tag(tag)
+    major, minor, patch = (int(n) for n in numeric.split("."))
+    for release, count in repackagings.items():
+        other_major, other_minor, other_patch = (int(n) for n in release.split("-")[0].split("."))
+        if release != display and (major, minor) == (other_major, other_minor) and other_patch < patch <= other_patch + count:
+            return release, f"{major}.{minor}.{other_patch + count + 1}"
+    return None
+
+
 def _validate_numbers_unused(tag: str) -> None:
-    """Refuse a tag whose numbers an existing tag of this clone already has."""
+    """Refuse a tag whose numbers an existing tag of this clone, or a repackaging, already has."""
+    if MARKETPLACE_PATH.exists():
+        held = repackaging_holding_numbers(tag, recorded_repackagings(MARKETPLACE_PATH.read_text()))
+        if held:
+            raise SystemExit(
+                f"ERROR: release tag {tag!r} has the numbers of a repackaging of Iron {held[0]} "
+                f"on the VS Code Marketplace. The release after it takes {held[1]} or higher. "
+                f"See docs/versioning.md."
+            )
     try:
         listed = subprocess.run(["git", "tag", "-l", "v*"], cwd=REPO_ROOT, check=True,
                                 capture_output=True, text=True).stdout.split()
