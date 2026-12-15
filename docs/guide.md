@@ -45,7 +45,8 @@ my-app/
 ```
 
 and runs `git init` when the directory is not already in a repository.
-`iron init --lib` creates a library package with `src/lib.iron` instead.
+`iron init --lib` creates a library package with `src/lib.iron` instead,
+and `iron init name` creates the directory `name` and the package in it.
 `iron init` works in a non-empty directory: it creates the files that do
 not exist and leaves the others alone.
 
@@ -77,7 +78,7 @@ version     = "0.1.0"
 type        = "bin"             # "bin" (default) or "lib"
 description = "A cool project"  # optional
 iron        = ">= 4.6.0-alpha"  # optional compiler version constraint
-borrow_check = "off"            # optional: "off" (default), "on" or "strict"
+borrow_check = "off"            # optional: "off" (default), "on", "strict" or "changed"
 ```
 
 | Field | Required | Meaning |
@@ -87,7 +88,7 @@ borrow_check = "off"            # optional: "off" (default), "on" or "strict"
 | `type` | no | `"bin"` (default) or `"lib"` |
 | `description` | no | A short description |
 | `iron` | no | A Cargo-style semver constraint on the compiler, checked by `iron build` and `iron run` |
-| `borrow_check` | no | The package's default for the borrow checker: `"off"` (default), `"on"` or `"strict"`. See the [borrow checking guide](borrow-checking.md) |
+| `borrow_check` | no | The package's default for the borrow checker: `"off"` (default), `"on"`, `"strict"` or `"changed"`. See the [borrow checking guide](borrow-checking.md) |
 
 An optional `[fmt]` table configures the formatter (`indent_width`,
 default 4, `line_width`, `use_tabs`), and a `[web]` table configures the
@@ -95,7 +96,10 @@ web target
 (see the manual's [web target section](language_definition.md#105-the-web-target)).
 An `[ml]` table chooses the backend of programs that import `ml`
 (`backend = "cpu"`, `"cu132"` or `"auto"`, the default; see
-[ml](ml.md#choosing-the-flavor)). There is no dependency table.
+[ml](ml.md#choosing-the-flavor)). `[package]` also takes `elide_checks` and
+`caps`, and a `[borrow]` table holds the borrow checker's settings (see the
+manual's [packages section](language_definition.md#102-packages)). There is
+no dependency table.
 
 ## Commands
 
@@ -112,21 +116,22 @@ Reads `iron.toml`, gathers `vendor/` and `src/`, compiles them as one
 program and writes the binary to `target/`; a `type = "lib"` package
 produces `target/lib<name>.a` and a `<name>.iron-stub` describing its
 public surface. `--release` builds with optimization and `--verbose`
-prints the generated C and the compiler command line; both pass through
-to `ironc`.
+prints the compiler's intermediate forms and the generated C; both pass
+through to `ironc`.
 
 `iron build --target=linux-x86_64` (or `linux-arm64`) cross compiles a
 binary package into a static Linux executable under `target/<target>/`,
 `--target=macos-arm64` (or `macos-x86_64`) into a macOS executable and
 `--target=windows-x86_64` into a Windows `.exe`, from any host and
-without an SDK: the program is linked against a
+without an SDK (a target that names the host itself is the ordinary
+native build): the program is linked against a
 precompiled runtime bundle that `ironc` downloads once per compiler
 version into `~/.iron/rt/` (see the manual's
 [backend section](language_definition.md#106-the-backend)). Apart from
 that first download, and the backend of a program that imports `ml`
 (installed by its first build, see [ml](ml.md#installing-a-backend)),
 `iron build` never touches the network; `--offline` (or `IRON_OFFLINE=1`)
-turns these downloads off and names the command that installs what is
+turns these downloads off and says how to install what is
 missing.
 
 ### Debugging
@@ -505,12 +510,12 @@ func main() {
 Vendored code shares the project's namespace. If two libraries declare
 the same name the build fails with a duplicate declaration error; rename
 one of them in your copy. Aliased imports (`import greeter as g`) are not
-supported for vendored or project-local modules yet.
+supported (`E0209`).
 
 ### What gets compiled
 
 `iron build`, `iron run` and `iron check` collect every `.iron` file under
-`vendor/`, then the project's own `src/*.iron`, into
+`vendor/`, then every `.iron` file under the project's own `src/`, into
 `target/combined.iron` and compile that as one program:
 
 | Under `vendor/` | Compiled |
@@ -521,9 +526,10 @@ supported for vendored or project-local modules yet.
 | hidden directories (`.git`, ...) | no |
 | other files (`LICENSE`, `README.md`, ...) | no; keep the license next to the code |
 
-Files are compiled in sorted path order. An error in vendored code is
-reported against `target/combined.iron`; the `-- vendor:` comment above
-each file says where it came from.
+Files are compiled in sorted path order, `src/main.iron` last. An error in
+vendored code is reported against the vendored file
+(`vendor/noise/perlin.iron:3:5`); in `target/combined.iron` the
+`-- vendor:` comment above each file says where it came from.
 
 ### Updating vendored code
 
@@ -572,7 +578,7 @@ on an Iron task. [Calling a C library that calls back on its own threads](langua
 | `IRON_TOOLCHAIN` | Use the C toolchain bundle at this path (developer override) |
 | `IRON_LIB_DIR` | Use the standard library at this path (developer override) |
 | `IRON_CACHE_DIR` | Keep the C object cache and downloaded archives under this directory instead of `~/.iron/cache` |
-| `IRON_OFFLINE` | `1` downloads nothing on its own (same as `--offline`): a missing toolchain, runtime bundle or ml backend is an error naming the install command |
+| `IRON_OFFLINE` | `1` downloads nothing on its own (same as `--offline`): a missing toolchain, runtime bundle or ml backend is an error that says how to install it |
 | `IRON_ML_BACKEND` | The ml backend: `cpu`, `cu132`, `auto` or a package directory (see [ml](ml.md#choosing-the-flavor)) |
 | `IRON_NO_C_CACHE` | `1` compiles the runtime and program C on every build (same as `--no-c-cache`) |
 
@@ -581,6 +587,6 @@ on an Iron task. [Calling a C library that calls back on its own threads](langua
 | Message | Cause | Fix |
 |---|---|---|
 | `iron.toml declares dependency '...'` | the manifest still has a `[dependencies]` table | vendor the code and delete the table |
-| `duplicate declaration` | two vendored libraries, or a library and your code, declare the same name | rename one of them in your copy |
+| `duplicate ... declaration` | two vendored libraries, or a library and your code, declare the same name | rename one of them in your copy |
 | `no iron.toml found` | not in a project directory | `iron init`, or `cd` into the project |
 | `the Iron toolchain ... is not installed` | the pinned C toolchain could not be downloaded | `iron toolchain install`, see INSTALL.md |

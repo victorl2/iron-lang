@@ -1,10 +1,10 @@
--- game.iron — a minimal raylib game in Iron v4.
---
--- Move the square with the arrow keys and collect the coin. Mirrors the
--- API surface used by examples/pong/pong.iron and
--- tests/manual/game_raylib.iron: Window lifecycle, a single
--- `while not Window.should_close()` loop, Keyboard polling, Draw.*
--- primitives, and Int → Int32 narrowing at the Draw.* call sites.
+// game.iron: a minimal raylib game in Iron.
+//
+// Move the square with the arrow keys and collect the coin. Mirrors the
+// API surface used by examples/pong/pong.iron and
+// tests/manual/game_raylib.iron: Window lifecycle, a single
+// `while not Window.should_close()` loop, Keyboard polling, Draw.*
+// primitives, and Int → Int32 narrowing at the Draw.* call sites.
 
 import raylib
 
@@ -27,7 +27,7 @@ object Player {
         if Keyboard.is_down(KeyboardKey.UP)    { self.y = self.y - self.speed }
         if Keyboard.is_down(KeyboardKey.DOWN)  { self.y = self.y + self.speed }
 
-        -- Clamp to the screen.
+        // Clamp to the screen.
         if self.x < 0 { self.x = 0 }
         if self.x > max_x - self.size { self.x = max_x - self.size }
         if self.y < 0 { self.y = 0 }
@@ -56,8 +56,8 @@ func main() {
     while not Window.should_close() {
         player.update(SCREEN_W, SCREEN_H)
 
-        -- Coin pickup: axis-aligned overlap test, then hop the coin to
-        -- a new spot (deterministic walk kept inside the screen).
+        // Coin pickup: axis-aligned overlap test, then hop the coin to
+        // a new spot (deterministic walk kept inside the screen).
         if player.x + player.size > coin_x - COIN_R and player.x < coin_x + COIN_R {
             if player.y + player.size > coin_y - COIN_R and player.y < coin_y + COIN_R {
                 score = score + 1
@@ -68,7 +68,7 @@ func main() {
             }
         }
 
-        -- Render.
+        // Render.
         Draw.begin()
         Draw.clear(BLACK)
         player.draw()

@@ -39,7 +39,8 @@ the program's namespace, so call its `pub` functions directly.
 
 ## Syntax essentials
 
-- Comments start with `--`. There are no `//` or `#` comments.
+- Comments start with `//`; the older `--` is still accepted. There are no
+  `#` or block comments.
 - Blocks use braces; statements end at the newline (no semicolons).
 - `val` is an immutable binding, `var` a mutable one. Types are inferred or
   written as `name: Type`.
@@ -68,10 +69,14 @@ A `val` cannot be reassigned, have its fields written, or call a mutating
 method. Use `var` for any of those. The same holds for lists: `push`, `pop`,
 `insert`, `remove`, `clear`, `sort`, `reverse` and index writes need a `var`
 list, and a function that changes a list it is given takes `var xs: [T]`.
-A function with a `var` parameter is called by name only: it cannot be
+<!-- unreleased -->A function with a `var` parameter is called by name only: it cannot be
 stored or passed as a function value, and a lambda cannot declare a `var`
 parameter (`E0395`); a lambda changes a `var` of the enclosing function by
 capturing it.
+<!-- /unreleased --><!-- released: Call a function with a `var` parameter by name only: stored or passed as
+a function value it does not change the caller's binding, and may free a
+list the caller still uses. A lambda cannot change a parameter of its own;
+it changes a `var` of the enclosing function by capturing it. -->
 An empty list literal needs a type annotation.
 
 A list has one owner and is never copied implicitly. `val b = a`, storing
@@ -480,7 +485,8 @@ no such file: /nonexistent/iron_llms.txt
 ```
 
 The network, crypto, JSON and MySQL modules return result objects with
-`error` (0 on success) and `error_message` fields, or a tuple.
+`error` (0 on success) and `error_message` fields, or a tuple whose last
+element is the error; in `mysql` the `error` field is a `MysqlError`.
 
 ## Memory
 
@@ -592,13 +598,14 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `crypto` | `Crypto`, `Hasher` | SHA-1/2/3, MD5, HMAC, HKDF, PBKDF2, scrypt, `hash_password` / `verify_password`, `random_bytes`, `random_token`, AES-256-GCM and ChaCha20-Poly1305 (`encrypt` / `decrypt`), RSA-OAEP |
 | `encoding` | `Hex`, `Base64` | hex and base64 (standard and URL-safe) |
 | `mysql` | `Mysql` | MySQL/MariaDB client: connections, prepared statements, typed results, a thread-safe pool ([guide](../mysql.md)) |
+| `ml` | | tensors and automatic differentiation backed by LibTorch ([guide](../ml.md)) |
 | `raylib` | | graphics, input, audio (ships with the compiler) |
 
 Strings have methods such as `upper`, `lower`, `trim`, `split`, `contains`,
 `replace`, `starts_with`, `to_int` (a `Result`, see Errors). Strings also
 carry binary data (file bytes, socket payloads, digests, ciphertexts): use
 `byte_len()` and `byte_slice(start, end)` on them, not `len()` and
-`substring()`, which count characters. Outside `io` and parsing, results
+`substring()`, which count characters. In `crypto`, results
 that can fail are objects with `data`, `error` (0 on success) and
 `error_message`:
 
@@ -748,8 +755,8 @@ test "add" {
 ## Known gaps (current alpha)
 
 - `println` takes exactly one `String`; interpolate other values.
-- Aliased imports of project or vendored modules (`import x as y`) do not
-  work; call vendored `pub` functions directly.
+- Aliased imports (`import x as y`) are not supported (`E0209`); call
+  vendored `pub` functions directly.
 - An `extern func` emits a C prototype. The program must link its
   definition. A snake_case name maps to a PascalCase C symbol
   (`init_window` becomes `InitWindow`). Foreign-thread callbacks use a

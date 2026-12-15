@@ -127,7 +127,8 @@ KEY_RULES = """\
 Key rules for writing Iron (the language is in alpha; older examples online
 may use removed syntax):
 
-- Comments start with `--`. Blocks use braces; no semicolons.
+- Comments start with `//` (the older `--` is still accepted). Blocks use
+  braces; no semicolons.
 - `val` is immutable, `var` is mutable. A binding must be `var` to be
   reassigned, to have its fields written, or to call a mutating method.
 - String interpolation: `"{name} has {hp} HP"`. Print with `println`.
@@ -136,6 +137,11 @@ may use removed syntax):
 - Multiple results use tuples: `func f() -> (Int, Int)` and `val (a, b) = f()`.
 - Stdlib calls go through the capitalized module object after importing the
   lowercase module: `import io` then `IO.read_file(path)`.
+- A failure the caller may need to tell apart is a `Result[T, E]`, declared
+  for every program: `IO.read_file(path)` returns a `Result[String, IOError]`
+  and `"42".to_int()` a `Result[Int, ParseError]`. Take it apart with
+  `match r { Result.Ok(v) -> ...  Result.Err(e) -> ... }` or ask for a
+  fallback by name (`"42".to_int_or(0)`, `r.value_or(d)`).
 - No package manager: copy third-party Iron code into `vendor/`; `iron build`
   compiles it with the project.
 """
@@ -198,8 +204,8 @@ def stdlib_page(name: str, tag: str | None = None) -> str:
 def examples_page() -> str:
     parts = [
         "# Iron runnable examples\n",
-        "Each example compiles with the current compiler and runs with "
-        "`iron run <file>`.\n",
+        "Each example compiles with the latest release and runs with "
+        "`iron run <file>` (`game.iron` opens a window).\n",
     ]
     for path in sorted(EXAMPLES_DIR.glob("*.iron")):
         parts.append(f"\n## {path.name}\n\n```iron\n{path.read_text().rstrip()}\n```\n")
@@ -276,8 +282,8 @@ def llms_txt() -> str:
         lines.append(link(f"llms/stdlib/{name}.md", name, desc))
     lines += ["", "## Optional", ""]
     lines.append(link("llms-full.txt", "llms-full.txt",
-                      "the reference manual, guide, networking and crypto guides, stdlib "
-                      "declarations, and examples in one file"))
+                      "the reference manual and every guide above except ml, the "
+                      "stdlib declarations, and the examples in one file"))
     for name, desc in OPTIONAL_MODULES.items():
         lines.append(link(f"llms/stdlib/{name}.md", name, desc))
     lines.append(link("raylib/reference/types.html", "Raylib API reference",

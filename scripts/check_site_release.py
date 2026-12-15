@@ -128,27 +128,38 @@ def site_errors(site: Path, tag: str | None) -> list[str]:
     versions = set(re.findall(r">\s*(v\d+\.\d+\.\d+[-0-9A-Za-z.+]*|unreleased)\s*<", home.read_text(encoding="utf-8")))
     if tag and os.environ.get("IRON_VERSION", tag) == tag and versions != {tag}:
         errors.append(f"the landing page shows {sorted(versions) or 'no version'}; the latest release is {tag}")
-    marked: list[tuple[Path, str]] = []
+    # Lines that only an unreleased passage has: no released view of any source keeps them.
+    released_lines: set[str] = set()
+    hidden: list[tuple[Path, str]] = []
     for source in released_docs.site_sources():
         text = source.read_text(encoding="utf-8")
         if released_docs.problems(text):
             continue  # reported by the marker check
-        # A whole line of an unreleased passage, long enough to be told apart.
-        hidden = set(text.split("\n")) - set(released_docs.released_view(text).split("\n"))
-        for line in hidden:
-            plain = re.sub(r"<!--.*?-->|[`*_|\[\]()#]", "", line).strip()
-            if len(plain) >= 60 and "<" not in plain and "&" not in plain and '"' not in plain and "'" not in plain:
-                marked.append((source, plain))
+        view = set(released_docs.released_view(text).split("\n"))
+        released_lines |= view
+        hidden += [(source, line) for line in set(text.split("\n")) - view]
+    raw: list[tuple[Path, str]] = []    # as the Markdown copies would carry them
+    plain: list[tuple[Path, str]] = []  # as a page would show them
+    for source, line in hidden:
+        text = re.sub(r"<!--.*?-->", "", line).strip()
+        if len(text) < 50 or text in released_lines or any(text in kept for kept in released_lines if len(kept) > len(text)):
+            continue
+        raw.append((source, text))
+        shown = re.sub(r"[`*_|\[\]()#]", "", text).strip()
+        if shown == text and not re.search(r"[<>&\"']", shown):
+            plain.append((source, shown))
     pages = {page: page.read_text(encoding="utf-8") for page in sorted(site.rglob("*.html"))}
-    pages.update({page: page.read_text(encoding="utf-8") for page in sorted(site.glob("llms*.txt"))})
-    pages.update({page: page.read_text(encoding="utf-8") for page in sorted((site / "llms").glob("*.md"))})
-    for page, content in pages.items():
-        if "&lt;!-- unreleased" in content or "<!-- unreleased" in content or "<!-- released:" in content:
-            errors.append(f"{page.relative_to(site)}: a marker of an unreleased passage is published")
-        for source, plain in marked:
-            if plain in content:
-                errors.append(f"{page.relative_to(site)}: publishes an unreleased passage of {source.relative_to(REPO)}: {plain[:60]}...")
-                break
+    copies = {page: page.read_text(encoding="utf-8") for page in sorted(site.glob("llms*.txt"))}
+    copies.update({page: page.read_text(encoding="utf-8") for page in sorted((site / "llms").glob("*.md"))})
+    for group, lines in ((pages, plain), (copies, raw)):
+        for page, content in group.items():
+            if "&lt;!-- unreleased" in content or "<!-- unreleased" in content or "<!-- released:" in content:
+                errors.append(f"{page.relative_to(site)}: a marker of an unreleased passage is published")
+            for source, line in lines:
+                if line in content:
+                    errors.append(f"{page.relative_to(site)}: publishes an unreleased passage of "
+                                  f"{source.relative_to(REPO)}: {line[:60]}...")
+                    break
     return errors
 
 
