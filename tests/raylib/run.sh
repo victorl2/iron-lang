@@ -52,6 +52,8 @@ TIMEOUT_S=120
 
 WORK="$(mktemp -d -t iron-raylib-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
+# Where a test program writes its files.
+export IRON_RAYLIB_WORK="${WORK}"
 PASS=0; FAIL=0; SKIP=0
 
 need_display() {

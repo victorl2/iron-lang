@@ -38,5 +38,7 @@ Camera3D.screen_to_world_ray_ex: from true towards -z true
 Camera.world_to_screen: true
 Camera.screen_to_world: true
 Camera.matrix: true
+Image.text_ex without a font: valid false width 0
+Image.draw_text_ex without a font: 8 red 0
 Gamepad.get_name: ''
 Gamepad.set_mappings: 0

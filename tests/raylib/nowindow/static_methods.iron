@@ -90,6 +90,15 @@ func main() -> Int32 {
     println("Camera.screen_to_world: {close_to(back2.x, Float32(15.0)) and close_to(back2.y, Float32(10.0))}")
     println("Camera.matrix: {close_to(cam2.matrix().m0, Float32(2.0))}")
 
+    -- A font that did not load, and no window to take the default font
+    -- from: the text image is empty and the canvas is left as it was.
+    val no_font = Font.load("/nonexistent/font.ttf")
+    val no_text = Image.text_ex(no_font, "abc", Float32(20.0), Float32(1.0), WHITE)
+    println("Image.text_ex without a font: valid {no_text.is_valid()} width {no_text.width}")
+    val canvas = Image.color(Int32(8), Int32(8), BLACK).draw_text_ex(no_font, "abc", Vector2.zero(), Float32(20.0), Float32(1.0), WHITE)
+    println("Image.draw_text_ex without a font: {canvas.width} red {canvas.get_color(Int32(1), Int32(1)).r}")
+    canvas.unload()
+
     println("Gamepad.get_name: '{Gamepad.get_name(Int32(0))}'")
     println("Gamepad.set_mappings: {Gamepad.set_mappings("")}")
     return Int32(0)
