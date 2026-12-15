@@ -1,17 +1,22 @@
-import {execSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import react from '@vitejs/plugin-react';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 
-/** The release the site advertises: IRON_VERSION, else the latest tag. */
+/** The release the site advertises: IRON_VERSION, else the latest release tag. */
 function ironVersion(): string {
   if (process.env.IRON_VERSION) return process.env.IRON_VERSION;
   try {
-    return execSync('git describe --tags --abbrev=0', {cwd: repo, stdio: ['ignore', 'pipe', 'ignore']})
+    // The release main descends from, as pages.yml names it: never the rolling `dev` or a toolchain tag.
+    return execFileSync(
+      'git',
+      ['describe', '--first-parent', '--tags', '--match', 'v[0-9]*.[0-9]*.[0-9]*', '--abbrev=0'],
+      {cwd: repo, stdio: ['ignore', 'pipe', 'ignore']},
+    )
       .toString()
       .trim();
   } catch {
@@ -19,8 +24,35 @@ function ironVersion(): string {
   }
 }
 
+/**
+ * The Markdown the pages render is the released view of the source: what is
+ * marked as merged after the latest release is left out
+ * (scripts/released_docs.py, docs/dev/site-and-releases.md). One
+ * implementation, shared with the llms files and the released doc tests.
+ */
+function releasedDocs(): Plugin {
+  const script = path.join(repo, 'scripts', 'released_docs.py');
+  return {
+    name: 'iron-released-docs',
+    enforce: 'pre',
+    load(id) {
+      const [file, query] = id.split('?');
+      if (query !== 'raw' || !file.endsWith('.md')) return null;
+      this.addWatchFile(file);
+      this.addWatchFile(script);
+      let text: string;
+      try {
+        text = execFileSync('python3', [script, 'view', file], {encoding: 'utf8', maxBuffer: 1 << 28});
+      } catch (error) {
+        throw new Error(`the released view of ${file} could not be made (python3 is needed): ${String(error)}`);
+      }
+      return `export default ${JSON.stringify(text)}`;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [releasedDocs(), react()],
   define: {__IRON_VERSION__: JSON.stringify(ironVersion())},
   resolve: {alias: {'@repo': repo}},
   server: {fs: {allow: [repo]}},

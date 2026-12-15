@@ -14,7 +14,7 @@ import {GITHUB_REPO, type PageMeta} from '../site';
 
 export const meta: PageMeta = {
   title: 'Install Iron',
-  description: 'Install the Iron programming language on macOS or Linux with a single command.',
+  description: 'Install the Iron programming language on macOS, Linux or Windows with a single command.',
   path: '/install/',
 };
 
@@ -42,14 +42,15 @@ function useDetectedPlatform(): {platform: Platform; name: string} | null {
 const STEPS: LedgerRow[] = [
   {
     title: 'Downloads the latest release',
-    body: 'Fetches the correct pre-built binary for your OS and architecture from GitHub releases.',
+    body: 'Fetches the archive for your OS and architecture from GitHub releases and checks its SHA-256.',
   },
   {
-    title: 'Installs the binary',
+    title: 'Installs the compiler',
     body: (
       <>
-        Places the <Code size="inherit">iron</Code> executable in <Code size="inherit">~/.iron/bin</Code> and creates an env file at{' '}
-        <Code size="inherit">~/.iron/env</Code>.
+        Places <Code size="inherit">iron</Code> and <Code size="inherit">ironc</Code> in <Code size="inherit">~/.iron/bin</Code> and
+        the runtime and standard library in <Code size="inherit">~/.iron/lib</Code>. On macOS and Linux it creates an env
+        file at <Code size="inherit">~/.iron/env</Code>.
       </>
     ),
   },
@@ -57,8 +58,56 @@ const STEPS: LedgerRow[] = [
     title: 'Configures your PATH',
     body: (
       <>
-        Updates your shell profile (<Code size="inherit">.bashrc</Code>, <Code size="inherit">.zshrc</Code>, or <Code size="inherit">.bash_profile</Code>) to
-        source <Code size="inherit">~/.iron/env</Code> on startup.
+        On macOS and Linux, updates your shell profile (<Code size="inherit">.bashrc</Code>, <Code size="inherit">.zshrc</Code> or{' '}
+        <Code size="inherit">.bash_profile</Code>; <Code size="inherit">.profile</Code> when none of them exists) to source{' '}
+        <Code size="inherit">~/.iron/env</Code> on startup. On Windows, adds <Code size="inherit">%USERPROFILE%\.iron\bin</Code> to
+        the user PATH.
+      </>
+    ),
+  },
+  {
+    title: 'Installs the web SDK (macOS and Linux)',
+    body: (
+      <>
+        Clones and installs the Emscripten SDK into <Code size="inherit">~/.iron/emsdk</Code> for{' '}
+        <Code size="inherit">iron build --target=web</Code>, when <Code size="inherit">git</Code> is available. This is the
+        largest part of the installation.
+      </>
+    ),
+  },
+];
+
+const AFTERWARDS: LedgerRow[] = [
+  {
+    title: 'The C toolchain comes with the first build',
+    body: (
+      <>
+        Iron compiles through C with its own pinned LLVM. The first build downloads it to{' '}
+        <Code size="inherit">~/.iron/toolchain</Code> and checks its SHA-256;{' '}
+        <Code size="inherit">iron toolchain install</Code> does it ahead of time and{' '}
+        <Code size="inherit">iron --version</Code> shows whether it is there.
+      </>
+    ),
+  },
+  {
+    title: 'What the system provides',
+    body: (
+      <>
+        On Linux (x86_64, glibc 2.28 or newer), the C library development package (
+        <Code size="inherit">libc6-dev</Code> or <Code size="inherit">glibc-devel</Code>). On macOS, the Xcode command line
+        tools. On Windows, nothing more: the archive carries the runtime, so neither Visual Studio nor its Build
+        Tools is needed. <Code size="inherit">iron toolchain check</Code> tells what is missing.
+      </>
+    ),
+  },
+  {
+    title: 'A specific version, or the development build',
+    body: (
+      <>
+        Add <Code size="inherit">{'| sh -s -- --version <tag>'}</Code> in place of <Code size="inherit">| sh</Code> for one
+        release, or <Code size="inherit">--dev</Code> for the rolling build of main (needs Python 3). On Windows,
+        download <Code size="inherit">install.ps1</Code> and run it with <Code size="inherit">{'-Version <tag>'}</Code> or{' '}
+        <Code size="inherit">-Dev</Code>.
       </>
     ),
   },
@@ -72,7 +121,7 @@ const METHODS: LedgerRow[] = [
   },
   {
     title: 'Build from source',
-    body: 'Build the compiler yourself. Requires a C compiler and standard build tools.',
+    body: 'Build the compiler yourself. Requires CMake, Ninja and the pinned toolchain, which a script of the repository downloads.',
     link: ['Build instructions', `${GITHUB_REPO}/blob/main/INSTALL.md`],
   },
   {
@@ -129,9 +178,10 @@ export default function Install() {
                     <Link href={`${GITHUB_REPO}/blob/main/scripts/install.sh`} type="supporting">
                       install.sh
                     </Link>
-                    , which installs the <Code size="inherit">iron</Code> binary to <Code size="inherit">~/.iron/bin</Code> and configures your
-                    shell PATH. You may need to restart your terminal or run{' '}
-                    <Code size="inherit">source "$HOME/.iron/env"</Code> to get started.
+                    , which installs <Code size="inherit">iron</Code> and <Code size="inherit">ironc</Code> to{' '}
+                    <Code size="inherit">~/.iron/bin</Code> and configures your shell PATH. You may need to restart your
+                    terminal or run <Code size="inherit">source "$HOME/.iron/env"</Code> to get started; then{' '}
+                    <Code size="inherit">iron --version</Code> shows what is installed.
                   </Text>
                 </VStack>
               ) : (
@@ -153,9 +203,9 @@ export default function Install() {
                       install.ps1
                     </Link>
                     , which installs <Code size="inherit">iron.exe</Code> and <Code size="inherit">ironc.exe</Code> to{' '}
-                    <Code size="inherit">%USERPROFILE%\.iron\bin</Code> and adds it to your PATH. Compiling programs also needs
-                    the Visual Studio Build Tools (the “Desktop development with C++” workload); the C compiler
-                    itself is Iron’s own pinned toolchain, downloaded on first use.
+                    <Code size="inherit">%USERPROFILE%\.iron\bin</Code> and adds it to your PATH. Programs link against the
+                    runtime that ships in the archive, so neither Visual Studio nor its Build Tools is needed; the C
+                    compiler is Iron’s own pinned toolchain, downloaded on first use.
                   </Text>
                 </VStack>
               )}
@@ -168,7 +218,11 @@ export default function Install() {
         <Ledger rows={STEPS} isNumbered />
       </PageSection>
 
-      <PageSection title="Other installation methods" maxWidth={920}>
+      <PageSection title="After installing" maxWidth={920}>
+        <Ledger rows={AFTERWARDS} />
+      </PageSection>
+
+      <PageSection variant="muted" title="Other installation methods" maxWidth={920}>
         <Ledger rows={METHODS} />
       </PageSection>
     </SiteShell>

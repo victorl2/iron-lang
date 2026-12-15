@@ -34,6 +34,8 @@ Before a pull request merges, the quick subset must pass on the exact commit bei
 
 Bring a branch up to date with `git fetch origin && git rebase origin/main` (or by merging `origin/main` into it), never by committing your tree on top of a newer `main`. Before merging, read the file list of the pull request (`gh pr diff <n> --name-only`): every file in it should be one you meant to change. `scripts/ci/quick.sh` fails when the branch takes back what `main` merged shortly before it; a change that means to do so says `Undoes: <path>` in a commit message.
 
+The website describes the latest release, and it is built from `docs/` on `main`. When a change adds or changes something a page of the site says (a rule, a diagnostic, a library call), put the new text between `<!-- unreleased -->` and `<!-- /unreleased -->` so the site leaves it out until the next release; a correction of text that was wrong about the release needs no marker. See [docs/dev/site-and-releases.md](docs/dev/site-and-releases.md).
+
 If you cannot run a test or are unsure how to test something, say so in the PR. That is a good place to ask for guidance, not a reason to avoid contributing.
 
 ## Working together

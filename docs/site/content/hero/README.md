@@ -3,8 +3,10 @@
 `subset_sum.c.txt` and `subset_sum.asm.txt` are excerpts of what the compiler
 produces for `docs/examples/native_subset_sum.iron`, shown in the hero of the
 landing page, and `marks.json` holds the lines each highlight marks in them.
-They are snapshots: regenerate them when the example or the generated code
-changes. On Linux x86-64 with the pinned LLVM toolchain:
+They are snapshots of what the latest release produces: regenerate them with
+the released compiler when the example changes and when a release is cut
+(`scripts/check_site_release.sh` compares them on Linux x86-64, addresses
+aside). On Linux x86-64 with the pinned LLVM toolchain:
 
 ```sh
 cp docs/examples/native_subset_sum.iron subset_sum.iron
@@ -25,5 +27,5 @@ What the script keeps:
 - Assembly: the vector instructions of the AVX2 copy of `count_exact`, and
   the fused loop of `Iron_main`.
 
-The lines marked in the Iron source are written in
-`src/components/HeroProgram.tsx`.
+The lines marked in the Iron source are found by their text in
+`src/components/HeroProgram.tsx`, so they follow an edit of the example.

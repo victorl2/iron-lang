@@ -1,0 +1,124 @@
+# The site describes the latest release
+
+ironlang.dev is built from `main` on every push (`.github/workflows/pages.yml`)
+and renders the Markdown of `docs/` directly. `main` runs ahead of the latest
+release, so without care the site documents rules, codes and library calls
+that nobody who installed Iron has. The rule: **the site says what the latest
+release does.** `docs/` on main still describes main; what is not released
+yet is marked, and the site leaves it out until the next release.
+
+## What the site publishes
+
+| Source | Published as |
+|---|---|
+| `docs/language_definition.md`, `guide.md`, `borrow-checking.md`, `failure-convention.md`, `networking.md`, `json.md`, `crypto.md`, `mysql.md`, `simd.md`, `ml.md`, `foreign-libraries.md`, `raylib.md` | one page each (`GUIDE_PAGES` in `docs/site/src/site.ts`) and a Markdown copy under `/llms/` |
+| `docs/site/content/raylib-reference/*.md` | `/raylib/reference/<name>.html` |
+| `docs/llms/iron.md` | `/llms/iron.md` and `llms-full.txt` |
+| `docs/examples/*.iron`, `docs/site/content/samples/*.iron`, `docs/site/content/hero/*` | the landing page, `/llms/examples.md` |
+| `src/stdlib/*.iron` **as of the release tag** | `/llms/stdlib/<module>.md` |
+| `scripts/install.sh`, `scripts/install.ps1` | `/install.sh`, `/install.ps1` |
+| `docs/site/src/pages/*.tsx` | the landing, install and LSP pages |
+
+The version the landing page shows is the latest release tag
+(`git describe --first-parent`), set by `pages.yml`.
+
+## Writing about something that is not released
+
+When a pull request changes what a page of the site says, because it adds a
+rule, a diagnostic, a library call or changes behaviour, mark the new text:
+
+```text
+<!-- unreleased -->
+A function with a `var` parameter has no function value (`E0395`).
+<!-- /unreleased -->
+```
+
+The markers may sit on their own lines, around paragraphs and whole code
+blocks, or inside a line around part of it. Where the new text replaces what
+the release does, keep the released wording beside it, in a comment that
+GitHub hides and the site shows:
+
+```text
+`fill(n, v)` builds a list of `n` copies of `v`<!-- unreleased -->; a negative `n` panics<!-- /unreleased -->.
+
+<!-- unreleased -->The handle can be copied freely.<!-- /unreleased --><!-- released: The handle must not be copied. -->
+```
+
+A table row is marked from inside its cells; a line left with nothing but
+bars and spaces is dropped:
+
+```text
+| <!-- unreleased -->E0395 | a function with a `var` parameter used as a value<!-- /unreleased --> |
+```
+
+A marker inside a code fence is an error: mark the whole block from outside.
+A correction of text that was simply wrong about the release is not marked:
+it should reach the site at once.
+
+`scripts/released_docs.py` is the one implementation of this: the site build
+(`docs/site/vite.config.ts`), `scripts/build_llms.py` and the released doc
+tests all call it.
+
+```sh
+python3 scripts/released_docs.py list            # every marked passage
+python3 scripts/released_docs.py view FILE       # FILE as the site shows it
+python3 scripts/released_docs.py check           # the markers are well formed
+```
+
+## What checks it
+
+`scripts/check_site_release.py` is the check that the site describes the
+release:
+
+- **Static** (run by `scripts/check_site.py` on the built site, so by the
+  `docs-check`, `doc-test` and `pages` workflows): markers are well formed;
+  no page of the built site carries a marker or a marked passage; the
+  landing page shows the latest release tag; the syntax highlighter
+  (`docs/site/src/ironLanguage.ts`) knows exactly the keywords of manual
+  section 1.3 and of the lexer; the outputs the landing page shows are the
+  ones CI checks. `check_site.py` also resolves links to ironlang.dev and to
+  files of the repository on GitHub against the built site and the tree.
+- **With the released compiler** (run by `scripts/check_doc_examples.sh`,
+  so by the `doc-test` workflow, after the pass with the build of main):
+  `scripts/released_compiler.sh` downloads the archive of the latest release
+  and checks its SHA-256; every `iron` block of every source above, in its
+  released view, builds and runs with it, prints the output shown and fails
+  with the diagnostic shown; the featured examples print what the pages
+  show; every example and sample builds; on Linux x86-64 the generated C and
+  assembly of the landing page are what it produces.
+
+A sample that passes with main and fails with the release is either about
+something unreleased (mark the passage) or wrong for the release (fix it).
+`scripts/build_llms.py --check` fails when a module of `src/stdlib` or a
+page of the site has no llms copy.
+
+```sh
+python3 scripts/check_site_release.py                 # everything; downloads the release
+python3 scripts/check_site_release.py --compiler PATH  # with a compiler you have
+python3 scripts/check_site_release.py --static --site docs/site/dist
+python3 scripts/check_site_release.py --live          # the deployed site shows the release
+```
+
+## When a release is cut
+
+After the release is published (the tag is pushed and `release.yml` has
+uploaded the archives), in one pull request:
+
+```sh
+python3 scripts/released_docs.py release      # everything marked is now released
+python3 scripts/check_site_release.py --no-markers   # downloads the new release and checks the site's sources with it
+```
+
+Regenerate the hero excerpts if the check says they changed
+(`docs/site/content/hero/README.md`). Merging that pull request deploys the
+site; when nothing was marked and there is nothing to merge, deploy it by
+hand (`gh workflow run pages.yml --ref main`), since a tag push alone does
+not. Then:
+
+```sh
+python3 scripts/check_site_release.py --live
+```
+
+The markers are removed after the tag and not before it, so that the checks
+on main never compare unmarked text about the new release with the compiler
+of the old one.

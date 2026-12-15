@@ -12,7 +12,7 @@ import {GITHUB_REPO, type PageMeta} from '../site';
 export const meta: PageMeta = {
   title: 'Iron LSP: editor support',
   description:
-    "Iron's official Language Server Protocol implementation. Diagnostics, hover, goto-definition, completion, and rename for VSCode, Neovim, and Zed.",
+    "Iron's official Language Server Protocol implementation. Diagnostics, hover, goto-definition, completion, rename, formatting and debugging for VS Code, Neovim, and Zed.",
   path: '/lsp/',
 };
 
@@ -51,8 +51,18 @@ const FEATURES: LedgerRow[] = [
     title: 'Type Hierarchy & Code Actions',
     body: (
       <>
-        Walk supertypes and subtypes for any object. Quick fixes for common diagnostics. Format on save via{' '}
-        <Code size="inherit">ironc fmt</Code>.
+        Walk supertypes and subtypes for any object, and callers and callees of a function. Quick fixes for common
+        diagnostics. Formatting with the formatter of <Code size="inherit">iron fmt</Code>.
+      </>
+    ),
+  },
+  {
+    title: 'Run, Test & Debug',
+    body: (
+      <>
+        Run and Debug actions above <Code size="inherit">main</Code> and above each test block. Debugging goes
+        through <Code size="inherit">iron dap</Code>, on LLDB or GDB 14 or newer; <Code size="inherit">iron debug --check</Code>{' '}
+        tells whether the debugger is ready.
       </>
     ),
   },
@@ -60,20 +70,31 @@ const FEATURES: LedgerRow[] = [
 
 const EDITORS: LedgerRow[] = [
   {
-    title: 'VSCode',
+    title: 'VS Code',
     icon: <EditorIcon editor="vscode" />,
     body: (
       <>
-        Search “Iron LSP” in the Marketplace (coming soon). Until the publish lands, package the extension from{' '}
-        <Code size="inherit">editors/vscode</Code> (<Code size="inherit">npm run package</Code>) and install the resulting <Code size="inherit">.vsix</Code>.
+        Not in the Marketplace yet. Each release carries one extension file per platform,{' '}
+        <Code size="inherit">{'iron-lsp-<platform>-<version>.vsix'}</Code> for <Code size="inherit">linux-x64</Code>,{' '}
+        <Code size="inherit">darwin-arm64</Code>, <Code size="inherit">darwin-x64</Code> and{' '}
+        <Code size="inherit">win32-x64</Code>, with <Code size="inherit">ironls</Code> and the standard library inside. Download the
+        one for the machine VS Code runs on and install it with{' '}
+        <Code size="inherit">{'code --install-extension <file>'}</Code>. Editing works offline; running and debugging
+        need the Iron CLI.
       </>
     ),
-    link: ['VSCode extension', `${GITHUB_REPO}/tree/main/editors/vscode`],
+    link: ['Download from the latest release', `${GITHUB_REPO}/releases/latest`],
   },
   {
     title: 'Neovim',
     icon: <EditorIcon editor="neovim" />,
-    body: 'Built-in LSP client + the Iron filetype plugin. Drop the snippet from the Neovim README into your config.',
+    body: (
+      <>
+        Neovim 0.11.3 or newer: the built-in LSP client with the configuration in{' '}
+        <Code size="inherit">editors/neovim</Code>. Put that directory on the runtime path, call{' '}
+        <Code size="inherit">vim.lsp.enable('ironls')</Code>, and have <Code size="inherit">ironls</Code> on your PATH.
+      </>
+    ),
     link: ['Neovim setup', `${GITHUB_REPO}/tree/main/editors/neovim`],
   },
   {
@@ -81,8 +102,9 @@ const EDITORS: LedgerRow[] = [
     icon: <EditorIcon editor="zed" />,
     body: (
       <>
-        Search “Iron LSP” in the Zed extensions panel. The extension downloads <Code size="inherit">ironls</Code> from the matching
-        release and verifies its SHA-256.
+        Not in the Zed registry yet: install <Code size="inherit">editors/zed</Code> as a dev extension (Extensions, then
+        Install Dev Extension). It runs the <Code size="inherit">ironls</Code> of your settings or your PATH, and otherwise
+        downloads the one of the latest release and verifies its SHA-256.
       </>
     ),
     link: ['Zed extension', `${GITHUB_REPO}/tree/main/editors/zed`],
@@ -99,14 +121,14 @@ const CONFIGURATION: LedgerRow[] = [
     body: (
       <VStack gap={2}>
         <Text type="supporting" color="secondary">
-          If you’ve built <Code size="inherit">ironls</Code> locally and want your editor to use it instead of the downloaded
-          release binary, set the path override:
+          If you’ve built <Code size="inherit">ironls</Code> locally and want your editor to use it instead of the bundled or
+          downloaded one, set the path override:
         </Text>
         <List listStyle="disc" density="compact">
           <ListItem
             label={
               <Text type="supporting" color="secondary">
-                <Text weight="semibold">VSCode</Text>: <Code size="inherit">"iron.languageServer.path"</Code> in{' '}
+                <Text weight="semibold">VS Code</Text>: <Code size="inherit">"iron.languageServer.path"</Code> in{' '}
                 <Code size="inherit">settings.json</Code>
               </Text>
             }
@@ -114,8 +136,8 @@ const CONFIGURATION: LedgerRow[] = [
           <ListItem
             label={
               <Text type="supporting" color="secondary">
-                <Text weight="semibold">Neovim</Text>: pass <Code size="inherit">{'cmd = { "/path/to/ironls" }'}</Code> when
-                calling <Code size="inherit">vim.lsp.start</Code>
+                <Text weight="semibold">Neovim</Text>:{' '}
+                <Code size="inherit">{"vim.lsp.config('ironls', { cmd = { '/path/to/ironls' } })"}</Code>
               </Text>
             }
           />
@@ -135,9 +157,9 @@ const CONFIGURATION: LedgerRow[] = [
     title: 'Version pinning',
     body: (
       <>
-        Each editor extension declares a compatible <Code size="inherit">ironls</Code> version range. If your binary falls outside
-        the range, the extension refuses to spawn it and shows a notification, so your project never silently runs
-        against an incompatible server.
+        Each editor integration declares a compatible <Code size="inherit">ironls</Code> version range. If your binary falls outside
+        the range, the integration refuses to start it and says so, so your project never silently runs
+        against an incompatible server. Update the editor integration together with Iron.
       </>
     ),
   },
@@ -145,7 +167,8 @@ const CONFIGURATION: LedgerRow[] = [
     title: 'Logs',
     body: (
       <>
-        Set <Code size="inherit">iron_lsp_log_level</Code> to <Code size="inherit">debug</Code> for verbose output. Each editor exposes the LSP
+        Start <Code size="inherit">ironls</Code> with <Code size="inherit">--log-level=debug</Code> for verbose output; in VS Code
+        that is the setting <Code size="inherit">iron.languageServer.logLevel</Code>. Each editor exposes the server’s
         stderr stream through its standard logs panel. Use it when diagnosing startup or version-mismatch issues.
       </>
     ),
@@ -161,7 +184,7 @@ export default function Lsp() {
             Iron LSP
           </Heading>
           <Text type="large" color="secondary" textWrap="pretty">
-            Real-time language intelligence for <Code size="inherit">.iron</Code> files in VSCode, Neovim, and Zed.
+            Real-time language intelligence for <Code size="inherit">.iron</Code> files in VS Code, Neovim, and Zed.
             Diagnostics that match the compiler exactly, never a divergence between what your editor flags and what{' '}
             <Code size="inherit">ironc</Code> produces.
           </Text>
@@ -177,11 +200,12 @@ export default function Lsp() {
         maxWidth={920}
         subtitle={
           <>
-            The Iron installer tarball ships <Code size="inherit">iron</Code> and <Code size="inherit">ironc</Code>{' '}
-            only. <Code size="inherit">ironls</Code> is distributed separately as an{' '}
-            <Code size="inherit">{'ironls-v<version>'}</Code> tarball on each release. The Zed extension downloads
-            and verifies it automatically; VSCode and Neovim users point their config at a built or downloaded{' '}
-            <Code size="inherit">ironls</Code> binary (see Configuration below).
+            The Iron installer ships <Code size="inherit">iron</Code> and <Code size="inherit">ironc</Code>{' '}
+            only. The language server, <Code size="inherit">ironls</Code>, is published with each release as an{' '}
+            <Code size="inherit">{'ironls-v<version>-<platform>'}</Code> archive with its SHA-256 beside it, for Linux
+            x86_64, macOS (Apple silicon and Intel) and Windows x86_64. The VS Code extension file carries its own
+            copy, the Zed extension can download one, and Neovim runs the one on your PATH (see Configuration
+            below).
           </>
         }>
         <Ledger rows={EDITORS} />

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Check every Iron fence in the user-facing Markdown documentation.
+# Check every Iron fence in the user-facing Markdown documentation, with the
+# compiler given (a build of this tree), and then what the site publishes
+# with the compiler of the latest release (scripts/check_site_release.py):
+# the site describes the release, so its samples must be true for it.
+# IRON_SKIP_RELEASED_CHECK=1 leaves the second part out (no network).
 #
 # A document may opt into compile-only checking with a file-level marker:
 #   <!-- doctest-build-only: <reason> -->
@@ -14,7 +18,7 @@ IRON_BIN="$(cd "$(dirname "${IRON_BIN_ARG}")" && pwd)/$(basename "${IRON_BIN_ARG
 
 cd "${ROOT}"
 
-files=(README.md docs/*.md docs/llms/*.md)
+files=(README.md docs/*.md docs/llms/*.md docs/site/content/raylib-reference/*.md)
 checked_files=0
 checked_blocks=0
 
@@ -35,4 +39,22 @@ for file in "${files[@]}"; do
     checked_blocks=$((checked_blocks + blocks))
 done
 
+# The sample files the site shows that are not in a Markdown file.
+for sample in docs/site/content/samples/*.iron; do
+    [ -f "${sample}" ] || continue
+    out="$(mktemp -d -t iron-sample-XXXXXX)"
+    if ! (cd "${out}" && "${IRON_BIN}" build "${ROOT}/${sample}" -o "${out}/sample") > "${out}/log" 2>&1; then
+        echo "FAIL: ${sample} does not build"; cat "${out}/log"; rm -rf "${out}"; exit 1
+    fi
+    rm -rf "${out}"
+    echo "PASS ${sample} (built)"
+done
+
 echo "check_doc_examples OK: files=${checked_files} blocks=${checked_blocks}"
+
+if [ "${IRON_SKIP_RELEASED_CHECK:-0}" = 1 ]; then
+    echo "check_site_release skipped (IRON_SKIP_RELEASED_CHECK=1)"
+else
+    echo "=== the site's sources with the compiler of the latest release ==="
+    python3 scripts/check_site_release.py
+fi

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Cut the hero's C and assembly excerpts out of real compiler output.
 
-    hero_excerpts.py subset_sum.c main.asm kernel.asm
+    hero_excerpts.py subset_sum.c main.asm kernel.asm [OUT_DIR]
 
 The three inputs come from docs/examples/native_subset_sum.iron (see
 content/hero/README.md). Writes content/hero/subset_sum.c.txt,
 subset_sum.asm.txt and marks.json, the line numbers each highlight of the
-hero marks in those two files.
+hero marks in those two files; into OUT_DIR instead when it is given, which
+is how scripts/check_site_release.py compares them with the release's output.
 """
 import json
 import re
@@ -81,6 +82,9 @@ def asm_excerpt(main, kernel):
 
 
 def main():
+    global OUT
+    if len(sys.argv) > 4:
+        OUT = Path(sys.argv[4])
     c_path, main_path, kernel_path = (Path(p).read_text(encoding="utf-8") for p in sys.argv[1:4])
     c, c_marks = c_excerpt(c_path)
     asm, asm_marks = asm_excerpt(main_path, kernel_path)

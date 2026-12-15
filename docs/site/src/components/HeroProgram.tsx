@@ -35,6 +35,28 @@ type Stage = {
   marks: Record<Mark, {lines: number[]; says: string}>;
 };
 
+/**
+ * The lines of the Iron program a highlight marks, found by what they say, so
+ * that an edit of the example moves the marks with it. A highlight whose
+ * lines are no longer there stops the build instead of marking other lines.
+ */
+function sourceLines(...finders: ((lines: string[]) => number[])[]): number[] {
+  const lines = source.split('\n');
+  return finders.flatMap(find => {
+    const found = find(lines);
+    if (found.length === 0) throw new Error('a highlight of the hero program matches no line of native_subset_sum.iron');
+    return found;
+  });
+}
+const having = (text: string) => (lines: string[]) =>
+  lines.flatMap((line, index) => (line.includes(text) ? [index + 1] : []));
+/** The function that follows a directive: from the directive to its closing brace. */
+const functionAfter = (directive: string) => (lines: string[]) => {
+  const start = lines.findIndex(line => line.startsWith(directive));
+  const end = lines.findIndex((line, index) => index > start && line === '}');
+  return start < 0 || end < 0 ? [] : Array.from({length: end - start + 1}, (_, offset) => start + 1 + offset);
+};
+
 /*
  * The C and the assembly are excerpts of real compiler output, and the lines
  * marked in them come with the excerpts: content/hero/README.md.
@@ -50,15 +72,15 @@ const STAGES: Stage[] = [
     about: 'Six weights: how many subsets weigh exactly 9, and what is the best fit under 25?',
     marks: {
       comptime: {
-        lines: [3],
+        lines: sourceLines(having('comptime ')),
         says: 'subset_sums runs in the compiler. The program starts with all 64 sums in it.',
       },
       simd: {
-        lines: [6, 11, 12, 13, 14, 15],
+        lines: sourceLines(having('count_exact(SUMS'), functionAfter('//iron:multiversion')),
         says: 'One vector holds all 64 sums. Each CPU level gets its own copy of count_exact, picked on the first call.',
       },
       fused: {
-        lines: [7, 17, 22],
+        lines: sourceLines(having('.filter('), having('//iron:fusible')),
         says: 'Written as two calls, run as one loop with no list in between.',
       },
     },
