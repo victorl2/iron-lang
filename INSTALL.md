@@ -168,14 +168,20 @@ See [editors/vscode/README.md](editors/vscode/README.md).
 
 Quick start:
 
-- **From the VSCode Marketplace** (recommended — coming soon): search
-  **Iron LSP** (publisher `iron-lang`).
-- **From source** (until Marketplace publish lands):
+- **From the VS Code Marketplace**: search **Iron LSP** (publisher
+  `iron-lang`) and choose **Install Pre-Release Version**, or run
+  `code --install-extension iron-lang.iron-lsp --pre-release`. While Iron is
+  an alpha, every version there is a pre-release.
+- **From a release**: download `iron-lsp-<target>-<version>.vsix` for your
+  platform (`linux-x64`, `darwin-arm64`, `darwin-x64`, `win32-x64`) from the
+  [releases](https://github.com/victorl2/iron-lang/releases) and run
+  `code --install-extension` on the file.
+- **From source**: build `ironls`, then
   ```bash
   cd editors/vscode
-  npm install
-  npm run package      # produces iron-lsp-4.0.0-alpha.vsix
-  code --install-extension iron-lsp-4.0.0-alpha.vsix
+  npm ci
+  npm run package      # produces iron-lsp.vsix for this platform
+  code --install-extension iron-lsp.vsix
   ```
 
 Minimum VSCode: 1.92+.

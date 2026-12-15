@@ -1,20 +1,35 @@
 {
   "name": "iron-lsp",
   "displayName": "Iron LSP",
-  "description": "Iron language support for VSCode via ironls (LSP 3.17) with TextMate syntax highlighting.",
+  "description": "Iron language support: completion, diagnostics, navigation, formatting, tasks and debugging, with the ironls language server and the standard library included.",
   "publisher": "iron-lang",
-  "version": "8.0.0-alpha",
+  "version": "8.0.0",
   "license": "Apache-2.0",
   "icon": "icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/victorl2/iron-lang"
+    "url": "https://github.com/victorl2/iron-lang",
+    "directory": "editors/vscode"
   },
+  "homepage": "https://github.com/victorl2/iron-lang/tree/main/editors/vscode#readme",
+  "bugs": {
+    "url": "https://github.com/victorl2/iron-lang/issues"
+  },
+  "keywords": [
+    "iron",
+    "iron-lang",
+    "ironls",
+    "language server",
+    "debugger"
+  ],
   "engines": {
     "vscode": "^1.92.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers",
+    "Formatters",
+    "Snippets"
   ],
   "activationEvents": [
     "onLanguage:iron",
@@ -150,101 +165,7 @@
       {
         "type": "iron",
         "label": "Iron",
-        "semanticTokenScopes": [
-      {
-        "language": "iron",
-        "scopes": {
-          "type": [
-            "entity.name.type.iron"
-          ],
-          "class": [
-            "entity.name.type.iron"
-          ],
-          "enum": [
-            "entity.name.type.enum.iron"
-          ],
-          "interface": [
-            "entity.name.type.interface.iron"
-          ],
-          "enumMember": [
-            "variable.other.enummember.iron"
-          ],
-          "parameter": [
-            "variable.parameter.iron"
-          ],
-          "variable": [
-            "variable.other.readwrite.iron"
-          ],
-          "variable.readonly": [
-            "variable.other.constant.iron"
-          ],
-          "property": [
-            "variable.other.property.iron"
-          ],
-          "function": [
-            "entity.name.function.iron"
-          ],
-          "function.defaultLibrary": [
-            "support.function.iron"
-          ],
-          "type.defaultLibrary": [
-            "support.type.iron"
-          ],
-          "method": [
-            "entity.name.function.member.iron"
-          ]
-        }
-      }
-    ],
-    "taskDefinitions": [
-      {
-        "type": "iron",
-        "required": [
-          "command"
-        ],
-        "properties": {
-          "command": {
-            "type": "string",
-            "enum": [
-              "build",
-              "check",
-              "test"
-            ]
-          },
-          "file": {
-            "type": "string",
-            "description": "Source file. Check defaults to the active file. Build and test default to the package."
-          }
-        }
-      }
-    ],
-    "problemMatchers": [
-      {
-        "name": "iron",
-        "label": "Iron compiler",
-        "owner": "iron-task",
-        "source": "iron task",
-        "fileLocation": [
-          "autoDetect",
-          "${workspaceFolder}"
-        ],
-        "pattern": [
-          {
-            "regexp": "^(error|warning)\\[([EW]\\d+)\\]: (.*)$",
-            "severity": 1,
-            "code": 2,
-            "message": 3
-          },
-          {
-            "regexp": "^\\s*--> (.+):(\\d+):(\\d+)\\s*$",
-            "file": 1,
-            "line": 2,
-            "column": 3
-          }
-        ]
-      }
-    ],
-    "languages": ["iron"],
+        "languages": ["iron"],
         "configurationAttributes": {
           "launch": {
             "required": ["program"],
@@ -452,8 +373,7 @@
     "bundle": "node esbuild.mjs",
     "prepackage": "node prepackage.mjs",
     "compile": "tsc -p . --noEmit",
-    "package": "npm run bundle && node package.mjs",
-    "publish": "npm run prepackage && npm run bundle && vsce publish --no-dependencies",
+    "package": "node --test test/marketplace.test.mjs && npm run bundle && node package.mjs",
     "pretest:e2e": "tsc -p . --outDir out",
     "test:e2e": "npm run prepackage && npm run bundle && node ./out/test/runTest.js"
   },

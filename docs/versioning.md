@@ -10,6 +10,48 @@ Release tags use `vMAJOR.MINOR.PATCH` with an optional SemVer prerelease
 suffix. The release runbook describes the commit distance, build metadata
 and archive fallback in its [Versions section](dev/release-runbook.md#versions).
 
+## The VS Code Marketplace version
+
+The Visual Studio Marketplace accepts only `MAJOR.MINOR.PATCH`: it refuses
+`8.0.0-alpha`. A pre-release there is a flag on the package, not part of the
+version. A version number can be uploaded once, for ever.
+
+- **The extension of a tagged release carries the numbers of the tag.**
+  `v8.0.0-alpha` gives extension `8.0.0`; `v8.1.0` gives `8.1.0`.
+- **A tag with a pre-release suffix is packaged as a Marketplace
+  pre-release** (`vsce package --pre-release`); a tag without one as a
+  release. While every Iron release is an alpha, every Marketplace version is
+  a pre-release, and VS Code offers **Install Pre-Release Version**.
+- **The numbers of a tag are used once.** `v8.0.0` can never follow
+  `v8.0.0-alpha`, and `v8.0.0-beta` cannot either: both would need the
+  Marketplace number `8.0.0` a second time. The release after
+  `vX.Y.Z-alpha` takes higher numbers whether it is another alpha or the
+  first stable release. Every tag so far has had its own numbers.
+  `scripts/update_changelog_from_release.py` refuses a tag whose numbers
+  another tag already has.
+- **Tags only go up.** VS Code installs the highest version the Marketplace
+  has, so a release with lower numbers than one already uploaded would reach
+  nobody; it is not uploaded.
+- **A package cannot be corrected under the same number.** A defect in an
+  uploaded package is fixed by the next Iron release (a patch release if it
+  cannot wait).
+- **Development builds are never uploaded.** Their packages keep the
+  development version (`8.0.0-alpha.dev.13.g93780c6c`), are installed from
+  the `dev` release by the extension itself, and VS Code does not replace
+  an extension installed from a file with a Marketplace version.
+- `editors/vscode/package.json` holds the Marketplace version of the release
+  in `VERSION` (`8.0.0` for `8.0.0-alpha`); the release preparation changes
+  both, and `npm run package` fails when they disagree. The package build
+  takes the version from the `ironls` it bundles
+  (`editors/vscode/marketplace.mjs`), so a package can never claim a release
+  its server is not from.
+
+The versions the extension accepts for `ironls` and the Iron CLI
+(`ironLspCompatibleIronlsRange`) and the version in the status bar are those
+of Iron (`8.0.0-alpha`), not of the package.
+[Publishing the VS Code extension](dev/vscode-marketplace.md) has the
+procedure.
+
 ## Rationale
 
 Public release tags are immutable once published. Renaming `v1.0.0-alpha`

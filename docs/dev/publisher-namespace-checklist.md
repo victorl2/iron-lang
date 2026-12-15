@@ -32,86 +32,13 @@ notarytool hang).
 
 ---
 
-## VSCode Marketplace (EXT-05)
+## VS Code Marketplace
 
-### One-time setup
-
-1. Create (or reuse) an Azure DevOps organization:
-   [https://dev.azure.com](https://dev.azure.com). Organization name:
-   `iron-lang`. If `iron-lang` is taken, pick an alternate and document
-   it here.
-2. Create a Personal Access Token (PAT) scoped to **Marketplace: manage**:
-   - User Settings → Personal Access Tokens → New Token
-   - Organization: **All accessible organizations**
-   - Scopes: custom defined → **Marketplace → Manage**
-   - Expiration: 1 year
-3. Enable 2FA on the Azure DevOps account before first publish.
-4. Install `@vscode/vsce` 3.9+ locally:
-   ```bash
-   npm install -g @vscode/vsce
-   vsce --version    # expect 3.9.x+
-   ```
-5. Log in to the publisher namespace:
-   ```bash
-   vsce login iron-lang    # paste PAT when prompted
-   ```
-6. Claim the publisher name `iron-lang` via the Azure Marketplace
-   publisher management page:
-   [https://marketplace.visualstudio.com/manage](https://marketplace.visualstudio.com/manage).
-7. Store the PAT in the project owner's `pass` (password manager). Key
-   name: `vscode-marketplace/iron-lang/pat`.
-   **DO NOT** store the PAT in:
-   - the repository (even in `.gitignore`d files)
-   - GitHub secrets
-   - any CI configuration
-   - any shared team password manager
-
-### First publish (post Plan 06-06 merge + phase close)
-
-Prerequisites:
-- The real `v1.2.0-alpha.6` GitHub Release has been cut (see GitHub
-  Release section below)
-- The release workflow has produced per-platform `ironls` tarballs +
-  `.sha256` sidecars + `iron.wasm`
-- `editors/vscode/` builds green locally
-
-Commands:
-```bash
-cd editors/vscode
-npm ci
-npm run prepackage             # copies grammars/textmate/*.json in
-npm run bundle                 # esbuild → dist/extension.js
-npx vsce package --no-dependencies    # produces iron-lsp-0.1.0.vsix
-```
-
-Local smoke-test the `.vsix`:
-```bash
-code --install-extension iron-lsp-0.1.0.vsix
-# open a .iron file, confirm extension activates + highlights work
-code --uninstall-extension iron-lang.iron-lsp
-```
-
-Publish:
-```bash
-npx vsce publish --no-dependencies
-# or, with explicit PAT override if vsce login was not used:
-npx vsce publish --pat "$(pass show vscode-marketplace/iron-lang/pat)"
-```
-
-Verify the listing at:
-[https://marketplace.visualstudio.com/items?itemName=iron-lang.iron-lsp](https://marketplace.visualstudio.com/items?itemName=iron-lang.iron-lsp)
-
-### CI dry-run (per PR)
-
-Every PR touching `editors/vscode/**` or `grammars/textmate/**` exercises
-the `vscode-package-dryrun` job in `.github/workflows/ci.yml`:
-- `npm ci && npm run prepackage && npm run bundle`
-- `npx vsce package --no-dependencies --out iron-lsp.vsix`
-- Asserts `.vsix` size < 5 MB (Marketplace rejects larger)
-- Uploads the `.vsix` as a 7-day artifact for inspection
-
-The dry-run **never** needs the PAT (packaging alone does not). Real
-publish is manual only.
+See [Publishing the VS Code extension](vscode-marketplace.md): four platform
+packages attached to each release, uploaded by the owner on the Marketplace's
+management page, with Trusted Publishing from GitHub Actions as the automated
+path. Personal access tokens for the Marketplace were retired on 2026-12-01;
+none is created, stored or used.
 
 ---
 
@@ -310,10 +237,8 @@ Run this at the close of every Phase that produces a release:
 
 At least once a year (or immediately on suspected compromise):
 
-1. **VSCode PAT:**
-   - Azure DevOps → User Settings → Personal Access Tokens → regenerate
-   - `pass insert vscode-marketplace/iron-lang/pat` (overwrite)
-   - Smoke test: `vsce login iron-lang` with the new PAT
+1. **VS Code Marketplace:** nothing to rotate. No token exists; see
+   [Publishing the VS Code extension](vscode-marketplace.md).
 2. **Zed publish token:**
    - zed.dev account settings → regenerate token
    - `pass insert zed-registry/iron-lang/pat` (overwrite)

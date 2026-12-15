@@ -20,8 +20,10 @@ export async function testChannel(root: string, extension: string, options: Para
   const installed = path.join(root, 'installed');
   fs.mkdirSync(assets);
   fs.mkdirSync(path.join(stage, 'server/bin'), { recursive: true });
+  // An installed package has the names vsce gave these files.
+  const present = (...names: string[]) => names.find(name => fs.existsSync(path.join(extension, name)))!;
   for (const name of ['package.json', 'dist/extension.js', 'snippets', 'syntaxes', 'language-configuration.json',
-    'icon.png', 'README.md', 'LICENSE']) {
+    'icon.png', present('README.md', 'readme.md'), present('LICENSE', 'LICENSE.txt')]) {
     fs.mkdirSync(path.dirname(path.join(stage, name)), { recursive: true });
     fs.cpSync(path.join(extension, name), path.join(stage, name), { recursive: true });
   }

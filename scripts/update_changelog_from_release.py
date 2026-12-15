@@ -186,6 +186,43 @@ def prepend_entry(current: str, entry: str) -> str:
     return before + "\n\n" + entry.rstrip() + "\n\n" + after
 
 
+def tags_sharing_numbers(tag: str, tags: list[str]) -> list[str]:
+    """The other release tags that have the numbers of `tag`.
+
+    The Visual Studio Marketplace takes MAJOR.MINOR.PATCH only and takes a
+    number once, so v8.0.0 after v8.0.0-alpha could never be uploaded
+    (docs/versioning.md, "The VS Code Marketplace version").
+
+    >>> tags_sharing_numbers("v8.0.0", ["v7.0.0-alpha", "v8.0.0-alpha", "v8.0.0", "v8.0.10-alpha", "dev"])
+    ['v8.0.0-alpha']
+    >>> tags_sharing_numbers("v8.1.0-alpha", ["v8.0.0-alpha", "v8.1.0-alpha", "v18.1.0"])
+    []
+    """
+    numeric, _ = parse_tag(tag)
+    shared = []
+    for other in tags:
+        m = TAG_RE.match(other.strip())
+        if m and other.strip().startswith("v") and other.strip() != tag.strip() and m.group(1) == numeric:
+            shared.append(other.strip())
+    return shared
+
+
+def _validate_numbers_unused(tag: str) -> None:
+    """Refuse a tag whose numbers an existing tag of this clone already has."""
+    try:
+        listed = subprocess.run(["git", "tag", "-l", "v*"], cwd=REPO_ROOT, check=True,
+                                capture_output=True, text=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return  # not a clone, or no git: nothing to compare against
+    shared = tags_sharing_numbers(tag, listed)
+    if shared:
+        raise SystemExit(
+            f"ERROR: release tag {tag!r} has the numbers of {', '.join(shared)}. "
+            f"The numbers of a tag are used once: the VS Code Marketplace cannot take "
+            f"the same version twice. See docs/versioning.md."
+        )
+
+
 # ── CMakeLists.txt update ───────────────────────────────────────────────
 
 def update_cmake(text: str, numeric: str) -> str:
@@ -204,6 +241,7 @@ def main() -> int:
     args = p.parse_args()
 
     _validate_tag_format(args.tag)
+    _validate_numbers_unused(args.tag)
     numeric, display_full = parse_tag(args.tag)
     release = fetch_release(args.tag, args.repo)
 

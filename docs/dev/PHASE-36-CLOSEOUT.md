@@ -102,7 +102,7 @@ Total deviations: 8 editorial; 0 scope changes; 0 changes to compiler/runtime/LS
 - `docs/site/migration-v3-to-v4.md` — the user-facing migration guide.
 - `docs/dev/MILESTONE-V3.0-CLOSEOUT.md` — milestone-level companion document.
 - `docs/dev/PHASE-36-HUMAN-ACTION-CHECKLIST.md` — what the maintainer runs to actually ship.
-- Phase 36 playbooks: `docs/dev/PHASE-36-BRANCH-PROTECTION-PLAYBOOK.md`, `docs/dev/PHASE-36-TAG-PUSH-PLAYBOOK.md`, `docs/dev/PHASE-36-MACOS-NOTARIZE-PLAYBOOK.md`, `docs/dev/PHASE-36-VSCE-PUBLISH-PLAYBOOK.md`, `docs/dev/PHASE-36-ZED-PUBLISH-PLAYBOOK.md`.
+- Phase 36 playbooks: `docs/dev/PHASE-36-BRANCH-PROTECTION-PLAYBOOK.md`, `docs/dev/PHASE-36-TAG-PUSH-PLAYBOOK.md`, `docs/dev/PHASE-36-MACOS-NOTARIZE-PLAYBOOK.md`, `docs/dev/vscode-marketplace.md` (replaced `PHASE-36-VSCE-PUBLISH-PLAYBOOK.md`), `docs/dev/PHASE-36-ZED-PUBLISH-PLAYBOOK.md`.
 - `docs/dev/PHASE-35-CLOSEOUT.md` — Phase 35 corpus migration story (informs release notes "What's new" and the migration guide gallery).
 - `docs/dev/LSP-MEMORY-MODEL.md` — Phase 34 LSP surface reference (informs migration guide §6 quickfix table).
 - `docs/dev/STDLIB-CONTAINERS.md` — Phase 33 stdlib closeout (informs release notes stdlib section).
