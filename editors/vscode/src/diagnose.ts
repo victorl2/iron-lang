@@ -28,8 +28,8 @@ export async function runDiagnose(a: DiagnoseArgs): Promise<void> {
   const status = a.client?.isRunning() ? 'running' : 'not-started';
 
   const payload = [
-    'Iron LSP Diagnose Report',
-    '========================',
+    'Iron Diagnose Report',
+    '====================',
     `Timestamp:           ${now}`,
     `Extension version:   ${a.extensionVersion}`,
     `Editor:              VSCode ${vscode.version}`,

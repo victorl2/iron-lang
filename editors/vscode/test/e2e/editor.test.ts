@@ -256,6 +256,7 @@ suite('Iron editor providers', () => {
     await command('iron-lsp.restartServer');
     await command('iron-lsp.diagnose');
     const report = vscode.window.activeTextEditor!.document.getText();
+    assert.ok(report.startsWith('Iron Diagnose Report\n====================\n'), report);
     assert.match(report, /Status:\s+running/);
     assert.match(report, /Status bar:\s+Iron [\w.+-]+: Running/);
     if (process.env.IRON_VSCODE_EXTENSION_PATH) {

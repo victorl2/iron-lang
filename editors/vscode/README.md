@@ -1,10 +1,19 @@
-# Iron for Visual Studio Code
+# Iron Language for Visual Studio Code
 
-Open an `.iron` file for completion, hover documentation, signature help and diagnostics. Use **Go to Definition**, **Find All References**, **Rename Symbol**, the Outline and workspace symbol search to navigate a package. The extension also provides type hierarchy, inlay hints, semantic highlighting, folding, selection expansion, quick fixes, import organization and formatting. Open the package folder to include unopened files in workspace results.
+Basic language support for the [Iron programming language](https://github.com/victorl2/iron-lang). Open an `.iron` file to start.
+
+- **IntelliSense**: completion, hover documentation, signature help, inlay hints and semantic highlighting. **Go to Definition**, **Find All References**, **Rename Symbol**, the Outline, workspace symbol search and call and type hierarchy navigate a package.
+- **Debugging**: **Debug** above `main`, **F5** and the `iron` debug type, with breakpoints, Iron names in the call stack and Iron values.
+- **Linting**: the compiler's own errors and warnings as you type, with quick fixes, and the borrow checker's explanation of a diagnostic.
+- **Formatting**: **Format Document** and import organization, with the settings of the package's `iron.toml`.
+- **Unit tests**: **Run Test** and **Debug Test** above each named `test` block, and the **iron: test** task for the whole package.
+- **And more**: **Run** above `main`, build and check tasks with the compiler's errors in Problems, snippets, folding and selection expansion.
+
+Open the package folder to include unopened files in workspace results.
 
 ## Install
 
-Search for **Iron LSP** in the Extensions view, or run:
+Search for **Iron Language** in the Extensions view, or run:
 
 ```sh
 code --install-extension IronLanguage.iron-lsp --pre-release
@@ -32,7 +41,7 @@ Choose **Install Update**, then **Reload Window** to start the new bundled serve
 
 Set `iron.manageToolchain` to `true` to install the matching compiler and host runtime for Run, Test, Debug and Iron tasks. The extension verifies the size and SHA-256 of each download and stages it in VS Code global storage. Managed commands use a private home there for LLVM and compiler caches. An explicit `iron.debug.ironPath` takes priority. Both automatic installation and toolchain management default to off.
 
-The status bar and **Iron LSP: Diagnose** show the channel, running server and selected CLI. Click the status bar item to see update results, including a temporarily missing manifest during a release replacement. Editing with the installed build continues offline.
+The status bar and **Iron: Diagnose** show the channel, running server and selected CLI. Click the status bar item to see update results, including a temporarily missing manifest during a release replacement. Editing with the installed build continues offline.
 
 ## Write Iron
 
@@ -70,7 +79,7 @@ Use `val` for single-assignment bindings and `var` for mutable bindings. Functio
 
 ## Server and settings
 
-The status bar shows the server version and state. Click it to open the output channel. **Iron: Restart Language Server** rereads the executable path. **Iron LSP: Diagnose** opens a report with the resolved path, compatible version range and current session state.
+The status bar shows the server version and state. Click it to open the output channel. **Iron: Restart Language Server** rereads the executable path. **Iron: Diagnose** opens a report with the resolved path, compatible version range and current session state.
 
 | Setting | Purpose |
 | --- | --- |

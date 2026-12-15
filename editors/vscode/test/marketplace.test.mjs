@@ -49,3 +49,32 @@ test('the manifest, the source, the tests and the documentation name the Marketp
   for (const file of ['../README.md', '../../../INSTALL.md'])
     assert.ok(read(file).includes('code --install-extension ' + extensionId + ' --pre-release'), file);
 });
+
+test('the listing is Iron Language, and inside the editor the extension is Iron', () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  const manifest = JSON.parse(read('../package.json'));
+  assert.equal(manifest.displayName, 'Iron Language');
+  assert.equal(manifest.description, 'Basic language support for the Iron programming language. ' +
+    'IntelliSense, Debugging, linting, formatting, unit tests, and more');
+  assert.equal(manifest.contributes.configuration.title, 'Iron');
+  // The Command Palette shows "<category>: <title>": one prefix, and no two commands alike.
+  const shown = manifest.contributes.commands.map(({ category, title }) => {
+    assert.equal(category, 'Iron', title);
+    assert.doesNotMatch(title, /^Iron\b.*:|LSP/, title);
+    return category + ': ' + title;
+  });
+  assert.equal(new Set(shown).size, shown.length, shown.join(', '));
+  assert.ok(shown.includes('Iron: Diagnose'));
+  // What the description promises is in the package: tests run from the editor.
+  for (const command of ['iron.runTest', 'iron.debugTest'])
+    assert.ok(manifest.contributes.commands.some(entry => entry.command === command), command);
+  // The old name is gone from what a user reads, except in the history of the changelog.
+  assert.doesNotMatch(read('../package.json'), /Iron LSP/);
+  assert.doesNotMatch(read('../src/diagnose.ts'), /Iron LSP/);
+  assert.doesNotMatch(read('../README.md'), /Iron LSP/);
+  assert.match(read('../README.md'), /^# Iron Language for Visual Studio Code\n/);
+  for (const feature of ['IntelliSense', 'Debugging', 'Linting', 'Formatting', 'Unit tests'])
+    assert.ok(read('../README.md').includes('- **' + feature + '**'), feature);
+  assert.match(read('../CHANGELOG.md'), /^# Iron Language: VS Code extension changelog\n/);
+  assert.match(read('../../../INSTALL.md'), /search \*\*Iron Language\*\* \(publisher\s+`IronLanguage`\)/);
+});
