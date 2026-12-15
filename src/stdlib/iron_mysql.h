@@ -256,6 +256,25 @@ int64_t iron_mysql_test_statement_exchange(const uint8_t *wire, size_t wire_len,
                                            size_t sql_len,
                                            const Iron_MysqlValueList *params,
                                            Iron_MysqlTestBytes *written);
+/* Out of memory on demand. Counting from this call, the buffer growth
+ * number `after` of the client (0 is the next one) fails, once, as if the
+ * allocator had refused it; a negative `after` takes the failure back.
+ * Returns what was armed before: -1 when nothing was, which after an
+ * operation means that the failure took place. Process-wide: for
+ * single-threaded tests. */
+int64_t iron_mysql_test_fail_growth(int64_t after);
+/* Prepare `sql`, release statement `released_id` (its COM_STMT_CLOSE waits
+ * for the next command), execute with `params`, take back any armed growth
+ * failure, then ping. Returns the error of the prepare or the execute;
+ * *ping_code is the ping's. A command that is given up before it is sent
+ * must leave the close to travel with the ping. */
+Iron_MysqlError iron_mysql_test_abandoned_execute(const uint8_t *wire, size_t wire_len,
+                                                  size_t read_size, const char *sql,
+                                                  size_t sql_len,
+                                                  const Iron_MysqlValueList *params,
+                                                  uint32_t released_id,
+                                                  int64_t *ping_code,
+                                                  Iron_MysqlTestBytes *written);
 void iron_mysql_test_bytes_free(Iron_MysqlTestBytes *bytes);
 
 #endif /* IRON_MYSQL_H */
