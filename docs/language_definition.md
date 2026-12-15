@@ -603,7 +603,8 @@ own (`null`, `[]`, `weak null`, a variant without payload) takes the type
 of the other elements: `[Maybe.Nothing, Maybe.Just(1)]` is a
 `[Maybe[Int]]`, `[1, null]` an `[Int?]`.
 `fill(n, v)` builds a list of `n` copies of `v`<!-- released: . --><!-- unreleased -->; a negative `n` panics
-("fill with a negative count").<!-- /unreleased -->
+("fill with a negative count").
+<!-- /unreleased -->
 
 A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an
