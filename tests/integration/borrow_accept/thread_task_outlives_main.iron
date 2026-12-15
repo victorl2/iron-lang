@@ -1,0 +1,39 @@
+-- A task that nothing awaits is still running when `main` returns, and it
+-- reads the globals until the process ends: nothing may release them under
+-- it (#1929). The globals used to be released as soon as `main` returned,
+-- which the thread sanitizer reports as a race between the release and the
+-- task's reads. One bound spawn and one job of the worker pool.
+import atomic
+
+val hits = AtomicInt.new(0)
+val jobs = AtomicInt.new(0)
+val stop = AtomicInt.new(0)
+val name = shared Label("background work that goes on")
+
+object Label {
+    val text: String
+}
+
+//iron:borrow
+func start() {
+    val h = spawn("late") {
+        var n = 0
+        while stop.get() == 0 {
+            hits.add(1)
+            n += name.text.len()
+        }
+        return n
+    }
+    spawn("background") {
+        while stop.get() == 0 {
+            jobs.add(name.text.len())
+        }
+    }
+}
+
+func main() {
+    start()
+    while hits.get() == 0 or jobs.get() == 0 {
+    }
+    println("main ends")
+}
