@@ -1,0 +1,113 @@
+-- Calls made before any window exists, one per run. A call that needs the
+-- window stops the program with a message naming it (exit 134 is abort);
+-- queries, loads and unloads are left to raylib, which answers with zeros
+-- and invalid handles. Before the guards these were segmentation faults
+-- (Draw.begin, Mesh.cube, Model.load, Shader.get_location, Window.close),
+-- assertion failures inside GLFW (Window.set_title, Mouse.set_position)
+-- and a loop that never ended (Window.wait_time).
+-- cases: draw_begin draw_rectangle draw_text text_measure mesh_cube model_load material_default shader_location texture_draw set_title set_state mouse_set hide_cursor set_clipboard screenshot wait_time image_from_screen close no_display queries input loads unloads cpu_only
+
+import raylib
+import os
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.NONE)
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    if c == "draw_begin" { Draw.begin() }
+    if c == "draw_rectangle" { Draw.rectangle(Int32(1), Int32(1), Int32(8), Int32(8), RED) }
+    if c == "draw_text" { Draw.text("x", Int32(1), Int32(1), Int32(10), WHITE) }
+    if c == "text_measure" { println("{Text.measure("abc", Int32(20))}") }
+    if c == "mesh_cube" { val m = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))  m.unload() }
+    if c == "model_load" { val m = Model.load("tests/assets/models/cube.obj")  m.unload() }
+    if c == "material_default" { val m = Material.default()  m.unload() }
+    if c == "shader_location" { val s = Shader.load_from_memory("", "")  println("{s.get_location("x")}")  s.unload() }
+    if c == "texture_draw" { val t = Texture.load("tests/assets/none.png")  t.draw(Int32(0), Int32(0), WHITE)  t.unload() }
+    if c == "set_title" { Window.set_title("x") }
+    if c == "set_state" { Window.set_state(ConfigFlags.WINDOW_RESIZABLE) }
+    if c == "mouse_set" { Mouse.set_position(Int32(1), Int32(1)) }
+    if c == "hide_cursor" { Window.hide_cursor() }
+    if c == "set_clipboard" { Window.set_clipboard_text("x") }
+    if c == "screenshot" { Window.take_screenshot("/tmp/iron_raylib_never.png") }
+    if c == "wait_time" { Window.wait_time(0.01) }
+    if c == "image_from_screen" { val i = Window.load_image_from_screen()  i.unload() }
+    if c == "close" {
+        -- Nothing to close, twice.
+        Window.close()
+        Window.close()
+        println("closed nothing")
+    }
+    if c == "no_display" {
+        -- This test runs with no DISPLAY: the window cannot be opened. The
+        -- usual main loop then does not run, and closing is harmless.
+        Window.init(Int32(320), Int32(240), "no display")
+        println("ready {Window.is_ready()}")
+        var frames = 0
+        while not Window.should_close() {
+            Draw.begin()
+            Draw.end()
+            frames = frames + 1
+        }
+        println("frames {frames}")
+        Window.close()
+    }
+    if c == "queries" {
+        println("ready {Window.is_ready()} should_close {Window.should_close()}")
+        println("size {Window.get_screen_width()}x{Window.get_screen_height()} fps {Window.get_fps()} time {Window.get_time()} frame {Window.get_frame_time()}")
+        println("monitors {Window.get_monitor_count()} current {Window.get_current_monitor()} width {Window.get_monitor_width(Int32(0))} name '{Window.get_monitor_name(Int32(0))}' rate {Window.get_monitor_refresh_rate(Int32(0))}")
+        println("clipboard '{Window.get_clipboard_text()}' dpi {Window.get_window_scale_dpi().x}")
+        println("focused {Window.is_focused()} fullscreen {Window.is_fullscreen()} cursor hidden {Window.is_cursor_hidden()}")
+    }
+    if c == "input" {
+        println("key {Keyboard.is_down(KeyboardKey.A)} {Keyboard.is_pressed(KeyboardKey.A)} char {Keyboard.get_char_pressed()}")
+        val p = Mouse.get_position()
+        println("mouse {p.x},{p.y} button {Mouse.is_button_down(MouseButton.LEFT)} wheel {Mouse.get_wheel_move()}")
+        println("gamepad {Gamepad.is_available(Int32(0))} '{Gamepad.get_name(Int32(0))}' touch {Touch.get_point_count()} hold {Gestures.get_hold_duration()}")
+    }
+    if c == "loads" {
+        val img = Image.color(Int32(8), Int32(8), RED)
+        val t = Image.to_texture(img)
+        println("texture from image {t.is_valid()}")
+        t.unload()
+        val t2 = Texture.load("tests/assets/none.png")
+        println("texture from file {t2.is_valid()}")
+        t2.unload()
+        val rt = RenderTexture.load(Int32(8), Int32(8))
+        println("render texture {rt.is_valid()}")
+        rt.unload()
+        val s = Shader.load("", "tests/assets/shaders/grayscale.fs")
+        println("shader {s.is_valid()}")
+        s.unload()
+        val s2 = Shader.load_from_memory("", "")
+        println("shader from memory {s2.is_valid()}")
+        s2.unload()
+        val f = Font.default()
+        println("default font glyphs {f.glyphCount}")
+        img.unload()
+    }
+    if c == "unloads" {
+        -- Handles that were never loaded: unloading them does nothing.
+        val t = Texture.load("tests/assets/none.png")
+        t.unload()
+        val rt = RenderTexture.load(Int32(8), Int32(8))
+        rt.unload()
+        val s = Shader.load_from_memory("", "")
+        s.unload()
+        println("unloaded")
+    }
+    if c == "cpu_only" {
+        -- What needs no window keeps working without one.
+        val img = Image.checked(Int32(16), Int32(16), Int32(8), Int32(8), RED, BLUE)
+        val px = img.get_color(Int32(8), Int32(0))
+        println("image {img.width}x{img.height} pixel {px.r} {px.g} {px.b}")
+        img.unload()
+        val w = Wave.load("tests/assets/bounce.wav")
+        println("wave {w.is_valid()}")
+        w.unload()
+        println("text '{Text.to_upper("abc")}' {Text.codepoint_count("ação")}")
+        val v = Vector2.of(Float32(3.0), Float32(4.0))
+        println("length {v.length()} collide {Rectangle.of(Float32(0.0), Float32(0.0), Float32(2.0), Float32(2.0)).collides(Rectangle.of(Float32(1.0), Float32(1.0), Float32(2.0), Float32(2.0)))}")
+        println("file {Files.exists("tests/assets/bounce.wav")}")
+    }
+    println("returned")
+    return Int32(0)
+}

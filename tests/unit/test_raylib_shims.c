@@ -157,7 +157,10 @@ static void materials(void) {
         struct Iron_Material out = Iron_material_set_texture(receiver, &none, map, &no_texture);
         assert(memcmp(&out, &none, sizeof(out)) == 0);
     }
-    struct Iron_Material material = Iron_material_default(receiver);
+    /* A material with raylib's table of maps, made by hand:
+     * Material.default needs a window (#1786) and this test has none. */
+    struct Iron_Material material = {0};
+    material._maps = MemAlloc(12 * sizeof(struct Iron_MaterialMap));
     assert(material._maps != NULL);
     struct Iron_MaterialMap *maps = material._maps;
     struct Iron_Texture texture = {.id = 0, .width = 7, .height = 9, .mipmaps = 1, .format = 7};

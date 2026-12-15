@@ -351,6 +351,41 @@ Window.close()
 Matrix uniforms, texture samplers and the full `ShaderUniformDataType`
 enum are in the [Shader reference](https://ironlang.dev/raylib/reference/shader.html).
 
+## Without a window
+
+raylib keeps its OpenGL state, its window handle and its built-in font only
+while a window is open. A call that needs them when none is open (before
+`Window.init`, after `Window.close`, or after a `Window.init` that could
+not open a window because the machine has no display) stops the program
+and names the call:
+
+```text
+iron: Draw.rectangle needs a window, and none is open
+  hint: call it after Window.init() and before Window.close(); Window.is_ready() is false when the window could not be opened
+```
+
+That covers everything under `Draw`, drawing a texture, a font or a model,
+`Text.measure` (it uses the built-in font), generating a mesh, loading a
+model or a material, reading and writing shader uniforms, reading the
+screen back, and the calls that change the window or the pointer
+(`Window.set_title`, `Window.set_size`, `Mouse.set_position`,
+`Window.wait_time`, ...).
+
+What does not need the window keeps working without one: math, collision,
+`Image` (generation, drawing into an image, files), `Wave`, `Sound`,
+`Music` and `Audio`, the `Text` helpers, `Files`. And three kinds of call
+are left to raylib, which answers without touching what is gone:
+
+- queries: `Window.is_ready()` is false, `Window.should_close()` is true
+  (so the usual main loop does not run), sizes, monitors, keys and the
+  pointer read as zero;
+- loading a texture, a render texture, a shader or a font: the handle is
+  invalid, as it is for a missing file (`is_valid()`);
+- `unload()`, and `Window.close()` itself: unloading after the window
+  closed releases what is left, and closing twice does nothing.
+
+A window can be opened again after it was closed.
+
 ## Running without a person
 
 A program with the usual `while not Window.should_close()` loop can be run
