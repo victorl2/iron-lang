@@ -1,0 +1,81 @@
+-- Interface values given to foreign code (#2001): the interface is
+-- `threadsafe`, or the field that holds it carries the promise, so every
+-- object behind the value is proved safe to share where it is declared or
+-- stored. The manual gives an interface value no C layout, so the
+-- stand-in keeps the pointer it is given and hands it back to the program
+-- on threads of its own, where the methods of the value run, and joins
+-- its threads before it returns.
+import atomic
+
+threadsafe interface Listener {
+    func onQuote(lane: Int, seq: Int) -> Void
+    func id() -> Int
+}
+interface Sink {
+    func put(n: Int) -> Void
+}
+object Counting impl Listener {
+    val quotes: shared AtomicInt
+    val sum: shared AtomicInt
+    val note: threadsafe func(Int) -> Void
+    func onQuote(lane: Int, seq: Int) -> Void {
+        self.quotes.add(1)
+        self.sum.add(seq)
+        self.note(lane)
+    }
+    func id() -> Int { return 7 }
+}
+object Adding impl Sink {
+    val total: shared AtomicInt
+    func put(n: Int) -> Void { self.total.add(n) }
+}
+object Registration {
+    val sink: threadsafe Sink
+    val listener: Listener
+    val threads: Int
+}
+extern func flRunListener(listener: *unchecked Listener,
+                          call: threadsafe func(*unchecked Listener, Int, Int) -> Void,
+                          threads: Int, each: Int) -> Int
+extern func flRunRegistration(r: *unchecked Registration,
+                              call: threadsafe func(*unchecked Registration, Int, Int) -> Void,
+                              threads: Int, each: Int) -> Int
+
+//iron:noborrow: The stand-in joins every thread it starts before it returns, so the values lent for the call outlive every use.
+object Feed {
+    static func listener(l: Listener, threads: Int, each: Int) -> Int {
+        return flRunListener(Ptr.of(l), func(p: *unchecked Listener, lane: Int, seq: Int) {
+            p.onQuote(lane, seq)
+        }, threads, each)
+    }
+    static func registration(r: Registration, each: Int) -> Int {
+        return flRunRegistration(Ptr.of(r), func(p: *unchecked Registration, lane: Int, seq: Int) {
+            p.sink.put(seq)
+            p.listener.onQuote(lane, seq)
+        }, r.threads, each)
+    }
+}
+
+func main() {
+    val threads = 4
+    val each = 2000
+    val rounds = 25
+    val quotes = shared AtomicInt.new(0)
+    val sum = shared AtomicInt.new(0)
+    val noted = shared AtomicInt.new(0)
+    val total = shared AtomicInt.new(0)
+    var sent = 0
+    for round in range(rounds) {
+        sent += Feed.listener(Counting(quotes, sum, func(lane: Int) { noted.add(1) }), threads, each)
+        val r = Registration(Adding(total), Counting(quotes, sum, func(lane: Int) { noted.add(1) }), threads)
+        sent += Feed.registration(r, each)
+    }
+    val calls = 2 * rounds * threads
+    val series = each * (each - 1) / 2
+    assert(sent == calls * each, "the library's count of callbacks")
+    assert(quotes.get() == sent, "a callback was lost")
+    assert(noted.get() == sent, "a call of the function behind the value was lost")
+    assert(sum.get() == calls * series, "a sequence number was lost")
+    assert(total.get() == rounds * threads * series, "a value put in the sink was lost")
+    println("rounds {rounds} complete {quotes.get() == sent}")
+}

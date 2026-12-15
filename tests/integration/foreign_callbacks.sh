@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Functions handed to foreign code (#1452, #1981, manual 5.8).
+# Functions handed to foreign code (#1452, #1981, #2001, manual 5.8).
 #
 # 1. Reject: every tests/compile_fail/foreign_func_*.iron marks the lines
-#    that must be diagnosed with `// E0841` (a function type that is not
-#    `threadsafe`, written in an `extern func` parameter or held in a
-#    field or an enum payload of what the parameter hands over) or
-#    `// E0840` (a handler whose captures are not safe on several threads). Each fixture
+#    that must be diagnosed with `// E0841` (a function type or an
+#    interface type that is not `threadsafe`, written in an `extern func`
+#    parameter or held in a field or an enum payload of what the parameter
+#    hands over) or `// E0840` (a handler whose captures, or an object
+#    behind a `threadsafe` interface whose fields, are not safe on several
+#    threads). Each fixture
 #    must produce exactly those diagnostics and no other, in the default
 #    mode, with --borrow-check=on and with --borrow-check=strict: the rule
 #    belongs to the type checker and holds in every mode.
@@ -17,9 +19,10 @@
 #    foreign_callbacks/accept_hooks.iron does the same for handlers in the
 #    `threadsafe` fields of an object, passed by value and behind a
 #    pointer to foreign_callbacks/hooks_adapter.c, which calls them on
-#    four threads of its own.
-#    foreign_callbacks/known_gap_interface_value.iron (#2001) is still
-#    accepted.
+#    four threads of its own. foreign_callbacks/accept_listener.iron
+#    passes a `threadsafe interface` value and an object whose field
+#    promises one to foreign_callbacks/listener_adapter.c, which hands
+#    them back to the program on four threads of its own.
 # 3. The same programs and adapters built with the thread sanitizer must
 #    run without a report. Skipped, and said so, where a thread-sanitized
 #    program cannot be built or the sanitizer misses a known race.
@@ -48,24 +51,20 @@ for f in "${ROOT}"/tests/compile_fail/foreign_func_*.iron; do
     done
     count=$((count + 1))
 done
-[ "${count}" -ge 6 ] || fail "reject fixtures missing"
+[ "${count}" -ge 9 ] || fail "reject fixtures missing"
 
 tc="$("${IRONC}" toolchain path)/bin"
 [ -x "${tc}/clang" ] || fail "no toolchain clang at ${tc}"
 src="${HERE}/accept_stream.iron"
 hooks="${HERE}/accept_hooks.iron"
+listener="${HERE}/accept_listener.iron"
 for mode in "" --borrow-check=on --borrow-check=strict; do
     # shellcheck disable=SC2086
     out="$("${IRONC}" check ${mode} "${src}" 2>&1)" || { echo "${out}"; fail "accept_stream rejected ${mode}"; }
     # shellcheck disable=SC2086
     out="$("${IRONC}" check ${mode} "${hooks}" 2>&1)" || { echo "${out}"; fail "accept_hooks rejected ${mode}"; }
-done
-
-# The known gap (#2001), so that closing it is noticed here.
-for mode in "" --borrow-check=on --borrow-check=strict; do
     # shellcheck disable=SC2086
-    "${IRONC}" check ${mode} "${HERE}/known_gap_interface_value.iron" > /dev/null 2>&1 ||
-        fail "known_gap_interface_value is now rejected ${mode}: move it to tests/compile_fail (#2001)"
+    out="$("${IRONC}" check ${mode} "${listener}" 2>&1)" || { echo "${out}"; fail "accept_listener rejected ${mode}"; }
 done
 
 # build_adapter DIR C_FLAGS...: the adapter into DIR.
@@ -75,7 +74,9 @@ build_adapter() {
     "${tc}/clang" -std=gnu17 "$@" -I "${ROOT}/src" -c "${HERE}/adapter.c" -o "${dir}/adapter.o" &&
         "${tc}/llvm-ar" rcs "${dir}/libfcadapter.a" "${dir}/adapter.o" &&
         "${tc}/clang" -std=gnu17 "$@" -I "${ROOT}/src" -c "${HERE}/hooks_adapter.c" -o "${dir}/hooks_adapter.o" &&
-        "${tc}/llvm-ar" rcs "${dir}/libfhadapter.a" "${dir}/hooks_adapter.o"
+        "${tc}/llvm-ar" rcs "${dir}/libfhadapter.a" "${dir}/hooks_adapter.o" &&
+        "${tc}/clang" -std=gnu17 "$@" -I "${ROOT}/src" -c "${HERE}/listener_adapter.c" -o "${dir}/listener_adapter.o" &&
+        "${tc}/llvm-ar" rcs "${dir}/libfladapter.a" "${dir}/listener_adapter.o"
 }
 expected="cycles 25 complete true"
 expected_hooks="rounds 25 complete true"
@@ -93,6 +94,12 @@ done
 for run in 1 2 3; do
     out="$(./plain/hooks 2>&1)" || { echo "${out}"; fail "accept_hooks failed (run ${run})"; }
     [ "${out}" = "${expected_hooks}" ] || fail "accept_hooks printed [${out}]"
+done
+"${IRONC}" build --borrow-check=strict "-L${work}/plain" -lfladapter "${listener}" -o plain/listener \
+    > plain/listener.log 2>&1 || { cat plain/listener.log; fail "building accept_listener"; }
+for run in 1 2 3; do
+    out="$(./plain/listener 2>&1)" || { echo "${out}"; fail "accept_listener failed (run ${run})"; }
+    [ "${out}" = "${expected_hooks}" ] || fail "accept_listener printed [${out}]"
 done
 
 # The sanitizer, on a race it must find (as borrow_tsan.sh).
@@ -144,5 +151,15 @@ for run in 1 2 3; do
         fail "the thread sanitizer reports on accept_hooks"
     fi
     grep -qx "${expected_hooks}" tsan/out || { cat tsan/out; fail "sanitized accept_hooks output"; }
+done
+"${IRONC}" build "-L${work}/tsan" -lfladapter "${listener}" -o tsan/listener > tsan/listener.log 2>&1 ||
+    { cat tsan/listener.log; fail "sanitized build of accept_listener"; }
+for run in 1 2 3; do
+    ./tsan/listener > tsan/out 2>&1 || { cat tsan/out; fail "sanitized accept_listener failed (run ${run})"; }
+    if grep -q 'WARNING: ThreadSanitizer' tsan/out; then
+        grep -A30 'WARNING: ThreadSanitizer' tsan/out | head -80
+        fail "the thread sanitizer reports on accept_listener"
+    fi
+    grep -qx "${expected_hooks}" tsan/out || { cat tsan/out; fail "sanitized accept_listener output"; }
 done
 echo "foreign_callbacks OK (${count} reject fixtures in 3 modes, accept run plain and under the thread sanitizer)"
