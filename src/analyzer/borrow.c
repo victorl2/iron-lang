@@ -256,10 +256,17 @@ static void check_unit(Iron_BorrowResult *result, int u, Iron_Program *program,
                 for (int k = 0; k < found[i].step_count; k++)
                     iron_borrow_note_step(fn, found[i].steps[k].role, found[i].steps[k].span,
                                           found[i].steps[k].label);
-                iron_borrow_violation_labeled(fn, arena, diags, found[i].code, found[i].span,
-                                              found[i].message, found[i].label,
-                                              found[i].related_span, found[i].related_label,
-                                              found[i].hint);
+                /* An error of every build is one when it is replayed. */
+                if (found[i].always)
+                    iron_borrow_violation_always(fn, arena, diags, found[i].code, found[i].span,
+                                                 found[i].message, found[i].label,
+                                                 found[i].related_span, found[i].related_label,
+                                                 found[i].hint);
+                else
+                    iron_borrow_violation_labeled(fn, arena, diags, found[i].code, found[i].span,
+                                                  found[i].message, found[i].label,
+                                                  found[i].related_span, found[i].related_label,
+                                                  found[i].hint);
             }
             result->loaded++;
             fn->loaded = true;

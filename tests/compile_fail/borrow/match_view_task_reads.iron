@@ -1,5 +1,8 @@
 -- B3 (#1571): a task started in the arm reads the payload while the arm
--- replaces the subject.
+-- replaces the subject. The task waits first, so that the read comes after
+-- the change when the program is built without the check.
+import time
+
 enum Bag {
     Items([Int]),
     None,
@@ -10,6 +13,7 @@ func main() {
     match b {
         Bag.Items(xs) -> {
             val h = spawn("reader") {
+                Time.sleep(50)
                 println("{xs[0]}")
             }
             b = Bag.None

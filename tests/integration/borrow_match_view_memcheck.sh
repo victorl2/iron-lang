@@ -71,8 +71,8 @@ for f in "${TESTS}"/compile_fail/borrow/match_view_*.iron; do
     fi
     [ "${kind}" = always ] && always=$((always + 1))
 done
-[ "${always}" -ge 17 ] || fail "only ${always} fixtures that are errors on every build"
-[ "${pinned}" -ge 3 ] || fail "only ${pinned} fixtures stopped by a pin"
+[ "${always}" -ge 24 ] || fail "only ${always} fixtures that are errors on every build"
+[ "${pinned}" -ge 6 ] || fail "only ${pinned} fixtures stopped by a pin"
 [ "${may}" -ge 2 ] || fail "only ${may} fixtures of the default mode's limit"
 
 accepted=0
