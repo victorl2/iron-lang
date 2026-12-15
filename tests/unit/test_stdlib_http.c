@@ -103,7 +103,7 @@ static void *serve_one(void *arg) {
             wire = "HTTP/1.1 200 OK\r\nContent-Length: 123\r\n"
                    "Connection: close\r\n\r\n";
         }
-        Iron_TcpSocket socket = { accepted.connection.fd };
+        Iron_TcpSocket socket = { accepted.connection.fd, 0 };
         Iron_Result_Int_Error wr = Iron_net_tcp_send_bytes(
             socket, (const uint8_t *)wire, (int64_t)strlen(wire), TEST_IO_TIMEOUT_MS);
         ctx->error = wr.v1.code;

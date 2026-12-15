@@ -21,14 +21,28 @@ object NetError {
     val code: Int
 }
 
+-- A socket value is a small record that copies freely (into a task, a
+-- list, another variable); every copy names the same socket. `fd` is the
+-- descriptor, -1 when the operation that returned the value failed.
+-- `stamp` says which socket the value owns: the library sets it when it
+-- opens the socket, and an operation acts on the descriptor only while
+-- the socket is still open under that stamp. So once a socket is closed,
+-- through any copy, a second close does nothing and a read, write or
+-- accept through any copy fails with code 1013; none of them can reach a
+-- file or socket the program opened under the same number since.
+--
+-- A value written by hand takes stamp 0: it owns nothing, and an
+-- operation on it acts on whatever descriptor has the number `fd`.
 //iron:caps net
 object TcpSocket {
     val fd: Int
+    val stamp: Int
 }
 
 //iron:caps net
 object TcpListener {
     val fd: Int
+    val stamp: Int
 }
 
 //iron:caps net
@@ -41,7 +55,9 @@ patch object Net {
 }
 
 patch object TcpListener {
-    -- Listener accept / close
+    -- Listener accept / close. Closing a listener another task is
+    -- accepting on makes that accept return code 1013; a second close,
+    -- through this value or a copy, does nothing.
     static func accept(l: TcpListener, timeout: Int) -> (TcpSocket, NetError) {}
     static func close(l: TcpListener) {}
 }
@@ -51,15 +67,20 @@ patch object TcpSocket {
     -- immutable, binary-safe String; embedded zero bytes are preserved.
     static func read(s: TcpSocket, max_bytes: Int, timeout: Int) -> (String, NetError) {}
     static func write(s: TcpSocket, buf: String, timeout: Int) -> (Int, NetError) {}
+    -- Closes the socket. A second close, through this value or a copy,
+    -- does nothing; a read or write through one fails with code 1013, as
+    -- does one another task had in progress.
     static func close(s: TcpSocket) {}
 }
 
 -- ── Phase 59 P03: UDP + IP address types ──────────────────────────────
 --
--- UDP socket handle. Layout matches Iron_UdpSocket in iron_net.h.
+-- UDP socket handle. Layout matches Iron_UdpSocket in iron_net.h; `stamp`
+-- is as for TcpSocket.
 //iron:caps net
 object UdpSocket {
     val fd: Int
+    val stamp: Int
 }
 
 -- A received datagram and its sender. `data` is binary-safe, `address` is
@@ -132,7 +153,8 @@ patch object UdpSocket {
     -- positive, and the timeout is a single deadline budget in milliseconds.
     static func recvfrom(s: UdpSocket, max_bytes: Int, timeout: Int) -> UdpPacket {}
 
-    -- UdpSocket.close — idempotent (safe to call on an already-closed fd).
+    -- Closes the socket. A second close, through this value or a copy,
+    -- does nothing.
     static func close(s: UdpSocket) {}
 }
 

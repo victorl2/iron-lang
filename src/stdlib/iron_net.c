@@ -29,6 +29,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 
 #ifdef _WIN32
   #include <winsock2.h>
@@ -59,6 +60,7 @@
   #include <unistd.h>
   #include <fcntl.h>
   #include <poll.h>
+  #include <sched.h>
   #include <errno.h>
   #include <stdio.h>    /* snprintf for P03 udp_bind port_buf */
   typedef int iron_sock_t;
@@ -149,6 +151,15 @@ static Iron_NetError iron_net_err_from_last(void) {
 #endif
 }
 
+/* The error for a system error number read earlier with IRON_NET_LAST_ERR. */
+static Iron_NetError iron_net_err_of(int e) {
+#ifdef _WIN32
+    return iron_net_err_code(iron_net_translate_wsa(e));
+#else
+    return iron_net_err_code(iron_net_translate_errno(e));
+#endif
+}
+
 static Iron_NetError iron_net_err_none(void) {
     return iron_net_err_code(0);
 }
@@ -200,6 +211,231 @@ static int iron_net_poll(int64_t fd, short events, int timeout_ms) {
 #endif
 }
 
+/* ── Which socket value owns an open descriptor (#1905) ─────────────────
+ *
+ * A TcpSocket, TcpListener or UdpSocket is a small record that a program
+ * copies freely: into a task, a list, a second variable. The record used
+ * to be the descriptor number alone, so a close through one copy left
+ * every other copy naming a number the system hands out again at the next
+ * open, and a second close, a read or a write through such a copy acted
+ * on a file or socket of another part of the program.
+ *
+ * So every socket this module opens is registered, and the value carries
+ * the stamp of its registration next to the number. An operation acts on
+ * the descriptor only while it is registered under that stamp:
+ *
+ *   - close ends the registration; a later close, read, write, accept,
+ *     send or receive through any copy does nothing to any descriptor and
+ *     reports IRON_ERR_NET_CLOSED;
+ *   - an operation in progress pins the registration, and the descriptor
+ *     is closed only when the last pin is released, so the number cannot
+ *     be handed out again while another thread is inside recv or poll on
+ *     it. The close shuts the socket down and the waits below run in
+ *     slices, so a task blocked on a socket another task closed returns
+ *     within one slice with IRON_ERR_NET_CLOSED.
+ *
+ * A stamp is (generation << 24) | (slot + 1): the slot finds the entry,
+ * the generation makes every registration differ from all earlier ones of
+ * that slot. Entries are never freed, only reused, so a pin stays valid
+ * without the lock.
+ *
+ * A value with stamp 0 and a descriptor >= 0 was not made by this module:
+ * it names a descriptor it does not own (the http, websocket and mysql
+ * modules manage theirs themselves and call the engines below this way).
+ * Operations on it act on that number, as they always did. */
+
+#define IRON_NET_SLOT_BITS   24
+#define IRON_NET_SLOT_MASK   (((int64_t)1 << IRON_NET_SLOT_BITS) - 1)
+#define IRON_NET_WAIT_CLOSED (-2)
+#define IRON_NET_WAIT_SLICE_MS 100
+
+typedef struct IronNetOwned {
+    int64_t    fd;
+    int64_t    stamp;     /* 0: the slot is free */
+    int64_t    users;     /* operations in progress (under the lock) */
+    atomic_int closing;   /* close was called; the descriptor closes when users is 0 */
+    int64_t    next_free; /* slot index, -1: none */
+} IronNetOwned;
+
+static atomic_flag    g_net_lock = ATOMIC_FLAG_INIT;
+static IronNetOwned **g_net_slots;
+static int64_t        g_net_slot_count;
+static int64_t        g_net_slot_cap;
+static int64_t        g_net_free = -1;
+static int64_t        g_net_generation;
+
+static void net_lock(void) {
+    while (atomic_flag_test_and_set_explicit(&g_net_lock, memory_order_acquire)) {
+#ifdef _WIN32
+        Sleep(0);
+#else
+        sched_yield();
+#endif
+    }
+}
+static void net_unlock(void) {
+    atomic_flag_clear_explicit(&g_net_lock, memory_order_release);
+}
+
+/* Registers a descriptor this module just opened: its stamp, or 0 when
+ * there is no memory for the entry (the caller closes the descriptor). */
+static int64_t iron_net_own(int64_t fd) {
+    if (fd < 0) return 0;
+    int64_t stamp = 0;
+    net_lock();
+    int64_t slot = g_net_free;
+    if (slot >= 0) {
+        g_net_free = g_net_slots[slot]->next_free;
+    } else if (g_net_slot_count < IRON_NET_SLOT_MASK) {
+        if (g_net_slot_count == g_net_slot_cap) {
+            int64_t cap = g_net_slot_cap ? g_net_slot_cap * 2 : 64;
+            IronNetOwned **grown = (IronNetOwned **)realloc(
+                g_net_slots, (size_t)cap * sizeof(*grown));
+            if (grown) {
+                g_net_slots = grown;
+                g_net_slot_cap = cap;
+            }
+        }
+        if (g_net_slot_count < g_net_slot_cap) {
+            IronNetOwned *fresh = (IronNetOwned *)calloc(1, sizeof(*fresh));
+            if (fresh) {
+                slot = g_net_slot_count++;
+                g_net_slots[slot] = fresh;
+            }
+        }
+    }
+    if (slot >= 0) {
+        IronNetOwned *e = g_net_slots[slot];
+        g_net_generation++;
+        stamp = (g_net_generation << IRON_NET_SLOT_BITS) | (slot + 1);
+        e->fd = fd;
+        e->stamp = stamp;
+        e->users = 0;
+        e->next_free = -1;
+        atomic_store_explicit(&e->closing, 0, memory_order_release);
+    }
+    net_unlock();
+    return stamp;
+}
+
+/* The entry `stamp` names while the value still owns `fd`, else NULL.
+ * Call with the lock held. */
+static IronNetOwned *net_find_locked(int64_t fd, int64_t stamp) {
+    int64_t slot = (stamp & IRON_NET_SLOT_MASK) - 1;
+    if (stamp <= 0 || slot < 0 || slot >= g_net_slot_count) return NULL;
+    IronNetOwned *e = g_net_slots[slot];
+    if (e->stamp != stamp || e->fd != fd) return NULL;
+    return e;
+}
+
+/* Ends the registration. Call with the lock held and no user left; the
+ * caller closes the descriptor after unlocking. */
+static void net_release_locked(IronNetOwned *e) {
+    int64_t slot = (e->stamp & IRON_NET_SLOT_MASK) - 1;
+    e->stamp = 0;
+    e->next_free = g_net_free;
+    g_net_free = slot;
+}
+
+/* Starts an operation on a socket value. Returns 0 when the operation may
+ * act on `fd`: *own is the pinned registration (release it with
+ * iron_net_unpin), or NULL for a value that owns nothing (stamp 0).
+ * Otherwise the error code of the operation: the value never held a
+ * socket, or the socket it held was closed. */
+static int iron_net_pin(int64_t fd, int64_t stamp, IronNetOwned **own) {
+    *own = NULL;
+    if (fd < 0) return IRON_ERR_NET_BAD_FD;
+    if (stamp == 0) return 0;
+    int code = IRON_ERR_NET_CLOSED;
+    net_lock();
+    IronNetOwned *e = net_find_locked(fd, stamp);
+    if (e && !atomic_load_explicit(&e->closing, memory_order_acquire)) {
+        e->users++;
+        *own = e;
+        code = 0;
+    }
+    net_unlock();
+    return code;
+}
+
+static void iron_net_unpin(IronNetOwned *own) {
+    if (!own) return;
+    int64_t to_close = -1;
+    net_lock();
+    own->users--;
+    if (own->users == 0 && atomic_load_explicit(&own->closing, memory_order_acquire)) {
+        to_close = own->fd;
+        net_release_locked(own);
+    }
+    net_unlock();
+    if (to_close >= 0) IRON_NET_CLOSE(to_close);
+}
+
+static bool iron_net_closing(const IronNetOwned *own) {
+    return own && atomic_load_explicit(&((IronNetOwned *)own)->closing,
+                                       memory_order_acquire) != 0;
+}
+
+/* Closes the socket of a value. Only the first close of a registration
+ * does anything; `wake` shuts the socket down first even when no
+ * operation is in progress (a listener, see Iron_tcplistener_close). */
+static void iron_net_close_value(int64_t fd, int64_t stamp, bool wake) {
+    if (fd < 0) return;
+    if (stamp == 0) {
+        /* Not a socket of this module: the caller names the descriptor. */
+        if (wake) {
+#ifdef _WIN32
+            shutdown((SOCKET)fd, SD_BOTH);
+#else
+            shutdown((int)fd, SHUT_RDWR);
+#endif
+        }
+        IRON_NET_CLOSE(fd);
+        return;
+    }
+    bool close_now = false;
+    net_lock();
+    IronNetOwned *e = net_find_locked(fd, stamp);
+    if (!e || atomic_load_explicit(&e->closing, memory_order_acquire)) {
+        net_unlock();
+        return;
+    }
+    atomic_store_explicit(&e->closing, 1, memory_order_release);
+    /* Under the lock the descriptor is still this registration's: an
+     * unpin closes it only after it saw `closing` under the same lock. */
+    if (wake || e->users > 0) {
+#ifdef _WIN32
+        shutdown((SOCKET)fd, SD_BOTH);
+#else
+        shutdown((int)fd, SHUT_RDWR);
+#endif
+    }
+    if (e->users == 0) {
+        net_release_locked(e);
+        close_now = true;
+    }
+    net_unlock();
+    if (close_now) IRON_NET_CLOSE(fd);
+}
+
+/* iron_net_poll for an operation on a pinned socket: waits in slices and
+ * returns IRON_NET_WAIT_CLOSED once another holder of the value closed
+ * it. Closing a descriptor does not wake a poll on it, and the shutdown
+ * does not wake every kind of socket on every system. */
+static int iron_net_wait(int64_t fd, short events, int timeout_ms,
+                         const IronNetOwned *own) {
+    if (!own) return iron_net_poll(fd, events, timeout_ms);
+    for (;;) {
+        if (iron_net_closing(own)) return IRON_NET_WAIT_CLOSED;
+        int slice = timeout_ms > IRON_NET_WAIT_SLICE_MS ? IRON_NET_WAIT_SLICE_MS : timeout_ms;
+        int rc = iron_net_poll(fd, events, slice);
+        if (iron_net_closing(own)) return IRON_NET_WAIT_CLOSED;
+        if (rc != 0) return rc;
+        timeout_ms -= slice;
+        if (timeout_ms <= 0) return 0;
+    }
+}
+
 /* ── Iron_Net_tcp_listen_result equivalent ───────────────────────────── */
 
 /* Build a service string from an integer port so getaddrinfo(AI_NUMERICSERV)
@@ -238,9 +474,10 @@ static bool iron_net_host_ok(const Iron_String *host) {
     return n == 0 || memchr(iron_string_cstr(host), '\0', n) == NULL;
 }
 
-Iron_Result_TcpListener_Error Iron_net_tcp_listen(Iron_String host, int64_t port) {
+Iron_Result_TcpListener_Error iron_net_tcp_listen_raw(Iron_String host, int64_t port) {
     Iron_Result_TcpListener_Error out;
     out.v0.fd = -1;
+    out.v0.stamp = 0;
     out.v1    = iron_net_err_none();
 
     if (!iron_net_port_ok(port)) {
@@ -325,11 +562,24 @@ Iron_Result_TcpListener_Error Iron_net_tcp_listen(Iron_String host, int64_t port
     return out;
 }
 
+Iron_Result_TcpListener_Error Iron_net_tcp_listen(Iron_String host, int64_t port) {
+    Iron_Result_TcpListener_Error out = iron_net_tcp_listen_raw(host, port);
+    if (out.v0.fd < 0) return out;
+    out.v0.stamp = iron_net_own(out.v0.fd);
+    if (out.v0.stamp == 0) {
+        IRON_NET_CLOSE(out.v0.fd);
+        out.v0.fd = -1;
+        out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
+    }
+    return out;
+}
+
 /* ── Iron_Net_tcp_dial — non-blocking connect with deadline ──────────── */
 
-Iron_Result_TcpSocket_Error Iron_net_tcp_dial(Iron_String host, int64_t port, int64_t timeout) {
+Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port, int64_t timeout) {
     Iron_Result_TcpSocket_Error out;
     out.v0.fd = -1;
+    out.v0.stamp = 0;
     out.v1    = iron_net_err_none();
 
     if (!iron_net_port_ok(port)) {
@@ -463,11 +713,30 @@ Iron_Result_TcpSocket_Error Iron_net_tcp_dial(Iron_String host, int64_t port, in
     return out;
 }
 
+/* A connection this module opened becomes a TcpSocket that owns it. */
+static Iron_Result_TcpSocket_Error iron_net_own_socket(Iron_Result_TcpSocket_Error out) {
+    if (out.v0.fd < 0) return out;
+    out.v0.stamp = iron_net_own(out.v0.fd);
+    if (out.v0.stamp == 0) {
+        IRON_NET_CLOSE(out.v0.fd);
+        out.v0.fd = -1;
+        out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
+    }
+    return out;
+}
+
+Iron_Result_TcpSocket_Error Iron_net_tcp_dial(Iron_String host, int64_t port, int64_t timeout) {
+    return iron_net_own_socket(iron_net_tcp_dial_raw(host, port, timeout));
+}
+
 /* ── accept with deadline ────────────────────────────────────────────── */
 
-Iron_Result_TcpSocket_Error Iron_tcplistener_accept(Iron_TcpListener l, int64_t timeout) {
+static Iron_Result_TcpSocket_Error iron_net_accept_engine(int64_t lfd,
+                                                          const IronNetOwned *own,
+                                                          int64_t timeout) {
     Iron_Result_TcpSocket_Error out;
     out.v0.fd = -1;
+    out.v0.stamp = 0;
     out.v1    = iron_net_err_none();
 
     Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout);
@@ -475,7 +744,7 @@ Iron_Result_TcpSocket_Error Iron_tcplistener_accept(Iron_TcpListener l, int64_t 
     for (;;) {
         struct sockaddr_storage ss;
         socklen_t sslen = sizeof(ss);
-        iron_sock_t cfd = accept((iron_sock_t)l.fd, (struct sockaddr*)&ss, &sslen);
+        iron_sock_t cfd = accept((iron_sock_t)lfd, (struct sockaddr*)&ss, &sslen);
         if (cfd != IRON_INVALID_SOCK) {
             iron_net_set_nonblocking((int64_t)cfd);
             out.v0.fd = (int64_t)cfd;
@@ -483,12 +752,16 @@ Iron_Result_TcpSocket_Error Iron_tcplistener_accept(Iron_TcpListener l, int64_t 
             return out;
         }
         int e = IRON_NET_LAST_ERR();
+        if (iron_net_closing(own)) {
+            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
+            return out;
+        }
         if (e != IRON_NET_EWOULDBLOCK
 #ifndef _WIN32
             && e != EAGAIN && e != EINTR
 #endif
             ) {
-            out.v1 = iron_net_err_from_last();
+            out.v1 = iron_net_err_of(e);
             return out;
         }
         int rem = Iron_deadline_remaining_ms(dl);
@@ -498,10 +771,13 @@ Iron_Result_TcpSocket_Error Iron_tcplistener_accept(Iron_TcpListener l, int64_t 
         }
         /* Wait in slices: a listener closed by another task (the shutdown
          * pattern of the guide) is noticed within one slice even where
-         * closing it does not wake the poll (macOS); the next accept then
-         * fails on the closed descriptor. */
-        int rc = iron_net_poll(l.fd, POLLIN, rem > 100 ? 100 : rem);
+         * closing it does not wake the poll (macOS). */
+        int rc = iron_net_wait(lfd, POLLIN, rem > 100 ? 100 : rem, own);
         if (rc == 0) continue;
+        if (rc == IRON_NET_WAIT_CLOSED) {
+            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
+            return out;
+        }
         if (rc < 0) {
             out.v1 = iron_net_err_from_last();
             return out;
@@ -510,7 +786,31 @@ Iron_Result_TcpSocket_Error Iron_tcplistener_accept(Iron_TcpListener l, int64_t 
     }
 }
 
+Iron_Result_TcpSocket_Error Iron_tcplistener_accept(Iron_TcpListener l, int64_t timeout) {
+    IronNetOwned *own;
+    int refused = iron_net_pin(l.fd, l.stamp, &own);
+    if (refused) {
+        Iron_Result_TcpSocket_Error out;
+        out.v0.fd = -1;
+        out.v0.stamp = 0;
+        out.v1 = iron_net_err_code(refused);
+        return out;
+    }
+    Iron_Result_TcpSocket_Error out = iron_net_accept_engine(l.fd, own, timeout);
+    iron_net_unpin(own);
+    /* A listener that owns nothing accepts for a module that manages the
+     * descriptors itself: the connection is not registered either. */
+    return l.stamp != 0 ? iron_net_own_socket(out) : out;
+}
+
 /* ── Raw recv/send work engines ──────────────────────────────────────── */
+
+static Iron_Result_Int_Error iron_net_recv_engine(int64_t fd, const IronNetOwned *own,
+                                                  uint8_t *buf, int64_t cap,
+                                                  int64_t timeout);
+static Iron_Result_Int_Error iron_net_send_engine(int64_t fd, const IronNetOwned *own,
+                                                  const uint8_t *buf, int64_t len,
+                                                  int64_t timeout);
 
 Iron_Result_Int_Error Iron_net_tcp_recv_bytes(Iron_TcpSocket s,
                                                 uint8_t *buf,
@@ -522,20 +822,46 @@ Iron_Result_Int_Error Iron_net_tcp_recv_bytes(Iron_TcpSocket s,
 
     if (!buf || cap <= 0) return out;
 
+    IronNetOwned *own;
+    int refused = iron_net_pin(s.fd, s.stamp, &own);
+    if (refused) {
+        out.v1 = iron_net_err_code(refused);
+        return out;
+    }
+    out = iron_net_recv_engine(s.fd, own, buf, cap, timeout);
+    iron_net_unpin(own);
+    return out;
+}
+
+static Iron_Result_Int_Error iron_net_recv_engine(int64_t fd,
+                                                  const IronNetOwned *own,
+                                                  uint8_t *buf,
+                                                  int64_t cap,
+                                                  int64_t timeout) {
+    Iron_Result_Int_Error out;
+    out.v0 = 0;
+    out.v1 = iron_net_err_none();
+
     Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout);
 
     for (;;) {
 #ifdef _WIN32
-        int n = recv((SOCKET)s.fd, (char*)buf, (int)cap, 0);
+        int n = recv((SOCKET)fd, (char*)buf, (int)cap, 0);
 #else
-        ssize_t n = recv((int)s.fd, (char*)buf, (size_t)cap, 0);
+        ssize_t n = recv((int)fd, (char*)buf, (size_t)cap, 0);
 #endif
+        int e = n < 0 ? IRON_NET_LAST_ERR() : 0;
+        /* What the socket reports once another holder closed it (an end
+         * of stream, a reset) is that close, not something the peer did. */
+        if (n <= 0 && iron_net_closing(own)) {
+            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
+            return out;
+        }
         if (n >= 0) {
             out.v0 = (int64_t)n;
             out.v1 = iron_net_err_none();
             return out;
         }
-        int e = IRON_NET_LAST_ERR();
 #ifndef _WIN32
         if (e == EINTR) continue;
 #endif
@@ -544,7 +870,7 @@ Iron_Result_Int_Error Iron_net_tcp_recv_bytes(Iron_TcpSocket s,
             && e != EAGAIN
 #endif
             ) {
-            out.v1 = iron_net_err_from_last();
+            out.v1 = iron_net_err_of(e);
             return out;
         }
         int rem = Iron_deadline_remaining_ms(dl);
@@ -552,9 +878,13 @@ Iron_Result_Int_Error Iron_net_tcp_recv_bytes(Iron_TcpSocket s,
             out.v1 = iron_net_err_timeout();
             return out;
         }
-        int rc = iron_net_poll(s.fd, POLLIN, rem);
+        int rc = iron_net_wait(fd, POLLIN, rem, own);
         if (rc == 0) {
             out.v1 = iron_net_err_timeout();
+            return out;
+        }
+        if (rc == IRON_NET_WAIT_CLOSED) {
+            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
             return out;
         }
         if (rc < 0) {
@@ -574,20 +904,44 @@ Iron_Result_Int_Error Iron_net_tcp_send_bytes(Iron_TcpSocket s,
 
     if (!buf || len <= 0) return out;
 
+    IronNetOwned *own;
+    int refused = iron_net_pin(s.fd, s.stamp, &own);
+    if (refused) {
+        out.v1 = iron_net_err_code(refused);
+        return out;
+    }
+    out = iron_net_send_engine(s.fd, own, buf, len, timeout);
+    iron_net_unpin(own);
+    return out;
+}
+
+static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
+                                                  const IronNetOwned *own,
+                                                  const uint8_t *buf,
+                                                  int64_t len,
+                                                  int64_t timeout) {
+    Iron_Result_Int_Error out;
+    out.v0 = 0;
+    out.v1 = iron_net_err_none();
+
     Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout);
 
     for (;;) {
 #ifdef _WIN32
-        int n = send((SOCKET)s.fd, (const char*)buf, (int)len, 0);
+        int n = send((SOCKET)fd, (const char*)buf, (int)len, 0);
 #else
-        ssize_t n = send((int)s.fd, (const char*)buf, (size_t)len, 0);
+        ssize_t n = send((int)fd, (const char*)buf, (size_t)len, 0);
 #endif
+        int e = n < 0 ? IRON_NET_LAST_ERR() : 0;
+        if (n < 0 && iron_net_closing(own)) {
+            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
+            return out;
+        }
         if (n >= 0) {
             out.v0 = (int64_t)n;
             out.v1 = iron_net_err_none();
             return out;
         }
-        int e = IRON_NET_LAST_ERR();
 #ifndef _WIN32
         if (e == EINTR) continue;
 #endif
@@ -596,7 +950,7 @@ Iron_Result_Int_Error Iron_net_tcp_send_bytes(Iron_TcpSocket s,
             && e != EAGAIN
 #endif
             ) {
-            out.v1 = iron_net_err_from_last();
+            out.v1 = iron_net_err_of(e);
             return out;
         }
         int rem = Iron_deadline_remaining_ms(dl);
@@ -604,9 +958,13 @@ Iron_Result_Int_Error Iron_net_tcp_send_bytes(Iron_TcpSocket s,
             out.v1 = iron_net_err_timeout();
             return out;
         }
-        int rc = iron_net_poll(s.fd, POLLOUT, rem);
+        int rc = iron_net_wait(fd, POLLOUT, rem, own);
         if (rc == 0) {
             out.v1 = iron_net_err_timeout();
+            return out;
+        }
+        if (rc == IRON_NET_WAIT_CLOSED) {
+            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
             return out;
         }
         if (rc < 0) {
@@ -680,11 +1038,11 @@ Iron_Result_Int_Error Iron_tcpsocket_write(Iron_TcpSocket s, Iron_String buf, in
     return out;
 }
 
-/* ── close — idempotent via the fd>=0 check ─────────────────────────── */
+/* ── close: the first close of a socket closes it, a later one through
+ * any copy of the value does nothing (iron_net_close_value) ─────────── */
 
 void Iron_tcpsocket_close(Iron_TcpSocket s) {
-    if (s.fd < 0) return;
-    IRON_NET_CLOSE(s.fd);
+    iron_net_close_value(s.fd, s.stamp, false);
 }
 
 /* Close a connection the peer may still be writing to (a server that
@@ -721,17 +1079,11 @@ void iron_net_lingering_close(int64_t fd) {
 }
 
 void Iron_tcplistener_close(Iron_TcpListener l) {
-    if (l.fd < 0) return;
     /* Wake a task blocked in accept on this listener (the guide's
      * shutdown pattern: close the server to wake the accept loop). close
      * alone leaves a poll() in another thread waiting for its timeout on
      * Linux; shutdown makes the socket readable and accept fail. */
-#ifdef _WIN32
-    shutdown((SOCKET)l.fd, SD_BOTH);
-#else
-    shutdown((int)l.fd, SHUT_RDWR);
-#endif
-    IRON_NET_CLOSE(l.fd);
+    iron_net_close_value(l.fd, l.stamp, true);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -897,6 +1249,7 @@ Iron_String Iron_ipv6addr_format(Iron_IPv6Addr a) {
 Iron_Result_UdpSocket_NetError Iron_net_udp_bind(Iron_String host, int64_t port) {
     Iron_Result_UdpSocket_NetError out;
     out.v0.fd = -1;
+    out.v0.stamp = 0;
     out.v1    = iron_net_err_none();
 
     if (!iron_net_port_ok(port)) {
@@ -975,14 +1328,19 @@ Iron_Result_UdpSocket_NetError Iron_net_udp_bind(Iron_String host, int64_t port)
         return out;
     }
 
+    out.v0.stamp = iron_net_own((int64_t)bound_fd);
+    if (out.v0.stamp == 0) {
+        IRON_NET_CLOSE((int64_t)bound_fd);
+        out.v1 = iron_net_err_code(IRON_ERR_NET_NO_MEMORY);
+        return out;
+    }
     out.v0.fd = (int64_t)bound_fd;
     out.v1    = iron_net_err_none();
     return out;
 }
 
 void Iron_udpsocket_close(Iron_UdpSocket s) {
-    if (s.fd < 0) return;
-    IRON_NET_CLOSE(s.fd);
+    iron_net_close_value(s.fd, s.stamp, false);
 }
 
 /* ── UDP sendto: flat impl shared between v4 and v6 helpers ────────────── */
@@ -1049,6 +1407,13 @@ static Iron_Result_Int_NetError iron_udp_sendto_flat(Iron_UdpSocket s,
     size_t      blen  = iron_string_byte_len(&buf);
     const char *bytes = iron_string_cstr(&buf);
 
+    IronNetOwned *own;
+    int refused = iron_net_pin(s.fd, s.stamp, &own);
+    if (refused) {
+        out.v1 = iron_net_err_code(refused);
+        return out;
+    }
+
     for (;;) {
 #ifdef _WIN32
         int n = sendto((SOCKET)s.fd, bytes, (int)blen, 0,
@@ -1060,9 +1425,13 @@ static Iron_Result_Int_NetError iron_udp_sendto_flat(Iron_UdpSocket s,
         if (n >= 0) {
             out.v0 = (int64_t)n;
             out.v1 = iron_net_err_none();
-            return out;
+            break;
         }
         int e = IRON_NET_LAST_ERR();
+        if (iron_net_closing(own)) {
+            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
+            break;
+        }
 #ifndef _WIN32
         if (e == EINTR) continue;
 #endif
@@ -1071,24 +1440,30 @@ static Iron_Result_Int_NetError iron_udp_sendto_flat(Iron_UdpSocket s,
             && e != EAGAIN
 #endif
             ) {
-            out.v1 = iron_net_err_from_last();
-            return out;
+            out.v1 = iron_net_err_of(e);
+            break;
         }
         int rem = Iron_deadline_remaining_ms(dl);
         if (rem <= 0) {
             out.v1 = iron_net_err_timeout();
-            return out;
+            break;
         }
-        int rc = iron_net_poll(s.fd, POLLOUT, rem);
+        int rc = iron_net_wait(s.fd, POLLOUT, rem, own);
         if (rc == 0) {
             out.v1 = iron_net_err_timeout();
-            return out;
+            break;
+        }
+        if (rc == IRON_NET_WAIT_CLOSED) {
+            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
+            break;
         }
         if (rc < 0) {
             out.v1 = iron_net_err_from_last();
-            return out;
+            break;
         }
     }
+    iron_net_unpin(own);
+    return out;
 }
 
 Iron_Result_Int_NetError Iron_net_udp_sendto_v4(Iron_UdpSocket s,
@@ -1154,10 +1529,40 @@ static void iron_udp_recv_set_sender(Iron_UdpRecvResult *out,
     }
 }
 
+static Iron_UdpRecvResult iron_net_udp_recv_engine(Iron_UdpSocket s,
+                                                   const IronNetOwned *own,
+                                                   uint8_t       *buf,
+                                                   int64_t        cap,
+                                                   int64_t        timeout);
+
 Iron_UdpRecvResult Iron_net_udp_recvfrom_bytes(Iron_UdpSocket s,
                                                 uint8_t       *buf,
                                                 int64_t        cap,
                                                 int64_t        timeout) {
+    /* Arguments the engine refuses are refused before the socket is looked at. */
+    bool valid = buf && cap > 0 && (uint64_t)cap <= (uint64_t)INT_MAX;
+    IronNetOwned *own = NULL;
+    int refused = valid ? iron_net_pin(s.fd, s.stamp, &own) : 0;
+    if (refused) {
+        Iron_UdpRecvResult out;
+        out.nbytes      = 0;
+        out.addr_family = 0;
+        out.addr_bytes  = iron_string_from_literal("", 0);
+        out.addr_zone   = iron_string_from_literal("", 0);
+        out.port        = 0;
+        out.err         = iron_net_err_code(refused);
+        return out;
+    }
+    Iron_UdpRecvResult out = iron_net_udp_recv_engine(s, own, buf, cap, timeout);
+    iron_net_unpin(own);
+    return out;
+}
+
+static Iron_UdpRecvResult iron_net_udp_recv_engine(Iron_UdpSocket s,
+                                                   const IronNetOwned *own,
+                                                   uint8_t       *buf,
+                                                   int64_t        cap,
+                                                   int64_t        timeout) {
     Iron_UdpRecvResult out;
     out.nbytes      = 0;
     out.addr_family = 0;
@@ -1207,6 +1612,10 @@ Iron_UdpRecvResult Iron_net_udp_recvfrom_bytes(Iron_UdpSocket s,
         }
 
         int e = IRON_NET_LAST_ERR();
+        if (iron_net_closing(own)) {
+            out.err = iron_net_err_code(IRON_ERR_NET_CLOSED);
+            return out;
+        }
 #ifdef _WIN32
         /* Winsock reports a truncated datagram as SOCKET_ERROR but still
          * fills the caller's buffer and sender address. */
@@ -1227,7 +1636,7 @@ Iron_UdpRecvResult Iron_net_udp_recvfrom_bytes(Iron_UdpSocket s,
             && e != EAGAIN
 #endif
             ) {
-            out.err = iron_net_err_from_last();
+            out.err = iron_net_err_of(e);
             return out;
         }
         int rem = Iron_deadline_remaining_ms(dl);
@@ -1235,9 +1644,13 @@ Iron_UdpRecvResult Iron_net_udp_recvfrom_bytes(Iron_UdpSocket s,
             out.err = iron_net_err_timeout();
             return out;
         }
-        int rc = iron_net_poll(s.fd, POLLIN, rem);
+        int rc = iron_net_wait(s.fd, POLLIN, rem, own);
         if (rc == 0) {
             out.err = iron_net_err_timeout();
+            return out;
+        }
+        if (rc == IRON_NET_WAIT_CLOSED) {
+            out.err = iron_net_err_code(IRON_ERR_NET_CLOSED);
             return out;
         }
         if (rc < 0) {

@@ -512,6 +512,15 @@ before it); a read returns what one receive gives, never more than
 `max_bytes` (a large limit does not allocate a large buffer). Ports outside
 0..65535 are invalid arguments (1024), never clamped or wrapped.
 
+A `TcpSocket`, `TcpListener` or `UdpSocket` is a small value that copies
+freely, into a task or a list; every copy names the same socket. Closing
+it through any copy closes it for all of them: a second close does
+nothing, and a read, write, accept, send or receive through any copy fails
+with code `1013`, also one that another task had in progress (it returns
+within a tenth of a second). None of them can reach a file or socket the
+program opened since, even when the system gave it the same descriptor
+number.
+
 ## UDP
 
 Bind datagram sockets, send to typed IPv4 or IPv6 addresses, and receive a

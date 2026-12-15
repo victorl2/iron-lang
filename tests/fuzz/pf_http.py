@@ -480,7 +480,7 @@ class HttpGen(SegProgram):
                  f'    val acc = HttpServer.accept({srv2}, 10000)',
                  '    if acc.error != 0 {', '        return acc.error', '    }',
                  '    val req = HttpConnection.read_request(acc.connection, 8192, 8192, 5000)',
-                 f'    val (n, we) = TcpSocket.write(TcpSocket(acc.connection.fd), {self.raw_lit(resp)}, 5000)',
+                 f'    val (n, we) = TcpSocket.write(TcpSocket(acc.connection.fd, 0), {self.raw_lit(resp)}, 5000)',
                  '    HttpConnection.close(acc.connection)', '    return we.code', '}',
                  f'val {v} = Http.request("GET", "http://127.0.0.1:{{HttpServer.port({srv2})}}/raw", "", "", 1048576, 5000)']
         if valid:

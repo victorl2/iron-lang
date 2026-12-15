@@ -33,7 +33,7 @@ func main() {
     println("{dns6.code} {lit6.len()} {dnsn.code != 0} {none.len()}")
 
     var port = 0
-    var listener = TcpListener(-1)
+    var listener = TcpListener(-1, 0)
     var p = 34611
     while port == 0 and p < 34700 {
         val (cand, ce) = Net.tcp_listen("127.0.0.1", p)

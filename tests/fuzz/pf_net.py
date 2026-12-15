@@ -70,7 +70,7 @@ func listen_any() -> (TcpListener, Int) {
         p = 20000 + (p - 20000 + 7919) % 40000
         tries += 1
     }
-    return (TcpListener(-1), -1)
+    return (TcpListener(-1, 0), -1)
 }
 
 func udp_any() -> (UdpSocket, Int) {
@@ -84,7 +84,7 @@ func udp_any() -> (UdpSocket, Int) {
         p = 20000 + (p - 20000 + 7919) % 40000
         tries += 1
     }
-    return (UdpSocket(-1), -1)
+    return (UdpSocket(-1, 0), -1)
 }
 
 func addrs_text(addrs: [Address]) -> String {
@@ -109,7 +109,7 @@ func udp6_any() -> (UdpSocket, Int) {
         p = 20000 + (p - 20000 + 7919) % 40000
         tries += 1
     }
-    return (UdpSocket(-1), -1)
+    return (UdpSocket(-1, 0), -1)
 }
 
 func write_all(s: TcpSocket, data: String, chunk: Int) -> Int {
@@ -380,7 +380,7 @@ class NetGen(StdGen):
                                  'le.code', 'be.code'],
                      [1024, 0, 0, 0, 0, 1024, -1, 1024, 1004])
         elif k == 'badfd':
-            code += ['val s = TcpSocket(-1)', 'val (d, re) = TcpSocket.read(s, 10, 10)',
+            code += ['val s = TcpSocket(-1, 0)', 'val (d, re) = TcpSocket.read(s, 10, 10)',
                      'val (w, we) = TcpSocket.write(s, "x", 10)', 'TcpSocket.close(s)']
             self.raw(code, out, ['re.code', 'we.code'], [1015, 1015])
         else:
