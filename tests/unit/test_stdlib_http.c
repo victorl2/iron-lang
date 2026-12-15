@@ -908,6 +908,104 @@ void test_http_client_pool_bounds_concurrent_connections(void) {
     Iron_httpserver_close(server.server);
 }
 
+/* ── #1909: an HttpClient is the number of a registration, not an address ── */
+
+void test_http_client_closed_twice_then_used(void) {
+    Iron_HttpClientResult opened = Iron_httpclient_open(
+        istr("http://127.0.0.1:1"), istr(""), false, 2, 1000);
+    TEST_ASSERT_EQUAL_INT64(0, opened.error);
+    TEST_ASSERT_NOT_EQUAL(0, opened.client.handle);
+    Iron_HttpClient copy = opened.client;
+    Iron_httpclient_close(opened.client);
+    Iron_httpclient_close(copy);
+    Iron_httpclient_close(opened.client);
+    Iron_HttpResponse late = Iron_httpclient_request(
+        copy, istr("GET"), istr("/late"), istr(""), istr(""), 1024, 200);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, late.error);
+    Iron_httpresponse_dispose(late);
+
+    /* A client opened afterwards takes the freed entry: the stale value
+     * names neither it nor anything else, and closing the stale value
+     * again leaves the new client open. */
+    Iron_HttpClientResult second = Iron_httpclient_open(
+        istr("http://127.0.0.1:1"), istr(""), false, 2, 1000);
+    TEST_ASSERT_EQUAL_INT64(0, second.error);
+    TEST_ASSERT_NOT_EQUAL(copy.handle, second.client.handle);
+    Iron_httpclient_close(copy);
+    late = Iron_httpclient_request(
+        copy, istr("GET"), istr("/late"), istr(""), istr(""), 1024, 200);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, late.error);
+    Iron_httpresponse_dispose(late);
+    Iron_HttpResponse refused = Iron_httpclient_request(
+        second.client, istr("GET"), istr("/x"), istr(""), istr(""), 1024, 1000);
+    TEST_ASSERT_NOT_EQUAL(0, refused.error);
+    TEST_ASSERT_NOT_EQUAL(IRON_ERR_NET_CLOSED, refused.error);
+    Iron_httpresponse_dispose(refused);
+    Iron_httpclient_close(second.client);
+    Iron_httpclient_close(second.client);
+    Iron_httpclientresult_dispose(second);
+    Iron_httpclientresult_dispose(opened);
+
+    /* A value that never held a client. */
+    Iron_HttpClient never = { 0 };
+    Iron_httpclient_close(never);
+    late = Iron_httpclient_request(
+        never, istr("GET"), istr("/"), istr(""), istr(""), 1024, 200);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_HTTP_INVALID_ARGUMENT, late.error);
+    Iron_httpresponse_dispose(late);
+}
+
+typedef struct ClosedPoolRequest {
+    Iron_HttpClient client;
+    int64_t timeout;
+    int64_t error;
+} ClosedPoolRequest;
+
+static void *request_on_closing_client(void *pointer) {
+    ClosedPoolRequest *request = (ClosedPoolRequest *)pointer;
+    Iron_HttpResponse response = Iron_httpclient_request(
+        request->client, istr("GET"), istr("/stalled"), istr(""), istr(""),
+        1024, request->timeout);
+    request->error = response.error;
+    Iron_httpresponse_dispose(response);
+    return NULL;
+}
+
+/* One task closes the client while another is inside a request and a
+ * third waits for the pool's only connection. The close waits for the
+ * first (its state must not be freed under it) and wakes the third, which
+ * finds the client closed instead of waiting out its timeout. */
+void test_http_client_close_under_requests_in_other_threads(void) {
+    int64_t port = 0;
+    /* Never accepted: the connection completes in the listen queue and
+     * the request waits for an answer that does not come. */
+    Iron_HttpServer server = make_server(&port);
+    char origin[128];
+    snprintf(origin, sizeof(origin), "http://127.0.0.1:%lld", (long long)port);
+    Iron_HttpClientResult opened = Iron_httpclient_open(
+        istr(origin), istr(""), false, 1, TEST_IO_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_INT64(0, opened.error);
+    ClosedPoolRequest inside = { opened.client, 1500, 0 };
+    ClosedPoolRequest waiting = { opened.client, 20000, 0 };
+    HTTP_THREAD inside_thread, waiting_thread;
+    TEST_ASSERT_EQUAL_INT(0, thread_start(
+        &inside_thread, request_on_closing_client, &inside));
+    for (int i = 0; i < 300; i++) pool_pause_one_millisecond();
+    TEST_ASSERT_EQUAL_INT(0, thread_start(
+        &waiting_thread, request_on_closing_client, &waiting));
+    for (int i = 0; i < 300; i++) pool_pause_one_millisecond();
+    uint64_t start = Iron_monotonic_now_ms();
+    Iron_httpclient_close(opened.client);
+    Iron_httpclient_close(opened.client);
+    TEST_ASSERT_EQUAL_INT(0, thread_join(inside_thread));
+    TEST_ASSERT_EQUAL_INT(0, thread_join(waiting_thread));
+    TEST_ASSERT_LESS_THAN_UINT64(10000, Iron_monotonic_now_ms() - start);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_TIMEOUT, inside.error);
+    TEST_ASSERT_EQUAL_INT64(IRON_ERR_NET_CLOSED, waiting.error);
+    Iron_httpclientresult_dispose(opened);
+    Iron_httpserver_close(server);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_http_response_models_and_header_lookup);
@@ -925,5 +1023,7 @@ int main(void) {
     RUN_TEST(test_http_client_retries_stale_get_connection);
     RUN_TEST(test_http_client_does_not_retry_stale_post);
     RUN_TEST(test_http_client_pool_bounds_concurrent_connections);
+    RUN_TEST(test_http_client_closed_twice_then_used);
+    RUN_TEST(test_http_client_close_under_requests_in_other_threads);
     return UNITY_END();
 }

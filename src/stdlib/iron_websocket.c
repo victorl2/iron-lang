@@ -1247,7 +1247,7 @@ static Iron_WebSocketResult websocket_connect_options(
     Iron_WebSocketResult result = ws_result_error(0);
     result.socket.handle = ws_register(session);
     if (result.socket.handle == 0) {
-        transport_close(transport);
+        /* The connection stays the caller's on every failure. */
         session_free(session);
         return ws_result_error(IRON_ERR_WS_NO_MEMORY);
     }
@@ -1381,6 +1381,28 @@ static Iron_WebSocketResult upgrade_server(WsTransport transport,
     return result;
 }
 
+/* The HttpsConnection holds a handle, not the stream (iron_http.c,
+ * "Handles"). A successful upgrade takes the socket and the stream out of
+ * it, so a later HttpsConnection.close through any copy of the value does
+ * nothing to the session's transport; a failed one leaves the connection
+ * with the caller, and a connection already closed fails as closed. */
+static Iron_WebSocketResult upgrade_tls_server(Iron_HttpsConnection connection,
+                                                Iron_HttpRequest request,
+                                                Iron_String protocol,
+                                                int64_t max_message_bytes,
+                                                int64_t timeout) {
+    Iron_TlsStream *tls = NULL;
+    int64_t fd = -1;
+    if (!iron_http_tls_connection_take(connection, &fd, &tls))
+        return ws_result_error(IRON_ERR_WS_CLOSED);
+    WsTransport transport = { { fd, 0 }, tls };
+    Iron_WebSocketResult result = upgrade_server(
+        transport, request, protocol, max_message_bytes, timeout);
+    if (result.error == 0) iron_http_tls_connection_taken(connection);
+    else iron_http_tls_connection_give_back(connection);
+    return result;
+}
+
 Iron_WebSocketResult Iron_httpconnection_upgrade_websocket(
     Iron_HttpConnection connection, Iron_HttpRequest request,
     int64_t max_message_bytes, int64_t timeout) {
@@ -1392,10 +1414,8 @@ Iron_WebSocketResult Iron_httpconnection_upgrade_websocket(
 Iron_WebSocketResult Iron_httpsconnection_upgrade_websocket(
     Iron_HttpsConnection connection, Iron_HttpRequest request,
     int64_t max_message_bytes, int64_t timeout) {
-    WsTransport transport = { { connection.fd, 0 },
-        (Iron_TlsStream *)(intptr_t)connection.tls };
-    return upgrade_server(transport, request, ws_cstr(""),
-                          max_message_bytes, timeout);
+    return upgrade_tls_server(connection, request, ws_cstr(""),
+                              max_message_bytes, timeout);
 }
 
 Iron_WebSocketResult Iron_httpconnection_upgrade_websocket_protocol(
@@ -1409,10 +1429,8 @@ Iron_WebSocketResult Iron_httpconnection_upgrade_websocket_protocol(
 Iron_WebSocketResult Iron_httpsconnection_upgrade_websocket_protocol(
     Iron_HttpsConnection connection, Iron_HttpRequest request,
     Iron_String protocol, int64_t max_message_bytes, int64_t timeout) {
-    WsTransport transport = { { connection.fd, 0 },
-        (Iron_TlsStream *)(intptr_t)connection.tls };
-    return upgrade_server(transport, request, protocol,
-                          max_message_bytes, timeout);
+    return upgrade_tls_server(connection, request, protocol,
+                              max_message_bytes, timeout);
 }
 
 int64_t Iron_websocket_send_text(Iron_WebSocket socket, Iron_String data,
