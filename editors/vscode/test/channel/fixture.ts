@@ -75,7 +75,7 @@ export async function testChannel(root: string, extension: string, options: Para
     extensionTestsEnv: { ...env, IRON_CHANNEL_TEST_PHASE: phase },
   });
   await launch(stage, 'update');
-  const installedPath = path.join(installed, 'iron-lang.iron-lsp-' + next.replace('+g', '.g'));
+  const installedPath = path.join(installed, 'ironlanguage.iron-lsp-' + next.replace('+g', '.g'));
   if (!fs.existsSync(path.join(installedPath, 'server/bin/ironls'))) throw new Error('Development VSIX was not installed');
   await launch(installedPath, 'reload');
 }

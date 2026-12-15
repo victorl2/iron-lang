@@ -61,6 +61,6 @@ export function checkedVersion(file: string, name: keyof typeof settings, range:
 
 export function ironCli(): string | undefined {
   const file = findTool('iron');
-  const range = vscode.extensions.getExtension('iron-lang.iron-lsp')!.packageJSON.ironLspCompatibleIronlsRange;
+  const range = vscode.extensions.getExtension('IronLanguage.iron-lsp')!.packageJSON.ironLspCompatibleIronlsRange;
   return file && checkedVersion(file, 'iron', range) ? file : undefined;
 }

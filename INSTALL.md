@@ -169,8 +169,8 @@ See [editors/vscode/README.md](editors/vscode/README.md).
 Quick start:
 
 - **From the VS Code Marketplace**: search **Iron LSP** (publisher
-  `iron-lang`) and choose **Install Pre-Release Version**, or run
-  `code --install-extension iron-lang.iron-lsp --pre-release`. While Iron is
+  `IronLanguage`) and choose **Install Pre-Release Version**, or run
+  `code --install-extension IronLanguage.iron-lsp --pre-release`. While Iron is
   an alpha, every version there is a pre-release.
 - **From a release**: download `iron-lsp-<target>-<version>.vsix` for your
   platform (`linux-x64`, `darwin-arm64`, `darwin-x64`, `win32-x64`) from the

@@ -56,6 +56,10 @@ for row in linux-x64:linux-x86_64:tar.gz:ironls darwin-arm64:macos-aarch64:tar.g
   file="$out/iron-lsp-$target-$version.vsix"
   IRONLS_PATH="$binary" IRON_VSIX_TARGET="$target" IRON_VSIX_VERSION="$iron" \
     IRON_VSIX_STDLIB="$work/tag/src/stdlib" IRON_VSIX_OUT="$file" node package.mjs
+  # The package must name the Marketplace publisher: an upload under another is refused.
+  publisher="$(node --input-type=module -e "import { publisher } from './marketplace.mjs'; console.log(publisher)")"
+  unzip -p "$file" extension.vsixmanifest | grep -q " Publisher=\"$publisher\" " ||
+    { echo "error: $file does not name the publisher $publisher" >&2; exit 1; }
   # The package must hold the release's server, byte for byte.
   unzip -p "$file" "extension/server/bin/$server" | cmp -s - "$binary" ||
     { echo "error: $file does not hold the server of $asset" >&2; exit 1; }

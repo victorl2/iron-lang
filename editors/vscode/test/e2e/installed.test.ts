@@ -13,12 +13,13 @@ suite('Installed package', () => {
 
   test('VS Code runs the installed package with its bundled server and standard library', async function () {
     if (!vsix) this.skip();
-    const extension = vscode.extensions.getExtension('iron-lang.iron-lsp')!;
+    const extension = vscode.extensions.getExtension('IronLanguage.iron-lsp')!;
     assert.equal(fs.realpathSync(extension.extensionPath), fs.realpathSync(installed));
     const pkg = extension.packageJSON;
     assert.match(pkg.version, /^\d+\.\d+\.\d+$/, 'a Marketplace package has a MAJOR.MINOR.PATCH version');
+    assert.equal(pkg.publisher, 'IronLanguage', 'the Marketplace refuses a package of another publisher');
     // VS Code names the directory of a package installed from a file without its target.
-    assert.ok([`iron-lang.iron-lsp-${pkg.version}`, `iron-lang.iron-lsp-${pkg.version}-${process.platform}-${process.arch}`]
+    assert.ok([`ironlanguage.iron-lsp-${pkg.version}`, `ironlanguage.iron-lsp-${pkg.version}-${process.platform}-${process.arch}`]
       .includes(path.basename(installed)), installed);
     assert.equal(pkg.scripts, undefined);
     assert.equal(pkg.devDependencies, undefined);

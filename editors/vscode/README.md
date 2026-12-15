@@ -7,7 +7,7 @@ Open an `.iron` file for completion, hover documentation, signature help and dia
 Search for **Iron LSP** in the Extensions view, or run:
 
 ```sh
-code --install-extension iron-lang.iron-lsp --pre-release
+code --install-extension IronLanguage.iron-lsp --pre-release
 ```
 
 While Iron is an alpha, every version on the Marketplace is a pre-release: choose **Install Pre-Release Version** when VS Code offers it. VS Code picks the package for the operating system and architecture of the extension host (Linux x64, macOS arm64 and x64, Windows x64). For Remote SSH, that is the remote machine. The package includes the extension, `ironls` and the Iron standard library used for analysis, so editing works offline.

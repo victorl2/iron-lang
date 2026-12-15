@@ -31,12 +31,12 @@ async function installPackage(vsix: string, root: string): Promise<{ installed: 
     ...args, '--install-extension', path.resolve(vsix)], { encoding: 'utf8', shell: process.platform === 'win32' });
   process.stdout.write(run.stdout ?? '');
   process.stderr.write(run.stderr ?? '');
-  const found = fs.existsSync(extensions) ? fs.readdirSync(extensions).filter(name => name.startsWith('iron-lang.iron-lsp-')) : [];
+  const found = fs.existsSync(extensions) ? fs.readdirSync(extensions).filter(name => name.startsWith('ironlanguage.iron-lsp-')) : [];
   if (run.status !== 0 || found.length !== 1) throw new Error('VS Code did not install ' + vsix);
   const host = path.join(root, 'test-host');
   fs.mkdirSync(host);
   fs.writeFileSync(path.join(host, 'package.json'), JSON.stringify({
-    name: 'iron-e2e-host', publisher: 'iron-lang', version: '0.0.0', engines: { vscode: '*' },
+    name: 'iron-e2e-host', publisher: 'IronLanguage', version: '0.0.0', engines: { vscode: '*' },
   }));
   return { installed: path.join(extensions, found[0]), host, args };
 }
@@ -113,7 +113,7 @@ async function main(): Promise<void> {
         extensionTestsEnv: { IRON_CHANNEL_TEST_PHASE: phase },
       });
       await launch('update');
-      const builds = fs.readdirSync(path.dirname(packaged.installed)).filter(name => /^iron-lang\.iron-lsp-.*dev\.\d+\.g/.test(name));
+      const builds = fs.readdirSync(path.dirname(packaged.installed)).filter(name => /^ironlanguage\.iron-lsp-.*dev\.\d+\.g/.test(name));
       if (builds.length !== 1) throw new Error('The development VSIX of the real dev release was not installed');
       await launch('reload');
     }

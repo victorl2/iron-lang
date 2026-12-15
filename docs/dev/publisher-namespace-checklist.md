@@ -10,8 +10,8 @@ step is human-gated per the same principle. This document is the
 contract for what those manual steps look like.
 
 Scope:
-- **EXT-05** — VSCode Marketplace publisher `iron-lang` claim + publish
-  pipeline
+- **EXT-05** — VSCode Marketplace publisher `IronLanguage` + publish
+  pipeline (see `vscode-marketplace.md`)
 - **EXT-09** — Zed extensions registry publisher `iron-lang` claim +
   publish pipeline
 - **HARD-21** — Apple Developer Program enrollment + Developer-ID

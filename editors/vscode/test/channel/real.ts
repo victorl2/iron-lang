@@ -11,7 +11,7 @@ import * as vscode from 'vscode';
 export async function run(): Promise<void> {
   const cfg = vscode.workspace.getConfiguration('iron');
   const set = (key: string, value: unknown) => cfg.update(key, value, vscode.ConfigurationTarget.Global);
-  const extension = vscode.extensions.getExtension('iron-lang.iron-lsp')!;
+  const extension = vscode.extensions.getExtension('IronLanguage.iron-lsp')!;
   await extension.activate();
   const diagnose = async () => {
     await vscode.commands.executeCommand('iron-lsp.diagnose');

@@ -35,7 +35,7 @@ suite('Iron editor providers', () => {
     uri = vscode.Uri.file(path.join(dir, 'meter.iron'));
     doc = await vscode.workspace.openTextDocument(uri);
     await vscode.window.showTextDocument(doc);
-    await vscode.extensions.getExtension('iron-lang.iron-lsp')!.activate();
+    await vscode.extensions.getExtension('IronLanguage.iron-lsp')!.activate();
   });
 
   test('navigation, references, highlights, symbols and rename', async () => {

@@ -1,9 +1,9 @@
 // The version rule of docs/versioning.md ("The VS Code Marketplace version").
 // Runs before every `npm run package`.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { packageVersion } from '../marketplace.mjs';
+import { extensionId, packageVersion, publisher } from '../marketplace.mjs';
 
 test('a tagged release carries the numbers of its tag, and its tag as the pre-release flag', () => {
   assert.deepEqual(packageVersion('8.0.0-alpha'), { version: '8.0.0', preRelease: true, marketplace: true });
@@ -30,4 +30,22 @@ test('the manifest in the repository carries the Marketplace version of the rele
     const { version } = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
     assert.equal(version, packageVersion(iron).version, file);
   }
+});
+
+test('the manifest, the source, the tests and the documentation name the Marketplace publisher', () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  const manifest = JSON.parse(read('../package.json'));
+  assert.equal(manifest.publisher, publisher);
+  assert.equal(manifest.publisher + '.' + manifest.name, extensionId);
+  const files = ['../README.md', '../../../INSTALL.md', '../../../docs/dev/vscode-marketplace.md',
+    '../../../scripts/vscode-release-packages.sh'];
+  for (const dir of ['../src/', './', './e2e/', './channel/'])
+    for (const name of readdirSync(new URL(dir, import.meta.url))) if (name.endsWith('.ts')) files.push(dir + name);
+  // Any spelling of <publisher>.iron-lsp: the exact one, or lower case where
+  // the text is a directory name VS Code wrote.
+  for (const file of files)
+    for (const [found] of read(file).matchAll(/[A-Za-z][A-Za-z0-9-]*\.iron-lsp\b/g))
+      assert.ok(found === extensionId || found === extensionId.toLowerCase(), `${file} names ${found}`);
+  for (const file of ['../README.md', '../../../INSTALL.md'])
+    assert.ok(read(file).includes('code --install-extension ' + extensionId + ' --pre-release'), file);
 });
