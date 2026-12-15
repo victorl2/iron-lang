@@ -602,7 +602,8 @@ In a literal without an expected type, an element without a type of its
 own (`null`, `[]`, `weak null`, a variant without payload) takes the type
 of the other elements: `[Maybe.Nothing, Maybe.Just(1)]` is a
 `[Maybe[Int]]`, `[1, null]` an `[Int?]`.
-`fill(n, v)` builds a list of `n` copies of `v`.
+`fill(n, v)` builds a list of `n` copies of `v`; a negative `n` panics
+("fill with a negative count").
 
 A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an
@@ -7392,7 +7393,7 @@ These are available everywhere without an import.
 | `print(s: String)` | writes `s` without a newline |
 | `len(x) -> Int` | number of elements of a list, array or vector, or characters of a string |
 | `range(n: Int)` | the sequence `0 .. n-1`, only valid as the iterable of `for` |
-| `fill(n: Int, v: T) -> [T]` | a list of `n` copies of `v` |
+| `fill(n: Int, v: T) -> [T]` | a list of `n` copies of `v`; panics when `n` is negative |
 | `min(a: Int, b: Int) -> Int`, `max(a: Int, b: Int) -> Int` | smaller or larger of two integers |
 | `clamp(x: Int, lo: Int, hi: Int) -> Int` | `x` limited to `[lo, hi]` |
 | `abs(x: Int) -> Int` | absolute value |

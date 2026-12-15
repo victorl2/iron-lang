@@ -878,6 +878,49 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_negative_shift(const char *f, in
 #define iron_panic_negative_shift(...) iron_dbg_panic_negative_shift(__VA_ARGS__)
 #endif
 
+/* fill(n, v) with a negative count. Definition in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_fill_count(const char *site_file, int site_line, int64_t count);
+#ifdef IRON_DEBUG_TRAPS_ON
+IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_fill_count(const char *f, int l,
+                                                          int64_t count) {
+    if (iron_debug_panic_stop(f, l, "fill with a negative count (%lld)", (long long)count))
+        IRON_DEBUG_BREAK();
+    iron_panic_fill_count(f, l, count);
+}
+#define iron_panic_fill_count(...) iron_dbg_panic_fill_count(__VA_ARGS__)
+#endif
+
+/* The count of a fill(n, v), checked once before anything is allocated: a
+ * negative count panics, and a count whose elements cannot be addressed is
+ * an allocation failure rather than a size that wraps to a small one. */
+IRON_CHECK_FN int64_t iron_fill_count(int64_t n, size_t elem_size,
+                                      const char *site_file, int site_line) {
+    if (n < 0) iron_panic_fill_count(site_file, site_line, n);
+    if (elem_size && (uint64_t)n > (uint64_t)PTRDIFF_MAX / elem_size) iron_oom_abort("fill");
+    return n;
+}
+
+/* Storage for a fill(n, v) that stays in its function and is not on the
+ * stack: more than IRON_FILL_STACK_MAX_COUNT elements, or a call inside a
+ * loop. Each call site owns one buffer for the activation, which records
+ * how many elements it has room for: iron_fill_heap returns `buf` when it
+ * has room for `n` and a new buffer in its place otherwise (NULL is no
+ * buffer yet), and iron_fill_heap_free, the cleanup of the variable that
+ * holds it, frees it when the function returns. `n` comes from
+ * iron_fill_count. The buffer is passed and returned by value, and the
+ * allocation is out of line (iron_os.c), so that the C compiler can still
+ * see that a call with a small constant count never has a buffer, and
+ * inline the function as it did. */
+#define IRON_FILL_STACK_MAX_COUNT 256
+void *iron_fill_heap(void *buf, int64_t n, size_t elem_size);
+void  iron_fill_heap_release(void *buf);
+static inline void iron_fill_heap_free(void **buf) {
+    if (__builtin_expect(*buf != NULL, 0)) iron_fill_heap_release(*buf);
+}
+
 /* The Iron source line of the list method call in progress. The emitter
  * sets it around xs.pop() / remove / insert / set / get, whose runtime
  * bodies have no source span of their own, so their panics can name the

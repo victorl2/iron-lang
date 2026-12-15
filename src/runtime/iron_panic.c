@@ -559,6 +559,32 @@ void iron_panic_negative_shift(const char *site_file, int site_line, int64_t cou
     abort();
 }
 
+/* fill(n, v) with a negative count: a list cannot have fewer than zero
+ * elements, and the caller could have ruled the count out before the call.
+ * JSON channel:  {"panic":"fill_negative_count","site":{...},"count":N}
+ * Text channel:  iron: fill with a negative count
+ *                  site: <file>:<line>
+ *                  count: <N> */
+void iron_panic_fill_count(const char *site_file, int site_line, int64_t count) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("fill with a negative count", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"fill_negative_count\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"count\":%lld}\n", (long long)count);
+    } else {
+        fputs("iron: fill with a negative count\n", stderr);
+        fprintf(stderr, "  site: %s:%d\n  count: %lld\n", sf, site_line, (long long)count);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* Phase 24 DROP-04 (Plan 24-03): partial-init cleanup helpers.
  *
  * iron_init_cleanup_register: push a cleanup entry (stack-allocated by caller)

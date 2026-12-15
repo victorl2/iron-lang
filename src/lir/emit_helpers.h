@@ -257,6 +257,12 @@ typedef struct {
         IronLIR_ValueId ptr;
     } *soa_borrows;
 
+    /* The fills of this function that stay in it with a count that is not a
+     * small constant: 1 when the call runs at most once per activation, 2
+     * when it is inside a loop. Each has a `_fh<id>` buffer declared at the
+     * top of the function (#1919). */
+    struct { IronLIR_ValueId key; int value; } *dyn_fill_sites;
+
     /* Map of "iface_mangled:type_name" -> true for SoA types (Phase 48-02) */
     struct { char *key; bool value; } *soa_types;
 

@@ -79,7 +79,7 @@ Each table lists the operations of one module that can fail or report absence: t
 
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
-| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 59 | 43 | 16 | 11 | number parsing converted; the rest not: #1874 |
+| Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 59 | 44 | 15 | 10 | number parsing converted; the rest not: #1874 |
 | IO and FileHandle | 18 | 15 | 3 | 3 | converted |
 | Math | 9 | 6 | 3 | 2 | not converted: #1875 |
 | Time | 8 | 0 | 8 | 3 | not converted: #1877 |
@@ -100,15 +100,15 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
-| Total (TLS not added) | 3911 | 145 | 3766 | 158 | |
+| Total (TLS not added) | 3911 | 146 | 3765 | 157 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
 ### Core types (`src/stdlib/string.iron`, `list.iron`, `map.iron`, `set.iron`, `int.iron`, `float.iron`, `box.iron`, `ptr.iron`, `arena.iron`; bodies in `src/runtime/`)
 
-Fallible operations: 59. Follow the rule: 43. Do not: 16.
+Fallible operations: 59. Follow the rule: 44. Do not: 15.
 
-Of the 16, 11 are borderline (`index_of`, `rindex_of`, `byte_at`, `repeat`, `View.index_of`, `Bytes.to_string`, `fill`, float to integer conversion, `abs`, `print`, `println`) and 5 are plain violations (`char_at`, `substring`, `byte_slice`, `String.from_byte`, `Map.get`). Two more rows are "not determined" and are not counted.
+Of the 15, 10 are borderline (`index_of`, `rindex_of`, `byte_at`, `repeat`, `View.index_of`, `Bytes.to_string`, float to integer conversion, `abs`, `print`, `println`) and 5 are plain violations (`char_at`, `substring`, `byte_slice`, `String.from_byte`, `Map.get`). Two more rows are "not determined" and are not counted.
 
 Two conditions hold for the whole runtime and have no rows: an allocation that fails stops the program with `iron: out of memory at <where>` (`iron_oom_abort`, `src/runtime/iron_oom.c`), and a `String` of 4 GiB - 1 bytes or more, however it is made (`+`, `repeat`, `join`, interpolation, a `StringBuilder`), stops it through the same function with `string longer than 4 GiB` (`src/runtime/iron_string.c:32`, `:274`, `:1373`).
 
@@ -143,7 +143,7 @@ Fallible operations: 8. Follow the rule: 6. Do not: 2 (both borderline). One row
 
 #### Lists, fixed arrays and bounded vectors (`src/stdlib/list.iron`, `src/runtime/iron_runtime.h`)
 
-Fallible operations: 13. Follow the rule: 12. Do not: 1 (borderline). One behaviour not determined (`push` on a full bounded vector).
+Fallible operations: 13. Follow the rule: 13. Do not: 0. One behaviour not determined (`push` on a full bounded vector).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -154,7 +154,7 @@ Fallible operations: 13. Follow the rule: 12. Do not: 1 (borderline). One behavi
 | `spare(n) -> ViewMut[T]`, `commit(k)` (2) | Panic `iron: range out of bounds` for a negative `n`, a `k` above the reservation, or a `commit` without one (`iron_intrinsics.h:559`, `:577`, `:582`). | fine: panic on a broken invariant | unchanged |
 | `get_unchecked(i: Int) -> T`, `set_unchecked(i: Int, v: T)` (2) | No check: undefined behaviour out of range. A build with the debug allocator panics with `index out of bounds (unchecked site)` (`iron_bounds_idx_unchecked` in `iron_runtime.h`). | fine: unchecked by name, outside the rule | unchanged |
 | Indexing a fixed array or a bounded vector | Panic `iron: bounded vector access out of bounds` with the index and the bound (`iron_panic.c:269`). `push` on a full bounded vector: not determined. | fine: panic on a broken invariant | unchanged |
-| `fill(n: Int, v: T) -> [T]` | A negative `n` gives an empty list on the heap form (the loop does not run, `src/lir/emit_c.c:6745`). A `fill` whose result does not escape is emitted as `alloca(sizeof(T) * n)` with no check on `n` (`src/lir/emit_c.c:6713`); what a negative or very large `n` does there is not determined (read, not run). | borderline: a negative count is a caller error that reads as an empty list | signature unchanged; panic on a negative count |
+| `fill(n: Int, v: T) -> [T]` | Panic `iron: fill with a negative count` with the Iron line and the count, whether the list stays in its function or leaves it (`iron_fill_count` in `iron_runtime.h`, `iron_panic_fill_count` in `iron_panic.c`). A count too large to allocate stops the program with `iron: out of memory at fill`. | fine: panic on a broken invariant | unchanged |
 | Bounded-vector `push` past its bound | not determined | not determined | not determined |
 
 #### Map and Set (`src/stdlib/map.iron`, `src/stdlib/set.iron`, `IRON_HMAP_DEFINE` and `IRON_HSET_DEFINE` in `src/runtime/iron_runtime.h`)

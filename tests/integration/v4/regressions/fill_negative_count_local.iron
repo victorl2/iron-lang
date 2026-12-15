@@ -1,0 +1,18 @@
+-- @expect-panic: fill with a negative count
+-- A fill whose list stays in the function was an alloca of n elements with
+-- no check: a negative count gave a list of negative length, which every
+-- bounds check then accepted, and the loop below read past the stack (#1919).
+func count(k: Int) -> Int {
+    return k - 5
+}
+
+func main() {
+    val n = count(1)
+    val xs = fill(n, 7)
+    println("made")
+    var s = 0
+    for i in range(3) {
+        s = s + xs[i]
+    }
+    println("sum {s}")
+}

@@ -563,6 +563,20 @@ static bool fill_elem_is_scalar(const Iron_Type *t) {
     return iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL;
 }
 
+/* True when the count of a `__builtin_fill(count, value)` call is a constant
+ * from 1 to IRON_FILL_STACK_MAX_COUNT: the only fills that are emitted as a
+ * C array of fixed size. Any other count is checked when the program runs
+ * (#1919). */
+bool iron_lir_fill_count_fits_stack(const IronLIR_Func *fn, const IronLIR_Instr *fill) {
+    if (!fn || !fill || fill->kind != IRON_LIR_CALL || fill->call.arg_count != 2) return false;
+    IronLIR_ValueId cid = fill->call.args[0];
+    if (cid == IRON_LIR_VALUE_INVALID || cid >= (IronLIR_ValueId)arrlen(fn->value_table))
+        return false;
+    const IronLIR_Instr *c = fn->value_table[cid];
+    return c && c->kind == IRON_LIR_CONST_INT && c->const_int.value > 0 &&
+           c->const_int.value <= IRON_FILL_STACK_MAX_COUNT;
+}
+
 /* Mark ARRAY_LIT instructions with known element counts <= 256 as
  * stack-array eligible.  This runs after phi elimination so the IR is stable. */
 static void optimize_array_repr(IronLIR_Module *module, IronLIR_OptimizeInfo *info) {
