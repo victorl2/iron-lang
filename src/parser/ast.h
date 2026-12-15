@@ -1080,6 +1080,9 @@ typedef struct {
     bool               is_memberwise : 1;
     bool               is_builtin_len : 1;  /* list or hash container length, without user code */
     bool               is_task_take : 1;  /* consumes a Task[T] ticket */
+    /* `x.copy()` on a type that is copied implicitly (#1846): the value
+     * itself, copied by whatever receives it as naming `x` would be. */
+    bool               is_value_copy : 1;
     /* Keep pointer-aligned fields after the compact flags above. Besides
      * saving tail padding, this preserves the resolver's checked in-place
      * rewrite from Iron_EnumConstruct as these nodes gain flags. */
