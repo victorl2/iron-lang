@@ -66,8 +66,10 @@ blocking gate.
       `APPLE_DEV_ID_APP_CERT`, `APPLE_DEV_ID_APP_CERT_PASSWORD`,
       `APPLE_DEV_ID_APP_IDENTITY`, `APPLE_ID_USERNAME`,
       `APPLE_ID_APP_PASSWORD`, `APPLE_TEAM_ID`.
-- [ ] VSCode Marketplace + Zed Registry publisher namespaces
-      claimed per `docs/dev/publisher-namespace-checklist.md`.
+- [ ] The Marketplace publisher `iron-lang` exists and belongs to the
+      owner's account ([Publishing the VS Code extension](vscode-marketplace.md)),
+      and the Zed Registry namespace is claimed per
+      `docs/dev/publisher-namespace-checklist.md`.
 - [ ] Branch protection configured on `main` per
       `docs/dev/ci-gates.md` — all 8 required status checks wired,
       "Do not allow bypassing the above settings" checked.
@@ -110,6 +112,17 @@ inputs.
 Set the numeric `project(iron VERSION ...)` in CMake and the full release
 version in `VERSION` before tagging. Check the tagged build with
 `iron --version --json`.
+
+Set `version` in `editors/vscode/package.json` and `package-lock.json` to the
+numbers of the release (`8.1.0` for `v8.1.0-alpha`): `npm run package` fails
+when it differs from `VERSION`. The numbers must be higher than those of
+every earlier tag, and no earlier tag may have the same numbers with another
+suffix: the Marketplace takes a number once
+([Versioning](../versioning.md#the-vs-code-marketplace-version)).
+
+```sh
+git tag -l 'v8.1.0*'      # must print nothing before v8.1.0-alpha is cut
+```
 
 ### 3. Update `CHANGELOG.md`
 
@@ -180,12 +193,22 @@ stapler validate ./ironls                  # must report "stapled and validated"
 If any of these fail, the notarization pipeline has a bug — do not
 announce the release; open an incident.
 
-### 9. Publish extensions manually
+### 9. Publish the extensions
 
-Per `docs/dev/publisher-namespace-checklist.md`, the VSCode Marketplace
-and Zed Registry publishes are human-gated (CONTEXT D-11). Run the
-commands from that document against the tagged source, not the local
-`main` branch — reproducibility matters.
+**VS Code.** The release has four packages, `iron-lsp-<target>-X.Y.Z.vsix`
+with a `.sha256` each, where `X.Y.Z` is the numbers of the tag
+([Versioning](../versioning.md#the-vs-code-marketplace-version)). If the
+release was published without them, build them from its own assets with
+`scripts/vscode-release-packages.sh <tag>` and attach them with
+`gh release upload <tag> dist/vscode/*` (never `--clobber`). The owner uploads
+the four files on the Marketplace's management page. A version number cannot
+be uploaded twice and a removed extension name is reserved for ever: read
+[Publishing the VS Code extension](vscode-marketplace.md) before the first
+upload of a release.
+
+**Zed.** Per `docs/dev/publisher-namespace-checklist.md`, the Zed Registry
+publish is a pull request to the registry, made by hand against the tagged
+source.
 
 ### 10. Announce
 

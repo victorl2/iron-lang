@@ -10,7 +10,8 @@
 #   macOS x86_64:  dist/ironls-v<VERSION>-macos-x86_64.tar.gz   + .sha256
 #                  (after invoking scripts/sign-and-notarize-macos.sh)
 #   Any platform with Node + npm:
-#                  dist/iron-lsp-<VERSION>.vsix                 + .sha256
+#                  dist/iron-lsp-<vsce target>-<X.Y.Z>.vsix     + .sha256
+#                  (the platform package, see docs/dev/vscode-marketplace.md)
 #   If grammars/tree-sitter/iron/tree-sitter-iron.wasm exists:
 #                  dist/iron.wasm                               + .sha256
 #
@@ -190,29 +191,38 @@ build_macos() {
 build_vsix() {
   echo ""
   echo "============================================================"
-  echo "Building VSCode .vsix (npm + vsce)..."
+  echo "Building the VS Code package of this platform..."
   echo "============================================================"
   if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-    echo "SKIP: node/npm not found on PATH; .vsix will not be produced."
-    echo "      Install Node >= 18 to bundle the VSIX, or run vsce package"
-    echo "      manually per docs/dev/PHASE-36-VSCE-PUBLISH-PLAYBOOK.md."
+    echo "SKIP: node/npm not found on PATH; the VS Code package will not be produced."
+    echo "      See docs/dev/vscode-marketplace.md."
     return 0
   fi
 
+  # One package per platform: it bundles the ironls built above and the
+  # standard library. The Marketplace takes MAJOR.MINOR.PATCH only, so the
+  # package carries the numbers of the Iron version and, for an alpha, the
+  # pre-release flag (docs/versioning.md).
+  local vsce_target
+  case "${TARGET_OS}-${TARGET_ARCH}" in
+    Linux-x86_64)  vsce_target="linux-x64" ;;
+    Darwin-arm64)  vsce_target="darwin-arm64" ;;
+    Darwin-x86_64) vsce_target="darwin-x64" ;;
+  esac
+  local vsix_version
+  vsix_version="$(cd editors/vscode && node --input-type=module \
+    -e "import { packageVersion } from './marketplace.mjs'; console.log(packageVersion(process.argv[1]).version)" "${VERSION}")"
+  local vsix_dst="dist/iron-lsp-${vsce_target}-${vsix_version}.vsix"
   (
     cd editors/vscode
-    npm install
-    npm run prepackage
-    npx --yes @vscode/vsce package --pre-release --no-dependencies
+    npm ci
+    IRONLS_PATH="${REPO_ROOT}/build/ironls" IRON_VSIX_TARGET="${vsce_target}" \
+      IRON_VSIX_OUT="${REPO_ROOT}/${vsix_dst}" npm run package
   )
-
-  local vsix_src="editors/vscode/iron-lsp-${VERSION}.vsix"
-  local vsix_dst="dist/iron-lsp-${VERSION}.vsix"
-  if [ ! -f "${vsix_src}" ]; then
-    echo "ERROR: expected ${vsix_src} after vsce package, not found." >&2
+  if [ ! -f "${vsix_dst}" ]; then
+    echo "ERROR: expected ${vsix_dst} after packaging, not found." >&2
     return 1
   fi
-  mv "${vsix_src}" "${vsix_dst}"
   write_sha256_sidecar "${vsix_dst}"
   echo "Produced: ${vsix_dst}"
   echo "Produced: ${vsix_dst}.sha256"

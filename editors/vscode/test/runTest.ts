@@ -8,21 +8,51 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { source } from './workspace';
 import { testChannel } from './channel/fixture';
-import { runTests } from '@vscode/test-electron';
+import { spawnSync } from 'node:child_process';
+import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from '@vscode/test-electron';
 
 // VS Code 1.110+ renamed the macOS bundle executable from Electron to Code,
 // while @vscode/test-electron still resolves the old path. Pin the last
 // compatible release line until microsoft/vscode-test#349 is fixed upstream.
 const VSCODE_TEST_VERSION = '1.109.5';
 
+// IRON_VSCODE_VSIX=<file> tests a built package instead of the sources: the
+// VSIX is installed with VS Code's own command line into an empty extensions
+// directory and a new profile, and the suites run against that installation.
+// VS Code needs a development extension to load the tests from, so it gets
+// one that contributes nothing.
+async function installPackage(vsix: string, root: string): Promise<{ installed: string; host: string; args: string[] }> {
+  const executable = process.env.IRON_VSCODE_TEST_EXECUTABLE ?? await downloadAndUnzipVSCode(VSCODE_TEST_VERSION);
+  process.env.IRON_VSCODE_TEST_EXECUTABLE = executable;
+  const extensions = path.join(root, 'extensions');
+  const args = ['--extensions-dir=' + extensions, '--user-data-dir=' + path.join(root, 'user-data')];
+  const [cli, ...cliArgs] = resolveCliArgsFromVSCodeExecutablePath(executable);
+  const run = spawnSync(cli, [...cliArgs.filter(arg => !arg.startsWith('--extensions-dir=') && !arg.startsWith('--user-data-dir=')),
+    ...args, '--install-extension', path.resolve(vsix)], { encoding: 'utf8', shell: process.platform === 'win32' });
+  process.stdout.write(run.stdout ?? '');
+  process.stderr.write(run.stderr ?? '');
+  const found = fs.existsSync(extensions) ? fs.readdirSync(extensions).filter(name => name.startsWith('iron-lang.iron-lsp-')) : [];
+  if (run.status !== 0 || found.length !== 1) throw new Error('VS Code did not install ' + vsix);
+  const host = path.join(root, 'test-host');
+  fs.mkdirSync(host);
+  fs.writeFileSync(path.join(host, 'package.json'), JSON.stringify({
+    name: 'iron-e2e-host', publisher: 'iron-lang', version: '0.0.0', engines: { vscode: '*' },
+  }));
+  return { installed: path.join(extensions, found[0]), host, args };
+}
+
 async function main(): Promise<void> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-editor-'));
+  const vsix = process.env.IRON_VSCODE_VSIX;
+  const packaged = vsix ? await installPackage(vsix, root) : undefined;
+  // The tests check that the server VS Code runs is the one in this directory.
+  if (packaged) process.env.IRON_VSCODE_EXTENSION_PATH = packaged.installed;
   // __dirname at runtime = editors/vscode/out/test
   // extensionDevelopmentPath = editors/vscode (contains package.json + dist/)
-  const extensionDevelopmentPath = process.env.IRON_VSCODE_EXTENSION_PATH ?? path.resolve(__dirname, '..', '..');
+  const extensionDevelopmentPath = packaged?.host ?? process.env.IRON_VSCODE_EXTENSION_PATH ?? path.resolve(__dirname, '..', '..');
   // extensionTestsPath = editors/vscode/out/test/e2e/index.js (compiled by tsc)
   const extensionTestsPath = path.resolve(__dirname, './e2e/index');
 
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-editor-'));
   const workspace = path.join(root, 'workspace');
   const physical = path.join(root, 'physical');
   fs.mkdirSync(physical);
@@ -38,7 +68,8 @@ async function main(): Promise<void> {
   const settings = process.env.IRONLS_PATH && !process.env.IRON_VSCODE_EXTENSION_PATH
     ? { 'iron.languageServer.path': process.env.IRONLS_PATH } : {};
   fs.writeFileSync(workspaceFile, JSON.stringify({ folders: [{ path: workspace }, { path: second }], settings }));
-  const launchArgs = [workspaceFile, '--disable-extensions', '--disable-workspace-trust'];
+  // An installed package is the only extension in its directory; it must load.
+  const launchArgs = [workspaceFile, ...(packaged ? packaged.args : ['--disable-extensions']), '--disable-workspace-trust'];
   if (process.platform === 'darwin' && process.arch === 'arm64') {
     // PITFALLS §7: macOS arm64 runners otherwise hang on GPU init.
     launchArgs.push('--disable-gpu-sandbox');
@@ -56,7 +87,7 @@ async function main(): Promise<void> {
     extensionDevelopmentPath,
     extensionTestsPath,
     launchArgs,
-    extensionTestsEnv: { IRON_E2E_STARTED_MARKER: marker },
+    extensionTestsEnv: { IRON_E2E_STARTED_MARKER: marker, ...(vsix ? { IRON_E2E_INSTALLED_VSIX: path.resolve(vsix) } : {}) },
   };
   async function runEditorTests(): Promise<void> {
     try {
@@ -72,7 +103,20 @@ async function main(): Promise<void> {
   }
   try {
     await runEditorTests();
-    await testChannel(root, extensionDevelopmentPath, options);
+    await testChannel(root, packaged?.installed ?? extensionDevelopmentPath, options);
+    if (packaged && process.env.IRON_E2E_REAL_DEV_CHANNEL === '1') {
+      const folder = path.join(root, 'real-channel');
+      fs.mkdirSync(folder);
+      const launch = (phase: string) => runTests({
+        ...options, extensionTestsPath: path.resolve(__dirname, './channel/real'),
+        launchArgs: [folder, ...packaged.args, '--disable-workspace-trust'],
+        extensionTestsEnv: { IRON_CHANNEL_TEST_PHASE: phase },
+      });
+      await launch('update');
+      const builds = fs.readdirSync(path.dirname(packaged.installed)).filter(name => /^iron-lang\.iron-lsp-.*dev\.\d+\.g/.test(name));
+      if (builds.length !== 1) throw new Error('The development VSIX of the real dev release was not installed');
+      await launch('reload');
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

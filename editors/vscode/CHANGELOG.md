@@ -1,11 +1,31 @@
-# Iron LSP — VSCode extension changelog
+# Iron LSP: VS Code extension changelog
 
-## Unreleased
+The extension's version is the version of the Iron release it comes from,
+without the pre-release tag. The changes of the language, the compiler and
+`ironls` are in the
+[Iron changelog](https://github.com/victorl2/iron-lang/blob/main/CHANGELOG.md).
 
-- Highlight `shared` and expand it into a shared constructor call.
+## 8.0.0 (pre-release), 2026-12-15
 
-All notable changes to the `iron-lsp` VSCode extension are documented
-in this file.
+The first version on the Visual Studio Marketplace. It comes from Iron
+`v8.0.0-alpha` and includes that release's `ironls` and standard library, for
+Linux x64, macOS arm64 and x64 and Windows x64.
+
+- Completion, hover, signature help, diagnostics, quick fixes, formatting,
+  import organization, rename, references, call and type hierarchy, inlay
+  hints, semantic highlighting, folding and document links, in every folder
+  of a workspace.
+- **Run** and **Debug** above `main` and above each `test` block, the `iron`
+  debug type with Iron names and values, and `iron: build`, `iron: check` and
+  `iron: test` tasks with the compiler's errors in Problems.
+- **Iron: Explain Borrow at Cursor** and **Iron: Explain Function Borrow
+  Summary** for the borrow checker.
+- A development channel (`iron.channel`) that follows the rolling builds of
+  `main`, with the matching compiler and runtime on request
+  (`iron.manageToolchain`).
+- Highlights `shared` and expands it into a shared constructor call.
+- Accepts `ironls` and the Iron CLI from 6.0.0 up to, not including, 9.0.0.
+  Requires VS Code 1.92 or later.
 
 ## 4.0.0-alpha — 2026-05-31
 
@@ -27,15 +47,10 @@ refused).
   structurally refused at extension start (Phase 7 HARD-22 / D-10 gate).
 - VSCode: `^1.92.0` (unchanged).
 
-### Migration
-
-See the [v3 → v4 migration guide](https://github.com/iron-lang/iron-lang/blob/main/docs/site/migration-v3-to-v4.md)
-if your code stops compiling against the new `ironc`.
-
 ### Full release notes
 
 The full v4.0.0-alpha release notes are
-[in the iron-lang repo](https://github.com/iron-lang/iron-lang/blob/main/docs/release/v4.0.0-alpha.md).
+[in the iron-lang repo](https://github.com/victorl2/iron-lang/blob/main/docs/release/v4.0.0-alpha.md).
 
 ### Additional changes in this release
 

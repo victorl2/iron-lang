@@ -61,7 +61,6 @@ export APPLE_DEV_ID_APP_IDENTITY="Developer ID Application: <YOUR NAME> (<TEAM_I
 export APPLE_ID_USERNAME="<your apple id email>"
 export APPLE_ID_APP_PASSWORD="<app-specific password>"
 export APPLE_TEAM_ID="<10-char Team ID>"
-export VSCE_PAT="<vsce personal access token>"
 
 bash scripts/build-release-artifacts.sh
 ls dist/
@@ -77,17 +76,9 @@ For pure-Linux builds (iteration on a non-Mac host), use `bash scripts/build-rel
 
 ## Step 3 — Publish VSCode Marketplace (REL-11 part B)
 
-Detailed playbook: [`docs/dev/PHASE-36-VSCE-PUBLISH-PLAYBOOK.md`](PHASE-36-VSCE-PUBLISH-PLAYBOOK.md)
-
-Quick form:
-
-```bash
-cd editors/vscode
-npx @vscode/vsce publish --pre-release --packagePath ../../dist/iron-lsp-4.0.0-alpha.vsix
-cd ../..
-```
-
-Verify at https://marketplace.visualstudio.com/items?itemName=iron-lang.iron-lsp (allow ~5–15 minutes for Marketplace indexing).
+This step described v4: one universal package published with a personal access
+token. Both are gone. The current procedure is
+[Publishing the VS Code extension](vscode-marketplace.md).
 
 ---
 

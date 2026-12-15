@@ -4,17 +4,29 @@ Open an `.iron` file for completion, hover documentation, signature help and dia
 
 ## Install
 
-Install the VSIX for the operating system and architecture of your VS Code extension host. For Remote SSH, that is the remote machine. The file includes the extension, `ironls` and the Iron standard library used for analysis. Installation and editing work offline.
+Search for **Iron LSP** in the Extensions view, or run:
 
 ```sh
-code --install-extension iron-lsp.vsix
+code --install-extension iron-lang.iron-lsp --pre-release
 ```
 
-Running, building and testing require the Iron CLI and its installed compiler toolchain. Debugging uses `iron dap`, Python and either LLDB DAP or GDB 14 or newer. Run `iron debug --check` to check the debugger installation. [Iron releases](https://github.com/victorl2/iron-lang/releases)
+While Iron is an alpha, every version on the Marketplace is a pre-release: choose **Install Pre-Release Version** when VS Code offers it. VS Code picks the package for the operating system and architecture of the extension host (Linux x64, macOS arm64 and x64, Windows x64). For Remote SSH, that is the remote machine. The package includes the extension, `ironls` and the Iron standard library used for analysis, so editing works offline.
+
+The extension's version is the version of the Iron release it comes from, without the pre-release tag: extension 8.0.0 carries `ironls` 8.0.0-alpha. The status bar shows the version of the running server.
+
+The same packages are attached to each [Iron release](https://github.com/victorl2/iron-lang/releases) as `iron-lsp-<target>-<version>.vsix`. To install one by hand:
+
+```sh
+code --install-extension iron-lsp-linux-x64-8.0.0.vsix
+```
+
+Running, building and testing require the Iron CLI and its installed compiler toolchain, from the same release. Debugging uses `iron dap`, Python and either LLDB DAP or GDB 14 or newer. Run `iron debug --check` to check the debugger installation.
 
 ## Development channel
 
-Set `iron.channel` to `dev` in User Settings on the extension host. On activation and hourly, Iron checks the rolling GitHub prerelease for your operating system and architecture. **Iron: Check for Updates** checks immediately. The default `release` channel keeps the installed extension.
+Set `iron.channel` to `dev` in User Settings on the extension host. On activation and hourly, Iron checks the rolling GitHub prerelease for your operating system and architecture. **Iron: Check for Updates** checks immediately. The default `release` channel leaves updates to VS Code, which installs each new release from the Marketplace.
+
+A development build is installed from a VSIX file, and VS Code does not update an extension installed that way. To return to the releases, set `iron.channel` back to `release` and install the extension again from the Extensions view.
 
 Choose **Install Update**, then **Reload Window** to start the new bundled server. Set `iron.autoUpdate` to `true` to skip the installation prompt. To downgrade, run **Iron: Install Older Development Build** and confirm. An explicit `iron.languageServer.path` disables server replacement. Each development VSIX displays the development number and commit in the Extensions view.
 
@@ -72,4 +84,4 @@ The status bar shows the server version and state. Click it to open the output c
 
 ## Build the VSIX
 
-Build the repository’s native `ironls` CMake target into `build/`, then run `npm ci` and `npm run package` in `editors/vscode`. For another build directory, set `IRONLS_PATH` to the native executable. The result is `iron-lsp.vsix`.
+Build the repository’s native `ironls` CMake target into `build/`, then run `npm ci` and `npm run package` in `editors/vscode`. For another build directory, set `IRONLS_PATH` to the native executable. The result is `iron-lsp.vsix`. Its version comes from the server it bundles: a release server gives the release's numbers, a development server its development number and commit. [Publishing to the Marketplace](https://github.com/victorl2/iron-lang/blob/main/docs/dev/vscode-marketplace.md) describes the packages of a release.

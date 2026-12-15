@@ -187,8 +187,7 @@ escalating in the Zed community channels.
 
 ## 8. Cross-references
 
-- `docs/dev/PHASE-36-VSCE-PUBLISH-PLAYBOOK.md` — VSCode Marketplace
-  side of the same release.
+- `docs/dev/vscode-marketplace.md` — publishing the VS Code extension
 - `docs/dev/PHASE-36-TAG-PUSH-PLAYBOOK.md` — tag-cut + push that this
   playbook depends on (must run first).
 - `docs/dev/publisher-namespace-checklist.md` — registry-credential

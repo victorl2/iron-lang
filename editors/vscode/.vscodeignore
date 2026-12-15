@@ -1,14 +1,18 @@
+# package.mjs stages the files of a package itself, with the server and the
+# standard library; this list keeps `vsce ls` here honest about the rest.
 node_modules/
 src/
 test/
 out/
-*.map
+**/*.map
 *.ts
+*.mjs
+*.vsix
 tsconfig.json
-esbuild.mjs
-prepackage.mjs
+icon.svg
+syntaxes/.gitkeep
 .vscode/
+.vscode-test/
 .vscodeignore
 .gitignore
 package-lock.json
-# keep: dist/, syntaxes/, language-configuration.json, icon.svg, README.md, CHANGELOG.md, LICENSE, package.json
