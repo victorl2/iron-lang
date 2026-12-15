@@ -1637,6 +1637,16 @@ scenario('task_unawaited_result', '''
     return jobs.len()
 ''', slow=True)
 
+scenario('task_global_pool', '''
+    expected.add(1)
+    val a = mk(i)
+    spawn("background") {
+        val n = use(a) + use(mk(i + 1))
+        finished.add(1)
+    }
+    return use(a)
+''', when=capturable, slow=True)
+
 scenario('task_mutex', '''
     val m = Mutex(mk(i))
     val h = spawn("writer") {
