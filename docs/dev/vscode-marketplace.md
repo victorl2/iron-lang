@@ -1,6 +1,6 @@
 # Publishing the VS Code extension
 
-The extension `iron-lang.iron-lsp` (`editors/vscode`) is published on the
+The extension `IronLanguage.iron-lsp` (`editors/vscode`) is published on the
 Visual Studio Marketplace from the packages attached to each tagged Iron
 release. This page is the whole procedure. It replaces the v4 playbook and the
 Marketplace part of the publisher checklist, which described one universal
@@ -109,22 +109,41 @@ By hand, on macOS and on Windows, with the release's CLI installed:
 
 The owner uploads on the Marketplace's management page,
 <https://marketplace.visualstudio.com/manage>, signed in with the Microsoft
-account that owns the publisher `iron-lang`.
+account that owns the publisher `IronLanguage` (created on 2026-12-15).
 
-1. First time only: **Create publisher** with the ID `iron-lang`. The ID is
-   part of the extension's identity (`iron-lang.iron-lsp`), is written in
-   `editors/vscode/package.json` and in the extension's source, and cannot be
-   changed later. If the ID is not available, stop: do not upload under
-   another ID without changing the source first.
+1. The publisher's ID is part of the extension's identity
+   (`IronLanguage.iron-lsp`), is written in `editors/vscode/package.json`
+   (`"publisher": "IronLanguage"`, with these capitals) and inside every
+   package (`Publisher="IronLanguage"` in `extension.vsixmanifest`), and
+   cannot be changed. The Marketplace refuses a package whose publisher is
+   not the one it is uploaded to.
 2. **New extension**, **Visual Studio Code**, and upload the first of the four
    files. Then, on the extension's row, **Update**, and upload the next, until
    all four are there. Any order. The page shows the version once, with four
    target platforms.
 3. Check each file against its `.sha256` before uploading it.
 4. The Marketplace verifies each upload for a few minutes. Then
-   <https://marketplace.visualstudio.com/items?itemName=iron-lang.iron-lsp>
-   shows the README, and `code --install-extension iron-lang.iron-lsp
+   <https://marketplace.visualstudio.com/items?itemName=IronLanguage.iron-lsp>
+   shows the README, and `code --install-extension IronLanguage.iron-lsp
    --pre-release` installs it.
+
+### Capitals in the identifier
+
+The identifier is written `IronLanguage.iron-lsp`, as the Marketplace shows
+it, in the manifest, in the documentation and in the source. Neither side
+distinguishes case when it looks an extension up:
+
+- The Marketplace answers `itemName=ironlanguage.iron-lsp` and any other
+  capitalization with the same extension, in the web page and in the query
+  VS Code sends (checked on 2026-12-15 with another publisher that has
+  capitals in its ID).
+- `code --install-extension`, `--uninstall-extension` and
+  `vscode.extensions.getExtension` accept any capitalization (VS Code 1.109.5).
+- VS Code itself writes the identifier in lower case: the installed directory
+  is `~/.vscode/extensions/ironlanguage.iron-lsp-X.Y.Z[-target]`, and
+  `code --list-extensions` prints `ironlanguage.iron-lsp`. Scripts and tests
+  that look at the extensions directory use the lower-case name
+  (`editors/vscode/test/runTest.ts`).
 
 ## What cannot be undone
 
@@ -134,7 +153,7 @@ account that owns the publisher `iron-lang`.
 - **Removing the extension reserves its name for ever**, for everybody,
   including this publisher. Unpublish instead: it hides the extension and
   keeps the name and the statistics.
-- **The publisher ID and the extension name** (`iron-lang`, `iron-lsp`) cannot
+- **The publisher ID and the extension name** (`IronLanguage`, `iron-lsp`) cannot
   be renamed. The display name (`Iron LSP`) and the description can change
   with any later version. The display name must be unique on the Marketplace;
   `Iron` alone is the display name of an unrelated extension.

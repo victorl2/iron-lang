@@ -14,6 +14,12 @@ export function packageVersion(iron) {
   return { version: release[1], preRelease: Boolean(release[2]), marketplace: true };
 }
 
+// The Marketplace publisher, exactly as its management page spells it. The ID
+// is permanent and the Marketplace refuses a package that names another.
+// Lookups ignore case; VS Code writes installed directories in lower case.
+export const publisher = 'IronLanguage';
+export const extensionId = publisher + '.iron-lsp';
+
 // vsce target -> the platform name of Iron's release assets.
 export const platforms = {
   'linux-x64': 'linux-x86_64',

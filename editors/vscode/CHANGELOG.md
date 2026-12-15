@@ -7,7 +7,8 @@ without the pre-release tag. The changes of the language, the compiler and
 
 ## 8.0.0 (pre-release), 2026-12-15
 
-The first version on the Visual Studio Marketplace. It comes from Iron
+The first version on the Visual Studio Marketplace, as
+`IronLanguage.iron-lsp`. It comes from Iron
 `v8.0.0-alpha` and includes that release's `ironls` and standard library, for
 Linux x64, macOS arm64 and x64 and Windows x64.
 
@@ -116,7 +117,7 @@ The full v4.0.0-alpha release notes are
 - Packaging: `vsce package --no-dependencies` dry-run in CI every
   PR touching `editors/vscode/**` or `grammars/textmate/**`
   (`vscode-package-dryrun` job).
-- Publisher: `iron-lang.iron-lsp` (EXT-05; manual publish per
-  CONTEXT D-11 — see
-  `docs/dev/publisher-namespace-checklist.md`).
+- Publisher: `iron-lang.iron-lsp`, never uploaded under that name: the
+  extension is `IronLanguage.iron-lsp` since 8.0.0 (EXT-05; manual publish
+  per CONTEXT D-11 — see `docs/dev/publisher-namespace-checklist.md`).
 - Version-range compatibility: `ironls 1.2.x`.

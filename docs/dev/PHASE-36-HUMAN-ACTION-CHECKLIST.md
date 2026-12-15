@@ -131,7 +131,7 @@ If GPG signing is unavailable, use `git tag -a v4.0.0-alpha -F docs/release/v4.0
 
 ```bash
 # VSCode (--pre-release flag required because Marketplace listing is pre-release)
-code --profile temp-test --install-extension iron-lang.iron-lsp@4.0.0-alpha --pre-release
+code --profile temp-test --install-extension IronLanguage.iron-lsp@4.0.0-alpha --pre-release
 
 # In the new VSCode profile, open any fixture from tests/integration/v4/ and confirm:
 # - Syntax highlighting renders for v4 keywords (val, var, heap, shared, weak, defer, drop, etc.)

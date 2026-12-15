@@ -66,7 +66,7 @@ blocking gate.
       `APPLE_DEV_ID_APP_CERT`, `APPLE_DEV_ID_APP_CERT_PASSWORD`,
       `APPLE_DEV_ID_APP_IDENTITY`, `APPLE_ID_USERNAME`,
       `APPLE_ID_APP_PASSWORD`, `APPLE_TEAM_ID`.
-- [ ] The Marketplace publisher `iron-lang` exists and belongs to the
+- [ ] The Marketplace publisher `IronLanguage` exists and belongs to the
       owner's account ([Publishing the VS Code extension](vscode-marketplace.md)),
       and the Zed Registry namespace is claimed per
       `docs/dev/publisher-namespace-checklist.md`.

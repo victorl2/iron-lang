@@ -16,7 +16,7 @@ export async function run(): Promise<void> {
     await cmd('iron-lsp.diagnose');
     return vscode.window.activeTextEditor!.document.getText();
   };
-  await vscode.extensions.getExtension('iron-lang.iron-lsp')!.activate();
+  await vscode.extensions.getExtension('IronLanguage.iron-lsp')!.activate();
   if (process.env.IRON_CHANNEL_TEST_PHASE === 'reload') {
     const report = await diagnose();
     assert.ok(report.includes('Version reported:    ' + manifest.version), report);

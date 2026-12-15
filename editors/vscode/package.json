@@ -2,7 +2,7 @@
   "name": "iron-lsp",
   "displayName": "Iron LSP",
   "description": "Iron language support: completion, diagnostics, navigation, formatting, tasks and debugging, with the ironls language server and the standard library included.",
-  "publisher": "iron-lang",
+  "publisher": "IronLanguage",
   "version": "8.0.0",
   "license": "Apache-2.0",
   "icon": "icon.png",
