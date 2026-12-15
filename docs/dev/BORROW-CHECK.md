@@ -2837,7 +2837,7 @@ rule lists (`node_changes`, `callee_changes`, `change_hits`), plus `free`.
 | The same variable is changed (by name, by a callee that is given it, by a lambda written in the arm) and a view is read afterwards, is lent to the call that makes the change, or is read by a task that was not awaited | `E0377` on every build (`iron_borrow_violation_always`) | nothing stops the program at run time; decided on #1571 |
 | The list the subject is an element of, or a place around that list, is changed while an arm that binds a view runs | pinned at run time for that arm (`$iter_pin` in `hir_to_lir.c`, the pin of `for`); `E0377` with the checker, at the change, with or without a later read | the pin does not wait for a read, and what the checker accepts must not stop at it |
 | The matched element is assigned where it is, or the subject is an element of a fixed array | as the first row | no buffer moves and no pin sees it |
-| The change only may reach the subject: a handle or pointer to a value of its type, a `var` parameter beside the subject, a function value | `E0377` with the checker only | the operand rule's "may" (`change_hits`); a default build is not checked for it |
+| The change only may reach the subject: a handle or pointer to a value of its type, a `var` parameter beside the subject, a function value | `E0377` with the checker only | the operand rule's "may" (`change_hits`); a default build accepts it and the generated code holds the subject for the arm (#1994, below) |
 | The subject is a temporary: a call's result, a getter, `m.get(k)` of a map that copies | no rule | the match owns it (`iron_hir_expr_is_place`) |
 
 `--no-borrow-check` on the command line (not the manifest's `off`) and
@@ -2869,9 +2869,8 @@ Known limits, each with a fixture or a line in the generated test:
 - A callee that is given the view and changes the subject is rejected
   whether or not it reads its parameter after the change: the summary of
   a function does not order its reads and its changes.
-- The "may" row is not checked in a default build
-  (`tests/compile_fail/borrow/match_view_may_*.iron` read freed memory
-  when built without the checker).
+- The "may" row is not checked in a default build: the subject is held
+  at run time instead (next section).
 - The subject is the variable of a `for` loop and the element is assigned
   in place: the hole of #1538 (the loop variable), which this rule
   inherits and does not close.
@@ -2881,6 +2880,133 @@ builds every `match_view_*` fixture with `--no-borrow-check` and requires
 a valgrind error or the pin's panic, and runs the accepted near misses
 clean; the generated test's `matchview` area (`prog_fuzz_borrow_matchview`,
 seeds of its own).
+
+### The subject of a match held in generated code (#1994)
+
+The rule above rejects a change that only may reach the subject where the
+checker runs, and nothing where it does not. By the decision on safety by
+mode (2026-12-14) a default build must not read freed memory there, so the
+generated code holds the subject, in every mode and whatever the checker
+found.
+
+**What is generated.** For each arm of an enum match that binds a view
+(`match_arm_views_payload`), when the subject needs it
+(`match_subject_needs_hold`, `hir_to_lir.c`): `$match_hold(subject,
+__match_scrut)` where the arm starts and `$match_unhold(__match_scrut)`
+first on the arm's scope, so it runs last on every way out (the end of the
+arm, `return`, `break`, `continue`). `emit_c.c` turns them into
+
+    iron_match_hold(&<place of the subject>, &__match_scrut);
+    ...
+    { void *p = iron_match_unhold(&__match_scrut);
+      if (p) { <Enum>_free(p); iron_match_parked_free(p, _Alignof(<Enum>)); } }
+
+and every generated `<Enum>_free(v)` starts with `if (iron_match_park(v,
+...)) return;`.
+
+**The runtime** (`iron_heap_track.c`, "Match subjects held for an arm"): a
+table of the holds in the order they were taken, under the pin lock, with a
+count read without the lock so that a release costs one load when no arm
+holds anything. An entry is the address of the place and a key (the
+address of the arm's copy of the subject). A release at a held address
+copies the value into a parked block instead of freeing it; every armed
+entry of that address shares the block and is disarmed, and the block is
+released by the last of them to end. So:
+
+- the arm keeps reading the bytes it copied at the `match`, which still
+  own what they refer to;
+- an arm entered after the replacement (a nested match of the same place,
+  the next round of a loop, a recursion) holds the new value, and a second
+  replacement parks that one for it: at most one value is parked per arm
+  that runs, so a loop in an arm does not accumulate;
+- two arms that read the same value (a function the arm calls matches the
+  place again; another thread) share the parked block, which is why it is
+  counted and not kept in the frame of one of them;
+- a release that goes by a held address for another reason (the address
+  was reused after its object was freed without a release there) is put
+  off until that arm ends and nothing else: the releaser owned the value
+  and was giving it up.
+
+The hold goes by the address of the place, so it is exact as long as the
+value is released where the match read it. Assignment of a variable or a
+field, replacement or release of an object the subject lies in, and the
+drop of a handle's object all release in place. The assignment of an
+element copies the old element out and releases the copy after the store
+(`__old_elem`): `$match_moved` there moves the holds on the element and on
+places inside it to the copy (`IRON_MATCH_MOVED`). The optimizer must not
+turn the place into a forwarded copy: `lir_collect_receiver_loads` keeps
+the load at the root of the place of a `$match_hold` and of a
+`$match_moved` (found by a subject assigned just before its match, whose
+hold named a temporary). `xs.get(i)` hands the element out by value, so
+the hold of such a subject is taken on `xs[i]` (`match_hold_place`), read
+again where the subject was; where that cannot be written (a computed
+index, what a map lends) the subject is not held.
+
+**When no hold is taken**, each a fact of the source alone, none of the
+checker's result:
+
+1. the subject is no place (a call's result; `__match_subj`);
+2. the place is private (`place_is_private`, the predicate of the operand
+   keep): only a statement of the function that names the binding can
+   replace it, and a read of a view after such a statement is the
+   every-build `E0377`. This is the one omission that leans on the rule
+   above; `--no-borrow-check` waives that error and such a program still
+   reads freed memory (the `unkept` fixtures of the memory test show it);
+3. the subject is a part of a view (the binding of an outer arm, a `for`
+   variable) reached through no handle or pointer: it lies in the place
+   the view was read out of. For an outer arm that place is held or
+   private. For a `for` variable it is the element, which nothing holds:
+   #1538;
+4. the enum releases nothing (`enum_needs_glue`).
+
+5. the arm can release nothing (`prune_match_holds`, `lir_optimize.c`,
+   run with the pruning of loop pins and on the same fact): between the
+   hold and each of its ends there is no free, release, spawn, await or
+   arena pop, no glue call other than the copy and drop of a String
+   binding, no assignment of an element of a list of interface values,
+   and no call other than printing, the length of a list or of a String
+   (by the runtime's name, never a function of the program that has such
+   a name), and functions of the program whose summary shows no free and
+   no spawn. A call of a function value, of an interface method or of
+   any other runtime function keeps the hold, and so does a path that
+   reaches a `return` or a `switch` before an end.
+
+**Cost.** A release of an enum value: one relaxed load. An arm with a
+hold: two short critical sections of the pin lock and a slot of the table,
+about 125 instructions per arm entered (callgrind, `--release`, a method
+matching `self.state` a million times: 38,204,890 instructions without
+the hold, 163,205,875 with it). The pruning above removes it from the
+arms that only compute: that loop is back at 38,204,894.
+`$match_hold` and `$match_moved` free nothing in a function's summary;
+`$match_unhold` is pessimistic like every glue call, since it may run the
+`drop` of what was parked.
+
+**Not covered**, each filed:
+
+- the binding of a type match on a local that a closure shares or that is
+  a `var` parameter is the local itself, not a copy of its bytes: after
+  the replacement the arm reads the new value as the old type (#2019);
+- `reverse()` and the sorts move elements inside the buffer without
+  looking at the pin: the matched element is then released at another
+  address (#2020);
+- an element of a list kept in columns (`layout: soa`) has no one
+  address: the element an assignment replaces is put together out of the
+  columns and released from that copy, and nothing follows it there
+  (#2020);
+- a subject read with `get` at a computed index (`xs.get(i + 1)`): the
+  place cannot be read again without running code, so it is not held,
+  and a function value that assigns that element frees what the arm
+  reads (#2020). What a map lends is not held either, and needs no hold:
+  `m.put(k, v)` under the arm stops at the table's pin;
+- the variable of a `for` loop (#1538).
+
+Evidence at the time of the change: `tests/integration/match_held/` (18
+programs, each a shape main's compiler built into a read of freed memory)
+run in the default and the release build under valgrind with leak checking
+by `borrow_match_view_memcheck.sh`, which also requires that
+`match_held_private.iron` takes no hold; the generated test's `matchheld`
+area (`prog_fuzz_borrow_matchheld`, seeds of its own, run under valgrind:
+`PF_BORROW_MEMCHECK`), whose programs check the numbers they read.
 
 ### A `take()` of a local binding (#1473)
 

@@ -1341,6 +1341,22 @@ static LirRecvLoadEntry *lir_collect_receiver_loads(IronLIR_Func *fn) {
             if (in->kind == IRON_LIR_CALL && in->call.self_by_addr &&
                 in->call.arg_count > 0)
                 chain = in->call.args[0];
+            else if (in->kind == IRON_LIR_CALL && !in->call.func_decl &&
+                     in->call.arg_count == 2 &&
+                     in->call.func_ptr != IRON_LIR_VALUE_INVALID &&
+                     (ptrdiff_t)in->call.func_ptr < arrlen(fn->value_table) &&
+                     fn->value_table[in->call.func_ptr] &&
+                     fn->value_table[in->call.func_ptr]->kind == IRON_LIR_FUNC_REF &&
+                     fn->value_table[in->call.func_ptr]->func_ref.func_name &&
+                     (strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
+                             "$match_hold") == 0 ||
+                      strcmp(fn->value_table[in->call.func_ptr]->func_ref.func_name,
+                             "$match_moved") == 0))
+                /* The hold of a match subject names the place the subject
+                 * was read from (#1994), and an element that is replaced
+                 * the place it is in: the address of a forwarded copy
+                 * would hold nothing. */
+                chain = in->call.args[0];
             else if (in->kind == IRON_LIR_SET_FIELD)
                 chain = in->field.object;
             else if (in->kind == IRON_LIR_SET_INDEX &&
@@ -7693,6 +7709,155 @@ static void prune_iter_pins(IronLIR_Module *module) {
     if (summaries) iron_lir_func_summaries_free(summaries);
 }
 
+/* ── Match subject holds (#1994) ──────────────────────────────────────────
+ * hir_to_lir holds the place of a match subject for each arm that views
+ * its payload (`$match_hold(place, key)` where the arm starts,
+ * `$match_unhold(key)` on every way out). An arm that cannot release
+ * anything needs none: nothing between the hold and its ends frees,
+ * releases, spawns, runs glue (the `$drop` of an assignment is glue) or
+ * calls a function that is not known to do none of these: the fact that
+ * removes a loop pin, read the same way. Those holds are removed here. */
+static const char *match_hold_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (!in || in->kind != IRON_LIR_CALL || in->call.func_decl) return NULL;
+    IronLIR_ValueId fptr = in->call.func_ptr;
+    if (fptr == IRON_LIR_VALUE_INVALID || fptr >= (IronLIR_ValueId)arrlen(fn->value_table) ||
+        !fn->value_table[fptr] || fn->value_table[fptr]->kind != IRON_LIR_FUNC_REF)
+        return NULL;
+    const char *n = fn->value_table[fptr]->func_ref.func_name;
+    if (n && strcmp(n, "$match_hold") == 0 && in->call.arg_count == 2) return n;
+    if (n && strcmp(n, "$match_unhold") == 0 && in->call.arg_count == 1) return n;
+    return NULL;
+}
+
+/* The copy or the drop of a String binding: a count on characters, which
+ * own nothing. Every arm that binds a String payload has both. */
+static bool match_hold_string_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 1) return false;
+    IronLIR_ValueId fptr = in->call.func_ptr;
+    if (fptr == IRON_LIR_VALUE_INVALID || fptr >= (IronLIR_ValueId)arrlen(fn->value_table) ||
+        !fn->value_table[fptr] || fn->value_table[fptr]->kind != IRON_LIR_FUNC_REF)
+        return false;
+    const char *n = fn->value_table[fptr]->func_ref.func_name;
+    if (!n || (strcmp(n, "$drop") != 0 && strcmp(n, "$copy") != 0)) return false;
+    IronLIR_ValueId a = in->call.args[0];
+    IronLIR_Instr *def = a != IRON_LIR_VALUE_INVALID && a < (IronLIR_ValueId)arrlen(fn->value_table)
+                         ? fn->value_table[a] : NULL;
+    if (!def || def->kind != IRON_LIR_ALLOCA) return false;
+    Iron_Type *t = def->alloca.alloc_type;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_STRING;
+}
+
+/* A runtime function that only reads: the length of a list or of a
+ * String, and the builtins the inliner already treats as pure. */
+static bool match_hold_quiet_call(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_CALL) return false;
+    const char *n = call_callee_name(fn, in);
+    if (!n) return false;
+    /* Not a function of the program that happens to have the name. */
+    IronLIR_Func *own = gencheck_find_func(module, n);
+    if (own && !own->is_extern && own->block_count > 0) return false;
+    if (is_pure_builtin(n) || strcmp(n, "string_len") == 0) return true;
+    size_t len = strlen(n);
+    return strncmp(n, "Iron_List_", 10) == 0 && len > 14 && strcmp(n + len - 4, "_len") == 0;
+}
+
+static void prune_match_holds(IronLIR_Module *module) {
+    IronLIR_FuncSummaryEntry *summaries = NULL;
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0) continue;
+        struct { IronLIR_Instr *key; bool value; } *dead = NULL;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *pb = fn->blocks[bi];
+            for (int pi = 0; pi < pb->instr_count; pi++) {
+                IronLIR_Instr *hold = pb->instrs[pi];
+                const char *g = match_hold_glue(fn, hold);
+                if (!g || g[7] != 'h') continue;
+                if (!summaries) summaries = iron_lir_compute_func_summaries(module);
+                IronLIR_ValueId key = hold->call.args[1];
+                /* The region: everything reachable from the hold up to an
+                 * end of the same arm. A way out of the function that
+                 * passes no end, or a branch that is not followed, keeps
+                 * the hold. */
+                bool may = false;
+                IronLIR_Instr **ends = NULL;
+                struct { IronLIR_BlockId key; bool value; } *seen = NULL;
+                struct { IronLIR_Block *blk; int from; } *work = NULL, item = { pb, pi + 1 };
+                arrput(work, item);
+                while (arrlen(work) > 0 && !may) {
+                    item = arrpop(work);
+                    bool ended = false;
+                    for (int ii = item.from; ii < item.blk->instr_count && !may; ii++) {
+                        IronLIR_Instr *in = item.blk->instrs[ii];
+                        const char *ug = match_hold_glue(fn, in);
+                        if (ug && ug[7] == 'u' && in->call.args[0] == key) {
+                            arrput(ends, in);
+                            ended = true;
+                            break;
+                        }
+                        if (match_hold_string_glue(fn, in) || match_hold_quiet_call(module, fn, in)) continue;
+                        if (ug || iter_instr_may_change_list(module, fn, in, summaries, false)) {
+                            may = true;         /* another arm's hold or end counts as glue */
+                            break;
+                        }
+                        if (in->kind == IRON_LIR_JUMP || in->kind == IRON_LIR_BRANCH) {
+                            IronLIR_BlockId succ[2];
+                            int ns = 0;
+                            if (in->kind == IRON_LIR_JUMP) succ[ns++] = in->jump.target;
+                            else {
+                                succ[ns++] = in->branch.then_block;
+                                succ[ns++] = in->branch.else_block;
+                            }
+                            for (int k = 0; k < ns; k++) {
+                                if (hmgeti(seen, succ[k]) >= 0) continue;
+                                hmput(seen, succ[k], true);
+                                IronLIR_Block *nb = find_block(fn, succ[k]);
+                                if (!nb) { may = true; break; }
+                                item.blk = nb;
+                                item.from = 0;
+                                arrput(work, item);
+                            }
+                            ended = true;
+                            break;
+                        }
+                        if (in->kind == IRON_LIR_SWITCH || in->kind == IRON_LIR_RETURN) {
+                            may = true;
+                            break;
+                        }
+                    }
+                    /* A block that runs out without a terminator this pass
+                     * knows is not followed. */
+                    if (!ended) may = true;
+                }
+                if (!may && arrlen(ends) > 0) {
+                    hmput(dead, hold, true);
+                    for (ptrdiff_t u = 0; u < arrlen(ends); u++) hmput(dead, ends[u], true);
+                }
+                arrfree(ends);
+                arrfree(work);
+                hmfree(seen);
+            }
+        }
+        if (hmlen(dead) > 0) {
+            for (int bi = 0; bi < fn->block_count; bi++) {
+                IronLIR_Block *blk = fn->blocks[bi];
+                int n = 0;
+                for (int ii = 0; ii < blk->instr_count; ii++) {
+                    if (hmgeti(dead, blk->instrs[ii]) >= 0) continue;
+                    blk->instrs[n++] = blk->instrs[ii];
+                }
+                if (n != blk->instr_count) {
+                    arrsetlen(blk->instrs, n);
+                    blk->instr_count = n;
+                }
+            }
+        }
+        hmfree(dead);
+    }
+    if (summaries) iron_lir_func_summaries_free(summaries);
+}
+
 /* ── Var parameter generations ────────────────────────────────────────────
  * A call hands the callee the generation of each place it passes to a
  * `var` parameter (iron_stk.var_gens). The callee reads it only where it
@@ -7788,6 +7953,7 @@ static EscSummary *var_gen_summaries(IronLIR_Module *module) {
 void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
     if (!module) return;
     prune_iter_pins(module);
+    prune_match_holds(module);
     mark_self_gen(module);
     mark_pinned_receivers(module);
     EscSummary *esc_sums = esc_param_summaries(module);

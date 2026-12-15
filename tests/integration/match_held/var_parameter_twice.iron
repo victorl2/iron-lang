@@ -1,0 +1,24 @@
+-- #1994: a var parameter beside the subject is given the same variable.
+enum Bag {
+    Items([Int]),
+    None
+}
+object Shelf {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+func go(var a: Bag, var b: Bag) {
+    match a {
+        Bag.Items(xs) -> {
+            b = Bag.None
+            println("{xs[0]}")
+        }
+        Bag.None -> a = Bag.Items([0])
+    }
+}
+func main() {
+    var b = Bag.Items([1, 2, 3])
+    go(b, b)
+}

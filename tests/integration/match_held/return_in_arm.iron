@@ -1,0 +1,32 @@
+-- #1994: the arm returns a value computed from the payload after the subject was replaced.
+enum Bag {
+    Items([Int]),
+    None
+}
+object Shelf {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+func reset(h: shared Shelf) {
+    h.b = Bag.None
+}
+func refill(h: shared Shelf) {
+    h.b = Bag.Items([7, 8, 9])
+}
+func first(h: shared Shelf, k: shared Shelf) -> Int {
+    match h.b {
+        Bag.Items(xs) -> {
+            reset(k)
+            return xs[0] + xs[2]
+        }
+        Bag.None -> return 0
+    }
+    return -1
+}
+func main() {
+    val h = shared Shelf()
+    println("{first(h, h)}")
+    println("{first(h, h)}")
+}

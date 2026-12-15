@@ -1,0 +1,67 @@
+-- #1994: where the subject of a match is not held. The place is private
+-- to the function (a local, a parameter taken by value, a part of one), is
+-- no place at all (a call's result), or is a part of a view an outer arm
+-- bound: nothing but a statement of the arm that names the binding can
+-- replace it, and that is E0377 on every build. The generated code of this
+-- file takes no hold (borrow_match_view_memcheck.sh counts them).
+enum Bag {
+    Items([Int]),
+    None
+}
+
+enum Outer {
+    Wrap(Bag),
+    Nil
+}
+
+object Shelf {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+
+func make() -> Bag {
+    return Bag.Items([4, 5, 6])
+}
+
+func note(n: Int) {
+    println("{n}")
+}
+
+func by_value(b: Bag) {
+    match b {
+        Bag.Items(xs) -> note(xs[0])
+        Bag.None -> note(0)
+    }
+}
+
+func main() {
+    var b = Bag.Items([1, 2, 3])
+    match b {
+        Bag.Items(xs) -> note(xs[1])
+        Bag.None -> note(0)
+    }
+    var s = Shelf()
+    match s.b {
+        Bag.Items(xs) -> note(xs[2])
+        Bag.None -> note(0)
+    }
+    match make() {
+        Bag.Items(xs) -> note(xs[0])
+        Bag.None -> note(0)
+    }
+    by_value(b)
+    val o = Outer.Wrap(Bag.Items([7, 8]))
+    match o {
+        Outer.Wrap(inner) -> {
+            match inner {
+                Bag.Items(xs) -> note(xs[1])
+                Bag.None -> note(0)
+            }
+        }
+        Outer.Nil -> note(0)
+    }
+    b = Bag.None
+    s.b = Bag.None
+}

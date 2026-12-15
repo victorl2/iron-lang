@@ -1,0 +1,31 @@
+-- #1994: the object the subject is a field of is replaced through a second handle.
+enum Bag {
+    Items([Int]),
+    None
+}
+object Shelf {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+object Room {
+    var s: Shelf
+    init() {
+        self.s = Shelf()
+    }
+}
+func swap(r: shared Room) {
+    r.s = Shelf()
+}
+func main() {
+    val r = shared Room()
+    val k = r
+    match r.s.b {
+        Bag.Items(xs) -> {
+            swap(k)
+            println("{xs[0]}")
+        }
+        Bag.None -> println("none")
+    }
+}

@@ -6448,6 +6448,65 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
+            if (gname && strcmp(gname, "$match_moved") == 0 && instr->call.arg_count == 2) {
+                /* An element about to be overwritten was copied out to be
+                 * released from the copy: holds on it move along (#1994). */
+                IronLIR_ValueId ma = instr->call.args[1];
+                IronLIR_Instr *min = (ma != IRON_LIR_VALUE_INVALID &&
+                                      ma < (IronLIR_ValueId)arrlen(fn->value_table))
+                                     ? fn->value_table[ma] : NULL;
+                Iron_Type *mt = (min && min->kind == IRON_LIR_ALLOCA) ? min->alloca.alloc_type : NULL;
+                /* A list kept in columns has no one address for an
+                 * element: nothing follows it (BORROW-CHECK.md, "Not
+                 * covered"). */
+                if (!mt || column_object(ctx, mt)) break;
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_MATCH_MOVED(");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", ");
+                emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
+                break;
+            }
+            if (gname && (strcmp(gname, "$match_hold") == 0 || strcmp(gname, "$match_unhold") == 0)) {
+                /* The hold an arm of a match has on the place its subject
+                 * was read from, and its end (#1994, iron_runtime.h). The
+                 * last argument is the arm's copy of the subject, whose
+                 * address names the arm. An enum that releases nothing
+                 * needs no hold. */
+                bool hold = gname[7] == 'h';
+                if (instr->call.arg_count != (hold ? 2 : 1)) break;
+                IronLIR_ValueId ka = instr->call.args[hold ? 1 : 0];
+                IronLIR_Instr *kin = (ka != IRON_LIR_VALUE_INVALID &&
+                                      ka < (IronLIR_ValueId)arrlen(fn->value_table))
+                                     ? fn->value_table[ka] : NULL;
+                Iron_Type *kt = (kin && kin->kind == IRON_LIR_ALLOCA) ? kin->alloca.alloc_type : NULL;
+                if (!kt || kt->kind != IRON_TYPE_ENUM) {
+                    /* The arm's copy of the subject is gone (a pass took
+                     * it for dead): a hold that silently does nothing is
+                     * a read of freed memory, so the build fails here. */
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "#error \"match hold without the subject's copy\"\n");
+                    break;
+                }
+                if (!enum_needs_glue(ctx, kt, false)) break;
+                const char *kc = emit_type_to_c(kt, ctx);
+                emit_indent(sb, ind);
+                if (hold) {
+                    iron_strbuf_appendf(sb, "iron_match_hold((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                } else {
+                    iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, "); if (_mp) { %s_free((%s *)_mp); "
+                                            "iron_match_parked_free(_mp, _Alignof(%s)); } }\n",
+                                        kc, kc, kc);
+                }
+                break;
+            }
             if (gname && strcmp(gname, "$cell_new") == 0 && instr->call.arg_count == 1) {
                 /* A fresh counted cell for a boxed `var` (#210), allocated
                  * where the declaration runs. */

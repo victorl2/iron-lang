@@ -1,0 +1,32 @@
+-- #1994: the arm replaces the subject as the last thing it does: the next match sees the new value.
+enum Bag {
+    Items([Int]),
+    None
+}
+object Shelf {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+func reset(h: shared Shelf) {
+    h.b = Bag.None
+}
+func refill(h: shared Shelf) {
+    h.b = Bag.Items([7, 8, 9])
+}
+func main() {
+    val h = shared Shelf()
+    val k = h
+    match h.b {
+        Bag.Items(xs) -> {
+            println("{xs[0]}")
+            reset(k)
+        }
+        Bag.None -> println("none")
+    }
+    match h.b {
+        Bag.Items(xs) -> println("{xs[0]}")
+        Bag.None -> println("none")
+    }
+}

@@ -155,6 +155,33 @@ void     iron_recv_pinned_panic(void);
             iron_list_is_pinned(_pc))                                               \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
+/* The subject of a `match` whose arm reads a payload where the subject
+ * keeps it (#1994). While such an arm runs, the place the subject was read
+ * from is held: when the value in it is released there (the place is
+ * assigned, or what it lies in is replaced or freed, by anything the arm
+ * runs), the release is put off and the value is parked until every arm
+ * that was reading it has ended. `key` names the arm (the address of its
+ * copy of the subject). iron_match_unhold returns the parked value when
+ * this arm was the last one reading it: the caller releases what it owns
+ * and gives the block back with iron_match_parked_free. */
+extern _Atomic uint64_t iron_match_hold_count;
+void   iron_match_hold(const void *place, const void *key);
+void  *iron_match_unhold(const void *key);
+void   iron_match_parked_free(void *parked, size_t align);
+bool   iron_match_park_slow(void *place, size_t size, size_t align);
+static inline bool iron_match_park(void *place, size_t size, size_t align) {
+    return atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed) &&
+           iron_match_park_slow(place, size, align);
+}
+/* A value of `size` bytes at `from` was copied to `to` and will be
+ * released there (the element an assignment replaces): the holds on it
+ * and on places inside it follow. */
+void   iron_match_moved_slow(const void *from, const void *to, size_t size);
+#define IRON_MATCH_MOVED(from, to, size)                                             \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_match_moved_slow((const void *)(from), (const void *)(to), (size)); \
+    } while (0)
 /* Apply platform allocator defaults before the runtime starts threads. */
 void   iron_allocator_init(void);
 void  *iron_mem_copy(void *dst, const void *src, size_t n);

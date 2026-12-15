@@ -1,0 +1,32 @@
+-- #1994: a closure kept in a field replaces the subject when the arm runs it.
+enum Bag {
+    Items([Int]),
+    None
+}
+
+object Shelf {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+
+object Runner {
+    val f: func() -> Void
+}
+
+func main() {
+    val h = shared Shelf()
+    val r = Runner(func() { h.b = Bag.None })
+    match h.b {
+        Bag.Items(xs) -> {
+            r.f()
+            println("{xs[0]} {xs.len()}")
+        }
+        Bag.None -> println("none")
+    }
+    match h.b {
+        Bag.Items(xs) -> println("{xs[0]}")
+        Bag.None -> println("none")
+    }
+}

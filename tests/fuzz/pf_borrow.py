@@ -924,11 +924,23 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
         res.update(status='cfail', detail=(out3 + err3)[-1500:])
         return res
     limit = int(os.environ.get('PF_TIMEOUT', '60'))
-    rc4, out4, err4 = run_cmd([exe], timeout=limit, cwd=d)
+    # PF_BORROW_MEMCHECK: the run is under valgrind, and a memory error or
+    # a leak fails the program whatever its stamps say (the areas whose
+    # programs are kept alive by generated code, pf_borrow_areas.py)
+    memcheck = bool(os.environ.get('PF_BORROW_MEMCHECK'))
+    runner = [exe]
+    if memcheck:
+        runner = ['valgrind', '--quiet', '--error-exitcode=99', '--leak-check=full',
+                  '--errors-for-leak-kinds=definite', exe]
+        limit *= 4
+    rc4, out4, err4 = run_cmd(runner, timeout=limit, cwd=d)
     if rc4 is None:
         # a machine busy with other work can stall a short program once
-        rc4, out4, err4 = run_cmd([exe], timeout=limit, cwd=d)
+        rc4, out4, err4 = run_cmd(runner, timeout=limit, cwd=d)
     res['executed'] = True
+    if memcheck and (rc4 == 99 or '== Invalid' in (err4 or '')):
+        res.update(status='missed', detail='valgrind: ' + (err4 or '')[:1500])
+        return res
     if rc4 is None:
         res['status'] = 'timeout'
         return res

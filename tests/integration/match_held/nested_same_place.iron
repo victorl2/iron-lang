@@ -1,0 +1,44 @@
+-- #1994: two arms read the same place: the inner one sees the new value, each keeps what it matched.
+enum Bag {
+    Items([Int]),
+    None
+}
+object Shelf {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+func reset(h: shared Shelf) {
+    h.b = Bag.None
+}
+func refill(h: shared Shelf) {
+    h.b = Bag.Items([7, 8, 9])
+}
+func inner(h: shared Shelf, k: shared Shelf) -> Int {
+    match h.b {
+        Bag.Items(ys) -> {
+            refill(k)
+            refill(k)
+            return ys[1]
+        }
+        Bag.None -> return 0
+    }
+    return -1
+}
+func main() {
+    val h = shared Shelf()
+    val k = h
+    match h.b {
+        Bag.Items(xs) -> {
+            val a = inner(h, k)
+            val b = inner(h, k)
+            println("{xs[0]} {a} {b}")
+        }
+        Bag.None -> println("none")
+    }
+    match h.b {
+        Bag.Items(xs) -> println("{xs[0]}")
+        Bag.None -> println("none")
+    }
+}

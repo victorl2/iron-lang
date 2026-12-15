@@ -1,0 +1,37 @@
+-- #1994: every level of a recursion matches the same place and some replace it.
+enum Bag {
+    Items([Int]),
+    None
+}
+object Shelf {
+    var b: Bag
+    init() {
+        self.b = Bag.Items([1, 2, 3])
+    }
+}
+func reset(h: shared Shelf) {
+    h.b = Bag.None
+}
+func refill(h: shared Shelf) {
+    h.b = Bag.Items([7, 8, 9])
+}
+func walk(h: shared Shelf, n: Int) -> Int {
+    if n == 0 {
+        return 0
+    }
+    match h.b {
+        Bag.Items(xs) -> {
+            if n % 2 == 0 {
+                refill(h)
+            }
+            val below = walk(h, n - 1)
+            return xs[0] + below
+        }
+        Bag.None -> return 0
+    }
+    return -1
+}
+func main() {
+    val h = shared Shelf()
+    println("{walk(h, 9)}")
+}

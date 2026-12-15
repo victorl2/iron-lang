@@ -322,6 +322,101 @@ void iron_recv_pin(const void *addr) { if (addr) addr_pin(addr, 1); }
 void iron_recv_unpin(const void *addr) { if (addr) addr_unpin(addr, 1); }
 bool iron_recv_is_pinned(const void *addr) { return addr_is_pinned(addr, 1); }
 
+/* ── Match subjects held for an arm (iron_runtime.h, #1994) ──────────────
+ * One entry for each arm that is running with a hold, in the order the
+ * holds were taken, under the pin lock. An entry is armed while the value
+ * the arm matched is still in its place. When that value is released at
+ * the place it moves into a parked block that every armed entry of the
+ * place shares (two arms can read one place at a time: a match in a
+ * function the arm calls, an arm on another thread), and those entries are
+ * disarmed: a later release at the same address is of a value no arm of
+ * theirs reads. The block is handed back by the last of them to end. */
+typedef struct IronMatchParked {
+    uint64_t refs;
+    void    *bytes;
+} IronMatchParked;
+_Atomic uint64_t iron_match_hold_count;
+static struct { const void *place; const void *key; IronMatchParked *parked; } *s_holds;
+static size_t s_nholds, s_holdcap;
+
+void iron_match_hold(const void *place, const void *key) {
+    pin_lock();
+    if (s_nholds == s_holdcap) {
+        size_t cap = s_holdcap ? s_holdcap * 2 : 16;
+        void *n = realloc(s_holds, cap * sizeof(*s_holds));
+        if (!n) { pin_unlock(); iron_oom_abort("match holds"); }
+        s_holds = n;
+        s_holdcap = cap;
+    }
+    s_holds[s_nholds].place = place;
+    s_holds[s_nholds].key = key;
+    s_holds[s_nholds].parked = NULL;
+    s_nholds++;
+    atomic_fetch_add_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
+    pin_unlock();
+}
+
+void *iron_match_unhold(const void *key) {
+    IronMatchParked *last = NULL;
+    pin_lock();
+    /* The newest entry of the key: an arm of a function that is running
+     * twice on one frame address cannot be, and the newest is the one a
+     * loop or a recursion took last. */
+    for (size_t i = s_nholds; i-- > 0;) {
+        if (s_holds[i].key != key) continue;
+        IronMatchParked *p = s_holds[i].parked;
+        if (p && --p->refs == 0) last = p;
+        if (i + 1 < s_nholds)
+            memmove(&s_holds[i], &s_holds[i + 1], (s_nholds - i - 1) * sizeof(*s_holds));
+        s_nholds--;
+        atomic_fetch_sub_explicit(&iron_match_hold_count, 1, memory_order_relaxed);
+        break;
+    }
+    pin_unlock();
+    if (!last) return NULL;
+    void *bytes = last->bytes;
+    free(last);
+    return bytes;
+}
+
+void iron_match_parked_free(void *parked, size_t align) {
+    if (!parked) return;
+    if (align > 16) iron_mem_free_aligned(parked);
+    else free(parked);
+}
+
+void iron_match_moved_slow(const void *from, const void *to, size_t size) {
+    pin_lock();
+    for (size_t i = 0; i < s_nholds; i++) {
+        uintptr_t at = (uintptr_t)s_holds[i].place;
+        if (s_holds[i].parked || at < (uintptr_t)from || at - (uintptr_t)from >= size) continue;
+        s_holds[i].place = (const void *)((uintptr_t)to + (at - (uintptr_t)from));
+    }
+    pin_unlock();
+}
+
+bool iron_match_park_slow(void *place, size_t size, size_t align) {
+    pin_lock();
+    size_t first = s_nholds;
+    for (size_t i = 0; i < s_nholds; i++) {
+        if (s_holds[i].place == place && !s_holds[i].parked) { first = i; break; }
+    }
+    if (first == s_nholds) { pin_unlock(); return false; }
+    IronMatchParked *p = malloc(sizeof(IronMatchParked));
+    void *bytes = align > 16 ? iron_mem_alloc_aligned(size, align) : malloc(size);
+    if (!p || !bytes) { pin_unlock(); iron_oom_abort("match hold"); }
+    p->refs = 0;
+    p->bytes = bytes;
+    memcpy(bytes, place, size);
+    for (size_t i = first; i < s_nholds; i++) {
+        if (s_holds[i].place != place || s_holds[i].parked) continue;
+        s_holds[i].parked = p;
+        p->refs++;
+    }
+    pin_unlock();
+    return true;
+}
+
 /* ── Stack scopes (iron_runtime.h, #471 #537 #538 #541) ──────────────────
  *
  * Each thread that enters a scope takes a number (1..4095) and registers
