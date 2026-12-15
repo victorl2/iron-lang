@@ -65,11 +65,25 @@ python3 tests/windows/broker/run.py build/ironc --soak 3600     # then one hour 
 ```
 
 It needs Wine (on Linux), `x86_64-w64-mingw32-gcc`, and a Windows runtime
-bundle: either `IRON_RT_DIR` naming the parent of a `windows-x86_64`
-bundle, or `--fetch-runtime CACHE`, which uses the development release's
-bundle when the checkout's runtime sources are the ones it was built from.
-It exits 77 when one of these is missing. On Linux ctest runs it as
-`test_windows_broker_standin`.
+bundle that matches the checkout. `IRON_RT_DIR` names the parent of a
+`windows-x86_64` bundle. Without it, `--runtime-cache CACHE` finds one
+([../winrt.py](../winrt.py)):
+
+- with `IRON_WINSDK` naming the pinned Windows SDK, the runtime is built
+  from the checkout (`scripts/rt/build_windows_bundle.sh`, about 40
+  seconds, kept in CACHE until the runtime sources change), so a change to
+  the runtime is tested against the changed runtime;
+- otherwise the development release's bundle is used when the checkout's
+  runtime sources are the ones it was built from.
+
+`scripts/toolchain/install_winsdk.sh --accept-license DIR` installs that
+SDK. It is Microsoft's, under Microsoft's licence terms, which you accept
+by passing the flag; it is never redistributed.
+
+The test exits 77 (skipped) when Wine, the compiler or a runtime is
+missing. With `IRON_WINDOWS_TESTS_REQUIRED=1` it fails instead; the CI
+runners that have all three set it, so the test never skips there. On
+Linux ctest runs it as `test_windows_broker_standin`.
 
 The cases:
 

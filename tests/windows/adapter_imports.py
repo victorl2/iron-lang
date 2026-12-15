@@ -111,6 +111,8 @@ def main():
         print(f"{len(names)} adapter kernel32 names; the probe imports exactly these and links")
 
         if sys.platform == "darwin" or (not WINDOWS and not shutil.which("wine")):
+            if os.environ.get("IRON_WINDOWS_TESTS_REQUIRED") == "1":
+                fail("IRON_WINDOWS_TESTS_REQUIRED=1 and there is no Wine to run the probe under")
             print("probe not run: no Windows and no Wine on this host")
         else:
             code = run_probe(exe, work)

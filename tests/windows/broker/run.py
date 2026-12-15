@@ -1,8 +1,10 @@
 """Build the stand-in broker DLL, its adapter and the Iron client for Win64, and run them.
 
 On Linux the program runs under Wine; on Windows it runs natively. Nothing
-here needs the Windows SDK. Exit status 77 means the test could not run
-(no Wine, no MinGW-w64 compiler, or no Windows runtime bundle).
+here needs the Windows SDK; the runtime bundle the program links does, and
+tests/windows/winrt.py says where that comes from. Exit status 77 means the
+test could not run (no Wine, no MinGW-w64 compiler, or no Windows runtime
+bundle); with IRON_WINDOWS_TESTS_REQUIRED=1 that is a failure.
 """
 import argparse
 import os
@@ -18,8 +20,10 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE.parent))
+import winrt  # noqa: E402
+
 WINDOWS = os.name == "nt"
-SKIP = 77
 # Ends a program that hangs; no run of a case comes near it (#1825).
 HANG_SECONDS = 600
 # The callback rate is checked only when asked for (perf_windows_broker_rate,
@@ -261,60 +265,6 @@ def soak(fx, args):
 
 
 
-RELEASE = "https://github.com/victorl2/iron-lang/releases/download/dev/"
-RUNTIME_SOURCES = ["src/runtime", "src/stdlib", "src/util", "src/vendor", "scripts/rt/build_windows_bundle.sh"]
-
-
-def fetch_runtime(cache):
-    """The Windows runtime of the development release, for a Linux checkout
-    whose runtime sources are the ones that release was built from. Returns
-    the directory to use as IRON_RT_DIR, or None with the reason printed."""
-    import hashlib
-    import json
-    import tarfile
-    import urllib.request
-
-    try:
-        with urllib.request.urlopen(RELEASE + "manifest.json", timeout=60) as response:
-            manifest = json.load(response)
-        asset = next(a for a in manifest["assets"]
-                     if re.fullmatch(r"iron-rt-.*-windows-x86_64\.tar\.gz", a["name"]))
-        commit = manifest["commit"]
-    except Exception as error:  # no network, no release, no such asset
-        print(f"skipped: cannot read the development release: {error}")
-        return None
-    # The runtime and the generated C must agree. The bundle is used only
-    # when nothing it was compiled from differs in this checkout.
-    same = subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", commit, "--", *RUNTIME_SOURCES],
-                          capture_output=True)
-    if same.returncode != 0:
-        print(f"skipped: this checkout's runtime sources differ from {commit[:8]}, the commit of the "
-              "published Windows runtime (or that commit is not in this clone); "
-              "set IRON_RT_DIR to a runtime built from this checkout on Windows")
-        return None
-    root = cache / asset["sha256"][:16]
-    if not (root / "windows-x86_64" / "rt.txt").is_file():
-        try:
-            with urllib.request.urlopen(RELEASE + asset["name"], timeout=300) as response:
-                data = response.read()
-        except Exception as error:
-            print(f"skipped: cannot download {asset['name']}: {error}")
-            return None
-        if hashlib.sha256(data).hexdigest() != asset["sha256"]:
-            raise Failure(f"{asset['name']}: the checksum differs from the release manifest")
-        staging = Path(tempfile.mkdtemp(prefix="rt-", dir=cache))
-        archive = staging / "bundle.tar.gz"
-        archive.write_bytes(data)
-        with tarfile.open(archive) as tar:
-            tar.extractall(staging, filter="data")
-        archive.unlink()
-        (unpacked,) = [d for d in staging.iterdir() if d.is_dir()]
-        root.mkdir(exist_ok=True)
-        unpacked.rename(root / "windows-x86_64")
-        staging.rmdir()
-    return root
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("ironc", type=Path)
@@ -326,34 +276,18 @@ def main():
     parser.add_argument("--soak-rate", default=0, type=int,
                         help="quotes per second and thread in the soak; 0 is unthrottled")
     parser.add_argument("--keep", type=Path, help="build in this directory and leave it")
-    parser.add_argument("--fetch-runtime", type=Path, metavar="CACHE",
-                        help="without IRON_RT_DIR, use the development release's Windows runtime "
-                             "(kept in CACHE) when this checkout's runtime sources match it")
+    parser.add_argument("--runtime-cache", type=Path, metavar="CACHE",
+                        help="without IRON_RT_DIR on Linux, keep in CACHE the Windows runtime built from "
+                             "this checkout (IRON_WINSDK set) or the development release's, when this "
+                             "checkout's runtime sources match it")
     args = parser.parse_args()
-    if not WINDOWS and not shutil.which("wine"):
-        print("skipped: wine is not installed")
-        return SKIP
-    if not shutil.which(args.mingw):
-        if WINDOWS and shutil.which("gcc"):
-            args.mingw = "gcc"
-        else:
-            print(f"skipped: {args.mingw} is not installed")
-            return SKIP
-    rt = os.environ.get("IRON_RT_DIR")
-    if not rt and args.fetch_runtime:
-        args.fetch_runtime.mkdir(parents=True, exist_ok=True)
-        try:
-            fetched = fetch_runtime(args.fetch_runtime.resolve())
-        except Failure as failure:
-            print(f"FAILED: {failure}", file=sys.stderr)
-            return 1
-        if fetched is None:
-            return SKIP
-        rt = os.environ["IRON_RT_DIR"] = str(fetched)
-    if not rt or not (Path(rt) / "windows-x86_64" / "rt.txt").is_file():
-        # The Windows runtime is compiled on Windows (scripts/rt/build_windows_bundle.sh).
-        print("skipped: IRON_RT_DIR does not name a directory holding a windows-x86_64 runtime bundle")
-        return SKIP
+    if WINDOWS and not shutil.which(args.mingw) and shutil.which("gcc"):
+        args.mingw = "gcc"
+    status = winrt.tools(args.mingw)
+    if status is None:
+        status = winrt.runtime(args.ironc, args.runtime_cache)
+    if status is not None:
+        return status
     with tempfile.TemporaryDirectory(prefix="iron broker ") as temp:
         work = args.keep.resolve() if args.keep else Path(temp).resolve()
         work.mkdir(parents=True, exist_ok=True)

@@ -192,6 +192,36 @@ The latency and memory-growth measurements of the language server
 (`tests/lsp/slos`, `tests/lsp/soak`) and the Benchmark and build-time
 workflows are outside CTest and were already informational.
 
+## The Wine tests run on every Linux run
+
+`test_windows_broker_standin` and `test_windows_callbacks` build an Iron
+program for `windows-x86_64` and run it under Wine against a foreign DLL.
+The program links a Windows runtime bundle, which must be compiled from
+the checkout: a change to the runtime is what can break a foreign
+callback. The self-hosted Linux runners hold the pinned Windows SDK
+(`IRON_WINSDK`, see [scripts/ci/self-hosted](../../scripts/ci/self-hosted/README.md)),
+so `scripts/rt/build_windows_bundle.sh` compiles that bundle on Linux in
+every run, about 40 seconds, and the tests use it (#1797). The workflows
+set `IRON_WINDOWS_TESTS_REQUIRED=1` there: a Wine test that cannot run
+fails instead of being skipped.
+
+Where there is no SDK (a pull request from a fork on GitHub's runner, a
+developer's machine) the tests use the development release's bundle when
+the checkout's runtime sources are the ones it was built from, and are
+skipped otherwise. Three things differ between the bundle built on Linux
+and the published one, built on Windows; the header of
+`scripts/rt/build_windows_bundle.sh` lists them. The one that limits what
+Wine tests can cover is that the Linux-built bundle has no OpenSSL, so a
+program that imports `http`, `websocket`, `crypto` or `mysql` does not
+link against it.
+
+The SDK and CRT are Microsoft's. They are fetched by
+`scripts/toolchain/install_winsdk.sh` at the versions pinned in
+`src/cli/toolchain_pins.h`, stay on the machine that fetched them, and
+are never committed, attached to a release or put in a bundle
+(`scripts/rt/winsdk.py check`). `test_windows_runtime_on_linux` covers the
+helper, the pins and, on a machine with the SDK, that it is the pinned one.
+
 ## Required status checks
 
 The current `main` ruleset requires these six names. They appear on every

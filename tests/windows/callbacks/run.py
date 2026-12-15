@@ -1,13 +1,26 @@
-"""Build the Win64 DLL and its Iron client and exercise the foreign-thread boundary."""
+"""Build the Win64 DLL and its Iron client and exercise the foreign-thread boundary.
+
+On Windows it runs from an x64 Developer prompt with IRON_RT_DIR set. On
+Linux it runs under Wine: the adapter includes <windows.h>, so it needs the
+pinned Windows SDK (IRON_WINSDK or --sdk-root, see
+scripts/toolchain/install_winsdk.sh), and with --runtime-cache the runtime
+bundle is built from this checkout (tests/windows/winrt.py). Exit status 77
+means the test could not run; with IRON_WINDOWS_TESTS_REQUIRED=1 that is a
+failure.
+"""
 import argparse
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE.parent))
+import winrt  # noqa: E402
+
 WINDOWS = os.name == "nt"
 # How long a program that must finish may take beyond what it is asked to
 # run for. It ends a hang; the first Wine run of a machine sets up its
@@ -95,12 +108,36 @@ def exercise(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ironc", type=Path)
-    parser.add_argument("--sdk-root", type=Path)
+    parser.add_argument("--sdk-root", type=Path, default=winrt.sdk_root(),
+                        help="the Windows SDK as scripts/toolchain/install_winsdk.sh lays it out "
+                             "(default: IRON_WINSDK)")
+    parser.add_argument("--runtime-cache", type=Path, metavar="CACHE",
+                        help="without IRON_RT_DIR on Linux, where tests/windows/winrt.py keeps the runtime")
     parser.add_argument("--mingw", default="gcc" if WINDOWS else "x86_64-w64-mingw32-gcc")
     parser.add_argument("--seconds", default=2, type=int, choices=range(1, 3601), metavar="1..3600")
     parser.add_argument("--rate", default=100, type=int, choices=range(2, 1001), metavar="2..1000")
     args = parser.parse_args()
-    if not WINDOWS and not shutil.which("wine"):
-        parser.exit(77, "wine is unavailable\n")
+    status = winrt.tools(args.mingw)
+    if status is None and not WINDOWS and not args.sdk_root:
+        status = winrt.cannot_run("IRON_WINSDK does not name the Windows SDK the adapter is compiled against")
+    if status is None and (args.runtime_cache or not WINDOWS):
+        status = winrt.runtime(args.ironc, args.runtime_cache)
+    if status is not None:
+        sys.exit(status)
     with tempfile.TemporaryDirectory(prefix="iron callbacks ") as temp:
-        exercise(args, Path(temp).resolve())
+        work = Path(temp).resolve()
+        if not WINDOWS:
+            # A prefix of its own unless the caller names one: stopping
+            # Wine's server at the end then stops nothing but this test.
+            os.environ.setdefault("WINEDEBUG", "-all")
+            os.environ.setdefault("WINEPREFIX", str(work / "wine prefix"))
+            quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["wineserver", "-p"], **quiet)
+            subprocess.run(["wine", "wineboot", "--init"], timeout=300, **quiet)
+        try:
+            exercise(args, work)
+        finally:
+            if not WINDOWS:
+                subprocess.run(["wineserver", "-k"], capture_output=True)
+                subprocess.run(["wineserver", "-w"], capture_output=True, timeout=60)
+    print("callbacks: all cases passed")

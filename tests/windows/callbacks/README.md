@@ -26,18 +26,26 @@ The SDK supplies headers only: the Win32 functions the adapter calls link
 from the runtime bundle's `kernel32` import library.
 
 On Linux, install Wine, x86_64-w64-mingw32-gcc, Python and the pinned Iron
-toolchain. Build the adapter using Windows SDK and CRT headers in an xwin
-splat directory. Set `IRON_RT_DIR` to the parent of the matching
-`windows-x86_64` bundle from the Windows build. The adapter checks the success result of
-`iron_thread_adopt` and needs the corresponding headers and runtime. Run in an initialized
-64-bit Wine prefix with a display. For a three-minute run in each mode use
+toolchain, and the pinned Windows SDK with
+`scripts/toolchain/install_winsdk.sh --accept-license DIR` (Microsoft's
+files, under Microsoft's licence terms, which the flag accepts). With
+`IRON_WINSDK=DIR` the adapter is compiled against its headers, and with
+`--runtime-cache CACHE` the matching runtime bundle is built from the
+checkout ([../winrt.py](../winrt.py)); `IRON_RT_DIR` names one built
+elsewhere. The adapter checks the success result of `iron_thread_adopt`
+and needs the corresponding headers and runtime. For a three-minute run in
+each mode use
 
 ```sh
-python3 tests/windows/callbacks/run.py build/ironc --sdk-root /opt/xwin --seconds 180
+IRON_WINSDK=/opt/iron-winsdk python3 tests/windows/callbacks/run.py build/ironc \
+    --runtime-cache build/windows-runtime --seconds 180
 ```
 
 `--rate` scales all three base rates as a percentage. `--mingw` selects the
-DLL compiler. The script exits 77 on Linux when Wine is unavailable.
+DLL compiler. The script exits 77 on Linux when Wine, the compiler, the SDK
+or a runtime is unavailable, and fails instead with
+`IRON_WINDOWS_TESTS_REQUIRED=1`. On Linux ctest runs it as
+`test_windows_callbacks`.
 The executable, DLL and import-time artifacts live in a temporary directory.
 The program loads only the synthetic DLL from that directory.
 
