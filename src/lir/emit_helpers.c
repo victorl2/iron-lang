@@ -2792,6 +2792,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->soa_types);
     shfree(ctx->soa_object_types);
     arrfree(ctx->soa_borrows);
+    hmfree(ctx->dyn_fill_sites);
     /* Fusion chain cleanup */
     if (ctx->fusion_chains) {
         for (int fci = 0; fci < (int)arrlen(ctx->fusion_chains); fci++) {

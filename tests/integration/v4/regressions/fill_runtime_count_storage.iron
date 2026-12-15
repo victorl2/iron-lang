@@ -1,0 +1,101 @@
+-- A fill that stays in its function was an alloca of n elements whatever n
+-- was (#1919): the large lists here ran past the stack, and the one in the
+-- loop grew the frame on every turn, 64 MB in all. Only a count of at most
+-- 256, at a call that runs once per activation, is in the frame now; the
+-- others are in a buffer of the call site, freed when the function returns.
+func scale(k: Int) -> Int {
+    return k * 1000
+}
+
+func in_a_loop(n: Int) -> Int {
+    var s = 0
+    for r in range(2000) {
+        var xs = fill(n, r)
+        xs[n - 1] = xs[0] + 1
+        s = s + xs[n - 1]
+    }
+    return s
+}
+
+-- The buffer of a call site grows with the count and is used again when
+-- the count is smaller; two call sites never share one.
+func growing(n: Int) -> Int {
+    var s = 0
+    for r in range(40) {
+        val k = n + (r * 37) % 500
+        var xs = fill(k, r)
+        var ys = fill(k, 1000)
+        xs[k - 1] = r + 1
+        ys[0] = ys[k - 1] + xs[0]
+        s = s + xs[k - 1] + xs[k / 2] + ys[0]
+    }
+    return s
+}
+
+func large(n: Int) -> Int {
+    var xs = fill(n, 7)
+    xs[n - 1] = 9
+    xs[0] = 1
+    return xs[0] + xs[n - 1] + xs[n / 2]
+}
+
+func large_constant() -> Int {
+    var xs = fill(4000000, 2)
+    xs[3999999] = 5
+    return xs[0] + xs[3999999]
+}
+
+func empty(n: Int) -> Int {
+    val xs = fill(n, 1.5)
+    var c = 0
+    for x in xs {
+        c = c + 1
+    }
+    return c
+}
+
+func small(n: Int) -> Float {
+    var xs = fill(n, 0.5)
+    xs[1] = 2.0
+    var t = 0.0
+    for x in xs {
+        t = t + x
+    }
+    return t
+}
+
+-- Each activation has its own storage, on the stack for the small counts
+-- and in its own buffer for the large ones.
+func nested(depth: Int, n: Int) -> Int {
+    val xs = fill(n, depth)
+    if depth == 0 {
+        return xs[n - 1]
+    }
+    val below = nested(depth - 1, n + 90)
+    return below + xs[0] + xs[n - 1]
+}
+
+-- Every way out of the function frees the buffer.
+func leaves_early(n: Int, stop: Int) -> Int {
+    val xs = fill(n, 3)
+    if stop == 1 {
+        return xs[0]
+    }
+    for i in range(n) {
+        if i == stop {
+            return xs[i] + i
+        }
+    }
+    return 0 - 1
+}
+
+func main() {
+    println("loop {in_a_loop(scale(4))}")
+    println("growing {growing(scale(1) / 10)}")
+    println("large {large(scale(4000))}")
+    println("constant {large_constant()}")
+    println("empty {empty(scale(0))}")
+    println("small {small(scale(1) / 250)}")
+    println("nested {nested(5, scale(1) / 10)}")
+    println("early {leaves_early(scale(1), 1)} {leaves_early(scale(1), 700)} {leaves_early(scale(1), 5000)}")
+}

@@ -1,0 +1,13 @@
+-- @expect-panic: fill with a negative count
+-- A fill whose list leaves the function panics on a negative count as one
+-- that stays does: it used to give an empty list (#1919).
+func make(n: Int) -> [Int] {
+    return fill(n, 7)
+}
+
+func main() {
+    val xs = make(2)
+    println("len {xs.len()}")
+    val ys = make(-1)
+    println("len {ys.len()}")
+}

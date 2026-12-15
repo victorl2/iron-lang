@@ -201,4 +201,13 @@ int iron_lir_elide_verified_checks(IronLIR_Module *module, const struct Iron_Bor
 #include <stdio.h>
 int iron_lir_report_bounds_checks(IronLIR_Module *module, FILE *out, bool include_stdlib);
 
+/* The largest count of a `fill(n, v)` that may live in the frame (its
+ * elements are scalars, so at most a few kilobytes). The generated C reads
+ * the same number from iron_runtime.h. */
+#define IRON_FILL_STACK_MAX_COUNT 256
+
+/* True when `fill` is a `__builtin_fill` call whose count is a constant from
+ * 1 to IRON_FILL_STACK_MAX_COUNT: it may be a C array of that size. */
+bool iron_lir_fill_count_fits_stack(const IronLIR_Func *fn, const IronLIR_Instr *fill);
+
 #endif /* IRON_LIR_OPTIMIZE_H */

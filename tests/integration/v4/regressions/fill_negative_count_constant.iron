@@ -1,0 +1,7 @@
+-- @expect-panic: fill with a negative count
+-- A constant negative count took the same unchecked alloca (#1919).
+func main() {
+    val xs = fill(-3, 7)
+    println("made")
+    println("first {xs[0]}")
+}

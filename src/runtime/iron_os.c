@@ -122,6 +122,27 @@ void   iron_mem_free(void *ptr) {
     IRON_LIST_PIN_CHECK(ptr);
     free(ptr);
 }
+
+/* The buffer of a fill(n, v) call site (iron_runtime.h): the number of
+ * elements it has room for is kept in a 16-byte header before them, which
+ * also keeps the elements aligned as malloc would. */
+#define IRON_FILL_HEAP_HEADER 16
+void *iron_fill_heap(void *buf, int64_t n, size_t elem_size) {
+    int64_t cap = 0;
+    if (buf) memcpy(&cap, (char *)buf - IRON_FILL_HEAP_HEADER, sizeof cap);
+    if (n <= cap) return buf;
+    if (buf) iron_mem_free((char *)buf - IRON_FILL_HEAP_HEADER);
+    if (elem_size && (uint64_t)n > ((uint64_t)PTRDIFF_MAX - IRON_FILL_HEAP_HEADER) / elem_size)
+        iron_oom_abort("fill");
+    char *block = (char *)iron_mem_alloc(IRON_FILL_HEAP_HEADER + (size_t)n * elem_size);
+    if (!block) iron_oom_abort("fill");
+    memcpy(block, &n, sizeof n);
+    return block + IRON_FILL_HEAP_HEADER;
+}
+void iron_fill_heap_release(void *buf) {
+    if (buf) iron_mem_free((char *)buf - IRON_FILL_HEAP_HEADER);
+}
+
 void  *iron_mem_copy(void *dst, const void *src, size_t n) { return memcpy(dst, src, n); }
 void  *iron_mem_move(void *dst, const void *src, size_t n) { return memmove(dst, src, n); }
 void  *iron_mem_set(void *dst, int byte, size_t n)        { return memset(dst, byte, n); }

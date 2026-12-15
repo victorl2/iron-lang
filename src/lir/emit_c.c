@@ -6684,24 +6684,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                        "__builtin_fill") == 0 &&
                 instr->call.arg_count == 2) {
 
-                /* Check if count is a compile-time constant <= 256 AND
-                 * this fill() result is NOT used as an escaping value
-                 * (i.e., it's in the stack_array_ids map from pre-scan). */
-                IronLIR_ValueId count_id = instr->call.args[0];
-                IronLIR_Instr *count_instr = NULL;
-                if (count_id < (IronLIR_ValueId)arrlen(fn->value_table))
-                    count_instr = fn->value_table[count_id];
+                /* A fill is a fixed C array only when its count is a small
+                 * constant and its result does not escape (the pre-scan
+                 * put it in stack_array_ids). */
                 bool use_stack = false;
                 int64_t fill_count = 0;
-                if (count_instr && count_instr->kind == IRON_LIR_CONST_INT &&
-                    count_instr->const_int.value > 0 &&
-                    count_instr->const_int.value <= 256) {
-                    /* Check pre-scan marked this as stack-eligible */
-                    IronLIR_ValueId sa = get_stack_array_origin(ctx, instr->id);
-                    if (sa != IRON_LIR_VALUE_INVALID) {
-                        use_stack = true;
-                        fill_count = count_instr->const_int.value;
-                    }
+                if (iron_lir_fill_count_fits_stack(fn, instr) &&
+                    get_stack_array_origin(ctx, instr->id) != IRON_LIR_VALUE_INVALID) {
+                    use_stack = true;
+                    fill_count = fn->value_table[instr->call.args[0]]->const_int.value;
                 }
 
                 if (use_stack) {
@@ -6728,75 +6719,128 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "_len = %lld;\n", (long long)fill_count);
                     /* Mark as stack array */
                     mark_stack_array(ctx, instr->id, instr->id);
-                } else {
-                    /* Check if dynamic-count fill is stack-eligible (VLA) */
-                    IronLIR_ValueId sa = get_stack_array_origin(ctx, instr->id);
-                    if (sa != IRON_LIR_VALUE_INVALID) {
-                        /* VLA path: stack-allocated variable-length array.
-                         * Use alloca() instead of C99 VLA to avoid
-                         * "goto bypasses VLA initialization" errors. */
-                        const char *elem_type = "int64_t";
-                        if (instr->type && instr->type->kind == IRON_TYPE_ARRAY &&
-                            instr->type->array.elem)
-                            elem_type = emit_type_to_c(instr->type->array.elem, ctx);
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "%s *", elem_type);
+                } else if (get_stack_array_origin(ctx, instr->id) != IRON_LIR_VALUE_INVALID) {
+                    /* The list stays in the function and its count is not a
+                     * small constant. It was an alloca of sizeof(T) * n with
+                     * no check (#1919): a negative count gave a length below
+                     * zero that every later bounds check accepted, a large
+                     * one ran past the stack or wrapped, and a call in a
+                     * loop grew the frame on every turn. The count is now
+                     * evaluated once and checked, and the frame holds the
+                     * elements only when there are at most
+                     * IRON_FILL_STACK_MAX_COUNT of them and the call runs
+                     * at most once per activation; otherwise they are in
+                     * the call site's buffer `_fh<id>`, declared at the top
+                     * of the function and freed when it returns. */
+                    ptrdiff_t dfi = hmgeti(ctx->dyn_fill_sites, instr->id);
+                    if (dfi < 0)
+                        iron_ice("fill call %%%u in %s has no buffer declared",
+                                 (unsigned)instr->id, fn->name ? fn->name : "?");
+                    bool fill_once = ctx->dyn_fill_sites[dfi].value == 1;
+                    const char *elem_type = "int64_t";
+                    if (instr->type && instr->type->kind == IRON_TYPE_ARRAY &&
+                        instr->type->array.elem)
+                        elem_type = emit_type_to_c(instr->type->array.elem, ctx);
+                    unsigned fid = (unsigned)instr->id;
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "int64_t ");
+                    emit_val(sb, instr->id);
+                    iron_strbuf_appendf(sb, "_len = iron_fill_count(");
+                    emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ", sizeof(%s), IRON_SITE);\n", elem_type);
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s *", elem_type);
+                    emit_val(sb, instr->id);
+                    iron_strbuf_appendf(sb, " = ");
+                    if (fill_once) {
                         emit_val(sb, instr->id);
-                        iron_strbuf_appendf(sb, " = (%s *)__builtin_alloca(sizeof(%s) * ",
+                        iron_strbuf_appendf(sb, "_len <= IRON_FILL_STACK_MAX_COUNT ? "
+                                            "(%s *)__builtin_alloca(sizeof(%s) * (size_t)",
                                             elem_type, elem_type);
-                        emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, ");\n");
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "for (int64_t _fill_i = 0; _fill_i < ");
-                        emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, "; _fill_i++) ");
                         emit_val(sb, instr->id);
-                        iron_strbuf_appendf(sb, "[_fill_i] = ");
-                        emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, ";\n");
-                        /* Emit companion length variable */
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "int64_t ");
-                        emit_val(sb, instr->id);
-                        iron_strbuf_appendf(sb, "_len = ");
-                        emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, ";\n");
-                        /* Mark as stack array */
-                        mark_stack_array(ctx, instr->id, instr->id);
-                    } else {
-                        /* Heap path: create() + push loop */
-                        const char *list_type = emit_type_to_c(instr->type, ctx);
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "%s ", list_type);
-                        emit_val(sb, instr->id);
-                        iron_strbuf_appendf(sb, " = %s_create%s();\n", list_type,
-                emit_list_has_columns(ctx, instr->type) && instr->type->array.layout_hint == 1
-                    ? "_soa" : "");
-                        emit_list_alignment(sb, instr->id, instr->type, ind);
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "for (int64_t _fill_i = 0; _fill_i < ");
-                        emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, "; _fill_i++) {\n");
-                        /* Each element is a copy of the value with its own
-                         * owner (manual 9.1, "n copies of v"): pushing the
-                         * same list, string or handle n times shared one
-                         * buffer between every element and the argument
-                         * (use after free once any of them was dropped). */
-                        Iron_Type *fet = (instr->type && instr->type->kind == IRON_TYPE_ARRAY)
-                                         ? instr->type->array.elem : NULL;
-                        emit_indent(sb, ind + 1);
-                        iron_strbuf_appendf(sb, "%s _fill_v = ",
-                                            fet ? emit_type_to_c(fet, ctx) : "int64_t");
-                        emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, ";\n");
-                        emit_copy_fixup_lvalue(sb, ind + 1, ctx, fet, "_fill_v");
-                        emit_indent(sb, ind + 1);
-                        iron_strbuf_appendf(sb, "%s_push(&", list_type);
-                        emit_val(sb, instr->id);
-                        iron_strbuf_appendf(sb, ", _fill_v);\n");
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "}\n");
+                        iron_strbuf_appendf(sb, "_len) : ");
                     }
+                    iron_strbuf_appendf(sb, "(%s *)(_fh%u = iron_fill_heap(_fh%u, ",
+                                        elem_type, fid, fid);
+                    emit_val(sb, instr->id);
+                    iron_strbuf_appendf(sb, "_len, sizeof(%s)));\n", elem_type);
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "for (int64_t _fill_i = 0; _fill_i < ");
+                    emit_val(sb, instr->id);
+                    iron_strbuf_appendf(sb, "_len; _fill_i++) ");
+                    emit_val(sb, instr->id);
+                    iron_strbuf_appendf(sb, "[_fill_i] = ");
+                    emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ";\n");
+                    mark_stack_array(ctx, instr->id, instr->id);
+                } else {
+                    /* A list on the heap. The count is evaluated once and
+                     * checked as above: a negative count panics here too
+                     * (it gave an empty list), and one whose bytes do not
+                     * fit is an allocation failure. */
+                    const char *list_type = emit_type_to_c(instr->type, ctx);
+                    Iron_Type *fet = (instr->type && instr->type->kind == IRON_TYPE_ARRAY)
+                                     ? instr->type->array.elem : NULL;
+                    const char *fet_c = fet ? emit_type_to_c(fet, ctx) : "int64_t";
+                    bool fill_soa = emit_list_has_columns(ctx, instr->type) &&
+                                    instr->type->array.layout_hint == 1;
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "int64_t _fill_n%u = iron_fill_count(",
+                                        (unsigned)instr->id);
+                    emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ", sizeof(%s), IRON_SITE);\n", fet_c);
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s ", list_type);
+                    emit_val(sb, instr->id);
+                    /* A column list and an over-aligned one take their
+                     * storage on the first push, once the layout is set. */
+                    bool fill_reserved = !fill_soa &&
+                        !(instr->type && instr->type->kind == IRON_TYPE_ARRAY &&
+                          instr->type->array.storage_align);
+                    if (fill_soa)
+                        iron_strbuf_appendf(sb, " = %s_create_soa();\n", list_type);
+                    else if (!fill_reserved)
+                        iron_strbuf_appendf(sb, " = %s_create();\n", list_type);
+                    else
+                        iron_strbuf_appendf(sb, " = %s_create_with_capacity(_fill_n%u);\n",
+                                            list_type, (unsigned)instr->id);
+                    emit_list_alignment(sb, instr->id, instr->type, ind);
+                    if (fill_reserved && fet &&
+                        (iron_type_is_numeric(fet) || fet->kind == IRON_TYPE_BOOL)) {
+                        /* Numbers and booleans have no owner to copy: they
+                         * are stored straight into the reserved storage, a
+                         * loop the C compiler turns into a block fill. */
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "for (int64_t _fill_i = 0; _fill_i < _fill_n%u; _fill_i++) ",
+                                            (unsigned)instr->id);
+                        emit_val(sb, instr->id);
+                        iron_strbuf_appendf(sb, ".items[_fill_i] = ");
+                        emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                        iron_strbuf_appendf(sb, ";\n");
+                        emit_indent(sb, ind);
+                        emit_val(sb, instr->id);
+                        iron_strbuf_appendf(sb, ".count = _fill_n%u;\n", (unsigned)instr->id);
+                        break;
+                    }
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "for (int64_t _fill_i = 0; _fill_i < _fill_n%u; _fill_i++) {\n",
+                                        (unsigned)instr->id);
+                    /* Each element is a copy of the value with its own
+                     * owner (manual 9.1, "n copies of v"): pushing the
+                     * same list, string or handle n times shared one
+                     * buffer between every element and the argument
+                     * (use after free once any of them was dropped). */
+                    emit_indent(sb, ind + 1);
+                    iron_strbuf_appendf(sb, "%s _fill_v = ", fet_c);
+                    emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, ";\n");
+                    emit_copy_fixup_lvalue(sb, ind + 1, ctx, fet, "_fill_v");
+                    emit_indent(sb, ind + 1);
+                    iron_strbuf_appendf(sb, "%s_push(&", list_type);
+                    emit_val(sb, instr->id);
+                    iron_strbuf_appendf(sb, ", _fill_v);\n");
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "}\n");
                 }
                 break;
             }
@@ -11305,10 +11349,61 @@ typedef struct {
     bool enabled;
 } EmitStructuredLoop;
 
+/* True when `instr` is a call of the fill(count, value) built-in. */
+static bool emit_is_fill_call(IronLIR_Func *fn, const IronLIR_Instr *instr) {
+    if (!instr || instr->kind != IRON_LIR_CALL || instr->call.arg_count != 2) return false;
+    IronLIR_ValueId fptr = instr->call.func_ptr;
+    return fptr != IRON_LIR_VALUE_INVALID &&
+           fptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
+           fn->value_table[fptr] != NULL &&
+           fn->value_table[fptr]->kind == IRON_LIR_FUNC_REF &&
+           strcmp(fn->value_table[fptr]->func_ref.func_name, "__builtin_fill") == 0;
+}
+
 static int emit_cfg_block_index(IronLIR_Func *fn, IronLIR_BlockId id) {
     for (int i = 0; i < fn->block_count; i++)
         if (fn->blocks[i]->id == id) return i;
     return -1;
+}
+
+/* True when block `bi` can run more than once in one activation: some path
+ * of jumps, branches and switches leads from it back to itself. The edges
+ * are read from the terminators, not from the stored successor lists. A
+ * target that is not a block of the function counts as a way back. */
+static bool emit_cfg_block_in_cycle(IronLIR_Func *fn, int bi) {
+    int n = fn->block_count;
+    bool *seen = (bool *)calloc((size_t)(n > 0 ? n : 1), sizeof(bool));
+    if (!seen) iron_oom_abort("emit_c.c:block_in_cycle");
+    int *work = NULL;
+    bool found = false;
+    arrput(work, bi);
+    while (arrlen(work) > 0 && !found) {
+        int cur = arrpop(work);
+        IronLIR_Block *blk = fn->blocks[cur];
+        IronLIR_BlockId *targets = NULL;
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *t = blk->instrs[ii];
+            if (t->kind == IRON_LIR_JUMP) {
+                arrput(targets, t->jump.target);
+            } else if (t->kind == IRON_LIR_BRANCH) {
+                arrput(targets, t->branch.then_block);
+                arrput(targets, t->branch.else_block);
+            } else if (t->kind == IRON_LIR_SWITCH) {
+                arrput(targets, t->sw.default_block);
+                for (int ci = 0; ci < t->sw.case_count; ci++)
+                    arrput(targets, t->sw.case_blocks[ci]);
+            }
+        }
+        for (ptrdiff_t ti = 0; ti < arrlen(targets) && !found; ti++) {
+            int succ = emit_cfg_block_index(fn, targets[ti]);
+            if (succ < 0 || succ == bi) { found = true; break; }
+            if (!seen[succ]) { seen[succ] = true; arrput(work, succ); }
+        }
+        arrfree(targets);
+    }
+    arrfree(work);
+    free(seen);
+    return found;
 }
 
 /* Row B, column A means A dominates B. */
@@ -13588,6 +13683,29 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                     emit_type_to_c(lt, ctx), (unsigned)in->id, (unsigned)in->id,
                     (unsigned)in->id, (unsigned)in->id, (unsigned)in->id);
             }
+        }
+    }
+
+    /* The buffer of every fill that stays in the function with a count
+     * that is not a small constant (see the fill arm of the call emitter):
+     * declared here, before any label, so that no jump crosses it and its
+     * cleanup frees it on every way out of the function. */
+    hmfree(ctx->dyn_fill_sites);
+    ctx->dyn_fill_sites = NULL;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        int in_cycle = -1;
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (!emit_is_fill_call(fn, in) ||
+                get_stack_array_origin(ctx, in->id) == IRON_LIR_VALUE_INVALID ||
+                iron_lir_fill_count_fits_stack(fn, in)) continue;
+            if (in_cycle < 0) in_cycle = emit_cfg_block_in_cycle(fn, bi) ? 1 : 0;
+            hmput(ctx->dyn_fill_sites, in->id, in_cycle ? 2 : 1);
+            emit_indent(sb, 1);
+            iron_strbuf_appendf(sb,
+                "void *_fh%u __attribute__((cleanup(iron_fill_heap_free))) = NULL;\n",
+                (unsigned)in->id);
         }
     }
 
