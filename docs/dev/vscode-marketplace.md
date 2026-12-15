@@ -165,69 +165,86 @@ distinguishes case when it looks an extension up:
   **Install** of VS Code answers that there is no release version and offers
   the pre-release.
 
-## Automated publishing (written out, not enabled)
+## Automated publishing
 
 Personal access tokens for the Marketplace were retired on 2026-12-01. The
-automated path is Trusted Publishing: GitHub Actions proves which repository
-and workflow is running, and the Marketplace gives that run a credential that
-lasts 15 minutes. No secret is stored anywhere.
+automated path is Trusted Publishing: GitHub Actions proves which repository,
+workflow and environment is running, and the Marketplace gives that run a
+credential that lasts 15 minutes. No secret is stored anywhere.
 
-To enable it:
+The first upload of the extension (8.0.0, the packages of `v8.0.0-alpha`) is
+made by hand as above. From the next release on,
+`.github/workflows/publish-extension.yml` uploads the packages.
 
-1. On the management page, open the publisher `iron-lang`, **Trusted
-   Publishing**, **Create**, with:
+### What the workflow does
+
+It starts when the Release workflow has finished for a published release
+(`workflow_run`), and does nothing unless that run succeeded as a whole, so
+nothing is uploaded when a build, a test, an archive check or the packaging
+of the release failed. It is the last thing that happens to a release.
+
+1. `plan`, without any credential: resolves the tag (the tag must be the
+   commit the Release run built, and the release must not be a draft),
+   downloads the four packages and their checksums from the release, and runs
+   `editors/vscode/publish-plan.mjs`. That refuses unless there are exactly
+   four packages, each matching its `.sha256` and the tag: publisher
+   `IronLanguage`, name, the tag's Marketplace version, its target, and the
+   pre-release flag the tag implies. It then asks the Marketplace's public
+   listing which versions exist:
+   - the extension is not listed, or the listing cannot be read: refused;
+   - a higher version is listed: refused;
+   - every listed version is lower: all four packages are uploaded;
+   - this version is the highest listed: only the targets that are not listed
+     are uploaded. This is how a rerun finishes a partial upload.
+2. `publish`, in the environment `marketplace`, with `id-token: write`, only
+   on `main`: repeats the plan on the files it received, then runs
+   `vsce publish --oidc --skip-duplicate --packagePath <file>` once per
+   package. `vsce` exchanges a new OIDC token for each package. It is the
+   `vsce` locked in `editors/vscode/package-lock.json` (4.1.1 or later:
+   `--oidc` does not exist before 4.1).
+
+To try the path without uploading, start the workflow by hand
+(**Actions**, **Publish extension**, **Run workflow**) with a tag and
+`dry_run` on, which is the default: `plan` runs and prints what would be
+uploaded, `publish` does not run. A dry run does not exchange a token, so it
+does not prove the policy; the first real run does. With `dry_run` off the
+same manual run publishes, for a release whose automatic run was missed.
+
+### What the operator sets up, once
+
+1. On the management page, the publisher `IronLanguage`, **Trusted
+   Publishing**, **Create**. The policy belongs to the publisher, not to an
+   extension, and can be created before the first upload (read on the
+   management page by the operator on 2026-12-15; the public documentation
+   does not say either way).
 
    | Field | Value |
    | --- | --- |
-   | Policy name | `iron-lang release` |
+   | Policy name | `iron-lang publish-extension` (free text) |
+   | Provider | GitHub Actions |
    | Repository owner | `victorl2` |
    | Repository | `iron-lang` |
-   | Workflow filename | `release.yml` |
-   | Environment | `marketplace` (optional; with it, the job below can require an approval) |
+   | Workflow | `publish-extension.yml` |
+   | Environment | `marketplace` |
 
-2. Add this job to `.github/workflows/release.yml`. It publishes the files the
-   release already has, after the job that attaches them, and only for a
-   release somebody published:
+   The values are compared exactly. The policy trusts one workflow file,
+   which is why publishing is not a job of `release.yml`.
+2. In the repository's settings, **Environments**, create `marketplace`.
+   Restrict its deployment branches to `main`. Adding the owner as a required
+   reviewer makes every upload wait for an approval, which is a reasonable
+   price for an action that cannot be undone.
+3. The first run that exchanges a token activates the policy for good. For a
+   private repository that run must happen within 48 hours of creating the
+   policy; this repository is public.
 
-   ```yaml
-     publish-vscode:
-       # The four packages are attached by vscode-packages. Publish exactly those.
-       if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
-       needs: [vscode-packages]
-       runs-on: ubuntu-latest
-       environment: marketplace
-       permissions:
-         contents: read
-         id-token: write        # lets the job ask GitHub for the OIDC token
-       steps:
-         - uses: actions/checkout@v4
-         - uses: actions/setup-node@v4
-           with:
-             node-version: 24
-             cache: npm
-             cache-dependency-path: editors/vscode/package-lock.json
-         - name: Download and check the packages of this release
-           env:
-             GH_TOKEN: ${{ github.token }}
-             TAG: ${{ github.event.release.tag_name }}
-           run: |
-             mkdir packages
-             gh release download "$TAG" --dir packages --pattern 'iron-lsp-*.vsix' --pattern 'iron-lsp-*.vsix.sha256'
-             (cd packages && sha256sum --check --strict ./*.sha256)
-             test "$(ls packages/*.vsix | wc -l)" -eq 4
-         - name: Publish
-           working-directory: editors/vscode
-           run: |
-             npm ci
-             npx vsce publish --oidc --skip-duplicate --packagePath ../../packages/*.vsix
-   ```
+Nothing else in the repository can publish: no other workflow has
+`id-token: write` for the Marketplace, and no token exists.
 
-   The pre-release flag and the target are inside each package, so the
-   command does not repeat them. `--skip-duplicate` lets a rerun finish after
-   a partial upload. `vsce` asks GitHub for a new OIDC token for each package,
-   since a token can be exchanged once.
+### When an upload fails halfway
 
-3. The first run that exchanges a token activates the policy for good.
-
-Until this is enabled, nothing in the repository can publish: no workflow has
-`id-token: write` for the Marketplace and no token exists.
+Run the failed workflow again (or start it by hand with the tag and
+`dry_run` off). Targets the Marketplace lists are skipped by the plan; a
+target that was uploaded a moment ago and is still being verified is not
+listed yet, and `--skip-duplicate` skips it. If the Marketplace refused a
+package for its content, that version is spent for that target: the fix is
+the next Iron release.

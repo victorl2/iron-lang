@@ -200,8 +200,10 @@ with a `.sha256` each, where `X.Y.Z` is the numbers of the tag
 ([Versioning](../versioning.md#the-vs-code-marketplace-version)). If the
 release was published without them, build them from its own assets with
 `scripts/vscode-release-packages.sh <tag>` and attach them with
-`gh release upload <tag> dist/vscode/*` (never `--clobber`). The owner uploads
-the four files on the Marketplace's management page. A version number cannot
+`gh release upload <tag> dist/vscode/*` (never `--clobber`). When the Release
+workflow has finished successfully, `publish-extension.yml` uploads the four
+files to the Marketplace (8.0.0, the first version, is uploaded by hand on
+the management page). A version number cannot
 be uploaded twice and a removed extension name is reserved for ever: read
 [Publishing the VS Code extension](vscode-marketplace.md) before the first
 upload of a release.
