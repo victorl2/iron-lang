@@ -6756,7 +6756,19 @@ such a spawn must be awaited), and keeps its own copy of the other values. A
 checked pointer a thread reads is checked like on the thread that took it
 (section 6.4): a pointer to a local of a function that has returned
 dangles. A thread that is still running when the program ends is stopped
-with it.
+with it. The program's global bindings are released when `main` returns
+only if no thread and no pool job is still running or queued then:
+otherwise they stay as they are until the process ends, because such a
+thread may read them up to that moment, and the `drop` block of a global
+object does not run. A program that needs its globals dropped waits for
+what it started before `main` returns: it awaits the handle, or lets the
+`Pool` end. A thread that has sent its last message on a channel may
+still be finishing when `main` receives it, so a channel alone does not
+make the release certain. The jobs of a `Pool` that is itself a global
+are waited for when `main` returns, before any global is released, as
+the end of that pool would wait for them; they are not when a thread or
+a job of the default pool is still running, which ends the program
+without the release.
 
 `Pool(name, workers)` creates a named, fixed-size worker pool. The worker
 count must be a positive integer. A pool owns its workers and cannot be
@@ -7108,7 +7120,7 @@ sees the last write to the same place that happens before it. The edges:
 | `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
 | `shared`, `weak` | the release of the last strong handle, which runs the `drop` block, happens after everything every holder did with the object |
-| program end | `main` returning ends the program; a task still running is stopped where it is (7.1) |
+| program end | `main` returning ends the program; a task still running is stopped where it is, and the globals are then not released (7.1) |
 
 A lock, a channel or an atomic reached through a `shared` or `weak`
 handle is the same object, and these edges are those of the object,

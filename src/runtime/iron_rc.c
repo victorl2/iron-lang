@@ -130,6 +130,9 @@ static _Atomic uint64_t s_rc_live_blocks;
 static _Atomic uint64_t s_rc_dump_armed;
 
 static void iron_rc_leak_dump(void) {
+    /* Tasks were still running when main returned: the globals were kept
+     * for them and they hold their own values, none of it a leak (#1929). */
+    if (iron_runtime_exit_with_tasks()) return;
     uint64_t live = IRON_ATOMIC_U64_LOAD_ACQUIRE(s_rc_live_blocks);
     if (live == 0) return;   /* clean exit — print nothing */
     fprintf(stderr,

@@ -1,0 +1,36 @@
+-- A task that is still running when main returns is stopped with the
+-- program (manual 7.1). Until then it reads the globals, so they are not
+-- released under it (#1929): main used to free them and the task read
+-- freed memory for the last moments of the process. The `drop` block of
+-- a global does not run in that case.
+import atomic
+
+object Journal {
+    val name: String
+    drop {
+        println("journal {self.name} closed")
+    }
+}
+
+val journal = Journal("orders")
+val names = ["alpha-long-enough-to-be-on-the-heap", "beta-long-enough-to-be-on-the-heap"]
+val hits = AtomicInt.new(0)
+
+func main() {
+    val started = Channel[Int](1)
+    spawn("feed") {
+        started.send(1)
+        while true {
+            hits.add(journal.name.len())
+        }
+    }
+    val h = spawn("own thread") {
+        var n = 0
+        while true {
+            n = n + hits.get()
+        }
+        return n
+    }
+    val one = started.recv()
+    println("main ends after {one} with {names.len()} names")
+}

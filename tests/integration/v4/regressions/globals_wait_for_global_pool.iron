@@ -1,0 +1,32 @@
+-- A `Pool` that is a global ends when the globals are released, and its
+-- end waits for its jobs. When main returns with jobs of such a pool
+-- left, they are finished first, while every global is intact (#1929):
+-- they used to run during the release, reading the globals declared
+-- after the pool, which were already freed.
+import atomic
+import time
+
+object Journal {
+    val name: String
+    drop {
+        println("journal {self.name} closed")
+    }
+}
+
+val workers = Pool("workers", 2)
+val journal = Journal("orders")
+val seen = AtomicInt.new(0)
+
+func main() {
+    for i in range(6) {
+        spawn("job", workers) {
+            Time.sleep(20)
+            seen.add(journal.name.len())
+        }
+    }
+    val h = spawn("bound", workers) {
+        Time.sleep(20)
+        return journal.name.len()
+    }
+    println("main ends")
+}

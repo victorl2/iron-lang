@@ -118,6 +118,86 @@ struct Iron_PoolWait {
     void        (*result_destructor)(void*);
 };
 
+/* ── Tasks still running at program end (#1929) ──────────────────────────────
+ * Task bodies that have been started or queued and have not finished, in
+ * two counts: the jobs of the program's own pools (`Pool(name, workers)`),
+ * and the others, which are a spawn on its own thread and a job of the
+ * global pool. The jobs of the runtime's io pool are its own blocking
+ * calls, read no global of the program and are not counted.
+ *
+ * The generated `main` releases the program's globals only when both are
+ * zero: a task that is still running reads them until the process ends.
+ * A task counts as finished before the code that waits for it is woken
+ * (an `await`, a pool's barrier or destructor, a parallel for), so a
+ * program that waits for everything it started always sees zero. Once
+ * main sees zero no task exists to start another one.
+ *
+ * A pool that is still open when main returns and has jobs left belongs
+ * to a global: releasing the globals would end it, and its end waits for
+ * its jobs. Those jobs are waited for first, while every global is
+ * intact, unless one of the other tasks is running: such a task is
+ * stopped with the program, and the program does not wait for it. */
+static _Atomic uint64_t s_tasks_other;
+static _Atomic uint64_t s_tasks_pool_jobs;
+static _Atomic bool s_exit_waiting;
+static iron_mutex_t s_exit_lock;
+static iron_cond_t  s_exit_cond;
+static bool s_exit_with_tasks;
+
+static void run_pool_handle(void *work);
+
+static void exit_waiter_wake(void) {
+    if (!atomic_load(&s_exit_waiting)) return;
+    IRON_MUTEX_LOCK(s_exit_lock);
+    IRON_COND_BROADCAST(s_exit_cond);
+    IRON_MUTEX_UNLOCK(s_exit_lock);
+}
+
+/* `own_pool`: a job of one of the program's own pools. */
+static inline void task_begin(bool own_pool) {
+    if (own_pool) {
+        atomic_fetch_add(&s_tasks_pool_jobs, 1);
+    } else {
+        atomic_fetch_add(&s_tasks_other, 1);
+        exit_waiter_wake();
+    }
+}
+static inline void task_end(bool own_pool) {
+    if (own_pool) {
+        atomic_fetch_sub(&s_tasks_pool_jobs, 1);
+        exit_waiter_wake();
+    } else {
+        atomic_fetch_sub(&s_tasks_other, 1);
+    }
+}
+static inline bool pool_is_own(const Iron_Pool *pool) {
+    return pool && pool != Iron_global_pool;
+}
+/* A pool item is counted here unless it runs a task handle, which counts
+ * itself (it ends before its `await` is woken, which is before the item
+ * returns). */
+static inline bool pool_item_counted(const Iron_Pool *pool, void (*fn)(void *)) {
+    return pool != Iron_io_pool && fn != run_pool_handle;
+}
+
+bool iron_runtime_tasks_running(void) {
+    if (atomic_load(&s_tasks_other) == 0 && atomic_load(&s_tasks_pool_jobs) != 0) {
+        IRON_MUTEX_LOCK(s_exit_lock);
+        atomic_store(&s_exit_waiting, true);
+        while (atomic_load(&s_tasks_pool_jobs) != 0 && atomic_load(&s_tasks_other) == 0)
+            IRON_COND_WAIT(s_exit_cond, s_exit_lock);
+        atomic_store(&s_exit_waiting, false);
+        IRON_MUTEX_UNLOCK(s_exit_lock);
+    }
+    if (atomic_load(&s_tasks_other) == 0 && atomic_load(&s_tasks_pool_jobs) == 0) return false;
+    s_exit_with_tasks = true;
+    return true;
+}
+
+bool iron_runtime_exit_with_tasks(void) {
+    return s_exit_with_tasks;
+}
+
 /* Expand the circular-buffer work queue to double its capacity.
  * Must be called with pool->lock held. */
 static void pool_queue_grow(Iron_Pool *pool) {
@@ -182,6 +262,7 @@ static void *pool_worker(void *arg) {
 
         /* Execute the work item (a named task renames the thread) */
         item.fn(item.arg);
+        if (pool_item_counted(pool, item.fn)) task_end(pool_is_own(pool));
         iron_thread_set_name(pool->name);
         if (item.wait) {
             /* Treat ordinary submit on fixed pool as "worker finished the
@@ -281,6 +362,7 @@ void Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
     pool->pending++;
+    if (pool_item_counted(pool, fn)) task_begin(pool_is_own(pool));
 
     /* Elastic pools spawn a new worker on demand: if no worker is currently
      * parked in the timed wait AND we haven't hit max_threads, spawn now.
@@ -315,6 +397,7 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
     pool->pending++;
+    if (pool_item_counted(pool, fn)) task_begin(pool_is_own(pool));
 
     if (pool->is_elastic
         && pool->idle_threads == 0
@@ -344,6 +427,7 @@ void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
     pool->pending++;
+    if (pool_item_counted(pool, fn)) task_begin(pool_is_own(pool));
     group->pending++;
 
     if (pool->is_elastic
@@ -385,6 +469,7 @@ void Iron_pool_group_wait(Iron_Pool *pool, Iron_PoolGroup *group) {
         IRON_MUTEX_UNLOCK(pool->lock);
 
         item.fn(item.arg);
+        if (pool_item_counted(pool, item.fn)) task_end(pool_is_own(pool));
 
         IRON_MUTEX_LOCK(pool->lock);
         pool->pending--;
@@ -593,6 +678,7 @@ static void *pool_worker_elastic(void *arg) {
 
         /* Execute the work item (a named task renames the thread) */
         item.fn(item.arg);
+        if (pool_item_counted(pool, item.fn)) task_end(pool_is_own(pool));
         iron_thread_set_name(pool->name);
         if (item.wait) {
             Iron_poolwait_worker_finish(item.wait, NULL, NULL);
@@ -752,6 +838,7 @@ typedef struct {
     void (*fn)(void *);
     void (*result_fn)(void *, Iron_Handle *);
     void *arg;
+    bool own_pool;   /* runs on one of the program's own pools (#1929) */
 } HandleWrapper;
 
 static void destroy_abandoned_task(Iron_Handle *h) {
@@ -766,17 +853,25 @@ static void *handle_thread_fn(void *arg) {
     void (*fn)(void *) = w->fn;
     void (*result_fn)(void *, Iron_Handle *) = w->result_fn;
     void *fn_arg = w->arg;
+    bool own_pool = w->own_pool;
     free(w);
 
     if (result_fn) result_fn(fn_arg, h);
     else fn(fn_arg);
 
+    /* The task has ended once nothing of it can run any more (#1929):
+     * before its `await` is woken, or, when nobody will await it, after
+     * its result was dropped (a `drop` block may read a global). */
     IRON_MUTEX_LOCK(h->lock);
     h->done = true;
     bool abandoned = h->abandoned;
+    if (!abandoned) task_end(own_pool);
     IRON_COND_SIGNAL(h->cond);
     IRON_MUTEX_UNLOCK(h->lock);
-    if (abandoned) destroy_abandoned_task(h);
+    if (abandoned) {
+        destroy_abandoned_task(h);
+        task_end(own_pool);
+    }
     return NULL;
 }
 
@@ -816,7 +911,8 @@ Iron_Handle *iron_handle_start(Iron_Pool *pool, void (*fn)(void *),
     IRON_COND_INIT(h->cond);
     HandleWrapper *w = malloc(sizeof(*w));
     if (!w) iron_oom_abort("iron_handle_start wrapper");
-    *w = (HandleWrapper){h, fn, result_fn, pass_handle ? h : arg};
+    *w = (HandleWrapper){h, fn, result_fn, pass_handle ? h : arg, pool_is_own(pool)};
+    task_begin(pool_is_own(pool));
     if (pool) {
         Iron_pool_submit(pool, run_pool_handle, w);
     } else if (IRON_THREAD_CREATE(h->thread, handle_thread_fn, w) != 0) {
@@ -1178,6 +1274,12 @@ void iron_threads_init(void) {
         thread_count = IRON_WEB_MAX_WORKERS;
     }
 #endif
+    static bool exit_lock_ready = false;
+    if (!exit_lock_ready) {
+        IRON_MUTEX_INIT(s_exit_lock);
+        IRON_COND_INIT(s_exit_cond);
+        exit_lock_ready = true;
+    }
     Iron_global_pool = Iron_pool_create("global", thread_count);
     /* Elastic I/O pool for blocking syscalls (DNS, TLS handshake, etc.).
      * Spawns on demand up to 64 workers; each worker self-retires after

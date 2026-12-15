@@ -135,6 +135,9 @@ void iron_leakcheck_unregister(void *user_ptr) {
  * NOTHING (clean exit). Mirrors the debug iron_leak_dump output shape. */
 void iron_leakcheck_dump(void) {
     if (!s_leak_check_enabled) return;
+    /* Tasks were still running when main returned: the globals were kept
+     * for them and they hold their own values, none of it a leak (#1929). */
+    if (iron_runtime_exit_with_tasks()) return;
 
     IRON_MUTEX_LOCK(s_lc_lock);
     if (s_lc_head == NULL) {

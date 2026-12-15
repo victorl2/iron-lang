@@ -632,6 +632,9 @@ void iron_debug_quarantine_drain(void) {
  * prints NOTHING (clean exit). Tolerates an uninitialized lock. */
 void iron_leak_dump(void) {
     if (!s_reg_inited) return;
+    /* Tasks were still running when main returned: the globals were kept
+     * for them and they hold their own values, none of it a leak (#1929). */
+    if (iron_runtime_exit_with_tasks()) return;
     IRON_MUTEX_LOCK(s_reg_lock);
     if (s_reg_head == NULL) {
         IRON_MUTEX_UNLOCK(s_reg_lock);

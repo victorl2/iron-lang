@@ -1879,6 +1879,17 @@ void Iron_condvar_broadcast(Iron_CondVar *cv);
  */
 void iron_runtime_init(int argc, char **argv);
 void iron_runtime_shutdown(void);
+/* Whether a task (a spawn on its own thread or a job of a pool) is still
+ * running or queued (#1929). The generated `main` asks after `Iron_main`
+ * returns and releases the globals only when none is: a task that is still
+ * running is stopped with the program (manual 7.1) and reads the globals
+ * until then. The jobs of the program's own pools are waited for first
+ * when nothing else is running: such a pool belongs to a global, whose
+ * release would wait for them. A true answer is remembered:
+ * iron_runtime_exit_with_tasks() tells the leak reports at exit that the
+ * globals were kept on purpose. */
+bool iron_runtime_tasks_running(void);
+bool iron_runtime_exit_with_tasks(void);
 /* The libraries a program uses (#1612). A library that has initialized its
  * globals leaves here the function that drops them; the program runs them
  * after its own globals are dropped and before the runtime shuts down, the
